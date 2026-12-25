@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <!-- The save manifest, the shared envelope, the restore rule and every codec are pure product
          code over the Engine's codec shape, so they are checked without a runtime. -->
     <Compile Include="$(ProductModules)World/WorldMapSave.cs" LinkBase="Product/World" />
@@ -41,8 +43,8 @@
     <Compile Include="$(ProductModules)Water/RiverStageState.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Weather/SnowCoverCodec.cs" LinkBase="Product/Weather" />
     <Compile Include="$(ProductModules)Chemistry/BurnScarsCodec.cs" LinkBase="Product/Chemistry" />
-    <Compile Include="$(ProductModules)Wildlife/HerdLoss.cs" LinkBase="Product/Wildlife" />
-    <Compile Include="$(ProductModules)Wildlife/WildlifeLedgerCodec.cs" LinkBase="Product/Wildlife" />
+    <Compile Include="$(ProductModules)Actors/ActorChanges.cs" LinkBase="Product/Actors" />
+    <Compile Include="$(ProductModules)Actors/ActorLedgerCodec.cs" LinkBase="Product/Actors" />
     <Compile Include="$(ProductModules)Weather/SnowCell.cs" LinkBase="Product/Weather" />
     <Compile Include="$(ProductModules)Travel/BoatKind.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Manipulation/BlockEntityIndex.cs" LinkBase="Product/Manipulation" />

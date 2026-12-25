@@ -1,13 +1,17 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Actors;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Wildlife;
 
 /// <summary>
 /// Creature behaviour debugging for herd animals (#10926): the wildlife owns its herds, so it places, finds, reads and holds
-/// them; the creature tools select across hunters and herd animals and ask it. Herd animals are named <c>herd:&lt;id&gt;</c>
-/// there, their ids being the wildlife's own.
+/// them; the creature tools select across hunters and herd animals and ask it. Herd animals are named <c>herd:&lt;name&gt;</c>
+/// there, by their herd and their number in it.
 /// </summary>
 internal sealed partial class WildlifeModule
 {
@@ -24,9 +28,9 @@ internal sealed partial class WildlifeModule
     /// Test aid (#10926): places a herd of <paramref name="size"/> of a herd kind with its leader at a world point, each animal
     /// on the floor near that point's height (a cave floor too), in no population. It starts as its schedule has it
     /// (<c>default</c>), resting or grazing in place for the schedule's current period (<c>rest</c>, <c>idle</c>), or fleeing
-    /// the player now (<c>flee</c>: pressed, it runs whatever its kind does). Returns the herd's readout and its animals' ids.
+    /// the player now (<c>flee</c>: pressed, it runs whatever its kind does). Returns the herd's readout and its animals' names.
     /// </summary>
-    internal (string Readout, IReadOnlyList<int> Ids) SpawnAt(string kindId, Vector3 at, int size, string start)
+    internal (string Readout, IReadOnlyList<string> Names) SpawnAt(string kindId, Vector3 at, int size, string start)
     {
         if (!started) return ("wildlife: not started", []);
         if (!Catalog.TryKind(kindId, out WildlifeKind kind)) return ($"no kind '{kindId}'; kinds: {string.Join(",", Catalog.Kinds.Select(k => k.Id))}", []);
@@ -37,7 +41,7 @@ internal sealed partial class WildlifeModule
         size = size > 0 ? size : (kind.GroupMinimum + kind.GroupMaximum) / 2;
         if (awake.Count >= Catalog.Waking.MostAwakeHerds) Release(awake.OrderByDescending(herd => Vector2.Distance(herd.Leader.Position, Here)).First());
         WildlifeKind shown = start == "flee" ? kind with { Pressed = PressedResponse.Flee } : kind;
-        WildlifeHerd herd = WakeAt(Ledger.Place(kind, point, size), shown, point, size, near: at.Y);
+        WildlifeHerd herd = WakeAt(Homes.Place(kind, point, size), shown, point, near: at.Y);
         switch (start)
         {
             case "rest":
@@ -53,19 +57,27 @@ internal sealed partial class WildlifeModule
                 break;
         }
 
-        return (Readout(herd), [.. herd.Members.Select(member => member.Id)]);
+        return (Readout(herd), [.. herd.Members.Select(member => member.Name)]);
     }
 
     /// <summary>Every awake herd animal above water, for a test aid choosing one: which animal, and its feet.</summary>
     internal IEnumerable<(HerdPick Pick, Vector3 Feet)> HerdMembers() =>
         awake.SelectMany(herd => herd.Members.Where(member => !member.Under)
-            .Select(member => (new HerdPick(member.Id, herd.Kind.Id, member), new Vector3(member.Position.X, FeetOf(member), member.Position.Y))));
+            .Select(member => (new HerdPick(member.Name, herd.Kind.Id, member), new Vector3(member.Position.X, FeetOf(member), member.Position.Y))));
 
     /// <summary>
-    /// The very herd animal picked, while it is awake (R10926-4): ids are given out again as animals go, so an animal woken
-    /// later under the same id, of whatever kind, is not it.
+    /// The very herd animal picked, while it is awake (R10926-4): the same animal come again since is not the one picked.
     /// </summary>
     private (WildlifeHerd Herd, WildlifeMember Member)? FindMember(HerdPick pick) => HerdPick.Find(awake, pick);
+
+    /// <summary>Test aid: an awake animal has so much health left, to the nearest of what it can have; it is not struck, and its health is no less than one.</summary>
+    private void SetHealth(WildlifeMember member, int points)
+    {
+        MemberBody body = bodies[member];
+        double less = body.Health!.Current - Math.Clamp(points, 1, body.Health.MaximumValue);
+        if (less > 0) actors.Harm.Hurt(body.Who!.Value, new Blow(less, "test"));
+        else actors.Harm.Heal(body.Who!.Value, -less, "test");
+    }
 
     /// <summary>How a picked herd animal went, once it is no longer awake: killed by the player, or let go with its herd.</summary>
     internal string HowGone(HerdPick pick) => ReferenceEquals(lastKilled, pick.Animal) ? "killed by the player" : "released";
@@ -73,7 +85,7 @@ internal sealed partial class WildlifeModule
     /// <summary>One line naming a herd animal, or null when it is gone.</summary>
     internal string? DescribeMember(HerdPick pick) => FindMember(pick) is (WildlifeHerd herd, WildlifeMember member)
         ? string.Create(CultureInfo.InvariantCulture,
-            $"id=herd:{member.Id} kind={herd.Kind.Id} at={member.Position.X:F1},{FeetOf(member):F1},{member.Position.Y:F1} state={member.Stage}/{herd.Activity}")
+            $"id=herd:{member.Name} kind={herd.Kind.Id} at={member.Position.X:F1},{FeetOf(member):F1},{member.Position.Y:F1} state={member.Stage}/{herd.Activity}")
         : null;
 
     /// <summary>
@@ -83,17 +95,17 @@ internal sealed partial class WildlifeModule
     /// </summary>
     internal string InspectMember(HerdPick pick)
     {
-        if (FindMember(pick) is not (WildlifeHerd herd, WildlifeMember member)) return $"herd:{pick.Id} ({pick.Kind}) is gone";
+        if (FindMember(pick) is not (WildlifeHerd herd, WildlifeMember member)) return $"herd:{pick.Name} ({pick.Kind}) is gone";
         StringBuilder text = new();
         void Part(string name, string value) => text.Append(name).Append(": ").Append(value).Append(" | ");
         WildlifeKind k = herd.Kind;
         Part("creature", string.Create(CultureInfo.InvariantCulture,
-            $"id=herd:{member.Id} kind={k.Id} herd={herd.Key} of {herd.Members.Count} leader={member == herd.Leader} young={member.Young} size={member.Size:F2} hp={member.Combat.Health}/{member.Combat.MaximumHealth} home={herd.Home.X:F0},{herd.Home.Y:F0}"));
+            $"id=herd:{member.Name} kind={k.Id} herd={herd.Key} of {herd.Members.Count} leader={member == herd.Leader} young={member.Young} size={member.Size:F2} hp={HealthOf(member)} home={herd.Home.X:F0},{herd.Home.Y:F0}"));
         Part("state", string.Create(CultureInfo.InvariantCulture,
             $"{member.Stage} for {member.StageSeconds:F1}s activity={herd.Activity} herdAlarm={herd.Alarm} alarmFor={herd.AlarmSeconds:F1}s following={member.Following} regroupOrFlee={(member.Stage is Wariness.Respond or Wariness.Regroup)}"));
         Part("perception", string.Create(CultureInfo.InvariantCulture,
             $"d={member.PlayerDistance:F2} notice={k.Senses.NoticeMetres:F0}m act={k.Senses.ActMetres:F0}m pressed={k.Pressed} answers={WildlifeRules.Response(member, k)} struck={member.Struck}"));
-        bool stepped = bodies.TryGetValue(member.Id, out MemberBody? body) && body.Body is not null;
+        bool stepped = bodies.TryGetValue(member, out MemberBody? body) && body.Body is not null;
         Part("route", string.Create(CultureInfo.InvariantCulture,
             $"goal={herd.Goal.X:F1},{herd.Goal.Y:F1} dGoal={Vector2.Distance(member.Position, herd.Goal):F1} dart={(member.DartGoal is Vector2 dart ? $"{dart.X:F1},{dart.Y:F1}" : "none")} moves={(stepped ? "body" : "glide")} toWater={member.ToWater} under={member.Under}"));
         Part("body", string.Create(CultureInfo.InvariantCulture,
@@ -105,13 +117,15 @@ internal sealed partial class WildlifeModule
         return text.ToString().TrimEnd(' ', '|');
     }
 
+    private string HealthOf(WildlifeMember member) => string.Create(CultureInfo.InvariantCulture, $"{bodies[member].Health!.Current:F0}/{bodies[member].Health!.MaximumValue:F0}");
+
     /// <summary>What a watch compares for a herd animal from one update to the next, with the facts that go with a change; null when it is gone.</summary>
     internal (string State, string Clip, string Route, bool Sees, bool Alerted, int Health, string Context)? MemberFacts(HerdPick pick)
     {
         if (FindMember(pick) is not (WildlifeHerd herd, WildlifeMember member)) return null;
-        bool stepped = bodies.TryGetValue(member.Id, out MemberBody? body) && body.Body is not null;
+        bool stepped = bodies.TryGetValue(member, out MemberBody? body) && body.Body is not null;
         return ($"{member.Stage}/{herd.Activity}", member.Clip.ToString(), stepped ? "body" : "glide",
-            member.PlayerDistance <= herd.Kind.Senses.NoticeMetres, herd.Alarm >= Wariness.Look, member.Combat.Health,
+            member.PlayerDistance <= herd.Kind.Senses.NoticeMetres, herd.Alarm >= Wariness.Look, (int)bodies[member].Health!.Current,
             string.Create(CultureInfo.InvariantCulture,
                 $"d={member.PlayerDistance:F1} notice={herd.Kind.Senses.NoticeMetres:F0}m act={herd.Kind.Senses.ActMetres:F0}m answers={WildlifeRules.Response(member, herd.Kind)} speed={member.Velocity.Length():F2}{(member.Hold is WildlifeHold hold && !hold.Empty ? $" override[{hold.Readout()}]" : "")}"));
     }
@@ -120,7 +134,7 @@ internal sealed partial class WildlifeModule
     internal IEnumerable<(object Animal, Vector3 At, string Text)> MemberLabels(Func<object, bool> wanted, float gapMetres) =>
         awake.SelectMany(herd => herd.Members.Where(member => !member.Under && wanted(member)).Select(member => ((object)member,
             new Vector3(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres * member.Size) + gapMetres, member.Position.Y),
-            $"herd:{member.Id} {herd.Kind.Id} {member.Stage}/{herd.Activity} {member.Clip}" + (member.Hold is WildlifeHold hold && !hold.Empty ? $" [{hold.Readout()}]" : ""))));
+            $"herd:{member.Name} {herd.Kind.Id} {member.Stage}/{herd.Activity} {member.Clip}" + (member.Hold is WildlifeHold hold && !hold.Empty ? $" [{hold.Readout()}]" : ""))));
 
     /// <summary>
     /// Test aid (#10926): holds a herd animal - <c>state &lt;rest|idle|look|warn|flee&gt;</c> (rest stands it calm where it is
@@ -129,7 +143,7 @@ internal sealed partial class WildlifeModule
     /// </summary>
     internal string ForceMember(HerdPick pick, string what, string value)
     {
-        if (FindMember(pick) is not (WildlifeHerd herd, WildlifeMember member)) return $"herd:{pick.Id} ({pick.Kind}) is gone";
+        if (FindMember(pick) is not (WildlifeHerd herd, WildlifeMember member)) return $"herd:{pick.Name} ({pick.Kind}) is gone";
         WildlifeHold hold = member.Hold ?? new WildlifeHold();
         switch (what)
         {
@@ -157,8 +171,8 @@ internal sealed partial class WildlifeModule
                 hold.Frozen = true;
                 break;
             case "health" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int health):
-                member.Combat = member.Combat with { Health = Math.Clamp(health, 1, member.Combat.MaximumHealth) };
-                return $"{DescribeMember(pick)} health set to {member.Combat.Health}/{member.Combat.MaximumHealth}";
+                SetHealth(member, health);
+                return $"{DescribeMember(pick)} health set to {HealthOf(member)}";
             case "release":
                 member.Hold = null;
                 return $"released {DescribeMember(pick)}";

@@ -191,7 +191,7 @@ internal sealed class WildlifeMeshBodies : IDisposable
     internal AppearanceFact Pose(WildlifeHerd? herd, WildlifeKind kind, WildlifeMember member, float feet, double distance, double seconds, double plantWithin, bool fallen, Vector2 blow = default,
         Creatures.CreatureSpace? space = null, ICollection<AppearanceFact>? into = null)
     {
-        Body body = bodies.Take(member, () => Create(kind, member), Retire);
+        Body body = bodies.Take(member, () => Create(kind, member));
         body.Space = space;
         body.Tier = WildlifeClips.Tier(distance, body.Tier, animation);
         if (fallen && !body.Fell) Fall(body, kind, member, blow);
@@ -652,7 +652,7 @@ internal sealed class WildlifeMeshBodies : IDisposable
     private Body Dressed(Body body, WildlifeKind kind, WildlifeMember member)
     {
         if (kind.Mesh!.Worn is not WildlifeWorn wears) return body;
-        (body.WornLook, body.Worn) = worn.For(wears, member.Id, seed, body.Slot, member.WornLook);
+        (body.WornLook, body.Worn) = worn.For(wears, member.Name, seed, body.Slot, member.WornLook);
         return body;
     }
 
@@ -681,10 +681,10 @@ internal sealed class WildlifeMeshBodies : IDisposable
     private void Redress(Body body, WildlifeKind kind, WildlifeMember member)
     {
         if (kind.Mesh!.Worn is not WildlifeWorn wears) return;
-        string wanted = member.WornLook ?? worn.OwnLook(wears, member.Id, seed);
+        string wanted = member.WornLook ?? worn.OwnLook(wears, member.Name, seed);
         if (wanted == body.WornLook) return;
         ulong[] before = [.. body.Worn.Select(part => part.ObjectId)];
-        (body.WornLook, body.Worn) = worn.For(wears, member.Id, seed, body.Slot, wanted);
+        (body.WornLook, body.Worn) = worn.For(wears, member.Name, seed, body.Slot, wanted);
         ulong[] gone = [.. before.Except(body.Worn.Select(part => part.ObjectId))];
         if (gone.Length > 0) engine.Graphics.PublishChanges(new(ReadOnlyMemory<AppearanceFact>.Empty, gone, ReadOnlyMemory<MeshJointAttachment>.Empty));
         body.Hung = false;
@@ -776,7 +776,7 @@ internal sealed class WildlifeMeshBodies : IDisposable
     internal AppearanceFact PoseAmbient(CaveAmbientKind kind, WildlifeMember member, float feet, double distance, Creatures.CreatureSpace? space = null)
     {
         WildlifeMesh mesh = kind.Mesh!;
-        Body body = bodies.Take(member, () => CreateAmbient(kind, member), Retire);
+        Body body = bodies.Take(member, () => CreateAmbient(kind, member));
         body.Space = space;
         body.Tier = WildlifeClips.Tier(distance, body.Tier, animation);
         float speed = member.Velocity.Length();

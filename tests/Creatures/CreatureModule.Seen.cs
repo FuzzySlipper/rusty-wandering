@@ -9,8 +9,8 @@ namespace CraftSurvive.Game.Modules.Creatures;
 /// </summary>
 internal sealed partial class CreatureModule
 {
-    /// <summary>One creature as it is seen: in the order it came, where it stands, what it does, what its body shows.</summary>
-    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, float Height, string Does, string Shows, int Health, string Look);
+    /// <summary>One creature as it is seen: in the order it came, where it stands, where its body is, what it does, what its body shows.</summary>
+    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, Vector3 Chest, string Does, string Shows, int Health, string Look);
 
     internal IReadOnlyList<SeenCreature> Seen() => [.. roster.All.Select(creature =>
     {
@@ -21,7 +21,7 @@ internal sealed partial class CreatureModule
             member.WornLook, member.Lost.Count > 0 ? $"without {string.Join('+', member.Lost)}" : null,
             podsSplit.ContainsKey(hunter.Record.Key) ? "pods split" : null,
         }.Where(part => part is not null));
-        return new SeenCreature(creature.Id, hunter.Kind.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), member.Lift, (float)hunter.Kind.Body.HeightMetres,
+        return new SeenCreature(creature.Id, hunter.Kind.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), member.Lift, ChestOf(creature).Chest,
             creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.Combat.Health, look);
     })];
 

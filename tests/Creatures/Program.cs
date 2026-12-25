@@ -14,6 +14,11 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
         using Grounds saved = new(Pasture.Seed, Pasture.WorldMetres, saves: true);
         HerdRuns.Losses(saved);
     }),
+    ("K-hunt", () =>
+    {
+        using Grounds saved = new(Pasture.Seed, Pasture.WorldMetres, saves: true);
+        KillRuns.Run(saved);
+    }),
     .. SoloRuns.All.Select(run => ($"D-{run.Kind}", (Action)(() => SoloRuns.Run(hall.Value, run.Kind, run.Always)))),
     .. PackRuns.All.Select(run => ($"E-{run.Kind}", (Action)(() => PackRuns.Run(hall.Value, run.Kind, run.Count, run.Always)))),
     ("G-defeat", () => DefeatRun.Run(hall.Value)),

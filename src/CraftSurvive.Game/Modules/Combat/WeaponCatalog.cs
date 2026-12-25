@@ -730,11 +730,10 @@ internal static class WeaponCatalog
 
 /// <summary>
 /// Pure Engine-free melee swing cadence machine: manages equipped weapon selection, windup -> active -> recovery
-/// phases, per-swing hit deduplication, and swing counters.
+/// phases, whether this swing has hit anyone, and swing counters.
 /// </summary>
 internal sealed class MeleeSwingMachine
 {
-    private readonly HashSet<int> struckThisSwing = [];
     private WeaponDefinition equipped = WeaponCatalog.Blade;
     private MeleeSwingPhase phase = MeleeSwingPhase.Idle;
     private float elapsed;
@@ -747,7 +746,6 @@ internal sealed class MeleeSwingMachine
     internal bool Busy => phase != MeleeSwingPhase.Idle;
     internal int SwingCount => swingCount;
     internal bool HitAnyThisSwing => hitAnyThisSwing;
-    internal IReadOnlySet<int> StruckThisSwing => struckThisSwing;
 
     internal bool Select(string weaponId)
     {
@@ -770,23 +768,18 @@ internal sealed class MeleeSwingMachine
         if (Busy) return false;
         phase = MeleeSwingPhase.Windup;
         elapsed = 0f;
-        struckThisSwing.Clear();
         hitAnyThisSwing = false;
         swingCount++;
         return true;
     }
 
-    internal void MarkStruck(int entityId)
-    {
-        struckThisSwing.Add(entityId);
-        hitAnyThisSwing = true;
-    }
+    /// <summary>The swing has hit someone.</summary>
+    internal void Landed() => hitAnyThisSwing = true;
 
     internal void Reset()
     {
         phase = MeleeSwingPhase.Idle;
         elapsed = 0f;
-        struckThisSwing.Clear();
         hitAnyThisSwing = false;
     }
 

@@ -34,7 +34,8 @@ internal sealed class CombatModule : IProductModule
     private readonly Cues cues;
     private readonly MeleeSwingMachine swing = new();
     private readonly FirstPersonHeldView heldView;
-    private readonly HashSet<int> struckThisSwing = [];
+    private readonly PlayerStrike strike;
+    private readonly HashSet<object> struckThisSwing = new(ReferenceEqualityComparer.Instance);
 
     private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
     private bool adsCommandOverride;
@@ -50,6 +51,7 @@ internal sealed class CombatModule : IProductModule
         ProductContent content,
         PlayerController player,
         CreatureModule creatures,
+        PlayerStrike strike,
         WorldFrame frame,
         Cues cues)
     {
@@ -57,10 +59,10 @@ internal sealed class CombatModule : IProductModule
         ArgumentNullException.ThrowIfNull(content);
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.creatures = creatures ?? throw new ArgumentNullException(nameof(creatures));
+        this.strike = strike ?? throw new ArgumentNullException(nameof(strike));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         heldView = new FirstPersonHeldView(engine, content);
-        this.creatures.ExternalCombatHandlesAttacks = true;
         this.player.CombatConsumesPointerEdit = ShouldConsumePointerEdit;
     }
 
@@ -208,27 +210,7 @@ internal sealed class CombatModule : IProductModule
         bool activeWindow = swing.Step(dt);
         if (activeWindow)
         {
-            MeleeArcResult result = creatures.ResolvePlayerMeleeArc(
-                swing.Equipped,
-                player.WorldEyePosition,
-                player.AimForward,
-                struckThisSwing,
-                IsWallBlocked);
-            if (result.Hits > 0)
-            {
-                totalHits += result.Hits;
-                totalKills += result.Kills;
-                foreach (int id in struckThisSwing)
-                    swing.MarkStruck(id);
-                heldView.TriggerRecoil(result.Kills > 0 ? 1.35f : 0.95f);
-                lastOutcome = result.Summary;
-                SetNotice(result.Summary);
-            }
-            else if (result.Missed > 0 && !swing.HitAnyThisSwing)
-            {
-                lastOutcome = result.Summary;
-                SetNotice(result.Summary);
-            }
+            Struck(strike.Swing(swing.Equipped, struckThisSwing, IsWallBlocked));
         }
         else if (!swing.Busy && struckThisSwing.Count > 0)
         {
@@ -239,6 +221,36 @@ internal sealed class CombatModule : IProductModule
         heldView.Step(dt, horizSpeed, player.Grounded, swing.Busy);
         (float aiming, float aimedFov) = heldView.AimView;
         player.AimView(aiming, aimedFov);
+    }
+
+    /// <summary>
+    /// A blow at whoever is nearest, at once and whichever way the player looks (a live-debug command): but for the time it
+    /// takes and the aim, the same blow as any.
+    /// </summary>
+    internal string StrikeNearest()
+    {
+        StrikeResult result = strike.Swing(swing.Equipped, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
+        Struck(result);
+        return result.Summary.Length > 0 ? result.Summary : "nobody in reach";
+    }
+
+    /// <summary>The player sees and feels what their blow came to.</summary>
+    private void Struck(StrikeResult result)
+    {
+        if (result.Hits > 0)
+        {
+            totalHits += result.Hits;
+            totalKills += result.Kills;
+            swing.Landed();
+            heldView.TriggerRecoil(result.Kills > 0 ? 1.35f : 0.95f);
+        }
+        else if (result.Missed == 0 || swing.HitAnyThisSwing)
+        {
+            return;
+        }
+
+        lastOutcome = creatures.LastStrike = result.Summary;
+        SetNotice(result.Summary);
     }
 
     public void Restart()
@@ -255,7 +267,6 @@ internal sealed class CombatModule : IProductModule
     public void Dispose()
     {
         player.CombatConsumesPointerEdit = null;
-        creatures.ExternalCombatHandlesAttacks = false;
         heldView.Dispose();
     }
 

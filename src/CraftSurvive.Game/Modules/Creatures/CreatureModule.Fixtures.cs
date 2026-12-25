@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
@@ -238,27 +239,25 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>
-    /// The swing of a player inside a shut bower (#10963) lands on its membrane, which its blows cut through, opening it.
-    /// Null when the player is in no shut bower.
+    /// The wall of a shut bower (#10963) about a player inside it, on which their blow lands whichever way they strike, and
+    /// which so many blows cut through, opening it. Null when the creature is none, or the player is not in it.
     /// </summary>
-    private string? SwingAtBower()
+    private StrikeTarget? BowerRound(Creature creature, Vector3 feet)
     {
-        if (shutBowers.Count == 0) return null;
-        Vector3 feet = player.WorldFeetPosition;
-        foreach (int id in shutBowers)
+        if (!shutBowers.Contains(creature.Id) || !Rooted(creature, out Hunter hunter) || !fixtures.TryGetValue(hunter.Record.Key, out FixtureState? state)) return null;
+        WildlifeFixture fixture = hunter.Kind.Hunt!.Fixture!;
+        if (CreatureSimulation.PlanarDistance(creature.Position, feet) > fixture.WallMetres) return null;
+        Vector3 at = feet + new Vector3(0, StruckHeightMetres, 0);
+        return new StrikeTarget(creature, at, feet.Y, _ =>
         {
-            if (!roster.TryGet(id, out Creature bower) || !bower.Awake || !Rooted(bower, out Hunter hunter) || !fixtures.TryGetValue(hunter.Record.Key, out FixtureState? state)) continue;
-            WildlifeFixture fixture = hunter.Kind.Hunt!.Fixture!;
-            if (CreatureSimulation.PlanarDistance(bower.Position, feet) > fixture.WallMetres) continue;
             FixtureEffect effect = FixtureRules.Blow(fixture, state);
-            Apply(bower, hunter, fixture, effect, feet);
-            cues.RaiseAt(effect.HasFlag(FixtureEffect.Open) ? Cue.Defeat : Cue.Strike, SpaceOf(bower).ToLocal(feet + new Vector3(0, StruckHeightMetres, 0)));
-            return effect.HasFlag(FixtureEffect.Open)
-                ? string.Create(CultureInfo.InvariantCulture, $"cut through bower {id}'s membrane: it opened")
-                : string.Create(CultureInfo.InvariantCulture, $"struck bower {id}'s membrane: {state.Blows}/{fixture.Blows}");
-        }
-
-        return null;
+            Apply(creature, hunter, fixture, effect, feet);
+            bool open = effect.HasFlag(FixtureEffect.Open);
+            cues.RaiseAt(open ? Cue.Defeat : Cue.Strike, SpaceOf(creature).ToLocal(at));
+            return new StrikeTaken(true, false, open
+                ? string.Create(CultureInfo.InvariantCulture, $"cut through bower {creature.Id}'s membrane: it opened")
+                : string.Create(CultureInfo.InvariantCulture, $"struck bower {creature.Id}'s membrane: {state.Blows}/{fixture.Blows}"));
+        }) { Holds = true, CanMiss = false };
     }
 
     /// <summary>

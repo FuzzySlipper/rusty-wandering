@@ -33,7 +33,7 @@ internal static class HerdRuns
         ("sivatherium", 45, "DE3E4429CB4AF2F1"),
     ];
 
-    private const string AlwaysLost = "C1C1C62D4162765C";
+    private const string AlwaysLost = "B423C5E7EAF2FC4A";
 
     /// <summary>Run B for one kind.</summary>
     internal static void Run(Grounds grounds, string kind, double notices, string always)
@@ -77,19 +77,11 @@ internal static class HerdRuns
     {
         const string Herd = "hipparion@-1,-1#0";
         using Pasture field = new(grounds, "C-losses");
-        Vector2 herd = new(-528, -265), away = new(500, 100);
+        Vector2 home = new(-528, -265), away = new(500, 100);
         bool Awake() => field.Seen.Any(one => one.Herd == Herd);
         void Visit(int kills)
         {
-            // Its range is wider than an awake herd is seen from, so it is looked for round its home.
-            foreach (Vector2 off in new Vector2[] { new(0, 0), new(250, 0), new(-250, 0), new(0, 250), new(0, -250) })
-            {
-                field.Put(herd + off);
-                field.Stand(1);
-                if (Awake()) break;
-            }
-
-            field.Note(Awake() ? "the herd is found" : "no herd is found");
+            Find(field, Herd, home);
             for (int i = 0; i < kills && Awake(); i++)
             {
                 field.Slay(field.Seen.First(one => one.Herd == Herd));
@@ -121,15 +113,26 @@ internal static class HerdRuns
         field.Finish(AlwaysLost);
     }
 
+    /// <summary>The player looks for a herd of the world round its home, since its range is wider than an awake herd is seen from.</summary>
+    internal static bool Find(Pasture field, string herd, Vector2 home)
+    {
+        bool Awake() => field.Seen.Any(one => one.Herd == herd);
+        foreach (Vector2 off in new Vector2[] { new(0, 0), new(250, 0), new(-250, 0), new(0, 250), new(0, -250) })
+        {
+            field.Put(home + off);
+            field.Stand(1);
+            if (Awake()) break;
+        }
+
+        field.Note(Awake() ? "the herd is found" : "no herd is found");
+        return Awake();
+    }
+
     /// <summary>A cave's animals are lost, the cave is let go and taken up again, and at last grown afresh.</summary>
     private static void Cave(Pasture field)
     {
-        const string Key = "cave:1,2";
-        Vector2 at = Pasture.Field;
-        Vector3 Floor(float x, float z) => new(at.X + x, 0, at.Y + z);
-        CaveSites cave = new(Key, [Floor(0, 0)], [Floor(30, 0), Floor(0, 30), Floor(40, 40)], [], [Floor(20, 20), Floor(50, 10), Floor(10, 50), Floor(60, 60)],
-            new Dictionary<CaveHabitat, IReadOnlyList<Vector3>>());
-        field.Put(at);
+        CaveSites cave = CaveUnder(Pasture.Field);
+        field.Put(Pasture.Field);
         field.Caves = [cave];
         field.Stand(2);
         IReadOnlyList<(string Home, string Kind, int Left, double? Since)> homes = [];
@@ -157,11 +160,19 @@ internal static class HerdRuns
         field.Stand(2);
         Homes("and after the game was closed");
         field.Caves = [];
-        field.Tell(wildlife => wildlife.ForgetCave(Key));
+        field.Tell(wildlife => wildlife.ForgetCave(cave.Key));
         field.Stand(2);
         field.Caves = [cave];
         field.Stand(2);
         Homes("and grown afresh");
+    }
+
+    /// <summary>A cave with a mouth and floors enough for a home or two, as the dungeon would tell of it.</summary>
+    internal static CaveSites CaveUnder(Vector2 at)
+    {
+        Vector3 Floor(float x, float z) => new(at.X + x, 0, at.Y + z);
+        return new CaveSites("cave:1,2", [Floor(0, 0)], [Floor(30, 0), Floor(0, 30), Floor(40, 40)], [], [Floor(20, 20), Floor(50, 10), Floor(10, 50), Floor(60, 60)],
+            new Dictionary<CaveHabitat, IReadOnlyList<Vector3>>());
     }
 
     /// <summary>The player is put where the herd is, beyond where it notices them; one gone too far for that is found where it is.</summary>

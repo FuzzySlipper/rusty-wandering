@@ -19,15 +19,21 @@ using CraftSurvive.Game.Tests;
 const ulong Seed = 0x5EED_10567UL;
 const double Tick = 0.1;
 WildlifeCatalog catalog = WildlifeKinds.Parse(ReadKinds());
-int nextId = 0;
-int NextId() => ++nextId;
 
 // A herd woken at a point, awake from the given time of day.
 WildlifeHerd Herd(string kindId, Vector2 at, int count, string key = "test")
 {
-    WildlifeKind kind = catalog.Kind(kindId);
-    return WildlifeRules.Wake(new HerdRecord(key, kind.Id, at, count), kind, catalog, Seed, at, count, NextId);
+    return Woken(catalog.Kind(kindId), at, count, key);
 }
+
+// The herd's first so many animals, in their places about a point.
+WildlifeHerd Woken(WildlifeKind kind, Vector2 at, int count, string key, Func<Vector2, bool>? excluded = null) =>
+    new(new HerdRecord(key, kind.Id, at, count), kind, [.. WildlifeRules.Places(key, kind, catalog.Behaviour, Seed, at, [.. Enumerable.Range(0, count)], excluded).Select(place =>
+    {
+        WildlifeMember member = WildlifeRules.Animal(kind, catalog.Variety, Seed, key, place.Number);
+        (member.Position, member.Slot) = (place.Position, place.Slot);
+        return member;
+    })]);
 
 // Runs a herd for some seconds, the player standing where the function says at each moment.
 void Run(WildlifeHerd herd, double seconds, WorldTime start, Func<double, Vector2?> player, Action<double>? each = null, Vector2? water = null)
@@ -420,7 +426,7 @@ Check.Section("hostile animals", () =>
     Check.That(Vector2.Distance(pairPlace, leaderSpot) > 1.0 && Math.Abs(pairPlace.Length() - Halt) < 1e-4, "a pair with no pack stands apart too");
 
     HerdRecord den = new("runners", runner.Id, Vector2.Zero, 3), other = new("others", runner.Id, Vector2.Zero, 1);
-    WildlifeMember Runner(int id) => WildlifeRules.Wake(den, runner, catalog, 7, Vector2.Zero, 1, () => id).Leader;
+    WildlifeMember Runner(int number) => WildlifeRules.Animal(runner, catalog.Variety, 7, den.Key, number);
     Dictionary<int, Hunter> packed = new()
     {
         [1] = new Hunter(runner, den, Runner(1), 0),
@@ -438,9 +444,9 @@ Check.Section("hostile animals", () =>
     Check.That(HunterRules.Alerted([1], packed, alarms, pack.AlarmSeconds / 2, OutOfSight).SetEquals([1]), "a line beyond sight does not renew a call, so it dies away");
     Check.That(alarms.Count == 0, "a dead call leaves nothing behind");
 
-    WildlifeMember second = WildlifeRules.Wake(den, runner, catalog, 7, Vector2.Zero, 1, () => 1, null, 1).Leader;
-    WildlifeMember first = WildlifeRules.Wake(den, runner, catalog, 7, Vector2.Zero, 1, () => 2).Leader;
-    Check.That(first.Coat != second.Coat || first.Size != second.Size, "animals of a pack differ by their place in it");
+    WildlifeMember first = Runner(0), second = Runner(1), again = Runner(1);
+    Check.That(first.Coat != second.Coat || first.Size != second.Size, "animals of a pack differ by their number in it");
+    Check.That(again.Coat == second.Coat && again.Size == second.Size && again.Yaw == second.Yaw, "and the one with a number is the same whenever it is met");
 
     // Each body routes on a grid of its own (#10925): the gaunt and the axe-beak are different capsules, so different grids.
     WildlifeCapsule gauntBody = catalog.SizeClasses[catalog.Kind("gaunt").Body.SizeClass], beakBody = catalog.SizeClasses[beak.Body.SizeClass];
@@ -499,7 +505,7 @@ Check.Section("hostile animals", () =>
     Check.That(hunt.HaltMetres > capsule.Radius, "it halts clear of its own capsule");
 
     Hunter Fresh() => new(gaunt, new HerdRecord("gaunt@test", "gaunt", Vector2.Zero, 1),
-        new WildlifeMember(1, Vector2.Zero, Vector2.Zero, CombatantState.Fresh(gaunt.MaximumHealth, gaunt.Defence)));
+        new WildlifeMember("gaunt@test", 0));
     const double Runs = 3.7, Threat = 2.4, Step = 1d / 60;
 
     Hunter hunter = Fresh();
@@ -632,7 +638,7 @@ Check.Section("alarm spread", () =>
     Dictionary<int, double> fled = [];
     Run(band, 10, Morning, _ => player, t =>
     {
-        foreach (WildlifeMember m in band.Members.Where(m => m.Stage == Wariness.Respond)) fled.TryAdd(m.Id, t);
+        foreach (WildlifeMember m in band.Members.Where(m => m.Stage == Wariness.Respond)) fled.TryAdd(m.Number, t);
     });
     Check.That(fled.Count == band.Members.Count, $"the whole band must take flight, not only those the player pressed ({fled.Count}/{band.Members.Count})");
     double first = fled.Values.Min();
@@ -739,7 +745,7 @@ Check.Section("bodies", () =>
     // What the herd's state calls for.
     // A herd of grown animals, so the checks below are about the clips and not the young.
     WildlifeKind grown = kind with { Young = null };
-    WildlifeHerd herd = WildlifeRules.Wake(new HerdRecord("clips", kind.Id, Vector2.Zero, 3), grown, catalog, Seed, Vector2.Zero, 3, NextId);
+    WildlifeHerd herd = Woken(grown, Vector2.Zero, 3, "clips");
     WildlifeMember one = herd.Members[1];
     herd.Activity = WildlifeActivity.Graze;
     Check.Equal(WildlifeClipRole.Graze, WildlifeClips.Want(one, herd, rig), "a standing grazer feeds");
@@ -838,22 +844,16 @@ Check.Section("bodies", () =>
     Check.That(!WildlifeClips.FeetHold(at, facing, at, Quaternion.Concatenate(Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.1f), facing), animation), "and one pitching to the ground");
     Check.That(!WildlifeClips.FeetHold(at, facing, at - new Vector3(1024, 0, 0), facing, animation), "and one the world's origin moved out from under");
 
-    // Ids are recycled: a body belongs to the animal it was made for, not to the number.
+    // A body belongs to the animal it was made for, and to no other of its name.
     List<string> retired = [];
     OwnedBodies<string> owned = new();
-    WildlifeMember Animal(int id) => new(id, Vector2.Zero, Vector2.Zero, default);
-    void Retire(string body) => retired.Add(body);
-    WildlifeMember sloth = Animal(7), goat = Animal(7), later = Animal(7);
-    Check.Equal("sloth", owned.Take(sloth, () => "sloth", Retire), "an animal gets a body");
-    Check.Equal("sloth", owned.Take(sloth, () => "another", Retire), "and keeps it");
-    // The sloth sleeps and a placeholder takes its id: it draws no body, and is not among the owners.
-    owned.Keep(new HashSet<WildlifeMember>(), Retire);
-    Check.That(retired.SequenceEqual(["sloth"]) && owned.Count == 0, "a sloth whose id went to a placeholder has its body retired");
-    Check.Equal("calf", owned.Take(later, () => "calf", Retire), "and the id serves the next animal afresh");
-    Check.Equal("adult", owned.Take(goat, () => "adult", Retire), "another animal under the id gets a body of its own");
-    Check.That(retired.SequenceEqual(["sloth", "calf"]), "the old owner's is retired first, not handed on");
-    owned.Keep(new HashSet<WildlifeMember> { goat }, Retire);
-    Check.That(owned.Count == 1 && retired.Count == 2, "a body with its owner awake stays");
+    WildlifeMember sloth = new("sloths", 0), again = new("sloths", 0);
+    Check.Equal("sloth", owned.Take(sloth, () => "sloth"), "an animal gets a body");
+    Check.Equal("sloth", owned.Take(sloth, () => "another"), "and keeps it");
+    Check.That(owned.Find(again) is null, "the same animal come again later has none yet");
+    Check.Equal("later", owned.Take(again, () => "later"), "and gets one of its own");
+    owned.Keep(new HashSet<WildlifeMember> { again }, retired.Add);
+    Check.That(retired.SequenceEqual(["sloth"]) && owned.Count == 1 && owned.Find(sloth) is null, "the one that went has its body retired, and the one here keeps its own");
 
     // An object number goes round before it comes back: the last snapshot still holds a retired body's.
     CyclingSlots slots = new(3);
@@ -943,7 +943,7 @@ Check.Section("water and ledges", () =>
 
     // A hurt beaver still takes to the water: it does not turn into a lone runner.
     WildlifeMember hurt = Herd("giant-beaver", new Vector2(0, 0), 1, "hurt").Members[0];
-    hurt.Combat = hurt.Combat with { Health = 1 };
+    hurt.HealthLeft = 0.01;
     Check.Equal(PressedResponse.TakeToWater, WildlifeRules.Response(hurt, catalog.Kind("giant-beaver")), "a hurt beaver makes for the water");
 
     // A goat springs at a rise too steep to walk, and lands before it springs again.
@@ -1001,8 +1001,7 @@ Check.Section("hurt", () =>
     Vector2 crowd = herd.Leader.Position + new Vector2(5, 0);
     Run(herd, 10, Midnight, _ => crowd);
     Check.Equal(PressedResponse.Stand, WildlifeRules.Response(sloth, kind), "a whole sloth stands");
-    int bad = (int)(sloth.Combat.MaximumHealth * kind.Senses.FleeBelowHealth) - 1;
-    sloth.Combat = sloth.Combat with { Health = bad };
+    sloth.HealthLeft = kind.Senses.FleeBelowHealth - 0.01;
     Check.Equal(PressedResponse.Flee, WildlifeRules.Response(sloth, kind), "a badly hurt sloth runs");
     double before = Vector2.Distance(sloth.Position, crowd);
     Run(herd, 6, Midnight, _ => crowd);
@@ -1016,7 +1015,7 @@ Check.Section("hurt", () =>
 
     // A hurt glyptodon stays in its shell.
     WildlifeHerd shell = Herd("glyptodon", Vector2.Zero, 1, "shell");
-    shell.Leader.Combat = shell.Leader.Combat with { Health = 1 };
+    shell.Leader.HealthLeft = 0.01;
     Check.Equal(PressedResponse.Hunker, WildlifeRules.Response(shell.Leader, shell.Kind), "a shell is no place to run from");
     Check.That(catalog.Kind("mammoth").Senses.FleeBelowHealth > 0 && catalog.Kind("entelodont").Senses.FleeBelowHealth > 0, "the other kinds that hold their ground break too");
 });
@@ -1043,7 +1042,7 @@ Check.Section("young", () =>
 
     WildlifeHerd herd = YoungHerd(7, "playful");
     WildlifeMember calf = herd.Members.First(member => member.Young);
-    Check.That(calf.Combat.MaximumHealth < kind.MaximumHealth / 2, "the young are weaker");
+    Check.That(WildlifeRules.MostHealth(kind, young: true) < kind.MaximumHealth / 2 && WildlifeRules.MostHealth(kind, young: false) == kind.MaximumHealth, "the young are weaker");
     Check.That(young.Loot.Entries.All(entry => entry.Maximum <= kind.Loot.Entries.First(adult => adult.ItemId == entry.ItemId).Maximum / 2 + 1), "and yield less");
 
     // Among the adults they move faster, and they change direction, and stop.
@@ -1162,10 +1161,10 @@ Check.Section("region seeding", () =>
     Vector2 town = new(-1500, 2500);
     const double Sanctuary = 160;
     bool Excluded(double x, double z) => Vector2.Distance(new Vector2((float)x, (float)z), town) < Sanctuary;
-    WildlifeLedger ledger = new(catalog, Seed, BiomeAt, Excluded);
-    List<HerdRecord> nearTown = [.. ledger.HomesWithin(town.X, town.Y, 3000)];
+    WildlifeHomes homes = new(catalog, Seed, BiomeAt, Excluded);
+    List<HerdRecord> nearTown = [.. homes.HomesWithin(town.X, town.Y, 3000)];
     Check.That(nearTown.Count > 0 && nearTown.All(h => Vector2.Distance(h.Home, town) >= Sanctuary), "no herd makes its home in a town's sanctuary");
-    Check.That(ledger.HomesWithin(town.X, town.Y, 3000).First() == nearTown[0], "the ledger keeps a seeded herd, so what happens to it lasts");
+    Check.That(homes.HomesWithin(town.X, town.Y, 3000).First() == nearTown[0], "a herd's home is found again where it was");
 
     // Waking: a herd wakes where its range puts it for the time of day, the same each time.
     HerdRecord herd = nearTown[0];
@@ -1201,8 +1200,7 @@ Check.Section("sanctuary", () =>
 
     WildlifeHerd Beside(string kindId, Vector2 at, int count, string key)
     {
-        WildlifeKind kind = catalog.Kind(kindId);
-        return WildlifeRules.Wake(new HerdRecord(key, kind.Id, at, count), kind, catalog, Seed, at, count, NextId, Inside);
+        return Woken(catalog.Kind(kindId), at, count, key, Inside);
     }
 
     // A herd woken right on the edge: the slots that fall inside are drawn out of it.
@@ -1244,54 +1242,38 @@ Check.Section("sanctuary", () =>
     Check.Equal(0, Intrusions(calm, 120, Morning with { DayFraction = 19.0 / 24 }, _ => null), "and it does not walk back in");
 });
 
-Check.Section("population", () =>
+Check.Section("who is left of a herd", () =>
 {
-    const double RecoveryDays = 12;
-    HerdRecord herd = new("ledger", "ground-sloth", Vector2.Zero, 6);
-    Check.Equal(6, herd.Alive(0, RecoveryDays), "a herd starts at its founding size");
-    herd.Kill(10, RecoveryDays);
-    Check.Equal(5, herd.Alive(10, RecoveryDays), "a kill takes one from the herd");
-    Check.Equal(5, herd.Alive(21.9, RecoveryDays), "nothing comes back before the recovery days are up");
-    Check.Equal(6, herd.Alive(22, RecoveryDays), "one comes back after the recovery days");
-    herd.Kill(14, RecoveryDays);
-    herd.Kill(15, RecoveryDays);
-    Check.Equal(3, herd.Alive(15, RecoveryDays), "three kills in a few days leave three");
-    Check.Equal(4, herd.Alive(22, RecoveryDays), "recovery counts on from the first loss, one at a time");
-    Check.Equal(5, herd.Alive(34, RecoveryDays), "a second comes back a recovery period later");
-    Check.Equal(6, herd.Alive(1000, RecoveryDays), "a herd never recovers past its founding size");
-    HerdRecord wiped = new("wiped", "glyptodon", Vector2.Zero, 2);
-    wiped.Kill(1, RecoveryDays);
-    wiped.Kill(1, RecoveryDays);
-    wiped.Kill(1, RecoveryDays);
-    Check.Equal(0, wiped.Alive(1, RecoveryDays), "a herd killed out has none, and a further kill takes nothing");
-    Check.Equal(1, wiped.Alive(13, RecoveryDays), "even a herd killed out comes back, slowly");
+    // Whoever is left keeps their number, and with it their looks; the places go round by the order they stand in.
+    WildlifeKind kind = catalog.Kind("ground-sloth");
+    int[] whole = [.. Enumerable.Range(0, 10)];
+    int[] YoungOf(string key) => [.. whole.Where(number => WildlifeRules.Animal(kind, catalog.Variety, Seed, key, number).Young)];
+    string herd = Enumerable.Range(0, 100).Select(n => $"left {n}").First(key => YoungOf(key) is [1, _, ..]);
+    int[] young = YoungOf(herd);
+    IReadOnlyList<HerdPlace> Places(params int[] numbers) => WildlifeRules.Places(herd, kind, catalog.Behaviour, Seed, Vector2.Zero, numbers);
+    IReadOnlyList<HerdPlace> all = Places(whole);
+    Check.That(all[0].Number == 0 && all[0].Position == Vector2.Zero && all.Select(place => place.Number).Order().SequenceEqual(whole), "a whole herd is led by its first, and everyone has a place");
+    int heir = whole.First(number => number > 0 && !young.Contains(number));
+    int[] rest = [.. whole.Skip(1)];
+    IReadOnlyList<HerdPlace> bereft = Places(rest);
+    Check.That(bereft[0].Number == heir && bereft.Select(place => place.Number).Order().SequenceEqual(rest), "without its first, the next grown one leads");
+    Check.That(bereft.Select(place => place.Slot).SequenceEqual(all.Take(9).Select(place => place.Slot)), "and the herd stands as one of its size does");
+    Check.Equal(young[0], Places(young)[0].Number, "only orphans are led by a young one");
+    Check.Equal(0, Places().Count, "nobody stands where nobody is left");
+});
 
-    // A session's losses carry to the next: a new ledger over the same world holds the same herds, as hunted.
-    MapBiome Grass(double x, double z) => MapBiome.Grassland;
-    double size = catalog.Placement.RegionMetres;
-    WildlifeLedger first = new(catalog, Seed, Grass);
-    List<HerdRecord> near = [.. first.HomesWithin(0, 0, size * 4)];
-    HerdRecord hunted = near[0], untouched = near[1];
-    double recovery = catalog.Kind(hunted.KindId).Population.RecoveryDays;
-    hunted.Kill(100, recovery);
-    hunted.Kill(100.5, recovery);
-    IReadOnlyList<HerdLoss> saved = first.Losses(101);
-    Check.Equal(1, saved.Count, "only a herd short of animals is saved");
-    Check.Equal(HerdLoss.IdOf(hunted.Key), saved[0].Herd, "the saved loss names the hunted herd");
-
-    WildlifeLedger second = new(catalog, Seed, Grass);
-    second.Restore(saved);
-    Check.Equal(saved.Count, second.Losses(101).Count, "a loss in a region not yet seeded is kept for the next save");
-    HerdRecord again = second.HomesWithin(0, 0, size * 4).First(herd => herd.Key == hunted.Key);
-    Check.Equal(hunted.Founding - 2, again.Alive(101, recovery), "a hunted herd is still hunted next session");
-    Check.Equal(hunted.Founding - 1, again.Alive(100 + recovery, recovery), "and its recovery runs on from the same day");
-    Check.Equal(hunted.Founding, again.Alive(100 + (2 * recovery), recovery), "until it is whole");
-    Check.Equal(untouched.Founding, second.HomesWithin(0, 0, size * 4).First(herd => herd.Key == untouched.Key).Alive(101, recovery), "other herds are untouched");
-    Check.Equal(0, second.Losses(100 + (2 * recovery)).Count, "a herd that has recovered drops out of the save");
-
-    WildlifeLedger other = new(catalog, Seed, Grass);
-    other.Place(catalog.Kind("ground-sloth"), Vector2.Zero, 4).Kill(1, recovery);
-    Check.Equal(0, other.Losses(1).Count, "a herd placed by live debug is in no population and is not saved");
+Check.Section("homes", () =>
+{
+    // The same world has the same homes; a herd placed by a test is in none of its regions and only passes through.
+    WildlifeHomes Fresh() => new(catalog, Seed, (_, _) => MapBiome.Grassland);
+    double reach = catalog.Placement.RegionMetres * 4;
+    WildlifeHomes first = Fresh();
+    IEnumerable<(string, Vector2, int)> Named(WildlifeHomes homes) => homes.HomesWithin(0, 0, reach).Select(home => (home.Key, home.Home, home.Founding));
+    Check.That(Named(first).Any() && Named(first).SequenceEqual(Named(Fresh())), "a world has the same herds at the same homes each session");
+    HerdRecord placed = first.Place(catalog.Kind("ground-sloth"), Vector2.Zero, 4);
+    Check.That(placed.Passing && first.Placed.Contains(placed), "a herd placed by live debug only passes through");
+    Check.That(first.HomesWithin(0, 0, reach).Where(home => home.Passing).SequenceEqual([placed]), "the world's own herds are here to stay");
+    Check.That(catalog.Kinds.All(kind => kind.ExperienceAward > 0), "an animal of any kind is worth something to the player who kills it");
 });
 
 Check.Section("cave animals", () =>
@@ -1388,50 +1370,30 @@ Check.Section("cave animals", () =>
         "the same cave gives the same homes");
     Check.That(homes.Select(home => home.Key).Distinct().Count() == homes.Count, "each home has its own key");
 
-    // The ledger holds a cave's homes like a region's: found near the player, and a loss kept while the cave is let go.
-    WildlifeLedger ledger = new(catalog, Seed, (_, _) => MapBiome.Grassland);
-    ledger.AddCave(sites.Key, homes);
-    Check.That(ledger.HomesWithin(30, 10, 40).Any(home => home.KindId == "draft-hound"), "a cave home is found near the player");
-    // R10876-3: a hunter still holds its home's record while its cave is let go (the player in a dungeon, or gone far off) and
-    // taken up again from a fresh seeding. Its death must count against the record the ledger finds and saves.
+    // A cave's homes are found like a region's, near the player and while the cave is held.
+    WildlifeHomes held = new(catalog, Seed, (_, _) => MapBiome.Grassland);
+    held.AddCave(sites.Key, homes);
+    Check.That(held.HomesWithin(30, 10, 40).Any(home => home.KindId == "draft-hound"), "a cave home is found near the player");
+    // R10876-3: a hunter still holds its home while its cave is let go (the player in a dungeon, or gone far off) and taken
+    // up again from a fresh seeding: it is the same home, wherever it had been moved to.
     HerdRecord hound = homes.First(home => home.KindId == "draft-hound");
-    double recovery = catalog.Kind("draft-hound").Population.RecoveryDays;
-    ledger.RemoveCave(sites.Key);
-    Check.That(!ledger.HomesWithin(30, 10, 40).Any(home => home.KindId == "draft-hound"), "a cave let go holds no homes near the player");
+    held.RemoveCave(sites.Key);
+    Check.That(!held.HomesWithin(30, 10, 40).Any(home => home.KindId == "draft-hound"), "a cave let go holds no homes near the player");
     IReadOnlyList<HerdRecord> again = CaveFauna.Homes(sites, catalog, Seed);
-    IReadOnlyList<HerdRecord> held = ledger.AddCave(sites.Key, again);
-    Check.That(held.Contains(hound) && !held.Intersect(again).Any(), "a cave taken up again takes back its own records, not the fresh seeding's");
-    HerdRecord found = ledger.HomesWithin(30, 10, 40).First(home => home.Key == hound.Key);
-    Check.That(ReferenceEquals(found, hound), "the home found near the player is the very record its hunter holds");
-    for (int i = 0; i < hound.Founding; i++) hound.Kill(10, recovery);
-    Check.Equal(0, found.Alive(10, recovery), "the hunter's deaths count against the ledger's record: none left, so no replacement wakes");
-    Check.That(ledger.Losses(10).Any(loss => loss.Herd == HerdLoss.IdOf(hound.Key) && loss.Lost == hound.Founding), "and the saved losses carry them");
-    ledger.RemoveCave(sites.Key);
-    Check.That(ledger.Losses(10).Any(loss => loss.Herd == HerdLoss.IdOf(hound.Key) && loss.Lost == hound.Founding), "a cave let go still has its losses saved");
-    HerdRecord dormantKill = homes.First(home => home.KindId == "mouldback");
-    dormantKill.Kill(10, catalog.Kind("mouldback").Population.RecoveryDays);
-    Check.That(ledger.Losses(10).Any(loss => loss.Herd == HerdLoss.IdOf(dormantKill.Key)), "a death while its cave is let go is saved too");
-    ledger.AddCave(sites.Key, CaveFauna.Homes(sites, catalog, Seed));
-    Check.Equal(dormantKill.Founding - 1, ledger.HomesWithin(5, 40, 40).First(home => home.Key == dormantKill.Key).Alive(10, catalog.Kind("mouldback").Population.RecoveryDays),
-        "and the cave taken up again counts it");
-    // #10924: a cave regenerated afresh for a test forgets its records, held or kept, and takes the fresh seeding's.
-    ledger.RemoveCave(sites.Key);
-    ledger.ForgetCave(sites.Key);
+    (IReadOnlyList<HerdRecord> back, bool afresh) = held.AddCave(sites.Key, again);
+    Check.That(back.Contains(hound) && !back.Intersect(again).Any() && !afresh, "a cave taken up again takes back its own homes, not the fresh seeding's");
+    Check.That(ReferenceEquals(held.HomesWithin(30, 10, 40).First(home => home.Key == hound.Key), hound), "the home found near the player is the very one its hunter holds");
+    // #10924: a cave regenerated afresh for a test forgets its homes, held or kept, and takes the fresh seeding's, whose herds
+    // begin whole.
+    held.RemoveCave(sites.Key);
+    held.ForgetCave(sites.Key);
     IReadOnlyList<HerdRecord> fresh = CaveFauna.Homes(sites, catalog, Seed);
-    Check.That(ReferenceEquals(ledger.AddCave(sites.Key, fresh), fresh), "a cave forgotten while let go takes the fresh homes when taken up again");
-    ledger.ForgetCave(sites.Key);
-    Check.That(!ledger.Caves.Contains(sites.Key) && !ledger.CaveHomes.Any(), "a held cave forgotten holds no homes");
-    // A loss saved before this session is dropped by a cave forgotten afresh, and taken up by one seeded as usual.
-    WildlifeLedger saved = new(catalog, Seed, (_, _) => MapBiome.Grassland);
-    saved.Restore([new HerdLoss(HerdLoss.IdOf(hound.Key), hound.Founding, 10)]);
-    saved.ForgetCave(sites.Key);
-    saved.AddCave(sites.Key, CaveFauna.Homes(sites, catalog, Seed));
-    Check.Equal(hound.Founding, saved.CaveHomes.First(home => home.Key == hound.Key).Alive(10, recovery), "a cave forgotten afresh comes back whole, its saved losses dropped");
-    Check.That(!saved.Losses(10).Any(loss => loss.Herd == HerdLoss.IdOf(hound.Key)), "and those losses are no longer saved");
-    WildlifeLedger usual = new(catalog, Seed, (_, _) => MapBiome.Grassland);
-    usual.Restore([new HerdLoss(HerdLoss.IdOf(hound.Key), hound.Founding, 10)]);
-    usual.AddCave(sites.Key, CaveFauna.Homes(sites, catalog, Seed));
-    Check.Equal(0, usual.CaveHomes.First(home => home.Key == hound.Key).Alive(10, recovery), "a cave seeded as usual takes up its saved losses");
+    (back, afresh) = held.AddCave(sites.Key, fresh);
+    Check.That(ReferenceEquals(back, fresh) && afresh, "a cave forgotten while let go takes the fresh homes when taken up again, whole");
+    Check.That(!held.AddCave(sites.Key, fresh).Fresh, "and is made whole once");
+    held.ForgetCave(sites.Key);
+    Check.That(!held.Caves.Contains(sites.Key) && !held.CaveHomes.Any(), "a held cave forgotten holds no homes");
+    Check.That(!new WildlifeHomes(catalog, Seed, (_, _) => MapBiome.Grassland).AddCave(sites.Key, fresh).Fresh, "a cave seeded as usual keeps what its herds have lost");
 
     // The small creatures (#10876; Patch: no colliders, no combat): none is a wildlife kind, so no body, capsule or swing finds one.
     Check.That(catalog.CaveAmbient.Select(kind => kind.Id).Order().SequenceEqual(new[] { "blindfish", "drift-grazer", "mound-shrew" }), "the three small cave creatures load");
@@ -1442,9 +1404,8 @@ Check.Section("cave animals", () =>
     Check.That(!ambient.Any(home => home.Kind.Id == "mound-shrew"), "a cave without the inverted grove has no mound-shrews");
 
     // They wander, and slip away from a player who comes near, hiding while the player stays.
-    int ambientIds = 5000;
     CaveAmbience ambience = new(Seed, (x, z, from) => -88f);
-    Check.Equal(0, ambience.Add(ambient, () => ++ambientIds).Count, "every small creature finds its floor");
+    Check.Equal(0, ambience.Add(ambient).Count, "every small creature finds its floor");
     CaveAmbient grazer = ambience.Creatures.First(c => c.Home.Kind.Id == "drift-grazer");
     Vector3 far = new(500, 0, 500);
     Vector2 began = grazer.Member.Position;
@@ -1459,12 +1420,13 @@ Check.Section("cave animals", () =>
     Check.That(grazer.Member.Under, "having run a while it slips out of sight");
     for (int i = 0; i < 5; i++) ambience.Update(far, Tick);
     Check.That(!grazer.Member.Under, "and comes out once the player has gone");
-    Check.Equal(ambience.Creatures.Count, ambience.Remove(c => c.Home.Cave == sites.Key).Count, "a cave let go takes its small creatures with it");
+    ambience.Remove(c => c.Home.Cave == sites.Key);
+    Check.Equal(0, ambience.Creatures.Count, "a cave let go takes its small creatures with it");
 
     // Hunter rules for a cave's ways: a display first, however near; then its search and rest shown.
     WildlifeKind hummock = catalog.Kind("hummock");
     Hunter Of(WildlifeKind kind) => new(kind, new HerdRecord("cave@test", kind.Id, Vector2.Zero, 1),
-        new WildlifeMember(1, Vector2.Zero, Vector2.Zero, CombatantState.Fresh(kind.MaximumHealth, kind.Defence)));
+        new WildlifeMember("cave@test", 0));
     Hunter displaying = Of(hummock);
     HunterRules.Advance(displaying, CreatureState.Attacking, 1, 9, 1d / 60);
     Check.That(displaying.Holding && Math.Abs(displaying.ThreatSeconds - hummock.Hunt!.Display!.Seconds) < 1e-9, "a cave hunter shows its display for its own while, even with the player in reach");
@@ -1811,7 +1773,7 @@ Check.Section("fog foes", () =>
 
     // A floating hunter is not falling or hanging: it swims while lifted, and a swing measures from its lowest point.
     HerdRecord sump = new("sump", needle.Id, Vector2.Zero, 1);
-    WildlifeMember eel = WildlifeRules.Wake(sump, needle, catalog, 7, Vector2.Zero, 1, () => 1).Leader;
+    WildlifeMember eel = WildlifeRules.Animal(needle, catalog.Variety, 7, sump.Key, 0);
     Hunter swimmer = new(needle, sump, eel);
     eel.Lift = (float)fog.FloatMetres;
     Check.That(swimmer.Floats && !swimmer.Falling && !swimmer.Holding, "a fog foe swims while lifted, as no falling animal does");
@@ -2722,12 +2684,11 @@ Check.Section("debug holds", () =>
     Check.That(grazing.Period == period && grazing.Activity == WildlifeActivity.Drift, "release changes nothing of the herd's, in the same period");
     Check.That(sitter.Position != sat, "and the animal released goes with its herd again");
 
-    // R10926-4: a pick is the animal itself, not its id: an animal woken later under a freed id is not it.
-    WildlifeHerd first = WildlifeRules.Wake(new HerdRecord("pick-a", "hipparion", Vector2.Zero, 1), catalog.Kind("hipparion"), catalog, Seed, Vector2.Zero, 1, () => 77);
-    HerdPick pick = new(77, "hipparion", first.Leader);
+    // R10926-4: a pick is the animal itself: the same one come again after its herd has slept is not it.
+    WildlifeHerd first = Herd("hipparion", Vector2.Zero, 1, "pick");
+    HerdPick pick = new(first.Leader.Name, "hipparion", first.Leader);
     Check.That(HerdPick.Find([first], pick) is not null, "a picked animal is found while it is awake");
-    WildlifeHerd second = WildlifeRules.Wake(new HerdRecord("pick-b", "hipparion", new Vector2(50, 0), 1), catalog.Kind("hipparion"), catalog, Seed, new Vector2(50, 0), 1, () => 77);
-    Check.That(HerdPick.Find([second], pick) is null, "once its herd has gone, another hipparion given its id is not it");
+    Check.That(HerdPick.Find([Herd("hipparion", Vector2.Zero, 1, "pick")], pick) is null, "once its herd has gone and come again, it is picked no more");
 
     WildlifeHerd resting = Herd("hipparion", Vector2.Zero, 3, "rest");
     WildlifeRules.Begin(resting, WildlifeActivity.Rest, Morning);

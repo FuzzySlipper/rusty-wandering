@@ -1,4 +1,5 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
@@ -31,11 +32,15 @@ internal sealed class Arena : IDisposable
     /// <summary>A player striking comes this near first, and strikes from there.</summary>
     private const float StrikeFromMetres = 1.9f;
 
+    /// <summary>What reaches a body high over the player.</summary>
+    internal const string Gun = WeaponCatalog.PepperboxRevolverId;
+
     private static readonly KeyboardControl[] WalkKeys = [KeyboardControl.KeyW, KeyboardControl.ShiftLeft];
 
     private readonly Grounds grounds;
     private readonly Recording recording;
     private readonly HallSpace space;
+    private readonly GameActors actors;
     private readonly HashSet<KeyboardControl> held = [];
     private readonly List<KeyboardControl> pressed = [];
     private readonly Dictionary<int, string> names = [];
@@ -48,26 +53,27 @@ internal sealed class Arena : IDisposable
     {
         this.grounds = grounds;
         recording = new Recording(run, seed: 12606);
-        (Player, Creatures, Wildlife, Combat) = grounds.Call(engine =>
+        (Player, actors, Creatures, Wildlife, Combat) = grounds.Call(engine =>
         {
             Cues cues = new();
             PlayerController player = new(engine, grounds.Terrain, grounds.Frame, grounds.Store, grounds.Ui, cues);
             player.Start();
             WalkingCreatureSpace walking = new(grounds.Terrain, grounds.Frame, () => !player.InSeparateSpace);
             CreatureModule creatures = new(engine, grounds.Terrain, player, grounds.Frame, walking, () => false, cues);
-            WildlifeModule wildlife = new(engine, grounds.Content, grounds.Store, grounds.Terrain.SaveIdentity, grounds.Terrain, player, grounds.Frame, walking,
-                () => new WorldTime(1, 0.5), cues);
-            creatures.SwingElsewhere = wildlife.PlayerSwing;
+            static WorldTime Noon() => new(1, 0.5);
+            GameActors actors = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, player, walking, Noon);
+            WildlifeModule wildlife = new(engine, grounds.Content, actors, grounds.Terrain, player, grounds.Frame, walking, Noon, cues);
             player.Barriers = creatures.Barriers;
             wildlife.Seals = creatures.SealFacts;
             creatures.Wildlife = wildlife;
             wildlife.HunterNear = creatures.AdmitHunter;
             wildlife.Hunters = creatures.HunterFacts;
-            CombatModule combat = new(engine, grounds.Content, player, creatures, grounds.Frame, cues);
+            CombatModule combat = new(engine, grounds.Content, player, creatures, new PlayerStrike(player, grounds.Terrain.Recipe.Contract.Seed, [creatures, wildlife]), grounds.Frame, cues);
+            actors.Start();
             combat.Start();
             creatures.Start();
             wildlife.Start();
-            return (player, creatures, wildlife, combat);
+            return (player, actors, creatures, wildlife, combat);
         });
         grounds.Call(_ => Player.EnterDebugRoom(Grounds.Hall));
         space = new HallSpace(Player.ActiveDebugRoom!);
@@ -248,7 +254,7 @@ internal sealed class Arena : IDisposable
     internal void Fed(double satiety = SurvivalRules.MaximumSatiety) => survival!.Set(satiety, SurvivalRules.MaximumBreathSeconds);
 
     /// <summary>The live command that strikes the player.</summary>
-    internal void StruckByCommand(int damage) => new CraftDebugModule(() => Player, () => Creatures, () => grounds.Terrain, null!).StrikePlayer(damage);
+    internal void StruckByCommand(int damage) => new CraftDebugModule(() => Player, () => "", () => grounds.Terrain, null!).StrikePlayer(damage);
 
     /// <summary>Something other than a creature hurts the player, by its own way into the game, at once or for a while, and the health before and after is written.</summary>
     internal void Hurts(string what, Action how, double seconds = 0)
@@ -274,13 +280,14 @@ internal sealed class Arena : IDisposable
         Wildlife.Dispose();
         Combat.Dispose();
         survival?.Dispose();
+        actors.Dispose();
         Player.ReturnFromSeparateSpace();
         Player.Dispose();
     });
 
     private void LookAt(CreatureModule.SeenCreature one)
     {
-        Vector3 way = one.At + new Vector3(0, one.Height * 0.5f, 0) - Player.WorldEyePosition;
+        Vector3 way = one.Chest - Player.WorldEyePosition;
         look = new Vector2(MathF.Atan2(way.X, -way.Z), MathF.Atan2(way.Y, new Vector2(way.X, way.Z).Length()));
     }
 
@@ -305,6 +312,7 @@ internal sealed class Arena : IDisposable
             Lantern.Step(step.ElapsedSeconds);
             void Creature()
             {
+                actors.Update(step);
                 Combat.Update(step);
                 survival?.Update(step);
                 Creatures.Update(step);

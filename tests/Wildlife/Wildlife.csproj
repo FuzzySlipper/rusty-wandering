@@ -15,7 +15,6 @@
     <Compile Include="$(ProductModules)Wildlife/WildlifeHerd.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/WildlifeRules.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/WildlifeRegions.cs" LinkBase="Product/Wildlife" />
-    <Compile Include="$(ProductModules)Wildlife/HerdLoss.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/CaveFauna.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/RuinSites.cs" LinkBase="Product/Wildlife" />
     <Compile Include="$(ProductModules)Wildlife/RuinLife.cs" LinkBase="Product/Wildlife" />

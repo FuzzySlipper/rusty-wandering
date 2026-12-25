@@ -91,14 +91,12 @@ internal sealed partial class CreatureModule : IProductModule
     private readonly Dictionary<string, CharacterControllerConfig> capsules = [];
     private int nextId = 1;
     private long step;
-    private long swingSequence;
     private int defeated;
     private int spawnRefusals;
     private int released;
     private bool started;
     private string perceptionStatus = "unasked";
     private string lastEvent = "not started";
-    private string lastPlayerAttack = "none";
     private string lastFailure = "none";
 
     /// <summary>Hostile creatures see this much further by night: the dark belongs to them.</summary>
@@ -349,11 +347,6 @@ internal sealed partial class CreatureModule : IProductModule
         // otherwise, whichever space the player is in; a space let go takes its creatures with it.
         ReleaseGone();
         CreatureSpace? here = PlayerSpace;
-        if (player.AttackRequested && !ExternalCombatHandlesAttacks)
-        {
-            lastPlayerAttack = PlayerAttack();
-        }
-
         Vector3 playerWorld = player.WorldPosition;
         foreach (Creature creature in roster.All)
         {
@@ -777,7 +770,7 @@ internal sealed partial class CreatureModule : IProductModule
 
     private void Admit(Creature creature, WildlifeKind kind, HerdRecord record, int order)
     {
-        hunters[creature.Id] = new Hunter(kind, record, Wildlife!.WakeHunter(record, kind, creature.Position, order), order);
+        hunters[creature.Id] = new Hunter(kind, record, Wildlife!.WakeHunter(record, kind, creature.Position, [.. hunters.Values.Where(other => other.Record.Key == record.Key).Select(other => other.Member.Number)]), order);
         // A bearer whose home's pods split not long ago wakes with them still split (#10961).
         if (kind.Hunt!.Brood is WildlifeBrood brood && podsSplit.ContainsKey(record.Key)) hunters[creature.Id].Member.WornLook = brood.SplitLook;
         hunted[record.Key] = hunted.GetValueOrDefault(record.Key) + 1;
@@ -795,9 +788,7 @@ internal sealed partial class CreatureModule : IProductModule
     {
         DrinkerGone(id, killed: false);
         ForgetCrawler(id);
-        if (!hunters.Remove(id, out Hunter? hunter)) return;
-        Unhunted(hunter.Record);
-        Wildlife?.ForgetHunter(hunter.Member);
+        if (hunters.Remove(id, out Hunter? hunter)) Unhunted(hunter.Record);
     }
 
     /// <summary>A hostile animal placed by hand, a distance east and south of the player, in no region's population.</summary>
@@ -814,12 +805,12 @@ internal sealed partial class CreatureModule : IProductModule
         if (space != walking || walking.UnderRock(feet))
         {
             // In a separate space, or under the ground (#10876), it is set down on the player's own floor, as a cave home is.
-            HerdRecord underground = new($"{kind.Id}@near#{++hunterRegions}", kind.Id, point, count) { Floor = feet.Y + 1f };
+            HerdRecord underground = new($"{kind.Id}@near#{++hunterRegions}", kind.Id, point, count) { Floor = feet.Y + 1f, Passing = true };
             PlaceCaveHunter(underground, kind, new Vector3(point.X, feet.Y + 1f, point.Y), count, space);
             return Readout();
         }
 
-        PlaceHunter(new HerdRecord($"{kind.Id}@near#{++hunterRegions}", kind.Id, point, count), kind, point, 0, HunterHomeMetres, count: count);
+        PlaceHunter(new HerdRecord($"{kind.Id}@near#{++hunterRegions}", kind.Id, point, count) { Passing = true }, kind, point, 0, HunterHomeMetres, count: count);
         return Readout();
     }
 
@@ -834,7 +825,7 @@ internal sealed partial class CreatureModule : IProductModule
         defeated = 0;
         released = 0;
         spawnRefusals = 0;
-        lastPlayerAttack = "none";
+        LastStrike = "none";
         homeRouting.Clear();
         unroutableHomes = 0;
         resitedHomes = 0;
@@ -870,103 +861,6 @@ internal sealed partial class CreatureModule : IProductModule
     }
 
     private ulong Seed => terrain.Recipe.Contract.Seed;
-
-    /// <summary>
-    /// The player's swing at the nearest creature, preferring one that is already attacking. It
-    /// resolves through the combat rules, and a defeat pays out through the player's progress.
-    /// </summary>
-    internal string PlayerAttack()
-    {
-        if (player.Vitals.IsDown)
-        {
-            return "the player is down";
-        }
-
-        // Only a creature on the player's own floor in the player's own space can be reached (R10876-2): one in a cave under
-        // the player, however near across the ground, is not a target and takes no swing from one that is.
-        CreatureSpace? here = PlayerSpace;
-        (Creature Creature, double Distance)? chosen = CreatureSimulation.MeleeTarget(
-            roster.All.Where(creature => creature.Awake && creature.Space == here).Select(creature => (creature, StandingAt(creature) + BodyOffFloor(creature))), player.WorldFeetPosition);
-        Creature? target = chosen?.Creature;
-        double best = chosen?.Distance ?? double.MaxValue;
-        // Inside a shut bower (#10963) the swing lands on its membrane; held by a fixture, on the fixture holding them.
-        if (SwingAtBower() is string atBower) return atBower;
-        if (player.Hazards.SeizedBy is int holder && roster.TryGet(holder, out Creature holding))
-        {
-            target = holding;
-            best = 0;
-        }
-
-        // A whole seal in reach (#10961) takes the swing before any creature further off.
-        if (SwingAtSeal(target is null ? double.MaxValue : best) is string atSeal) return atSeal;
-        if (target is null || best > CharacterSheet.UnarmedReachMetres)
-        {
-            // With no creature in reach, the swing may find an animal instead (#10567).
-            if (SwingElsewhere?.Invoke() is string elsewhere) return elsewhere;
-            return target is null ? "no creatures"
-                : string.Create(CultureInfo.InvariantCulture, $"out of reach: nearest {target.Id} at {best:F1}m");
-        }
-
-        // Each swing has its own scope, so two swings in one step do not share an outcome.
-        swingSequence++;
-        int roll = KeyedDraws.AttackRoll(Seed, string.Create(CultureInfo.InvariantCulture, $"player:swing:{swingSequence}"));
-        (CombatantState struck, AttackOutcome outcome) = EncounterResolutionRules.Strike(roll, player.Sheet.Unarmed, target.Combat, step);
-        if (!outcome.Hit)
-        {
-            cues.Raise(Cue.Swing);
-            return string.Create(CultureInfo.InvariantCulture, $"missed {target.Id}: roll {outcome.Roll} vs defence {outcome.Defence}");
-        }
-
-        target.Combat = struck;
-        // A blow wakes an animal lying at rest, and it knows where the player is (#10876).
-        if (target.Behavior.State is CreatureState.Resting or CreatureState.Searching && !struck.IsDown)
-        {
-            target.Behavior = target.Behavior with { State = CreatureState.Alert };
-            target.LastSeen = player.WorldFeetPosition;
-        }
-
-        if (hunters.TryGetValue(target.Id, out Hunter? struckHunter))
-        {
-            struckHunter.HurtSeconds = ClipSeconds(struckHunter, WildlifeClipRole.Hurt);
-            if (struckHunter.Kind.Hunt!.Tends && !struck.IsDown) TenderStruck(target, struckHunter);
-            if (struckHunter.Kind.Hunt.Fixture is not null && !struck.IsDown) FixtureStruck(target, struckHunter);
-            if (struckHunter.Kind.Hunt.Drinks is not null && !struck.IsDown) DrinkerStruck(target, struckHunter);
-            if (struckHunter.Kind.Hunt.Crawls is not null && !struck.IsDown) CrawlerStruck(target, struckHunter);
-        }
-        cues.RaiseAt(struck.IsDown ? Cue.Defeat : Cue.Strike,
-            SpaceOf(target).ToLocal(target.Position.X, StandingAt(target) + StruckHeightMetres, target.Position.Y));
-        if (!struck.IsDown)
-        {
-            return string.Create(CultureInfo.InvariantCulture,
-                $"hit {target.Id}: {struck.Health}/{struck.MaximumHealth} for {outcome.Damage}{(outcome.Critical ? " (critical)" : string.Empty)}");
-        }
-
-        // A carrier killed (#10966) gives back the light it drank.
-        DrinkerGone(target.Id, killed: true);
-        ForgetCrawler(target.Id);
-        if (hunters.Remove(target.Id, out Hunter? fallen))
-        {
-            Unhunted(fallen.Record);
-            Wildlife!.HunterFell(fallen, StandingAt(target), SpaceOf(target));
-        }
-
-        roster.Remove(target.Id);
-        director.Remove(target.Id);
-        presentation.Sync(roster);
-        // A fixture killed (#10963) lets go of the player, leaves no wall, and is forgotten.
-        if (fallen is not null) ForgetFixture(fallen);
-        else DropGoneFixtures();
-        defeated++;
-        EncounterReward reward = EncounterResolutionRules.Reward(
-            target.Kind.ExperienceAward,
-            target.Kind.Loot,
-            string.Create(CultureInfo.InvariantCulture, $"creature:{target.Id}"),
-            KeyedDraws.For(Seed));
-        ProgressionOutcome progression = player.Progress.Award(reward);
-        lastDefeated = target;
-        return string.Create(CultureInfo.InvariantCulture,
-            $"defeated {target.Id}; xp={progression.Experience} level={progression.Level}{(progression.Advanced ? " advanced" : string.Empty)} drops={string.Join(",", reward.Drops.Select(drop => $"{drop.ItemId}:{drop.Quantity}"))}");
-    }
 
     /// <summary>Test aid (#10876): every creature at rest wakes to the player, as if it had seen them, so a cave's whole population hunts.</summary>
     internal string RouseAll()
@@ -1083,7 +977,7 @@ internal sealed partial class CreatureModule : IProductModule
             $"defeated={defeated} items={player.Progress.ItemsCollected} experience={player.Progress.Experience} level={player.Progress.Level} ")
             + string.Create(CultureInfo.InvariantCulture,
             $"player={vitals.Health}/{vitals.MaximumHealth} defeats={vitals.Defeats} outcome={player.Vitals.Outcome(step)} ")
-            + $"attack={lastPlayerAttack} perception={perceptionStatus} failure={lastFailure}; last={lastEvent};{FogReadout()} {rows}";
+            + $"attack={LastStrike} perception={perceptionStatus} failure={lastFailure}; last={lastEvent};{FogReadout()} {rows}";
     }
 
     /// <summary>Publishes navigation around the player now and reports the publication.</summary>
@@ -1359,7 +1253,7 @@ internal sealed partial class CreatureModule : IProductModule
                     return routed;
                 }, ambushColumns, null, hunter is null ? null : creature =>
                 {
-                    HerdRecord record = new($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, creature.Position, 1);
+                    HerdRecord record = new($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, creature.Position, 1) { Passing = true };
                     Admit(creature, hunter, record, 0);
                 });
             ambushWaiting -= placed;
@@ -1374,9 +1268,6 @@ internal sealed partial class CreatureModule : IProductModule
         ambushWaiting = 0;
         ambushPlaced = 0;
     }
-
-    /// <summary>What the player's swing strikes when no creature is in reach (#10567: wildlife); null when nothing is.</summary>
-    internal Func<string?>? SwingElsewhere { get; set; }
 
     /// <summary>What a navigation projection for another body costs over the creatures' box (#10567), on a grid of its own that no creature routes on.</summary>
     internal string MeasureNavigation(CharacterControllerConfig character)

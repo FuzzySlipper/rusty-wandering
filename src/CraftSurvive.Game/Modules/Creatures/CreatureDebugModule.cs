@@ -36,10 +36,10 @@ public sealed class CreatureDebugModule : IDebugCommandModule
     [DebugCommand("craft.creatures.hunter", Description = "Assisted: places a hostile animal of a kind, or a full pack of one that hunts in packs (kind east south) from the player, in no region's population.")]
     public string Hunter(string kind, double east, double south) => creatures.PlaceHunterNear(kind, east, south);
 
-    [DebugCommand("craft.creature.spawn", Description = "Test aid (#10926): spawns any hunter or herd kind in no population - kind, count, where (here, ahead:<metres>, at:<x>,<y>,<z> on the floor under that point in caves too, home:<cave home key>) and how it starts (a hunter: default, rest, idle, hunt; a herd: default, rest, idle, flee - running now); herds stand on the floor near the point's height, cave floors too; returns the new ids (herd:<id> for a herd animal).")]
+    [DebugCommand("craft.creature.spawn", Description = "Test aid (#10926): spawns any hunter or herd kind in no population - kind, count, where (here, ahead:<metres>, at:<x>,<y>,<z> on the floor under that point in caves too, home:<cave home key>) and how it starts (a hunter: default, rest, idle, hunt; a herd: default, rest, idle, flee - running now); herds stand on the floor near the point's height, cave floors too; returns the new ids (herd:<name> for a herd animal).")]
     public string Spawn(string kind, int count, string where, string start) => creatures.Spawn(kind, count, where, start);
 
-    [DebugCommand("craft.creature.select", Description = "Test aid (#10926): selects one creature, hunter or herd animal, to inspect, watch and override - a hunter's id, herd:<id>, nearest, nearest:<kind> or looked-at (nearest the view's line); says when it is gone.")]
+    [DebugCommand("craft.creature.select", Description = "Test aid (#10926): selects one creature, hunter or herd animal, to inspect, watch and override - a hunter's id, herd:<name>, nearest, nearest:<kind> or looked-at (nearest the view's line); says when it is gone.")]
     public string Select(string which) => creatures.Select(which);
 
     [DebugCommand("craft.creature.inspect", Description = "Test aid (#10926): the selected creature whole - kind, home, pack place; state and timers; perception (sees, alerted, sight, wake and reach); route (outcome, waypoint, path, stuck, back-off, why); body (feet, lift, speed, yaw); animation (the clip it wants and why, what its mesh plays); any override.")]

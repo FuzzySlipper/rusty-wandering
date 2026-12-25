@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
@@ -79,9 +80,6 @@ internal sealed partial class CreatureModule
 
     /// <summary>A bearer's brood spills out this far toward the player from its middle, clear of its own body.</summary>
     private const float BroodSpillMetres = 1.6f;
-
-    /// <summary>How far past a seal's face a swing still finds it, beyond the reach that finds a creature.</summary>
-    private const double SealSwingSlackMetres = 0.4;
 
     /// <summary>The state an errand holds its creature in: it walks to the errand's point as a searcher walks to where it last saw the player.</summary>
     private CreatureState? ErrandState(Creature creature) => errands.ContainsKey(creature.Id) ? CreatureState.Searching : null;
@@ -296,7 +294,7 @@ internal sealed partial class CreatureModule
         Vector2 spill = parent.Position + (toward.LengthSquared() < 1e-6f ? Vector2.UnitX : Vector2.Normalize(toward)) * BroodSpillMetres;
         float floor = StandingAt(parent);
         CreatureSpace space = SpaceOf(parent);
-        HerdRecord record = new($"{kind.Id}@brood#{++hunterRegions}", kind.Id, spill, count) { Floor = floor + 1f };
+        HerdRecord record = new($"{kind.Id}@brood#{++hunterRegions}", kind.Id, spill, count) { Floor = floor + 1f, Passing = true };
         int first = nextId;
         if (space != walking || walking.UnderRock(new Vector3(spill.X, floor, spill.Y)))
             PlaceCaveHunter(record, kind, new Vector3(spill.X, floor + 1f, spill.Y), count, space);
@@ -489,32 +487,17 @@ internal sealed partial class CreatureModule
     internal IReadOnlyList<WildlifeSeal> SealFacts() =>
         [.. seals.Where(seal => seal.Space.Live).Select(seal => new WildlifeSeal(ProductIds.DoorSealBase + (ulong)seal.Id, seal.Space.ToLocal(seal.Door.Floor), seal.Door.FacesX, (float)seal.Grown, seal.Space))];
 
-    /// <summary>
-    /// The player's swing finds a whole seal in reach before any creature further off (#10961): it takes the blow, and the
-    /// blows it needs cut it through. Null when no seal is in reach or a creature is nearer.
-    /// </summary>
-    private string? SwingAtSeal(double nearestCreature)
+    /// <summary>A blow of the player's falls on a whole seal (#10961): the blows it needs cut it through.</summary>
+    private StrikeTaken CutSeal(DoorSeal seal)
     {
-        Vector3 feet = player.WorldFeetPosition;
-        Vector2 at = new(feet.X, feet.Z);
-        CreatureSpace? here = PlayerSpace;
-        DoorSeal? seal = seals.Where(s => s.Whole && s.Space == here && TenderRules.InStorey(feet.Y, s.Door))
-            .OrderBy(s => TenderRules.Distance(at, s.Door)).FirstOrDefault();
-        if (seal is null) return null;
-        double distance = TenderRules.Distance(at, seal.Door);
-        if (distance > CharacterSheet.UnarmedReachMetres + SealSwingSlackMetres || distance > nearestCreature) return null;
         seal.Blows++;
-        Vector3 struck = seal.Space.ToLocal(seal.Door.Floor + new Vector3(0, StruckHeightMetres, 0));
-        if (seal.Blows < seal.BlowsToCut)
-        {
-            cues.RaiseAt(Cue.Strike, struck);
-            return string.Create(CultureInfo.InvariantCulture, $"struck seal {seal.Id}: {seal.Blows}/{seal.BlowsToCut} ({(seal.Hard ? "hardened" : "fresh")})");
-        }
-
+        bool through = seal.Blows >= seal.BlowsToCut;
+        cues.RaiseAt(through ? Cue.Defeat : Cue.Strike, seal.Space.ToLocal(seal.Door.Floor + new Vector3(0, StruckHeightMetres, 0)));
+        string kind = seal.Hard ? "hardened" : "fresh";
+        if (!through) return new StrikeTaken(true, false, string.Create(CultureInfo.InvariantCulture, $"struck seal {seal.Id}: {seal.Blows}/{seal.BlowsToCut} ({kind})"));
         seals.Remove(seal);
         sealsChanged = true;
-        cues.RaiseAt(Cue.Defeat, struck);
-        return string.Create(CultureInfo.InvariantCulture, $"cut through seal {seal.Id} in {seal.Blows} blows ({(seal.Hard ? "hardened" : "fresh")})");
+        return new StrikeTaken(true, true, string.Create(CultureInfo.InvariantCulture, $"cut through seal {seal.Id} in {seal.Blows} blows ({kind})"));
     }
 
     /// <summary>The tenders' readout (#10961): seals, broods and errands.</summary>

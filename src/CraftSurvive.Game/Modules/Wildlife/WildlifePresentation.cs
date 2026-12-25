@@ -16,7 +16,7 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 /// </summary>
 internal sealed class WildlifePresentation : IDisposable
 {
-    /// <summary>How many animals may be awake at once: the product id range is four facts for each.</summary>
+    /// <summary>How many animals may be drawn at once: the product id range is four facts for each.</summary>
     internal const int MostMembers = (int)(ProductIds.WildlifeAppearanceLimit / PartsPerMember);
 
     internal const ulong PartsPerMember = 4;
@@ -56,6 +56,11 @@ internal sealed class WildlifePresentation : IDisposable
     private readonly WorldFrame frame;
     private readonly WildlifeMeshBodies meshes;
     private readonly Dictionary<string, Appearance[]> appearances = [];
+
+    /// <summary>The number each placeholder's parts are drawn under, and those drawn this time.</summary>
+    private readonly Dictionary<WildlifeMember, int> placeholders = [];
+    private readonly HashSet<WildlifeMember> posed = [];
+    private readonly CyclingSlots slots = new(MostMembers);
     private AppearanceFact[] facts = [];
 
     internal WildlifePresentation(IEngineContext engine, WorldFrame frame, WildlifeMeshBodies meshes)
@@ -134,6 +139,14 @@ internal sealed class WildlifePresentation : IDisposable
         // The menders' seals across doorways (#10961).
         foreach (Creatures.WildlifeSeal seal in seals ?? []) next.Add(meshes.PoseSeal(seal));
         meshes.Keep(kept);
+        foreach ((WildlifeMember gone, int slot) in placeholders)
+        {
+            if (posed.Contains(gone)) continue;
+            slots.Release(slot);
+            placeholders.Remove(gone);
+        }
+
+        posed.Clear();
         facts = [.. next];
     }
 
@@ -166,7 +179,9 @@ internal sealed class WildlifePresentation : IDisposable
         // Rearing turns the body about its hind end on the ground; forward is -Z.
         Vector3 pivot = new(0, 0, l / 2);
         Vector3 origin = frame.ToLocal(member.Position.X, feet, member.Position.Y);
-        ulong id = ProductIds.WildlifeAppearanceBase + ((ulong)member.Id * PartsPerMember);
+        posed.Add(member);
+        if (!placeholders.TryGetValue(member, out int slot)) placeholders[member] = slot = slots.Take();
+        ulong id = ProductIds.WildlifeAppearanceBase + ((ulong)slot * PartsPerMember);
 
         void Add(Part part, Vector3 centre, Vector3 size, Quaternion turn)
         {

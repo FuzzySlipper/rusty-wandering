@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Feedback;
@@ -11,7 +13,9 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
-using Rusty.Engine.Persistence;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
+using RustyWorlds.Actors;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Wildlife;
@@ -23,13 +27,18 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 /// the decided velocities as body steps against the world's collision, and publishes their bodies.
 /// A herd may stand past the near ground's edge, on the recipe's surface, seen across open country.
 ///
-/// It owns the population ledger (what each seeded herd has lost) and the awake herds; bodies and
-/// appearances are derived from them. Every number it behaves by comes from the kinds' content.
+/// It owns the herds' homes and the awake herds; bodies and appearances are derived from them. Who
+/// is left of each herd, and how hurt, the actors keep (<see cref="GameActors"/>, #12607): an awake
+/// herd's animals are actors here, and one that sleeps lets them go home. Every number it behaves by
+/// comes from the kinds' content.
 /// </summary>
-internal sealed partial class WildlifeModule : IProductModule
+internal sealed partial class WildlifeModule : IProductModule, IStrikable
 {
-    /// <summary>Herds wake and sleep this often (updates): the ledger is walked, not every frame.</summary>
+    /// <summary>Herds wake and sleep this often (updates): the homes round the player are not walked every frame.</summary>
     private const int WakeEverySteps = 30;
+
+    /// <summary>An animal's actor follows it when it has gone this far: its place there says who is near, the animal's own where it is.</summary>
+    private const float StandEveryMetres = 0.5f;
 
     /// <summary>A body is aimed this far past where it should get to, so the Engine's step never brakes short of it.</summary>
     private const float AimPastMetres = 1f;
@@ -58,21 +67,19 @@ internal sealed partial class WildlifeModule : IProductModule
 
     /// <summary>Each space's physics world for its dead (#10876): the walking session's, and any separate space's a hunter fell in.</summary>
     private readonly Dictionary<Creatures.CreatureSpace, WildlifeRagdolls> ragdolls = [];
-    private readonly Dictionary<int, MemberBody> bodies = [];
+    private readonly Dictionary<WildlifeMember, MemberBody> bodies = [];
     private readonly Dictionary<(string Kind, WildlifeSizeClass SizeClass), CharacterControllerConfig> configs = [];
     private readonly Dictionary<string, Vector2?> waters = [];
     private readonly Dictionary<string, int> waterRings = [];
     private int hops;
     private readonly Dictionary<int, RiverBank[]> riverBanks = [];
-    private readonly Stack<int> freeIds = [];
-    private readonly ProductSaveSlot<IReadOnlyList<HerdLoss>> slot;
+    private readonly GameActors actors;
     private WildlifeCatalog? catalog;
-    private WildlifeLedger? ledger;
-    private int nextId;
+    private WildlifeHomes? homes;
+    private WildlifeActors? animals;
     private ulong bodySequence;
     private long step;
     private long lastWakeStep;
-    private long swings;
     private bool started;
     private string lastEvent = "none";
 
@@ -82,26 +89,36 @@ internal sealed partial class WildlifeModule : IProductModule
     /// <summary>The worst a wake pass and a herd's water search have cost since the last readout: both run now and then, not every update.</summary>
     private (double Wake, double Water) parts;
 
-    /// <summary>The Engine-side state of one awake animal: the body its steps carry and the height its feet stand at.</summary>
+    /// <summary>
+    /// What stands for one animal here: which actor it is and its health, the body its steps carry and the height its feet
+    /// stand at. A hostile one lying dead has only its feet: the creature rules moved it.
+    /// </summary>
     private sealed class MemberBody
     {
+        internal ActorId? Who { get; init; }
+
+        internal Track? Health { get; init; }
+
         internal CreatureBodyState? Body { get; set; }
 
         internal float Feet { get; set; }
+
+        /// <summary>Where its actor was last stood.</summary>
+        internal Vector2 Stood { get; set; }
     }
 
-    internal WildlifeModule(IEngineContext engine, ProductContent content, ProductStore store, SaveIdentity identity, TerrainWorld terrain,
+    internal WildlifeModule(IEngineContext engine, ProductContent content, GameActors actors, TerrainWorld terrain,
         PlayerController player, WorldFrame frame, Creatures.WalkingCreatureSpace walking, Func<WorldTime> clock, Cues cues)
     {
         this.walking = walking ?? throw new ArgumentNullException(nameof(walking));
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.actors = actors ?? throw new ArgumentNullException(nameof(actors));
         this.content = content ?? throw new ArgumentNullException(nameof(content));
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
-        slot = new ProductSaveSlot<IReadOnlyList<HerdLoss>>(engine, store, SaveManifest.WildlifeLedger, new WildlifeLedgerCodec(identity));
         // A body's step carries session-local positions; when the world's origin moves, each is set down afresh.
         frame.Rebased += _ =>
         {
@@ -134,7 +151,9 @@ internal sealed partial class WildlifeModule : IProductModule
 
     private WildlifeCatalog Catalog => catalog ?? throw new InvalidOperationException("wildlife has not started");
 
-    private WildlifeLedger Ledger => ledger ?? throw new InvalidOperationException("wildlife has not started");
+    private WildlifeHomes Homes => homes ?? throw new InvalidOperationException("wildlife has not started");
+
+    private WildlifeActors Animals => animals ?? throw new InvalidOperationException("wildlife has not started");
 
     private ulong Seed => terrain.Recipe.Contract.Seed;
 
@@ -150,12 +169,8 @@ internal sealed partial class WildlifeModule : IProductModule
             presentation = new WildlifePresentation(engine, frame, meshes);
         }
 
-        if (ledger is null)
-        {
-            ledger = new WildlifeLedger(catalog, Seed, BiomeAt, (x, z) => Sanctuary?.Invoke(x, z) == true, terrain.Recipe.Regions is null ? null : RiversIn);
-            if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: IReadOnlyList<HerdLoss> losses }) ledger.Restore(losses);
-        }
-
+        homes ??= new WildlifeHomes(catalog, Seed, BiomeAt, (x, z) => Sanctuary?.Invoke(x, z) == true, terrain.Recipe.Regions is null ? null : RiversIn);
+        actors.Wildlife = animals ??= new WildlifeActors(actors, catalog, Seed) { AnimalDied = Fell };
         ambience ??= new CaveAmbience(Seed, AmbientFloor);
         started = true;
     }
@@ -167,28 +182,28 @@ internal sealed partial class WildlifeModule : IProductModule
     private const double AmbientReachMetres = 1d;
 
     /// <summary>
-    /// Takes up the caves near the player (#10876): a cave newly known seeds its homes in the ledger and its small creatures;
-    /// one no longer near lets them go, its losses kept.
+    /// Takes up the caves near the player (#10876): a cave newly known seeds its homes and its small creatures; one no longer
+    /// near lets them go.
     /// </summary>
-    private void FollowCaves(WorldTime now)
+    private void FollowCaves()
     {
         IReadOnlyList<CaveSites> near = CavesNear?.Invoke() ?? [];
         HashSet<string> keys = [.. near.Select(sites => sites.Key)];
-        foreach (string gone in Ledger.Caves.Where(key => !keys.Contains(key)).ToArray())
+        foreach (string gone in Homes.Caves.Where(key => !keys.Contains(key)).ToArray())
         {
-            Ledger.RemoveCave(gone);
+            Homes.RemoveCave(gone);
             caveRuins.Remove(gone);
             ambientWaiting.Remove(gone);
-            foreach (WildlifeMember member in Ambience.Remove(creature => creature.Home.Cave == gone))
-                Forget(member);
+            Ambience.Remove(creature => creature.Home.Cave == gone);
             lastEvent = $"cave {gone} let go";
         }
 
         foreach (CaveSites sites in near)
         {
-            if (!Ledger.Caves.Contains(sites.Key))
+            if (!Homes.Caves.Contains(sites.Key))
             {
-                Ledger.AddCave(sites.Key, CaveFauna.Homes(sites, Catalog, Seed));
+                (IReadOnlyList<HerdRecord> held, bool fresh) = Homes.AddCave(sites.Key, CaveFauna.Homes(sites, Catalog, Seed));
+                if (fresh) foreach (HerdRecord home in held) Animals.MakeWhole(home);
                 if (sites.Ruin is RuinSites ruin) caveRuins[sites.Key] = ruin.Readout();
                 ambientWaiting[sites.Key] = CaveFauna.Ambient(sites, Catalog, Seed);
                 lastEvent = $"cave {sites.Key} seeded";
@@ -196,7 +211,7 @@ internal sealed partial class WildlifeModule : IProductModule
 
             if (ambientWaiting.TryGetValue(sites.Key, out IReadOnlyList<CaveAmbientHome>? waiting))
             {
-                IReadOnlyList<CaveAmbientHome> left = Ambience.Add(waiting, TakeId);
+                IReadOnlyList<CaveAmbientHome> left = Ambience.Add(waiting);
                 if (left.Count == 0) ambientWaiting.Remove(sites.Key);
                 else ambientWaiting[sites.Key] = left;
             }
@@ -233,7 +248,7 @@ internal sealed partial class WildlifeModule : IProductModule
         {
             lastWakeStep = step;
             long waking = Stopwatch.GetTimestamp();
-            FollowCaves(now);
+            FollowCaves();
             Sleep(at);
             Wake(at, now);
             parts.Wake = Math.Max(parts.Wake, Stopwatch.GetElapsedTime(waking).TotalMilliseconds);
@@ -243,6 +258,8 @@ internal sealed partial class WildlifeModule : IProductModule
         Vector2? sensed = player.Vitals.IsDown ? null : here;
         foreach (WildlifeHerd herd in awake)
         {
+            foreach (WildlifeMember member in herd.Members)
+                if (bodies[member].Health is Track health) member.HealthLeft = health.Current / health.MaximumValue;
             WildlifeRules.Decide(herd, new HerdFacts(sensed, now, Seed, WaterFor(herd), Allowed, Excluded), Catalog, time.ElapsedSeconds);
             Apply(herd, here, time.ElapsedSeconds);
         }
@@ -255,7 +272,7 @@ internal sealed partial class WildlifeModule : IProductModule
         cost = (cost.Total + milliseconds, cost.Count + 1, Math.Max(cost.Worst, milliseconds), cost.Steps, cost.Refused, cost.Glides);
     }
 
-    /// <summary>A fresh session over the same world: the herds sleep, and what the ledger holds stays, as the world's other saves do.</summary>
+    /// <summary>A fresh session over the same world: the herds sleep, and what has happened to them stays, as the world's other saves do.</summary>
     public void Restart()
     {
         SleepAll();
@@ -312,7 +329,7 @@ internal sealed partial class WildlifeModule : IProductModule
         return map.Elevation >= Math.Max(GenerationConstants.WaterLevel, map.LakeSurface);
     }
 
-    private float FeetOf(WildlifeMember member) => bodies.TryGetValue(member.Id, out MemberBody? body) ? body.Feet : GroundOf(member.Position.X, member.Position.Y);
+    private float FeetOf(WildlifeMember member) => bodies.TryGetValue(member, out MemberBody? body) ? body.Feet : GroundOf(member.Position.X, member.Position.Y);
 
     /// <summary>
     /// The ground at a point: the Engine's standing surface on resident ground, else the height the far
@@ -340,7 +357,7 @@ internal sealed partial class WildlifeModule : IProductModule
     /// <summary>Ground this near a body's height is the overworld's under it; further, the body is somewhere below it.</summary>
     private const double OverworldGroundMetres = 4d;
 
-    /// <summary>The dead that go: their ids are freed and their bodies retired with the next sync.</summary>
+    /// <summary>The dead that go: nobody finds them again, and their bodies are retired with the next sync.</summary>
     private void ForgetFallen(Func<WildlifeFallen, bool> going)
     {
         foreach (WildlifeFallen body in fallen.Where(going).ToArray())
@@ -378,8 +395,6 @@ internal sealed partial class WildlifeModule : IProductModule
         }
     }
 
-    private static double Day(WorldTime time) => time.Day + time.DayFraction;
-
     /// <summary>Herds whose leader has gone beyond the sleep distance sleep.</summary>
     private void Sleep(Vector3 at)
     {
@@ -397,7 +412,7 @@ internal sealed partial class WildlifeModule : IProductModule
 
     /// <summary>
     /// Wakes the herds whose range puts them within the wake distance now, nearest first, up to the
-    /// most that may be awake. A herd wakes with the animals its ledger has left.
+    /// most that may be awake. A herd wakes with the animals that are left of it.
     /// </summary>
     private void Wake(Vector3 at, WorldTime now)
     {
@@ -405,11 +420,11 @@ internal sealed partial class WildlifeModule : IProductModule
         double reach = waking.WakeMetres + Catalog.Kinds.Max(kind => kind.Population.RangeMetres);
         Vector2 here = new(at.X, at.Z);
         HashSet<string> keys = [.. awake.Select(herd => herd.Key)];
-        var candidates = Ledger.HomesWithin(at.X, at.Z, reach)
+        var candidates = Homes.HomesWithin(at.X, at.Z, reach)
             .Where(record => !keys.Contains(record.Key))
             .Select(record => (Record: record, Kind: Catalog.Kind(record.KindId)))
             .Select(entry => (entry.Record, entry.Kind,
-                Alive: entry.Record.Alive(Day(now), entry.Kind.Population.RecoveryDays),
+                Alive: Animals.Alive(entry.Record),
                 // A cave animal (#10876) is found at its home, and only within a cave's reach.
                 Point: entry.Record.Floor is null ? WildlifeRules.WakePoint(entry.Record, entry.Kind, now, Seed, Catalog.Placement.HomeAttempts, Allowed) : entry.Record.Home))
             .Where(entry => entry.Alive > 0 && Vector2.Distance(entry.Point, here) <= (entry.Record.Floor is null ? waking.WakeMetres : Catalog.CaveWakeMetres))
@@ -417,7 +432,7 @@ internal sealed partial class WildlifeModule : IProductModule
         foreach (var entry in candidates)
         {
             if (entry.Kind.Pressed == PressedResponse.Hunt) HunterNear?.Invoke(entry.Record, entry.Kind, entry.Point, entry.Alive);
-            else if (awake.Count < waking.MostAwakeHerds) WakeAt(entry.Record, entry.Kind, entry.Point, entry.Alive);
+            else if (awake.Count < waking.MostAwakeHerds) WakeAt(entry.Record, entry.Kind, entry.Point);
         }
     }
 
@@ -445,47 +460,90 @@ internal sealed partial class WildlifeModule : IProductModule
     /// <summary>A kind's clips, for the creature rules to show.</summary>
     internal WildlifeRig RigOf(WildlifeKind kind) => Presentation.Meshes.RigOf(kind);
 
-    /// <summary>A hostile animal's body: wildlife draws its size and coat as it does any animal's, and holds its id until it goes.</summary>
-    /// <param name="order">Its place in its pack: each animal keeps its own size and coat.</param>
-    internal WildlifeMember WakeHunter(HerdRecord record, WildlifeKind kind, Vector2 point, int order = 0) =>
-        WildlifeRules.Wake(record, kind, Catalog, Seed, point, 1, TakeId, Excluded, order).Leader;
+    /// <summary>
+    /// A hostile animal's body: wildlife draws its size and coat as it does any animal's. It is one of its herd's living, the
+    /// first by number that isn't about already.
+    /// </summary>
+    /// <param name="about">The numbers of those of its herd that the creature rules have already.</param>
+    internal WildlifeMember WakeHunter(HerdRecord record, WildlifeKind kind, Vector2 point, IReadOnlyCollection<int> about)
+    {
+        WildlifeMember member = WildlifeRules.Animal(kind, Catalog.Variety, Seed, record.Key, Animals.Numbers(record).First(number => !about.Contains(number)));
+        member.Position = point;
+        return member;
+    }
 
-    /// <summary>A hostile animal has gone without dying: it leaves no body, and its herd record keeps it.</summary>
-    internal void ForgetHunter(WildlifeMember member) => Forget(member);
-
-    /// <summary>A hostile animal is dead: it falls where it stood, and its record counts the loss as a herd's does.</summary>
+    /// <summary>
+    /// The player has killed a hostile animal: it falls where it stood, and the actors count and pay for it as for any (#12607).
+    /// </summary>
     /// <param name="space">The space it fell in (#10876): it lies there, and falls as a ragdoll on that space's collision.</param>
-    internal void HunterFell(Creatures.Hunter hunter, float feet, Creatures.CreatureSpace space)
+    /// <returns>What it paid, in words.</returns>
+    internal string HunterFell(Creatures.Hunter hunter, float feet, Creatures.CreatureSpace space, string weapon)
     {
         WildlifeMember member = hunter.Member;
         member.Velocity = Vector2.Zero;
-        bodies[member.Id] = new MemberBody { Feet = feet };
+        bodies[member] = new MemberBody { Feet = feet };
         fallen.Add(new WildlifeFallen(hunter.Kind, member, BlowOn(member)) { Space = space == walking ? null : space });
-        double day = Day(clock());
-        hunter.Record.Kill(day, hunter.Kind.Population.RecoveryDays);
-        slot.Save(Ledger.Losses(day));
+        actors.Harm.Hurt(Animals.Know(hunter.Record, member.Number), Blow.Everything(weapon, actors.Player));
+        return actors.LastPay;
     }
 
+    /// <summary>Wakes a herd's living animals: each comes as the actor it is, hurt as it was, and takes its place beside the leader.</summary>
     /// <param name="near">A height to find each animal's floor near (#10926: a test's herd on a cave floor); the overworld's ground when null.</param>
-    private WildlifeHerd WakeAt(HerdRecord record, WildlifeKind kind, Vector2 point, int alive, float? near = null)
+    private WildlifeHerd WakeAt(HerdRecord record, WildlifeKind kind, Vector2 point, float? near = null)
     {
-        WildlifeHerd herd = WildlifeRules.Wake(record, kind, Catalog, Seed, point, alive, TakeId, Excluded);
-        foreach (WildlifeMember member in herd.Members)
+        IReadOnlyList<HerdPlace> places = WildlifeRules.Places(record.Key, kind, Catalog.Behaviour, Seed, point, Animals.Numbers(record), Excluded);
+        float[] floors = [.. places.Select(place => near is float y
+            ? terrain.GroundBelow(place.Position.X, place.Position.Y, y, SpawnFloorReachMetres) ?? y
+            : GroundOf(place.Position.X, place.Position.Y))];
+        actors.Roster.Belong(GameActors.Land, places.Select((place, i) => new Placing(WildlifeActors.OriginOf(record, place.Number),
+            new Spot(GameActors.Land, new Vector3(place.Position.X, floors[i], place.Position.Y)))));
+        actors.Roster.Step(actors.Roster.Now);
+        List<WildlifeMember> members = [];
+        for (int i = 0; i < places.Count; i++)
         {
-            float feet = near is float y
-                ? terrain.GroundBelow(member.Position.X, member.Position.Y, y, SpawnFloorReachMetres) ?? y
-                : GroundOf(member.Position.X, member.Position.Y);
-            bodies[member.Id] = new MemberBody { Feet = feet };
+            ActorId who = Animals.Know(record, places[i].Number);
+            if (!actors.Roster.TryGet(who, out Actor? actor)) throw new InvalidOperationException($"{record.Key}/{places[i].Number} was called and didn't come");
+            WildlifeMember member = actor.Get<WildlifeMember>();
+            (member.Position, member.Slot) = (places[i].Position, places[i].Slot);
+            Stand(member, bodies[member] = new MemberBody { Who = who, Health = GameActors.HealthOf(actor), Feet = floors[i] });
+            members.Add(member);
         }
 
+        WildlifeHerd herd = new(record, kind, members);
         awake.Add(herd);
-        lastEvent = string.Create(CultureInfo.InvariantCulture, $"{record.Key} woke with {alive} at {point.X:F0},{point.Y:F0}");
+        lastEvent = string.Create(CultureInfo.InvariantCulture, $"{record.Key} woke with {members.Count} at {point.X:F0},{point.Y:F0}");
         return herd;
     }
 
+    /// <summary>The actor stands where its animal has got to.</summary>
+    private void Stand(WildlifeMember member, MemberBody body)
+    {
+        body.Stood = member.Position;
+        if (body.Who is ActorId who) actors.Roster.Walk(who, new Vector3(member.Position.X, body.Feet, member.Position.Y), member.Yaw);
+    }
+
+    /// <summary>
+    /// One of the animals has died, whatever killed it (#12607). One of an awake herd is out of it and lies where it stood;
+    /// its death alarms the herd: the nearest takes it as a blow, and the alarm spreads from there.
+    /// </summary>
+    private void Fell(WildlifeMember member)
+    {
+        if (awake.Find(one => one.Members.Contains(member)) is not WildlifeHerd herd) return;
+        herd.Remove(member);
+        lastKilled = member;
+        member.Velocity = Vector2.Zero;
+        fallen.Add(new WildlifeFallen(herd.Kind, member, BlowOn(member)));
+        if (herd.Members.Count == 0) awake.Remove(herd);
+        else herd.Members.MinBy(mate => Vector2.Distance(mate.Position, member.Position))!.Struck = true;
+        lastEvent = $"a {herd.Kind.Id} of {herd.Key} died";
+    }
+
+    /// <summary>A herd sleeps: its animals go home, as hurt as they are, and may be called again at once.</summary>
     private void Release(WildlifeHerd herd)
     {
-        foreach (WildlifeMember member in herd.Members) Forget(member);
+        foreach (WildlifeMember member in herd.Members)
+            if (bodies.Remove(member, out MemberBody? body) && body.Who is ActorId who) actors.Roster.Send(who, null);
+        actors.Roster.Step(actors.Roster.Now);
         awake.Remove(herd);
     }
 
@@ -508,18 +566,10 @@ internal sealed partial class WildlifeModule : IProductModule
         }
     }
 
+    /// <summary>Nothing is left of a dead animal.</summary>
     private void Forget(WildlifeMember member)
     {
-        bodies.Remove(member.Id);
-        freeIds.Push(member.Id);
-    }
-
-    private int TakeId()
-    {
-        if (freeIds.Count > 0) return freeIds.Pop();
-        if (nextId >= WildlifePresentation.MostMembers)
-            throw new InvalidOperationException($"more than {WildlifePresentation.MostMembers} animals awake at once");
-        return nextId++;
+        if (bodies.Remove(member, out MemberBody? body) && body.Who is ActorId who) actors.Roster.ClearBody(who);
     }
 
     /// <summary>
@@ -602,7 +652,7 @@ internal sealed partial class WildlifeModule : IProductModule
         foreach (WildlifeMember member in herd.Members)
         {
             CharacterControllerConfig config = Config(herd.Kind, member.Young);
-            MemberBody state = bodies[member.Id];
+            MemberBody state = bodies[member];
             if (member.Hold is { Frozen: true }) continue;
             float speed = member.Velocity.Length();
             double travel = speed * seconds;
@@ -618,6 +668,8 @@ internal sealed partial class WildlifeModule : IProductModule
                 state.Feet = feet;
                 state.Body = null;
             }
+
+            if (Vector2.DistanceSquared(member.Position, state.Stood) > StandEveryMetres * StandEveryMetres) Stand(member, state);
         }
     }
 
@@ -681,61 +733,42 @@ internal sealed partial class WildlifeModule : IProductModule
     }
 
     /// <summary>
-    /// The player's swing at the nearest awake animal within reach of its flank (#10567), when no
-    /// hostile creature was in reach; null when there is none. A blow, landed or not, presses the
-    /// animal; a kill takes one from its herd's ledger and pays out as a creature's does.
+    /// The awake animals the player's blow could find (#12607), as their bodies stand: long ones are reached at whichever end
+    /// is near. One under water can't be.
     /// </summary>
-    internal string? PlayerSwing()
+    public void InReach(in StrikeReach reach, List<StrikeTarget> into)
     {
-        if (!started || player.Vitals.IsDown || !walking.Live) return null;
-        Vector3 at = player.WorldPosition;
-        Vector2 here = new(at.X, at.Z);
-        (WildlifeHerd Herd, WildlifeMember Member, double Gap)? nearest = awake
-            .SelectMany(herd => herd.Members.Where(member => !member.Under).Select(member => (Herd: herd, Member: member,
-                Gap: Vector2.Distance(member.Position, here) - (herd.Kind.Body.WidthMetres / 2))))
-            .Where(entry => entry.Gap <= CharacterSheet.UnarmedReachMetres)
-            .OrderBy(entry => entry.Gap)
-            .Select(entry => ((WildlifeHerd, WildlifeMember, double)?)entry)
-            .FirstOrDefault();
-        if (nearest is not (WildlifeHerd herd, WildlifeMember member, _)) return null;
+        if (!started || !walking.Live) return;
+        foreach (WildlifeHerd herd in awake)
+        {
+            WildlifeBody body = herd.Kind.Body;
+            foreach (WildlifeMember member in herd.Members)
+            {
+                if (member.Under) continue;
+                float feet = FeetOf(member), size = member.Size * (member.Young ? herd.Kind.Young!.Scale : 1);
+                StrikeBox box = new(new Vector3(member.Position.X, feet, member.Position.Y), member.Yaw,
+                    new Vector3((float)body.WidthMetres, (float)body.HeightMetres, (float)body.LengthMetres) * size);
+                into.Add(new StrikeTarget(member, box.Met(reach.Eye, reach.Aim), feet, blow => Take(herd, member, blow)));
+            }
+        }
+    }
 
-        swings++;
-        int roll = KeyedDraws.AttackRoll(Seed, string.Create(CultureInfo.InvariantCulture, $"player:wildlife-swing:{swings}"));
-        (CombatantState struck, AttackOutcome outcome) = EncounterResolutionRules.Strike(roll, player.Sheet.Unarmed, member.Combat, step);
+    /// <summary>The player's blow falls on an animal. Landed or not, it presses the animal.</summary>
+    private StrikeTaken Take(WildlifeHerd herd, WildlifeMember member, PlayerBlow blow)
+    {
+        if (bodies[member].Who is not ActorId who || !actors.Roster.TryGet(who, out Actor? actor)) return new StrikeTaken(false, false, "nobody there");
+        // What the herd has got back by today it had before this blow.
+        Animals.HerdOf(herd.Record);
         member.Struck = true;
-        Vector3 local = frame.ToLocal(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres / 2), member.Position.Y);
-        if (!outcome.Hit)
-        {
-            cues.Raise(Cue.Swing);
-            return $"missed {herd.Kind.Id} {member.Id}: roll {outcome.Roll} vs defence {outcome.Defence}";
-        }
-
-        member.Combat = struck;
-        cues.RaiseAt(struck.IsDown ? Cue.Defeat : Cue.Strike, local);
-        if (!struck.IsDown)
-        {
-            return string.Create(CultureInfo.InvariantCulture,
-                $"hit {herd.Kind.Id} {member.Id}: {struck.Health}/{struck.MaximumHealth} for {outcome.Damage}");
-        }
-
-        double day = Day(clock());
-        herd.Remove(member);
-        lastKilled = member;
-        member.Velocity = Vector2.Zero;
-        fallen.Add(new WildlifeFallen(herd.Kind, member, BlowOn(member)));
-        herd.Record.Kill(day, herd.Kind.Population.RecoveryDays);
-        slot.Save(Ledger.Losses(day));
-        if (herd.Members.Count == 0) awake.Remove(herd);
-        // Its death alarms the herd: the nearest takes it as a blow, and the alarm spreads from there.
-        if (herd.Members.Count > 0) herd.Members.MinBy(mate => Vector2.Distance(mate.Position, member.Position))!.Struck = true;
-        WildlifeYoung? young = member.Young ? herd.Kind.Young : null;
-        int experience = young is null ? herd.Kind.ExperienceAward : Math.Max(1, (int)(herd.Kind.ExperienceAward * young.YieldShare));
-        EncounterReward reward = EncounterResolutionRules.Reward(experience, young?.Loot ?? herd.Kind.Loot,
-            string.Create(CultureInfo.InvariantCulture, $"wildlife:{herd.Key}:{swings}"), KeyedDraws.For(Seed));
-        ProgressionOutcome progression = player.Progress.Award(reward);
-        lastEvent = $"killed a {herd.Kind.Id} of {herd.Key}";
-        return string.Create(CultureInfo.InvariantCulture,
-            $"killed {herd.Kind.Id} {member.Id}; {herd.Key} has {herd.Record.Alive(day, herd.Kind.Population.RecoveryDays)}/{herd.Record.Founding}; xp={progression.Experience} drops={string.Join(",", reward.Drops.Select(drop => $"{drop.ItemId}:{drop.Quantity}"))}");
+        AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, actor.Get<Prey>().Defence);
+        if (!outcome.Hit) return new StrikeTaken(false, false, $"missed {member.Name}");
+        Vector3 struck = frame.ToLocal(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres / 2), member.Position.Y);
+        HarmDone done = actors.Harm.Hurt(who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
+        cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, struck);
+        Track health = GameActors.HealthOf(actor);
+        return new StrikeTaken(true, done.Died, done.Died
+            ? string.Create(CultureInfo.InvariantCulture, $"killed {member.Name} for {outcome.Damage}; {Animals.Alive(herd.Record)}/{herd.Record.Founding} left; {actors.LastPay}")
+            : string.Create(CultureInfo.InvariantCulture, $"hit {member.Name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({health.Current:F0}/{health.MaximumValue:F0})"));
     }
 
     /// <summary>Places a herd of a kind (middle of its group size) a distance east and south of the player, awake at once; it joins no region's population.</summary>
@@ -743,6 +776,7 @@ internal sealed partial class WildlifeModule : IProductModule
     internal string Spawn(string kindId, double? east = null, double? south = null, int size = 0, PressedResponse? pressed = null)
     {
         if (!started) return "wildlife: not started";
+        if (!walking.Live) return "herds live on the land and in its caves: come back there first";
         if (!Catalog.TryKind(kindId, out WildlifeKind kind)) return $"no kind '{kindId}'; kinds: {string.Join(",", Catalog.Kinds.Select(k => k.Id))}";
         if (kind.Pressed == PressedResponse.Hunt) return $"{kindId} hunts: use craft.creatures.hunter";
         Vector3 at = player.WorldPosition;
@@ -751,19 +785,19 @@ internal sealed partial class WildlifeModule : IProductModule
         size = size > 0 ? size : (kind.GroupMinimum + kind.GroupMaximum) / 2;
         if (awake.Count >= Catalog.Waking.MostAwakeHerds) Release(awake.OrderByDescending(herd => Vector2.Distance(herd.Leader.Position, new Vector2(at.X, at.Z))).First());
         WildlifeKind shown = pressed is PressedResponse response ? kind with { Pressed = response } : kind;
-        WildlifeHerd herd = WakeAt(Ledger.Place(kind, point, size), shown, point, size);
+        WildlifeHerd herd = WakeAt(Homes.Place(kind, point, size), shown, point);
         return Readout(herd);
     }
 
-    /// <summary>Puts every awake herd to sleep; the ledger keeps them.</summary>
+    /// <summary>Puts every awake herd to sleep; the actors keep what has happened to them.</summary>
     /// <param name="overworldOnly">Only what lives in the walking session sleeps: the dead of a separate space stay where they fell.</param>
     internal string SleepAll(bool overworldOnly = false)
     {
         foreach (WildlifeHerd herd in awake.ToArray()) Release(herd);
         ForgetFallen(body => !overworldOnly || body.Space is null);
         // The caves' small creatures go too, and come again from their homes when the caves are taken up afresh.
-        foreach (WildlifeMember member in Ambience.Remove(_ => true)) Forget(member);
-        foreach (string cave in Ledger.Caves.ToArray()) Ledger.RemoveCave(cave);
+        Ambience.Remove(_ => true);
+        foreach (string cave in Homes.Caves.ToArray()) Homes.RemoveCave(cave);
         ambientWaiting.Clear();
         Presentation.Sync(awake, fallen, [], FeetOf, Here, 0);
         return "all herds asleep";
@@ -791,17 +825,17 @@ internal sealed partial class WildlifeModule : IProductModule
     internal string BodyReadout(WildlifeMember member) => Presentation.Meshes.BodyReadout(member);
 
     /// <summary>The homes of the caves held near the player (#10876), for diagnosis.</summary>
-    internal IEnumerable<HerdRecord> CaveHomes => Ledger.CaveHomes;
+    internal IEnumerable<HerdRecord> CaveHomes => Homes.CaveHomes;
 
     /// <summary>
-    /// Test aid (#10924): forgets a cave's animals - its home records in the ledger, kept or held, and its small creatures -
+    /// Test aid (#10924): forgets a cave's animals - its homes, kept or held, what its herds have lost, and its small creatures -
     /// so a cave regenerated afresh seeds the homes its new layout gives. The creatures forget its hunters themselves.
     /// </summary>
     internal void ForgetCave(string key)
     {
-        Ledger.ForgetCave(key);
+        Homes.ForgetCave(key);
         ambientWaiting.Remove(key);
-        foreach (WildlifeMember member in Ambience.Remove(creature => creature.Home.Cave == key)) Forget(member);
+        Ambience.Remove(creature => creature.Home.Cave == key);
         lastEvent = $"cave {key} forgotten";
     }
 
@@ -814,8 +848,8 @@ internal sealed partial class WildlifeModule : IProductModule
     internal string StandAtHome(string which, double metres, string bearing)
     {
         Vector3 feet = player.WorldFeetPosition;
-        HerdRecord? home = Ledger.CaveHomes.FirstOrDefault(h => h.Key == which)
-            ?? Ledger.CaveHomes.Where(h => h.KindId == which).MinBy(h => Vector2.Distance(h.Home, new Vector2(feet.X, feet.Z)));
+        HerdRecord? home = Homes.CaveHomes.FirstOrDefault(h => h.Key == which)
+            ?? Homes.CaveHomes.Where(h => h.KindId == which).MinBy(h => Vector2.Distance(h.Home, new Vector2(feet.X, feet.Z)));
         if (home is null) return $"no cave home '{which}' held near the player; craft.wildlife.caves lists them";
         double siteY = home.Floor ?? feet.Y;
         double floor = terrain.GroundBelow(home.Home.X, home.Home.Y, siteY, StandSearchMetres) ?? siteY;
@@ -884,15 +918,14 @@ internal sealed partial class WildlifeModule : IProductModule
     {
         if (!started) return "wildlife: not started";
         Vector3 at = player.WorldPosition;
-        double day = Day(clock());
-        IEnumerable<HerdRecord> homes = Ledger.HomesWithin(at.X, at.Z, 1000).Where(home => home.Floor is not null)
+        IEnumerable<HerdRecord> near = Homes.HomesWithin(at.X, at.Z, 1000).Where(home => home.Floor is not null)
             .OrderBy(home => Vector2.Distance(home.Home, new Vector2(at.X, at.Z)));
-        string hunters = string.Join(" | ", homes.Select(home => string.Create(CultureInfo.InvariantCulture,
-            $"{home.Key} at={home.Home.X:F1},{home.Floor:F1},{home.Home.Y:F1} alive={home.Alive(day, Catalog.Kind(home.KindId).Population.RecoveryDays)}/{home.Founding} d={Vector3.Distance(new Vector3(home.Home.X, home.Floor!.Value, home.Home.Y), at):F0} route={HomeRouting?.Invoke(home) ?? "unknown"}")));
+        string hunters = string.Join(" | ", near.Select(home => string.Create(CultureInfo.InvariantCulture,
+            $"{home.Key} at={home.Home.X:F1},{home.Floor:F1},{home.Home.Y:F1} alive={Animals.Alive(home)}/{home.Founding} d={Vector3.Distance(new Vector3(home.Home.X, home.Floor!.Value, home.Home.Y), at):F0} route={HomeRouting?.Invoke(home) ?? "unknown"}")));
         string small = string.Join(" | ", Ambience.Creatures.Select(creature => string.Create(CultureInfo.InvariantCulture,
-            $"{creature.Home.Kind.Id}#{creature.Member.Id} at={creature.Member.Position.X:F1},{creature.Feet:F1},{creature.Member.Position.Y:F1} v={creature.Member.Velocity.Length():F2} hidden={creature.Member.Under}")));
+            $"{creature.Member.Name} at={creature.Member.Position.X:F1},{creature.Feet:F1},{creature.Member.Position.Y:F1} v={creature.Member.Velocity.Length():F2} hidden={creature.Member.Under}")));
         return string.Create(CultureInfo.InvariantCulture,
-            $"caves=[{string.Join(",", Ledger.Caves)}] ruins=[{string.Join("; ", caveRuins.Select(entry => $"{entry.Key} {entry.Value}"))}] {Ambience.Readout()} || homes: {hunters} || small: {small}");
+            $"caves=[{string.Join(",", Homes.Caves)}] ruins=[{string.Join("; ", caveRuins.Select(entry => $"{entry.Key} {entry.Value}"))}] {Ambience.Readout()} || homes: {hunters} || small: {small}");
     }
 
     /// <summary>Test aid: leaves every awake animal one health.</summary>
@@ -901,7 +934,7 @@ internal sealed partial class WildlifeModule : IProductModule
 
     internal string WeakenAll()
     {
-        foreach (WildlifeMember member in awake.SelectMany(herd => herd.Members)) member.Combat = member.Combat with { Health = 1 };
+        foreach (WildlifeMember member in awake.SelectMany(herd => herd.Members).ToArray()) SetHealth(member, 1);
         return string.Create(CultureInfo.InvariantCulture, $"weakened {awake.Sum(herd => herd.Members.Count)}");
     }
 
@@ -916,7 +949,7 @@ internal sealed partial class WildlifeModule : IProductModule
         cost = default;
         parts = default;
         return string.Create(CultureInfo.InvariantCulture,
-            $"step={step} day={now.Day} hour={now.DayFraction * WildlifeSchedule.HoursPerDay:F2} herds={awake.Count} animals={awake.Sum(herd => herd.Members.Count)} regions={Ledger.Regions.Count()} player={at.X:F0},{at.Z:F0} {costs} {Presentation.Meshes.Readout()} {string.Join(" ", ragdolls.Select(world => $"{world.Key.Name}:{world.Value.Readout()}"))} {Ambience.Readout()} caves={Ledger.Caves.Count()} fallen={fallen.Count} fallenAt={string.Join("/", fallen.Select(body => string.Create(CultureInfo.InvariantCulture, $"{body.Member.Position.X:F1},{body.Member.Position.Y:F1}")))} last={lastEvent} asleep={Asleep(at, now)} | ")
+            $"step={step} day={now.Day} hour={now.DayFraction * WildlifeSchedule.HoursPerDay:F2} herds={awake.Count} animals={awake.Sum(herd => herd.Members.Count)} regions={Homes.Regions.Count()} player={at.X:F0},{at.Z:F0} {costs} {Presentation.Meshes.Readout()} {string.Join(" ", ragdolls.Select(world => $"{world.Key.Name}:{world.Value.Readout()}"))} {Ambience.Readout()} caves={Homes.Caves.Count()} fallen={fallen.Count} fallenAt={string.Join("/", fallen.Select(body => string.Create(CultureInfo.InvariantCulture, $"{body.Member.Position.X:F1},{body.Member.Position.Y:F1}")))} last={lastEvent} asleep={Asleep(at, now)} | ")
             + string.Join(" | ", awake.Select(Readout));
     }
 
@@ -925,7 +958,7 @@ internal sealed partial class WildlifeModule : IProductModule
     {
         Vector2 here = new(at.X, at.Z);
         HashSet<string> keys = [.. awake.Select(herd => herd.Key)];
-        return string.Join(",", Ledger.HomesWithin(at.X, at.Z, Catalog.Waking.WakeMetres + Catalog.Kinds.Max(kind => kind.Population.RangeMetres))
+        return string.Join(",", Homes.HomesWithin(at.X, at.Z, Catalog.Waking.WakeMetres + Catalog.Kinds.Max(kind => kind.Population.RangeMetres))
             .Where(record => !keys.Contains(record.Key))
             .Select(record => (Record: record, Point: WildlifeRules.WakePoint(record, Catalog.Kind(record.KindId), now, Seed, Catalog.Placement.HomeAttempts, Allowed)))
             .OrderBy(entry => Vector2.Distance(entry.Point, here))
@@ -941,23 +974,20 @@ internal sealed partial class WildlifeModule : IProductModule
         string stages = string.Join(",", Enum.GetValues<Wariness>().Select(stage => $"{stage}={herd.Members.Count(m => m.Stage == stage)}"));
         Vector2? water = waters.GetValueOrDefault(herd.Key);
         return string.Create(CultureInfo.InvariantCulture,
-            $"{herd.Key} kind={herd.Kind.Id} n={herd.Members.Count} activity={herd.Activity} alarm={herd.Alarm} [{stages}] leader={herd.Leader.Position.X:F1},{FeetOf(herd.Leader):F1},{herd.Leader.Position.Y:F1} d={Vector2.Distance(herd.Leader.Position, here):F1} goal={herd.Goal.X:F0},{herd.Goal.Y:F0} water={(water is Vector2 w ? $"{w.X:F0},{w.Y:F0}" : "none")} young={string.Join(";", herd.Members.Where(m => m.Young).Select(m => string.Create(CultureInfo.InvariantCulture, $"{m.Position.X:F1},{FeetOf(m):F1},{m.Position.Y:F1}")))} spread={herd.Members.Max(m => Vector2.Distance(m.Position, herd.Leader.Position)):F1} ids={string.Join(",", herd.Members.Select(m => $"{m.Id}{(m.Young ? "y" : "")}:{m.Stage}:{m.Clip}:{m.Combat.Health}"))}");
+            $"{herd.Key} kind={herd.Kind.Id} n={herd.Members.Count} activity={herd.Activity} alarm={herd.Alarm} [{stages}] leader={herd.Leader.Position.X:F1},{FeetOf(herd.Leader):F1},{herd.Leader.Position.Y:F1} d={Vector2.Distance(herd.Leader.Position, here):F1} goal={herd.Goal.X:F0},{herd.Goal.Y:F0} water={(water is Vector2 w ? $"{w.X:F0},{w.Y:F0}" : "none")} young={string.Join(";", herd.Members.Where(m => m.Young).Select(m => string.Create(CultureInfo.InvariantCulture, $"{m.Position.X:F1},{FeetOf(m):F1},{m.Position.Y:F1}")))} spread={herd.Members.Max(m => Vector2.Distance(m.Position, herd.Leader.Position)):F1} ids={string.Join(",", herd.Members.Select(m => $"{m.Number}{(m.Young ? "y" : "")}:{m.Stage}:{m.Clip}:{bodies[m].Health?.Current:F0}"))}");
     }
 
-    /// <summary>The population ledger: each seeded region's biomes and herds, with what each has left now.</summary>
+    /// <summary>The population: each seeded region's biomes and herds, with what each has left now.</summary>
     internal string RegionReadout()
     {
         if (!started) return "wildlife: not started";
-        double day = Day(clock());
         Vector3 at = player.WorldPosition;
         WildlifeRegion here = WildlifeRegion.At(at.X, at.Z, Catalog.Placement.RegionMetres);
-        IEnumerable<string> regions = Ledger.Regions.OrderBy(region => Math.Abs(region.Region.X - here.X) + Math.Abs(region.Region.Z - here.Z)).Select(region =>
+        IEnumerable<string> regions = Homes.Regions.OrderBy(region => Math.Abs(region.Region.X - here.X) + Math.Abs(region.Region.Z - here.Z)).Select(region =>
             $"region {region.Region}{(region.Region == here ? " (here)" : "")} biomes={string.Join(",", region.Biomes.OrderByDescending(b => b.Value).Select(b => $"{b.Key}:{b.Value}"))} herds="
-            + (region.Herds.Count == 0 ? "none" : string.Join(";", region.Herds.Select(herd => HerdLine(herd, day)))));
-        IEnumerable<string> placed = Ledger.Placed.Select(herd => "placed " + HerdLine(herd, day));
-        string saved = string.Create(CultureInfo.InvariantCulture,
-            $"short={Ledger.Losses(day).Count} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
-        return string.Join(" | ", regions.Concat(placed).Prepend(saved));
+            + (region.Herds.Count == 0 ? "none" : string.Join(";", region.Herds.Select(HerdLine))));
+        IEnumerable<string> placed = Homes.Placed.Select(herd => "placed " + HerdLine(herd));
+        return string.Join(" | ", regions.Concat(placed).Prepend(actors.Readout()));
     }
 
     /// <summary>The nearest seeded herds of a kind within some kilometres of the player, nearest region first, seeding the regions it searches.</summary>
@@ -967,14 +997,13 @@ internal sealed partial class WildlifeModule : IProductModule
         if (!Catalog.TryKind(kindId, out WildlifeKind kind)) return $"no kind '{kindId}'";
         Vector3 at = player.WorldPosition;
         Vector2 here = new(at.X, at.Z);
-        double day = Day(clock());
-        List<HerdRecord> found = [.. Ledger.HomesWithin(at.X, at.Z, kilometres * MetresPerKilometre)
+        List<HerdRecord> found = [.. Homes.HomesWithin(at.X, at.Z, kilometres * MetresPerKilometre)
             .Where(herd => herd.KindId == kind.Id)
             .OrderBy(herd => Vector2.Distance(herd.Home, here))
             .Take(MostFound)];
         return found.Count == 0 ? $"no {kind.Id} within {kilometres} km"
             : string.Join(" | ", found.Select(herd => string.Create(CultureInfo.InvariantCulture,
-                $"{HerdLine(herd, day)} d={Vector2.Distance(herd.Home, here):F0} biome={BiomeAt(herd.Home.X, herd.Home.Y)}")));
+                $"{HerdLine(herd)} d={Vector2.Distance(herd.Home, here):F0} biome={BiomeAt(herd.Home.X, herd.Home.Y)}")));
     }
 
     /// <summary>The nearest ground of a biome within some kilometres, walking outward in rings: where to go to see a kind at home.</summary>
@@ -1001,12 +1030,8 @@ internal sealed partial class WildlifeModule : IProductModule
     private const double CountryStepMetres = 2000;
     private const int MostFound = 5;
 
-    private string HerdLine(HerdRecord herd, double day)
-    {
-        WildlifeKind kind = Catalog.Kind(herd.KindId);
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{herd.Key} home={herd.Home.X:F0},{herd.Home.Y:F0} alive={herd.Alive(day, kind.Population.RecoveryDays)}/{herd.Founding}{(awake.Any(h => h.Key == herd.Key) ? " awake" : "")}");
-    }
+    private string HerdLine(HerdRecord herd) => string.Create(CultureInfo.InvariantCulture,
+        $"{herd.Key} home={herd.Home.X:F0},{herd.Home.Y:F0} alive={Animals.Alive(herd)}/{herd.Founding}{(awake.Any(h => h.Key == herd.Key) ? " awake" : "")}");
 
     /// <summary>
     /// What a collision-navigation projection costs for each size class the kinds use (#10567), over the

@@ -1,0 +1,265 @@
+using System.Globalization;
+using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Rpg;
+using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Wildlife;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
+using Rusty.Engine.Persistence;
+using RustyWorlds.Actors;
+using RustyWorlds.Walking;
+
+namespace CraftSurvive.Game.Modules.Actors;
+
+/// <summary>
+/// Everyone in the world who can be hurt or lost, by Rusty Worlds' actors (#12607): the ledger of what has happened to them,
+/// the roster of who is here, the one way to be harmed, the one save that keeps it, and the one place that pays for a kill.
+/// The grazing animals are such actors now, and every herd counts here, those that hunt too.
+///
+/// It keeps time by the world's clock, in seconds of play, and runs before anyone who moves or strikes: whoever is hurt
+/// heals, and whoever was sent off or called comes and goes. What an animal is like comes from <see cref="WildlifeActors"/>.
+/// </summary>
+internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, string>, IRosterRules, IHarmRules
+{
+    /// <summary>The land with the caves beneath it, which the player walks into: one ground, by its world metres.</summary>
+    internal const string Land = "land";
+
+    /// <summary>Someone hurt until almost nothing is left is whole again after this many days.</summary>
+    internal const double DaysToHeal = 2;
+
+    /// <summary>What has changed is saved this often, in update steps, and a kill at once.</summary>
+    internal const long SaveIntervalSteps = 300;
+
+    /// <summary>The save falls this many steps before the player's continuation's, clear of the clock's and of survival's (#10907).</summary>
+    private const long SaveOffsetSteps = 50;
+
+    /// <summary>When the clock is this much further on than the update took, time has passed at once: the player slept or travelled.</summary>
+    private const double PassedAtOnceSeconds = 1;
+
+    private static readonly TrackId HealthTrack = TrackId.Parse("health");
+    private static readonly StatId MostHealth = StatId.Parse("most-health");
+
+    private readonly ulong seed;
+    private readonly PlayerController player;
+    private readonly WalkingCreatureSpace walking;
+    private readonly Func<WorldTime> clock;
+    private readonly ProductSaveSlot<LedgerState<ActorChanges, string>> slot;
+    private readonly List<ActorId> hurt = [];
+    private Roster? roster;
+    private Harm? harm;
+    private bool changed;
+    private long lastSaveStep = long.MinValue;
+
+    internal GameActors(IEngineContext engine, ProductStore store, SaveIdentity identity, PlayerController player, WalkingCreatureSpace walking, Func<WorldTime> clock)
+    {
+        seed = identity.Seed;
+        this.player = player ?? throw new ArgumentNullException(nameof(player));
+        this.walking = walking ?? throw new ArgumentNullException(nameof(walking));
+        this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        slot = new ProductSaveSlot<LedgerState<ActorChanges, string>>(engine, store, SaveManifest.ActorLedger, new ActorLedgerCodec(identity));
+        EntityStore.Register(EngineComponentTypes.Transform);
+        Ledger = new Ledger<ActorChanges, string>(this);
+        Player = Ledger.Know(ActorOrigin.Named("player"));
+    }
+
+    internal EntityStore EntityStore { get; } = new();
+
+    internal Ledger<ActorChanges, string> Ledger { get; }
+
+    internal Roster Roster => roster ?? throw new InvalidOperationException("the actors have not started");
+
+    internal Harm Harm => harm ?? throw new InvalidOperationException("the actors have not started");
+
+    /// <summary>The player, as whoever is struck knows them. Their health is still the player's own.</summary>
+    internal ActorId Player { get; private set; }
+
+    /// <summary>What an animal is like, once the wildlife has read its kinds.</summary>
+    internal WildlifeActors? Wildlife { get; set; }
+
+    /// <summary>How long someone takes to heal from almost nothing, in days: endless for none at all, as a test may want.</summary>
+    internal double HealingDays { get; set; } = DaysToHeal;
+
+    /// <summary>What the last kill paid, in words.</summary>
+    internal string LastPay { get; private set; } = "";
+
+    public void Start()
+    {
+        if (roster is not null) return;
+        LedgerState<ActorChanges, string>? saved = slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: LedgerState<ActorChanges, string> state } ? state : null;
+        if (saved is not null)
+        {
+            Ledger.Restore(saved);
+            Player = Ledger.Know(ActorOrigin.Named("player"));
+        }
+
+        roster = new Roster(EntityStore, Ledger, this, clock().Seconds);
+        harm = new Harm(Ledger, roster, this);
+        // The player begins again where nobody was about: the dead they left are gone, and the living are off about their day.
+        foreach (LedgerEntry<ActorChanges, string> entry in saved?.Entries ?? [])
+        {
+            if (entry.Fate == Fate.Dead) roster.ClearBody(entry.Id);
+            else if (entry.Where is { Kind: WhereKind.At }) roster.Send(entry.Id, null);
+        }
+    }
+
+    public void Update(ProductStep step)
+    {
+        // The clock can be set back for a look at the light; for the actors it stands still until it is past where it was.
+        double before = Roster.Now, now = Math.Max(before, clock().Seconds);
+        if (now - before > step.ElapsedSeconds + PassedAtOnceSeconds) Roster.Jump(now);
+        else HealThoseHere(before, now);
+        Roster.Step(now);
+        if (lastSaveStep == long.MinValue) lastSaveStep = step.Step - SaveOffsetSteps;
+        else if (step.Step - lastSaveStep >= SaveIntervalSteps)
+        {
+            lastSaveStep = step.Step;
+            Save();
+        }
+    }
+
+    /// <summary>A fresh session over the same world: what has happened to whom stays, as the world's other saves do.</summary>
+    public void Restart()
+    {
+    }
+
+    public void Dispose() => Save();
+
+    /// <summary>Something is so that the save has yet to say.</summary>
+    internal void Changed() => changed = true;
+
+    /// <summary>Saves everyone something has happened to, if anything has since the last time.</summary>
+    internal void Save()
+    {
+        if (!changed) return;
+        changed = false;
+        slot.Save(Kept());
+    }
+
+    /// <summary>Someone's health, whoever they are.</summary>
+    internal static Track HealthOf(Actor actor) => actor.Get<StatsComponent>().GetTrack(HealthTrack);
+
+    /// <summary>The numbers of someone who has this much health at most, and what was left of it when they were last seen.</summary>
+    internal static StatsComponent Numbers(double most, int? left)
+    {
+        StatsComponent numbers = new();
+        Stat whole = new(most);
+        numbers.AddStat(MostHealth, whole);
+        Track health = new(whole);
+        numbers.AddTrack(HealthTrack, health);
+        if (left is int points) health.SetCurrent(Math.Min(points, most));
+        return numbers;
+    }
+
+    /// <summary>How the ledger and its save stand, for a readout.</summary>
+    internal string Readout()
+    {
+        LedgerState<ActorChanges, string> kept = Kept();
+        return string.Create(CultureInfo.InvariantCulture,
+            $"here={Roster.Here.Count} hurt={kept.Entries.Count(entry => entry.Kept is not null)} short={kept.Herds.Count(herd => herd.Members.Count < herd.Began)} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
+    }
+
+    /// <summary>Everything the save keeps: herds that only pass through are no part of the world.</summary>
+    private LedgerState<ActorChanges, string> Kept()
+    {
+        LedgerState<ActorChanges, string> all = Ledger.Read();
+        bool Stays(string herd) => Wildlife?.Passes(herd) != true;
+        return all with
+        {
+            Entries = [.. all.Entries.Where(entry => entry.Origin.Kind != OriginKind.Born || Stays(entry.Origin.Name))],
+            Herds = [.. all.Herds.Where(herd => Stays(herd.Key))],
+        };
+    }
+
+    void IActorMaker<ActorChanges, string>.Make(ActorId who, Actor actor, ActorOrigin origin, ActorChanges? kept, string? notes)
+    {
+        if (origin.Kind != OriginKind.Born) throw new InvalidOperationException($"nobody knows what {origin.Name} is like");
+        (Wildlife ?? throw new InvalidOperationException("the wildlife has not started")).Make(actor, origin, kept);
+    }
+
+    ActorChanges? IActorMaker<ActorChanges, string>.Read(ActorId who, Actor actor, ActorOrigin origin)
+    {
+        Track health = HealthOf(actor);
+        return health.Current < health.MaximumValue ? new ActorChanges((int)health.Current) : null;
+    }
+
+    Ground IRosterRules.GroundAt(in Spot spot) => walking.Live ? Ground.Ready : Ground.Elsewhere;
+
+    /// <summary>Whoever calls someone here has found their place already.</summary>
+    Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => near;
+
+    void IRosterRules.CatchUp(ActorId who, Actor actor, in Lapse lapse) => Heal(who, actor, lapse.Now - lapse.Elapsed, lapse.Now);
+
+    void IRosterRules.Came(ActorId who, Actor actor) => Remember(who, actor);
+
+    TrackId IHarmRules.Health => HealthTrack;
+
+    /// <summary>Any animal can be killed.</summary>
+    bool IHarmRules.Protects(ActorId who, ActorOrigin origin) => false;
+
+    Fate IHarmRules.WithoutHealth(ActorId who, Actor actor, Fate was, in Blow blow) => Fate.Dead;
+
+    void IHarmRules.Hurt(ActorId who, Actor actor, in Blow blow, double lost)
+    {
+        changed = true;
+        if (Roster.PresenceOf(who) != Presence.Away) Remember(who, actor);
+    }
+
+    /// <summary>What follows from a death, whatever killed them: the herd is told, the player who did it is paid, and it is saved with that.</summary>
+    void IHarmRules.FateChanged(in FateChange change, Actor actor)
+    {
+        changed = true;
+        if (change.Is != Fate.Dead) return;
+        Wildlife?.Died(actor);
+        LastPay = "";
+        // A debug room and what is killed in it are no part of the world.
+        if (change.By == Player && player.ActiveDebugRoom is null) Pay(change.Who, actor);
+        Save();
+    }
+
+    /// <summary>The player is paid for a kill: experience, and what the body yields, drawn from who it was. Both are saved now.</summary>
+    private void Pay(ActorId who, Actor actor)
+    {
+        if (!actor.TryGet(out Prey? prey)) return;
+        ActorOrigin origin = Ledger.OriginOf(who);
+        EncounterReward reward = EncounterResolutionRules.Reward(prey.Experience, prey.Loot,
+            string.Create(CultureInfo.InvariantCulture, $"wildlife:{origin.Name}:{origin.Seed}"), KeyedDraws.For(seed));
+        ProgressionOutcome progression = player.Progress.Award(reward);
+        player.SaveContinuationNow();
+        LastPay = string.Create(CultureInfo.InvariantCulture,
+            $"xp={progression.Experience} drops={string.Join(",", reward.Drops.Select(drop => $"{drop.ItemId}:{drop.Quantity}"))}");
+    }
+
+    private void Remember(ActorId who, Actor actor)
+    {
+        Track health = HealthOf(actor);
+        if (health.Current < health.MaximumValue && !hurt.Contains(who)) hurt.Add(who);
+    }
+
+    /// <summary>Whoever is here and hurt heals as time goes by, until they are whole, dead or gone.</summary>
+    private void HealThoseHere(double from, double to)
+    {
+        for (int i = hurt.Count - 1; i >= 0; i--)
+        {
+            if (Roster.TryGet(hurt[i], out Actor? actor) && Ledger.FateOf(hurt[i]) != Fate.Dead)
+            {
+                Heal(hurt[i], actor, from, to);
+                Track health = HealthOf(actor);
+                if (health.Current < health.MaximumValue) continue;
+            }
+
+            hurt.RemoveAt(i);
+        }
+    }
+
+    /// <summary>Gives someone the whole points of health that a stretch of time brings, so many whether it comes in one piece or in many.</summary>
+    private void Heal(ActorId who, Actor actor, double from, double to)
+    {
+        if (Ledger.FateOf(who) == Fate.Dead) return;
+        double each = HealthOf(actor).MaximumValue / (HealingDays * WorldClock.DaySeconds);
+        double points = Math.Floor(to * each) - Math.Floor(from * each);
+        if (points > 0 && Harm.Heal(who, points, "time").Amount > 0) changed = true;
+    }
+}

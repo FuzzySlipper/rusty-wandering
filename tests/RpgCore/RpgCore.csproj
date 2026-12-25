@@ -18,6 +18,8 @@
     <Compile Include="$(ProductModules)Rpg/EncounterRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/KeyedDraws.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/PlayerDefeatRules.cs" LinkBase="Product/Rpg" />
+    <Compile Include="$(ProductModules)Combat/WeaponCatalog.cs" LinkBase="Product/Combat" />
+    <Compile Include="$(ProductModules)Combat/StrikeRules.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)Creatures/CreatureBody.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Creatures/CreatureGround.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Creatures/CreatureRoster.cs" LinkBase="Product/Creatures" />

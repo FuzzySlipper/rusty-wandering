@@ -366,6 +366,7 @@ public sealed partial class CraftSurviveProduct
         CreateWorld();
         entityDebug.RegisterStore("craft", player.EntityStore);
         entityDebug.RegisterStore("creatures", creatures.EntityStore);
+        entityDebug.RegisterStore("actors", actors.EntityStore);
         terrain.Start(); player.Start();
         foreach (IProductModule module in gameplay) module.Start();
         worldMessage = "New world ready. Choose a place to explore, or return to the starting area.";

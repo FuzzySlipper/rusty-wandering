@@ -82,9 +82,9 @@ internal static class SaveManifest
     internal static SaveKey ChemistryScars { get; } =
         new("chemistry/scars", "chemistry/scars.backup", "BurnScars", 0x5352_4353, 1);
 
-    /// <summary>What the player's hunting has cost each seeded herd (#10567), so a hunted herd stays hunted between sessions.</summary>
-    internal static SaveKey WildlifeLedger { get; } =
-        new("wildlife/ledger", "wildlife/ledger.backup", "WildlifeModule", 0x4C44_4C57, 1);
+    /// <summary>Everyone something has happened to (#12607): who is hurt, and which animals each herd has lost and got back (#10567).</summary>
+    internal static SaveKey ActorLedger { get; } =
+        new("actors/ledger", "actors/ledger.backup", "GameActors", 0x5254_4341, 1);
 
     /// <summary>How the expedition's towns have changed (#11407): each block swapped in, where and since when.</summary>
     internal static SaveKey TownDevelopment { get; } =
@@ -96,5 +96,5 @@ internal static class SaveManifest
 
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, WaterStage, WeatherSnow,
-            ChemistryScars, WildlifeLedger, TownDevelopment, PeopleLedger];
+            ChemistryScars, ActorLedger, TownDevelopment, PeopleLedger];
 }

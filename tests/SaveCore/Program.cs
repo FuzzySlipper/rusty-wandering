@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Water;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Inventory;
@@ -16,11 +17,11 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Towns;
-using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine.Persistence;
+using RustyWorlds.Actors;
 
 const ulong Seed = 0x5EED_CAFE_F00DUL;
 const int MaximumHealth = 20;
@@ -71,6 +72,29 @@ PieceRemnant[] broken =
         [new Crater(new Vector3(2.5f, 75f, 2f), 1f), new Crater(new Vector3(1.5f, 75f, 2.5f), 0.75f)]),
 ];
 
+// Everyone something can have happened to, with every part an entry can have: a hurt animal, a dead one whose body still lies
+// there, someone down, someone travelling with another, and one made on the spot; a herd that has lost two and got one back.
+ActorOrigin guide = ActorOrigin.Named("port-lee-reckoner-chief");
+LedgerEntry<ActorChanges, string> Entry(ulong id, ActorOrigin origin) => new(new ActorId(id), origin);
+LedgerState<ActorChanges, string> actors = new(3,
+[
+    Entry(4, ActorOrigin.Born("mammoth@3,-7#1", 9)) with { Kept = new ActorChanges(21), WorkedOut = 5400.25 },
+    Entry(5, ActorOrigin.Born("mammoth@3,-7#1", 2)) with { Fate = Fate.Dead, FateSince = 5400.5, Kept = new ActorChanges(0),
+        Where = Whereabouts.At(new Spot("land", new Vector3(-812.5f, 63.75f, 4096), new Quaternion(0, 0.6f, 0, 0.8f))) },
+    Entry(0x8000_0000_0000_0001UL, ActorOrigin.Seeded("town:Port Lee", "0,1/house-north/0")) with { Fate = Fate.Down, FateSince = 100, HereUntil = 90, StoodSince = 80.5,
+        Grudges = [new Grudge(new ActorId(77), Attitude.Hostile), new Grudge(new ActorId(78), Attitude.Friendly)], Notes = "met at the quay" },
+    Entry(0x8000_0000_0000_0002UL, guide) with { Protected = true, Where = Whereabouts.InCompanyOf(new ActorId(0x8000_0000_0000_0001UL)) },
+    Entry(ulong.MaxValue, ActorOrigin.Made("brood-skitterer", "land", 41)) with { Protected = false, Where = Whereabouts.Nowhere("on a map") },
+])
+{
+    Herds = [new HerdEntry("hipparion@-1,-1#0", 0, 0, [], null), new HerdEntry("mammoth@3,-7#1", 10, 11, [0, 1, 3, 4, 5, 6, 7, 8, 10], 5400.5)],
+};
+bool SameActors(LedgerState<ActorChanges, string> left, LedgerState<ActorChanges, string> right) => left.Made == right.Made
+    && left.Entries.Select(entry => entry with { Grudges = [] }).SequenceEqual(right.Entries.Select(entry => entry with { Grudges = [] }))
+    && left.Entries.Zip(right.Entries).All(pair => pair.First.Grudges.SequenceEqual(pair.Second.Grudges))
+    && left.Herds.Select(herd => herd with { Members = [] }).SequenceEqual(right.Herds.Select(herd => herd with { Members = [] }))
+    && left.Herds.Zip(right.Herds).All(pair => pair.First.Members.SequenceEqual(pair.Second.Members));
+
 SavedForm[] forms =
 [
     SavedForm.For(SaveManifest.WorldMap, new WorldMapCodec(), mapSave, MapFields.FieldCount * sizeof(float),
@@ -120,9 +144,8 @@ SavedForm[] forms =
         (IReadOnlyList<StoredSwap>)[new StoredSwap(0x1234_5678_9ABC_DEF0UL, 0, 1, 77, 90, false, 3), new StoredSwap(0x1234_5678_9ABC_DEF0UL, 2, 0, 0xFFFF_0000_0000_0001UL, 270, true, 41),
             new StoredSwap(0xF000_0000_0000_0002UL, 1, 1, 5, 0, false, 0)], TownDevelopmentCodec.RecordBytes,
         (left, right) => left.SequenceEqual(right), seed => new TownDevelopmentCodec(identity with { Seed = seed })),
-    SavedForm.For(SaveManifest.WildlifeLedger, new WildlifeLedgerCodec(identity),
-        (IReadOnlyList<HerdLoss>)[new HerdLoss(12, 1, 402.5), new HerdLoss(0x8000_0000_0000_0040UL, 3, 0), new HerdLoss(ulong.MaxValue, 7, 1210.25)], WildlifeLedgerCodec.RecordBytes,
-        (left, right) => left.SequenceEqual(right), seed => new WildlifeLedgerCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.ActorLedger, new ActorLedgerCodec(identity), actors, ActorLedgerCodec.RecordBytes, SameActors,
+        seed => new ActorLedgerCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PeopleLedger, new PeopleLedgerCodec(identity),
         (IReadOnlyList<PersonLedgerEntry>)new[]
         {
@@ -204,10 +227,20 @@ KnownPlace[] chain = [new("poi:h", "Ruin", KnownPlaceKind.Seen, new(495, 100)), 
 Check.That(PlaceClusters.Group(chain, 10).Count == 1 && PlaceClusters.Group([.. chain.Reverse()], 10).Count == 1,
     "a place close to a cluster's member joins it, whatever order the places come in");
 
-// A wildlife ledger no session could have written is refused (#10567).
-Check.Throws<InvalidOperationException>(() => new WildlifeLedgerCodec(identity).Encode([new HerdLoss(1, 0, 3)]), "a herd that lost nothing is not saved");
-Check.Throws<InvalidOperationException>(() => new WildlifeLedgerCodec(identity).Encode([new HerdLoss(2, 1, 3), new HerdLoss(2, 1, 3)]), "a herd is saved once");
-Check.Throws<InvalidOperationException>(() => new WildlifeLedgerCodec(identity).Encode([new HerdLoss(2, 1, double.NaN)]), "a loss counts from a day on the clock");
+// An actors' ledger no session could have written is refused (#12607).
+void NoLedger(LedgerState<ActorChanges, string> impossible, string why) => Check.Throws<InvalidOperationException>(() => new ActorLedgerCodec(identity).Encode(impossible), why);
+LedgerEntry<ActorChanges, string>[] everyone = [.. actors.Entries];
+HerdEntry mammoths = actors.Herds[1];
+NoLedger(actors with { Entries = [everyone[0], everyone[0]] }, "an actor is saved once");
+NoLedger(actors with { Entries = [everyone[1], everyone[0]] }, "the actors are saved in order");
+NoLedger(actors with { Entries = [everyone[0] with { WorkedOut = double.NaN }] }, "an actor's times are on the clock");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(-1) }] }, "nobody has less than no health");
+NoLedger(actors with { Herds = [mammoths, mammoths] }, "a herd is saved once");
+NoLedger(actors with { Herds = [mammoths with { Since = double.NaN }] }, "a herd's loss counts from a time on the clock");
+NoLedger(actors with { Herds = [mammoths with { Members = [0, 11] }] }, "a herd has no animal that was never born");
+NoLedger(actors with { Herds = [mammoths with { Members = [1, 1] }] }, "a herd has an animal once");
+NoLedger(actors with { Herds = [mammoths with { Born = 9 }] }, "a herd that began with ten has borne ten");
+NoLedger(actors with { Herds = [mammoths with { Key = new string('m', 600) }] }, "a name past all sense is not saved");
 
 // --- the manifest names every saved key, once ------------------------------------------------------
 Check.That(SaveManifest.All.Count == forms.Length, $"the manifest lists {SaveManifest.All.Count} keys but {forms.Length} codecs write one");

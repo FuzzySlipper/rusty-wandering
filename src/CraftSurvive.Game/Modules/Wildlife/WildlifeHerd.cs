@@ -16,19 +16,22 @@ internal enum Wariness
     Respond,
 }
 
-/// <summary>One animal of an awake herd: where it stands, where it keeps to, and how wary it is.</summary>
+/// <summary>One animal of a herd: which one it is, where it stands, where it keeps to, and how wary it is.</summary>
 internal sealed class WildlifeMember
 {
-    internal WildlifeMember(int id, Vector2 position, Vector2 slot, CombatantState combat)
+    internal WildlifeMember(string herd, int number, Vector2 position = default, Vector2 slot = default)
     {
-        Id = id;
+        Number = number;
+        Name = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{herd}/{number}");
         Position = position;
         Slot = slot;
-        Combat = combat;
     }
 
-    /// <summary>Unique among awake animals; the Engine-side body and appearance are keyed by it.</summary>
-    internal int Id { get; }
+    /// <summary>Its number in its herd, which no other of that herd ever gets (#12607).</summary>
+    internal int Number { get; }
+
+    /// <summary>Its herd and its number: the same animal has the same name whenever it is met, and no other has it.</summary>
+    internal string Name { get; }
 
     /// <summary>World X and Z.</summary>
     internal Vector2 Position { get; set; }
@@ -50,7 +53,8 @@ internal sealed class WildlifeMember
     /// <summary>The planar velocity the rules decided this update; the product moves its body by it.</summary>
     internal Vector2 Velocity { get; set; }
 
-    internal CombatantState Combat { get; set; }
+    /// <summary>How much of its health is left, 1 being all of it, as last read from the actor it is.</summary>
+    internal double HealthLeft { get; set; } = 1;
 
     /// <summary>A young animal (#10600): smaller and weaker, darting about an adult rather than keeping a slot.</summary>
     internal bool Young { get; init; }
@@ -153,7 +157,7 @@ internal sealed class WildlifeMember
     }
 }
 
-/// <summary>An animal that has been killed, left where it fell for a while: it holds its id until it goes.</summary>
+/// <summary>An animal that has been killed, left where it fell for a while.</summary>
 internal sealed class WildlifeFallen(WildlifeKind kind, WildlifeMember member, Vector2 blow)
 {
     internal WildlifeKind Kind { get; } = kind;
@@ -171,8 +175,8 @@ internal sealed class WildlifeFallen(WildlifeKind kind, WildlifeMember member, V
 
 /// <summary>
 /// An awake herd: its kind, its home range, the day it is keeping, its alarm and its members, the
-/// first of which leads. A herd is woken from its <see cref="HerdRecord"/> and forgotten when it
-/// sleeps; only the record (how many are left) outlives it.
+/// first of which leads. A herd is woken at its <see cref="HerdRecord"/>'s home and forgotten when it
+/// sleeps; the actors' ledger keeps who is left of it and who is hurt (#12607).
 /// </summary>
 internal sealed class WildlifeHerd
 {
@@ -300,10 +304,10 @@ internal sealed class WildlifeHold
 }
 
 /// <summary>
-/// A herd animal a test aid picked (#10926): its id and kind as shown, and the animal itself, so an id given out again to
-/// another animal is never taken for it (R10926-4).
+/// A herd animal a test aid picked (#10926): its name and kind as shown, and the animal itself, so that one that slept and
+/// woke again since is never taken for it (R10926-4).
 /// </summary>
-internal readonly record struct HerdPick(int Id, string Kind, object Animal)
+internal readonly record struct HerdPick(string Name, string Kind, object Animal)
 {
     /// <summary>The very animal picked, with its herd, while it is awake among these herds; null once it is gone.</summary>
     internal static (WildlifeHerd Herd, WildlifeMember Member)? Find(IEnumerable<WildlifeHerd> herds, HerdPick pick)

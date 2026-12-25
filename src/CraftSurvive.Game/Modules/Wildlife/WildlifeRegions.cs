@@ -17,10 +17,8 @@ internal readonly record struct WildlifeRegion(int X, int Z)
 }
 
 /// <summary>
-/// One herd of a region's population: who it is, where its range is centred, how many it was
-/// founded with, and what it has lost. Losses come back one animal per the kind's recovery days,
-/// counted on the world's clock, so a hunted herd recovers slowly and nothing is replaced around
-/// the player.
+/// The home of one herd: which herd it is, where its range is centred and how many it was founded
+/// with. Who is left of it the actors' ledger knows by its key (<see cref="WildlifeActors"/>, #12607).
 /// </summary>
 internal sealed class HerdRecord
 {
@@ -66,40 +64,11 @@ internal sealed class HerdRecord
 
     internal int Founding { get; }
 
-    /// <summary>Animals lost and not yet recovered, as of <see cref="RecoveringSince"/>.</summary>
-    internal int Lost { get; private set; }
-
-    /// <summary>The world day (with its fraction) the next recovery is counted from.</summary>
-    internal double RecoveringSince { get; private set; }
-
-    /// <summary>How many animals the herd has on a world day.</summary>
-    internal int Alive(double day, double recoveryDays) => Founding - Lost + Recovered(day, recoveryDays);
-
-    private int Recovered(double day, double recoveryDays) =>
-        Lost == 0 || recoveryDays <= 0 ? Lost : Math.Min(Lost, (int)Math.Floor(Math.Max(0, day - RecoveringSince) / recoveryDays));
-
-    /// <summary>One animal killed on a world day: what has recovered by then is banked first, then the loss counts from now.</summary>
-    internal void Kill(double day, double recoveryDays)
-    {
-        Settle(day, recoveryDays);
-        if (Lost >= Founding) return;
-        Lost++;
-    }
-
-    /// <summary>Banks what has recovered by a world day, so the loss reads as it stands that day.</summary>
-    internal void Settle(double day, double recoveryDays)
-    {
-        int recovered = Recovered(day, recoveryDays);
-        Lost -= recovered;
-        RecoveringSince = Lost == 0 ? day : RecoveringSince + (recovered * recoveryDays);
-    }
-
-    /// <summary>Takes up a saved loss; a herd seeded smaller since keeps none past its founding size.</summary>
-    internal void Restore(HerdLoss loss)
-    {
-        Lost = Math.Min(loss.Lost, Founding);
-        RecoveringSince = loss.RecoveringSince;
-    }
+    /// <summary>
+    /// A herd only set down for now, by an ambush, a brood or a test (#12607): it is no part of the world, so nothing that
+    /// happens to it is saved.
+    /// </summary>
+    internal bool Passing { get; init; }
 }
 
 /// <summary>A region's seeded wildlife: the biomes its samples found and its herds.</summary>
@@ -241,11 +210,11 @@ internal static class WildlifeSeeding
 }
 
 /// <summary>
-/// The population ledger: every region seeded so far and what its herds have lost. Regions are
-/// seeded the first time the player comes near and kept, so a hunted herd stays hunted. Herds
-/// placed by live debug are kept apart from the seeded ones.
+/// The homes of the herds: every region seeded so far, the caves near the player, and the herds set
+/// down by live debug, which are kept apart from the seeded ones. A region is seeded the first time
+/// the player comes near, and gives the same homes each time.
 /// </summary>
-internal sealed class WildlifeLedger
+internal sealed class WildlifeHomes
 {
     private readonly Dictionary<WildlifeRegion, RegionPopulation> regions = [];
     private readonly List<HerdRecord> placed = [];
@@ -254,20 +223,18 @@ internal sealed class WildlifeLedger
     private readonly Dictionary<string, IReadOnlyList<HerdRecord>> caves = [];
 
     /// <summary>
-    /// The homes of caves let go this session (R10876-3), kept so a hunter still holding one of their records, and the cave
-    /// taken up again, share the one record that counts its losses. Not found near the player; their losses are saved.
+    /// The homes of caves let go this session (R10876-3), kept so that a cave taken up again has the homes where they were
+    /// moved to. Not found near the player.
     /// </summary>
     private readonly Dictionary<string, IReadOnlyList<HerdRecord>> dormantCaves = [];
 
-    /// <summary>Saved losses of herds whose regions have not been seeded this session; each is taken up when its region is.</summary>
-    private readonly Dictionary<ulong, HerdLoss> waiting = [];
     private readonly WildlifeCatalog catalog;
     private readonly ulong seed;
     private readonly Func<double, double, MapBiome> biomeAt;
     private readonly Func<double, double, bool>? excluded;
     private readonly Func<double, double, double, double, IReadOnlyList<RiverBank>>? riversIn;
 
-    internal WildlifeLedger(WildlifeCatalog catalog, ulong seed, Func<double, double, MapBiome> biomeAt, Func<double, double, bool>? excluded = null, Func<double, double, double, double, IReadOnlyList<RiverBank>>? riversIn = null)
+    internal WildlifeHomes(WildlifeCatalog catalog, ulong seed, Func<double, double, MapBiome> biomeAt, Func<double, double, bool>? excluded = null, Func<double, double, double, double, IReadOnlyList<RiverBank>>? riversIn = null)
     {
         this.catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         this.seed = seed;
@@ -283,37 +250,23 @@ internal sealed class WildlifeLedger
     internal RegionPopulation Region(WildlifeRegion region)
     {
         if (regions.TryGetValue(region, out RegionPopulation? population)) return population;
-        regions[region] = population = WildlifeSeeding.Seed(region, seed, catalog, biomeAt, excluded, riversIn);
-        foreach (HerdRecord herd in population.Herds)
-        {
-            if (waiting.Remove(HerdLoss.IdOf(herd.Key), out HerdLoss loss)) herd.Restore(loss);
-        }
-
-        return population;
+        return regions[region] = WildlifeSeeding.Seed(region, seed, catalog, biomeAt, excluded, riversIn);
     }
 
     /// <summary>
-    /// A cave's homes (#10876), seeded once: each takes up any loss saved for it, and its losses are saved with the regions'.
-    /// A cave already held keeps the homes it has; one let go earlier this session takes back the very records it had
-    /// (R10876-3), so an animal still holding one counts its death against the record the ledger saves.
+    /// A cave's homes (#10876), seeded once. A cave already held keeps the homes it has; one let go earlier this session takes
+    /// back the very ones it had (R10876-3).
     /// </summary>
-    /// <returns>The homes the ledger holds for the cave: those given, or those it already had.</returns>
-    internal IReadOnlyList<HerdRecord> AddCave(string key, IReadOnlyList<HerdRecord> homes)
+    /// <returns>The homes held for the cave, those given or those it already had, and whether its herds begin afresh (#10924).</returns>
+    internal (IReadOnlyList<HerdRecord> Homes, bool Fresh) AddCave(string key, IReadOnlyList<HerdRecord> homes)
     {
         ArgumentNullException.ThrowIfNull(homes);
-        if (caves.TryGetValue(key, out IReadOnlyList<HerdRecord>? held)) return held;
-        if (dormantCaves.Remove(key, out IReadOnlyList<HerdRecord>? kept)) return caves[key] = kept;
-        // A cave forgotten for a fresh start (#10924) drops the losses saved for its homes rather than taking them up.
+        if (caves.TryGetValue(key, out IReadOnlyList<HerdRecord>? held)) return (held, false);
         bool fresh = forgotten.Remove(key);
-        foreach (HerdRecord herd in homes)
-        {
-            if (waiting.Remove(HerdLoss.IdOf(herd.Key), out HerdLoss loss) && !fresh) herd.Restore(loss);
-        }
-
-        return caves[key] = homes;
+        return (caves[key] = dormantCaves.Remove(key, out IReadOnlyList<HerdRecord>? kept) ? kept : homes, fresh);
     }
 
-    /// <summary>A cave the player has left: its homes are no longer found near them, and keep their records and losses for its return.</summary>
+    /// <summary>A cave the player has left: its homes are no longer found near them, and are kept for its return.</summary>
     internal void RemoveCave(string key)
     {
         if (caves.Remove(key, out IReadOnlyList<HerdRecord>? homes)) dormantCaves[key] = homes;
@@ -326,8 +279,8 @@ internal sealed class WildlifeLedger
     internal IEnumerable<HerdRecord> CaveHomes => caves.Values.SelectMany(homes => homes);
 
     /// <summary>
-    /// Test aid (#10924): forgets a cave's home records outright, held or kept from earlier this session, so the cave taken
-    /// up again seeds the homes its layout gives now, whole. Their losses go too, those saved before this session included.
+    /// Test aid (#10924): forgets a cave's homes outright, held or kept from earlier this session, so the cave taken up again
+    /// seeds the homes its layout gives now, and its herds begin afresh.
     /// </summary>
     internal void ForgetCave(string key)
     {
@@ -336,31 +289,8 @@ internal sealed class WildlifeLedger
         forgotten.Add(key);
     }
 
-    /// <summary>Caves forgotten by <see cref="ForgetCave"/> and not yet taken up again: their homes' saved losses are dropped.</summary>
+    /// <summary>Caves forgotten by <see cref="ForgetCave"/> and not yet taken up again: what their herds have lost is to be forgotten too.</summary>
     private readonly HashSet<string> forgotten = [];
-
-    /// <summary>Takes up saved losses. Call before any region is seeded.</summary>
-    internal void Restore(IEnumerable<HerdLoss> losses)
-    {
-        ArgumentNullException.ThrowIfNull(losses);
-        foreach (HerdLoss loss in losses) waiting[loss.Herd] = loss;
-    }
-
-    /// <summary>
-    /// Every seeded herd still short of animals on a world day, with the saved losses of regions not
-    /// seeded this session, in the order a save keeps them. Placed herds belong to no population.
-    /// </summary>
-    internal IReadOnlyList<HerdLoss> Losses(double day)
-    {
-        List<HerdLoss> losses = [.. waiting.Values];
-        foreach (HerdRecord herd in regions.Values.SelectMany(region => region.Herds).Concat(caves.Values.SelectMany(homes => homes)).Concat(dormantCaves.Values.SelectMany(homes => homes)))
-        {
-            herd.Settle(day, catalog.Kind(herd.KindId).Population.RecoveryDays);
-            if (herd.Lost > 0) losses.Add(new HerdLoss(HerdLoss.IdOf(herd.Key), herd.Lost, herd.RecoveringSince));
-        }
-
-        return [.. losses.OrderBy(loss => loss.Herd).Take(HerdLoss.MostHerds)];
-    }
 
     /// <summary>Every herd whose home lies within a distance of a point, seeding the regions that reach it; placed herds too.</summary>
     internal IEnumerable<HerdRecord> HomesWithin(double x, double z, double metres)
@@ -386,10 +316,10 @@ internal sealed class WildlifeLedger
         }
     }
 
-    /// <summary>A herd placed by live debug, not part of any region's population.</summary>
+    /// <summary>A herd set down by live debug, not part of any region's population.</summary>
     internal HerdRecord Place(WildlifeKind kind, Vector2 home, int size)
     {
-        HerdRecord herd = new(string.Create(CultureInfo.InvariantCulture, $"{kind.Id}@placed#{placed.Count}"), kind.Id, home, size);
+        HerdRecord herd = new(string.Create(CultureInfo.InvariantCulture, $"{kind.Id}@placed#{placed.Count}"), kind.Id, home, size) { Passing = true };
         placed.Add(herd);
         return herd;
     }

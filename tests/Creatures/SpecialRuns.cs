@@ -25,14 +25,14 @@ internal static class SpecialRuns
         ("F-mender-seals", MenderSeals, "9965812431BE224B"),
         ("F-mender-struck", MenderStruck, "A187477C8062A226"),
         ("F-mender-asleep", MenderAsleep, "78388DD56B2D6068"),
-        ("F-seal-cut-fresh", SealCutFresh, "CB0F9E5D6456B8B0"),
-        ("F-seal-cut-hard", SealCutHard, "70C7886D799CA348"),
+        ("F-seal-cut-fresh", SealCutFresh, "41B5D6A998E09717"),
+        ("F-seal-cut-hard", SealCutHard, "014EAFD730990DD7"),
         ("F-chime-rings", ChimeRings, "7DA0CD75527932CC"),
         ("F-chime-struck", ChimeStruck, "5E373CF983A5AFB6"),
         ("F-unfolder-holds", UnfolderHolds, "94AD67024AEF44EF"),
         ("F-unfolder-killed", UnfolderKilled, "07F9A9DB2177E8B1"),
-        ("F-filter-stings", FilterStings, "7E2A70F137BE7704"),
-        ("F-bower-shuts", BowerShuts, "21F64B3D93CA6524"),
+        ("F-filter-stings", FilterStings, "7868C968FB4B9958"),
+        ("F-bower-shuts", BowerShuts, "514F396ED6F6AE3B"),
         ("F-bower-asleep", BowerAsleep, "DBA7A11CF1BB2878"),
         ("F-vessel-hatches", VesselHatches, "D541E5D17328A71D"),
         ("F-vessel-struck", VesselStruck, "01071BBD79D3DE6C"),
@@ -325,7 +325,8 @@ internal static class SpecialRuns
         arena.Sleep(TenMinutes);
         BeStung(arena);
         arena.Jump(48, 33);
-        arena.Note("the player strikes it until it is dead");
+        arena.Note("the player shoots it until it is dead");
+        arena.Weapon(Arena.Gun);
         arena.Fight(30, until: () => arena.Seen.Count == 0);
         arena.Stand(12);
     }

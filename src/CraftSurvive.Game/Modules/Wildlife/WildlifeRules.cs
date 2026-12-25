@@ -13,6 +13,9 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 internal readonly record struct HerdFacts(Vector2? Player, WorldTime Time, ulong Seed, Vector2? Water = null, Func<Vector2, bool>? Allowed = null,
     Func<Vector2, bool>? Excluded = null);
 
+/// <summary>One animal's place in a herd that wakes: which animal, where it keeps to beside the leader, and where it stands.</summary>
+internal readonly record struct HerdPlace(int Number, Vector2 Slot, Vector2 Position);
+
 /// <summary>
 /// Wildlife behaviour as Engine-free rules (#10567), beside <see cref="CreatureBehaviorRules"/>: the
 /// product reads facts, these rules decide every member's stage and velocity, and the product
@@ -94,56 +97,67 @@ internal static class WildlifeRules
     }
 
     /// <summary>
-    /// Wakes a herd of <paramref name="count"/> animals with its leader at a point and the rest in
-    /// their slots, calm and fresh; each takes the next id. A slot on excluded ground is drawn in
-    /// toward the leader until it is clear: the herd's spacing sorts them out from there.
+    /// The animal with this number in a herd (#12607), wherever it will stand: whether it is young, its size, its coat and
+    /// the way it faces are drawn from its number, so it is the same animal each time it is met.
     /// </summary>
-    internal static WildlifeHerd Wake(HerdRecord record, WildlifeKind kind, WildlifeCatalog catalog, ulong seed, Vector2 at, int count, Func<int> nextId,
-        Func<Vector2, bool>? excluded = null, int first = 0)
+    internal static WildlifeMember Animal(WildlifeKind kind, WildlifeVariety variety, ulong seed, string herd, int number)
     {
-        ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(kind);
-        ArgumentNullException.ThrowIfNull(catalog);
-        ArgumentNullException.ThrowIfNull(nextId);
-        return new WildlifeHerd(record, kind, Enumerable.Range(first, count).Select(order =>
+        return new WildlifeMember(herd, number)
         {
-            Vector2 slot = Slot(order, kind, catalog.Behaviour, seed, record.Key);
-            bool young = IsYoung(order, kind, seed, record.Key);
-            int health = young ? Math.Max(1, (int)(kind.MaximumHealth * kind.Young!.HealthShare)) : kind.MaximumHealth;
-            return new WildlifeMember(nextId(), Clear(at, slot, catalog.Behaviour.PathCheckMetres, excluded), slot, CombatantState.Fresh(health, kind.Defence))
-            {
-                Young = young,
-                Size = Size(order, catalog.Variety, seed, record.Key),
-                Coat = Coat(order, catalog.Variety, seed, record.Key),
-                Yaw = (float)(2 * Math.PI * Unit(seed, string.Create(CultureInfo.InvariantCulture, $"wildlife:{record.Key}:yaw:{order}"))),
-            };
-        }));
+            Young = IsYoung(number, kind, seed, herd),
+            Size = Size(number, variety, seed, herd),
+            Coat = Coat(number, variety, seed, herd),
+            Yaw = (float)(2 * Math.PI * Unit(seed, string.Create(CultureInfo.InvariantCulture, $"wildlife:{herd}:yaw:{number}"))),
+        };
     }
 
-    /// <summary>A draw from -1 to 1 for an animal, by its herd and place in it, so it looks the same each time the herd wakes.</summary>
-    private static double Spread(string what, int order, ulong seed, string key) =>
-        (2 * Unit(seed, string.Create(CultureInfo.InvariantCulture, $"wildlife:{key}:{what}:{order}"))) - 1;
+    /// <summary>The health of an animal of a kind that is whole, in points.</summary>
+    internal static int MostHealth(WildlifeKind kind, bool young) => young ? Math.Max(1, (int)(kind.MaximumHealth * kind.Young!.HealthShare)) : kind.MaximumHealth;
+
+    /// <summary>
+    /// Where a herd's animals stand as it wakes: the first grown one leads, at a point, and the rest are in their slots about
+    /// it in the order given. A slot on excluded ground is drawn in toward the leader until it is clear: the herd's spacing
+    /// sorts them out from there.
+    /// </summary>
+    internal static IReadOnlyList<HerdPlace> Places(string herd, WildlifeKind kind, WildlifeBehaviour behaviour, ulong seed, Vector2 at, IReadOnlyList<int> numbers,
+        Func<Vector2, bool>? excluded = null)
+    {
+        ArgumentNullException.ThrowIfNull(kind);
+        ArgumentNullException.ThrowIfNull(numbers);
+        // Only orphans are led by a young one.
+        int leader = numbers.FirstOrDefault(number => !IsYoung(number, kind, seed, herd), numbers.Count > 0 ? numbers[0] : 0);
+        return [.. numbers.Where(number => number == leader).Concat(numbers.Where(number => number != leader)).Select((number, order) =>
+        {
+            Vector2 slot = Slot(order, kind, behaviour, seed, herd);
+            return new HerdPlace(number, slot, Clear(at, slot, behaviour.PathCheckMetres, excluded));
+        })];
+    }
+
+    /// <summary>A draw from -1 to 1 for an animal, by its herd and its number in it.</summary>
+    private static double Spread(string what, int number, ulong seed, string key) =>
+        (2 * Unit(seed, string.Create(CultureInfo.InvariantCulture, $"wildlife:{key}:{what}:{number}"))) - 1;
 
     /// <summary>An animal's own size against its kind's.</summary>
-    private static float Size(int order, WildlifeVariety variety, ulong seed, string key) =>
-        (float)(1 + (variety.SizeShare * Spread("size", order, seed, key)));
+    private static float Size(int number, WildlifeVariety variety, ulong seed, string key) =>
+        (float)(1 + (variety.SizeShare * Spread("size", number, seed, key)));
 
     /// <summary>An animal's own coat: lighter or darker, and warmer or cooler by trading red against blue.</summary>
-    private static Vector3 Coat(int order, WildlifeVariety variety, ulong seed, string key)
+    private static Vector3 Coat(int number, WildlifeVariety variety, ulong seed, string key)
     {
-        float value = (float)(1 + (variety.ValueShare * Spread("value", order, seed, key)));
-        float warmth = (float)(variety.WarmthShare * Spread("warmth", order, seed, key));
+        float value = (float)(1 + (variety.ValueShare * Spread("value", number, seed, key)));
+        float warmth = (float)(variety.WarmthShare * Spread("warmth", number, seed, key));
         return new Vector3(value * (1 + warmth), value, value * (1 - warmth));
     }
 
-    /// <summary>Whether the animal at this place in a herd is young. The first, who leads, never is.</summary>
-    private static bool IsYoung(int order, WildlifeKind kind, ulong seed, string key) =>
-        order > 0 && kind.Young is { } young && Unit(seed, string.Create(CultureInfo.InvariantCulture, $"wildlife:{key}:young:{order}")) < young.Share;
+    /// <summary>Whether the animal with this number is young. The herd's first never is.</summary>
+    private static bool IsYoung(int number, WildlifeKind kind, ulong seed, string key) =>
+        number > 0 && kind.Young is { } young && Unit(seed, string.Create(CultureInfo.InvariantCulture, $"wildlife:{key}:young:{number}")) < young.Share;
 
     /// <summary>What this animal does when pressed: its kind's answer, unless it is hurt badly enough to run. A shell is no place to run from.</summary>
     internal static PressedResponse Response(WildlifeMember member, WildlifeKind kind) =>
         member.Hold?.Flee == true ? PressedResponse.Flee
-        : kind.Pressed is PressedResponse.Stand or PressedResponse.DisplayCharge && member.Combat.Health < member.Combat.MaximumHealth * kind.Senses.FleeBelowHealth
+        : kind.Pressed is PressedResponse.Stand or PressedResponse.DisplayCharge && member.HealthLeft < kind.Senses.FleeBelowHealth
             ? PressedResponse.Flee
             : kind.Pressed;
 
@@ -574,7 +588,7 @@ internal static class WildlifeRules
     }
 
     private static string DartScope(WildlifeMember member, WildlifeHerd herd, string what) =>
-        string.Create(CultureInfo.InvariantCulture, $"wildlife:{herd.Key}:dart:{member.Id}:{member.DartSerial}:{what}");
+        string.Create(CultureInfo.InvariantCulture, $"wildlife:{herd.Key}:dart:{member.Number}:{member.DartSerial}:{what}");
 
     /// <summary>A pressed young animal keeps behind its nearest adult, on the far side from the danger.</summary>
     private static Vector2 Shelter(WildlifeMember member, WildlifeHerd herd, Vector2 danger, double seconds)
@@ -618,8 +632,8 @@ internal static class WildlifeRules
             Vector2 apart = member.Position - other.Position;
             float distance = apart.Length();
             if (distance >= keep) continue;
-            // Two standing on one spot part along a direction drawn from their ids.
-            Vector2 direction = distance > StillSpeed ? apart / distance : Facing(member.Id - other.Id);
+            // Two standing on one spot part along a direction drawn from their numbers.
+            Vector2 direction = distance > StillSpeed ? apart / distance : Facing(member.Number - other.Number);
             push += direction * (float)((1 - (distance / keep)) * herd.Kind.Speeds.Walk);
         }
 

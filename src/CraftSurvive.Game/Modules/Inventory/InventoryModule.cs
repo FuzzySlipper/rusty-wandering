@@ -86,14 +86,19 @@ internal sealed class InventoryModule : IProductModule
 
     public void Update(ProductStep step)
     {
+        bool dropped = false;
         while (player.Progress.TryTakeDrop(out LootDrop drop))
         {
+            dropped = true;
             if (ItemCatalog.TryFind(drop.ItemId, out CatalogItem item))
             {
                 Take([new ItemCount(item, drop.Quantity)], $"picked up {drop.Quantity} {item.Id}");
                 cues.Raise(Cue.Pickup);
             }
         }
+
+        // What a kill gave is kept as soon as the kill is, which the herd's count is already (#12607).
+        if (dropped) SaveNow();
 
         // A place's cache is taken in a light update (#10907): taking it publishes the inventory; a few updates later is the same.
         while (discoveryDeferral.Runs() && discovery.TryTakeFirstVisit(out PoiSite site))

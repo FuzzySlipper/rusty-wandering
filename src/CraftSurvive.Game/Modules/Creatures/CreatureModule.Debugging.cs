@@ -44,10 +44,10 @@ internal sealed partial class CreatureModule
 
     /// <summary>
     /// The creature selected for inspection: its id and kind as shown, and the creature itself, so one given the same id
-    /// later is not taken for it (R10926-4). A herd animal's id is
-    /// the wildlife's own, apart from the hunters' (shown as <c>herd:&lt;id&gt;</c>).
+    /// later is not taken for it (R10926-4). A herd animal is named by its herd and its number there (shown as
+    /// <c>herd:&lt;name&gt;</c>).
     /// </summary>
-    private (int Id, string Kind, bool Herd, object Animal)? selected;
+    private (string Id, string Kind, bool Herd, object Animal)? selected;
 
     /// <summary>What the senses gave this update, kept for inspection.</summary>
     private HashSet<int> lastSeeing = [], lastAlerted = [];
@@ -74,7 +74,7 @@ internal sealed partial class CreatureModule
     /// (on the floor under that point, in a cave too) or <c>home:&lt;key&gt;</c> (a cave home's floor). A hunter starts
     /// <c>rest</c>, <c>idle</c>, <c>hunt</c> (alert to the player) or as its kind does (<c>default</c>); a herd starts
     /// <c>default</c>, <c>rest</c>, <c>idle</c> (grazing) or <c>flee</c> (running from the player now), each animal on the floor
-    /// near the point's height, caves included. Returns the new creatures' ids (a herd animal's as <c>herd:&lt;id&gt;</c>).
+    /// near the point's height, caves included. Returns the new creatures' ids (a herd animal's name as <c>herd:&lt;name&gt;</c>).
     /// </summary>
     internal string Spawn(string kindId, int count, string where, string start)
     {
@@ -85,7 +85,7 @@ internal sealed partial class CreatureModule
         {
             HashSet<int> before = [.. roster.All.Select(creature => creature.Id)];
             if (PlayerSpace is not CreatureSpace space) return "no creatures live in the space the player is in";
-            HerdRecord record = new($"{hunter.Id}@spawn#{++hunterRegions}", hunter.Id, new Vector2(at.X, at.Z), count) { Floor = at.Y };
+            HerdRecord record = new($"{hunter.Id}@spawn#{++hunterRegions}", hunter.Id, new Vector2(at.X, at.Z), count) { Floor = at.Y, Passing = true };
             PlaceCaveHunter(record, hunter, at + Vector3.UnitY, count, space);
             int[] made = [.. roster.All.Select(creature => creature.Id).Where(id => !before.Contains(id))];
             CreatureState? state = start switch
@@ -106,8 +106,8 @@ internal sealed partial class CreatureModule
 
         // Herds live in the walking session, its caves included; a separate space has none.
         if (PlayerSpace != walking) return $"{kindId} is a herd kind: herds live in the walking session (its caves too), not in {PlayerSpace?.Name ?? "no space"}";
-        (string woken, IReadOnlyList<int> ids) = Wildlife.SpawnAt(kindId, at, count, start);
-        return ids.Count == 0 ? woken : $"spawned {ids.Count} {kindId} {placed}, {start}: ids=[{string.Join(",", ids.Select(id => $"herd:{id}"))}]; {woken}";
+        (string woken, IReadOnlyList<string> names) = Wildlife.SpawnAt(kindId, at, count, start);
+        return names.Count == 0 ? woken : $"spawned {names.Count} {kindId} {placed}, {start}: ids=[{string.Join(",", names.Select(name => $"herd:{name}"))}]; {woken}";
     }
 
     /// <summary>Spawns <paramref name="count"/> of a hunter kind directly into an explicit <see cref="CreatureSpace"/> (e.g. a debug room, #10173).</summary>
@@ -120,7 +120,7 @@ internal sealed partial class CreatureModule
             return 0;
 
         HashSet<int> before = [.. roster.All.Select(creature => creature.Id)];
-        HerdRecord record = new($"{hunter.Id}@{space.Name}#{++hunterRegions}", hunter.Id, new Vector2(feet.X, feet.Z), count) { Floor = feet.Y };
+        HerdRecord record = new($"{hunter.Id}@{space.Name}#{++hunterRegions}", hunter.Id, new Vector2(feet.X, feet.Z), count) { Floor = feet.Y, Passing = true };
         PlaceCaveHunter(record, hunter, feet + Vector3.UnitY, count, space);
         int[] made = [.. roster.All.Select(creature => creature.Id).Where(id => !before.Contains(id))];
         CreatureState? state = start switch
@@ -197,20 +197,17 @@ internal sealed partial class CreatureModule
         Vector2 at = new(eye.X, eye.Z);
         // Hunters and herd animals alike: which creature, and the point a label or a look aims at.
         List<Candidate> awake = [.. roster.All.Where(creature => creature.Awake)
-            .Select(creature => new Candidate(creature.Id, creature.Kind.Name, false, creature, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y)))];
-        if (Wildlife is not null) awake.AddRange(Wildlife.HerdMembers().Select(member => new Candidate(member.Pick.Id, member.Pick.Kind, true, member.Pick.Animal, member.Feet)));
+            .Select(creature => new Candidate(creature.Id.ToString(CultureInfo.InvariantCulture), creature.Kind.Name, false, creature, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y)))];
+        if (Wildlife is not null) awake.AddRange(Wildlife.HerdMembers().Select(member => new Candidate(member.Pick.Name, member.Pick.Kind, true, member.Pick.Animal, member.Feet)));
         Candidate? chosen = which switch
         {
             "nearest" => Nearest(awake),
             "looked-at" => LookedAt(awake),
             _ when which.StartsWith("nearest:", StringComparison.Ordinal) => Nearest(awake.Where(c => c.Kind == which[8..])),
-            _ when which.StartsWith("herd:", StringComparison.Ordinal) && int.TryParse(which[5..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int member)
-                => awake.Where(c => c.Herd && c.Id == member).Select(c => (Candidate?)c).FirstOrDefault(),
-            _ when int.TryParse(which, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id)
-                => awake.Where(c => !c.Herd && c.Id == id).Select(c => (Candidate?)c).FirstOrDefault(),
-            _ => null,
+            _ when which.StartsWith("herd:", StringComparison.Ordinal) => awake.Where(c => c.Herd && c.Id == which[5..]).Select(c => (Candidate?)c).FirstOrDefault(),
+            _ => awake.Where(c => !c.Herd && c.Id == which).Select(c => (Candidate?)c).FirstOrDefault(),
         };
-        if (chosen is not Candidate pick) return $"no creature for '{which}' (id, herd:<id>, nearest, nearest:<kind>, looked-at)";
+        if (chosen is not Candidate pick) return $"no creature for '{which}' (id, herd:<name>, nearest, nearest:<kind>, looked-at)";
         selected = (pick.Id, pick.Kind, pick.Herd, pick.Animal);
         watched = null;
         return $"selected {Selected().Line}";
@@ -220,7 +217,7 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>A creature a selection could take: its id and kind, whether it is a herd animal, the creature itself, its feet.</summary>
-    private readonly record struct Candidate(int Id, string Kind, bool Herd, object Animal, Vector3 Feet);
+    private readonly record struct Candidate(string Id, string Kind, bool Herd, object Animal, Vector3 Feet);
 
     private Candidate? LookedAt(IEnumerable<Candidate> creatures)
     {
@@ -239,7 +236,7 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>The selected herd animal, as the wildlife takes it; null when a hunter or nothing is selected.</summary>
-    private HerdPick? SelectedHerd => selected is (int id, string kind, true, object animal) ? new HerdPick(id, kind, animal) : null;
+    private HerdPick? SelectedHerd => selected is (string name, string kind, true, object animal) ? new HerdPick(name, kind, animal) : null;
 
     /// <summary>
     /// The selected creature while it is still the one selected (a hunter, or null with <c>Herd</c> for a herd animal still
@@ -247,14 +244,14 @@ internal sealed partial class CreatureModule
     /// </summary>
     private (Creature? Creature, bool Herd, string Line, string Why) Selected()
     {
-        if (selected is not (int id, string kind, bool herd, object animal)) return (null, false, "", "nothing selected: craft.creature.select <id|herd:id|nearest|nearest:kind|looked-at>");
+        if (selected is not (string id, string kind, bool herd, object animal)) return (null, false, "", "nothing selected: craft.creature.select <id|herd:name|nearest|nearest:kind|looked-at>");
         if (herd)
         {
             return Wildlife?.DescribeMember(new HerdPick(id, kind, animal)) is string line ? (null, true, line, "") : (null, false, "", $"creature herd:{id} ({kind}) is gone");
         }
 
         // The very creature selected: one given its id since, of any kind, is another (R10926-4).
-        return !roster.TryGet(id, out Creature creature) || !ReferenceEquals(creature, animal) ? (null, false, "", $"creature {id} ({kind}) is gone")
+        return !roster.TryGet(((Creature)animal).Id, out Creature creature) || !ReferenceEquals(creature, animal) ? (null, false, "", $"creature {id} ({kind}) is gone")
             : (creature, false, Describe(creature), "");
     }
 
@@ -522,7 +519,7 @@ internal sealed partial class CreatureModule
         if (here is null) return;
         bool selectedOnly = labels == "selected";
         object? chosenAnimal = selected?.Animal;
-        int? chosen = selected is (int id, _, false, _) && Selected().Creature is not null ? id : null;
+        int? chosen = Selected().Creature?.Id;
         foreach (Creature creature in roster.All.Where(c => c.Awake && SpaceOf(c) == here && (!selectedOnly || c.Id == chosen)))
         {
             hunters.TryGetValue(creature.Id, out Hunter? hunter);

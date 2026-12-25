@@ -7,13 +7,7 @@ using CraftSurvive.Game.Modules.Wildlife;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
-/// <summary>Result of resolving one melee weapon active-frame arc against awake creatures.</summary>
-internal readonly record struct MeleeArcResult(int Hits, int Kills, int Missed, string Summary)
-{
-    internal static MeleeArcResult Empty { get; } = new(0, 0, 0, "no targets in arc");
-}
-
-internal sealed partial class CreatureModule
+internal sealed partial class CreatureModule : IStrikable
 {
     private sealed class PassiveSpacePolicy(Vector2? wanderMin, Vector2? wanderMax, bool passive)
     {
@@ -31,9 +25,6 @@ internal sealed partial class CreatureModule
     private readonly Dictionary<CreatureSpace, PassiveSpacePolicy> spacePolicies = [];
     private readonly Dictionary<int, WanderState> wanderStates = [];
     private readonly Random wanderRandom = new(10174);
-
-    /// <summary>When true, <see cref="CombatModule"/> handles player attack inputs instead of instant <see cref="PlayerAttack"/>.</summary>
-    internal bool ExternalCombatHandlesAttacks { get; set; }
 
     /// <summary>Configures whether creatures in <paramref name="space"/> ignore the player (passive wandering) or use full hostile AI.</summary>
     internal void SetSpacePassive(CreatureSpace space, bool passive, Vector2? wanderMin = null, Vector2? wanderMax = null)
@@ -102,150 +93,142 @@ internal sealed partial class CreatureModule
         return removed;
     }
 
-    /// <summary>Resolves one active swing frame of <paramref name="weapon"/> along <paramref name="aimForward"/> against awake creatures in the player's space.</summary>
-    internal MeleeArcResult ResolvePlayerMeleeArc(
-        WeaponDefinition weapon,
-        Vector3 eyeWorld,
-        Vector3 aimForward,
-        HashSet<int> alreadyHit,
-        Func<Vector3, Vector3, bool>? wallBlocked)
+    /// <summary>What the player's last blow came to, for the readout.</summary>
+    internal string LastStrike { get; set; } = "none";
+
+    /// <summary>
+    /// The creatures awake in the player's space that a blow could find (#12607), and what else of theirs can be struck there:
+    /// the whole seals across doorways (#10961), and the wall of a shut bower the player is in (#10963).
+    /// </summary>
+    public void InReach(in StrikeReach reach, List<StrikeTarget> into)
     {
-        if (player.Vitals.IsDown)
-            return new MeleeArcResult(0, 0, 0, "the player is down");
-
-        CreatureSpace? here = PlayerSpace;
-        if (here is null)
-            return MeleeArcResult.Empty;
-
-        Vector3 aimDir = aimForward.LengthSquared() > 1e-6f ? Vector3.Normalize(aimForward) : -Vector3.UnitZ;
-        Vector3 playerFeet = player.WorldFeetPosition;
-        AttackProfile attackProfile = weapon.AttackFor(player.Sheet.Attributes, player.Sheet.Unarmed);
-
-        // Gather eligible targets within weapon reach & directional arc, sorted nearest first.
-        List<(Creature Creature, double Distance, Vector3 Chest)> candidates = [];
+        if (!started || PlayerSpace is not CreatureSpace here) return;
         foreach (Creature creature in roster.All)
         {
-            if (!creature.Awake || creature.Space != here || alreadyHit.Contains(creature.Id))
+            if (!creature.Awake || creature.Space != here) continue;
+            if (BowerRound(creature, reach.Feet) is StrikeTarget wall)
+            {
+                into.Add(wall);
                 continue;
+            }
 
-            float floorY = StandingAt(creature);
-            float bodyHeight = hunters.TryGetValue(creature.Id, out Hunter? h) ? MathF.Max(1.0f, (float)h.Kind.Body.HeightMetres) : 1.6f;
-            float bodyRadius = hunters.TryGetValue(creature.Id, out Hunter? h2) ? MathF.Max(0.35f, (float)h2.Kind.Body.WidthMetres * 0.55f) : 0.45f;
-            Vector3 chest = new(creature.Position.X, floorY + (bodyHeight * 0.52f), creature.Position.Y);
-
-            // Vertical floor band guard: don't hit creatures on a different cave storey.
-            if (MathF.Abs(floorY - playerFeet.Y) > 2.4f)
-                continue;
-
-            Vector3 toChest = chest - eyeWorld;
-            float dist = toChest.Length();
-            if (dist > weapon.ReachMetres + bodyRadius)
-                continue;
-
-            float minDot = dist < 1.25f ? 0.42f : weapon.MinAimDot;
-            Vector3 dir = dist > 1e-4f ? toChest / dist : aimDir;
-            if (Vector3.Dot(aimDir, dir) < minDot)
-                continue;
-
-            if (wallBlocked is not null && dist > 0.4f && wallBlocked(eyeWorld, chest))
-                continue;
-
-            candidates.Add((creature, dist, chest));
+            (Vector3 chest, float lowest) = ChestOf(creature);
+            into.Add(new StrikeTarget(creature, chest, lowest, blow => TakeBlow(creature, chest, blow))
+            {
+                Radius = hunters.TryGetValue(creature.Id, out Hunter? hunter) ? MathF.Max(LeastRadiusMetres, (float)hunter.Kind.Body.WidthMetres * RadiusShare) : BareRadiusMetres,
+                Holds = player.Hazards.SeizedBy == creature.Id,
+            });
         }
 
-        if (candidates.Count == 0)
-            return MeleeArcResult.Empty;
-
-        candidates.Sort((a, b) => a.Distance.CompareTo(b.Distance));
-
-        int hits = 0, kills = 0, missed = 0;
-        List<string> notes = [];
-        int remainingBudget = Math.Max(0, weapon.MaxTargetsPerSwing - alreadyHit.Count);
-        foreach ((Creature target, double dist, Vector3 chest) in candidates)
+        foreach (DoorSeal seal in seals)
         {
-            if (remainingBudget <= 0) break;
-            alreadyHit.Add(target.Id);
-            remainingBudget--;
+            if (!seal.Whole || seal.Space != here) continue;
+            (Vector3 low, Vector3 high) = TenderRules.SealBox(seal.Door);
+            StrikeBox box = new(seal.Door.Floor, 0, high - low);
+            into.Add(new StrikeTarget(seal, box.Met(reach.Eye, reach.Aim), seal.Door.Floor.Y, _ => CutSeal(seal)) { CanMiss = false, Bars = box });
+        }
+    }
 
-            swingSequence++;
-            int roll = KeyedDraws.AttackRoll(Seed, string.Create(CultureInfo.InvariantCulture, $"player:swing:{swingSequence}"));
-            (CombatantState struck, AttackOutcome outcome) = EncounterResolutionRules.Strike(roll, attackProfile, target.Combat, step);
-            if (!outcome.Hit)
-            {
-                missed++;
-                notes.Add(string.Create(CultureInfo.InvariantCulture, $"missed #{target.Id}"));
-                continue;
-            }
-
-            hits++;
-            target.Combat = struck;
-            bool passive = IsSpacePassive(target.Space);
-
-            // Only wake resting/searching creatures into Alert when the arena is NOT in passive ignore mode.
-            if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle && !struck.IsDown)
-            {
-                target.Behavior = target.Behavior with { State = CreatureState.Alert };
-                target.LastSeen = playerFeet;
-            }
-
-            if (hunters.TryGetValue(target.Id, out Hunter? struckHunter))
-            {
-                struckHunter.HurtSeconds = Math.Max(ClipSeconds(struckHunter, WildlifeClipRole.Hurt), 0.28);
-                if (!passive && !struck.IsDown)
-                {
-                    if (struckHunter.Kind.Hunt!.Tends) TenderStruck(target, struckHunter);
-                    if (struckHunter.Kind.Hunt.Fixture is not null) FixtureStruck(target, struckHunter);
-                    if (struckHunter.Kind.Hunt.Drinks is not null) DrinkerStruck(target, struckHunter);
-                    if (struckHunter.Kind.Hunt.Crawls is not null) CrawlerStruck(target, struckHunter);
-                }
-            }
-
-            // Apply horizontal knockback along the player's swing direction (validated through MoveBody so walls stop it).
-            if (!struck.IsDown && weapon.KnockbackMetres > 0.05f && !Rooted(target, out _))
-            {
-                Vector2 push = new(aimDir.X, aimDir.Z);
-                if (push.LengthSquared() > 1e-5f)
-                {
-                    push = Vector2.Normalize(push) * weapon.KnockbackMetres;
-                    target.Position = MoveBody(target, target.Position + push, weapon.KnockbackMetres, 0.12);
-                }
-            }
-
-            cues.RaiseAt(struck.IsDown ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
-
-            if (!struck.IsDown)
-            {
-                string kindName = hunters.TryGetValue(target.Id, out Hunter? hk) ? hk.Kind.Id : target.Kind.Name;
-                notes.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"hit {kindName}#{target.Id} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({struck.Health}/{struck.MaximumHealth})"));
-                continue;
-            }
-
-            kills++;
-            string fallenName = hunters.TryGetValue(target.Id, out Hunter? fk) ? fk.Kind.Id : target.Kind.Name;
-            notes.Add(string.Create(CultureInfo.InvariantCulture, $"defeated {fallenName}#{target.Id} for {outcome.Damage}"));
-
-            DrinkerGone(target.Id, killed: true);
-            ForgetCrawler(target.Id);
-            wanderStates.Remove(target.Id);
-            if (hunters.Remove(target.Id, out Hunter? fallen))
-            {
-                Unhunted(fallen.Record);
-                Wildlife!.HunterFell(fallen, StandingAt(target), SpaceOf(target));
-            }
-
-            roster.Remove(target.Id);
-            director.Remove(target.Id);
-            presentation.Sync(roster);
-            if (fallen is not null) ForgetFixture(fallen);
-            else DropGoneFixtures();
-            defeated++;
+    /// <summary>
+    /// Where a blow lands on a creature, and the height of its lowest part: where its body is, on the floor, over it
+    /// (R10877-2), or standing out from the wall or ceiling it holds (#10975).
+    /// </summary>
+    private (Vector3 Chest, float Lowest) ChestOf(Creature creature)
+    {
+        hunters.TryGetValue(creature.Id, out Hunter? hunter);
+        float height = hunter is null ? BareHeightMetres : MathF.Max(LeastHeightMetres, (float)hunter.Kind.Body.HeightMetres);
+        if (hunter?.Member.SurfaceFeet is Vector3 held)
+        {
+            Vector3 up = Vector3.Transform(Vector3.UnitY, hunter.Member.SurfaceTurn);
+            return (held + (up * (height * ChestShare)), MathF.Min(held.Y, held.Y + (up.Y * height)));
         }
 
-        string summary = notes.Count > 0 ? string.Join("; ", notes) : "no targets hit";
-        lastPlayerAttack = summary;
-        return new MeleeArcResult(hits, kills, missed, summary);
+        float lowest = StandingAt(creature) + BodyOffFloor(creature);
+        return (new Vector3(creature.Position.X, lowest + (height * ChestShare), creature.Position.Y), lowest);
     }
+
+    /// <summary>Where a blow lands on a creature, as a share of its height, and how far its body reaches out from there, as a share of its width.</summary>
+    private const float ChestShare = 0.52f, RadiusShare = 0.55f;
+
+    /// <summary>However small its body is, a creature is struck as one at least this tall and wide.</summary>
+    private const float LeastHeightMetres = 1f, LeastRadiusMetres = 0.35f;
+
+    /// <summary>The body of a creature that no wildlife draws.</summary>
+    private const float BareHeightMetres = 1.6f, BareRadiusMetres = 0.45f;
+
+    /// <summary>A struck creature flinches at least this long.</summary>
+    private const double LeastHurtSeconds = 0.28;
+
+    /// <summary>A weapon that pushes less than this pushes nobody; one that does takes this long about it.</summary>
+    private const float LeastPushMetres = 0.05f;
+
+    private const double PushSeconds = 0.12;
+
+    /// <summary>The player's blow falls on a creature.</summary>
+    private StrikeTaken TakeBlow(Creature target, Vector3 chest, PlayerBlow blow)
+    {
+        hunters.TryGetValue(target.Id, out Hunter? hunter);
+        string name = $"{hunter?.Kind.Id ?? target.Kind.Name}#{target.Id}";
+        (CombatantState struck, AttackOutcome outcome) = EncounterResolutionRules.Strike(blow.Roll, blow.Attack, target.Combat, step);
+        if (!outcome.Hit) return new StrikeTaken(false, false, $"missed #{target.Id}");
+
+        target.Combat = struck;
+        bool passive = IsSpacePassive(target.Space);
+        // A blow wakes one at rest, and it knows where the player is (#10876); in an arena set to ignore the player it doesn't.
+        if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle && !struck.IsDown)
+        {
+            target.Behavior = target.Behavior with { State = CreatureState.Alert };
+            target.LastSeen = player.WorldFeetPosition;
+        }
+
+        if (hunter is not null)
+        {
+            hunter.HurtSeconds = Math.Max(ClipSeconds(hunter, WildlifeClipRole.Hurt), LeastHurtSeconds);
+            if (!passive && !struck.IsDown)
+            {
+                if (hunter.Kind.Hunt!.Tends) TenderStruck(target, hunter);
+                if (hunter.Kind.Hunt.Fixture is not null) FixtureStruck(target, hunter);
+                if (hunter.Kind.Hunt.Drinks is not null) DrinkerStruck(target, hunter);
+                if (hunter.Kind.Hunt.Crawls is not null) CrawlerStruck(target, hunter);
+            }
+        }
+
+        // It is pushed the way the weapon went, as far as the walls let it, unless it is rooted, hangs or climbs.
+        Vector2 push = new(blow.Aim.X, blow.Aim.Z);
+        if (!struck.IsDown && blow.Weapon.KnockbackMetres > LeastPushMetres && push != Vector2.Zero && !Rooted(target, out _) && !OffFloor(target))
+            target.Position = MoveBody(target, target.Position + (Vector2.Normalize(push) * blow.Weapon.KnockbackMetres), blow.Weapon.KnockbackMetres, PushSeconds);
+
+        cues.RaiseAt(struck.IsDown ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
+        if (!struck.IsDown)
+        {
+            return new StrikeTaken(true, false, string.Create(CultureInfo.InvariantCulture,
+                $"hit {name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({struck.Health}/{struck.MaximumHealth})"));
+        }
+
+        // A carrier killed (#10966) gives back the light it drank.
+        DrinkerGone(target.Id, killed: true);
+        ForgetCrawler(target.Id);
+        wanderStates.Remove(target.Id);
+        string pay = "";
+        if (hunters.Remove(target.Id, out Hunter? fallen))
+        {
+            Unhunted(fallen.Record);
+            pay = Wildlife!.HunterFell(fallen, StandingAt(target), SpaceOf(target), blow.Weapon.Id);
+        }
+
+        roster.Remove(target.Id);
+        director.Remove(target.Id);
+        presentation.Sync(roster);
+        // A fixture killed (#10963) lets go of the player, leaves no wall, and is forgotten.
+        if (fallen is not null) ForgetFixture(fallen);
+        else DropGoneFixtures();
+        defeated++;
+        lastDefeated = target;
+        return new StrikeTaken(true, true, string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {outcome.Damage}{(pay.Length > 0 ? $"; {pay}" : "")}"));
+    }
+
+    /// <summary>Whether a creature hangs, falls, or holds a wall or ceiling, where no push along the floor moves it.</summary>
+    private bool OffFloor(Creature creature) => BodyOffFloor(creature) > 0 || (crawlers.TryGetValue(creature.Id, out Crawler? crawler) && crawler.Hold != CrawlHold.Floor);
 
     /// <summary>Drives calm wandering targets inside passive combat arenas without alerting or attacking the player.</summary>
     private void TendPassiveWanderers(double elapsedSeconds)

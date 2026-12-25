@@ -7,7 +7,11 @@ namespace CraftSurvive.Game.Modules.Sky;
 /// A moment in the world's days: which day it is, counting from the first, and how far through it.
 /// A day fraction of 0 is midnight, 0.25 dawn, 0.5 noon and 0.75 dusk.
 /// </summary>
-internal readonly record struct WorldTime(long Day, double DayFraction);
+internal readonly record struct WorldTime(long Day, double DayFraction)
+{
+    /// <summary>The same moment in seconds of play since the first midnight (#12607), as the actors keep time.</summary>
+    internal double Seconds => (Day + DayFraction) * WorldClock.DaySeconds;
+}
 
 /// <summary>
 /// The world's clock as rules: how fast days pass, where the sun stands, and how much daylight a

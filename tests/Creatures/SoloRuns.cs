@@ -9,7 +9,7 @@ internal static class SoloRuns
         ("axe-beak", "7D82644D2A9DE8C5"),
         ("drift-runner", "BB13EC91B8F6C18A"),
         ("gaunt", "F5C8B93137462F52"),
-        ("root-adder", "BFFF4306FAE94A15"),
+        ("root-adder", "576C3D10CF0A27BB"),
         ("needle-mouth", "D82D131A801A40F9"),
         ("fade-ribbon", "F22964BC21EDB259"),
         ("gulper", "2F2B5F42AF1DF2CD"),
@@ -18,7 +18,7 @@ internal static class SoloRuns
         ("hummock", "3F8437783AAAD9CE"),
         ("ribbon-stalker", "64A23E14F0AE0F22"),
         ("stalk-bill", "1C10C0A711AF93B2"),
-        ("drop-sloth", "B9B7C971AB49ED2F"),
+        ("drop-sloth", "129302D61AE0279E"),
         ("draft-hound", "0304BC46F3E37C9F"),
         ("salt-monitor", "1AD9FF69B8A1D62B"),
         ("glass-courser", "276DBCEC8323E944"),
@@ -38,9 +38,9 @@ internal static class SoloRuns
         ("chime-grazer", "B4042DD9456EE2E9"),
         ("brood-skitterer", "28C41212A8075186"),
         ("niche-unfolder", "E02BB281F7CFF2B4"),
-        ("vault-filter", "2F1A4A8020D15588"),
-        ("folding-bower", "8616A883F09B3855"),
-        ("brood-vessel", "0FBFC7A607545E16"),
+        ("vault-filter", "DCC013C68413D3E5"),
+        ("folding-bower", "9FFBE9C93CB7F8F2"),
+        ("brood-vessel", "6284AB1A2129F318"),
     ];
 
     internal static void Run(Grounds grounds, string kind, string always)
@@ -62,8 +62,11 @@ internal static class SoloRuns
         arena.Stand(22);
         arena.Note("the player comes back and strikes");
         if (arena.Nearest() is { } left) arena.Jump(left.At.X, Math.Min(left.At.Z + 6, 58));
+        // The hall's ceiling is high, and nobody comes down from it to a player with a blade but those that drop.
+        if (kind == "vault-filter") arena.Weapon(Arena.Gun);
         arena.Fight(25, until: () => arena.Seen.Count == 0);
         arena.Stand(1);
+        Check.Equal(0, arena.Player.Progress.Experience, "a debug room pays for nobody");
         arena.End(always);
     }
 }

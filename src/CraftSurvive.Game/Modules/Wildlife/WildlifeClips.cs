@@ -196,5 +196,5 @@ internal static class WildlifeClips
 
     /// <summary>The offset a member's clips start at, so a herd does not move in step.</summary>
     internal static float Phase(WildlifeMember member, ulong seed) =>
-        (float)WildlifeRules.Unit(seed, $"wildlife:clip-phase:{member.Id}");
+        (float)WildlifeRules.Unit(seed, $"wildlife:clip-phase:{member.Name}");
 }

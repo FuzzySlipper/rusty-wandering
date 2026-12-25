@@ -82,7 +82,7 @@ internal sealed class Hunter(WildlifeKind kind, HerdRecord record, WildlifeMembe
     internal int CircleSide { get; } = order % 2 == 0 ? 1 : -1;
 
     /// <summary>Where in its bob a fog foe starts, so two do not rise and fall together.</summary>
-    internal double BobPhase { get; } = (member.Id * 2.399963) % (2 * Math.PI);
+    internal double BobPhase { get; } = (member.Number * 2.399963) % (2 * Math.PI);
 }
 
 
@@ -288,12 +288,14 @@ internal static class HunterRules
     /// <summary>
     /// How far over its floor the lowest of a hanging or falling animal's body is (R10877-2): its lift less its height, since
     /// it hangs below its grip. A swing measures its reach from there, so one overhead is out of reach until it comes down.
-    /// A fog foe swims its body's height over its lift (#10985), so its lowest point is its lift.
+    /// A fog foe swims its body's height over its lift (#10985), so its lowest point is its lift; a fixture made for a ceiling
+    /// (#10963) hangs from that height over its lift.
     /// </summary>
     internal static float BodyOffFloor(Hunter hunter)
     {
         ArgumentNullException.ThrowIfNull(hunter);
         if (hunter.Floats) return hunter.Member.Lift;
+        if (hunter.Kind.Hunt!.Fixture is { CeilingMetres: > 0 } hung) return Math.Max(0f, hunter.Member.Lift + (float)(hung.CeilingMetres - hunter.Kind.Body.HeightMetres));
         return Math.Max(0f, hunter.Member.Lift - (float)hunter.Kind.Body.HeightMetres);
     }
 

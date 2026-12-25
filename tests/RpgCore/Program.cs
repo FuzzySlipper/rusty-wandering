@@ -1,4 +1,5 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
@@ -358,25 +359,43 @@ CreatureSimulation.Step(searcher, new CreatureSense(false), playerAt, playerCanB
 Check.That(Math.Abs(searcher.Position.Y - (expectedOne * CreatureSimulation.SearchPaceShare)) < 1e-5,
     $"a searcher walks toward where it last saw the player at half pace, moved to {searcher.Position}");
 
-// A hanging or falling drop-sloth is measured from the lowest of its body (R10877-2): 5 m up, less its 1.43 m height,
-// it is out of reach of a player on its floor; landed, it is a target like any other.
-Creature overheadSloth = new(32, CreatureKinds.Hostile, new Vector2(1f, 0)) { Feet = 40f };
-Check.That(CreatureSimulation.MeleeTarget([(overheadSloth, 40f + 5f - 1.43f)], new Vector3(0, 40, 0)) is null, "a drop-sloth hanging overhead cannot be hit from its floor (R10877-2)");
-Check.That(CreatureSimulation.MeleeTarget([(overheadSloth, 40f)], new Vector3(0, 40, 0))?.Creature == overheadSloth, "landed, it can (R10877-2)");
+// --- whom the player's blow finds (#12607) ---------------------------------------------------------
+// The player stands at the origin on a floor at 40 m, their eye 1.6 m up, and looks along -Z.
+StrikeReach ahead = new(new Vector3(0, 41.6f, 0), -Vector3.UnitZ, new Vector3(0, 40, 0));
+WeaponDefinition blade = WeaponCatalog.Blade, musket = WeaponCatalog.Find(WeaponCatalog.FlintlockMusketId)!;
+static StrikeTarget Standing(string who, float x, float z, float feet = 40, float height = 1.6f) =>
+    new(who, new Vector3(x, feet + (height * 0.52f), z), feet, _ => new StrikeTaken(true, false, who)) { Radius = 0.45f };
+string Found(WeaponDefinition weapon, StrikeTarget[] about, Func<Vector3, Vector3, bool>? wall = null, bool aimed = true) =>
+    string.Join(' ', StrikeRules.Choose(about, ahead, weapon, wall, aimed).Select(target => target.What));
 
-// A swing reaches only a creature on the player's own floor (R10876-2): one in a cave on the player's column, 20 m below,
-// is never a target, and never takes the swing from one on the player's floor a little further across the ground.
-Vector3 swingerFeet = new(0, 40, 0);
-Creature underneath = new(30, CreatureKinds.Hostile, new Vector2(0, 0)) { Feet = 20 };
-Creature level = new(31, CreatureKinds.Hostile, new Vector2(1.5f, 0)) { Feet = 40.4f };
-Check.That(CreatureSimulation.MeleeTarget([(underneath, 20f), (level, 40.4f)], swingerFeet)?.Creature == level,
-    "a swing goes for the creature on the player's floor, not the one under the player's feet");
-Check.That(CreatureSimulation.MeleeTarget([(underneath, 20f)], swingerFeet) is null, "with only one 20 m below, a swing finds no creature");
-Creature belowAttacking = new(32, CreatureKinds.Hostile, new Vector2(0.5f, 0)) { Behavior = CreatureBehaviorState.Spawned with { State = CreatureState.Attacking } };
-Check.That(CreatureSimulation.MeleeTarget([(belowAttacking, 30f), (level, 40.4f)], swingerFeet)?.Creature == level,
-    "even one attacking from another floor does not draw the swing");
-Creature ledge = new(33, CreatureKinds.Hostile, new Vector2(1, 0)) { Feet = 42 };
-Check.That(CreatureSimulation.MeleeTarget([(ledge, 42f)], swingerFeet)?.Creature == ledge, "one on a ledge a step above is reached");
+StrikeTarget near = Standing("near", 0.3f, -1.5f), far = Standing("far", -0.3f, -2.6f), beside = Standing("beside", 2, 0), behind = Standing("behind", 0, 1.7f), beyond = Standing("beyond", 0, -6);
+Check.Equal("near far", Found(blade, [far, beyond, beside, near, behind]), "a blade finds those before the player within its reach, the nearest first");
+Check.Equal("near behind beside far", Found(blade, [far, beyond, beside, near, behind], aimed: false), "a blow at whoever is nearest asks not which way the player looks");
+Check.Equal("near", Found(blade, [far, near], (_, to) => to.Z < -2), "nobody is struck through a wall");
+// The floors of a cave or ruin lie closer than a weapon is long (R10876-2, R10877-2).
+Check.Equal("far", Found(blade, [Standing("below", 0, -1, feet: 37.5f), far]), "one on the floor below is not struck, and takes no blow from one on the player's own");
+Check.Equal("ledge", Found(blade, [Standing("ledge", 0, -2, feet: 42)]), "one on a ledge a step above is reached");
+Check.Equal("", Found(blade, [Standing("sloth", 0, -0.5f, feet: 40 + 5 - 1.43f)], aimed: false), "nor is one that hangs overhead, until it comes down");
+Check.Equal("beyond", Found(musket, [Standing("below", 0, -6, feet: 36), beyond, near]), "a shot goes where it is aimed");
+ahead = ahead with { Aim = Vector3.Normalize(new Vector3(0, 1, -1)) };
+Check.Equal("roosting", Found(musket, [Standing("roosting", 0, -8, feet: 48.8f), Standing("under", 0, -8)]), "and finds one high overhead, not the one below it");
+ahead = ahead with { Aim = -Vector3.UnitZ };
+// Whoever holds the player, or stands all round them, is struck before anyone, wherever they look.
+Check.Equal("holder near far", Found(blade, [near, far, Standing("holder", 0, 1) with { Holds = true }], (_, _) => false), "whoever holds the player is struck first");
+// A long body is reached at whichever part is near: an animal facing east, 9 m from nose to tail, its middle 5 m off.
+StrikeBox mammoth = new(new Vector3(4.6f, 40, -1.5f), MathF.PI / 2, new Vector3(1.6f, 3, 9));
+Vector3 flank = mammoth.Met(ahead.Eye, ahead.Aim);
+Check.That(Math.Abs(flank.Z + 0.7f) < 1e-4 && Math.Abs(flank.X - 0.1f) < 1e-4 && Math.Abs(flank.Y - 41.6f) < 1e-4, $"the aim passing it by, a long animal is met at its nearest, was {flank}");
+flank = (mammoth with { Feet = new Vector3(3, 40, -1.5f) }).Met(ahead.Eye, ahead.Aim);
+Check.That(Vector3.Distance(flank, new Vector3(0, 41.6f, -0.7f)) < 1e-4, $"and else where the aim meets its flank, was {flank}");
+Check.That(mammoth.Crossed(ahead.Eye, Vector3.UnitZ, 100) is null && mammoth.Crossed(ahead.Eye, Vector3.UnitX, 100) is null, "a line that passes it by doesn't meet it");
+// A seal across a doorway takes the blow meant for whoever is behind it, once.
+StrikeBox leaf = new(new Vector3(0, 40, -1), 0, new Vector3(3, 3, 0.3f));
+StrikeTarget seal = new("seal", leaf.Met(ahead.Eye, ahead.Aim), 40, _ => new StrikeTaken(true, false, "seal")) { CanMiss = false, Bars = leaf };
+Check.Equal("seal", Found(blade, [near, far, seal]), "a seal stops the blow at those behind it, and takes one for them all");
+Check.Equal("close seal", Found(blade, [far, seal, Standing("close", 0.2f, -0.6f)]), "one before it is struck first");
+Check.Equal("seal", Found(musket, [beyond, seal]), "a shot is one blow to it too");
+Check.Equal("beyond", Found(musket, [beyond, seal with { Bars = leaf with { Feet = new Vector3(4, 40, -1) } , Point = new Vector3(4, 41.6f, -1) }]), "one off the line stops nothing");
 
 // The same rules in any space (#10876, Do 1): the walking session's open ground and a separate space's cave, each its own
 // ground provider with its own coordinates, wake, ground and hunt a creature alike; a space that is not live sleeps its own.

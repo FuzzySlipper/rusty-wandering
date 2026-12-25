@@ -256,7 +256,7 @@ feet in world metres, degrees with 0 facing -z):
 
 ```sh
 node scripts/live.mjs exec craft.creature.spawn draft-hound 1 ahead:12 rest   # any hunter or herd kind; returns ids
-node scripts/live.mjs exec craft.creature.select looked-at                    # or an id, herd:<id>, nearest, nearest:<kind>
+node scripts/live.mjs exec craft.creature.select looked-at                    # or an id, herd:<name>, nearest, nearest:<kind>
 node scripts/live.mjs exec craft.creature.inspect                             # state, perception, route, body, animation
 node scripts/live.mjs exec craft.creature.watch 60                            # log its changes; then: watch read
 node scripts/live.mjs exec craft.creature.force state search                  # or clip/goto/freeze/health; release -
@@ -268,7 +268,7 @@ node scripts/live.mjs frame --out /tmp/labels.png                             # 
   `ahead:<metres>`, `at:<x>,<y>,<z>` (on the floor under that point, in caves too) or `home:<cave home key>`. A hunter
   starts `default`, `rest`, `idle` or `hunt`. A herd starts `default`, `rest`, `idle` (grazing in place) or `flee`
   (running from the player now), on the floor near the point's height, cave floors included. Herd animals are named
-  `herd:<id>`: their ids are the wildlife's own.
+  `herd:<name>`, by their herd and their number in it.
 - `craft.creature.select` picks the one creature, hunter or herd animal, the other commands act on, and says when it
   is gone. `inspect` reads
   it whole, including the clip it wants and why and what its mesh plays. `watch <seconds>` logs each change of state,

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using CraftSurvive.Game.Modules.Rpg;
 
 namespace CraftSurvive.Game.Modules.Wildlife;
 
@@ -52,6 +51,9 @@ internal sealed class CaveAmbience
     /// <summary>A swimmer keeps this far under its pool's surface.</summary>
     private const float SwimDepthMetres = 0.25f;
 
+    /// <summary>What a home's draws are for: where each starts, how it faces, which way it runs, how long it stands; from here on, where each wanders.</summary>
+    private const int StartDraw = 0, FacingDraw = 1, FleeDraw = 2, PauseDraw = 3, WanderDraw = 4;
+
     private readonly List<CaveAmbient> creatures = [];
     private readonly ulong seed;
     private readonly Func<double, double, double, float?> floorBelow;
@@ -68,10 +70,9 @@ internal sealed class CaveAmbience
 
     /// <summary>A cave's small creatures come, each on its home's floor; a home with no floor resident yet waits for the next call.</summary>
     /// <returns>The homes that found no floor, to be asked again.</returns>
-    internal IReadOnlyList<CaveAmbientHome> Add(IReadOnlyList<CaveAmbientHome> homes, Func<int> takeId)
+    internal IReadOnlyList<CaveAmbientHome> Add(IReadOnlyList<CaveAmbientHome> homes)
     {
         ArgumentNullException.ThrowIfNull(homes);
-        ArgumentNullException.ThrowIfNull(takeId);
         List<CaveAmbientHome> waiting = [];
         foreach (CaveAmbientHome home in homes)
         {
@@ -86,11 +87,11 @@ internal sealed class CaveAmbience
             for (int i = 0; i < home.Count; i++)
             {
                 // A group starts spread about its home, each a little apart.
-                Vector2 at = new Vector2(home.Home.X, home.Home.Z) + (Draw(home.Key, i, 0) * (float)(home.Kind.WanderMetres / 2));
+                Vector2 at = new Vector2(home.Home.X, home.Home.Z) + (Draw(home.Key, i, StartDraw) * (float)(home.Kind.WanderMetres / 2));
                 if (home.Pool is CavePool water) at = Nearest(water, at);
-                WildlifeMember member = new(takeId(), at, Vector2.Zero, CombatantState.Fresh(1, new DefenceProfile(0, new ArmourProfile(0))))
+                WildlifeMember member = new(home.Key, i, at)
                 {
-                    Yaw = (float)(Draw(home.Key, i, 1).X * Math.PI),
+                    Yaw = (float)(Draw(home.Key, i, FacingDraw).X * Math.PI),
                 };
                 creatures.Add(new CaveAmbient(home, member, feet));
             }
@@ -99,13 +100,8 @@ internal sealed class CaveAmbience
         return waiting;
     }
 
-    /// <summary>A cave's small creatures go; returns their members, whose ids wildlife frees.</summary>
-    internal IReadOnlyList<WildlifeMember> Remove(Func<CaveAmbient, bool> going)
-    {
-        CaveAmbient[] leaving = [.. creatures.Where(going)];
-        foreach (CaveAmbient creature in leaving) creatures.Remove(creature);
-        return [.. leaving.Select(creature => creature.Member)];
-    }
+    /// <summary>A cave's small creatures go.</summary>
+    internal void Remove(Predicate<CaveAmbient> going) => creatures.RemoveAll(going);
 
     /// <summary>Moves every creature on by some seconds, from where the player stands (world metres).</summary>
     internal void Update(Vector3 player, double seconds)
@@ -141,7 +137,7 @@ internal sealed class CaveAmbience
                 }
 
                 Vector2 from = member.Position - here;
-                velocity = (from == Vector2.Zero ? Draw(creature.Home.Key, creature.Serial, 2) : Vector2.Normalize(from)) * (float)kind.FleeSpeed;
+                velocity = (from == Vector2.Zero ? Draw(creature.Home.Key, creature.Serial, FleeDraw) : Vector2.Normalize(from)) * (float)kind.FleeSpeed;
                 member.Enter(Wariness.Respond);
             }
             else
@@ -169,7 +165,7 @@ internal sealed class CaveAmbience
         if (creature.Goal is not Vector2 goal)
         {
             creature.Serial++;
-            goal = new Vector2(home.Home.X, home.Home.Z) + (Draw(home.Key, creature.Serial, creature.Member.Id) * (float)home.Kind.WanderMetres);
+            goal = new Vector2(home.Home.X, home.Home.Z) + (Draw(home.Key, creature.Serial, WanderDraw + creature.Member.Number) * (float)home.Kind.WanderMetres);
             if (home.Pool is CavePool pool) goal = Nearest(pool, goal);
             creature.Goal = goal;
         }
@@ -178,7 +174,7 @@ internal sealed class CaveAmbience
         if (to.Length() <= ArrivedMetres)
         {
             creature.Goal = null;
-            creature.PauseSeconds = MostPauseSeconds * ((Draw(home.Key, creature.Serial, 3).X + 1) / 2);
+            creature.PauseSeconds = MostPauseSeconds * ((Draw(home.Key, creature.Serial, PauseDraw).X + 1) / 2);
             return Vector2.Zero;
         }
 

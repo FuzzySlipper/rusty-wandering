@@ -1,38 +1,23 @@
 namespace CraftSurvive.Game.Modules.Wildlife;
 
-/// <summary>
-/// Engine bodies by the animal that owns them (#10569). Ids are recycled, so an id alone does not say
-/// whose body it is: a body serves only the animal it was made for, and is retired when that animal
-/// goes, whoever holds its id by then and however that one is drawn.
-/// </summary>
+/// <summary>Engine bodies by the animal that owns them (#10569): one is made for the animal it draws, and is retired when that animal goes.</summary>
 internal sealed class OwnedBodies<TBody>
     where TBody : class
 {
-    private readonly Dictionary<int, (WildlifeMember Owner, TBody Body)> bodies = [];
+    private readonly Dictionary<WildlifeMember, TBody> bodies = [];
 
     internal int Count => bodies.Count;
 
-    internal IEnumerable<TBody> All => bodies.Values.Select(entry => entry.Body);
+    internal IEnumerable<TBody> All => bodies.Values;
 
     /// <summary>The animal's body, if it has one now (#10926).</summary>
-    internal TBody? Find(WildlifeMember member) =>
-        member is not null && bodies.TryGetValue(member.Id, out (WildlifeMember Owner, TBody Body) entry) && entry.Owner == member ? entry.Body : null;
+    internal TBody? Find(WildlifeMember member) => bodies.GetValueOrDefault(member);
 
-    /// <summary>The animal's body, made now if it has none; another animal's body under its id is retired first.</summary>
-    internal TBody Take(WildlifeMember member, Func<TBody> create, Action<TBody> retire)
+    /// <summary>The animal's body, made now if it has none.</summary>
+    internal TBody Take(WildlifeMember member, Func<TBody> create)
     {
-        ArgumentNullException.ThrowIfNull(member);
         ArgumentNullException.ThrowIfNull(create);
-        ArgumentNullException.ThrowIfNull(retire);
-        if (bodies.TryGetValue(member.Id, out (WildlifeMember Owner, TBody Body) entry))
-        {
-            if (entry.Owner == member) return entry.Body;
-            retire(entry.Body);
-        }
-
-        TBody body = create();
-        bodies[member.Id] = (member, body);
-        return body;
+        return bodies.TryGetValue(member, out TBody? body) ? body : bodies[member] = create();
     }
 
     /// <summary>Retires every body whose owner is not among these animals.</summary>
@@ -40,11 +25,11 @@ internal sealed class OwnedBodies<TBody>
     {
         ArgumentNullException.ThrowIfNull(owners);
         ArgumentNullException.ThrowIfNull(retire);
-        foreach ((int id, (WildlifeMember owner, TBody body)) in bodies.ToArray())
+        foreach ((WildlifeMember owner, TBody body) in bodies)
         {
             if (owners.Contains(owner)) continue;
             retire(body);
-            bodies.Remove(id);
+            bodies.Remove(owner);
         }
     }
 }

@@ -55,10 +55,10 @@ internal sealed class WildlifeWornPieces : IDisposable
 
     /// <summary>The look an animal wears and its pieces, drawn under the ids of its body's slot.</summary>
     /// <param name="wanted">The look its rules have it wear now (#10961), over its own pick and the test aid's.</param>
-    internal (string Look, Part[] Parts) For(WildlifeWorn worn, int memberId, ulong seed, int slot, string? wanted = null)
+    internal (string Look, Part[] Parts) For(WildlifeWorn worn, string animal, ulong seed, int slot, string? wanted = null)
     {
         Set set = SetOf(worn.Pieces);
-        string look = wanted is { } asked && set.Looks.ContainsKey(asked) ? asked : OwnLook(worn, memberId, seed);
+        string look = wanted is { } asked && set.Looks.ContainsKey(asked) ? asked : OwnLook(worn, animal, seed);
         if (!set.Looks.TryGetValue(look, out Piece[]? pieces)) throw new InvalidDataException($"worn: '{worn.Pieces}' has no look '{look}'");
         Piece[] all = [.. pieces, .. set.Held];
         if (all.Length > WildlifeWorn.MostPieces) throw new InvalidDataException($"worn: look '{look}' has {all.Length} pieces; a body has room for {WildlifeWorn.MostPieces}");
@@ -67,10 +67,10 @@ internal sealed class WildlifeWornPieces : IDisposable
     }
 
     /// <summary>The look an animal wears when its rules want none in particular: the test aid's, or else its own pick.</summary>
-    internal string OwnLook(WildlifeWorn worn, int memberId, ulong seed)
+    internal string OwnLook(WildlifeWorn worn, string animal, ulong seed)
     {
         Set set = SetOf(worn.Pieces);
-        return Forced is { } forced && set.Looks.ContainsKey(forced) ? forced : worn.Pick(Share(memberId, seed));
+        return Forced is { } forced && set.Looks.ContainsKey(forced) ? forced : worn.Pick(Share(animal, seed));
     }
 
     /// <summary>Opens every piece of a kind's looks now, with the world, rather than as a hitch when the first one wakes.</summary>
@@ -83,10 +83,11 @@ internal sealed class WildlifeWornPieces : IDisposable
     /// <summary>The looks a kind's pieces file offers, for a test aid's answer.</summary>
     internal IEnumerable<string> Looks(WildlifeWorn worn) => SetOf(worn.Pieces).Looks.Keys;
 
-    /// <summary>An even share in [0, 1) from an animal's id, so its look holds while it is awake.</summary>
-    private static double Share(int memberId, ulong seed)
+    /// <summary>An even share in [0, 1) from an animal's name, so it wears the same look each time it is met.</summary>
+    private static double Share(string animal, ulong seed)
     {
-        ulong mixed = (((ulong)memberId + 1) * LookSalt) ^ seed;
+        ulong mixed = LookSalt ^ seed;
+        foreach (char letter in animal) mixed = (mixed ^ letter) * LookSalt;
         mixed ^= mixed >> 33;
         mixed *= LookSalt;
         mixed ^= mixed >> 29;

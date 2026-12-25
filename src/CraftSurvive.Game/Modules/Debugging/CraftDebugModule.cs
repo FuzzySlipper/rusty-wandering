@@ -15,20 +15,19 @@ public sealed class CraftDebugModule : IDebugCommandModule
 {
     private readonly Func<PlayerController> playerSource;
     private PlayerController player => playerSource();
-    private readonly Func<CreatureModule> creaturesSource;
-    private CreatureModule creatures => creaturesSource();
+    private readonly Func<string> strikeNearest;
     private readonly Func<TerrainWorld> terrainSource;
     private TerrainWorld terrain => terrainSource();
     private readonly DebugExecutionContext execution;
 
     internal CraftDebugModule(
         Func<PlayerController> player,
-        Func<CreatureModule> creatures,
+        Func<string> strikeNearest,
         Func<TerrainWorld> terrain,
         DebugExecutionContext execution)
     {
         this.playerSource = player;
-        this.creaturesSource = creatures;
+        this.strikeNearest = strikeNearest;
         this.terrainSource = terrain;
         this.execution = execution;
     }
@@ -116,8 +115,8 @@ public sealed class CraftDebugModule : IDebugCommandModule
     [DebugCommand("craft.player.continuation", Description = "Reports what the last session's continuation restored and how its save is going.")]
     public string Continuation() => player.ContinuationReadout();
 
-    [DebugCommand("craft.player.attack", Description = "Swings at the nearest creature, as the attack key does.")]
-    public string Attack() => creatures.PlayerAttack();
+    [DebugCommand("craft.player.attack", Description = "Strikes whoever is nearest with the weapon in hand, at once and whichever way the player looks: animal, creature, or a seal or wall in the way.")]
+    public string Attack() => strikeNearest();
 
     [DebugCommand("craft.player.heal", Description = "Test aid (#10876): gives the player back their full health, so a fight can be watched through to its end.")]
     public string HealPlayer()

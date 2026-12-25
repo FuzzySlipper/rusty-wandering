@@ -1,4 +1,6 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Player;
@@ -35,18 +37,24 @@ internal sealed class Pasture : IDisposable
     private readonly Grounds grounds;
     private readonly Recording recording;
     private readonly Dictionary<string, string> shown = [];
-    private readonly Dictionary<int, string> names = [];
+    private readonly Dictionary<string, string> names = [];
     private readonly Dictionary<string, int> named = [];
+    private readonly bool healing;
     private double day = FirstMorning;
+    private int blows;
 
-    internal Pasture(Grounds grounds, string run)
+    /// <param name="healing">Whether the hurt heal. The runs about something else go without, to be the same from one version of the game to the next.</param>
+    internal Pasture(Grounds grounds, string run, bool healing = false)
     {
         this.grounds = grounds;
+        this.healing = healing;
         recording = new Recording(run, seed: 12606);
-        (Player, Wildlife) = Begin();
+        (Player, Actors, Wildlife) = Begin();
     }
 
     internal PlayerController Player { get; private set; }
+
+    internal GameActors Actors { get; private set; }
 
     internal WildlifeModule Wildlife { get; private set; }
 
@@ -110,13 +118,58 @@ internal sealed class Pasture : IDisposable
     }
 
     /// <summary>A blow that takes this share of an animal's health.</summary>
-    internal void Wound(WildlifeModule.SeenAnimal one, double share) => grounds.Call(_ => Wildlife.Wound(one.Number, (int)(one.Health * share)));
+    internal void Wound(WildlifeModule.SeenAnimal one, double share) => grounds.Call(_ => Wildlife.Wound(one.Name, (int)(one.Health * share)));
 
     internal void Slay(WildlifeModule.SeenAnimal one)
     {
         Put(Flat(one.At) + new Vector2(1, 0));
-        Note($"the player kills {names[one.Number]}");
-        grounds.Call(_ => Wildlife.Slay(one.Number));
+        Note($"the player kills {names[one.Name]}");
+        grounds.Call(_ => Wildlife.Slay(one.Name));
+        Observe();
+    }
+
+    /// <summary>The player stands a step from an animal and swings at it once.</summary>
+    internal StrikeResult Strike(string name, WeaponDefinition weapon)
+    {
+        Put(Flat(Seen.Single(one => one.Name == name).At) + new Vector2(1, 0));
+        StrikeResult blow = Swing(weapon);
+        Note($"the player strikes: {blow.Summary}");
+        Observe();
+        return blow;
+    }
+
+    /// <summary>One blow at whoever is nearest, by the game's own rules.</summary>
+    internal StrikeResult Swing(WeaponDefinition weapon) => grounds.Call(_ =>
+        new PlayerStrike(Player, Seed + (ulong)++blows, [Wildlife]).Swing(weapon with { MaxTargetsPerSwing = 1 }, [], (_, _) => false, aimed: false));
+
+    /// <summary>The player goes into a debug room, or comes back to the land.</summary>
+    internal void Room(bool into)
+    {
+        grounds.Call(_ =>
+        {
+            if (into) Check.That(Player.EnterDebugRoom(Grounds.Hall), "the debug room opens");
+            else Player.ReturnFromSeparateSpace();
+        });
+        Note(into ? "the player goes into a debug room" : "the player comes back to the land");
+        Stand(1);
+    }
+
+    /// <summary>How often everyone has been saved since the game was opened.</summary>
+    internal int Saves => int.Parse(Actors.Readout().Split(' ').Single(part => part.StartsWith("saves=", StringComparison.Ordinal))["saves=".Length..], System.Globalization.CultureInfo.InvariantCulture);
+
+    internal WildlifeKind Kind(string id) => grounds.Call(_ => Wildlife.SeenKind(id));
+
+    internal Vector2 HomeOf(string herd) => grounds.Call(_ => Wildlife.SeenHome(herd).Home);
+
+    internal int LeftOf(string herd) => grounds.Call(_ => Wildlife.SeenHome(herd).Left);
+
+    /// <summary>A home of creatures that hunt, in a cave near the player.</summary>
+    internal (string Home, WildlifeKind Kind) HuntersHome() => grounds.Call(_ => Wildlife.SeenHuntersHome());
+
+    /// <summary>The player kills one of a hunter's home.</summary>
+    internal void KillHunter(string home)
+    {
+        Note($"the player kills one of {home}: {grounds.Call(_ => Wildlife.KillHunter(home, new WalkingCreatureSpace(grounds.Terrain, grounds.Frame, () => true)))}");
         Observe();
     }
 
@@ -127,7 +180,7 @@ internal sealed class Pasture : IDisposable
     internal void Reload()
     {
         End();
-        (Player, Wildlife) = Begin();
+        (Player, Actors, Wildlife) = Begin();
         Note("the game is closed and opened again");
     }
 
@@ -147,24 +200,28 @@ internal sealed class Pasture : IDisposable
 
     public void Dispose() => End();
 
-    private (PlayerController Player, WildlifeModule Wildlife) Begin() => grounds.Call(engine =>
+    private (PlayerController Player, GameActors Actors, WildlifeModule Wildlife) Begin() => grounds.Call(engine =>
     {
         Cues cues = new();
         PlayerController player = new(engine, grounds.Terrain, grounds.Frame, grounds.Store, grounds.Ui, cues);
         player.Start();
         WalkingCreatureSpace walking = new(grounds.Terrain, grounds.Frame, () => !player.InSeparateSpace);
-        WildlifeModule wildlife = new(engine, grounds.Content, grounds.Store, grounds.Terrain.SaveIdentity, grounds.Terrain, player, grounds.Frame, walking,
-            () => new WorldTime((long)Math.Floor(day), day - Math.Floor(day)), cues) { CavesNear = () => Caves };
+        WorldTime Now() => new((long)Math.Floor(day), day - Math.Floor(day));
+        GameActors actors = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, player, walking, Now);
+        if (!healing) actors.HealingDays = double.PositiveInfinity;
+        WildlifeModule wildlife = new(engine, grounds.Content, actors, grounds.Terrain, player, grounds.Frame, walking, Now, cues) { CavesNear = () => Caves };
         wildlife.FollowDrawnGround();
+        actors.Start();
         wildlife.Start();
         player.Put(Field.X, grounds.Terrain.GroundAt(Field.X, Field.Y), Field.Y);
         wildlife.KnowWaters(WorldMetres);
-        return (player, wildlife);
+        return (player, actors, wildlife);
     });
 
     private void End() => grounds.Call(_ =>
     {
         Wildlife.Dispose();
+        Actors.Dispose();
         Player.Dispose();
     });
 
@@ -172,7 +229,13 @@ internal sealed class Pasture : IDisposable
     {
         Step += steps;
         day += (double)steps / StepsPerSecond / DaySeconds;
-        void Herds() => Wildlife.Update(new ProductStep(Step, steps, 1d / StepsPerSecond));
+        void Herds()
+        {
+            ProductStep step = new(Step, steps, 1d / StepsPerSecond);
+            Actors.Update(step);
+            Wildlife.Update(step);
+        }
+
         grounds.Call(_ =>
         {
             if (Cost is null) Herds();
@@ -194,7 +257,7 @@ internal sealed class Pasture : IDisposable
         foreach (WildlifeModule.SeenAnimal one in Seen)
         {
             string kind = one.Herd[..one.Herd.IndexOf('@')];
-            if (!names.TryGetValue(one.Number, out string? who) || !who.StartsWith($"{kind} ", StringComparison.Ordinal)) names[one.Number] = who = $"{kind} {named[kind] = named.GetValueOrDefault(kind) + 1}";
+            if (!names.TryGetValue(one.Name, out string? who)) names[one.Name] = who = $"{kind} {named[kind] = named.GetValueOrDefault(kind) + 1}";
             here.Add(who);
             Say(who, (one.At.X, one.At.Y, one.At.Z), $"{one.Does} {one.Health}{(one.Leads ? " leads" : "")}{(one.Young ? " young" : "")}", one.Pace);
         }
@@ -203,7 +266,7 @@ internal sealed class Pasture : IDisposable
         {
             recording.Line(Step, gone, null, "gone");
             shown.Remove(gone);
-            foreach (int number in names.Where(pair => pair.Value == gone).Select(pair => pair.Key).ToArray()) names.Remove(number);
+            foreach (string name in names.Where(pair => pair.Value == gone).Select(pair => pair.Key).ToArray()) names.Remove(name);
         }
 
         Say("fallen", null, Wildlife.SeenFallen().Count.ToString());

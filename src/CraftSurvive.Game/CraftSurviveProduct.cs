@@ -100,6 +100,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private readonly ObserverCamera observerCamera;
     private readonly SimulationTimeControl simulationTime = new();
     private readonly CraftDebugModule productDebug;
+    private Modules.Actors.GameActors actors = null!;
     private CreatureModule creatures = null!;
     private Modules.Wildlife.WildlifeModule wildlife = null!;
     private Modules.Birds.BirdModule birds = null!;
@@ -175,7 +176,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         entityDebug.RegisterProjection(CreaturePresentation.RuntimeComponent,
             static (in CreatureRuntimeComponent state) => FormattableString.Invariant(
                 $"creature={state.Id};position={state.X:F2},{state.Y:F2},{state.Z:F2};state={(CraftSurvive.Game.Modules.Rpg.CreatureState)state.State};hp={state.Health}/{state.MaximumHealth}"));
-        productDebug = new CraftDebugModule(() => Owner(player), () => Owner(creatures), () => Owner(terrain), context.Debugging);
+        productDebug = new CraftDebugModule(() => Owner(player), () => Owner(combat).StrikeNearest(), () => Owner(terrain), context.Debugging);
     }
 
     /// <summary>Something solid within this far over the player's head shelters them from the weather (#9741).</summary>
@@ -218,11 +219,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain.Water.Stages = riverStage;
         // The walking session as a space creatures live in (#10876): the overworld and its caves, live while the player walks it.
         Modules.Creatures.WalkingCreatureSpace walking = new(terrain, frame, () => !player.InSeparateSpace);
+        // Everyone who can be hurt or lost (#12607): who is here, what has happened to them, and what a kill pays.
+        actors = new Modules.Actors.GameActors(context.Engine, store, terrain.SaveIdentity, player, walking, () => conditions.Time);
         creatures = new CreatureModule(context.Engine, terrain, player, frame, walking, () => conditions.IsNight, cues);
-        wildlife = new Modules.Wildlife.WildlifeModule(context.Engine, context.Content, store, terrain.SaveIdentity, terrain, player, frame, walking, () => conditions.Time, cues);
+        wildlife = new Modules.Wildlife.WildlifeModule(context.Engine, context.Content, actors, terrain, player, frame, walking, () => conditions.Time, cues);
         birds = new Modules.Birds.BirdModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
         parties = new Modules.Birds.PartyModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
-        creatures.SwingElsewhere = wildlife.PlayerSwing;
         player.Barriers = creatures.Barriers;
         wildlife.Seals = creatures.SealFacts;
         creatures.Wildlife = wildlife;
@@ -286,7 +288,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatures.SelectLineTarget = guideline.SelectAttackTarget;
         creatures.GnawLine = guideline.ApplyGnaw;
         // First-person melee combat, headless Parahuman FPS arms, and interactive debug-room buttons.
-        combat = new CombatModule(context.Engine, context.Content, player, creatures, frame, cues);
+        combat = new CombatModule(context.Engine, context.Content, player, creatures,
+            new PlayerStrike(player, terrain.Recipe.Contract.Seed, [creatures, wildlife]), frame, cues);
         // Sync equipped gear bonuses (armour, guard, weather protection, main-hand weapon) across modules (#11804).
         inventory.EquipmentChanged += totals =>
         {
@@ -343,7 +346,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, weather, snow, riverStage, dungeons, guideline, combat, survival, creatures, wildlife, birds, parties, chemistry];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, survival, creatures, wildlife, birds, parties, chemistry];
         interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -369,6 +372,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // Registering again replaces the earlier store (rusty-engine #9868): last write wins.
         entityDebug.RegisterStore("craft", player.EntityStore);
         entityDebug.RegisterStore("creatures", creatures.EntityStore);
+        entityDebug.RegisterStore("actors", actors.EntityStore);
         terrain.SetSchematicClutterHidden(observerCamera.Schematic);
         weather.SetDiagnosticOverride(simulationTime.WeatherOverrideChannels);
         RegisterWorldDebugOverlays();
