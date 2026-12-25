@@ -261,6 +261,18 @@ internal static class Settlements
     }
 
     /// <summary>
+    /// Walked town-pad placement operations injected by Layer 3 (<c>Walked/TownGround.cs</c>) so Layer 2 Macro compiles
+    /// cleanly without the walked pad levelling, wheel-water, or apron-cliff implementation.
+    /// </summary>
+    internal sealed record TownPadOperations(
+        Func<TownGround, Func<double, double, double>, double, int, Func<double, double, double>?, TownGround> Level,
+        Func<TownGround, Func<double, double, double>, Func<double, double, double>, ulong> MeasureWheelWater,
+        Func<TownGround, Func<double, double, double>, double> ApronStep);
+
+    /// <summary>Default walked pad placement operations wired by Layer 3 (<c>Walked/WalkedDrainageHooks.cs</c>).</summary>
+    internal static TownPadOperations? DefaultPadOperations { get; set; }
+
+    /// <summary>
     /// Seats settlements on a continent's walked ground (#9895, #10004, #11402): beside their water on the measured shore, or inland,
     /// then each block of the grid on its own ground's level.
     /// </summary>
@@ -268,12 +280,14 @@ internal static class Settlements
     {
         private readonly MapRegions regions;
         private readonly ulong seed;
+        private readonly TownPadOperations? padOperations;
 
-        internal Seater(WorldMap continent)
+        internal Seater(WorldMap continent, TownPadOperations? padOperations = null)
         {
             regions = MapRegions.For(continent);
             Drainage = regions.Drainage;
             seed = continent.Configuration.GeographyNoiseSeed;
+            this.padOperations = padOperations ?? DefaultPadOperations;
         }
 
         internal MapDrainage Drainage { get; }
@@ -298,10 +312,11 @@ internal static class Settlements
             // A measured seat a step off the estimate must still keep its pad off the deep canyons; where it does not, the
             // estimate the choice was checked on stands.
             Settlement seated = measured.ShoreMeasured && !ClearOfCanyons(Drainage.Canyons, measured.Ground) ? Seat(settlement, course) : measured;
+            if (padOperations is null) return seated with { Walked = true };
             // Each block on its own ground's level (#11402); a site too steep for even the least grid is passed over.
-            TownGround levelled = TownGround.Levelled(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres, least, Surface);
+            TownGround levelled = padOperations.Level(seated.Ground, Natural, seated.Ground.Height - TownGround.QuayMetres, least, Surface);
             // Where along its waterfront a mill's wheel would have water (#11487).
-            return seated with { Ground = levelled with { WheelWater = TownGround.MeasureWheelWater(levelled, Natural, Surface) }, Walked = true };
+            return seated with { Ground = levelled with { WheelWater = padOperations.MeasureWheelWater(levelled, Natural, Surface) }, Walked = true };
         }
 
         /// <summary>
@@ -326,13 +341,13 @@ internal static class Settlements
 
         /// <summary>
         /// A settlement standing inland on its site (#11453), or, where that is under water or too steep for even its least grid or
-        /// its pad meets a cliff past its edges (<see cref="TownGround.ApronStep"/>), on the nearest ground about it that keeps it:
+        /// its pad meets a cliff past its edges (<c>TownGround.ApronStep</c>), on the nearest ground about it that keeps it:
         /// rings of <see cref="NearRingsMetres"/>, <see cref="NearRingSteps"/> spots each, nearest first. The settlement keeps its site;
         /// only its ground moves. Where no spot keeps it, it stands on its site as it can.
         /// </summary>
         internal Settlement InlandNear(Settlement settlement, (double X, double Z)? toward, int least)
         {
-            bool Keeps(Settlement seated) => !Unfit(seated) && seated.Ground.ApronStep(Natural) <= TownGround.StepMetres;
+            bool Keeps(Settlement seated) => !Unfit(seated) && (padOperations is null || padOperations.ApronStep(seated.Ground, Natural) <= TownGround.StepMetres);
             Settlement stood = Inland(settlement, toward, least);
             if (Keeps(stood)) return stood;
             foreach (double ring in NearRingsMetres)
@@ -352,7 +367,8 @@ internal static class Settlements
             if (toward is (double tx, double tz) && Math.Sqrt(Square(tx - x) + Square(tz - z)) is double distance and > 1)
                 (facingX, facingZ) = ((tx - x) / distance, (tz - z) / distance);
             TownGround stood = TownGround.Stood(settlement.Kind, settlement.Key, x, z, facingX, facingZ, Natural(x, z)) with { Inland = true };
-            return settlement with { Ground = TownGround.Levelled(stood, Natural, double.NegativeInfinity, least, Surface), Walked = true };
+            TownGround placed = padOperations is null ? stood : padOperations.Level(stood, Natural, double.NegativeInfinity, least, Surface);
+            return settlement with { Ground = placed, Walked = true };
         }
     }
 

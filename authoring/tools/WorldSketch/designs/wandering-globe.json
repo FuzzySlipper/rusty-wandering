@@ -145,7 +145,7 @@
   ],
   "Random": { "Count": 2, "MinRadiusKm": 1000, "MaxRadiusKm": 2200, "ClearKm": 1200 },
   "Peninsula": {
-    "Design": "src/CraftSurvive.Game/Modules/WorldGen/Designs/frontier-peninsula.json",
+    "Design": "src/CraftSurvive.Game/Modules/WorldGen/Land/Designed/Designs/frontier-peninsula.json",
     "At": [43.5, 0.0],
     "SizeKm": 551,
     "Bearing": 0,

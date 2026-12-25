@@ -15,7 +15,7 @@
     <!-- The pack's module names the player, discovery and survival modules, and they name most of the rest, so the
          lane links every module and runs the game's own classes. -->
     <Compile Include="$(ProductModules)**/*.cs" LinkBase="Product" />
-    <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
   </ItemGroup>

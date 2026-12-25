@@ -1,6 +1,30 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
+
+internal sealed partial record ContinentDesign
+{
+    private static readonly ConditionalWeakTable<ContinentDesign, CachedSettlements> ParsedSettlements = new();
+
+    private sealed class CachedSettlements(DesignSettlements? value)
+    {
+        internal DesignSettlements? Value { get; } = value;
+    }
+
+    /// <summary>The settled land (#11425): the settlement field and each kind's targets; none leaves the ports and towns as they were.</summary>
+    [JsonIgnore]
+    internal DesignSettlements? Settlements
+    {
+        get => ParsedSettlements.GetValue(this, static design => new(DesignSettlements.FromPayload(design.SettlementsPayload))).Value;
+        init
+        {
+            SettlementsPayload = value is null ? null : JsonSerializer.SerializeToElement(value, Json);
+            ParsedSettlements.AddOrUpdate(this, new(value));
+        }
+    }
+}
 
 /// <summary>
 /// The settled land a design asks for (#11425; Patch 2026-12-06, board thread den-01M9270JZFYWH1DADH6P3Y4BWY): a settlement field
@@ -43,6 +67,17 @@ internal sealed record DesignSettlements
 
     /// <summary>A kind's targets, or none where the design leaves the kind out.</summary>
     internal DesignSettlementKind? Of(SettlementKind kind) => Kinds.GetValueOrDefault(kind.ToString());
+
+    /// <summary>Deserializes a raw JSON settlement payload carried on <see cref="ContinentDesign.SettlementsPayload"/>.</summary>
+    internal static DesignSettlements? FromPayload(JsonElement? payload)
+    {
+        if (payload is not JsonElement element || element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
+        return element.Deserialize<DesignSettlements>(ContinentDesign.Json)
+            ?? throw new InvalidDataException("An empty settlements block.");
+    }
+
+    /// <summary>Deserializes and validates a raw JSON settlement payload (registered onto <see cref="ContinentDesign.ValidateSettlementsPayload"/>).</summary>
+    internal static void ValidatePayload(JsonElement payload) => FromPayload(payload)?.Validate();
 
     internal void Validate()
     {

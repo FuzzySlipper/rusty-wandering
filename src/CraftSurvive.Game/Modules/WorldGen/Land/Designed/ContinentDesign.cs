@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CraftSurvive.Game.Modules.WorldGen;
 
@@ -15,7 +16,7 @@ namespace CraftSurvive.Game.Modules.WorldGen;
 /// metres. A design is part of the generator, versioned with it: changing one regenerates worlds.
 /// </para>
 /// </summary>
-internal sealed record ContinentDesign
+internal sealed partial record ContinentDesign
 {
     public string Name { get; init; } = "";
 
@@ -89,8 +90,15 @@ internal sealed record ContinentDesign
     /// <summary>The great central river (#11426): one trunk draining much of the interior to an estuary; none if null.</summary>
     public DesignGreatRiver? GreatRiver { get; init; }
 
-    /// <summary>The settled land (#11425): the settlement field and each kind's targets; none leaves the ports and towns as they were.</summary>
-    public DesignSettlements? Settlements { get; init; }
+    /// <summary>
+    /// Raw JSON payload for the settled land rules (#11425), stored opaquely in Layer 1 so drawn geography
+    /// compiles without Macro settlement types; parsed and validated by Layer 2 (<c>Macro/SettlementDesign.cs</c>).
+    /// </summary>
+    [JsonPropertyName("Settlements")]
+    public JsonElement? SettlementsPayload { get; init; }
+
+    /// <summary>Optional validator wired by Layer 2 (<c>Macro</c>) to validate <see cref="SettlementsPayload"/> during <see cref="Validate"/>.</summary>
+    internal static Action<JsonElement>? ValidateSettlementsPayload { get; set; }
 
     /// <summary>The highest crest any belt or peak asks for, in metres.</summary>
     internal double HighestCrest => Math.Max(
@@ -116,7 +124,7 @@ internal sealed record ContinentDesign
     private static readonly Lazy<ContinentDesign> FrontierPeninsula = new(() => Builtin(FrontierName));
     internal const string FrontierName = "frontier-peninsula";
 
-    /// <summary>A design shipped with the generator, by name (an embedded <c>Designs/NAME.json</c>).</summary>
+    /// <summary>A design shipped with the generator, by name (an embedded <c>Land/Designed/Designs/NAME.json</c>).</summary>
     internal static ContinentDesign Builtin(string name)
     {
         Assembly assembly = typeof(ContinentDesign).Assembly;
@@ -167,7 +175,8 @@ internal sealed record ContinentDesign
         foreach (DesignSite site in Sites)
             if (BeyondFrontier(site.At[0], site.At[1])) throw new InvalidDataException($"Site '{site.Name}' lies beyond the frontier.");
         GreatRiver?.Validate(this);
-        Settlements?.Validate();
+        if (SettlementsPayload is JsonElement settlements && settlements.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            ValidateSettlementsPayload?.Invoke(settlements);
 
         return this;
     }

@@ -188,7 +188,7 @@ internal sealed record DesignRandom
 internal sealed record DesignPeninsula
 {
     /// <summary>The product's continent design, relative to the repository root.</summary>
-    public string Design { get; init; } = "src/CraftSurvive.Game/Modules/WorldGen/Designs/frontier-peninsula.json";
+    public string Design { get; init; } = "src/CraftSurvive.Game/Modules/WorldGen/Land/Designed/Designs/frontier-peninsula.json";
 
     /// <summary>The box's centre, [latitude, longitude].</summary>
     public double[] At { get; init; } = [44, 0];

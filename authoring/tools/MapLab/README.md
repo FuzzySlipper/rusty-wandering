@@ -19,7 +19,7 @@ dotnet run --project authoring/tools/MapLab -c Release -- --seed 4242 --size 551
   seed has always made; the game itself uses only the defaults.
 - `--design FILE.json`, `--design builtin:NAME` or `--design none`: a continent design (#9815) the
   generator follows. By default, the one the game uses for that size: `builtin:frontier-peninsula` for a
-  continent, none for a regional world (`src/CraftSurvive.Game/Modules/WorldGen/Designs/`). It draws the
+  continent, none for a regional world (`src/CraftSurvive.Game/Modules/WorldGen/Land/Designed/Designs/`). It draws the
   land as outlines whose coast noise resolves within a band, forced land and sea zones, the neck where
   the peninsula may meet the mainland, range belts with crest heights (calibrated by re-running
   erosion), passes, areas, reserved sites, and the climate's cold side and wind. An area with a

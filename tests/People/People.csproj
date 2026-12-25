@@ -12,7 +12,7 @@
     <Compile Include="$(ProductModules)People/*.cs" Exclude="$(ProductModules)People/PeopleDebugModule.cs" LinkBase="Product/People" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
     <Compile Include="$(ProductModules)WorldGen/**/*.cs" LinkBase="Product/WorldGen" />
-    <EmbeddedResource Include="$(ProductModules)WorldGen/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
     <Compile Include="$(ProductModules)Content/BlockId.cs;$(ProductModules)Content/BlockDefinition.cs;$(ProductModules)Content/BlockRegistry.cs" LinkBase="Product/Content" />
