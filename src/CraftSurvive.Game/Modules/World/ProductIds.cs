@@ -10,6 +10,9 @@ internal static class ProductIds
     /// <summary>The player: a spatial entity and the target creatures perceive.</summary>
     internal const ulong PlayerEntity = 1UL;
 
+    /// <summary>The player's eyes, the other place on them that creatures look for.</summary>
+    internal const ulong PlayerEyes = 2UL;
+
     /// <summary>
     /// Creature perception observers are this base plus the creature id, so an observer never
     /// shares an id with the player it is looking for.

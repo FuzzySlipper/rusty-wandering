@@ -163,7 +163,11 @@ internal sealed class Arena : IDisposable
     internal void Rouse() => grounds.Call(_ => Creatures.RouseAll());
 
     /// <summary>The player is somewhere else in the hall at once.</summary>
-    internal void Jump(float x, float z) => grounds.Call(_ => Player.MoveWithinSeparateSpace(space.At(x, z)));
+    /// <param name="up">How far over the hall's floor.</param>
+    internal void Jump(float x, float z, float up = 0) => grounds.Call(_ => Player.MoveWithinSeparateSpace(space.At(x, z) + (up * Vector3.UnitY)));
+
+    /// <summary>One of the creatures is somewhere else on the hall's floor at once.</summary>
+    internal void Shift(CreatureModule.SeenCreature one, float x, float z) => Creatures.Shift(one, new Vector2(x, z));
 
     /// <summary>One step of the game, in the game's order.</summary>
     internal void Advance(int steps = 1)

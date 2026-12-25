@@ -6,8 +6,8 @@ internal static class SoloRuns
     /// <summary>Every hunting kind, with what its run always came to.</summary>
     internal static readonly (string Kind, string Always)[] All =
     [
-        ("axe-beak", "7D82644D2A9DE8C5"),
-        ("drift-runner", "BB13EC91B8F6C18A"),
+        ("axe-beak", "876A6799D0670792"),
+        ("drift-runner", "A68A8CA19333C7BD"),
         ("gaunt", "F5C8B93137462F52"),
         ("root-adder", "576C3D10CF0A27BB"),
         ("needle-mouth", "D82D131A801A40F9"),

@@ -32,6 +32,14 @@ internal sealed partial class CreatureModule
     /// <summary>One of them loses health to the player.</summary>
     internal void Hurt(SeenCreature one, int points) => actors.Harm.Hurt(about.Single(creature => creature.Id == one.Number).Who, new Blow(points, "test", actors.Player));
 
+    /// <summary>One of them is somewhere else at once, on ground as high as where it stood.</summary>
+    internal void Shift(SeenCreature one, Vector2 to)
+    {
+        Creature creature = about.Single(creature => creature.Id == one.Number);
+        (creature.Position, creature.Body, creature.Path) = (to, null, null);
+        creature.Hunter.Member.Position = to;
+    }
+
     /// <summary>What stands or hangs about that isn't a creature: seals and how far grown, shut bowers, clouds of spores.</summary>
     internal IReadOnlyList<(string What, string Now)> SeenAround() =>
     [

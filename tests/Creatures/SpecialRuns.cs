@@ -22,7 +22,7 @@ internal static class SpecialRuns
         ("F-sifter-struck", SifterStruck, "B287DBF290CE7ACD"),
         ("F-bearer-splits", BearerSplits, "A6CF6C504534EAAF"),
         ("F-bearer-struck", BearerStruck, "B69DEA0CBA622766"),
-        ("F-mender-seals", MenderSeals, "9965812431BE224B"),
+        ("F-mender-seals", MenderSeals, "4DB9618566B126EA"),
         ("F-mender-struck", MenderStruck, "A187477C8062A226"),
         ("F-mender-asleep", MenderAsleep, "78388DD56B2D6068"),
         ("F-seal-cut-fresh", SealCutFresh, "41B5D6A998E09717"),

@@ -482,7 +482,9 @@ internal sealed partial class CreatureModule : IProductModule
         if (closing is AttackProfile blow)
         {
             // A wall runner's bite (R10975-2) lands only if it still clings to a floor or wall beside its quarry.
-            if (quarry.CanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, quarry.Clear) && CrawlerBiteLands(creature, hunter)) ResolveStrike(creature, new CreatureStrike(creature.Id, blow));
+            // One creature looks for another only now and then, so a wall may have come between them since (#12708).
+            bool clear = quarry.Clear && (creature.Foe is null || HasClearLine(creature, creature.Foe));
+            if (quarry.CanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, clear) && CrawlerBiteLands(creature, hunter)) ResolveStrike(creature, new CreatureStrike(creature.Id, blow));
             else if (creature.Foe is Creature missed) cues.RaiseAt(Cue.FightMiss, SpaceOf(missed).ToLocal(ChestOf(missed).Chest));
             else cues.Raise(Cue.Swing);
         }
@@ -1382,7 +1384,8 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>
     /// Asks the Engine which creatures can see the player - line of sight and occlusion only; the
-    /// sight range itself is the behaviour's planar rule - in one query for everyone about.
+    /// sight range itself is the behaviour's planar rule - in one query for everyone about. One sees
+    /// them if nothing solid stands before their middle or before their eyes (#12708).
     /// A creature the Engine does not answer for senses nothing this update, and a refused query
     /// is reported rather than guessed around.
     /// </summary>
@@ -1404,7 +1407,11 @@ internal sealed partial class CreatureModule : IProductModule
             CreatureSimulation.EngineSightRadius(creature.Kind.Tuning.SightRange * SightScale(creature), here.MaximumHeightDifference),
             AllAroundFacingCosine,
             FullEvidence)).ToArray();
-        PerceptionTarget[] targets = [new PerceptionTarget(ProductIds.PlayerEntity, here.ToLocal(playerWorld))];
+        PerceptionTarget[] targets =
+        [
+            new PerceptionTarget(ProductIds.PlayerEntity, here.ToLocal(playerWorld)),
+            new PerceptionTarget(ProductIds.PlayerEyes, here.ToLocal(player.WorldEyePosition)),
+        ];
         try
         {
             uint cursor = 0;
@@ -1415,10 +1422,11 @@ internal sealed partial class CreatureModule : IProductModule
             {
                 PerceptionReadoutResult page = engine.Perception.QueryVisibility(new PerceptionQueryRequest(
                     here.Session, observers, targets, ReadOnlyMemory<SpatialEntityCollider>.Empty,
-                    cursor, (uint)observers.Length));
+                    cursor, (uint)(observers.Length * targets.Length)));
                 foreach (PerceptionPair pair in page.Pairs.Span)
                 {
-                    if (pair.Target == ProductIds.PlayerEntity)
+                    // The Engine names every pair within the distance, those with something between them too.
+                    if (pair.Kind == PerceptionPairKind.Visible)
                     {
                         senses.Add((int)(pair.Observer - ProductIds.CreatureObserverBase));
                     }

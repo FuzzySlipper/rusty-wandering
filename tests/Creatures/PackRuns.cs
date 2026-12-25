@@ -12,8 +12,8 @@ internal static class PackRuns
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
         ("drift-runner", 4, "3814C66FCE23D781"),
-        ("draft-hound", 3, "352A9C7B948C57EC"),
-        ("seep-rat", 5, "26FECDF7727C71C6"),
+        ("draft-hound", 3, "30BDE00398EFE561"),
+        ("seep-rat", 5, "C2D95957DE4B6BF2"),
         ("stilt-pack", 4, "19E4976881A4D673"),
     ];
 
