@@ -11,7 +11,7 @@
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
     <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
-    <Compile Include="$(ProductModules)Actors/ComingAndGoing.cs" LinkBase="Product/Actors" />
+    <Compile Include="$(ProductModules)Actors/ActorChanges.cs;$(ProductModules)Actors/ComingAndGoing.cs" LinkBase="Product/Actors" />
     <Compile Include="$(ProductModules)People/*.cs" Exclude="$(ProductModules)People/PeopleDebugModule.cs" LinkBase="Product/People" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
     <Compile Include="$(ProductModules)WorldGen/**/*.cs" LinkBase="Product/WorldGen" />

@@ -41,7 +41,7 @@ internal sealed class TownBlows(GameActors actors, WorldFrame frame, Cues cues, 
     {
         AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, Defence);
         if (outcome.Hit) return new StrikeTaken(true, false, Land(one, outcome.Damage, blow.Weapon.Id, met));
-        struck(one, false);
+        Hear(one, false);
         return new StrikeTaken(false, false, $"missed {one.Person.FullName}");
     }
 
@@ -49,9 +49,16 @@ internal sealed class TownBlows(GameActors actors, WorldFrame frame, Cues cues, 
     {
         bool wentDown = actors.Harm.Hurt(one.Who, new Blow(damage, weapon, actors.Player)).WentDown;
         cues.RaiseAt(wentDown ? Cue.Defeat : Cue.Strike, frame.ToLocal(met));
-        struck(one, true);
+        Hear(one, true);
         return string.Create(CultureInfo.InvariantCulture,
             $"{(wentDown ? "brought down" : "hit")} {one.Person.FullName} for {damage} ({one.Health!.Current:F0}/{one.Health.MaximumValue:F0})");
+    }
+
+    /// <summary>Whoever is near takes fright, also at a blow that misses, and the save has yet to say so.</summary>
+    private void Hear(Townsperson one, bool landed)
+    {
+        struck(one, landed);
+        actors.Changed();
     }
 
     private static Vector3 Middle(Townsperson one) => one.WorldPos + new Vector3(0, (float)one.Person.Look.HeightMetres / 2, 0);

@@ -113,10 +113,12 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
 
     /// <summary>Gives someone who was called what makes them that person: what they are about, and their body.</summary>
     /// <param name="health">What is left of their health, among their parts.</param>
-    internal void Make(Actor actor, ActorOrigin origin, Track health)
+    /// <param name="afraidUntil">Until when they were afraid as they went, if they were.</param>
+    internal void Make(Actor actor, ActorOrigin origin, Track health, double? afraidUntil)
     {
         if (!called.TryGetValue(origin, out Townsperson? one)) throw new InvalidOperationException($"nobody called {origin.Name}");
         one.Health = health;
+        if (afraidUntil is double until) one.AfraidUntil = until;
         actor.Add(one);
         actor.Add(new Body(new BodySize(TownPeopleNavigation.HumanCapsuleRadius, (float)one.Person.Look.HeightMetres)));
     }

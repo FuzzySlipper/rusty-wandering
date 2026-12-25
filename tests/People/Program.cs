@@ -1226,7 +1226,12 @@ void Struck(SettlementKind kind, double hour, Action<TownPeopleSim, TownActors, 
         TownActors actors = new();
         TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat, actors.Folk);
         WorldTime time = new(1, hour / 24d);
-        void Step(double seconds) => sim.Update(site, _ => roster, time, EnvironmentChannels.Clear, arrival, collisionRevision: 1, seconds, enforceRange: false);
+        void Step(double seconds)
+        {
+            actors.Roster.Step(time.Seconds);
+            sim.Update(site, _ => roster, time, EnvironmentChannels.Clear, arrival, collisionRevision: 1, seconds, enforceRange: false);
+        }
+
         void Live(double seconds)
         {
             for (double left = seconds; left > 0; left -= StepSeconds)
@@ -1298,7 +1303,21 @@ Check.Section("those near someone who is struck run indoors and stay there for a
     Check.Equal(0f, missed.Flinch, "nobody starts at a blow that misses");
     live(0.5);
     Check.That(IsAfraid(missed), "but they run from it");
-    Check.Equal(0, actors.Saved, "fear is nothing that a save keeps");
+
+    // Going away and coming back doesn't end their hour, and doesn't begin it again (R12612-2).
+    PersonRecord[] afraid = [.. everyone.Where(IsAfraid).Select(one => one.Person)];
+    Townsperson[] Those() => [.. actors.Townspeople().Where(one => afraid.Contains(one.Person))];
+    live((TownPeopleSim.AfraidForSeconds / 2) - 0.5);
+    sim.Release();
+    Check.Equal(afraid.Length, actors.Saved, "a save says of each of them that they are afraid, and nothing of anyone else");
+    live(0.25);
+    Check.That(Those().Length == afraid.Length && Those().All(one => !everyone.Contains(one) && !IsOut(one) && IsAfraid(one)), $"when the player comes back within the hour they are all indoors: {sim.LiveReadout()}");
+    Check.That(actors.Townspeople().Any(IsOut), "while others are out of doors");
+    for (double left = (TownPeopleSim.AfraidForSeconds / 2) - 2; left > 0 && !Those().Any(IsOut); left -= 1) live(1);
+    Check.That(!Those().Any(IsOut), "they stay in until their hour is over");
+    live(4);
+    Check.That(!Those().Any(IsAfraid) && Those().Any(IsOut), $"and then are about their day again: {sim.LiveReadout()}");
+    Check.Equal(0, actors.Saved, "and a save has nothing more to say of them");
 }); });
 
 Check.Section("someone struck down lies there, gets up, goes home and stays there until they are better (#12612)", () => Struck(SettlementKind.Village, 10, (sim, actors, live, leap) =>

@@ -25,7 +25,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
     private const int MaximumTextBytes = 512;
 
     [Flags]
-    private enum Has : byte
+    private enum Has : ushort
     {
         Protected = 1 << 0,
         Where = 1 << 1,
@@ -35,7 +35,11 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         Health = 1 << 5,
         Notes = 1 << 6,
         Used = 1 << 7,
+        Afraid = 1 << 8,
     }
+
+    /// <summary>Every part an entry can have.</summary>
+    private const Has Everything = (Has)((1 << 9) - 1);
 
     internal static SaveBounds Bounds { get; } = new(MaximumRecords: MaximumPayloadBytes, RecordBytes);
 
@@ -83,6 +87,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             if (Off(entry.FateSince) || Off(entry.WorkedOut) || Off(entry.HereUntil) || Off(entry.StoodSince)) Refuse("a time off the clock");
             if (entry.Kept is { Health: < 0 }) Refuse("a health below nothing");
             if (entry.Kept?.Used is UsedUp used && (used.Count <= 0 || Off(used.At))) Refuse("something used up that never was");
+            if (Off(entry.Kept?.AfraidUntil)) Refuse("a fear that ends off the clock");
         }
 
         for (int index = 0; index < state.Herds.Count; index++)
@@ -109,8 +114,9 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             WriteDouble(into, entry.FateSince);
             Has has = (entry.Protected is null ? 0 : Has.Protected) | (entry.Where is null ? 0 : Has.Where) | (entry.WorkedOut is null ? 0 : Has.WorkedOut)
                 | (entry.HereUntil is null ? 0 : Has.HereUntil) | (entry.StoodSince is null ? 0 : Has.StoodSince)
-                | (entry.Kept?.Health is null ? 0 : Has.Health) | (entry.Notes is null ? 0 : Has.Notes) | (entry.Kept?.Used is null ? 0 : Has.Used);
-            WriteByte(into, (byte)has);
+                | (entry.Kept?.Health is null ? 0 : Has.Health) | (entry.Notes is null ? 0 : Has.Notes) | (entry.Kept?.Used is null ? 0 : Has.Used)
+                | (entry.Kept?.AfraidUntil is null ? 0 : Has.Afraid);
+            WriteUInt16(into, (ushort)has);
             if (entry.Protected is bool guarded) WriteByte(into, guarded ? (byte)1 : (byte)0);
             if (entry.Where is Whereabouts where) WriteWhere(into, where);
             if (entry.WorkedOut is double workedOut) WriteDouble(into, workedOut);
@@ -123,6 +129,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
                 WriteDouble(into, used.At);
             }
 
+            if (entry.Kept?.AfraidUntil is double afraidUntil) WriteDouble(into, afraidUntil);
             if (entry.Notes is string notes) WriteText(into, notes);
             WriteInt32(into, entry.Grudges.Count);
             foreach (Grudge grudge in entry.Grudges)
@@ -157,7 +164,8 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             ActorOrigin origin = new(kind, name, place.Length == 0 ? null : place, reader.UInt64());
             Fate fate = reader.Known<Fate>();
             double since = reader.Double();
-            Has has = (Has)reader.Byte();
+            Has has = (Has)reader.UInt16();
+            if ((has & ~Everything) != 0) throw new InvalidOperationException($"{Key.Key} holds someone with parts nobody knows.");
             entries[index] = new LedgerEntry<ActorChanges, string>(id, origin)
             {
                 Fate = fate,
@@ -167,8 +175,9 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
                 WorkedOut = has.HasFlag(Has.WorkedOut) ? reader.Double() : null,
                 HereUntil = has.HasFlag(Has.HereUntil) ? reader.Double() : null,
                 StoodSince = has.HasFlag(Has.StoodSince) ? reader.Double() : null,
-                Kept = has.HasFlag(Has.Health) || has.HasFlag(Has.Used)
-                    ? new ActorChanges(has.HasFlag(Has.Health) ? reader.Int32() : null, has.HasFlag(Has.Used) ? new UsedUp(reader.Int32(), reader.Double()) : null)
+                Kept = (has & (Has.Health | Has.Used | Has.Afraid)) != 0
+                    ? new ActorChanges(has.HasFlag(Has.Health) ? reader.Int32() : null, has.HasFlag(Has.Used) ? new UsedUp(reader.Int32(), reader.Double()) : null,
+                        has.HasFlag(Has.Afraid) ? reader.Double() : null)
                     : null,
                 Notes = has.HasFlag(Has.Notes) ? reader.Text() : null,
                 Grudges = ReadGrudges(ref reader),
@@ -241,6 +250,12 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         into.Advance(1);
     }
 
+    private static void WriteUInt16(IBufferWriter<byte> into, ushort value)
+    {
+        BinaryPrimitives.WriteUInt16LittleEndian(into.GetSpan(sizeof(ushort)), value);
+        into.Advance(sizeof(ushort));
+    }
+
     private static void WriteInt32(IBufferWriter<byte> into, int value)
     {
         BinaryPrimitives.WriteInt32LittleEndian(into.GetSpan(sizeof(int)), value);
@@ -293,6 +308,8 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             1 => true,
             byte other => throw new InvalidOperationException($"{Key.Key} answers yes or no with {other}."),
         };
+
+        internal ushort UInt16() => BinaryPrimitives.ReadUInt16LittleEndian(Take(sizeof(ushort)));
 
         internal int Int32() => BinaryPrimitives.ReadInt32LittleEndian(Take(sizeof(int)));
 

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.People;
@@ -10,7 +9,7 @@ using RustyWorlds.Walking;
 namespace CraftSurvive.Game.Tests;
 
 /// <summary>The actors of a town by itself: Rusty Worlds' ledger and roster, and the game's own <see cref="TownFolk"/> over them (#12611).</summary>
-internal sealed class TownActors : IActorMaker<string, string>, IRosterRules, IHarmRules
+internal sealed class TownActors : IActorMaker<ActorChanges, string>, IRosterRules, IHarmRules
 {
     private static readonly TrackId Health = TrackId.Parse("health");
 
@@ -19,13 +18,13 @@ internal sealed class TownActors : IActorMaker<string, string>, IRosterRules, IH
     internal TownActors()
     {
         store.Register(EngineComponentTypes.Transform);
-        Ledger = new Ledger<string, string>(this);
+        Ledger = new Ledger<ActorChanges, string>(this);
         Roster = new Roster(store, Ledger, this);
         Harm = new Harm(Ledger, Roster, this);
         Folk = new TownFolk(Ledger, () => Roster, "land");
     }
 
-    internal Ledger<string, string> Ledger { get; }
+    internal Ledger<ActorChanges, string> Ledger { get; }
 
     internal Roster Roster { get; }
 
@@ -51,20 +50,25 @@ internal sealed class TownActors : IActorMaker<string, string>, IRosterRules, IH
             && Roster.TryGet(who, out Actor? actor) && actor.Has<OutOfSight>() == (person.State == TownPersonState.IndoorsOffStage);
     }
 
-    void IActorMaker<string, string>.Make(ActorId who, Actor actor, ActorOrigin origin, string? kept, string? notes)
+    void IActorMaker<ActorChanges, string>.Make(ActorId who, Actor actor, ActorOrigin origin, ActorChanges? kept, string? notes)
     {
         StatsComponent numbers = new();
         Stat most = new(TownFolk.MostHealth);
         numbers.AddStat(StatId.Parse("most-health"), most);
         Track health = new(most);
         numbers.AddTrack(Health, health);
-        if (kept is not null) health.SetCurrent(double.Parse(kept, CultureInfo.InvariantCulture));
+        if (kept?.Health is int left) health.SetCurrent(left);
         actor.Add(numbers);
-        Folk.Make(actor, origin, health);
+        Folk.Make(actor, origin, health, kept?.AfraidUntil);
     }
 
-    string? IActorMaker<string, string>.Read(ActorId who, Actor actor, ActorOrigin origin) =>
-        actor.Get<StatsComponent>().GetTrack(Health) is { } health && health.Current < health.MaximumValue ? health.Current.ToString(CultureInfo.InvariantCulture) : null;
+    ActorChanges? IActorMaker<ActorChanges, string>.Read(ActorId who, Actor actor, ActorOrigin origin)
+    {
+        Track health = actor.Get<StatsComponent>().GetTrack(Health);
+        int? left = health.Current < health.MaximumValue ? (int)health.Current : null;
+        double? afraidUntil = actor.Get<Townsperson>().StillAfraidUntil(Roster.Now);
+        return left is null && afraidUntil is null ? null : new ActorChanges(left, AfraidUntil: afraidUntil);
+    }
 
     TrackId IHarmRules.Health => Health;
 

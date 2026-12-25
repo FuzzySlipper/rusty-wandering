@@ -82,7 +82,7 @@ LedgerState<ActorChanges, string> actors = new(3,
         Where = Whereabouts.At(new Spot("land", new Vector3(-812.5f, 63.75f, 4096), new Quaternion(0, 0.6f, 0, 0.8f))) },
     Entry(6, ActorOrigin.Born("brood-vessel@cave:12,0/ruin#3", 0)) with { Kept = new ActorChanges(null, new UsedUp(3, 5399.75)) },
     Entry(7, ActorOrigin.Born("brood-bearer@cave:12,0/ruin#4", 0)) with { Kept = new ActorChanges(12, new UsedUp(1, 0)), Notes = "met" },
-    Entry(0x8000_0000_0000_0001UL, ActorOrigin.Seeded("town:Port Lee", "0,1/house-north/0")) with { Fate = Fate.Down, FateSince = 100, HereUntil = 90, StoodSince = 80.5,
+    Entry(0x8000_0000_0000_0001UL, ActorOrigin.Seeded("town:Port Lee", "0,1/house-north/0")) with { Fate = Fate.Down, FateSince = 100, HereUntil = 90, StoodSince = 80.5, Kept = new ActorChanges(0, AfraidUntil: 150.25),
         Grudges = [new Grudge(new ActorId(77), Attitude.Hostile), new Grudge(new ActorId(78), Attitude.Friendly)], Notes = "met at the quay" },
     Entry(0x8000_0000_0000_0002UL, guide) with { Protected = true, Where = Whereabouts.InCompanyOf(new ActorId(0x8000_0000_0000_0001UL)) },
     Entry(ulong.MaxValue, ActorOrigin.Made("brood-skitterer", "land", 41)) with { Protected = false, Where = Whereabouts.Nowhere("on a map") },
@@ -218,6 +218,7 @@ NoLedger(actors with { Entries = [everyone[0] with { WorkedOut = double.NaN }] }
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(-1) }] }, "nobody has less than no health");
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, new UsedUp(0, 5)) }] }, "what is used up is at least one");
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, new UsedUp(1, double.NaN)) }] }, "and was used at a time on the clock");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, AfraidUntil: double.PositiveInfinity) }] }, "and nobody is afraid for good");
 NoLedger(actors with { Herds = [mammoths, mammoths] }, "a herd is saved once");
 NoLedger(actors with { Herds = [mammoths with { Since = double.NaN }] }, "a herd's loss counts from a time on the clock");
 NoLedger(actors with { Herds = [mammoths with { LastBorn = -1 }] }, "a herd's last birth has a time on the clock");

@@ -23,7 +23,7 @@ internal static class TownRuns
     private const int UpAgain = 8;
 
     internal static (string Name, Action<Grounds> Play)[] All { get; } =
-        [("M-aimed", Aimed), ("M-beside", BesideACreature), ("M-down", Down), ("M-heals", Heals)];
+        [("M-aimed", Aimed), ("M-beside", BesideACreature), ("M-down", Down), ("M-heals", Heals), ("M-afraid", Afraid)];
 
     /// <summary>A blade and a gun find them only when the player aims right at them, from near enough, and nobody stands before them.</summary>
     private static void Aimed(Grounds grounds)
@@ -145,6 +145,35 @@ internal static class TownRuns
             Check.Equal((false, UpAgain), (arena.IsDown(one), Health(one)), "two hours later they are up");
             arena.Skip(2);
             Check.Equal((TownFolk.MostHealth, TownFolk.MostHealth), (Health(one), Health(other)), "and after two days both are whole");
+        }
+    }
+
+    /// <summary>Whoever takes fright at a blow is afraid for as long when the game is closed and opened again meanwhile, also when nobody was hurt (R12612-2).</summary>
+    private static void Afraid(Grounds grounds)
+    {
+        using Grounds saved = new(saves: true);
+        PersonRecord witness = Someone("witness");
+        const double Struck = 1.5;
+        double until = (Struck * WorldClock.DaySeconds) + TownPeopleSim.AfraidForSeconds;
+        using (Arena arena = new(saved, "M-afraid", day: Struck))
+        {
+            Townsperson aimedAt = arena.Stands(Someone("aimed at"), X, Z), near = arena.Stands(witness, X + 5, Z);
+            // The town isn't here to say who is near.
+            near.AfraidUntil = until;
+            arena.Jump(X, Z - 1.6f);
+            for (int i = 0; i < Blows && arena.TownHeard.Count == 0; i++) arena.StrikeAt(X, Chest, Z);
+            Check.Equal(1, arena.TownHeard.Count, "a blow is heard");
+        }
+
+        using (Arena arena = new(saved, "M-afraid, opened again", day: Struck + (Hour / 2)))
+        {
+            Check.Equal(until, arena.Stands(witness, X, Z).AfraidUntil, "half an hour later the witness is afraid until the same time as before");
+        }
+
+        using (Arena arena = new(saved, "M-afraid, opened later", day: Struck + (2 * Hour)))
+        {
+            Townsperson near = arena.Stands(witness, X, Z);
+            Check.Equal(null, near.StillAfraidUntil(arena.Actors.Roster.Now), "two hours later no longer");
         }
     }
 

@@ -22,6 +22,9 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
     /// <summary>By the world's clock, until when they are afraid of whoever struck one of them, and stay indoors.</summary>
     internal double AfraidUntil { get; set; } = double.NegativeInfinity;
 
+    /// <summary>Until when they are still afraid, or null if they aren't: what is remembered of it while they are away.</summary>
+    internal double? StillAfraidUntil(double now) => now < AfraidUntil ? AfraidUntil : null;
+
     /// <summary>How far down they are: 0 on their feet, 1 lying.</summary>
     internal float Fallen { get; set; }
 

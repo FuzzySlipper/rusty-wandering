@@ -489,7 +489,7 @@ internal sealed class TownPeopleSim
             Townsperson live = people[i];
             if (live.State is TownPersonState.Down or TownPersonState.Rising) continue;
             // Whoever has run in from fear stays there until it is over, even if their day has them somewhere else by now.
-            if (live.State == TownPersonState.IndoorsOffStage && nowSeconds < live.AfraidUntil) continue;
+            if (live.State == TownPersonState.IndoorsOffStage && !live.Arrives && nowSeconds < live.AfraidUntil) continue;
             ScheduledActivity next = Now(live, activities[i], time);
 
             if (live.Arrives)
