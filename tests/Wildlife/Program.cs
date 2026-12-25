@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Birds;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Dungeons;
@@ -1956,6 +1957,25 @@ Check.Section("waiters", () =>
     }
 });
 
+// What an animal uses up of itself and grows back (#12609).
+Check.Section("reserve", () =>
+{
+    Reserve pods = new(1200);
+    Check.That(pods.Used == 0 && pods.Since(50) is null && pods.Missing(50) is null && pods.GrowBack(50), "an animal that has used nothing has all of it");
+    pods.Use(100);
+    pods.Use(400);
+    Check.Equal((2, 300d), (pods.Used, pods.Since(700)), "it counts what is used, and how long ago the last was");
+    Check.Equal(new UsedUp(2, 400), pods.Missing(700), "the save keeps how much is missing and since when");
+    Check.That(!pods.GrowBack(1599.9) && pods.Used == 2, "until its while has passed all of that is missing");
+    Reserve kept = new(1200, pods.Missing(700));
+    Check.That(kept.Used == 2 && !kept.GrowBack(1599.9) && kept.GrowBack(1600) && kept.Used == 0, "read back from a save it is back at the same time as it would have been, all at once");
+    Check.That(pods.Missing(1600) is null, "and what is due is no longer saved, though nobody has met the animal yet");
+    pods.Use(2000);
+    Check.Equal(1, pods.Used, "used after its while, only that much is missing");
+    Check.That(new WildlifeKind[] { catalog.Kind("brood-bearer"), catalog.Kind("brood-vessel"), catalog.Kind("mender"), catalog.Kind("chime-grazer"), catalog.Kind("channel-sifter"), catalog.Kind("carrier") }
+        .All(kind => kind.Hunt!.GrowsBackSeconds > 0) && catalog.Kind("reaper").Hunt!.GrowsBackSeconds is null, "each kind that uses something up has its while, and a reaper uses nothing");
+});
+
 // The ruin fixtures (#10963), settled with Patch on the wiki's Ruins wildlife page ("Fixtures as hazards"): rooted, a tell
 // before each act, acting only within their reach.
 Check.Section("fixtures", () =>
@@ -1981,12 +2001,16 @@ Check.Section("fixtures", () =>
     string[] filterJoints = GlbJoints("Wildlife.vault-filter.glb");
     Check.That(catalog.Kind("vault-filter").Hunt!.Fixture!.PartJoints.All(filterJoints.Contains), "the filter's lobes are joints of its body, to be drawn lost");
 
+    // The world's clock, which goes on with every step of a fixture and by which its vessels grow back.
+    double clock = 0;
+
     // Runs a fixture for some seconds with the facts a function gives at each moment, collecting what it did.
     List<(double At, FixtureEffect Effect)> Run(WildlifeFixture fixture, FixtureState state, double seconds, Func<double, FixtureFacts> facts)
     {
         List<(double, FixtureEffect)> done = [];
         for (double t = 0; t < seconds - 1e-9; t += Step)
         {
+            clock += Step;
             FixtureEffect effect = FixtureRules.Step(fixture, state, facts(t), Step);
             if (effect != FixtureEffect.None) done.Add((t, effect));
         }
@@ -1994,7 +2018,7 @@ Check.Section("fixtures", () =>
         return done;
     }
 
-    FixtureFacts At(double metres, bool sees = true, bool struck = false, bool brokeFree = false, bool canBeHit = true) => new(metres, sees, canBeHit, struck, brokeFree);
+    FixtureFacts At(double metres, bool sees = true, bool struck = false, bool brokeFree = false, bool canBeHit = true) => new(metres, sees, canBeHit, struck, brokeFree, clock);
 
     // The niche unfolder seizes.
     WildlifeFixture unfolder = catalog.Kind("niche-unfolder").Hunt!.Fixture!;
@@ -2040,9 +2064,9 @@ Check.Section("fixtures", () =>
     List<(double At, FixtureEffect Effect)> shut = Run(bower, pavilion, bower.TellSeconds + 4.1, _ => At(1));
     Check.That(shut.Count > 0 && shut[0].Effect == FixtureEffect.Close && Math.Abs(shut[0].At - bower.TellSeconds) < 2 * Step, "a player staying under its ribs through its creak is shut in");
     Check.Equal(2, shut.Count(e => e.Effect == FixtureEffect.Hurt), "inside, it digests them once every two seconds");
-    Check.Equal(FixtureEffect.None, FixtureRules.Blow(bower, pavilion), "one blow on its membrane is not enough");
-    Check.Equal(FixtureEffect.None, FixtureRules.Blow(bower, pavilion), "nor two");
-    Check.Equal(FixtureEffect.Open, FixtureRules.Blow(bower, pavilion), "the third cuts through, and it opens");
+    Check.Equal(FixtureEffect.None, FixtureRules.Blow(bower, pavilion, clock), "one blow on its membrane is not enough");
+    Check.Equal(FixtureEffect.None, FixtureRules.Blow(bower, pavilion, clock), "nor two");
+    Check.Equal(FixtureEffect.Open, FixtureRules.Blow(bower, pavilion, clock), "the third cuts through, and it opens");
     Check.That(Run(bower, pavilion, bower.ActSeconds - 0.5, _ => At(1)).Count == 0, "open again, it does not shut again at once");
     FixtureState ranThrough = new();
     Check.That(Run(bower, ranThrough, 4, t => At(t < bower.TellSeconds * 0.7 ? 1 : bower.ReachMetres + 2)).Count == 0, "running straight through gets out before it shuts");
@@ -2053,7 +2077,8 @@ Check.Section("fixtures", () =>
 
     // The brood vessel hatches.
     WildlifeFixture vessel = catalog.Kind("brood-vessel").Hunt!.Fixture!;
-    FixtureState pods = new();
+    FixtureState Vessels() => new(new Reserve(vessel.Brood!.RegrowSeconds));
+    FixtureState pods = Vessels();
     List<(double At, FixtureEffect Effect)> hatched = Run(vessel, pods, 70, _ => At(6));
     Check.That(hatched.Count == 4 && hatched.All(e => e.Effect == FixtureEffect.Hatch) && Math.Abs(hatched[0].At - vessel.TellSeconds) < 2 * Step,
         "seeing the player within its reach, it swells a vessel and splits it, then another, until its four are spent");
@@ -2061,25 +2086,24 @@ Check.Section("fixtures", () =>
     Check.That(Run(vessel, pods, 30, _ => At(6)).Count == 0 && pods.Spent == vessel.Parts, "spent, it hatches no more");
     Run(vessel, pods, vessel.Brood!.RegrowSeconds, _ => At(40, sees: false));
     Check.That(Run(vessel, pods, 0.1, _ => At(40, sees: false)).Count == 0 && pods.Spent == 0, "left alone, its spent vessels regrow together");
-    FixtureState unseen = new();
+    FixtureState unseen = Vessels();
     Check.That(Run(vessel, unseen, 30, _ => At(6, sees: false)).Count == 0, "a player it does not see sets nothing off");
     Check.That(Run(vessel, unseen, 2, t => At(30, sees: false, struck: t < Step)).Any(e => e.Effect == FixtureEffect.Hatch), "a blow does, from anywhere");
-    FixtureState smashed = new();
-    Check.Equal(FixtureEffect.None, FixtureRules.Blow(vessel, smashed), "one blow does not smash a vessel");
-    Check.Equal(FixtureEffect.Smash, FixtureRules.Blow(vessel, smashed), "two do, and it hatches nothing");
-    for (int k = 0; k < 6; k++) FixtureRules.Blow(vessel, smashed);
+    FixtureState smashed = Vessels();
+    Check.Equal(FixtureEffect.None, FixtureRules.Blow(vessel, smashed, clock), "one blow does not smash a vessel");
+    Check.Equal(FixtureEffect.Smash, FixtureRules.Blow(vessel, smashed, clock), "two do, and it hatches nothing");
+    for (int k = 0; k < 6; k++) FixtureRules.Blow(vessel, smashed, clock);
     Check.Equal(vessel.Parts, smashed.Spent, "smash all four and it has nothing left to hatch");
     Check.That(Run(vessel, smashed, 5, _ => At(6)).Count == 0, "and it hatches no more");
 
     // Asleep, a fixture keeps what it has spent (R10963-1), and the time it slept is run with nobody there before the
     // update it wakes in (R10963-2).
-    long tick = 0;
     FixtureEffect Tend(WildlifeFixture fixture, FixtureState state, FixtureFacts facts, double seconds)
     {
-        tick += (long)Math.Round(seconds * HunterRules.StepsPerSecond);
-        double slept = FixtureRules.Slept(state, tick, seconds);
-        FixtureEffect asleep = slept > 0 ? FixtureRules.Sleep(fixture, state, slept) : FixtureEffect.None;
-        return asleep | FixtureRules.Step(fixture, state, facts, seconds);
+        clock += seconds;
+        double slept = FixtureRules.Slept(state, clock, seconds);
+        FixtureEffect asleep = slept > 0 ? FixtureRules.Sleep(fixture, state, slept, clock) : FixtureEffect.None;
+        return asleep | FixtureRules.Step(fixture, state, facts with { Now = clock }, seconds);
     }
 
     List<FixtureEffect> TendFor(WildlifeFixture fixture, FixtureState state, double seconds, FixtureFacts facts)
@@ -2094,20 +2118,20 @@ Check.Section("fixtures", () =>
         return done;
     }
 
-    FixtureState sleeper = new();
+    FixtureState sleeper = Vessels();
     TendFor(vessel, sleeper, 70, At(6));
     Check.Equal(vessel.Parts, sleeper.Spent, "a vessel watched long enough spends all its vessels");
-    tick += (long)(600 * HunterRules.StepsPerSecond);
+    clock += 600;
     Check.That(TendFor(vessel, sleeper, 5, At(6)).Count == 0 && sleeper.Spent == vessel.Parts,
         "asleep ten minutes, it wakes still spent and hatches nothing: a short sleep does not regrow its vessels");
-    tick += (long)(vessel.Brood!.RegrowSeconds * HunterRules.StepsPerSecond);
+    clock += vessel.Brood!.RegrowSeconds;
     Tend(vessel, sleeper, At(40, sees: false), Step);
     Check.Equal(0, sleeper.Spent, "asleep past its regrowth, it wakes with its vessels whole again");
 
     FixtureState holding = new();
     TendFor(unfolder, holding, unfolder.TellSeconds + 0.5, At(near));
     Check.Equal(FixturePhase.Acting, holding.Phase, "an unfolder holds the player");
-    tick += (long)(30 * HunterRules.StepsPerSecond);
+    clock += 30;
     FixtureEffect woken = Tend(unfolder, holding, At(near), Step);
     Check.That(woken.HasFlag(FixtureEffect.Release) && !woken.HasFlag(FixtureEffect.Seize) && !woken.HasFlag(FixtureEffect.Hurt),
         "an unfolder that slept through its hold lets go, and does not seize or hurt the player it wakes beside");
@@ -2117,7 +2141,7 @@ Check.Section("fixtures", () =>
     FixtureState shutAsleep = new();
     TendFor(bower, shutAsleep, bower.TellSeconds + 0.2, At(1));
     Check.Equal(FixturePhase.Acting, shutAsleep.Phase, "the bower has shut on the player");
-    tick += (long)(60 * HunterRules.StepsPerSecond);
+    clock += 60;
     FixtureEffect bowerWoke = Tend(bower, shutAsleep, At(1), Step);
     Check.That(bowerWoke.HasFlag(FixtureEffect.Open) && !bowerWoke.HasFlag(FixtureEffect.Hurt),
         "asleep a minute, it emptied and opened after its while, and hurts nobody on waking");
@@ -2126,7 +2150,7 @@ Check.Section("fixtures", () =>
         "the player back under it meets an open bower that must creak and shut again: no hurt but its own pace");
     FixtureState napped = new();
     TendFor(bower, napped, bower.TellSeconds + 0.2, At(1));
-    tick += (long)(10 * HunterRules.StepsPerSecond);
+    clock += 10;
     List<FixtureEffect> afterNap = TendFor(bower, napped, 4, At(1));
     Check.That(napped.Phase == FixturePhase.Acting && afterNap.Count(e => e.HasFlag(FixtureEffect.Hurt)) == 2,
         $"asleep ten seconds, less than its while, it is still shut, and hurts the player inside once every two seconds ({afterNap.Count(e => e.HasFlag(FixtureEffect.Hurt))} in 4 s)");

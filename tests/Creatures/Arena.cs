@@ -49,9 +49,12 @@ internal sealed class Arena : IDisposable
     private Vector2 look;
     private SurvivalModule? survival;
     private bool outside;
+    private double day;
 
-    internal Arena(Grounds grounds, string run)
+    /// <param name="day">What day of the world it is, with the hour as a fraction.</param>
+    internal Arena(Grounds grounds, string run, double day = 1.5)
     {
+        this.day = day;
         this.grounds = grounds;
         recording = new Recording(run, seed: 12606);
         (Player, actors, Creatures, Wildlife, Combat) = grounds.Call(engine =>
@@ -61,7 +64,9 @@ internal sealed class Arena : IDisposable
             player.Start();
             WalkingCreatureSpace walking = new(grounds.Terrain, grounds.Frame, () => !player.InSeparateSpace);
             static WorldTime Noon() => new(1, 0.5);
-            GameActors actors = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, player, walking, Noon);
+            GameActors actors = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, player, walking, () => new WorldTime(0, this.day + (Step / (StepsPerSecond * WorldClock.DaySeconds))));
+            // Nobody heals, so that a run's blows are all that changes anyone's health.
+            actors.HealingDays = double.PositiveInfinity;
             CreatureModule creatures = new(engine, actors, grounds.Terrain, player, walking, () => false, cues);
             WildlifeModule wildlife = new(engine, grounds.Content, actors, grounds.Terrain, player, grounds.Frame, walking, Noon, cues);
             player.Barriers = creatures.Barriers;
@@ -141,6 +146,13 @@ internal sealed class Arena : IDisposable
         Step += (long)(seconds * StepsPerSecond);
         recording.Line(Step, "hall", null, $"slept {seconds:F0} s");
         space.Asleep = false;
+    }
+
+    /// <summary>The world's clock goes on by days at once, as when the player sleeps or travels.</summary>
+    internal void Skip(double days)
+    {
+        day += days;
+        Advance();
     }
 
     /// <summary>Walks or runs to a place, for at most a while; whether the player got there.</summary>
@@ -245,7 +257,7 @@ internal sealed class Arena : IDisposable
             return loaded.All(place => land.IsResident(new Vector3(place.X, land.GroundAt(place.X, place.Y) - 1, place.Y)));
         }), TimeSpan.FromMinutes(3));
         Check.That(ground.Done, $"the ground round home is loaded: {ground}");
-        grounds.Call(_ => Player.Put(at.X, grounds.Terrain.GroundAt(at.X, at.Y), at.Y));
+        Put(at);
         outside = true;
     }
 
@@ -263,6 +275,18 @@ internal sealed class Arena : IDisposable
 
     /// <summary>A home's place is made anew, as when a cave is grown afresh.</summary>
     internal void Forget(HerdRecord home) => grounds.Call(_ => Wildlife.Forget(home));
+
+    /// <summary>The player stands somewhere on the land at once, in a run <see cref="Outside"/>.</summary>
+    internal void Put(Vector2 at) => grounds.Call(_ => Player.Put(at.X, grounds.Terrain.GroundAt(at.X, at.Y), at.Y));
+
+    /// <summary>The player stands so far from a place on the land, on the side where the ground is most nearly as high as there.</summary>
+    internal void PutBeside(Vector2 place, float metres)
+    {
+        const int Sides = 24;
+        Put(grounds.Call(_ => Enumerable.Range(0, Sides)
+            .Select(side => place + (metres * new Vector2(MathF.Cos(side * MathF.Tau / Sides), MathF.Sin(side * MathF.Tau / Sides))))
+            .MinBy(at => Math.Abs(grounds.Terrain.GroundAt(at.X, at.Y) - grounds.Terrain.GroundAt(place.X, place.Y)))));
+    }
 
     /// <summary>How many lie dead.</summary>
     internal int Fallen => Wildlife.SeenFallen().Count;
@@ -343,7 +367,7 @@ internal sealed class Arena : IDisposable
         {
             Player.EquippedArmour = Tough ? Armour : 0;
             if (Tough) Player.Vitals.Heal(Player.Vitals.MaximumHealth);
-            playerStep(engine);
+            if (!outside) playerStep(engine);
             Step++;
             ProductStep step = new(Step, 1, 1d / StepsPerSecond);
             Lantern.Step(step.ElapsedSeconds);

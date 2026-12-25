@@ -20,11 +20,14 @@ internal sealed partial class CreatureModule
         string look = string.Join(' ', new[]
         {
             member.WornLook, member.Lost.Count > 0 ? $"without {string.Join('+', member.Lost)}" : null,
-            podsSplit.ContainsKey(hunter.Record.Key) ? "pods split" : null,
+            hunter.Kind.Hunt!.Brood is not null && creature.Reserve!.Used > 0 ? "pods split" : null,
         }.Where(part => part is not null));
         return new SeenCreature(creature.Id, hunter.Kind.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), member.Lift, ChestOf(creature).Chest,
             creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.HealthLeft, look, member.Name);
     })];
+
+    /// <summary>How many vessels are spent, of all brood vessels about.</summary>
+    internal int SeenSpent() => about.Sum(creature => creature.Fixture?.Spent ?? 0);
 
     /// <summary>One of them loses health to the player.</summary>
     internal void Hurt(SeenCreature one, int points) => actors.Harm.Hurt(about.Single(creature => creature.Id == one.Number).Who, new Blow(points, "test", actors.Player));
@@ -33,7 +36,7 @@ internal sealed partial class CreatureModule
     internal IReadOnlyList<(string What, string Now)> SeenAround() =>
     [
         ("seals", string.Join(", ", seals.Select(seal => seal.Whole ? "whole" : $"grown {Math.Floor(seal.Grown * 10) / 10:F1}"))),
-        ("walls", shutBowers.Count.ToString()),
+        ("walls", about.Count(Shut).ToString()),
         ("clouds", clouds.Count.ToString()),
     ];
 }

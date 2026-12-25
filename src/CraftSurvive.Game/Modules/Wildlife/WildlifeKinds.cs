@@ -266,6 +266,9 @@ internal sealed record WildlifeHunt(double SightMetres, double ReachMetres, doub
     /// <summary>A ruin fixture's hazard (#10963); null for a creature that moves. A fixture is rooted where it grows.</summary>
     internal WildlifeFixture? Fixture { get; init; }
 
+    /// <summary>How long what it uses up of itself takes to grow back (#12609, <see cref="Reserve"/>); null for a kind that uses up nothing.</summary>
+    internal double? GrowsBackSeconds => (Brood ?? Fixture?.Brood)?.RegrowSeconds ?? Seals?.RefillSeconds ?? Calls?.AgainSeconds ?? Marks?.AgainSeconds ?? Drinks?.AgainSeconds;
+
     /// <summary>How it lives in a mist sump (#10985, the fog foes); null for one that walks and sees.</summary>
     internal WildlifeFog? Fog { get; init; }
 }

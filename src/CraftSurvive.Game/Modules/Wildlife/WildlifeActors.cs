@@ -76,5 +76,10 @@ internal sealed class WildlifeActors
         actor.Add(new Body(new BodySize(capsule.Radius, capsule.Height)));
         actor.Add(new Prey(kind.Defence, young is null ? kind.ExperienceAward : Math.Max(1, (int)(kind.ExperienceAward * young.YieldShare)), young?.Loot ?? kind.Loot));
         actor.Add(GameActors.Numbers(WildlifeRules.MostHealth(kind, animal.Young), kept?.Health));
+        if (kind.Hunt?.GrowsBackSeconds is not double growsBack) return;
+        Reserve reserve = new(growsBack, kept?.Used);
+        actor.Add(reserve);
+        // A bearer whose pods split not long ago is met with them still split (#10961).
+        if (kind.Hunt.Brood is WildlifeBrood brood && reserve.Used > 0) animal.WornLook = brood.SplitLook;
     }
 }

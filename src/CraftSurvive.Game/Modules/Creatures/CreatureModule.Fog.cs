@@ -68,7 +68,7 @@ internal sealed partial class CreatureModule
                 && SelectLineTarget(SpaceOf(creature).Session, Feet(creature)) is GuidelineAttackTarget lineTarget
                 && Vector3.Distance(Feet(creature), lineTarget.Point) <= hunt.SightMetres)
             {
-                if (creature.Behavior.State == CreatureState.Resting && !(overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)))
+                if (creature.Behavior.State == CreatureState.Resting && !HeldToRest(creature))
                 {
                     creature.Behavior = creature.Behavior with { State = CreatureState.Alert };
                 }
@@ -77,7 +77,7 @@ internal sealed partial class CreatureModule
             hunter.HeardAgoSeconds = 0;
             hunter.HeardAt = playerFeet;
             noisesHeard++;
-            if (creature.Behavior.State == CreatureState.Resting && !(overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)))
+            if (creature.Behavior.State == CreatureState.Resting && !HeldToRest(creature))
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Alert };
             }
@@ -140,7 +140,7 @@ internal sealed partial class CreatureModule
         WildlifeFog fog = hunter.Kind.Hunt!.Fog!;
         WildlifeMember member = hunter.Member;
         member.Lift = FogRules.Float(fog, step / HunterRules.StepsPerSecond, hunter.BobPhase, dead: false, member.Lift, seconds);
-        hunter.Circling = errands.TryGetValue(creature.Id, out Errand? errand) && errand.Why == CircleErrand;
+        hunter.Circling = creature.Errand?.Why == CircleErrand;
 
         Vector2 player = new(playerWorld.X, playerWorld.Z);
         double distance = CreatureSimulation.PlanarDistance(creature.Position, playerWorld);
@@ -211,11 +211,11 @@ internal sealed partial class CreatureModule
     /// </summary>
     private bool TendLineCutter(Creature creature, Hunter hunter, WildlifeFog fog, Vector3 playerWorld, Vector2 player, double playerDistance, double seconds)
     {
-        bool onGnaw = errands.TryGetValue(creature.Id, out Errand? errand) && errand.Why == GnawErrand;
+        bool onGnaw = creature.Errand?.Why == GnawErrand;
         if (creature.Behavior.State == CreatureState.Dead)
         {
             hunter.GnawingLine = false;
-            if (onGnaw) errands.Remove(creature.Id);
+            if (onGnaw) creature.Errand = null;
             return false;
         }
 
@@ -227,7 +227,7 @@ internal sealed partial class CreatureModule
             || Vector2.Distance(creature.Position, new Vector2(target.Point.X, target.Point.Z)) > hunter.Kind.Hunt!.SightMetres)
         {
             hunter.GnawingLine = false;
-            if (onGnaw) errands.Remove(creature.Id);
+            if (onGnaw) creature.Errand = null;
             return false;
         }
 
@@ -235,7 +235,7 @@ internal sealed partial class CreatureModule
         if (hunter.HurtSeconds > 0 && !hunter.Circling)
         {
             hunter.GnawingLine = false;
-            if (onGnaw) errands.Remove(creature.Id);
+            if (onGnaw) creature.Errand = null;
             float floor = StandingAt(creature);
             Vector2? away = FogRules.CircleTo(creature.Position, player, fog.CircleMetres, hunter.CircleSide, point => FeetInMist(point, floor))
                 ?? FogRules.WithdrawTo(creature.Position, player, fog.CircleMetres, hunter.Kind.Hunt.ReachMetres + WithdrawPastReachMetres, hunter.CircleSide, point => FeetInMist(point, floor));
@@ -260,7 +260,7 @@ internal sealed partial class CreatureModule
         if (playerInMist && FogRules.Darts(fog, playerDistance, creature.Behavior.CooledDown(step, creature.Kind.Tuning) && fogClear.Contains(creature.Id)))
         {
             hunter.GnawingLine = false;
-            if (onGnaw) errands.Remove(creature.Id);
+            if (onGnaw) creature.Errand = null;
             creature.Behavior = creature.Behavior with { State = CreatureState.Pursuing, SearchUntilTick = -1 };
             lastLineGnaw = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} breaks off line to dart at player ({playerDistance:F1}m)");
             return true;
@@ -285,7 +285,7 @@ internal sealed partial class CreatureModule
 
         // Swim straight toward the exposed line node inside the mist.
         hunter.GnawingLine = false;
-        if (!onGnaw || Vector2.Distance(new Vector2(errand!.To.X, errand.To.Z), linePos2) > 0.75f)
+        if (!onGnaw || Vector2.Distance(new Vector2(creature.Errand!.To.X, creature.Errand.To.Z), linePos2) > 0.75f)
         {
             Send(creature, linePos2, 1.5, GnawErrand);
             lastLineGnaw = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} swimming to line node {target.NodeIndex} ({distToLine:F1}m)");
@@ -312,9 +312,9 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void Wait(Creature creature, Hunter hunter, WildlifeFog fog, Vector2 player, double distance)
     {
-        bool holding = errands.TryGetValue(creature.Id, out Errand? errand) && errand.Why == HoldErrand;
+        bool holding = creature.Errand?.Why == HoldErrand;
         WaiterMove move = FogRules.Waiter(distance, hunter.Kind.Hunt!.ReachMetres, creature.Behavior.State, fogSensing.Contains(creature.Id), holding,
-            errand is not null && !holding, hunter.BiteSeconds > 0, creature.Behavior.CooledDown(step, creature.Kind.Tuning), fogClear.Contains(creature.Id));
+            creature.Errand is not null && !holding, hunter.BiteSeconds > 0, creature.Behavior.CooledDown(step, creature.Kind.Tuning), fogClear.Contains(creature.Id));
         switch (move)
         {
             case WaiterMove.Hold:
@@ -322,12 +322,12 @@ internal sealed partial class CreatureModule
                 lastWait = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} at step {step} holds at {distance:F1} m");
                 break;
             case WaiterMove.Strike:
-                errands.Remove(creature.Id);
+                creature.Errand = null;
                 creature.Behavior = creature.Behavior with { State = CreatureState.Pursuing, SearchUntilTick = -1 };
                 lastWait = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} at step {step} strikes at {distance:F1} m");
                 break;
             case WaiterMove.Withdraw:
-                errands.Remove(creature.Id);
+                creature.Errand = null;
                 float floor = StandingAt(creature);
                 Vector2? away = FogRules.WithdrawTo(creature.Position, player, fog.CircleMetres, hunter.Kind.Hunt.ReachMetres + WithdrawPastReachMetres, hunter.CircleSide,
                     point => FeetInMist(point, floor));
@@ -342,7 +342,7 @@ internal sealed partial class CreatureModule
                     : string.Create(CultureInfo.InvariantCulture, $"{creature.Id} at step {step} has no room in the mist to withdraw at {distance:F1} m");
                 break;
             case WaiterMove.Rest:
-                errands.Remove(creature.Id);
+                creature.Errand = null;
                 creature.Behavior = creature.Behavior with { State = creature.Kind.Tuning.Calm, SearchUntilTick = -1 };
                 lastWait = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} at step {step} rests, hearing nothing");
                 break;
@@ -357,12 +357,12 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void Loop(Creature creature, Hunter hunter, WildlifeFog fog, Vector2 player, double distance)
     {
-        bool looping = errands.TryGetValue(creature.Id, out Errand? errand) && errand.Why == LoopErrand;
-        DarterMove move = FogRules.Darter(fog, distance, creature.Behavior.State, looping, errand is not null && !looping, hunter.BiteSeconds > 0,
+        bool looping = creature.Errand?.Why == LoopErrand;
+        DarterMove move = FogRules.Darter(fog, distance, creature.Behavior.State, looping, creature.Errand is not null && !looping, hunter.BiteSeconds > 0,
             creature.Behavior.CooledDown(step, creature.Kind.Tuning), fogClear.Contains(creature.Id));
         if (move == DarterMove.Dart)
         {
-            errands.Remove(creature.Id);
+            creature.Errand = null;
             creature.Behavior = creature.Behavior with { State = CreatureState.Pursuing, SearchUntilTick = -1 };
             lastLoop = string.Create(CultureInfo.InvariantCulture, $"{creature.Id} at step {step} darts in at {distance:F1} m");
             return;

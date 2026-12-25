@@ -55,10 +55,12 @@ internal enum FixtureEffect
 /// <param name="PlayerCanBeHit">The player is up and not just risen.</param>
 /// <param name="Struck">A blow landed on it since it last decided.</param>
 /// <param name="BrokeFree">The player it holds broke free since it last decided.</param>
-internal readonly record struct FixtureFacts(double PlayerMetres, bool SeesPlayer, bool PlayerCanBeHit, bool Struck, bool BrokeFree);
+/// <param name="Now">The world's clock, in seconds: what a vessel spent grows back by it.</param>
+internal readonly record struct FixtureFacts(double PlayerMetres, bool SeesPlayer, bool PlayerCanBeHit, bool Struck, bool BrokeFree, double Now);
 
-/// <summary>A fixture's own state: owned by the creature module, decided by <see cref="FixtureRules"/>.</summary>
-internal sealed class FixtureState
+/// <summary>A fixture's own state: it goes with its creature, and <see cref="FixtureRules"/> decides it.</summary>
+/// <param name="vessels">A brood vessel's vessels, which grow back together; null for a fixture without them.</param>
+internal sealed class FixtureState(Reserve? vessels = null)
 {
     internal FixturePhase Phase { get; set; }
 
@@ -77,20 +79,17 @@ internal sealed class FixtureState
     /// <summary>Blows on the membrane of a shut bower, or toward smashing a vessel's next vessel.</summary>
     internal int Blows { get; set; }
 
-    /// <summary>A vessel's vessels spent, split or smashed.</summary>
-    internal int Spent { get; set; }
+    /// <summary>Its vessels, of which it splits one at a time and a blow smashes one.</summary>
+    internal Reserve? Vessels { get; } = vessels;
 
-    /// <summary>How long since its last vessel was spent: they regrow together after the brood's regrowth.</summary>
-    internal double SinceSpent { get; set; }
+    /// <summary>How many of them are spent.</summary>
+    internal int Spent => Vessels?.Used ?? 0;
 
     /// <summary>A blow landed on it since it last decided; the module sets it, the next step reads it.</summary>
     internal bool StruckPending { get; set; }
 
-    /// <summary>The update step it was last tended at; -1 before its first.</summary>
-    internal long LastStep { get; set; } = -1;
-
-    /// <summary>Which way it faces (a creature's yaw), kept for whichever creature wakes for it.</summary>
-    internal float Yaw { get; set; }
+    /// <summary>When it was last tended, by the world's clock; null before its first.</summary>
+    internal double? LastTended { get; set; }
 
     /// <summary>What it last sensed, for the readout.</summary>
     internal FixtureFacts LastFacts { get; set; }
@@ -243,9 +242,8 @@ internal static class FixtureRules
 
     private static FixtureEffect Hatches(WildlifeFixture fixture, FixtureState state, FixtureFacts facts, bool within, double seconds)
     {
-        state.SinceSpent += seconds;
         // Spent vessels regrow together, once the brood's regrowth has passed since the last was spent.
-        if (state.Spent > 0 && state.Phase == FixturePhase.Resting && state.SinceSpent >= fixture.Brood!.RegrowSeconds) state.Spent = 0;
+        if (state.Phase == FixturePhase.Resting) state.Vessels!.GrowBack(facts.Now);
         bool roused = (facts.SeesPlayer && within && facts.PlayerCanBeHit) || facts.Struck;
         switch (state.Phase)
         {
@@ -262,8 +260,7 @@ internal static class FixtureRules
                 }
 
                 state.Enter(FixturePhase.Acting);
-                state.Spent++;
-                state.SinceSpent = 0;
+                state.Vessels!.Use(facts.Now);
                 return FixtureEffect.Hatch;
             default:
                 if (state.Seconds < fixture.ActSeconds) return FixtureEffect.None;
@@ -287,7 +284,7 @@ internal static class FixtureRules
     /// A blow lands on a fixture's part: a shut bower's membrane, cut through by its blows, opens it; a vessel's blows smash
     /// its next whole vessel, which then hatches nothing. Any other fixture's blows are its health's.
     /// </summary>
-    internal static FixtureEffect Blow(WildlifeFixture fixture, FixtureState state)
+    internal static FixtureEffect Blow(WildlifeFixture fixture, FixtureState state, double now)
     {
         ArgumentNullException.ThrowIfNull(fixture);
         ArgumentNullException.ThrowIfNull(state);
@@ -300,8 +297,7 @@ internal static class FixtureRules
             case FixtureAct.Hatches when state.Spent < fixture.Parts:
                 if (++state.Blows < fixture.Blows) return FixtureEffect.None;
                 state.Blows = 0;
-                state.Spent++;
-                state.SinceSpent = 0;
+                state.Vessels!.Use(now);
                 return FixtureEffect.Smash;
             default:
                 return FixtureEffect.None;
@@ -309,16 +305,15 @@ internal static class FixtureRules
     }
 
     /// <summary>
-    /// How long a fixture slept before this update (R10963-1): all the while since it was last tended, at
-    /// <paramref name="stepsPerSecond"/> steps a second, beyond this update's own <paramref name="seconds"/>; 0 while it
-    /// is tended update by update. Records this step as its last.
+    /// How long a fixture slept before this update (R10963-1), or the player slept beside it: all the time of the world's clock
+    /// since it was last tended, beyond this update's own <paramref name="seconds"/>; 0 while it is tended update by update.
+    /// Records this moment as its last.
     /// </summary>
-    internal static double Slept(FixtureState state, long step, double seconds, double stepsPerSecond = HunterRules.StepsPerSecond)
+    internal static double Slept(FixtureState state, double now, double seconds)
     {
         ArgumentNullException.ThrowIfNull(state);
-        double since = state.LastStep < 0 ? 0 : (step - state.LastStep) / stepsPerSecond;
-        state.LastStep = step;
-        double slept = since - seconds;
+        double slept = now - (state.LastTended ?? now) - seconds;
+        state.LastTended = now;
         return slept > SleptAtLeastSeconds ? slept : 0;
     }
 
@@ -334,11 +329,11 @@ internal static class FixtureRules
     /// Nothing it does asleep touches the player. Returns what it did (a release, an opening) for the module to apply,
     /// before the update's own step runs with what the fixture senses now.
     /// </summary>
-    internal static FixtureEffect Sleep(WildlifeFixture fixture, FixtureState state, double seconds)
+    internal static FixtureEffect Sleep(WildlifeFixture fixture, FixtureState state, double seconds, double now)
     {
         ArgumentNullException.ThrowIfNull(fixture);
         ArgumentNullException.ThrowIfNull(state);
-        FixtureFacts away = new(double.PositiveInfinity, false, false, false, false);
+        FixtureFacts away = new(double.PositiveInfinity, false, false, false, false, now);
         if (fixture.Act == FixtureAct.Hatches && state.Phase == FixturePhase.Telling) state.Enter(FixturePhase.Resting);
         FixtureEffect done = FixtureEffect.None;
         double left = seconds;
@@ -353,7 +348,6 @@ internal static class FixtureRules
         if (left > 0)
         {
             state.Seconds += left;
-            state.SinceSpent += left;
             state.HurtSeconds = 0;
             done |= Step(fixture, state, away, 0);
         }

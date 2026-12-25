@@ -16,11 +16,8 @@ namespace CraftSurvive.Game.Modules.Creatures;
 internal sealed partial class CreatureModule
 {
     /// <summary>A test aid's hold on one creature (#10926): a state, a clip, a point to go to, or everything frozen.</summary>
-    private sealed class CreatureOverride(string kind)
+    internal sealed class CreatureOverride
     {
-        /// <summary>The kind held: an id reused by another kind is not held.</summary>
-        internal string Kind { get; } = kind;
-
         internal CreatureState? State { get; set; }
         internal WildlifeClipRole? Clip { get; set; }
         internal Vector3? GoTo { get; set; }
@@ -36,8 +33,6 @@ internal sealed partial class CreatureModule
             Frozen ? "frozen" : null,
         }.Where(part => part is not null));
     }
-
-    private readonly Dictionary<int, CreatureOverride> overrides = [];
 
     /// <summary>The creature the player last defeated, so a watch can tell a kill from a creature let go.</summary>
     private Creature? lastDefeated;
@@ -295,7 +290,7 @@ internal sealed partial class CreatureModule
         (WildlifeClipRole want, string why) = HunterRules.WantWhy(hunter, behaviour.State, member.Velocity.Length(), runsAbove);
         Part("animation", $"wants={want} ({why}) shows={member.Clip} {Wildlife.BodyReadout(member)}");
 
-        Part("override", overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? held.Readout() : "none");
+        Part("override", creature.Override is { Empty: false } held ? held.Readout() : "none");
         return text.ToString().TrimEnd(' ', '|');
     }
 
@@ -346,7 +341,7 @@ internal sealed partial class CreatureModule
             now = new(creature.Behavior.State.ToString(), hunter.Member.Clip.ToString(), creature.RouteOutcome, lastSeeing.Contains(creature.Id), lastAlerted.Contains(creature.Id), creature.HealthLeft, creature.Awake);
             double distance = CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition);
             context = string.Create(CultureInfo.InvariantCulture,
-                $"d={distance:F1} sees={now.Sees} wake={creature.Kind.Tuning.WakeRange * WakeShare(hunter, creature, player.WorldPosition):F1}m sight={creature.Kind.Tuning.SightRange * SightScale(creature, lastAlerted):F0}m{(packAlarms.ContainsKey(hunter.Record.Key) ? " packAlarm" : "")}{(overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? $" override[{held.Readout()}]" : "")}");
+                $"d={distance:F1} sees={now.Sees} wake={creature.Kind.Tuning.WakeRange * WakeShare(hunter, creature, player.WorldPosition):F1}m sight={creature.Kind.Tuning.SightRange * SightScale(creature, lastAlerted):F0}m{(packAlarms.ContainsKey(hunter.Record.Key) ? " packAlarm" : "")}{(creature.Override is { Empty: false } held ? $" override[{held.Readout()}]" : "")}");
         }
         else if (SelectedHerd is HerdPick watching && Wildlife!.MemberFacts(watching) is var (state, clip, route, sees, alerted, health, facts))
         {
@@ -387,9 +382,7 @@ internal sealed partial class CreatureModule
         var chosen = Selected();
         if (chosen.Herd && SelectedHerd is HerdPick forced) return Wildlife!.ForceMember(forced, what, value);
         if (chosen.Creature is not Creature creature) return chosen.Why;
-        CreatureOverride held = overrides.TryGetValue(creature.Id, out CreatureOverride? kept) && kept.Kind == creature.Kind.Name
-            ? kept
-            : overrides[creature.Id] = new CreatureOverride(creature.Kind.Name);
+        CreatureOverride held = creature.Override ??= new CreatureOverride();
         Hunter hunter = creature.Hunter;
         switch (what)
         {
@@ -411,10 +404,10 @@ internal sealed partial class CreatureModule
                 break;
             case "health" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int health):
                 actors.SetHealth(creature.Who, health);
-                if (held.Empty) overrides.Remove(creature.Id);
+                if (held.Empty) creature.Override = null;
                 return $"{Describe(creature)} health set to {creature.HealthLeft}/{creature.MostHealth}";
             case "release":
-                overrides.Remove(creature.Id);
+                creature.Override = null;
                 hunter.Member.Hold = null;
                 // A creature sent somewhere searched without end: its search ends now, and the rules take it from here.
                 if (creature.Behavior.SearchUntilTick == long.MaxValue) creature.Behavior = creature.Behavior with { SearchUntilTick = step };
@@ -423,7 +416,7 @@ internal sealed partial class CreatureModule
                 return $"force {what} {value}: for a hunter, state <rest|idle|alert|pursue|search|attack> (hunters do not flee: a herd animal does), clip <role>, goto <x>,<z>, freeze, health <n> or release";
         }
 
-        if (held.Empty) overrides.Remove(creature.Id);
+        if (held.Empty) creature.Override = null;
         return $"{Describe(creature)} held: {held.Readout()}";
     }
 
@@ -439,33 +432,23 @@ internal sealed partial class CreatureModule
     };
 
     /// <summary>Whether a test aid has frozen the creature: no rules, no move, its clip held.</summary>
-    private bool Frozen(Creature creature) => overrides.TryGetValue(creature.Id, out CreatureOverride? held) && held.Frozen && held.Kind == creature.Kind.Name;
+    private static bool Frozen(Creature creature) => creature.Override is { Frozen: true };
 
     /// <summary>The state a test aid holds the creature in; a creature sent somewhere searches its way there.</summary>
-    private CreatureState? ForcedState(Creature creature) => overrides.TryGetValue(creature.Id, out CreatureOverride? held) && held.Kind == creature.Kind.Name
-        ? held.State ?? (held.GoTo is null ? null : CreatureState.Searching)
-        : null;
+    private static CreatureState? ForcedState(Creature creature) => creature.Override?.State ?? (creature.Override?.GoTo is null ? null : CreatureState.Searching);
+
+    /// <summary>Whether a test aid keeps the creature as it is, so that nothing wakes it.</summary>
+    private static bool HeldToRest(Creature creature) => Frozen(creature) || ForcedState(creature) is not null;
 
     /// <summary>Before routing: a creature sent somewhere looks for it as a searcher looks for where it last saw the player.</summary>
     private void SteerOverrides()
     {
-        // A hold outlives its creature only until the id goes or is taken by another kind.
-        foreach (int gone in overrides.Where(entry => !TryGet(entry.Key, out Creature? c) || c.Kind.Name != entry.Value.Kind).Select(entry => entry.Key).ToArray())
-            overrides.Remove(gone);
-        foreach ((int id, CreatureOverride held) in overrides)
+        foreach (Creature creature in about)
         {
-            if (held.GoTo is Vector3 to && TryGet(id, out Creature? creature) && creature.Kind.Name == held.Kind)
-            {
-                creature.LastSeen = to;
-                creature.Behavior = creature.Behavior with { State = CreatureState.Searching, SearchUntilTick = long.MaxValue };
-            }
+            if (creature.Override?.GoTo is not Vector3 to) continue;
+            creature.LastSeen = to;
+            creature.Behavior = creature.Behavior with { State = CreatureState.Searching, SearchUntilTick = long.MaxValue };
         }
-    }
-
-    /// <summary>After its clip is chosen: a held clip wins.</summary>
-    private void HoldClip(Creature creature, Hunter hunter)
-    {
-        if (overrides.TryGetValue(creature.Id, out CreatureOverride? held) && held.Clip is WildlifeClipRole clip) hunter.Member.Clip = clip;
     }
 
     // ---------------------------------------------------------------- labels
@@ -522,7 +505,7 @@ internal sealed partial class CreatureModule
             float above = (float)hunter.Kind.Body.HeightMetres + LabelGapMetres + hunter.Member.Lift;
             Vector3 at = here.ToLocal(creature.Position.X, StandingAt(creature) + above, creature.Position.Y);
             string text = $"{creature.Id} {creature.Kind.Name} {creature.Behavior.State} {hunter.Member.Clip} {creature.RouteOutcome}"
-                + (overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? $" [{held.Readout()}]" : "");
+                + (creature.Override is { Empty: false } held ? $" [{held.Readout()}]" : "");
             items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), at, text, creature.Id == chosen ? SelectedColour : LabelColour, true));
         }
 

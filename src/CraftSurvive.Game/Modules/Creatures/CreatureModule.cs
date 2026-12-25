@@ -136,7 +136,7 @@ internal sealed partial class CreatureModule : IProductModule
         };
         actors.Left += (_, actor) =>
         {
-            if (actor.TryGet(out Creature? creature)) Forget(creature, killed: false);
+            if (actor.TryGet(out Creature? creature)) about.Remove(creature);
         };
     }
 
@@ -311,7 +311,7 @@ internal sealed partial class CreatureModule : IProductModule
     /// to a marked player (#10971) from wherever it was drawn.
     /// </summary>
     private double SightScale(Creature creature, HashSet<int> alerted) =>
-        alerted.Contains(creature.Id) && DrawnToMark(creature)
+        alerted.Contains(creature.Id) && creature.Drawn
             ? Math.Max(SightScale(creature), DrawnSightMetres / creature.Kind.Tuning.SightRange)
             : alerted.Contains(creature.Id) && packAlarms.ContainsKey(creature.Hunter.Record.Key)
             ? Math.Max(SightScale(creature), creature.Hunter.Kind.Hunt!.Pack!.AlarmMetres / creature.Kind.Tuning.SightRange)
@@ -341,16 +341,25 @@ internal sealed partial class CreatureModule : IProductModule
         ReleaseGone();
         CreatureSpace? here = PlayerSpace;
         Vector3 playerWorld = player.WorldPosition;
+        bool slept = false;
         foreach (Creature creature in about)
         {
             bool awake = CreatureSpaceRules.Awake(creature.Space, Feet(creature));
             if (awake == creature.Awake) continue;
             creature.Awake = awake;
-            if (awake) actors.Roster.Wake(creature.Who);
-            else actors.Roster.Sleep(creature.Who);
+            if (awake)
+            {
+                actors.Roster.Wake(creature.Who);
+                continue;
+            }
+
+            actors.Roster.Sleep(creature.Who);
+            creature.BreakOff();
+            slept = true;
         }
 
-        DropGoneDrinkers();
+        // One that falls asleep lets go now of what it had hold of, before anyone else moves.
+        if (slept) actors.Roster.Step(actors.Roster.Now);
 
         // Fog foes hear what the player does (#10985), and a resting one wakes to it.
         // The player's noises are taken every update, so none waits to be heard by a foe that comes later.
@@ -379,8 +388,7 @@ internal sealed partial class CreatureModule : IProductModule
             if (seeing.Contains(creature.Id)) creature.LastSeen = playerFeet;
             // One that sees the player itself is still woken by its pack (#10878): its own sight wakes it only within its
             // draft-shortened range, and a pack-mate that has woken calls them all.
-            if (creature.Behavior.State == CreatureState.Resting && packAlarms.ContainsKey(creature.Hunter.Record.Key)
-                && !(overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)))
+            if (creature.Behavior.State == CreatureState.Resting && packAlarms.ContainsKey(creature.Hunter.Record.Key) && !HeldToRest(creature))
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Alert };
                 creature.LastSeen ??= playerFeet;
@@ -389,9 +397,9 @@ internal sealed partial class CreatureModule : IProductModule
 
         // With no steps admitted nothing has moved, and a pursuer standing still is not stuck.
         // A test aid sending a creature somewhere (#10926) has it search its way there.
-        if (overrides.Count > 0) SteerOverrides();
+        SteerOverrides();
         // A tender's errand (#10961) has it search its way somewhere of its own.
-        if (errands.Count > 0) SteerErrands(playerFeet);
+        SteerErrands(playerFeet);
         TendPassiveWanderers(time.ElapsedSeconds);
         if (time.AdmittedSteps > 0) Route(player.WorldFeetPosition, here);
         // Wall runners (#10975) route over their space's surface grid, derived on the Engine's workers.
@@ -410,7 +418,7 @@ internal sealed partial class CreatureModule : IProductModule
         foreach (Creature creature in about.Where(creature => creature.Awake))
         {
             // A creature a test aid froze (#10926) does nothing: no rules, no move, its clip held.
-            if (overrides.Count > 0 && Frozen(creature)) continue;
+            if (Frozen(creature)) continue;
             // A fixture (#10963) is rooted: its own rules, no move.
             Hunter hunter = creature.Hunter;
             if (Rooted(creature))
@@ -442,7 +450,7 @@ internal sealed partial class CreatureModule : IProductModule
             // An implement-carrier drinks the lantern in its display (#10966).
             if (hunter.Kind.Hunt!.Drinks is not null)
                 TendDrink(creature, hunter, creature.Space == here, seeing.Contains(creature.Id), CreatureSimulation.PlanarDistance(creature.Position, playerWorld));
-            if (overrides.Count > 0) HoldClip(creature, hunter);
+            if (creature.Override?.Clip is WildlifeClipRole held) hunter.Member.Clip = held;
             playerCanBeHit = playerCanBeHit && !player.Vitals.IsDown;
             if (Vector2.DistanceSquared(creature.Position, creature.Stood) > GameActors.StandEveryMetres * GameActors.StandEveryMetres) Stand(creature);
         }
@@ -467,7 +475,7 @@ internal sealed partial class CreatureModule : IProductModule
         bool wasBiting = hunter.BiteSeconds > 0;
         AttackProfile? closing = HunterRules.Advance(hunter, state, distance, ClipSeconds(hunter, WildlifeClipRole.Threat), seconds);
         // A brood bearer's threat (#10961) splits its pods once its creatures have moved.
-        if (!threatenedBefore && hunter.Threatened && hunter.Kind.Hunt!.Brood is not null) broodsDue.Add(creature.Id);
+        if (!threatenedBefore && hunter.Threatened && hunter.Kind.Hunt!.Brood is not null) broodsDue.Add(creature);
         if (closing is AttackProfile blow)
         {
             // A wall runner's bite (R10975-2) lands only if it still clings to a floor or wall beside the player.
@@ -761,8 +769,6 @@ internal sealed partial class CreatureModule : IProductModule
         Actor actor = actors.Call(place, [new Placing(origin, new Spot(place, standing))])[0];
         WildlifeMember member = actor.Get<WildlifeMember>();
         member.Position = at;
-        // A bearer whose home's pods split not long ago wakes with them still split (#10961).
-        if (kind.Hunt!.Brood is WildlifeBrood brood && podsSplit.ContainsKey(record.Key)) member.WornLook = brood.SplitLook;
         int id = nextId++;
         Creature creature = new(id, KindOf(kind), at, space, GameActors.HealthOf(actor))
         {
@@ -771,7 +777,9 @@ internal sealed partial class CreatureModule : IProductModule
             Encounter = new ActiveEncounter(id, site.Region, site.RegionId, ActivatedAtTick: step, AwaySinceTick: -1),
             Feet = feet,
             Stood = at,
+            Reserve = actor.TryGet(out Reserve? reserve) ? reserve : null,
         };
+        Bind(creature);
         actor.Add(creature);
         actor.Add(new Strikable(reach => Found(creature, reach)));
         about.Add(creature);
@@ -817,25 +825,14 @@ internal sealed partial class CreatureModule : IProductModule
     }
 
     /// <summary>
-    /// A creature has died, whatever killed it: it gives back what it took, lets go of what it held, and lies where it fell.
+    /// A creature has died, whatever killed it: it is about no more, and lies where it fell. Its ties have let go already.
     /// </summary>
     private void Fell(Creature creature)
     {
-        if (!Forget(creature, killed: true)) return;
+        if (!about.Remove(creature)) return;
         Wildlife!.LayDown(creature.Who, creature.Hunter, StandingAt(creature), SpaceOf(creature));
-        ForgetFixture(creature.Hunter);
         defeated++;
         lastDefeated = creature;
-    }
-
-    /// <summary>A creature is about no more, dead or gone home. Answers whether it was until now.</summary>
-    private bool Forget(Creature creature, bool killed)
-    {
-        if (!about.Remove(creature)) return false;
-        DrinkerGone(creature.Id, killed);
-        ForgetCrawler(creature.Id);
-        wanderStates.Remove(creature.Id);
-        return true;
     }
 
     /// <summary>A hostile animal placed by hand, a distance east and south of the player, in no region's population.</summary>
@@ -864,8 +861,8 @@ internal sealed partial class CreatureModule : IProductModule
     public void Restart()
     {
         ambushWaiting = 0;
-        ClearTenders();
         SendHome([.. about]);
+        ClearTenders();
         defeated = 0;
         released = 0;
         spawnRefusals = 0;
@@ -911,7 +908,7 @@ internal sealed partial class CreatureModule : IProductModule
         foreach (Creature creature in about.Where(creature => creature.Behavior.State is CreatureState.Resting or CreatureState.Idle or CreatureState.Searching))
         {
             // A creature another test aid holds (#10926) keeps what it is held to.
-            if (overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)) continue;
+            if (HeldToRest(creature)) continue;
             creature.Behavior = creature.Behavior with { State = CreatureState.Alert };
             creature.LastSeen = player.WorldFeetPosition;
             roused++;

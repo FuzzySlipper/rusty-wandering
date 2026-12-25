@@ -62,6 +62,9 @@ internal sealed class HerdRecord
     /// </summary>
     internal Vector2? Upwind { get; init; }
 
+    /// <summary>The way a fixture rooted at this home faces (#10963): toward the player who first comes to it, and so for the rest of this session.</summary>
+    internal float? Faces { get; set; }
+
     internal int Founding { get; }
 
     /// <summary>

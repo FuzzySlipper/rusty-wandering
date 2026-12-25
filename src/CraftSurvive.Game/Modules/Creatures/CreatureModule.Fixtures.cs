@@ -16,18 +16,8 @@ namespace CraftSurvive.Game.Modules.Creatures;
 /// </summary>
 internal sealed partial class CreatureModule
 {
-    /// <summary>
-    /// Each fixture's state, by its record (R10963-1): a fixture is solitary, one to its record, so what it has spent and how
-    /// far it has recovered outlasts its creature sleeping, or being forgotten and woken again, as a bearer's split pods
-    /// do. Only its death forgets it.
-    /// </summary>
-    private readonly Dictionary<string, FixtureState> fixtures = new(StringComparer.Ordinal);
-
-    /// <summary>Shut bowers, by creature id: their walls stand as colliders while they are awake.</summary>
-    private readonly HashSet<int> shutBowers = [];
-
     /// <summary>Vessels that split this update: their broods spill once the creatures have moved, as a bearer's do.</summary>
-    private readonly List<int> hatchesDue = [];
+    private readonly List<Creature> hatchesDue = [];
 
     /// <summary>The last thing a fixture did, for the readout.</summary>
     private string lastFixture = "none";
@@ -43,6 +33,9 @@ internal sealed partial class CreatureModule
 
     private const float WallBlockMetres = 0.7f, WallHeightMetres = 3.2f;
 
+    /// <summary>Whether a creature is a bower that is shut: its wall stands round it while it is awake.</summary>
+    private static bool Shut(Creature creature) => creature.Fixture is { Phase: FixturePhase.Acting } && creature.Hunter.Kind.Hunt!.Fixture is { Act: FixtureAct.Closes };
+
     /// <summary>Whether a creature is a rooted fixture.</summary>
     private static bool Rooted(Creature creature) => creature.Hunter.Kind.Hunt!.Fixture is not null;
 
@@ -55,28 +48,20 @@ internal sealed partial class CreatureModule
         WildlifeFixture fixture = hunter.Kind.Hunt!.Fixture!;
         WildlifeMember member = hunter.Member;
         Vector3 feet = player.WorldFeetPosition;
-        if (!fixtures.TryGetValue(hunter.Record.Key, out FixtureState? state))
+        if (creature.Fixture is not FixtureState state)
         {
-            state = fixtures[hunter.Record.Key] = new FixtureState();
-            // Placed by hand it faces the player; #10955's placement faces it out of its recess.
+            state = creature.Fixture = new FixtureState(creature.Reserve);
+            // It turns to the player who first comes to its home and keeps to that; #10955's placement faces it out of its recess.
             Vector2 toPlayer = new Vector2(feet.X, feet.Z) - creature.Position;
-            state.Yaw = toPlayer.LengthSquared() > 1e-6f ? MathF.Atan2(toPlayer.X, -toPlayer.Y) : member.Yaw;
+            member.Yaw = hunter.Record.Faces ??= toPlayer.LengthSquared() > 1e-6f ? MathF.Atan2(toPlayer.X, -toPlayer.Y) : member.Yaw;
+            if (fixture.CeilingMetres > 0) member.Lift = (CeilingOver(creature) ?? (float)fixture.CeilingMetres) - (float)fixture.CeilingMetres;
         }
 
-        // Its body keeps its facing and its lift to its ceiling, whatever creature wakes for it.
-        member.Yaw = state.Yaw;
-        if (fixture.CeilingMetres > 0 && !hangingLifted.Contains(creature.Id))
-        {
-            member.Lift = (CeilingOver(creature) ?? (float)fixture.CeilingMetres) - (float)fixture.CeilingMetres;
-            hangingLifted.Add(creature.Id);
-        }
-
-        // A shut bower woken again stands its wall again.
-        if (fixture.Act == FixtureAct.Closes && state.Phase == FixturePhase.Acting && shutBowers.Add(creature.Id)) sealsChanged = true;
+        double now = actors.Roster.Now;
         // The time it slept counts (R10963-1), run with nobody there before this update's own step (R10963-2): its vessels
         // regrow and it recovers, a bower empties and opens, and none of it lands on a player who has just come back.
-        double slept = FixtureRules.Slept(state, step, seconds);
-        if (slept > 0) Apply(creature, hunter, fixture, FixtureRules.Sleep(fixture, state, slept), feet);
+        double slept = FixtureRules.Slept(state, now, seconds);
+        if (slept > 0) Apply(creature, hunter, fixture, FixtureRules.Sleep(fixture, state, slept, now), feet);
 
         bool sameFloor = Math.Abs(feet.Y - StandingAt(creature)) <= CreatureSimulation.MeleeHeightMetres;
         double metres = sameFloor ? CreatureSimulation.PlanarDistance(creature.Position, feet) : double.PositiveInfinity;
@@ -84,7 +69,7 @@ internal sealed partial class CreatureModule
         bool brokeFree = state.Phase == FixturePhase.Acting && fixture.Act == FixtureAct.Seizes && !holds && player.Hazards.TakeBrokeFree();
         bool struck = state.StruckPending;
         state.StruckPending = false;
-        FixtureFacts facts = new(metres, seeing.Contains(creature.Id), playerCanBeHit, struck, brokeFree);
+        FixtureFacts facts = new(metres, seeing.Contains(creature.Id), playerCanBeHit, struck, brokeFree, now);
         state.LastFacts = facts;
         FixtureEffect effect = FixtureRules.Step(fixture, state, facts, seconds);
         Apply(creature, hunter, fixture, effect, feet);
@@ -124,22 +109,11 @@ internal sealed partial class CreatureModule
             Fixtured(string.Create(CultureInfo.InvariantCulture, $"{id} stung the player: numb {fixture.NumbSeconds:F0}s"));
         }
 
-        if (effect.HasFlag(FixtureEffect.Close))
-        {
-            shutBowers.Add(creature.Id);
-            sealsChanged = true;
-            Fixtured($"{id} shut");
-        }
-
-        if (effect.HasFlag(FixtureEffect.Open))
-        {
-            shutBowers.Remove(creature.Id);
-            sealsChanged = true;
-            Fixtured($"{id} opened");
-        }
-
-        if (effect.HasFlag(FixtureEffect.Hatch)) hatchesDue.Add(creature.Id);
+        if (effect.HasFlag(FixtureEffect.Close)) Fixtured($"{id} shut");
+        if (effect.HasFlag(FixtureEffect.Open)) Fixtured($"{id} opened");
+        if (effect.HasFlag(FixtureEffect.Hatch)) hatchesDue.Add(creature);
         if (effect.HasFlag(FixtureEffect.Smash)) Fixtured($"{id}: a vessel smashed");
+        if ((effect & (FixtureEffect.Hatch | FixtureEffect.Smash)) != 0) actors.Changed();
     }
 
     private void Hurt(Creature by, string id, int damage, string how)
@@ -157,9 +131,9 @@ internal sealed partial class CreatureModule
     /// <summary>After the creatures have moved: each vessel that split this update spills its brood.</summary>
     private void HatchDue(Vector3 playerFeet)
     {
-        foreach (int id in hatchesDue)
+        foreach (Creature vessel in hatchesDue)
         {
-            if (TryGet(id, out Creature? vessel) && vessel.Hunter.Kind.Hunt!.Fixture is WildlifeFixture fixture) Hatch(vessel, vessel.Hunter, fixture, playerFeet);
+            if (about.Contains(vessel) && vessel.Hunter.Kind.Hunt!.Fixture is WildlifeFixture fixture) Hatch(vessel, vessel.Hunter, fixture, playerFeet);
         }
 
         hatchesDue.Clear();
@@ -221,11 +195,11 @@ internal sealed partial class CreatureModule
     /// <summary>A blow landed on a fixture (#10963): it may cut a hold short, cut a shut bower open, or smash a vessel.</summary>
     private void FixtureStruck(Creature creature, Hunter hunter)
     {
-        if (!fixtures.TryGetValue(hunter.Record.Key, out FixtureState? state)) return;
+        if (creature.Fixture is not FixtureState state) return;
         WildlifeFixture fixture = hunter.Kind.Hunt!.Fixture!;
         state.StruckPending = true;
         state.HurtSeconds = ClipSeconds(hunter, WildlifeClipRole.Hurt);
-        Apply(creature, hunter, fixture, FixtureRules.Blow(fixture, state), player.WorldFeetPosition);
+        Apply(creature, hunter, fixture, FixtureRules.Blow(fixture, state, actors.Roster.Now), player.WorldFeetPosition);
     }
 
     /// <summary>
@@ -235,12 +209,12 @@ internal sealed partial class CreatureModule
     private StrikeTarget? BowerRound(Creature creature, Vector3 feet)
     {
         Hunter hunter = creature.Hunter;
-        if (!shutBowers.Contains(creature.Id) || hunter.Kind.Hunt!.Fixture is not WildlifeFixture fixture || !fixtures.TryGetValue(hunter.Record.Key, out FixtureState? state)) return null;
+        if (!Shut(creature) || hunter.Kind.Hunt!.Fixture is not WildlifeFixture fixture || creature.Fixture is not FixtureState state) return null;
         if (CreatureSimulation.PlanarDistance(creature.Position, feet) > fixture.WallMetres) return null;
         Vector3 at = feet + new Vector3(0, StruckHeightMetres, 0);
         return new StrikeTarget(creature, at, feet.Y, _ =>
         {
-            FixtureEffect effect = FixtureRules.Blow(fixture, state);
+            FixtureEffect effect = FixtureRules.Blow(fixture, state, actors.Roster.Now);
             Apply(creature, hunter, fixture, effect, feet);
             bool open = effect.HasFlag(FixtureEffect.Open);
             cues.RaiseAt(open ? Cue.Defeat : Cue.Strike, SpaceOf(creature).ToLocal(at));
@@ -250,37 +224,13 @@ internal sealed partial class CreatureModule
         }) { Holds = true, CanMiss = false };
     }
 
-    /// <summary>
-    /// A fixture asleep, gone or dead holds nothing (R10963-1): a seizer lets the player go, and a bower stands no wall while
-    /// it sleeps. Its state is kept, by its record, unless it died; a creature gone takes its shut wall with it, and the
-    /// bower stands it again when it wakes.
-    /// </summary>
-    private void DropGoneFixtures()
-    {
-        bool Holding(int id) => TryGet(id, out Creature? creature) && creature.Awake;
-        if (player.Hazards.SeizedBy is int holder && !Holding(holder)) player.Hazards.Release();
-        if (shutBowers.RemoveWhere(id => !TryGet(id, out _)) > 0) sealsChanged = true;
-        hangingLifted.RemoveWhere(id => !TryGet(id, out _));
-    }
-
-    /// <summary>A fixture killed (#10963) is forgotten: a killed fixture stays dead, and nothing of it is kept.</summary>
-    private void ForgetFixture(Hunter fallen)
-    {
-        if (fallen.Kind.Hunt!.Fixture is null) return;
-        fixtures.Remove(fallen.Record.Key);
-        DropGoneFixtures();
-    }
-
-    /// <summary>Hanging fixtures whose bodies have been lifted to their own ceiling, by creature id.</summary>
-    private readonly HashSet<int> hangingLifted = [];
-
     /// <summary>The walls shut bowers stand as (#10963): a ring of blocks round each, in its session.</summary>
     private IEnumerable<CharacterObstacle> BowerWalls(SpatialSession session)
     {
         Vector3 half = new(WallBlockMetres / 2, 0, WallBlockMetres / 2);
-        foreach (int id in shutBowers)
+        foreach (Creature bower in about)
         {
-            if (!TryGet(id, out Creature? bower) || !bower.Awake || bower.Hunter.Kind.Hunt!.Fixture is not WildlifeFixture fixture) continue;
+            if (!bower.Awake || !Shut(bower) || bower.Hunter.Kind.Hunt!.Fixture is not WildlifeFixture fixture) continue;
             CreatureSpace space = SpaceOf(bower);
             if (!space.Session.Equals(session)) continue;
             float ring = (float)fixture.WallMetres;
@@ -290,7 +240,7 @@ internal sealed partial class CreatureModule
                 float angle = 2 * MathF.PI * k / WallBlocks;
                 Vector3 at = new(bower.Position.X + (MathF.Sin(angle) * ring), floor, bower.Position.Y + (MathF.Cos(angle) * ring));
                 Transform pose = new(space.ToLocal(at), Quaternion.Identity, Vector3.One);
-                yield return new CharacterObstacle(ProductIds.FixtureObstacleBase + ((ulong)(id % (int)(ProductIds.FixtureObstacleLimit / WallBlocks)) * WallBlocks) + (ulong)k,
+                yield return new CharacterObstacle(ProductIds.FixtureObstacleBase + ((ulong)(bower.Id % (int)(ProductIds.FixtureObstacleLimit / WallBlocks)) * WallBlocks) + (ulong)k,
                     pose, -half, half + new Vector3(0, WallHeightMetres, 0), CollisionEnabled: true, Vector3.Zero, Vector3.Zero);
             }
         }
@@ -298,7 +248,7 @@ internal sealed partial class CreatureModule
 
     /// <summary>The fixtures' readout (#10963): each one's phase, and the player's hold and numbing.</summary>
     internal string FixturesReadout() => string.Create(CultureInfo.InvariantCulture,
-        $"fixtures=[{string.Join(" | ", about.Where(c => Rooted(c) && fixtures.ContainsKey(c.Hunter.Record.Key)).Select(c => FixtureLine(c, fixtures[c.Hunter.Record.Key])))}] kept={fixtures.Count} shut=[{string.Join(" ", shutBowers)}] player=[{player.Hazards.Readout()} stamina={player.Stamina.Current:F0}/{player.Stamina.Maximum}] last=[{lastFixture}]");
+        $"fixtures=[{string.Join(" | ", about.Where(c => c.Fixture is not null).Select(c => FixtureLine(c, c.Fixture!)))}] shut=[{string.Join(" ", about.Where(Shut).Select(c => c.Id))}] player=[{player.Hazards.Readout()} stamina={player.Stamina.Current:F0}/{player.Stamina.Maximum}] last=[{lastFixture}]");
 
     private string FixtureLine(Creature creature, FixtureState state)
     {
@@ -306,14 +256,5 @@ internal sealed partial class CreatureModule
         double metres = CreatureSimulation.PlanarDistance(creature.Position, player.WorldFeetPosition);
         return string.Create(CultureInfo.InvariantCulture,
             $"{creature.Id} {hunter.Kind.Id} {state.Phase} {state.Seconds:F1}s player={metres:F1}m sensed={state.LastFacts.PlayerMetres:F1}m hittable={state.LastFacts.PlayerCanBeHit} sees={state.LastFacts.SeesPlayer} health={creature.HealthLeft}/{creature.MostHealth} blows={state.Blows} spent={state.Spent} lost={hunter.Member.Lost.Count} clip={hunter.Member.NamedClip ?? hunter.Member.Clip.ToString()} lift={hunter.Member.Lift:F2}");
-    }
-
-    private void ClearFixtures()
-    {
-        fixtures.Clear();
-        hatchesDue.Clear();
-        hangingLifted.Clear();
-        shutBowers.Clear();
-        lastFixture = "none";
     }
 }

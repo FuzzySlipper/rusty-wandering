@@ -215,7 +215,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     {
         LedgerState<ActorChanges, string> kept = Kept();
         return string.Create(CultureInfo.InvariantCulture,
-            $"here={Roster.Here.Count} hurt={kept.Entries.Count(entry => entry.Kept is not null)} short={kept.Herds.Count(herd => herd.Members.Count < herd.Began)} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
+            $"here={Roster.Here.Count} hurt={kept.Entries.Count(entry => entry.Kept?.Health is not null)} usedUp={kept.Entries.Count(entry => entry.Kept?.Used is not null)} short={kept.Herds.Count(herd => herd.Members.Count < herd.Began)} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
     }
 
     /// <summary>Everything the save keeps: herds that only pass through are no part of the world, and the player has a save of their own.</summary>
@@ -245,8 +245,11 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     ActorChanges? IActorMaker<ActorChanges, string>.Read(ActorId who, Actor actor, ActorOrigin origin)
     {
+        if (who == Player) return null;
         Track health = HealthOf(actor);
-        return who != Player && health.Current < health.MaximumValue ? new ActorChanges((int)health.Current) : null;
+        int? left = health.Current < health.MaximumValue ? (int)health.Current : null;
+        UsedUp? used = actor.TryGet(out Reserve? reserve) ? reserve.Missing(Roster.Now) : null;
+        return left is null && used is null ? null : new ActorChanges(left, used);
     }
 
     /// <summary>The land is there while the player walks it. Another space is only ever spoken of while it is loaded.</summary>

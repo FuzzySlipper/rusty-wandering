@@ -34,7 +34,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         StoodSince = 1 << 4,
         Health = 1 << 5,
         Notes = 1 << 6,
-        All = Protected | Where | WorkedOut | HereUntil | StoodSince | Health | Notes,
+        Used = 1 << 7,
     }
 
     internal static SaveBounds Bounds { get; } = new(MaximumRecords: MaximumPayloadBytes, RecordBytes);
@@ -82,6 +82,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             if (index > 0 && state.Entries[index - 1].Id.CompareTo(entry.Id) >= 0) Refuse("its entries out of order");
             if (Off(entry.FateSince) || Off(entry.WorkedOut) || Off(entry.HereUntil) || Off(entry.StoodSince)) Refuse("a time off the clock");
             if (entry.Kept is { Health: < 0 }) Refuse("a health below nothing");
+            if (entry.Kept?.Used is UsedUp used && (used.Count <= 0 || Off(used.At))) Refuse("something used up that never was");
         }
 
         for (int index = 0; index < state.Herds.Count; index++)
@@ -108,7 +109,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             WriteDouble(into, entry.FateSince);
             Has has = (entry.Protected is null ? 0 : Has.Protected) | (entry.Where is null ? 0 : Has.Where) | (entry.WorkedOut is null ? 0 : Has.WorkedOut)
                 | (entry.HereUntil is null ? 0 : Has.HereUntil) | (entry.StoodSince is null ? 0 : Has.StoodSince)
-                | (entry.Kept?.Health is null ? 0 : Has.Health) | (entry.Notes is null ? 0 : Has.Notes);
+                | (entry.Kept?.Health is null ? 0 : Has.Health) | (entry.Notes is null ? 0 : Has.Notes) | (entry.Kept?.Used is null ? 0 : Has.Used);
             WriteByte(into, (byte)has);
             if (entry.Protected is bool guarded) WriteByte(into, guarded ? (byte)1 : (byte)0);
             if (entry.Where is Whereabouts where) WriteWhere(into, where);
@@ -116,6 +117,12 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             if (entry.HereUntil is double hereUntil) WriteDouble(into, hereUntil);
             if (entry.StoodSince is double stoodSince) WriteDouble(into, stoodSince);
             if (entry.Kept?.Health is int health) WriteInt32(into, health);
+            if (entry.Kept?.Used is UsedUp used)
+            {
+                WriteInt32(into, used.Count);
+                WriteDouble(into, used.At);
+            }
+
             if (entry.Notes is string notes) WriteText(into, notes);
             WriteInt32(into, entry.Grudges.Count);
             foreach (Grudge grudge in entry.Grudges)
@@ -151,7 +158,6 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             Fate fate = reader.Known<Fate>();
             double since = reader.Double();
             Has has = (Has)reader.Byte();
-            if ((has & ~Has.All) != 0) throw new InvalidOperationException($"{Key.Key} holds an entry with parts nobody knows.");
             entries[index] = new LedgerEntry<ActorChanges, string>(id, origin)
             {
                 Fate = fate,
@@ -161,7 +167,9 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
                 WorkedOut = has.HasFlag(Has.WorkedOut) ? reader.Double() : null,
                 HereUntil = has.HasFlag(Has.HereUntil) ? reader.Double() : null,
                 StoodSince = has.HasFlag(Has.StoodSince) ? reader.Double() : null,
-                Kept = has.HasFlag(Has.Health) ? new ActorChanges(reader.Int32()) : null,
+                Kept = has.HasFlag(Has.Health) || has.HasFlag(Has.Used)
+                    ? new ActorChanges(has.HasFlag(Has.Health) ? reader.Int32() : null, has.HasFlag(Has.Used) ? new UsedUp(reader.Int32(), reader.Double()) : null)
+                    : null,
                 Notes = has.HasFlag(Has.Notes) ? reader.Text() : null,
                 Grudges = ReadGrudges(ref reader),
             };

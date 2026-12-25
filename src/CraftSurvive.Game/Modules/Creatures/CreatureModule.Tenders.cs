@@ -7,6 +7,8 @@ using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using Rusty.Engine.Entities;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
@@ -19,23 +21,12 @@ internal sealed partial class CreatureModule
 {
     /// <summary>Somewhere a creature goes by its own rules, walked as a search for that point (a tender's errand, #10961).</summary>
     /// <param name="Stays">It stays there until the errand is ended, rather than ending it on arrival (a mender at its seal).</param>
-    private sealed record Errand(Vector3 To, long Until, string Why, bool Stays = false);
-
-    private readonly Dictionary<int, Errand> errands = [];
+    internal sealed record Errand(Vector3 To, long Until, string Why, bool Stays = false);
 
     /// <summary>Bearers whose threat has just shown: their pods split after this update's creatures have moved.</summary>
-    private readonly List<int> broodsDue = [];
-
-    /// <summary>Each brood animal's bearer, by creature id: it guards that one.</summary>
-    private readonly Dictionary<int, int> broodOf = [];
-
-    /// <summary>When each bearer's home last split its pods, in update steps: they regrow from then.</summary>
-    private readonly Dictionary<string, long> podsSplit = [];
+    private readonly List<Creature> broodsDue = [];
 
     private readonly List<DoorSeal> seals = [];
-
-    /// <summary>When each mender last finished a seal, in update steps: it refills from then.</summary>
-    private readonly Dictionary<int, long> lastSealed = [];
 
     private int nextSeal;
     private bool sealsChanged;
@@ -44,13 +35,7 @@ internal sealed partial class CreatureModule
     /// A chime grazer's ring under way (#10962): the update step it began, and whether its chime has sounded yet (once the
     /// crest is up).
     /// </summary>
-    private sealed record Ring(long Began, bool Chimed);
-
-    /// <summary>Each ringing grazer's ring, by creature id.</summary>
-    private readonly Dictionary<int, Ring> rings = [];
-
-    /// <summary>When each grazer's home last rang or had its ring cut, in update steps: it rings again from then.</summary>
-    private readonly Dictionary<string, long> lastRang = [];
+    internal sealed record Ring(long Began, bool Chimed);
 
     /// <summary>The last call: how many answered it, for the readout.</summary>
     private string lastCall = "none";
@@ -82,19 +67,14 @@ internal sealed partial class CreatureModule
     private const float BroodSpillMetres = 1.6f;
 
     /// <summary>The state an errand holds its creature in: it walks to the errand's point as a searcher walks to where it last saw the player.</summary>
-    private CreatureState? ErrandState(Creature creature) => errands.ContainsKey(creature.Id) ? CreatureState.Searching : null;
+    private static CreatureState? ErrandState(Creature creature) => creature.Errand is not null ? CreatureState.Searching : null;
 
     /// <summary>Before routing: each creature on an errand searches its way to the errand's point; one there or out of time ends it.</summary>
     private void SteerErrands(Vector3 playerFeet)
     {
-        foreach ((int id, Errand errand) in errands.ToArray())
+        foreach (Creature creature in about)
         {
-            if (!TryGet(id, out Creature? creature))
-            {
-                errands.Remove(id);
-                continue;
-            }
-
+            if (creature.Errand is not Errand errand) continue;
             bool there = Vector2.Distance(creature.Position, new Vector2(errand.To.X, errand.To.Z)) <= ErrandArriveMetres;
             if (step > errand.Until || (there && !errand.Stays))
             {
@@ -108,15 +88,15 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>An errand ends: the creature takes up its own rules again, knowing where the player is.</summary>
-    private void EndErrand(Creature creature, Vector3 playerFeet)
+    private static void EndErrand(Creature creature, Vector3 playerFeet)
     {
-        errands.Remove(creature.Id);
+        creature.Errand = null;
         creature.Behavior = creature.Behavior with { State = CreatureState.Alert, SearchUntilTick = -1 };
         creature.LastSeen = playerFeet;
     }
 
     private void Send(Creature creature, Vector2 to, double seconds, string why, bool stays = false) =>
-        errands[creature.Id] = new Errand(new Vector3(to.X, StandingAt(creature), to.Y), step + (long)Math.Ceiling(seconds * HunterRules.StepsPerSecond), why, stays);
+        creature.Errand = new Errand(new Vector3(to.X, StandingAt(creature), to.Y), step + (long)Math.Ceiling(seconds * HunterRules.StepsPerSecond), why, stays);
 
     /// <summary>
     /// After the creatures have moved: broods spill, pods regrow, bearers shuffle off, broods guard their bearers, menders go
@@ -124,12 +104,11 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void Tend(double seconds, Vector3 playerFeet, CreatureSpace? here)
     {
-        DropOrphans();
-        DropGoneFixtures();
+        DropSeals();
         HatchDue(playerFeet);
-        foreach (int id in broodsDue)
+        foreach (Creature bearer in broodsDue)
         {
-            if (TryGet(id, out Creature? bearer)) ReleaseBrood(bearer, bearer.Hunter, playerFeet);
+            if (about.Contains(bearer)) ReleaseBrood(bearer, bearer.Hunter, playerFeet);
         }
 
         broodsDue.Clear();
@@ -158,35 +137,28 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>
-    /// A mender that has died, been forgotten or fallen asleep (#10961) leaves no unfinished seal and holds no doorway: its
-    /// half-grown membrane goes and the doorway is free for another. A whole seal stands without it. A grazer gone mid-ring
-    /// (#10962) leaves no ring.
+    /// An unfinished seal goes with its mender (#10961), and its doorway is free for another. Any seal goes with its space when
+    /// that is let go, and with its doorway when the cave under the world holding it is (#11097).
     /// </summary>
-    private void DropOrphans()
+    private void DropSeals()
     {
-        bool Tending(int mender) => TryGet(mender, out Creature? creature) && creature.Awake;
-        int dropped = seals.RemoveAll(seal => !seal.Whole && !Tending(seal.Mender));
+        int dropped = seals.RemoveAll(seal => seal.Abandoned);
         if (dropped > 0) lastEvent = $"{dropped} unfinished seal(s) dropped: their mender is gone";
-        // A seal goes with its space when that is let go, and with its doorway when the cave under the world holding it is (#11097).
         if (seals.RemoveAll(seal => seal.Space.Gone || (seal.Space.Live && !seal.Space.Doorways.Contains(seal.Door))) > 0) sealsChanged = true;
-        foreach (int mender in pendingDoors.Keys.Where(mender => !Tending(mender)).ToArray()) pendingDoors.Remove(mender);
-        // A grazer gone mid-ring (#10962) calls nobody.
-        foreach (int grazer in rings.Keys.Where(grazer => !Tending(grazer)).ToArray()) rings.Remove(grazer);
     }
 
     /// <summary>A bearer's pods regrow after its kind's while; once split, it shuffles away from a player it sees.</summary>
     private void TendBearer(Creature creature, Hunter hunter, WildlifeBrood brood, Vector2 player, Vector3 playerFeet)
     {
         if (hunter.Member.WornLook != brood.SplitLook) return;
-        if (!podsSplit.TryGetValue(hunter.Record.Key, out long split) || (step - split) / HunterRules.StepsPerSecond >= brood.RegrowSeconds)
+        if (creature.Reserve!.GrowBack(actors.Roster.Now))
         {
             hunter.Member.WornLook = null;
-            podsSplit.Remove(hunter.Record.Key);
             return;
         }
 
         bool seen = Vector2.Distance(creature.Position, player) <= hunter.Kind.Hunt!.SightMetres;
-        if (seen && !errands.ContainsKey(creature.Id)) Send(creature, TenderRules.AwayFrom(creature.Position, player, RetreatMetres), RetreatSeconds, "retreat");
+        if (seen && creature.Errand is null) Send(creature, TenderRules.AwayFrom(creature.Position, player, RetreatMetres), RetreatSeconds, "retreat");
     }
 
     /// <summary>
@@ -196,25 +168,25 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void TendGrazer(Creature creature, Hunter hunter, WildlifeCalling calling, Vector2 player)
     {
-        if (rings.TryGetValue(creature.Id, out Ring? ring))
+        if (creature.Ring is Ring ring)
         {
             if (!ring.Chimed && (step - ring.Began) / HunterRules.StepsPerSecond >= ChimeAfterSeconds)
             {
                 cues.RaiseAt(Cue.Chime, SpaceOf(creature).ToLocal(creature.Position.X, StandingAt(creature) + ChimeHeightMetres, creature.Position.Y));
-                rings[creature.Id] = ring with { Chimed = true };
+                creature.Ring = ring with { Chimed = true };
             }
 
             if (hunter.ThreatSeconds > 0) return;
-            rings.Remove(creature.Id);
-            lastRang[hunter.Record.Key] = step;
+            creature.Ring = null;
+            Use(creature);
             Call(creature, calling);
             Send(creature, TenderRules.AwayFrom(creature.Position, player, RetreatMetres), RetreatSeconds, "retreat");
             return;
         }
 
         bool hunting = creature.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking;
-        if (!hunting || errands.ContainsKey(creature.Id)) return;
-        if (TenderRules.RingsAgain(calling, SinceRang(hunter)))
+        if (!hunting || creature.Errand is not null) return;
+        if (TenderRules.RingsAgain(calling, SinceUsed(creature)))
         {
             StartRing(creature, hunter);
             return;
@@ -225,16 +197,13 @@ internal sealed partial class CreatureModule
         Send(creature, TenderRules.AwayFrom(creature.Position, player, RetreatMetres), RetreatSeconds, "retreat");
     }
 
-    /// <summary>How long since a grazer's home last rang or had its ring cut; null if it never has.</summary>
-    private double? SinceRang(Hunter hunter) => lastRang.TryGetValue(hunter.Record.Key, out long rang) ? (step - rang) / HunterRules.StepsPerSecond : null;
-
     /// <summary>A grazer starts to ring: it stands showing its display, its first threat of a hunt or a fresh one.</summary>
     private void StartRing(Creature creature, Hunter hunter)
     {
-        errands.Remove(creature.Id);
+        creature.Errand = null;
         if (hunter.ThreatSeconds <= 0) hunter.ThreatSeconds = hunter.Kind.Hunt!.Display!.Seconds;
         hunter.Threatened = true;
-        rings[creature.Id] = new Ring(step, false);
+        creature.Ring = new Ring(step, false);
     }
 
     /// <summary>
@@ -273,7 +242,7 @@ internal sealed partial class CreatureModule
         WildlifeBrood brood = hunter.Kind.Hunt!.Brood!;
         if (hunter.Member.WornLook == brood.SplitLook || Wildlife is null) return;
         hunter.Member.WornLook = brood.SplitLook;
-        podsSplit[hunter.Record.Key] = step;
+        Use(bearer);
         WildlifeKind? kind = Wildlife.HunterKinds.FirstOrDefault(candidate => candidate.Id == brood.Kind);
         if (kind is null)
         {
@@ -303,18 +272,17 @@ internal sealed partial class CreatureModule
         else
             PlaceHunter(record, kind, spill, (int)Math.Ceiling(BroodSpillMetres * 2), count);
 
-        int released = 0;
-        for (int id = first; id < nextId; id++)
+        Creature[] young = [.. about.Where(one => one.Id >= first)];
+        foreach (Creature hatched in young)
         {
-            if (!TryGet(id, out Creature? hatched)) continue;
-            broodOf[id] = parent.Id;
+            hatched.Guards = parent;
             hatched.Behavior = hatched.Behavior with { State = CreatureState.Alert };
             hatched.LastSeen = playerFeet;
-            released++;
         }
 
+        if (young.Length > 0) actors.Roster.Ties.Bind(parent.Who, new Brood(young));
         if (kind.Hunt!.Pack is WildlifePack pack) packAlarms[record.Key] = pack.AlarmSeconds;
-        return released;
+        return young.Length;
     }
 
     /// <summary>
@@ -323,22 +291,11 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void GuardBroods(Vector2 player, Vector3 playerFeet)
     {
-        foreach ((int id, int bearerId) in broodOf.ToArray())
+        foreach (Creature hatched in about)
         {
-            if (!TryGet(id, out Creature? hatched))
-            {
-                broodOf.Remove(id);
-                continue;
-            }
-
             // A bearer's brood, or a brood vessel's (#10963).
-            if (!TryGet(bearerId, out Creature? bearer) || (bearer.Hunter.Kind.Hunt!.Brood ?? bearer.Hunter.Kind.Hunt.Fixture?.Brood) is not WildlifeBrood brood)
-            {
-                broodOf.Remove(id);
-                continue;
-            }
-
-            bool guarding = errands.TryGetValue(id, out Errand? errand) && errand.Why == "guard";
+            if (hatched.Guards is not Creature bearer || (bearer.Hunter.Kind.Hunt!.Brood ?? bearer.Hunter.Kind.Hunt.Fixture?.Brood) is not WildlifeBrood brood) continue;
+            bool guarding = hatched.Errand?.Why == "guard";
             if (Vector2.Distance(bearer.Position, player) > brood.GuardMetres)
             {
                 if (!guarding && Vector2.Distance(hatched.Position, bearer.Position) > BroodHomeMetres)
@@ -364,41 +321,39 @@ internal sealed partial class CreatureModule
             hunter.Member.Clip = hunter.Kind.Hunt!.Rest?.Clip ?? WildlifeClipRole.Idle;
             if (!growing.Whole) return;
             sealsChanged = true;
-            lastSealed[creature.Id] = step;
-            errands.Remove(creature.Id);
+            actors.Roster.Ties.Unbind(creature.Who, growing);
+            Use(creature);
+            creature.Errand = null;
             lastEvent = string.Create(CultureInfo.InvariantCulture, $"mender {creature.Id} sealed the doorway at {growing.Door.Floor.X:F1},{growing.Door.Floor.Y:F1},{growing.Door.Floor.Z:F1}");
             Send(creature, TenderRules.AwayFrom(creature.Position, new Vector2(playerFeet.X, playerFeet.Z), RetreatMetres), RetreatSeconds, "retreat");
             return;
         }
 
         CreatureSpace space = SpaceOf(creature);
-        if (errands.TryGetValue(creature.Id, out Errand? errand))
+        if (creature.Errand is Errand errand)
         {
-            if (errand.Why != "door" || PendingDoor(creature.Id) is not RuinDoorway door) return;
+            if (errand.Why != "door" || creature.ToDoor is not RuinDoorway door) return;
             if (TenderRules.Distance(creature.Position, door) > sealing.ReachMetres + ErrandArriveMetres) return;
-            seals.Add(new DoorSeal(++nextSeal, door, space, sealing, creature.Id));
-            pendingDoors.Remove(creature.Id);
+            DoorSeal begun = new(++nextSeal, door, space, sealing, creature.Id);
+            seals.Add(begun);
+            actors.Roster.Ties.Bind(creature.Who, begun);
+            creature.ToDoor = null;
             Send(creature, creature.Position, sealing.Seconds * 4, "sealing", stays: true);
             return;
         }
 
         // Only a mender hunting the player, in the player's space, sets off; one refilling waits. A doorway it gave up on is free again.
-        pendingDoors.Remove(creature.Id);
+        creature.ToDoor = null;
         if (space != here || creature.Behavior.State is not (CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking)) return;
-        if (lastSealed.TryGetValue(creature.Id, out long sealedAt) && (step - sealedAt) / HunterRules.StepsPerSecond < sealing.RefillSeconds) return;
+        if (SinceUsed(creature) < sealing.RefillSeconds) return;
         Vector2 player = new(playerFeet.X, playerFeet.Z);
         int near = seals.Count(seal => seal.Space == space && TenderRules.Distance(player, seal.Door) <= SealNearPlayerMetres);
         if (near >= sealing.MostSeals) return;
-        if (TenderRules.DoorToSeal(space.Doorways, playerFeet, seals.Where(seal => seal.Space == space).Select(seal => seal.Door).Concat(pendingDoors.Values), SealNearPlayerMetres)
+        if (TenderRules.DoorToSeal(space.Doorways, playerFeet, seals.Where(seal => seal.Space == space).Select(seal => seal.Door).Concat(about.Where(other => other.ToDoor is not null).Select(other => other.ToDoor!.Value)), SealNearPlayerMetres)
             is not RuinDoorway chosen) return;
-        pendingDoors[creature.Id] = chosen;
+        creature.ToDoor = chosen;
         Send(creature, TenderRules.SealingPlace(chosen, creature.Position), ToDoorSeconds, "door");
     }
-
-    /// <summary>The doorway each mender is on its way to.</summary>
-    private readonly Dictionary<int, RuinDoorway> pendingDoors = [];
-
-    private RuinDoorway? PendingDoor(int mender) => pendingDoors.TryGetValue(mender, out RuinDoorway door) ? door : null;
 
     /// <summary>
     /// A tender struck by the player (#10961): a mender stops its seal and shuffles off; a bearer whose pods are whole splits
@@ -409,12 +364,18 @@ internal sealed partial class CreatureModule
         Vector3 playerFeet = player.WorldFeetPosition;
         if (hunter.Kind.Hunt!.Seals is not null)
         {
-            if (seals.RemoveAll(seal => seal.Mender == creature.Id && !seal.Whole) > 0) lastEvent = $"mender {creature.Id} was struck: its seal stopped";
-            pendingDoors.Remove(creature.Id);
+            if (seals.Find(seal => seal.Mender == creature.Id && !seal.Whole) is DoorSeal begun)
+            {
+                seals.Remove(begun);
+                actors.Roster.Ties.Unbind(creature.Who, begun);
+                lastEvent = $"mender {creature.Id} was struck: its seal stopped";
+            }
+
+            creature.ToDoor = null;
             Send(creature, TenderRules.AwayFrom(creature.Position, new Vector2(playerFeet.X, playerFeet.Z), RetreatMetres), RetreatSeconds, "retreat");
         }
 
-        if (hunter.Kind.Hunt.Brood is WildlifeBrood brood && hunter.Member.WornLook != brood.SplitLook && !broodsDue.Contains(creature.Id)) broodsDue.Add(creature.Id);
+        if (hunter.Kind.Hunt.Brood is WildlifeBrood brood && hunter.Member.WornLook != brood.SplitLook && !broodsDue.Contains(creature)) broodsDue.Add(creature);
         if (hunter.Kind.Hunt.Marks is WildlifeMarking marking) SifterStruck(creature, hunter, marking);
 
         // A grazer struck mid-ring (#10962) stops ringing, calls nobody, and must rest before its next ring. Struck before it
@@ -422,12 +383,12 @@ internal sealed partial class CreatureModule
         // keeps away.
         if (hunter.Kind.Hunt.Calls is WildlifeCalling calling)
         {
-            switch (TenderRules.Struck(calling, rings.ContainsKey(creature.Id), SinceRang(hunter)))
+            switch (TenderRules.Struck(calling, creature.Ring is not null, SinceUsed(creature)))
             {
                 case GrazerBlow.CutsRing:
-                    rings.Remove(creature.Id);
+                    creature.Ring = null;
                     hunter.ThreatSeconds = 0;
-                    lastRang[hunter.Record.Key] = step;
+                    Use(creature);
                     lastEvent = $"chime grazer {creature.Id} was struck: its ring was cut";
                     break;
                 case GrazerBlow.StartsRing:
@@ -457,7 +418,7 @@ internal sealed partial class CreatureModule
     /// the creatures'.
     /// </summary>
     internal IReadOnlyList<CharacterObstacle> Barriers(SpatialSession session) =>
-        seals.Count == 0 && shutBowers.Count == 0 ? [] : [.. seals.Where(seal => seal.Whole && seal.Space.Session.Equals(session)).Select(seal =>
+        seals.Count == 0 && !about.Exists(Shut) ? [] : [.. seals.Where(seal => seal.Whole && seal.Space.Session.Equals(session)).Select(seal =>
         {
             (Vector3 min, Vector3 max) = TenderRules.SealBox(seal.Door);
             Transform pose = new(seal.Space.ToLocal(seal.Door.Floor), Quaternion.Identity, Vector3.One);
@@ -504,36 +465,30 @@ internal sealed partial class CreatureModule
     /// <summary>The tenders' readout (#10961): seals, broods and errands.</summary>
     internal string TendersReadout() => string.Create(CultureInfo.InvariantCulture,
         $"seals={seals.Count} [{string.Join(" | ", seals.Select(seal => $"{seal.Id} by {seal.Mender} at {seal.Door.Floor.X:F1},{seal.Door.Floor.Y:F1},{seal.Door.Floor.Z:F1} grown={seal.Grown:F2} age={seal.AgeSeconds:F0}s blows={seal.Blows}/{seal.BlowsToCut}"))}]"
-        + $" broods={broodOf.Count} split={podsSplit.Count} errands=[{string.Join(" ", errands.Select(e => $"{e.Key}:{e.Value.Why}"))}]"
-        + $" rings=[{string.Join(" ", rings.Select(r => $"{r.Key}:{(step - r.Value.Began) / HunterRules.StepsPerSecond:F1}s{(r.Value.Chimed ? " chimed" : "")}"))}] rested={lastRang.Count} lastCall=[{lastCall}]"
+        + $" broods={about.Count(one => one.Guards is not null)} split={about.Count(one => one.Hunter.Kind.Hunt!.Brood is not null && one.Reserve!.Used > 0)} errands=[{string.Join(" ", about.Where(one => one.Errand is not null).Select(one => $"{one.Id}:{one.Errand!.Why}"))}]"
+        + $" rings=[{string.Join(" ", about.Where(one => one.Ring is not null).Select(one => $"{one.Id}:{(step - one.Ring!.Began) / HunterRules.StepsPerSecond:F1}s{(one.Ring.Chimed ? " chimed" : "")}"))}] rested={about.Count(one => one.Hunter.Kind.Hunt!.Calls is not null && one.Reserve!.Used > 0)} lastCall=[{lastCall}]"
         + $" doorways={(PlayerSpace?.Doorways.Count ?? 0)} [{string.Join(" ", (PlayerSpace?.Doorways ?? []).Select(door => $"{door.Floor.X:F0},{door.Floor.Y:F0},{door.Floor.Z:F0}{(door.FacesX ? "x" : "z")}"))}]");
 
     /// <summary>Forgets the tenders' state with the creatures (a restart).</summary>
     private void ClearTenders()
     {
-        errands.Clear();
         broodsDue.Clear();
-        broodOf.Clear();
-        podsSplit.Clear();
         seals.Clear();
-        lastSealed.Clear();
-        pendingDoors.Clear();
-        rings.Clear();
-        lastRang.Clear();
         lastCall = "none";
         sealsChanged = true;
-        ClearFixtures();
-        ClearDrinks();
+        hatchesDue.Clear();
+        lastFixture = "none";
         ClearMarks();
-        ClearCrawlers();
+        surfaceGrids.Clear();
     }
 }
 
 /// <summary>
 /// A membrane a mender grows across a ruin doorway (#10961), as settled with Patch on the wiki's Ruins wildlife page. It grows
-/// while its mender stands at it, then blocks passage and sight until it is cut through; it hardens with age.
+/// while its mender stands at it, then blocks passage and sight until it is cut through; it hardens with age. While it grows
+/// it is bound to its mender; whole, it stands without it.
 /// </summary>
-internal sealed class DoorSeal(int id, RuinDoorway door, CreatureSpace space, WildlifeSealing sealing, int mender)
+internal sealed class DoorSeal(int id, RuinDoorway door, CreatureSpace space, WildlifeSealing sealing, int mender) : ITie
 {
     internal int Id { get; } = id;
 
@@ -557,6 +512,15 @@ internal sealed class DoorSeal(int id, RuinDoorway door, CreatureSpace space, Wi
     internal int Blows { get; set; }
 
     internal bool Whole => Grown >= 1;
+
+    /// <summary>Its mender fell asleep, died or left before it was whole.</summary>
+    internal bool Abandoned { get; private set; }
+
+    bool ITie.Ends(ActorId who, Actor actor, Loosening why)
+    {
+        Abandoned = true;
+        return true;
+    }
 
     internal bool Hard => TenderRules.Hard(Sealing, AgeSeconds);
 

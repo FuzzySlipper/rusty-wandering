@@ -22,8 +22,18 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
     }),
     .. SoloRuns.All.Select(run => ($"D-{run.Kind}", (Action)(() => SoloRuns.Run(hall.Value, run.Kind, run.Always)))),
     .. PackRuns.All.Select(run => ($"E-{run.Kind}", (Action)(() => PackRuns.Run(hall.Value, run.Kind, run.Count, run.Always)))),
-    ("G-defeat", () => DefeatRun.Run(hall.Value)),
+    ("G-defeat", () =>
+    {
+        // Its own world, since the player comes back to where they first stood in it.
+        using Grounds own = new();
+        DefeatRun.Run(own);
+    }),
     ("homes", () => HomeRuns.Run(hall.Value)),
+    ("used up", () =>
+    {
+        using Grounds saved = new(saves: true);
+        UsedRuns.Run(saved);
+    }),
     .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(hall.Value, run.Name)))),
 ];
 if (args is ["cost"])

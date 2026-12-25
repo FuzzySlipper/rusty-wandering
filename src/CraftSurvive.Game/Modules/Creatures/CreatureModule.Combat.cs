@@ -17,14 +17,14 @@ internal sealed partial class CreatureModule : IStrikable
         internal Vector2? WanderMax { get; set; } = wanderMax;
     }
 
-    private sealed class WanderState
+    /// <summary>Where a creature strolls to in a room where nobody hunts, and how long it stands before it goes on.</summary>
+    internal sealed class Stroll
     {
         internal Vector2? Goal { get; set; }
         internal double PauseSeconds { get; set; }
     }
 
     private readonly Dictionary<CreatureSpace, PassiveSpacePolicy> spacePolicies = [];
-    private readonly Dictionary<int, WanderState> wanderStates = [];
     private readonly Random wanderRandom = new(10174);
 
     /// <summary>Configures whether creatures in <paramref name="space"/> ignore the player (passive wandering) or use full hostile AI.</summary>
@@ -55,7 +55,7 @@ internal sealed partial class CreatureModule : IStrikable
             }
             else
             {
-                wanderStates.Remove(creature.Id);
+                creature.Stroll = null;
                 creature.Behavior = creature.Behavior with { State = CreatureState.Idle, SearchUntilTick = -1 };
                 creature.LastSeen = null;
             }
@@ -181,7 +181,7 @@ internal sealed partial class CreatureModule : IStrikable
     }
 
     /// <summary>Whether a creature hangs, falls, or holds a wall or ceiling, where no push along the floor moves it.</summary>
-    private bool OffFloor(Creature creature) => BodyOffFloor(creature) > 0 || (crawlers.TryGetValue(creature.Id, out Crawler? crawler) && crawler.Hold != CrawlHold.Floor);
+    private bool OffFloor(Creature creature) => BodyOffFloor(creature) > 0 || creature.Crawler is { Hold: not CrawlHold.Floor };
 
     /// <summary>Drives calm wandering targets inside passive combat arenas without alerting or attacking the player.</summary>
     private void TendPassiveWanderers(double elapsedSeconds)
@@ -200,12 +200,7 @@ internal sealed partial class CreatureModule : IStrikable
             if (Rooted(creature) || Crawls(creature))
                 continue;
 
-            if (!wanderStates.TryGetValue(creature.Id, out WanderState? wander))
-            {
-                wander = new WanderState { PauseSeconds = 0.4 + (wanderRandom.NextDouble() * 1.4) };
-                wanderStates[creature.Id] = wander;
-            }
-
+            Stroll wander = creature.Stroll ??= new Stroll { PauseSeconds = 0.4 + (wanderRandom.NextDouble() * 1.4) };
             if (wander.PauseSeconds > 0d)
             {
                 wander.PauseSeconds -= elapsedSeconds;

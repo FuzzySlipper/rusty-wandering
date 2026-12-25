@@ -19,7 +19,7 @@ namespace CraftSurvive.Game.Modules.Creatures;
 internal sealed partial class CreatureModule
 {
     /// <summary>One crawling hunter's body: the ball's centre in its space, what the Engine carries between steps, and its fight.</summary>
-    private sealed class Crawler
+    internal sealed class Crawler
     {
         internal Vector3 Local { get; set; }
         internal CrawlerMotion Motion { get; set; }
@@ -104,7 +104,6 @@ internal sealed partial class CreatureModule
     /// <summary>A crawler runs back toward a perch this far from the player, on the ceiling over it.</summary>
     private const float CrawlRetreatMetres = 4f;
 
-    private readonly Dictionary<int, Crawler> crawlers = [];
     private readonly Dictionary<CreatureSpace, SurfaceGrid> surfaceGrids = [];
     private long crawlSteps, crawlRefused, crawlTicks;
 
@@ -117,7 +116,7 @@ internal sealed partial class CreatureModule
     /// <summary>A crawler's body, made the first time it moves: on the ceiling over it if it rests under one, else where it stands.</summary>
     private Crawler CrawlerOf(Creature creature, Hunter hunter, WildlifeCrawling crawling)
     {
-        if (crawlers.TryGetValue(creature.Id, out Crawler? found)) return found;
+        if (creature.Crawler is Crawler found) return found;
         CreatureSpace space = SpaceOf(creature);
         float feet = StandingAt(creature);
         float radius = (float)crawling.RadiusMetres;
@@ -131,7 +130,7 @@ internal sealed partial class CreatureModule
             made.Perch = made.Local;
         }
 
-        crawlers[creature.Id] = made;
+        creature.Crawler = made;
         hunter.Member.SurfaceFeet = null;
         return made;
     }
@@ -287,14 +286,14 @@ internal sealed partial class CreatureModule
     /// <summary>A crawling hunter's bite starts (#10975): once it is done it runs off up the walls, as after a drop.</summary>
     private void CrawlerBit(Creature creature)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler) || creature.Hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
+        if (creature.Crawler is not Crawler crawler || creature.Hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
         StartRetreat(creature, crawler, crawling, player.WorldFeetPosition);
     }
 
     /// <summary>Whether a crawling hunter may bite the player now: clinging to a floor or wall within its reach of their body.</summary>
     private bool CrawlerBites(Creature creature)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler)) return true;
+        if (creature.Crawler is not Crawler crawler) return true;
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
         return CrawlRules.Bites(crawler.Phase, crawler.Hold, CrawlRules.ToBody(at, player.WorldFeetPosition), creature.Kind.ReachMetres);
     }
@@ -302,7 +301,7 @@ internal sealed partial class CreatureModule
     /// <summary>A blow lands on a crawling hunter (#10975): clinging to a wall, it is knocked loose and falls, and a bite it had begun is lost (R10975-2).</summary>
     private void CrawlerStruck(Creature creature, Hunter hunter)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler) || !CrawlRules.KnockedLoose(crawler.Phase, crawler.Hold)) return;
+        if (creature.Crawler is not Crawler crawler || !CrawlRules.KnockedLoose(crawler.Phase, crawler.Hold)) return;
         crawler.Phase = CrawlPhase.Falling;
         crawler.Dropping = false;
         crawler.KnockedLoose++;
@@ -316,18 +315,18 @@ internal sealed partial class CreatureModule
     /// </summary>
     private bool CrawlerBiteLands(Creature creature, Hunter hunter)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler)) return true;
+        if (creature.Crawler is not Crawler crawler) return true;
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
         return CrawlRules.BiteLands(crawler.Phase, crawler.Hold, CrawlRules.ToBody(at, player.WorldFeetPosition), hunter.Kind.Hunt!.ReachMetres, hunter.Kind.Hunt.DodgeMetres);
     }
 
     /// <summary>A crawling hunter's eye: the ball's centre, so one on a ceiling does not look out from inside the rock.</summary>
-    private Vector3? CrawlerEye(Creature creature) => crawlers.TryGetValue(creature.Id, out Crawler? crawler) ? crawler.Local : null;
+    private Vector3? CrawlerEye(Creature creature) => creature.Crawler?.Local;
 
     /// <summary>How a crawling hunter is drawn (#10975): its feet on the surface it holds, turned to it; and how fast it runs, for its clip.</summary>
     private void ShowCrawler(Creature creature, Hunter hunter)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler) || hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
+        if (creature.Crawler is not Crawler crawler || hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
         CreatureSpace space = SpaceOf(creature);
         WildlifeMember member = hunter.Member;
         member.SurfaceFeet = space.ToWorld(crawler.Local - (crawler.Motion.Up * (float)crawling.RadiusMetres));
@@ -339,7 +338,7 @@ internal sealed partial class CreatureModule
     /// <summary>Falling, it spreads its limbs; dazed, it flinches; otherwise its clip is a hunter's.</summary>
     private void CrawlerClip(Creature creature, Hunter hunter)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler)) return;
+        if (creature.Crawler is not Crawler crawler) return;
         if (crawler.Phase == CrawlPhase.Falling) hunter.Member.Clip = WildlifeClipRole.Threat;
         else if (crawler.Phase == CrawlPhase.Dazed) hunter.Member.Clip = WildlifeClipRole.Hurt;
     }
@@ -449,27 +448,18 @@ internal sealed partial class CreatureModule
         return hit.Present ? (float)(CeilingFromMetres + hit.Distance) : null;
     }
 
-    private void ForgetCrawler(int id) => crawlers.Remove(id);
-
-    private void ClearCrawlers()
-    {
-        crawlers.Clear();
-        surfaceGrids.Clear();
-    }
-
     /// <summary>For the readout: each space's surface grid, every crawler's phase, hold, goal and path, and the steps' cost.</summary>
     internal string CrawlersReadout()
     {
         Vector3 playerFeet = player.WorldFeetPosition;
         IEnumerable<string> grids = surfaceGrids.Select(entry => string.Create(CultureInfo.InvariantCulture,
             $"{entry.Key.Name} installed={entry.Value.Installed} pending={entry.Value.Pending} places={entry.Value.Places} edges={entry.Value.Edges} deriveMs={entry.Value.DeriveMilliseconds:F1} publications={entry.Value.Publications} refused={entry.Value.Refusals}"));
-        IEnumerable<string> each = crawlers.Select(entry =>
+        IEnumerable<string> each = about.Where(creature => creature.Crawler is not null).Select(creature =>
         {
-            Crawler c = entry.Value;
-            string state = TryGet(entry.Key, out Creature? creature) ? creature.Behavior.State.ToString() : "gone";
-            Vector3 world = creature is not null ? SpaceOf(creature).ToWorld(c.Local) : c.Local;
+            Crawler c = creature.Crawler!;
+            Vector3 world = SpaceOf(creature).ToWorld(c.Local);
             return string.Create(CultureInfo.InvariantCulture,
-                $"{entry.Key} {c.Phase} hold={c.Hold} state={state} at={world.X:F1},{world.Y:F1},{world.Z:F1} up={c.Motion.Up.X:F1},{c.Motion.Up.Y:F1},{c.Motion.Up.Z:F1} toBody={CrawlRules.ToBody(world, playerFeet):F1}m path={c.PathOutcome} {c.Next}/{c.Path.Length}{(c.Next < c.Path.Length ? $" next={c.Path[c.Next].Position.X:F1},{c.Path[c.Next].Position.Y:F1},{c.Path[c.Next].Position.Z:F1}({c.Path[c.Next].Surface},{c.Path[c.Next].Edge})" : "")} stuck={c.StuckSeconds:F1}s unstuck={c.Unstuck} retreat={c.RetreatLeft:F1}s dazed={Math.Max(0, c.DazedLeft):F1}s drops={c.Drops} landed={c.DropsLanded} knocked={c.KnockedLoose}");
+                $"{creature.Id} {c.Phase} hold={c.Hold} state={creature.Behavior.State} at={world.X:F1},{world.Y:F1},{world.Z:F1} up={c.Motion.Up.X:F1},{c.Motion.Up.Y:F1},{c.Motion.Up.Z:F1} toBody={CrawlRules.ToBody(world, playerFeet):F1}m path={c.PathOutcome} {c.Next}/{c.Path.Length}{(c.Next < c.Path.Length ? $" next={c.Path[c.Next].Position.X:F1},{c.Path[c.Next].Position.Y:F1},{c.Path[c.Next].Position.Z:F1}({c.Path[c.Next].Surface},{c.Path[c.Next].Edge})" : "")} stuck={c.StuckSeconds:F1}s unstuck={c.Unstuck} retreat={c.RetreatLeft:F1}s dazed={Math.Max(0, c.DazedLeft):F1}s drops={c.Drops} landed={c.DropsLanded} knocked={c.KnockedLoose}");
         });
         double microseconds = crawlSteps > 0 ? crawlTicks * 1e6 / Stopwatch.Frequency / crawlSteps : 0;
         return string.Create(CultureInfo.InvariantCulture,
