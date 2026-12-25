@@ -193,7 +193,7 @@ Focused normal-lane checks:
 pnpm run check:ui
 pnpm run audit:textures
 dotnet build src/CraftSurvive.Game/CraftSurvive.Game.csproj --configuration Release
-dotnet run --project tests/<lane> -c Release   # DiscoveryCore, DungeonBank, Holdings, People, PlayerBody, SaveCore, TerrainResidency, TerrainSurface, Towns, Wildlife, WorldMap
+dotnet run --project tests/<lane> -c Release   # Creatures, DiscoveryCore, DungeonBank, Holdings, People, PlayerBody, RpgCore, SaveCore, TerrainResidency, TerrainSurface, Towns, Wildlife, WorldMap
 ```
 
 Each lane reports every failed check, not just the first. `tests/PlayerBody`, `tests/TerrainSurface`,
