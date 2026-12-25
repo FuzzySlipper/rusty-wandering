@@ -260,7 +260,7 @@ if (args is ["cost"])
     return 0;
 }
 
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "F82066F7233ECBD5"), ("H-port-lee", 0, "6CF0998132843104") })
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "58B05826A7AF8A0F"), ("H-port-lee", 0, "058086941AE4FD03") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -1574,6 +1574,7 @@ Check.Section("an explorer walks beside the player into the town, past midnight,
 
             Check.That(inTown is not null && inTown.Who == onTrail.Who && trail.Find("Kestrel") is null, $"the town takes her in, {tookOverAt:F0} m from its middle, and she is the same person: {sim.LiveReadout("all")}");
             Check.That(body.Length > 0 && sameBody, $"all the way she keeps her body of {body.Length} parts");
+            Check.That(sim.Navigation.PublishRevision is > 0 and < 20, $"while the player is still outside, the town's walking ground isn't laid out in every step: {sim.Navigation.PublishRevision} times in all");
             Check.That(furthest is > 0.3f and < 1f, $"and never jumps: {furthest:F2} m at most in a quarter of a second");
             Check.Equal((TownPersonState.IndoorsOffStage, TownAnchors.Build(site, towns, 0).HomeDoorFor(inTown!.Person.Home).Id), (inTown.State, inTown.DoorAnchor.Id), $"after {seconds:F0} s she goes in where she sleeps");
             Check.Equal(0, sim.StuckRecoveries, "by a way she found");

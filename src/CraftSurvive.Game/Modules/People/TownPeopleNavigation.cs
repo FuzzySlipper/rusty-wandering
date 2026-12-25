@@ -157,12 +157,12 @@ internal sealed class TownPeopleNavigation
         latestResidencyRevision = residencyRevision;
         latestPendingResidencyAdmissions = Math.Max(0, pendingResidencyAdmissions);
 
+        // A focus outside the box is no reason: the box is the town's, and a player who is still on the way there stays outside it.
         bool hardChange = force
             || !published
             || !string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal)
             || !Equals(publishedCollisionRevision, collisionRevision)
-            || Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) > RepublishMoveMetres
-            || !CoversWorld(focusWorld);
+            || Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) > RepublishMoveMetres;
 
         if (!hardChange)
         {
