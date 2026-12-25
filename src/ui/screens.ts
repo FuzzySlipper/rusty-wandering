@@ -1,5 +1,6 @@
 import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
+import { createLiveBindings, type LiveBindings } from './bindings.js';
 import { buildCharacterView } from './character.js';
 import type { ConfirmPrompt } from './confirm.js';
 import { mountDebugStarts } from './debugStarts.js';
@@ -17,11 +18,6 @@ import { mountScrollbar } from './scrollbar.js';
 import { createEquipmentButton, createSlotButton, EQUIPMENT, formatGearStats, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
 import { buildTransferView } from './transfer.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
-
-const PACK_KEY = 'KeyI';
-const CHARACTER_KEY = 'KeyU';
-const FIELDCRAFT_KEY = 'KeyK';
-const JOURNAL_KEY = 'KeyM';
 
 const MAP_VIEW_SIZE = 300;
 const MAP_REACH_METRES = 800;
@@ -118,6 +114,7 @@ export interface PlayerScreensCallbacks {
   readonly openOptions?: () => void;
   readonly openDeveloper?: () => void;
   readonly confirm?: ConfirmPrompt;
+  readonly bindings?: LiveBindings;
   readonly onStateChange?: () => void;
 }
 
@@ -142,7 +139,8 @@ export function mountScreens(
   projection: RustyApplicationUiProjectionView | undefined,
   callbacks: PlayerScreensCallbacks = {},
 ): PlayerScreens {
-  const { onOpenWorldMap, onPackOpenChange, openOptions, openDeveloper, confirm, onStateChange } = callbacks;
+  const { onOpenWorldMap, onPackOpenChange, openOptions, openDeveloper, confirm, bindings: suppliedBindings, onStateChange } = callbacks;
+  const bindings = suppliedBindings ?? createLiveBindings(undefined);
   const doc = host.ownerDocument;
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
@@ -1214,11 +1212,11 @@ export function mountScreens(
   };
 
   const onKey = (event: KeyboardEvent): void => {
-    if (event.repeat || layers.loading || layers.menu || layers.title || layers.town || layers.ring || layers.developer || isBlockedByWorldOrTitle()) return;
-    if (event.code === PACK_KEY) { event.preventDefault(); show('pack'); }
-    else if (event.code === CHARACTER_KEY) { event.preventDefault(); show('character'); }
-    else if (event.code === FIELDCRAFT_KEY) { event.preventDefault(); show('fieldcraft'); }
-    else if (event.code === JOURNAL_KEY) { event.preventDefault(); show('journal'); }
+    if (event.repeat || layers.loading || layers.menu || layers.options || layers.title || layers.town || layers.ring || layers.developer || isBlockedByWorldOrTitle()) return;
+    if (bindings.matchesKey('pack', event.code)) { event.preventDefault(); show('pack'); }
+    else if (bindings.matchesKey('character', event.code)) { event.preventDefault(); show('character'); }
+    else if (bindings.matchesKey('fieldcraft', event.code)) { event.preventDefault(); show('fieldcraft'); }
+    else if (bindings.matchesKey('journal', event.code)) { event.preventDefault(); show('journal'); }
   };
 
   window.addEventListener('keydown', onKey, true);

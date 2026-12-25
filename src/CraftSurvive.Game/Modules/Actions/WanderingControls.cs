@@ -118,6 +118,18 @@ internal static class WanderingControls
     internal static readonly InputAction RadialSelect = new("radial-select", "Command radial (Select)", default(ActionControl), ControllerButton.Button8)
     { Group = "Menus", Sets = PlaySets };
 
+    internal static readonly InputAction Pack = new("pack", "Pack & Gear", KeyboardControl.KeyI)
+    { Group = "Menus", Sets = PlaySets };
+
+    internal static readonly InputAction Character = new("character", "Character & Status", KeyboardControl.KeyU)
+    { Group = "Menus", Sets = PlaySets };
+
+    internal static readonly InputAction Fieldcraft = new("fieldcraft", "Fieldcraft", KeyboardControl.KeyK)
+    { Group = "Menus", Sets = PlaySets };
+
+    internal static readonly InputAction Journal = new("journal", "Journal & Map", KeyboardControl.KeyM)
+    { Group = "Menus", Sets = PlaySets };
+
     internal static readonly InputAction Pause = new("pause", "Pause", KeyboardControl.Escape, ControllerButton.Button9)
     { Group = "Menus", Sets = AllSets, FixedBecause = "Escape and the controller Menu button always open and close the menu." };
 
@@ -131,7 +143,7 @@ internal static class WanderingControls
         .. HotbarSlots,
         .. CombatLabWeapons,
         HotbarPrev, HotbarNext, HotbarUse,
-        Radial, RadialSelect, Pause,
+        Radial, RadialSelect, Pack, Character, Fieldcraft, Journal, Pause,
     ];
 
     /// <summary>Core actions that MUST remain active in every play context set (settled rule from #12724).</summary>

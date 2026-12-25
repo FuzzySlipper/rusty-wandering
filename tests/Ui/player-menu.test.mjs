@@ -4,18 +4,30 @@
  * confirmed Discard (`confirm.ts`), and two-pane Sled Cargo transfers (`transfer.ts`) (#11784 R11784-4, R11784-5, R11784-7, R11784-16).
  */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const compiledRoot = join(repoRoot, 'src/ui/generated/source');
+const engineVersion = readFileSync(join(repoRoot, 'Directory.Build.props'), 'utf8')
+  .match(/<RustyEnginePackageVersion>([^<]+)<\/RustyEnginePackageVersion>/)?.[1]?.trim() ?? '';
+const engineBrowserRoot = join(homedir(), '.cache', 'rusty-engine', 'pairs', engineVersion, 'runtime-pack', 'share', 'browser', 'engine');
 
-// Stub Engine-provided runtime bare specifiers so compiled UI modules mount directly in Node 24.
+// Resolve Engine browser packages directly from the pinned Engine pair (and stub live-debug/video-options) so compiled UI modules mount natively in Node 24.
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === '@rusty-engine/screen-navigation') {
+      const target = join(engineBrowserRoot, 'screen-navigation', 'index.js');
+      if (existsSync(target)) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    if (specifier === '@rusty-engine/options-menu') {
+      const target = join(engineBrowserRoot, 'options-menu', 'index.js');
+      if (existsSync(target)) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
     if (specifier === '@rusty-engine/live-debug' || specifier === '@rusty-engine/video-options') {
       return { url: `stub:///${specifier}`, shortCircuit: true };
     }
@@ -26,7 +38,7 @@ registerHooks({
       return {
         format: 'module',
         shortCircuit: true,
-        source: 'export function createLiveDebugHttpTransport() { return { execute: async () => ({ ok: true, output: "" }) }; }',
+        source: 'export function createLiveDebugHttpTransport() { return { execute: async () => ({ ok: true, output: "" }), catalog: async () => ({ available: false, commands: [] }) }; } export function mountDeveloperShell() { return { isOpen: false, open: async () => {}, close() {}, dispose() {} }; }',
       };
     }
     if (url === 'stub:///@rusty-engine/video-options') {
@@ -162,7 +174,7 @@ function createDomEnv() {
       this.min = '';
       this.max = '';
       this.step = '';
-      this.tabIndex = -1;
+      this.tabIndex = ['button', 'select', 'input', 'textarea', 'a', 'summary'].includes(this.tagName.toLowerCase()) ? 0 : -1;
       this.scrollTop = 0;
       this.scrollHeight = 400;
       this.clientHeight = 400;
@@ -321,12 +333,18 @@ function createDomEnv() {
   class FakeHTMLInputElement extends FakeElement {}
   class FakeHTMLSelectElement extends FakeElement { constructor(tag, doc) { super(tag, doc); this.options = []; this.selectedIndex = 0; } }
 
+  const FakeMutationObserver = class { observe() {} disconnect() {} };
+  const fakeGetComputedStyle = () => ({ fontSize: '16px', visibility: 'visible', overflowY: 'visible' });
+
   const win = {
     Event: FakeEvent,
     CustomEvent: FakeCustomEvent,
+    Element: FakeElement,
+    HTMLElement: FakeElement,
+    MutationObserver: FakeMutationObserver,
     setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
     clearTimeout: (id) => globalThis.clearTimeout(id),
-    getComputedStyle: () => ({ fontSize: '16px' }),
+    getComputedStyle: fakeGetComputedStyle,
     addEventListener(type, fn, capture = false) {
       const key = `${type}:${Boolean(capture)}`;
       const list = winListeners.get(key) ?? [];
@@ -388,7 +406,8 @@ function createDomEnv() {
       HTMLSelectElement: FakeHTMLSelectElement,
       Event: FakeEvent,
       CustomEvent: FakeCustomEvent,
-      MutationObserver: class { observe() {} disconnect() {} },
+      MutationObserver: FakeMutationObserver,
+      getComputedStyle: fakeGetComputedStyle,
     },
   };
 }
@@ -495,7 +514,15 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       confirm,
       onStateChange: () => nav?.refresh(),
     });
-    nav = mountNavigation(env.shell, ports.input, {
+    nav = mountNavigation(env.shell, {
+      input: ports.input,
+      ui: {
+        active: () => true,
+        interactionMode: () => 'interface',
+        setInteractionMode() {},
+        focusGameplay() {},
+      },
+    }, {
       onPlayEscape: () => screens.pause(),
     });
     nav.register({ name: 'confirm', root: confirm.dialog, layer: 100, isOpen: confirm.open, back: confirm.cancel });
@@ -690,6 +717,152 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       nav.dispose();
       screens.dispose();
       confirm.dispose();
+    }
+  });
+});
+
+test('Rebinding Radial & screen shortcuts, dynamic Controls Help, and shared Engine screen navigation across Title/Screens/Town (#12646 R12646-2..R12646-5)', async (t) => {
+  const bindingsPath = join(compiledRoot, 'bindings.js');
+  const radialPath = join(compiledRoot, 'command-radial.js');
+  const screensPath = join(compiledRoot, 'screens.js');
+  const navPath = join(compiledRoot, 'navigation.js');
+  const mainPath = join(compiledRoot, 'main.js');
+  if (!existsSync(bindingsPath) || !existsSync(radialPath) || !existsSync(mainPath)) {
+    t.skip('Run UI build before running live-bindings tests');
+    return;
+  }
+
+  const env = createDomEnv();
+  await withGlobals(env.globals, async () => {
+    const { createLiveBindings, RADIAL_ACTIONS } = await import(bindingsPath);
+    const { mountCommandRadial } = await import(radialPath);
+    const { mountScreens } = await import(screensPath);
+    const { mountNavigation } = await import(navPath);
+    const { buildControlsHelp } = await import(mainPath);
+
+    let catalogue = {
+      stored: true,
+      presets: null,
+      options: [
+        { id: 'sticksSwapped', label: 'Swap sticks', description: '', tab: 'controls', group: 'Controller', kind: 'toggle', value: false, gameDefault: false, chosen: false },
+      ],
+      actions: [
+        { id: 'radial', label: 'Command radial', group: 'Menus', now: { keys: [{ control: 'key-b', label: 'B' }, null], button: { control: 'button-2', label: 'X' } }, gameDefault: { keys: [{ control: 'key-x', label: 'X' }, { control: 'mouse-middle', label: 'Middle-Click' }], button: { control: 'button-3', label: 'Y' } }, chosen: true, missing: false, fixed: null, switched: null },
+        { id: 'radial-select', label: 'Command radial (Select)', group: 'Menus', now: { keys: [null, null], button: null }, gameDefault: { keys: [null, null], button: { control: 'button-8', label: 'Select' } }, chosen: true, missing: true, fixed: null, switched: null },
+        { id: 'pack', label: 'Pack & Gear', group: 'Menus', now: { keys: [null, null], button: null }, gameDefault: { keys: [{ control: 'key-i', label: 'I' }, null], button: null }, chosen: true, missing: true, fixed: null, switched: null },
+        { id: 'character', label: 'Character & Status', group: 'Menus', now: { keys: [{ control: 'key-p', label: 'P' }, null], button: null }, gameDefault: { keys: [{ control: 'key-u', label: 'U' }, null], button: null }, chosen: true, missing: false, fixed: null, switched: null },
+        { id: 'fieldcraft', label: 'Fieldcraft', group: 'Menus', now: { keys: [{ control: 'key-k', label: 'K' }, null], button: null }, gameDefault: { keys: [{ control: 'key-k', label: 'K' }, null], button: null }, chosen: false, missing: false, fixed: null, switched: null },
+        { id: 'journal', label: 'Journal & Map', group: 'Menus', now: { keys: [{ control: 'key-m', label: 'M' }, null], button: null }, gameDefault: { keys: [{ control: 'key-m', label: 'M' }, null], button: null }, chosen: false, missing: false, fixed: null, switched: null },
+        { id: 'use', label: 'Use', group: 'World', now: { keys: [{ control: 'key-i', label: 'I' }, null], button: { control: 'button-2', label: 'X' } }, gameDefault: { keys: [{ control: 'key-e', label: 'E' }, null], button: { control: 'button-2', label: 'X' } }, chosen: true, missing: false, fixed: null, switched: null },
+        { id: 'jump', label: 'Jump', group: 'Movement', now: { keys: [{ control: 'space', label: 'Space' }, null], button: { control: 'button-4', label: 'LB' } }, gameDefault: { keys: [{ control: 'space', label: 'Space' }, null], button: { control: 'button-0', label: 'A' } }, chosen: true, missing: false, fixed: null, switched: null },
+        { id: 'crouch', label: 'Crouch / Dive', group: 'Movement', now: { keys: [{ control: 'control-left', label: 'Left Ctrl' }, null], button: { control: 'button-5', label: 'RB' } }, gameDefault: { keys: [{ control: 'control-left', label: 'Left Ctrl' }, null], button: { control: 'button-1', label: 'B' } }, chosen: true, missing: false, fixed: null, switched: null },
+        { id: 'hotbar-1', label: 'Hotbar 1', group: 'Hotbar', now: { keys: [{ control: 'f1', label: 'F1' }, null], button: null }, gameDefault: { keys: [{ control: 'digit-1', label: '1' }, null], button: null }, chosen: true, missing: false, fixed: null, switched: null },
+        ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ id: `hotbar-${n}`, label: `Hotbar ${n}`, group: 'Hotbar', now: { keys: [{ control: `digit-${n}`, label: String(n) }, null], button: null }, gameDefault: { keys: [{ control: `digit-${n}`, label: String(n) }, null], button: null }, chosen: false, missing: false, fixed: null, switched: null })),
+      ],
+    };
+
+    const fakePageOptions = {
+      catalogue: () => catalogue,
+      value: (id) => catalogue.options.find((o) => o.id === id)?.value,
+      label: (id, dev = 'keys') => {
+        const entry = catalogue.actions.find((a) => a.id === id)?.now;
+        return (dev === 'controller' ? entry?.button : entry?.keys.find((k) => k !== null))?.label ?? '';
+      },
+    };
+    const liveBindings = createLiveBindings(fakePageOptions);
+    const ports = createFakePorts({ menuPaused: 0, menuTitle: 0, worldMapOpen: 0, hotbarSlots: 9, packSlots: 27, hotbarSelected: 0, packItems: '' });
+
+    let packOpened = 0;
+    const screens = mountScreens(env.shell, ports.intents, ports.projection, { bindings: liveBindings });
+    const radial = mountCommandRadial(env.shell, ports.intents, ports.projection, {
+      openPack: () => { packOpened++; },
+      openCharacter: () => {},
+      openFieldcraft: () => {},
+      openJournal: () => {},
+      openWorldMap: () => {},
+      openMenu: () => {},
+      openCastingRing: () => {},
+      isWorldMapOpen: () => false,
+      bindings: liveBindings,
+    });
+    const fakeUi = { active: () => true, interactionMode: () => 'interface', setInteractionMode() {}, focusGameplay() {} };
+    const nav = mountNavigation(env.shell, { input: ports.input, ui: fakeUi }, {
+      captureButton: (btn) => liveBindings.matchesButton(RADIAL_ACTIONS, btn) && radial.isOpen() ? radial.consumeToggleButton() : false,
+      onButton: (btn) => { if (liveBindings.matchesButton(RADIAL_ACTIONS, btn)) radial.open('button'); },
+      onButtonRelease: (btn) => { if (liveBindings.matchesButton(RADIAL_ACTIONS, btn) && radial.isOpen()) radial.releaseToggleButton(); },
+    });
+
+    const titleRoot = env.doc.createElement('section');
+    const townRoot = env.doc.createElement('section');
+    env.shell.append(titleRoot, townRoot);
+    let titleOpen = true;
+    const unregTitle = nav.register({ name: 'title', root: titleRoot, layer: 55, isOpen: () => titleOpen });
+    const unregScreens = nav.register({ name: 'screens', root: screens.dialog, layer: 90, isOpen: screens.isOpen, back: screens.close, panel: screens.stepTab });
+    const unregTown = nav.register({ name: 'town', root: townRoot, layer: 50, isOpen: () => false });
+    const unregRadial = nav.register({ name: 'command-radial', root: radial.dialog, layer: 85, isOpen: radial.isOpen, back: radial.back, showHints: false });
+
+    try {
+      // R12646-2: Title, Screens, Town, and Radial all live on the shared @rusty-engine/screen-navigation owner!
+      assert.equal(titleRoot.dataset.rustyScreen, 'title', 'Title registers on @rusty-engine/screen-navigation');
+      assert.equal(screens.dialog.dataset.rustyScreen, 'screens', 'Player Menu registers on @rusty-engine/screen-navigation');
+      assert.equal(townRoot.dataset.rustyScreen, 'town', 'Town registers on @rusty-engine/screen-navigation');
+      assert.equal(nav.engine.top()?.name, 'title', 'Engine navigation reports Title as topmost when open');
+      titleOpen = false;
+      nav.refresh();
+      assert.equal(nav.engine.top(), null, 'Engine navigation reports null in gameplay');
+
+      // R12646-5: Rebound Radial (X -> B, middle-click unbound, button-3 -> button-2) ignores old controls and opens/hold-releases on new controls!
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyX', bubbles: true, cancelable: true }));
+      assert.equal(radial.isOpen(), false, 'Old KeyX must NOT open Command Radial after rebinding to KeyB');
+      env.doc.dispatchEvent(new env.FakeEvent('pointerdown', { button: 1, bubbles: true, cancelable: true }));
+      assert.equal(radial.isOpen(), false, 'Unbound middle-click must NOT open Command Radial');
+      ports.emitControllerButton('button-3', 'pressed');
+      assert.equal(radial.isOpen(), false, 'Old button-3 must NOT open Command Radial after rebinding to button-2');
+
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyB', bubbles: true, cancelable: true }));
+      assert.equal(radial.isOpen(), true, 'Rebound KeyB opens Command Radial');
+      // Steer via Engine DIRECTION_EVENT ('rusty-direction') and release KeyB -> executes Pack command!
+      radial.dialog.querySelector('[data-command="pack"]').focus();
+      radial.dialog.dispatchEvent(new env.FakeCustomEvent('rusty-direction', { detail: 'right', bubbles: true, cancelable: true }));
+      env.doc.dispatchEvent(new env.FakeEvent('keyup', { code: 'KeyB', bubbles: true, cancelable: true }));
+      assert.equal(radial.isOpen(), false, 'Releasing rebound KeyB after steering closes Command Radial');
+      assert.equal(packOpened, 1, 'Hold-steer-release on rebound KeyB executes the steered command');
+
+      // Rebound controller button-2 opens and closes Command Radial cleanly.
+      ports.emitControllerButton('button-2', 'pressed');
+      assert.equal(radial.isOpen(), true, 'Rebound controller button-2 opens Command Radial');
+      ports.emitControllerButton('button-2', 'released');
+      ports.emitControllerButton('button-2', 'pressed');
+      assert.equal(radial.isOpen(), false, 'Second press of rebound button-2 toggles Command Radial closed');
+
+      // R12646-4: Pack unbound (Use took KeyI) -> KeyI does NOT open Pack; Character rebound to KeyP -> KeyU ignored, KeyP opens Character!
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyI', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), false, 'KeyI must NOT open Pack once Use takes KeyI');
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyU', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), false, 'Old KeyU must NOT open Character after rebinding to KeyP');
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyP', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), true, 'Rebound KeyP opens Character screen');
+      screens.close();
+
+      // R12646-3: buildControlsHelp reflects rebound hotbar slots, unbound/rebound screen keys, stick swap, and fixed menu controls!
+      catalogue = {
+        ...catalogue,
+        options: [{ ...catalogue.options[0], value: true }],
+      };
+      const help = buildControlsHelp(fakePageOptions);
+      assert.match(help, /F1\/2\/3\/4\/5\/6\/7\/8\/9 or wheel select a hotbar slot/, 'Help lists rebound hotbar slot labels');
+      assert.match(help, /Unbound opens Pack & Gear, P opens Character & Status/, 'Help reflects unbound/rebound screen shortcuts');
+      assert.match(help, /Controller: right stick moves, left stick looks/, 'Help reflects sticksSwapped=true');
+      assert.match(help, /LB jumps, RB crouches/, 'Help uses rebound gameplay controller Jump/Crouch labels');
+      assert.match(help, /Menus \(fixed\): Enter\/A selects, Esc\/B closes or pauses/, 'Help separates fixed menu Accept/Back from gameplay Jump/Crouch');
+    } finally {
+      unregTitle();
+      unregScreens();
+      unregTown();
+      unregRadial();
+      nav.dispose();
+      radial.dispose();
+      screens.dispose();
     }
   });
 });

@@ -1,12 +1,32 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 const uiRoot = join(repoRoot, 'src', 'ui');
 const compiledRoot = join(uiRoot, 'generated', 'source');
+const engineVersion = readFileSync(join(repoRoot, 'Directory.Build.props'), 'utf8')
+  .match(/<RustyEnginePackageVersion>([^<]+)<\/RustyEnginePackageVersion>/)?.[1]?.trim() ?? '';
+const engineBrowserRoot = join(homedir(), '.cache', 'rusty-engine', 'pairs', engineVersion, 'runtime-pack', 'share', 'browser', 'engine');
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@rusty-engine/screen-navigation') {
+      const target = join(engineBrowserRoot, 'screen-navigation', 'index.js');
+      if (existsSync(target)) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    if (specifier === '@rusty-engine/options-menu') {
+      const target = join(engineBrowserRoot, 'options-menu', 'index.js');
+      if (existsSync(target)) return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+});
 
 /** Diagnostic-only modules mounted outside `.wy-hud` (allowed to use monospace/browser tools). */
 const DIAGNOSTIC_FILES = new Set([
@@ -113,9 +133,11 @@ test('Engine options menu replaces custom options.ts, range.ts, scale.ts, and Ga
   assert.equal(existsSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Options/GameOptionsStore.cs')), false, 'GameOptionsStore.cs is deleted');
 
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
   const tokensCss = readFileSync(join(uiRoot, 'tokens.css'), 'utf8');
   assert.match(mainSrc, /from '@rusty-engine\/options-menu'/, 'main.ts uses @rusty-engine/options-menu');
-  assert.match(mainSrc, /from '@rusty-engine\/screen-navigation'/, 'main.ts shares @rusty-engine/screen-navigation');
+  assert.match(navSrc, /from '@rusty-engine\/screen-navigation'/, 'navigation.ts uses @rusty-engine/screen-navigation for all surfaces');
+  assert.match(mainSrc, /navigation:\s*navigation\.engine/, 'main.ts shares navigation.engine with mountOptionsMenu');
   assert.match(mainSrc, /Lighting:\s*'lighting'/, 'main.ts places Lighting group on the lighting tab');
   assert.match(mainSrc, /tabs:\s*\['game',\s*'video',\s*'lighting',\s*'sound',\s*'controls'\]/, 'main.ts exposes all 5 options tabs');
   assert.match(tokensCss, /--rusty-options-background:/, 'tokens.css themes --rusty-options-* custom properties');
@@ -530,7 +552,7 @@ test('Hotbar bind picker opts out of directional stepping so controller navigati
   const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
   const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
   assert.match(screensSrc, /bindSelect\.dataset\.noStep = ''/, 'hotbar bind select marks data-no-step');
-  assert.match(navSrc, /active\.dataset\.noStep === undefined/, 'navigation.ts skips directional select stepping for data-no-step');
+  assert.match(navSrc, /select\[data-no-step\]/, 'navigation.ts intercepts arrow keys on closed data-no-step selects so native select never mutates');
 });
 
 test('Sled Cargo transfer view renders cargo refusal and partial-fit outcomes (#11784 R11784-14)', () => {
@@ -750,10 +772,14 @@ test('Character Sheet labels player defeats accurately rather than as foes defea
   assert.match(charSrc, /\(Max\)/, 'Character Sheet indicates max level when nextLevelExperience is omitted (#11785 R11785-23)');
 });
 
-test('Navigation distinguishes keyboard tab stepping ([ / ]) from panel scrolling (PgUp / PgDn) (#11784 R11784-21)', () => {
+test('Navigation delegates tab stepping ([ / ]), panel scrolling (PgUp / PgDn), and all surfaces to @rusty-engine/screen-navigation (#11784 R11784-21, #12646 R12646-2)', () => {
   const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
-  assert.match(navSrc, /event\.code === 'BracketLeft' \|\| event\.code === 'BracketRight'[\s\S]*?top\.panel\(/, '[ / ] steps menu tabs via top.panel');
-  assert.match(navSrc, /event\.code === 'PageUp' \|\| event\.code === 'PageDown'/, 'PgUp / PgDn scrolls overflowing panels');
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  assert.match(navSrc, /from '@rusty-engine\/screen-navigation'/, 'navigation.ts wraps @rusty-engine/screen-navigation');
+  assert.match(navSrc, /mountScreenNavigation\(/, 'navigation.ts mounts @rusty-engine/screen-navigation');
+  assert.match(navSrc, /tab:\s*surface\.panel/, 'navigation.ts wires surface.panel to screen-navigation tab stepping');
+  assert.match(navSrc, /page:\s*surface\.page/, 'navigation.ts wires surface.page to screen-navigation paging');
+  assert.match(mainSrc, /navigation:\s*navigation\.engine/, 'main.ts shares the same Engine ScreenNavigation owner with mountOptionsMenu');
 });
 
 test('Gamepad Y / Select in locked gameplay requests Command Radial via C# radialOpenSequence (#11783 R11783-13, #12727 R12727-1)', () => {
@@ -776,8 +802,24 @@ test('Modal dialogs keep fixed top-layer positioning for Servo (no position: rel
 test('Closed data-no-step hotbar bind select intercepts arrow and typeahead keys without firing change (#11785 R11785-24)', () => {
   const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
   const selectSrc = readFileSync(join(uiRoot, 'select-list.ts'), 'utf8');
-  assert.match(navSrc, /select:not\(\[data-no-step\]\)/, 'navigation.ts handles arrow keys on closed data-no-step selects so native select never mutates on ArrowDown');
+  assert.match(navSrc, /select\[data-no-step\]/, 'navigation.ts intercepts arrow and page keys on closed data-no-step selects via engine.capture');
   assert.match(selectSrc, /select\.dataset\.noStep !== undefined[\s\S]*?event\.preventDefault\(\)/, 'select-list.ts blocks closed Home/End/Page/typeahead mutation on data-no-step selects');
+});
+
+test('Command Radial and Player Menu shortcuts read live PlayerOptions bindings rather than hardcoded keys (#12646 R12646-4, R12646-5)', () => {
+  const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  assert.doesNotMatch(radialSrc, /COMMAND_RADIAL_KEY\s*=\s*'KeyX'/, 'command-radial.ts must not hardcode KeyX');
+  assert.doesNotMatch(radialSrc, /event\.button !== 1/, 'command-radial.ts must not hardcode middle-click');
+  assert.match(radialSrc, /bindings\.matchesKey\(RADIAL_ACTIONS/, 'command-radial.ts matches keyboard open/release via live bindings');
+  assert.match(radialSrc, /bindings\.matchesMouse\(RADIAL_ACTIONS/, 'command-radial.ts matches mouse open via live bindings');
+  assert.match(mainSrc, /liveBindings\.matchesButton\(RADIAL_ACTIONS/, 'main.ts matches controller radial open/release via live bindings');
+  assert.doesNotMatch(screensSrc, /PACK_KEY\s*=\s*'KeyI'/, 'screens.ts must not hardcode Pack/Character/Fieldcraft/Journal keys');
+  assert.match(screensSrc, /bindings\.matchesKey\('pack'/, 'screens.ts routes Pack shortcut through live bindings');
+  assert.match(screensSrc, /bindings\.matchesKey\('character'/, 'screens.ts routes Character shortcut through live bindings');
+  assert.match(screensSrc, /bindings\.matchesKey\('fieldcraft'/, 'screens.ts routes Fieldcraft shortcut through live bindings');
+  assert.match(screensSrc, /bindings\.matchesKey\('journal'/, 'screens.ts routes Journal shortcut through live bindings');
 });
 
 test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arrows and gates Undo Build (#11783 R11783-14, R11783-15, R11783-16, R11783-17)', () => {

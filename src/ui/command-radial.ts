@@ -1,18 +1,12 @@
 import type { RustyApplicationUiIntentsPort, RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import { ACTION_CONTRACT, ACTION_INTENT } from './actions.js';
+import { createLiveBindings, RADIAL_ACTIONS, type LiveBindings } from './bindings.js';
 import { isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
 import { DIRECTION_EVENT } from './navigation.js';
 import { readProjectedPrompt, readProjectedRadialContext } from './projection.js';
 import { redraw } from './redraw.js';
-
-/** Default keyboard shortcut for the Command Radial (free in first-person play; ignored on World Map). */
-export const COMMAND_RADIAL_KEY = 'KeyX';
-
-/** Default controller buttons for the Command Radial: Pad Y (`button-3`) and Select/View (`button-8`, #11783 R11783-1). */
-export const COMMAND_RADIAL_BUTTON = 'button-3';
-export const COMMAND_RADIAL_BUTTONS: ReadonlySet<string> = new Set(['button-3', 'button-8']);
 
 /**
  * Guard window after C# opens the radial from locked gameplay via `radialOpenSequence`: a controller
@@ -45,6 +39,7 @@ export interface CommandRadialHost {
   readonly openMenu: () => void;
   readonly openCastingRing: () => void;
   readonly isWorldMapOpen: () => boolean;
+  readonly bindings?: LiveBindings;
 }
 
 export interface CommandRadial {
@@ -88,6 +83,7 @@ export function mountCommandRadial(
   callbacks: CommandRadialHost,
 ): CommandRadial {
   const doc = host.ownerDocument;
+  const bindings = callbacks.bindings ?? createLiveBindings(undefined);
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
   };
@@ -377,12 +373,14 @@ export function mountCommandRadial(
 
   let wantOpen = false;
   let suspended = false;
+  let heldKeyCode: string | null = null;
 
   const close = (handover = false): void => {
     if (!wantOpen && !dialog.open) return;
     wantOpen = false;
     openedViaProjection = false;
     holdingOpen = null;
+    heldKeyCode = null;
     steered = false;
     pointerOrigin = null;
     pointerMoved = false;
@@ -471,24 +469,31 @@ export function mountCommandRadial(
   });
 
   const canOpen = (): boolean =>
-    !layers.loading && !layers.menu && !layers.title && !layers.town && !layers.screen && !layers.developer && !callbacks.isWorldMapOpen();
+    !layers.loading && !layers.menu && !layers.options && !layers.title && !layers.town && !layers.screen && !layers.developer && !callbacks.isWorldMapOpen();
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.repeat || event.code !== COMMAND_RADIAL_KEY) return;
+    if (event.repeat || !bindings.matchesKey(RADIAL_ACTIONS, event.code)) return;
     if (dialog.open) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (openedViaProjection && performance.now() - openedAt < OPENING_PRESS_MS) return;
       close();
     } else if (canOpen() && !layers.ring) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      heldKeyCode = event.code;
       open('key');
     }
   };
 
   const onKeyUp = (event: KeyboardEvent): void => {
-    if (event.code !== COMMAND_RADIAL_KEY || !dialog.open || holdingOpen !== 'key') return;
+    if (!dialog.open) return;
+    const matchedHeldKey = holdingOpen === 'key' && (heldKeyCode !== null ? event.code === heldKeyCode : bindings.matchesKey(RADIAL_ACTIONS, event.code));
+    const matchedProjectedKey = openedViaProjection && holdingOpen === 'button' && bindings.matchesKey(RADIAL_ACTIONS, event.code);
+    if (!matchedHeldKey && !matchedProjectedKey) return;
+    openedViaProjection = false;
     holdingOpen = null;
+    heldKeyCode = null;
     // Hold-steer-release quick pick works with both mouse bearing and keyboard arrows (#11783 R11783-14);
     // a quick tap without steering leaves the radial open for tap-to-toggle.
     if (steered) {
@@ -498,15 +503,14 @@ export function mountCommandRadial(
   };
 
   const onPointerDownGlobal = (event: PointerEvent): void => {
-    // Middle-click opens the Command Radial from locked gameplay so mouse-only players can reach
-    // Pack, Character, Fieldcraft, Journal & Map, and System without keyboard or controller (#11784 R11784-2).
-    if (event.button !== 1) return;
+    // Bound mouse button (middle-click by default) opens the Command Radial from locked gameplay (#11784 R11784-2, #12646 R12646-5).
+    if (!bindings.matchesMouse(RADIAL_ACTIONS, event.button)) return;
     if (dialog.open) {
       event.preventDefault();
       close();
     } else if (canOpen() && !layers.ring) {
       event.preventDefault();
-      open();
+      open('pointer');
     }
   };
 

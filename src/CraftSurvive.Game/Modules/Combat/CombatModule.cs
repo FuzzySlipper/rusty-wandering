@@ -664,7 +664,7 @@ internal sealed class CombatModule : IProductModule
         return creatures.SpawnInSpace(room.CreatureSpace, kindId, spot, count, "idle");
     }
 
-    private string FormatPrompt(DebugRoomButton btn, DebugRoomSession room)
+    internal string FormatPrompt(DebugRoomButton btn, DebugRoomSession room)
     {
         string useLabel = player.ActionLabel(Modules.Actions.WanderingControls.Use);
         if (string.IsNullOrEmpty(useLabel)) useLabel = "E";
@@ -678,9 +678,12 @@ internal sealed class CombatModule : IProductModule
             WeaponDefinition next = WeaponCatalog.NextAfter(swing.Equipped);
             return $"{useLabel} · Equip {next.Name} & heal";
         }
-        return btn.Prompt.StartsWith("E · ", StringComparison.Ordinal)
-            ? $"{useLabel} · {btn.Prompt[4..]}"
-            : btn.Prompt;
+        string actionText = btn.Prompt;
+        if (actionText.StartsWith("Press E · ", StringComparison.Ordinal))
+            actionText = actionText[10..];
+        else if (actionText.StartsWith("E · ", StringComparison.Ordinal))
+            actionText = actionText[4..];
+        return $"{useLabel} · {actionText}";
     }
 
     private void SetNotice(string text)

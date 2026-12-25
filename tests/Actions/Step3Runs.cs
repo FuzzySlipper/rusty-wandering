@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.World;
@@ -176,6 +177,48 @@ internal static class Step3Runs
         Check.Equal(0, useCalls, "old KeyE no longer triggers Use after rebinding to KeyG (#12646)");
         harness.Update(InputEvents.Key(KeyboardControl.KeyG, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyG, InputEdge.Released));
         Check.Equal(1, useCalls, "rebound KeyG triggers Use immediately in live play (#12646)");
+
+        // 2b. Rebinding Use to KeyI clashes with Pack (registered in WanderingControls, #12646 R12646-4).
+        harness.Call(p =>
+        {
+            Check.Equal("I", p.ProbePlayer.ActionLabel(WanderingControls.Pack, false), "Pack defaults to I (#12646 R12646-4)");
+            Check.Equal("U", p.ProbePlayer.ActionLabel(WanderingControls.Character, false), "Character defaults to U");
+            Check.Equal("K", p.ProbePlayer.ActionLabel(WanderingControls.Fieldcraft, false), "Fieldcraft defaults to K");
+            Check.Equal("M", p.ProbePlayer.ActionLabel(WanderingControls.Journal, false), "Journal defaults to M");
+            Check.That(!p.ProbePlayer.InputState.Controls.TryBind("use", "key-i", PlayerBindingClash.Refuse, out string clashRefusal),
+                "Refuse mode blocks binding Use to I while Pack holds I (#12646 R12646-4)");
+            Check.That(clashRefusal.Contains("Pack", StringComparison.OrdinalIgnoreCase),
+                $"clash refusal names Pack (got: '{clashRefusal}')");
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("use", "key-i", PlayerBindingClash.Take, out string takeRefusal),
+                $"Take mode lets Use claim I from Pack ({takeRefusal})");
+        });
+        harness.Update();
+        harness.Call(p =>
+        {
+            Check.Equal("I", p.ProbePlayer.ActionLabel(WanderingControls.Use, false), "Use now holds I after Take");
+            Check.Equal(string.Empty, p.ProbePlayer.ActionLabel(WanderingControls.Pack, false), "Pack is unbound after Use takes I (#12646 R12646-4)");
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("use", "key-g", PlayerBindingClash.Refuse, out string rebindBack),
+                $"rebind Use back to key-g ({rebindBack})");
+        });
+        harness.Update();
+
+        // 2c. Combat Lab console button prompts reflect live rebound Use key without retaining 'Press E ·' (#12646 R12646-3).
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(DebugRoomCatalog.CombatLab);
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            Check.Equal(7, room.Blueprint.Buttons.Count, "Combat Lab has 7 console buttons");
+            foreach (DebugRoomButton btn in room.Blueprint.Buttons)
+            {
+                string prompt = p.ProbeCombat.FormatPrompt(btn, room);
+                Check.That(!prompt.Contains("Press E", StringComparison.Ordinal),
+                    $"Combat Lab button '{btn.Id}' prompt must not retain hardcoded 'Press E' (got: '{prompt}')");
+                Check.That(prompt.StartsWith("G · ", StringComparison.Ordinal),
+                    $"Combat Lab button '{btn.Id}' prompt reflects rebound Use key 'G · ' (got: '{prompt}')");
+            }
+            p.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
+        });
+        harness.Update();
 
         // 3. Rebind Climb from F -> T and Radial from X -> B; verify both take effect immediately.
         harness.Call(p =>

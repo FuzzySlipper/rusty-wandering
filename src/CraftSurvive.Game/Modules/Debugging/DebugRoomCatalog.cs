@@ -223,7 +223,7 @@ internal static class DebugRoomCatalog
             settleSeconds: 6.0f);
         // Low dim ambient fill inside the mist chamber so silhouettes, frayed rope, and coalescing ribbons read clearly.
         room.AddLight(new Vector3(24f, 8.5f, 31f), new Color(0.55f, 0.75f, 0.82f, 1f), intensity: 2.2f, range: 28f);
-        room.AddMarker(new Vector3(24f, 5.2f, 31f), "2. MIST SUMP · FADE-RIBBONS GNAW LINE · PRESS J TO DRIVE OFF", mistColor);
+        room.AddMarker(new Vector3(24f, 5.2f, 31f), "2. MIST SUMP · FADE-RIBBONS GNAW LINE · STRIKE TO DRIVE OFF", mistColor);
         room.AddZoneBox(new Vector3(2f, 2f, 16f), new Vector3(46f, 7.75f, 46f), "Mist sump", mistColor);
 
         // Live fade-ribbons patrolling the mist flanks (never leave mist; converge on exposed guideline).
@@ -284,17 +284,18 @@ internal static class DebugRoomCatalog
         // Passive wander zone: spawned enemies roam naturally and ignore the player by default.
         room.SetWanderArea(new Vector2(4.5f, 4.5f), new Vector2(29.5f, 27.5f), passiveByDefault: true);
         room.AddZoneBox(new Vector3(4.5f, 2.0f, 4.5f), new Vector3(29.5f, 2.18f, 27.5f), "Target gallery (passive by default)", new Color(0.55f, 0.90f, 0.65f, 1f));
-        room.AddMarker(new Vector3(17f, 4.8f, 31.5f), "COMBAT CONSOLE · AIM & PRESS E · LMB/J SWING · 1-4 WEAPONS", new Color(0.96f, 0.88f, 0.56f, 1f));
+        room.AddMarker(new Vector3(17f, 4.8f, 31.5f), "COMBAT CONSOLE · AIM & USE BUTTONS · 1-4 WEAPONS", new Color(0.96f, 0.88f, 0.56f, 1f));
 
         // 7 tactile console pedestals along z = 31.5 (spaced 2.2 m apart centered around x = 17.0).
+        // Prompts store pure action text; CombatModule.FormatPrompt prepends the live Controls.Label(Use) (#12646 R12646-3).
         const float buttonZ = 31.5f;
-        room.AddButton("respawn-pack", "respawn-pack", new Vector3(10.4f, 2.0f, buttonZ), new Color(0.90f, 0.28f, 0.24f, 1f), "Press E · Respawn Pack", "RESPAWN PACK");
-        room.AddButton("spawn-gaunt", "spawn:gaunt", new Vector3(12.6f, 2.0f, buttonZ), new Color(0.92f, 0.54f, 0.22f, 1f), "Press E · Spawn Gaunt", "+ GAUNT");
-        room.AddButton("spawn-axe-beak", "spawn:axe-beak", new Vector3(14.8f, 2.0f, buttonZ), new Color(0.94f, 0.78f, 0.24f, 1f), "Press E · Spawn Axe-Beak", "+ AXE-BEAK");
-        room.AddButton("spawn-drift-runner", "spawn:drift-runner", new Vector3(17.0f, 2.0f, buttonZ), new Color(0.46f, 0.84f, 0.34f, 1f), "Press E · Spawn Runner", "+ RUNNER");
-        room.AddButton("toggle-aggro", "toggle-aggro", new Vector3(19.2f, 2.0f, buttonZ), new Color(0.24f, 0.82f, 0.76f, 1f), "Press E · Toggle Passive/Hostile AI", "AI PASSIVE / HOSTILE");
-        room.AddButton("cycle-weapon", "cycle-weapon", new Vector3(21.4f, 2.0f, buttonZ), new Color(0.32f, 0.68f, 0.96f, 1f), "Press E · Next Weapon", "SWITCH WEAPON");
-        room.AddButton("clear-all", "clear-all", new Vector3(23.6f, 2.0f, buttonZ), new Color(0.72f, 0.44f, 0.92f, 1f), "Press E · Clear & Heal", "CLEAR & HEAL");
+        room.AddButton("respawn-pack", "respawn-pack", new Vector3(10.4f, 2.0f, buttonZ), new Color(0.90f, 0.28f, 0.24f, 1f), "Respawn Pack", "RESPAWN PACK");
+        room.AddButton("spawn-gaunt", "spawn:gaunt", new Vector3(12.6f, 2.0f, buttonZ), new Color(0.92f, 0.54f, 0.22f, 1f), "Spawn Gaunt", "+ GAUNT");
+        room.AddButton("spawn-axe-beak", "spawn:axe-beak", new Vector3(14.8f, 2.0f, buttonZ), new Color(0.94f, 0.78f, 0.24f, 1f), "Spawn Axe-Beak", "+ AXE-BEAK");
+        room.AddButton("spawn-drift-runner", "spawn:drift-runner", new Vector3(17.0f, 2.0f, buttonZ), new Color(0.46f, 0.84f, 0.34f, 1f), "Spawn Runner", "+ RUNNER");
+        room.AddButton("toggle-aggro", "toggle-aggro", new Vector3(19.2f, 2.0f, buttonZ), new Color(0.24f, 0.82f, 0.76f, 1f), "Toggle Passive/Hostile AI", "AI PASSIVE / HOSTILE");
+        room.AddButton("cycle-weapon", "cycle-weapon", new Vector3(21.4f, 2.0f, buttonZ), new Color(0.32f, 0.68f, 0.96f, 1f), "Next Weapon", "SWITCH WEAPON");
+        room.AddButton("clear-all", "clear-all", new Vector3(23.6f, 2.0f, buttonZ), new Color(0.72f, 0.44f, 0.92f, 1f), "Clear & Heal", "CLEAR & HEAL");
 
         // Default mixed enemy pack standing in the courtyard gallery (passive & wandering by default).
         room.AddCreatureSpawn("gaunt", new Vector3(11.0f, 2.0f, 16.0f), count: 1, startState: "idle");
