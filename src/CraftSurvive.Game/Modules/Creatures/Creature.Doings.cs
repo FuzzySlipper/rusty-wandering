@@ -1,5 +1,6 @@
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Wildlife;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
@@ -9,6 +10,24 @@ namespace CraftSurvive.Game.Modules.Creatures;
 /// </summary>
 internal sealed partial class Creature
 {
+    /// <summary>Whether it is of a side that fights another (#12610).</summary>
+    internal bool TakesSides { get; init; }
+
+    /// <summary>The creature it is after (#12610); null while it is after the player, or nobody.</summary>
+    internal Creature? Foe { get; set; }
+
+    /// <summary>Whether it saw that foe itself when it last looked: only then can it bite it.</summary>
+    internal bool FoeClear { get; set; }
+
+    /// <summary>Who hurt it last since it was last at rest, the player or another creature: it goes for them first.</summary>
+    internal ActorId? HurtBy { get; set; }
+
+    /// <summary>The step from which it looks about for foes again.</summary>
+    internal long LooksAt { get; set; }
+
+    /// <summary>How many looks in a row its foe was near enough to bite, and out of reach above or below it.</summary>
+    internal int VainLooks { get; set; }
+
     /// <summary>What it uses up of itself and grows back; null for a kind that uses up nothing.</summary>
     internal Reserve? Reserve { get; init; }
 
@@ -46,5 +65,5 @@ internal sealed partial class Creature
     internal CreatureModule.CreatureOverride? Override { get; set; }
 
     /// <summary>It falls asleep: what it was in the middle of is broken off. What its kind works through asleep goes on.</summary>
-    internal void BreakOff() => (Ring, Puff, ToDoor) = (null, null, null);
+    internal void BreakOff() => (Ring, Puff, ToDoor, Foe, FoeClear) = (null, null, null, null, false);
 }

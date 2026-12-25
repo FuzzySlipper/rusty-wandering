@@ -162,6 +162,8 @@ internal static class Bursts
         [Cue.Splash] = [SplashDrops, SplashSpray],
         [Cue.Strike] = [StrikePuff],
         [Cue.Defeat] = [DefeatCloud],
+        [Cue.FightBite] = [StrikePuff],
+        [Cue.FightKill] = [DefeatCloud],
         [Cue.Place] = [PlaceDust],
         [Cue.Break] = [BreakSplinters, PlaceDust],
         [Cue.LineTug] = [LineFrayFibers],

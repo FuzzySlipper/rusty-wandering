@@ -27,6 +27,7 @@ internal sealed class Cost
         for (int round = 1; round <= Rounds; round++)
         {
             Hunt(hall, round);
+            Brawl(hall, round);
             Graze(pasture, round);
         }
     }
@@ -51,6 +52,24 @@ internal sealed class Cost
         arena.Walk(85, 70, run: true, seconds: 10);
         arena.Walk(48, 75, run: true, seconds: 10);
         arena.Cost.Say($"{round} twelve hunters after a player who runs");
+        arena.Cost = null;
+    }
+
+    /// <summary>As many as are ever about at once fight each other near a player whom nobody sees.</summary>
+    private static void Brawl(Grounds hall, int round)
+    {
+        using Arena arena = new(hall, "cost");
+        arena.Jump(20, 66);
+        arena.Unseen(60);
+        arena.Place("reaper", 10, 44, 3, "hunt");
+        arena.Place("stilt-pack", 18, 40, 6, "hunt");
+        arena.Place("collector", 26, 42, 3, "hunt");
+        arena.Place("hummock", 12, 52, 3, "hunt");
+        arena.Place("draft-hound", 20, 50, 4, "hunt");
+        arena.Place("seep-rat", 30, 50, 5, "hunt");
+        arena.Cost = new Cost();
+        arena.Stand(8);
+        arena.Cost.Say($"{round} twelve against twelve");
         arena.Cost = null;
     }
 

@@ -86,11 +86,11 @@ internal static class CrawlRules
     /// <summary>Whether a dropped crawler, landed, lands on the player.</summary>
     internal static bool DropLands(double metresToBody, double reachMetres) => metresToBody <= reachMetres + DropLandSlackMetres;
 
-    /// <summary>How far a point is from the player's body: the nearest point of the line up from their feet.</summary>
-    internal static double ToBody(Vector3 point, Vector3 playerFeet)
+    /// <summary>How far a point is from a body, the player's or another's: the nearest point of the line up from their feet.</summary>
+    internal static double ToBody(Vector3 point, Vector3 feet, float height = PlayerHeightMetres)
     {
-        float y = Math.Clamp(point.Y, playerFeet.Y, playerFeet.Y + PlayerHeightMetres);
-        return Vector3.Distance(point, new Vector3(playerFeet.X, y, playerFeet.Z));
+        float y = Math.Clamp(point.Y, feet.Y, feet.Y + height);
+        return Vector3.Distance(point, new Vector3(feet.X, y, feet.Z));
     }
 
     /// <summary>

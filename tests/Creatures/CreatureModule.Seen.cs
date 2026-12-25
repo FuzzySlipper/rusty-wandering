@@ -10,8 +10,8 @@ namespace CraftSurvive.Game.Modules.Creatures;
 /// </summary>
 internal sealed partial class CreatureModule
 {
-    /// <summary>One creature as it is seen: in the order it came, where it stands, where its body is, what it does, what its body shows, and which of its home it is.</summary>
-    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, Vector3 Chest, string Does, string Shows, int Health, string Look, string Name);
+    /// <summary>One creature as it is seen: in the order it came, where it stands, where its body is, what it does, what its body shows, which of its home it is, and which other it is after.</summary>
+    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, Vector3 Chest, string Does, string Shows, int Health, string Look, string Name, int? Foe);
 
     internal IReadOnlyList<SeenCreature> Seen() => [.. about.Select(creature =>
     {
@@ -23,7 +23,7 @@ internal sealed partial class CreatureModule
             hunter.Kind.Hunt!.Brood is not null && creature.Reserve!.Used > 0 ? "pods split" : null,
         }.Where(part => part is not null));
         return new SeenCreature(creature.Id, hunter.Kind.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), member.Lift, ChestOf(creature).Chest,
-            creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.HealthLeft, look, member.Name);
+            creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.HealthLeft, look, member.Name, creature.Foe?.Id);
     })];
 
     /// <summary>How many vessels are spent, of all brood vessels about.</summary>
@@ -39,4 +39,11 @@ internal sealed partial class CreatureModule
         ("walls", about.Count(Shut).ToString()),
         ("clouds", clouds.Count.ToString()),
     ];
+
+    /// <summary>Asks for the wall runners' ways about the player, and says whether they are there; there are none to wait for without a wall runner.</summary>
+    internal bool WallWaysReady(CreatureSpace here)
+    {
+        TendSurfaceGrids(player.WorldFeetPosition, here);
+        return !about.Exists(Crawls) || SurfaceGridReady(here);
+    }
 }

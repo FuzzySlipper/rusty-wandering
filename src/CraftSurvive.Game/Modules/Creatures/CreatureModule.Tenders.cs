@@ -66,6 +66,9 @@ internal sealed partial class CreatureModule
     /// <summary>A bearer's brood spills out this far toward the player from its middle, clear of its own body.</summary>
     private const float BroodSpillMetres = 1.6f;
 
+    /// <summary>The errand a brood animal goes back to its bearer on.</summary>
+    private const string GuardErrand = "guard";
+
     /// <summary>The state an errand holds its creature in: it walks to the errand's point as a searcher walks to where it last saw the player.</summary>
     private static CreatureState? ErrandState(Creature creature) => creature.Errand is not null ? CreatureState.Searching : null;
 
@@ -295,11 +298,12 @@ internal sealed partial class CreatureModule
         {
             // A bearer's brood, or a brood vessel's (#10963).
             if (hatched.Guards is not Creature bearer || (bearer.Hunter.Kind.Hunt!.Brood ?? bearer.Hunter.Kind.Hunt.Fixture?.Brood) is not WildlifeBrood brood) continue;
-            bool guarding = hatched.Errand?.Why == "guard";
+            bool guarding = hatched.Errand?.Why == GuardErrand;
             if (Vector2.Distance(bearer.Position, player) > brood.GuardMetres)
             {
-                if (!guarding && Vector2.Distance(hatched.Position, bearer.Position) > BroodHomeMetres)
-                    Send(hatched, bearer.Position, RetreatSeconds, "guard");
+                // One in a fight with a foe of its side sees that through (#12610).
+                if (!guarding && hatched.Foe is null && Vector2.Distance(hatched.Position, bearer.Position) > BroodHomeMetres)
+                    Send(hatched, bearer.Position, RetreatSeconds, GuardErrand);
             }
             else if (guarding)
             {

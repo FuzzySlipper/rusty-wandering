@@ -54,6 +54,9 @@ internal sealed partial class WildlifeModule
 
     internal WildlifeKind SeenKind(string id) => Catalog.Kind(id);
 
+    /// <summary>Every kind there is.</summary>
+    internal WildlifeCatalog SeenCatalog => Catalog;
+
     /// <summary>Where a herd of the world's lives, and how many it has left.</summary>
     internal (Vector2 Home, int Left) SeenHome(string herd)
     {

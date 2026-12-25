@@ -53,6 +53,9 @@ internal static class SoundCatalog
     /// <summary>How far a gulper's throat pulse is heard (#10987): well beyond its reach, so it is heard before it is met.</summary>
     private const float GulperPulseRangeMetres = 16f;
 
+    /// <summary>How far a fight between creatures is heard (#12610): round a corner or two, before it is seen.</summary>
+    private const float FightRangeMetres = 32f;
+
     /// <summary>How far a guideline tug or snap carries through a mist sump (#10173).</summary>
     private const float LineTugRangeMetres = 36f;
     private const float LineSnapRangeMetres = 48f;
@@ -84,6 +87,9 @@ internal static class SoundCatalog
         [Cue.NeedleClick] = new(["needle-click-1", "needle-click-2"], AudioBus.Sfx, 0.6f, Placed: true, RangeMetres: NeedleClickRangeMetres),
         [Cue.RibbonFlutter] = new(["ribbon-flutter-1", "ribbon-flutter-2"], AudioBus.Sfx, 0.5f, Placed: true, RangeMetres: RibbonFlutterRangeMetres),
         [Cue.GulperPulse] = new(["gulper-pulse"], AudioBus.Sfx, 0.6f, Placed: true, RangeMetres: GulperPulseRangeMetres),
+        [Cue.FightMiss] = new(["swing"], AudioBus.Sfx, 0.4f, Placed: true, RangeMetres: FightRangeMetres),
+        [Cue.FightBite] = new(["strike"], AudioBus.Sfx, 0.55f, Placed: true, RangeMetres: FightRangeMetres),
+        [Cue.FightKill] = new(["defeat"], AudioBus.Sfx, 0.5f, Placed: true, RangeMetres: FightRangeMetres),
         [Cue.LineAnchor] = new(["grip"], AudioBus.Sfx, 0.55f),
         [Cue.LineTug] = new(["strike", "grip"], AudioBus.Sfx, 0.65f, Placed: true, RangeMetres: LineTugRangeMetres),
         [Cue.LineSnap] = new(["break"], AudioBus.Sfx, 0.85f, Placed: true, RangeMetres: LineSnapRangeMetres),

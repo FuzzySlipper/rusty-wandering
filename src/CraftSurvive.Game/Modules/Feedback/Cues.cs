@@ -32,6 +32,10 @@ internal enum Cue
     RibbonFlutter,
     /// <summary>A gulper's throat pulsing slow and low where it hangs (#10987), heard before it is reached.</summary>
     GulperPulse,
+    /// <summary>One creature bites another (#12610), and misses, hits or kills it: heard from where they fight.</summary>
+    FightMiss,
+    FightBite,
+    FightKill,
     /// <summary>A guideline piton driven or tied off (#10173).</summary>
     LineAnchor,
     /// <summary>A fade-ribbon tugging and fraying the player's guideline (#10173).</summary>

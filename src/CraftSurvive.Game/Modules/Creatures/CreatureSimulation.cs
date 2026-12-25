@@ -17,6 +17,8 @@ internal readonly record struct CreatureStrike(int CreatureId, AttackProfile Att
 /// Every distance decision - sight range, attack range, halting, reach - uses the planar distance
 /// between the creature and the player, because both stand on the ground. The Engine answers only
 /// whether the creature can see the player at all.
+///
+/// The player here is whoever the creature is after: a foe that its side fights (#12610) is hunted by the same rules.
 /// </summary>
 internal static class CreatureSimulation
 {

@@ -72,13 +72,19 @@ internal sealed class Grounds : IDisposable
 
     internal T Call<T>(Func<IEngineContext, T> call) => host.Call(call);
 
-    /// <summary>The hall: a roofed room of stone, a wall across it with one doorway, and a deep pillar to hide behind.</summary>
+    /// <summary>The block behind the wall that nothing can climb.</summary>
+    internal const float LedgeX = 84, LedgeZ = 80, LedgeMetres = 3;
+
+    private const int LedgeSide = 6;
+
+    /// <summary>The hall: a roofed room of stone, a wall across it with one doorway, and a block behind it to stand on.</summary>
     internal static DebugRoomSpec Hall { get; } = new("hall", "Hall", "Where the recorded runs play.", VoxelSurfaceMode.GreedyCubes, AllowEditing: false, () =>
     {
         DebugRoomBuilder room = new(HallMetres, 16, HallMetres);
         room.AddEnclosedChamber(0, 0, HallMetres - 1, HallMetres - 1, BlockId.Stone, BlockId.Stone, HallWallMetres);
         room.FillBox(1, 2, WallZ, HallMetres - 2, HallWallMetres + 1, WallZ, BlockId.Stone);
         room.ClearBox(DoorX, 2, WallZ, DoorX + 1, 1 + DoorHeight, WallZ);
+        room.FillBox((int)LedgeX, 2, (int)LedgeZ, (int)LedgeX + LedgeSide, 1 + (int)LedgeMetres, (int)LedgeZ + LedgeSide, BlockId.Stone);
         return room.Build(spawnFeet: new Vector3(48f, 2f, 90f));
     });
 

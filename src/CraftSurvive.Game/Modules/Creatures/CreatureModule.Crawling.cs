@@ -147,8 +147,7 @@ internal sealed partial class CreatureModule
         long started = Stopwatch.GetTimestamp();
         CreatureSpace space = SpaceOf(creature);
         Crawler crawler = CrawlerOf(creature, hunter, crawling);
-        Vector3 playerFeet = player.WorldFeetPosition;
-        Vector3 playerLocal = space.ToLocal(playerFeet);
+        Vector3 quarryFeet = QuarryFeet(creature);
         CreatureState state = creature.Behavior.State;
         bool hunting = state is CreatureState.Pursuing or CreatureState.Attacking;
         crawler.RetreatLeft = Math.Max(0, crawler.RetreatLeft - seconds);
@@ -158,11 +157,11 @@ internal sealed partial class CreatureModule
             if (crawler.DazedLeft <= 0)
             {
                 crawler.Phase = CrawlPhase.Clinging;
-                StartRetreat(creature, crawler, crawling, playerFeet);
+                StartRetreat(creature, crawler, crawling, quarryFeet);
             }
         }
 
-        double planar = CreatureSimulation.PlanarDistance(creature.Position, playerFeet);
+        double planar = CreatureSimulation.PlanarDistance(creature.Position, quarryFeet);
         if (CrawlRules.Drops(crawling, crawler.Phase, crawler.Hold, hunting, creature.Behavior.CanAttack(step, creature.Kind.Tuning), crawler.RetreatLeft > 0, planar))
         {
             crawler.Phase = CrawlPhase.Falling;
@@ -187,7 +186,7 @@ internal sealed partial class CreatureModule
             }
 
             Vector3? goal = crawler.RetreatLeft > 0 && crawler.Perch is Vector3 perch ? perch
-                : hunting ? CrawlRules.Goal(crawling, playerLocal, CeilingAt(space, playerFeet))
+                : hunting ? CrawlRules.Goal(crawling, space.ToLocal(quarryFeet), CeilingAt(space, quarryFeet))
                 : state == CreatureState.Searching && creature.LastSeen is Vector3 seen ? space.ToLocal(seen) + new Vector3(0, (float)crawling.RadiusMetres, 0)
                 : state == CreatureState.Resting && crawler.Hold != CrawlHold.Ceiling ? crawler.RestAt
                 : null;
@@ -235,7 +234,7 @@ internal sealed partial class CreatureModule
             _ => CrawlHold.None,
         };
         if (crawler.Phase == CrawlPhase.Clinging && receipt.Transition == CrawlerTransition.Lost) crawler.Phase = CrawlPhase.Falling;
-        if (crawler.Phase == CrawlPhase.Falling && receipt.Transition == CrawlerTransition.Landed) Landed(creature, hunter, crawler, crawling, playerFeet);
+        if (crawler.Phase == CrawlPhase.Falling && receipt.Transition == CrawlerTransition.Landed) Landed(creature, hunter, crawler, crawling, quarryFeet);
 
         Vector3 world = space.ToWorld(crawler.Local);
         // Its feet are the surface it holds: the floor under it, the wall beside it, the ceiling over it.
@@ -245,20 +244,21 @@ internal sealed partial class CreatureModule
         return new Vector2(world.X, world.Z);
     }
 
-    /// <summary>A fall ends on a surface: a drop lands on the player if they are under it; either way it lies dazed.</summary>
-    private void Landed(Creature creature, Hunter hunter, Crawler crawler, WildlifeCrawling crawling, Vector3 playerFeet)
+    /// <summary>A fall ends on a surface: a drop lands on its quarry if they are under it; either way it lies dazed.</summary>
+    private void Landed(Creature creature, Hunter hunter, Crawler crawler, WildlifeCrawling crawling, Vector3 quarryFeet)
     {
         crawler.Phase = CrawlPhase.Dazed;
         crawler.DazedLeft = crawling.DazedSeconds;
         if (!crawler.Dropping) return;
         crawler.Dropping = false;
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
-        bool canBeHit = player.Vitals.MayBeHurt;
-        if (canBeHit && CrawlRules.DropLands(CrawlRules.ToBody(at, playerFeet), creature.Kind.ReachMetres))
+        bool canBeHit = creature.Foe is not null || player.Vitals.MayBeHurt;
+        string whom = creature.Foe is Creature foe ? $"{foe.Kind.Name} {foe.Id}" : "the player";
+        if (canBeHit && CrawlRules.DropLands(CrawlRules.ToBody(at, quarryFeet, QuarryHeight(creature)), creature.Kind.ReachMetres))
         {
             AttackProfile bite = creature.Kind.Attack;
             crawler.DropsLanded++;
-            lastEvent = $"wall runner {creature.Id} dropped onto the player";
+            lastEvent = $"wall runner {creature.Id} dropped onto {whom}";
             ResolveStrike(creature, new CreatureStrike(creature.Id, bite with { Power = (int)Math.Round(bite.Power * crawling.DropPower) }));
         }
         else
@@ -268,14 +268,14 @@ internal sealed partial class CreatureModule
         }
     }
 
-    /// <summary>After a strike it runs back up the walls a while (#10975): toward the ceiling over a point away from the player.</summary>
-    private void StartRetreat(Creature creature, Crawler crawler, WildlifeCrawling crawling, Vector3 playerFeet)
+    /// <summary>After a strike it runs back up the walls a while (#10975): toward the ceiling over a point away from its quarry.</summary>
+    private void StartRetreat(Creature creature, Crawler crawler, WildlifeCrawling crawling, Vector3 quarryFeet)
     {
         CreatureSpace space = SpaceOf(creature);
-        Vector2 away = creature.Position - new Vector2(playerFeet.X, playerFeet.Z);
+        Vector2 away = creature.Position - new Vector2(quarryFeet.X, quarryFeet.Z);
         away = away.LengthSquared() < 1e-4f ? Vector2.UnitX : Vector2.Normalize(away);
         Vector2 ground = creature.Position + (away * CrawlRetreatMetres);
-        Vector3 groundFeet = new(ground.X, playerFeet.Y, ground.Y);
+        Vector3 groundFeet = new(ground.X, quarryFeet.Y, ground.Y);
         crawler.Perch = CeilingAt(space, groundFeet) is float ceiling
             ? space.ToLocal(groundFeet + new Vector3(0, ceiling - (float)crawling.RadiusMetres, 0))
             : space.ToLocal(groundFeet + new Vector3(0, (float)crawling.RadiusMetres, 0));
@@ -287,15 +287,15 @@ internal sealed partial class CreatureModule
     private void CrawlerBit(Creature creature)
     {
         if (creature.Crawler is not Crawler crawler || creature.Hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
-        StartRetreat(creature, crawler, crawling, player.WorldFeetPosition);
+        StartRetreat(creature, crawler, crawling, QuarryFeet(creature));
     }
 
-    /// <summary>Whether a crawling hunter may bite the player now: clinging to a floor or wall within its reach of their body.</summary>
+    /// <summary>Whether a crawling hunter may bite its quarry now: clinging to a floor or wall within its reach of their body.</summary>
     private bool CrawlerBites(Creature creature)
     {
         if (creature.Crawler is not Crawler crawler) return true;
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
-        return CrawlRules.Bites(crawler.Phase, crawler.Hold, CrawlRules.ToBody(at, player.WorldFeetPosition), creature.Kind.ReachMetres);
+        return CrawlRules.Bites(crawler.Phase, crawler.Hold, CrawlRules.ToBody(at, QuarryFeet(creature), QuarryHeight(creature)), creature.Kind.ReachMetres);
     }
 
     /// <summary>A blow lands on a crawling hunter (#10975): clinging to a wall, it is knocked loose and falls, and a bite it had begun is lost (R10975-2).</summary>
@@ -311,13 +311,13 @@ internal sealed partial class CreatureModule
 
     /// <summary>
     /// Whether a crawling hunter's bite lands as its jaws close (R10975-2): still clinging to a floor or wall within its reach
-    /// of the player's body and a bite's dodge; any other creature's, by the hunters' own rule.
+    /// of its quarry's body and a bite's dodge; any other creature's, by the hunters' own rule.
     /// </summary>
     private bool CrawlerBiteLands(Creature creature, Hunter hunter)
     {
         if (creature.Crawler is not Crawler crawler) return true;
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
-        return CrawlRules.BiteLands(crawler.Phase, crawler.Hold, CrawlRules.ToBody(at, player.WorldFeetPosition), hunter.Kind.Hunt!.ReachMetres, hunter.Kind.Hunt.DodgeMetres);
+        return CrawlRules.BiteLands(crawler.Phase, crawler.Hold, CrawlRules.ToBody(at, QuarryFeet(creature), QuarryHeight(creature)), hunter.Kind.Hunt!.ReachMetres, hunter.Kind.Hunt.DodgeMetres);
     }
 
     /// <summary>A crawling hunter's eye: the ball's centre, so one on a ceiling does not look out from inside the rock.</summary>

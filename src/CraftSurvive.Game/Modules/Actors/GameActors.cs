@@ -58,6 +58,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     private readonly List<ActorId> hurt = [];
     private Roster? roster;
     private Harm? harm;
+    private Sides? sides;
     private bool changed;
     private long lastSaveStep = long.MinValue;
 
@@ -80,6 +81,9 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     internal Roster Roster => roster ?? throw new InvalidOperationException("the actors have not started");
 
     internal Harm Harm => harm ?? throw new InvalidOperationException("the actors have not started");
+
+    /// <summary>What one thinks of another (#12610): which animals fight each other.</summary>
+    internal Sides Sides => sides ?? throw new InvalidOperationException("the actors have not started");
 
     internal ActorId Player { get; private set; }
 
@@ -116,6 +120,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
         roster = new Roster(EntityStore, Ledger, this, clock().Seconds);
         harm = new Harm(Ledger, roster, this);
+        sides = new Sides(Ledger, roster, WildlifeSides.Between);
         // The player begins again where nobody was about: the dead they left are gone, and the living are off about their day.
         foreach (LedgerEntry<ActorChanges, string> entry in saved?.Entries ?? [])
         {
@@ -301,8 +306,10 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         if (change.Is != Fate.Dead) return;
         Died?.Invoke(change.Who, actor);
         LastPay = "";
+        // What animals do to each other is saved with the rest, in its turn.
+        if (change.By != Player) return;
         // A debug room and what is killed in it are no part of the world.
-        if (change.By == Player && player.ActiveDebugRoom is null) Pay(change.Who, actor);
+        if (player.ActiveDebugRoom is null) Pay(change.Who, actor);
         Save();
     }
 

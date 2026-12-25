@@ -149,28 +149,13 @@ internal sealed partial class CreatureModule : IStrikable
         AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, target.Kind.Defence);
         if (!outcome.Hit) return new StrikeTaken(false, false, $"missed #{target.Id}");
 
+        target.HurtBy = actors.Player;
         HarmDone done = actors.Harm.Hurt(target.Who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
         cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
         if (done.Died)
             return new StrikeTaken(true, true, string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {outcome.Damage}{(actors.LastPay.Length > 0 ? $"; {actors.LastPay}" : "")}"));
 
-        bool passive = IsSpacePassive(target.Space);
-        // A blow wakes one at rest, and it knows where the player is (#10876); in an arena set to ignore the player it doesn't.
-        if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle)
-        {
-            target.Behavior = target.Behavior with { State = CreatureState.Alert };
-            target.LastSeen = player.WorldFeetPosition;
-        }
-
-        hunter.HurtSeconds = Math.Max(ClipSeconds(hunter, WildlifeClipRole.Hurt), LeastHurtSeconds);
-        if (!passive)
-        {
-            if (hunter.Kind.Hunt!.Tends) TenderStruck(target, hunter);
-            if (hunter.Kind.Hunt.Fixture is not null) FixtureStruck(target, hunter);
-            if (hunter.Kind.Hunt.Drinks is not null) DrinkerStruck(target, hunter);
-            if (hunter.Kind.Hunt.Crawls is not null) CrawlerStruck(target, hunter);
-        }
-
+        Struck(target, player.WorldFeetPosition);
         // It is pushed the way the weapon went, as far as the walls let it, unless it is rooted, hangs or climbs.
         Vector2 push = new(blow.Aim.X, blow.Aim.Z);
         if (blow.Weapon.KnockbackMetres > LeastPushMetres && push != Vector2.Zero && !Rooted(target) && !OffFloor(target))
@@ -178,6 +163,28 @@ internal sealed partial class CreatureModule : IStrikable
 
         return new StrikeTaken(true, false, string.Create(CultureInfo.InvariantCulture,
             $"hit {name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({target.HealthLeft}/{target.MostHealth})"));
+    }
+
+    /// <summary>A blow has hurt a creature, and it lives: it knows where that came from, flinches, and breaks off what its kind was about.</summary>
+    private void Struck(Creature target, Vector3 from, bool flinches = true)
+    {
+        Hunter hunter = target.Hunter;
+        bool passive = IsSpacePassive(target.Space);
+        // It looks at once whether to turn on who did it (#12610).
+        target.LooksAt = step;
+        // A blow wakes one at rest, and it knows where the player is (#10876); in an arena set to ignore the player it doesn't.
+        if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle)
+        {
+            target.Behavior = target.Behavior with { State = CreatureState.Alert };
+            target.LastSeen = from;
+        }
+
+        if (flinches) hunter.HurtSeconds = Math.Max(ClipSeconds(hunter, WildlifeClipRole.Hurt), LeastHurtSeconds);
+        if (passive) return;
+        if (hunter.Kind.Hunt!.Tends) TenderStruck(target, hunter);
+        if (hunter.Kind.Hunt.Fixture is not null) FixtureStruck(target, hunter);
+        if (hunter.Kind.Hunt.Drinks is not null) DrinkerStruck(target, hunter);
+        if (hunter.Kind.Hunt.Crawls is not null) CrawlerStruck(target, hunter);
     }
 
     /// <summary>Whether a creature hangs, falls, or holds a wall or ceiling, where no push along the floor moves it.</summary>

@@ -75,6 +75,7 @@ internal sealed class WildlifeActors
         actor.Add(animal);
         actor.Add(new Body(new BodySize(capsule.Radius, capsule.Height)));
         actor.Add(new Prey(kind.Defence, young is null ? kind.ExperienceAward : Math.Max(1, (int)(kind.ExperienceAward * young.YieldShare)), young?.Loot ?? kind.Loot));
+        if (WildlifeSides.Of(catalog, kind) is string side) actor.Add(new Side(side));
         actor.Add(GameActors.Numbers(WildlifeRules.MostHealth(kind, animal.Young), kept?.Health));
         if (kind.Hunt?.GrowsBackSeconds is not double growsBack) return;
         Reserve reserve = new(growsBack, kept?.Used);

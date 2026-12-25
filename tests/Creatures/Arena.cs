@@ -116,9 +116,10 @@ internal sealed class Arena : IDisposable
     internal IReadOnlyList<CreatureModule.SeenCreature> Seen => Creatures.Seen();
 
     /// <summary>Sets creatures of a kind down at a place of the hall, as its home would.</summary>
-    internal void Place(string kind, float x, float z, int count = 1, string start = "default")
+    /// <param name="up">How far over the hall's floor.</param>
+    internal void Place(string kind, float x, float z, int count = 1, string start = "default", float up = 0)
     {
-        int made = grounds.Call(_ => Creatures.SpawnInSpace(space, kind, space.At(x, z), count, start));
+        int made = grounds.Call(_ => Creatures.SpawnInSpace(space, kind, space.At(x, z) + (up * Vector3.UnitY), count, start));
         Check.Equal(count, made, $"{kind}: all set down in the hall");
         Observe();
     }
@@ -128,6 +129,12 @@ internal sealed class Arena : IDisposable
         grounds.Call(_ => Combat.SelectWeaponFromCommand(id));
         Check.Equal(id, Combat.Swing.Equipped.Id, "the weapon is in hand");
     }
+
+    /// <summary>No creature sees the player for so long.</summary>
+    internal void Unseen(double seconds) => grounds.Call(_ => Creatures.Unseen(seconds));
+
+    /// <summary>Every creature is up, as if it had seen the player.</summary>
+    internal void Rouse() => grounds.Call(_ => Creatures.RouseAll());
 
     /// <summary>The player is somewhere else in the hall at once.</summary>
     internal void Jump(float x, float z) => grounds.Call(_ => Player.MoveWithinSeparateSpace(space.At(x, z)));
@@ -227,13 +234,13 @@ internal sealed class Arena : IDisposable
         Advance();
     }
 
-    /// <summary>One blow or shot at the nearest creature of a kind from where the player stands.</summary>
-    internal void Strike(string? kind = null)
+    /// <summary>One blow or shot at the nearest creature of a kind from where the player stands, watched to its end or until something is so.</summary>
+    internal void Strike(string? kind = null, Func<bool>? until = null)
     {
         if (Nearest(kind) is CreatureModule.SeenCreature near) LookAt(near);
         Advance();
         pressed.Add(KeyboardControl.KeyJ);
-        for (int i = 0; i < StepsPerSecond && (i == 0 || Combat.Swing.Busy); i++)
+        for (int i = 0; i < StepsPerSecond && (i == 0 || Combat.Swing.Busy) && until?.Invoke() != true; i++)
         {
             if (Nearest(kind) is CreatureModule.SeenCreature still) LookAt(still);
             Advance();
@@ -259,6 +266,14 @@ internal sealed class Arena : IDisposable
         Check.That(ground.Done, $"the ground round home is loaded: {ground}");
         Put(at);
         outside = true;
+    }
+
+    /// <summary>One step, and then the wall runners' ways are there before anyone moves on: the Engine works them out on threads of its own, in its own time.</summary>
+    internal void AwaitWallWays()
+    {
+        Advance();
+        Work.Wait ways = Work.Until(() => grounds.Call(_ => Creatures.WallWaysReady(space)), TimeSpan.FromMinutes(1), TimeSpan.FromMilliseconds(1));
+        Check.That(ways.Done, $"the wall runners' ways are worked out: {ways}");
     }
 
     /// <summary>A home's hunters are near the player, as wildlife tells of them.</summary>

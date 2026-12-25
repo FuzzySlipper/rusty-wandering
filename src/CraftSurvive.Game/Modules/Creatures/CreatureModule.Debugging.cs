@@ -34,7 +34,7 @@ internal sealed partial class CreatureModule
         }.Where(part => part is not null));
     }
 
-    /// <summary>The creature the player last defeated, so a watch can tell a kill from a creature let go.</summary>
+    /// <summary>The creature that died last, so a watch can tell a kill from a creature let go.</summary>
     private Creature? lastDefeated;
 
     /// <summary>
@@ -278,7 +278,7 @@ internal sealed partial class CreatureModule
             $"{behaviour.State} lastAttackTick={behaviour.LastAttackTick} canAttack={behaviour.CanAttack(step, tuning)} searchLeft={(behaviour.SearchUntilTick < 0 ? "none" : $"{Math.Max(0, behaviour.SearchUntilTick - step) / HunterRules.StepsPerSecond:F1}s")}")
             + FormattableString.Invariant($" display={hunter.ThreatSeconds:F2}s threatened={hunter.Threatened} bite={hunter.BiteSeconds:F2}s blowIn={(hunter.Blow is null ? "none" : $"{hunter.BlowInSeconds:F2}s")} hurt={hunter.HurtSeconds:F2}s alarm={(packAlarms.TryGetValue(hunter.Record.Key, out double alarm) ? $"{alarm:F1}s" : "none")}"));
         Part("perception", string.Create(CultureInfo.InvariantCulture,
-            $"sees={lastSeeing.Contains(creature.Id)} alerted={lastAlerted.Contains(creature.Id)} d={distance:F2} sight={tuning.SightRange:F0}m x{SightScale(creature, lastAlerted):F2} wake={tuning.WakeRange:F0}m x{WakeShare(hunter, creature, player.WorldPosition):F2} reach={tuning.AttackRange:F1}m unseenAid={step < unseenUntil}"));
+            $"sees={lastSeeing.Contains(creature.Id)} alerted={lastAlerted.Contains(creature.Id)}{FoeReadout(creature)} d={distance:F2} sight={tuning.SightRange:F0}m x{SightScale(creature, lastAlerted):F2} wake={tuning.WakeRange:F0}m x{WakeShare(hunter, creature, player.WorldPosition):F2} reach={tuning.AttackRange:F1}m unseenAid={step < unseenUntil}"));
         Part("route", string.Create(CultureInfo.InvariantCulture,
             $"outcome={creature.RouteOutcome} waypoint={(creature.Waypoint is Vector2 w ? $"{w.X:F1},{w.Y:F1}" : "none")} path={(creature.Path is Vector2[] p ? $"{creature.PathIndex}/{p.Length}" : "none")} stuck={creature.StuckSteps} backoff={Math.Max(0, creature.BackoffUntil - step)} lastSeen={(creature.LastSeen is Vector3 seen ? $"{seen.X:F1},{seen.Y:F1},{seen.Z:F1}" : "none")} grid={NavigationOf(creature).GridId} why={NavigationOf(creature).Diagnose(feet)}"));
         WildlifeMember member = hunter.Member;

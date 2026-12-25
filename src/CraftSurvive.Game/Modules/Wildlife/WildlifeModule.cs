@@ -475,13 +475,14 @@ internal sealed partial class WildlifeModule : IProductModule
         WildlifeActors.OriginOf(record, Animals.Numbers(record).First(number => !about.Contains(number)));
 
     /// <summary>A hostile animal has died: it lies where it fell, as a grazing one does.</summary>
+    /// <param name="from">Where the blow came from that killed it.</param>
     /// <param name="space">The space it fell in (#10876): it lies there, and falls as a ragdoll on that space's collision.</param>
-    internal void LayDown(ActorId who, Creatures.Hunter hunter, float feet, Creatures.CreatureSpace space)
+    internal void LayDown(ActorId who, Creatures.Hunter hunter, float feet, Creatures.CreatureSpace space, Vector2 from)
     {
         WildlifeMember member = hunter.Member;
         member.Velocity = Vector2.Zero;
         bodies[member] = new MemberBody { Who = who, Feet = feet };
-        fallen.Add(new WildlifeFallen(hunter.Kind, member, BlowOn(member)) { Space = space == walking ? null : space });
+        fallen.Add(new WildlifeFallen(hunter.Kind, member, BlowOn(member, from)) { Space = space == walking ? null : space });
     }
 
     /// <summary>Wakes a herd's living animals: each comes as the actor it is, hurt as it was, and takes its place beside the leader.</summary>
@@ -532,7 +533,7 @@ internal sealed partial class WildlifeModule : IProductModule
         herd.Remove(member);
         lastKilled = member;
         member.Velocity = Vector2.Zero;
-        fallen.Add(new WildlifeFallen(herd.Kind, member, BlowOn(member)));
+        fallen.Add(new WildlifeFallen(herd.Kind, member, BlowOn(member, Here)));
         if (herd.Members.Count == 0) awake.Remove(herd);
         else herd.Members.MinBy(mate => Vector2.Distance(mate.Position, member.Position))!.Struck = true;
         lastEvent = $"a {herd.Kind.Id} of {herd.Key} died";
@@ -546,10 +547,10 @@ internal sealed partial class WildlifeModule : IProductModule
         awake.Remove(herd);
     }
 
-    /// <summary>The way a blow from the player drives an animal, along the ground.</summary>
-    private Vector2 BlowOn(WildlifeMember member)
+    /// <summary>The way a blow from somewhere drives an animal, along the ground.</summary>
+    private static Vector2 BlowOn(WildlifeMember member, Vector2 from)
     {
-        Vector2 away = member.Position - Here;
+        Vector2 away = member.Position - from;
         return away == Vector2.Zero ? Vector2.Zero : Vector2.Normalize(away);
     }
 
