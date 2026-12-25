@@ -117,6 +117,7 @@ internal sealed class TownPeopleSim
     private TownRoster? baseRoster;
     private TownAnchorSet? activeAnchors;
     private long visitorsDay = long.MinValue;
+    private int? trailChanges;
     private long lastObservedMinute = long.MinValue;
     private bool lastRainFlag;
     private bool lastSevereFlag;
@@ -266,7 +267,8 @@ internal sealed class TownPeopleSim
         bool enforceRange = true,
         IReadOnlyList<ResolvedNotable>? notables = null,
         long residencyRevision = 0,
-        int pendingResidencyAdmissions = 0)
+        int pendingResidencyAdmissions = 0,
+        TrailFolk? trail = null)
     {
         ArgumentNullException.ThrowIfNull(resolveRoster);
 
@@ -278,7 +280,9 @@ internal sealed class TownPeopleSim
 
         // Activate or re-activate when entering a town or after a TownDevelopment block swap.
         if (!ReferenceEquals(site, activeSite)) Activate(site, resolveRoster(site));
-        if (time.Day != visitorsDay) ChangeVisitors(notables, time.Day);
+        // An explorer who has just walked in is the town's now, and one who sets out is the trail's.
+        trail?.HandOver(this, site.Key, baseRoster!.WorldSeed, time);
+        if (time.Day != visitorsDay || trail?.Changes != trailChanges) ChangeVisitors(notables, time.Day, trail);
 
         double dt = Math.Clamp(deltaSeconds, 0.0, MaxStepSeconds);
         Vector3 navFocus = enforceRange
@@ -375,34 +379,45 @@ internal sealed class TownPeopleSim
         people.AddRange(Come(roster.People));
     }
 
-    /// <summary>A new day brings and takes the named visitors, and nobody else: whoever stays is left to what they were doing (#12611).</summary>
-    private void ChangeVisitors(IReadOnlyList<ResolvedNotable>? notables, long day)
+    /// <summary>
+    /// A new day brings and takes the named visitors, and nobody else: whoever stays is left to what they were doing (#12611).
+    /// One who is still on the trail near the player isn't here yet, whatever the day says (#12613).
+    /// </summary>
+    private void ChangeVisitors(IReadOnlyList<ResolvedNotable>? notables, long day, TrailFolk? trail)
     {
         visitorsDay = day;
+        trailChanges = trail?.Changes;
         IReadOnlyList<PersonRecord> visitors = notables is { Count: > 0 }
-            ? WorldNotables.VisitorsAt(activeSite!, activeAnchors!, notables, baseRoster!.WorldSeed, day, peopleCatalog)
+            ? [.. WorldNotables.VisitorsAt(activeSite!, activeAnchors!, notables, baseRoster!.WorldSeed, day, peopleCatalog).Where(visitor => trail?.Has(visitor.Id) != true)]
             : [];
         int residents = baseRoster!.People.Count;
         Townsperson[] were = [.. people.Skip(residents)];
         folk.SendHome([.. were.Where(one => visitors.All(visitor => visitor.Id != one.Person.Id))]);
         people.RemoveRange(residents, were.Length);
-        Townsperson[] are = [.. were, .. Come([.. visitors.Where(visitor => Array.TrueForAll(were, one => one.Person.Id != visitor.Id))])];
+        Townsperson[] are = [.. were, .. Come([.. visitors.Where(visitor => Array.TrueForAll(were, one => one.Person.Id != visitor.Id))], trail)];
         people.AddRange(visitors.Select(visitor => are.First(one => one.Person.Id == visitor.Id)));
         activeRoster = visitors.Count == 0 ? baseRoster : baseRoster with { People = [.. people.Select(one => one.Person)] };
     }
 
-    /// <summary>These come to their doors, where their day finds them.</summary>
-    private Townsperson[] Come(IReadOnlyList<PersonRecord> those)
+    /// <summary>These come to their doors, where their day finds them, or on foot from the trail.</summary>
+    private Townsperson[] Come(IReadOnlyList<PersonRecord> those, TrailFolk? trail = null)
     {
         Townsperson[] coming = [.. those.Select(person =>
         {
             TownAnchor door = activeAnchors!.HomeDoorFor(person.Home);
-            return new Townsperson(person, door)
+            Townsperson one = new(person, door)
             {
                 WorldPos = Grounded((float)door.WorldPos.X, (float)door.WorldPos.Z),
                 YawRadians = door.YawRadians,
                 IdleLookTimer = NextIdlePauseSeconds(person.Id, 0),
             };
+            if (trail?.Arrived(person.Id) is Townsperson there)
+            {
+                one.ComeOnFootAs(there);
+                stirred = true;
+            }
+
+            return one;
         })];
         folk.Call(coming);
         return coming;

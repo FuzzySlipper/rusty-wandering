@@ -60,6 +60,18 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
     internal float IdleLookOffset { get; set; }
     internal int IdlePhase { get; set; }
 
+    /// <summary>They stand in the town where they have got to on the trail, and their day says at once where they go from there.</summary>
+    internal void ComeOnFootAs(Townsperson onTrail)
+    {
+        Arrives = false;
+        State = TownPersonState.Anchored;
+        WorldPos = GoalWorldPos = onTrail.WorldPos;
+        YawRadians = onTrail.YawRadians;
+        Stride = onTrail.Stride;
+        TargetAnchor = onTrail.TargetAnchor;
+        OccupiedDoorAnchor = null;
+    }
+
     /// <summary>They go down where they are. Someone indoors does so out of sight.</summary>
     internal void GoDown()
     {

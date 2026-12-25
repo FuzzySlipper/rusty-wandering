@@ -61,7 +61,8 @@ internal sealed class TownPeopleNavigation
     private const int AnchorSearchRingCells = 6;
     private const uint AnchorConnectMaxVisited = 16_384U;
     private const double AnchorLevelSlackMetres = 1.8;
-    private const double WaterCloseDepthMetres = 0.5;
+    /// <summary>People don't walk through water this deep, in a town or on the way into one.</summary>
+    internal const double WaterCloseDepthMetres = 0.5;
     private const double WaterUnderBedMetres = 1.0;
     private const double ResidencyRepublishDebounceSeconds = 1.5;
 
@@ -483,6 +484,13 @@ internal sealed class TownPeopleNavigation
         found.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         return [.. found.Select(item => item.World)];
     }
+
+    /// <summary>
+    /// Whether somebody can walk from right where they stand to the open streets, and so to every door that is on them (#12613).
+    /// Unlike <see cref="PlanRoute"/> it looks no further for a start, so it can be asked again and again while the answer is no.
+    /// </summary>
+    internal bool IsOnTheStreets(Vector3 fromWorld) => streetHubWorld is Vector3 hub
+        && CollectSupports(fromWorld, 1) is [Vector3 stands, ..] && QueryStep(stands, hub).Outcome == NavigationPathOutcome.Reached;
 
     /// <summary>
     /// Queries Engine navigation for a walkable path from <paramref name="fromWorld"/> to <paramref name="toWorld"/>.

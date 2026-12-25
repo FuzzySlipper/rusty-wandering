@@ -48,6 +48,7 @@ static Settlement Seated(string name, SettlementKind kind, double x, double z, b
 }
 
 static double Flat(double x, double z) => PadHeight;
+static bool Dry(double x, double z) => false;
 
 // What the people of a village and of Port Lee do for a day, and where the explorers are for a month, as the game had it before
 // they became Rusty Worlds' actors (#12616), but for this: a new day no longer starts everyone afresh (#12611), so from the first
@@ -237,7 +238,7 @@ if (args is ["cost"])
     foreach (float away in new[] { 0f, 1000f })
     {
         TownActors actors = new();
-        TrailFolk trail = new(actors.Folk, people, Flat);
+        TrailFolk trail = new(actors.Folk, people, Flat, _ => null, Dry);
         WorldTime time = new(0, 0.3);
         List<double> took = [];
         int near = 0;
@@ -1384,7 +1385,7 @@ Check.Section("an explorer on the trail can be struck: they run on, or lie there
     IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, places, people, trails);
     ResolvedNotable helen = notables.Single(one => one.Spec.Id == "explorer-helen-kestrel");
     TownActors actors = new();
-    TrailFolk trail = new(actors.Folk, people, Flat);
+    TrailFolk trail = new(actors.Folk, people, Flat, _ => null, Dry);
     // She sets out at midnight, her way is straight at first, and by her timetable she would walk a little faster than anyone does.
     WorldTime time = new(0, 0.2 / 24d);
     Vector3 you = default;
@@ -1473,64 +1474,155 @@ Check.Section("an explorer on the trail can be struck: they run on, or lie there
     Check.Equal((0, actors.Moves.Came), (trail.People().Count, actors.Moves.Went), "and goes when the player leaves the land");
 });
 
-Check.Section("an explorer who comes into town stays who they are, as hurt as they are, in the same body (#12613)", () =>
+Check.Section("an explorer walks beside the player into the town, past midnight, as the same person in the same body (#12613, R12613-1)", () =>
 {
     (Settlement[] places, TrailNetwork trails) = RecordedWorld();
-    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, places, people, trails);
-    ResolvedNotable helen = notables.Single(one => one.Spec.Id == "explorer-helen-kestrel");
+    ResolvedNotable helen = WorldNotables.ResolveAll(TestWorldSeed, places, people, trails).Single(one => one.Spec.Id == "explorer-helen-kestrel");
     TownSite site = TownSite.For(places[1], towns, Flat)!;
     TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Stonebridge", culture, people);
     Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
-    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
 
-    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
-    host.Call(engine =>
+    // Once her trail ends in the middle of the town, and once well short of it, as most do: then she crosses the land between. And
+    // once the player runs ahead and loses sight of her, and once she lies so long that by her day she has left the town again.
+    foreach ((double share, string what) in new[] { (1, "beside"), (0.85, "beside"), (1, "ahead"), (1, "late") })
     {
-        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
-        UploadTownCollision(engine, session, site, towns, content, origin);
-        TownActors actors = new();
-        TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat, actors.Folk);
-        TrailFolk trail = new(actors.Folk, people, Flat);
-        using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false, slotLimit: 200);
-        // As the game does it in every step, and then shows them.
-        void Step(WorldTime time, bool inTown)
+        TrailLeg Cut(TrailLeg leg) => leg with { LengthMetres = leg.LengthMetres * share, Waypoints = [.. Enumerable.Range(0, 200).Select(i => WorldNotables.SampleLeg(leg, i / 199d * share)).Select(at => (at.X, at.Z))] };
+        ResolvedNotable[] notables = [helen with { CircuitLegs = [.. helen.CircuitLegs.Select(Cut)] }];
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+        host.Call(engine =>
         {
-            actors.Roster.Step(time.Seconds);
-            trail.HandOver(inTown ? site.Key : null, TestWorldSeed, time);
-            sim.Update(inTown ? site : null, _ => roster, time, EnvironmentChannels.Clear, arrival, collisionRevision: 1, 0.25, enforceRange: false, notables: notables);
-            trail.Update(notables, TestWorldSeed, time, arrival, 0.25);
-        }
+            SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, session, site, towns, content, origin);
+            TownActors actors = new();
+            TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat, actors.Folk);
+            TrailFolk trail = new(actors.Folk, people, Flat, key => key == site.Key ? site.Arrival : null, Dry);
+            using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false, slotLimit: 200);
+            // She sets out at midnight. The player goes beside her, and a step is what the game does in one update.
+            WorldTime time = new(0, 0);
+            (double startX, double startZ) = WorldNotables.JourneyOf(notables[0], TestWorldSeed, time)!.Value.Leg.Waypoints[0];
+            Vector3 you = new((float)startX, (float)PadHeight, (float)startZ);
+            ActiveTownPersonSnapshot? Step(double seconds)
+            {
+                time = WorldClock.Advance(time, seconds);
+                actors.Roster.Step(time.Seconds);
+                TownSite? near = Vector2.Distance(new(you.X, you.Z), new((float)site.Frame.X, (float)site.Frame.Z)) < TownPresence.ReachMetres ? site : null;
+                sim.Update(near, _ => roster, time, EnvironmentChannels.Clear, you, collisionRevision: 1, seconds, notables: notables, trail: trail);
+                trail.Update(notables, TestWorldSeed, time, you, seconds);
+                ActiveTownPersonSnapshot[] shown = [.. sim.VisiblePeople().Concat(trail.People()).Where(one => one.Person.Id == helen.Notable.Id)];
+                Check.That(shown.Length <= 1, "there are never two of her");
+                if (shown is not [ActiveTownPersonSnapshot her]) return null;
+                you = her.WorldPos + new Vector3(3, 0, 0);
+                return her;
+            }
 
-        ulong[] Show(IReadOnlyList<ActiveTownPersonSnapshot> those, string key)
-        {
-            presence.Sync(key, those, arrival);
-            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+            ulong[] Show(ActiveTownPersonSnapshot her)
+            {
+                presence.Sync(sim.ActiveSite?.Key ?? "overworld:trails", [her], you);
+                engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                presence.AfterAppearanceSnapshot(drawn: true, 0.25);
+                return [.. presence.Facts(visible: true).Select(fact => fact.ObjectId)];
+            }
+
+            ActiveTownPersonSnapshot last = Step(1) ?? throw new InvalidOperationException("she is not on her way");
+            Townsperson onTrail = trail.Find(helen.Notable.Id.ShortHex)!;
+            ulong[] body = Show(last);
+            // Struck down on the way she loses time, so that midnight finds her well outside the town.
+            actors.Harm.Hurt(onTrail.Who, new Blow(1000, "test"));
+            for (double lies = TownFolk.LiesSeconds; lies > 0; lies--) last = Step(1)!.Value;
+            actors.Harm.Heal(onTrail.Who, TownFolk.MostHealth - 12, "time");
+            while (time.Day == 0) last = Step(1)!.Value;
+            float short_ = Apart(last.WorldPos, new((float)site.Frame.X, 0, (float)site.Frame.Z));
+            Check.That(short_ is > 200 and < 300 && sim.ActiveSite is null, $"at midnight she still has {short_:F0} m to go, and the town's people aren't there yet: {sim.ActiveSite?.Key ?? "none"}");
+
+            Townsperson? inTown = null;
+            if (what == "ahead")
+            {
+                you = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+                Check.That(Step(0.25) is null && trail.Find("Kestrel") is null, "the player who runs ahead loses sight of her");
+                Step(0.25);
+                inTown = sim.Find("Kestrel");
+                Check.That(inTown is { State: TownPersonState.IndoorsOffStage } && inTown.Who == onTrail.Who && inTown.Health!.Current == TownFolk.MostHealth - 12, "and by her day she is asleep in the town, as hurt as she was");
+                return;
+            }
+
+            if (what == "late")
+            {
+                actors.Harm.Hurt(onTrail.Who, new Blow(1000, "test"));
+                while (WorldNotables.Locate(notables[0], TestWorldSeed, time.Day).SettlementKey == site.Key) last = Step(1)!.Value;
+                actors.Harm.Heal(onTrail.Who, 8, "time");
+                for (int i = 0; i < 600; i++) last = Step(1)!.Value;
+                Check.That(sim.ActiveSite == site && trail.Find("Kestrel") == onTrail && last.Stride == 0 && Apart(last.WorldPos, new((float)site.Arrival.X, 0, (float)site.Arrival.Z)) < 1,
+                    $"she comes to the town and stands where one comes in, for it doesn't expect her any more: {trail.Readout(helen.Notable.Id)}");
+                return;
+            }
+
+            float furthest = 0, tookOverAt = 0;
+            bool sameBody = true;
+            double seconds = 0;
+            for (; seconds < 600 && Step(0.25) is ActiveTownPersonSnapshot her; seconds += 0.25)
+            {
+                furthest = Math.Max(furthest, Apart(her.WorldPos, last.WorldPos));
+                sameBody &= body.SequenceEqual(Show(her));
+                if (inTown is null && sim.Find("Kestrel") is Townsperson one)
+                {
+                    inTown = one;
+                    tookOverAt = Apart(her.WorldPos, new((float)site.Frame.X, 0, (float)site.Frame.Z));
+                }
+
+                last = her;
+            }
+
+            Check.That(inTown is not null && inTown.Who == onTrail.Who && trail.Find("Kestrel") is null, $"the town takes her in, {tookOverAt:F0} m from its middle, and she is the same person: {sim.LiveReadout("all")}");
+            Check.That(body.Length > 0 && sameBody, $"all the way she keeps her body of {body.Length} parts");
+            Check.That(furthest is > 0.3f and < 1f, $"and never jumps: {furthest:F2} m at most in a quarter of a second");
+            Check.Equal((TownPersonState.IndoorsOffStage, TownAnchors.Build(site, towns, 0).HomeDoorFor(inTown!.Person.Home).Id), (inTown.State, inTown.DoorAnchor.Id), $"after {seconds:F0} s she goes in where she sleeps");
+            Check.Equal(0, sim.StuckRecoveries, "by a way she found");
+            Check.Equal(TownFolk.MostHealth - 12d, inTown.Health!.Current, "as hurt as she was on the trail");
+            Step(0.25);
+            Check.Equal(1, actors.Townspeople().Count(one => one.Person.Id == helen.Notable.Id), "and she is there once");
+            sim.Release();
+            trail.Release();
+            Check.Equal(actors.Moves.Came, actors.Moves.Went, "everyone who came has gone");
+            engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
             presence.AfterAppearanceSnapshot(drawn: true, 0.25);
-            return [.. presence.Facts(visible: true).Select(fact => fact.ObjectId)];
+        });
+    }
+});
+
+Check.Section("an explorer leaves the trail where it is nearest to the way into the town (#12613)", () =>
+{
+    (Settlement[] places, TrailNetwork trails) = RecordedWorld();
+    ResolvedNotable helen = WorldNotables.ResolveAll(TestWorldSeed, places, people, trails).Single(one => one.Spec.Id == "explorer-helen-kestrel");
+    // A trail that goes by the town and ends a hundred metres beyond it.
+    ResolvedNotable[] notables = [helen with { CircuitLegs = [.. helen.CircuitLegs.Select(leg => leg with { LengthMetres = 1200, Waypoints = [(0, 0), (700, 0), (1200, 0)] })] }];
+    (double X, double Z) wayIn = (1100, 30);
+    foreach ((string what, Vector3 comesTo) in new[]
+    {
+        ("she turns off to it, never goes past it, and waits", new Vector3(1100, 0, 30)),
+        ("with a river before it she waits on the bank", new Vector3(1100, 0, 19)),
+        ("in a town that hasn't been laid out yet she waits at the trail's end", new Vector3(1200, 0, 0)),
+    })
+    {
+        TownActors actors = new();
+        TrailFolk trail = new(actors.Folk, people, Flat, _ => comesTo.X > wayIn.X ? null : wayIn, (_, z) => comesTo.Z < wayIn.Z && z > 19);
+        WorldTime time = new(0, 0.8);
+        Vector3 you = new(1000, 0, 5);
+        float furthest = 0;
+        for (int i = 0; i < 1000; i++)
+        {
+            time = WorldClock.Advance(time, 0.25);
+            actors.Roster.Step(time.Seconds);
+            trail.Update(notables, TestWorldSeed, time, you, 0.25);
+            if (trail.Find("Kestrel") is not Townsperson her) continue;
+            furthest = Math.Max(furthest, her.WorldPos.X);
+            you = her.WorldPos + new Vector3(3, 0, 0);
         }
 
-        WorldTime evening = new(0, 0.9999), midnight = new(1, 0.0001);
-        Step(evening, inTown: false);
-        Townsperson onTrail = trail.Find(helen.Notable.Id.ShortHex)!;
-        actors.Harm.Hurt(onTrail.Who, new Blow(12, "test"));
-        ulong[] outside = Show([.. trail.People().Where(one => one.Person.Id == helen.Notable.Id)], "overworld:trails");
-        Step(evening, inTown: true);
-        Check.That(sim.Find("Kestrel") is null && trail.Find("Kestrel") == onTrail, "near the town she is still on her way");
-        ulong[] near = Show([.. trail.People().Where(one => one.Person.Id == helen.Notable.Id)], site.Key);
-        Check.That(outside.Length > 0 && outside.SequenceEqual(near), $"and keeps her body as the player comes into town: {outside.Length} parts");
-
-        Step(midnight, inTown: false);
-        Check.That(trail.Find("Kestrel") == onTrail, "after midnight she walks on while the player sees her");
-        Step(midnight, inTown: true);
-        Townsperson inTown = sim.Find("Kestrel")!;
-        Check.That(trail.Find("Kestrel") is null && inTown != onTrail && inTown.Who == onTrail.Who, "once the player is in the town she has come to she is the town's, and the same person");
-        Check.Equal(TownFolk.MostHealth - 12d, inTown.Health!.Current, "as hurt as she was on the trail");
-        sim.Release();
+        Townsperson there = trail.Find("Kestrel")!;
+        Check.That(Apart(there.WorldPos, comesTo) < (comesTo.Z == 19 ? 0.5f : 0.01f) && there.WorldPos.Z <= comesTo.Z && furthest < comesTo.X + 0.5f && there.Stride == 0,
+            $"{what}: {there.WorldPos.X:F1},{there.WorldPos.Z:F1}, at most {furthest:F1} along");
         trail.Release();
-        Check.Equal(actors.Moves.Came, actors.Moves.Went, "everyone who came has gone");
-        engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
-        presence.AfterAppearanceSnapshot(drawn: true, 0.25);
-    });
+    }
 });
 
 Check.Section("another of the house keeps a counter while its keeper is down, or nobody (#12612)", () =>
@@ -2350,7 +2442,7 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
 
     // Player standing near the interpolated trail coordinate sees the traveller walking right on the drawn trail; far away hides them.
     Vector3 nearRoad = new((float)startPos.TrailAt!.Value.X + 10f, (float)PadHeight, (float)startPos.TrailAt.Value.Z);
-    TrailFolk trail = new(new TownActors().Folk, people, Flat);
+    TrailFolk trail = new(new TownActors().Folk, people, Flat, _ => null, Dry);
     trail.Update(resolved, TestWorldSeed, morning, nearRoad, 0);
     IReadOnlyList<ActiveTownPersonSnapshot> nearTravellers = trail.People();
     ActiveTownPersonSnapshot? liveExplorer = nearTravellers.FirstOrDefault(t => t.Person.Id == explorer.Notable.Id);
@@ -2770,7 +2862,7 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
         List<OverlaySetRequest> captured = [];
         DebugOverlayHost overlayHost = new(captured.Add);
         WorldTime overlayTime = trailTime!.Value;
-        TrailFolk onTrail = new(new TownActors().Folk, people, Flat);
+        TrailFolk onTrail = new(new TownActors().Folk, people, Flat, _ => null, Dry);
         foreach (IDebugOverlayLayer layer in PeopleDebugOverlays.CreateLayers(
             () => sim, () => trails, (place, metres) => onTrail.PeopleNear(notables, TestWorldSeed, overlayTime, place, metres), Flat))
         {

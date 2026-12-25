@@ -76,7 +76,12 @@ public sealed partial class CraftSurviveProduct
         actors.Folk = folk;
         TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk);
         townPeople = people;
-        TrailFolk trail = new(folk, peopleCatalog, TownGroundAt);
+        TrailFolk trail = new(
+            folk,
+            peopleCatalog,
+            TownGroundAt,
+            key => townSites.FirstOrDefault(site => site.Key == key)?.Arrival,
+            (x, z) => terrain.Water.Sample((long)Math.Floor(x), (long)Math.Floor(z)) is { Wet: true, Ice: false, Depth: >= TownPeopleNavigation.WaterCloseDepthMetres });
         trailFolk = trail;
         townBlows = new Modules.Combat.TownBlows(actors, frame, cues, (one, landed) =>
         {
@@ -142,8 +147,6 @@ public sealed partial class CraftSurviveProduct
         object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
         IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-        // An explorer who has just arrived is the town's now, and one who sets out is the trail's.
-        trailFolk.HandOver(active?.Key, worldSeed, conditions.Time);
         townPeople.Update(
             active,
             ResolvePeople,
@@ -154,7 +157,8 @@ public sealed partial class CraftSurviveProduct
             deltaSeconds,
             notables: notables,
             residencyRevision: terrain.ResidencyRevision,
-            pendingResidencyAdmissions: terrain.PendingResidencyAdmissions);
+            pendingResidencyAdmissions: terrain.PendingResidencyAdmissions,
+            trail: trailFolk);
         if (player.InSeparateSpace) trailFolk.Release();
         else trailFolk.Update(notables, worldSeed, conditions.Time, player.WorldFeetPosition, deltaSeconds);
     }
