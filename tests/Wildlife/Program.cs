@@ -1313,8 +1313,15 @@ Check.Section("cave animals", () =>
     // The ruins' hunters (#10956) live under the world as the cave's do, so they rest, display and search too.
     string[] overworldHunters = ["gaunt", "axe-beak", "drift-runner"];
     Check.That(catalog.Kinds.Where(kind => overworldHunters.Contains(kind.Id))
-            .All(kind => kind.Hunt!.Rest is null && kind.Hunt.Display is null && kind.Hunt.Search is null),
-        "the overworld's hunters keep their own ways: no rest, display or search of a cave's");
+            .All(kind => kind.Hunt!.Rest is null && kind.Hunt.Display is null),
+        "the overworld's hunters keep their own ways: no rest or display of a cave's");
+    foreach (string id in overworldHunters)
+    {
+        // A drift-runner goes by its pack's call.
+        double seconds = id == "drift-runner" ? 0 : 10;
+        Check.Equal(seconds, catalog.Kind(id).Hunt!.Search?.Seconds ?? 0, $"{id} searches this long for a player it lost (#12746)");
+    }
+
     Check.That(catalog.CaveWakeMetres > 0 && catalog.CaveWakeMetres < 96, "a cave home wakes inside the distance the encounter director lets creatures go at");
 
     // A cave with dead ends, a pool, the veil forest and the vent orchard, and a mouth; no cushion barrens.

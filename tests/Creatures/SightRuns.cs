@@ -19,7 +19,9 @@ internal static class SightRuns
         ("S-asleep", Asleep),
         ("S-up", Awake),
         ("S-pack", Pack),
-        ("S-lost", Lost),
+        ("S-lost", arena => Lost(arena, Collector, "Resting")),
+        ("S-lost-axe-beak", arena => Lost(arena, "axe-beak", "Idle")),
+        ("S-lost-gaunt", arena => Lost(arena, "gaunt", "Idle")),
         ("S-eyes", Eyes),
         ("S-bite", arena => Bite(arena, "reaper")),
         ("S-bite-hears", arena => Bite(arena, Hears)),
@@ -78,27 +80,51 @@ internal static class SightRuns
         Check.That(arena.Seen.All(one => one.Does != "Resting"), $"and all come once one sees the player: {How(arena)}");
     }
 
-    /// <summary>A hunter that loses the player behind the wall looks for them where it saw them last, gives up, and lies down.</summary>
-    private static void Lost(Arena arena)
+    /// <summary>A hunter that loses the player behind the wall looks for them where it saw them last, and gives up.</summary>
+    /// <param name="calm">What it does then: lie down, or stand about above ground.</param>
+    private static void Lost(Arena arena, string kind, string calm)
     {
         arena.Jump(AlongWall, 48);
-        arena.Place(Collector, AlongWall, 40, start: Up);
+        arena.Place(kind, AlongWall, 40, start: Up);
         arena.Stand(1);
         Check.That(Only(arena).Does is "Alert" or "Pursuing" or "Attacking", $"it hunts: {How(arena)}");
         arena.Jump(AlongWall, 63);
         arena.Advance(2);
         Check.That(Only(arena).Does == "Searching", $"it has lost them: {How(arena)}");
         float nearest = float.MaxValue;
-        bool resting = arena.Stand(12, until: () =>
+        bool gaveUp = arena.Stand(12, until: () =>
         {
             CreatureModule.SeenCreature it = Only(arena);
             nearest = MathF.Min(nearest, Vector2.Distance(new Vector2(it.At.X, it.At.Z), new Vector2(AlongWall, 48)));
-            return it.Does == "Resting";
+            return it.Does == calm;
         });
         Check.That(nearest < 1.5f, $"it went where it saw them last: {nearest:F1} m from there; {How(arena)}");
-        Check.That(resting, $"it gave up: {How(arena)}");
+        Check.That(gaveUp, $"it gave up: {How(arena)}");
         arena.Stand(5);
-        Check.That(Only(arena).Does == "Resting", $"and stays so, with the player on the other side of the wall: {How(arena)}");
+        Check.That(Only(arena).Does == calm, $"and stays so, with the player on the other side of the wall: {How(arena)}");
+    }
+
+    /// <summary>Those of an ambush know that somebody is there: they come and look, though they don't see the player (#12746), and then give up.</summary>
+    /// <param name="pasture">A world whose ground at home isn't too steep to walk.</param>
+    internal static void Ambush(Grounds pasture)
+    {
+        const int Of = 2;
+        const float Loaded = 40, Near = 4;
+        using Arena arena = new(pasture, "S-ambush");
+        arena.Outside(Vector2.Zero, loaded: [new(-Loaded, 0), new(Loaded, 0), new(0, -Loaded), new(0, Loaded)]);
+        arena.StandOn(new Vector2(0.5f, 0.5f));
+        arena.Unseen(600);
+        arena.Ambush(Of);
+        Check.That(arena.Stand(10, until: () => arena.Seen.Count == Of), $"they are set down: {How(arena)}");
+        Dictionary<string, float> nearest = [];
+        bool gaveUp = arena.Stand(30, until: () =>
+        {
+            foreach (CreatureModule.SeenCreature one in arena.Seen)
+                nearest[one.Name] = MathF.Min(nearest.GetValueOrDefault(one.Name, float.MaxValue), Vector2.Distance(new Vector2(one.At.X, one.At.Z), arena.PlayerAt));
+            return arena.Seen.All(one => one.Does == "Idle");
+        });
+        Check.That(nearest.Values.All(metres => metres < Near), $"both came to look: {string.Join(" and ", nearest.Values.Select(metres => $"{metres:F1} m"))} at the nearest; {How(arena)}");
+        Check.That(gaveUp, $"and gave up: {How(arena)}");
     }
 
     /// <summary>One sees a player whose eyes look over an edge, though it hides the rest of them, and none who stands further back.</summary>

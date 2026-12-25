@@ -159,6 +159,9 @@ internal sealed class Arena : IDisposable
     /// <summary>No creature sees the player for so long.</summary>
     internal void Unseen(double seconds) => grounds.Call(_ => Creatures.Unseen(seconds));
 
+    /// <summary>So many close in round the player, as on a journey, in a run <see cref="Outside"/>.</summary>
+    internal void Ambush(int count) => grounds.Call(_ => Creatures.Ambush(count));
+
     /// <summary>Every creature is up, as if it had seen the player.</summary>
     internal void Rouse() => grounds.Call(_ => Creatures.RouseAll());
 
@@ -335,6 +338,16 @@ internal sealed class Arena : IDisposable
 
     /// <summary>The player stands somewhere on the land at once, in a run <see cref="Outside"/>.</summary>
     internal void Put(Vector2 at) => grounds.Call(_ => Player.Put(at.X, grounds.Terrain.GroundAt(at.X, at.Y), at.Y));
+
+    /// <summary>
+    /// The player's feet are on the loaded ground at once, in a run <see cref="Outside"/>, where others find a way to them.
+    /// <see cref="Put"/> sets their middle at the height of the land's plan, and so their feet under the ground.
+    /// </summary>
+    internal void StandOn(Vector2 at) => grounds.Call(_ =>
+    {
+        WalkingCreatureSpace land = new(grounds.Terrain, grounds.Frame, () => true);
+        Player.Put(at.X, land.GroundAt(at.X, at.Y) + Player.WorldPosition.Y - Player.WorldFeetPosition.Y, at.Y);
+    });
 
     /// <summary>The player stands so far from a place on the land, on the side where the ground is most nearly as high as there.</summary>
     internal void PutBeside(Vector2 place, float metres)

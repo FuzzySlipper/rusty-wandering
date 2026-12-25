@@ -42,6 +42,7 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
         FoeRuns.Paid(saved);
     }),
     .. SightRuns.Rules.Select(run => (run.Name, (Action)(() => SightRuns.Rule(hall.Value, run.Name)))),
+    ("S-ambush", () => SightRuns.Ambush(pasture.Value)),
     .. TownRuns.All.Select(run => (run.Name, (Action)(() => run.Play(hall.Value)))),
     .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(hall.Value, run.Name)))),
 ];

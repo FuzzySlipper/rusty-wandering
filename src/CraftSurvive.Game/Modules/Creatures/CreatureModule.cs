@@ -770,7 +770,7 @@ internal sealed partial class CreatureModule : IProductModule
     /// </summary>
     /// <param name="feet">The height it stands at, or null for the ground under it.</param>
     /// <param name="order">Its place among those of its home that are about, which says how it goes round the player.</param>
-    private void Come(HerdRecord record, WildlifeKind kind, CreatureSpace space, EncounterSite site, Vector2 at, float? feet, int order)
+    private Creature Come(HerdRecord record, WildlifeKind kind, CreatureSpace space, EncounterSite site, Vector2 at, float? feet, int order)
     {
         ActorOrigin origin = Wildlife!.NextOf(record, [.. about.Where(creature => creature.Hunter.Record.Key == record.Key).Select(creature => creature.Hunter.Member.Number)]);
         string place = actors.PlaceOf(space);
@@ -795,6 +795,7 @@ internal sealed partial class CreatureModule : IProductModule
         actor.Add(new Strikable(reach => Found(creature, reach)));
         about.Add(creature);
         actors.Roster.Sleep(creature.Who);
+        return creature;
     }
 
     private bool TryGet(int id, [NotNullWhen(true)] out Creature? creature)
@@ -1318,7 +1319,13 @@ internal sealed partial class CreatureModule : IProductModule
                     if (!routed) ambushRefused.Add(column);
                     return routed;
                 },
-                (at, site) => Come(new HerdRecord($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, at, 1) { Passing = true }, hunter, walking, site, at, null, 0));
+                (at, site) =>
+                {
+                    // It knows that somebody is here: one with a tree or a hill between goes and looks (#12746).
+                    Creature comes = Come(new HerdRecord($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, at, 1) { Passing = true }, hunter, walking, site, at, null, 0);
+                    comes.Behavior = comes.Behavior with { State = CreatureState.Alert };
+                    comes.LastSeen = feet;
+                });
             ambushWaiting -= placed;
             ambushPlaced += placed;
         }
