@@ -712,21 +712,25 @@ string pair = EnginePair(repo);
 
     EngineTerrainDraws draws = EngineTerrainDraws.Shared;
     TerrainRecipe recipe = configuration.CreateRecipe(draws, map);
+    // Full terrainFingerprint (including chunk voxels and PoiStructures catalogue) is kept for provenance;
+    // the tile cache identity uses a placement-specific runtime draw probe (R12640-3) so voxel-only structure
+    // material edits (e.g. PoiStructures vantage lamp) keep the 2-hour crossing cache warm while any KeyedRng
+    // or placement change still busts it.
     ulong terrainFingerprint = TerrainGenerationFingerprint.Compute(configuration.CreateRecipe(draws, map), TerrainGenerationFingerprint.Startup);
-    // Tile cache identity (#12640): keyed on seed, size, map & live terrain fingerprints (catching any Engine KeyedRng
-    // change automatically), and TileStamp (only sources that actually feed WorldExport.Tile) — independent of enginePair,
-    // town JSON, cave-interior dressing, and unrelated gameplay/UI files so Engine bumps keep the 2-hour cache warm.
-    string identity = Hash($"{seed}|{size}|{map.Fingerprint:x16}|{terrainFingerprint:x16}|{GoldenSeedSource.TileStamp:x16}");
+    ulong placementDraws = PlacementDrawFingerprint(recipe, draws);
+    string identity = Hash($"{seed}|{size}|{map.Fingerprint:x16}|{placementDraws:x16}|{GoldenSeedSource.TileStamp:x16}");
     string tileCache = Path.Combine(cacheRoot, identity, "tiles");
     Directory.CreateDirectory(tileCache);
     // What made the cache: the generator version decides whether an earlier identity's tiles can be carried.
     File.WriteAllText(Path.Combine(cacheRoot, identity, "identity.json"), new JsonObject
     {
         ["generatorVersion"] = configuration.GeneratorVersion, ["map"] = map.Fingerprint.ToString("x16", CultureInfo.InvariantCulture),
-        ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture), ["sources"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
+        ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture),
+        ["placementDraws"] = placementDraws.ToString("x16", CultureInfo.InvariantCulture),
+        ["sources"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
         ["stamps"] = LayerStamps(), ["enginePair"] = pair,
     }.ToJsonString());
-    Log($"generator identity {identity} (terrain {terrainFingerprint:x16}, tileStamp {GoldenSeedSource.TileStamp:x16}, geoStamp {GoldenSeedSource.GeographyStamp:x16}, pair {pair})");
+    Log($"generator identity {identity} (placementDraws {placementDraws:x16}, terrain {terrainFingerprint:x16}, tileStamp {GoldenSeedSource.TileStamp:x16}, geoStamp {GoldenSeedSource.GeographyStamp:x16}, pair {pair})");
 
     // The towns as the game seats them: on the recipe's continuous ground (Towns.cs, TownGroundAt).
     TownContent townContent = TownContent.Read(TownContentFiles(repo));
@@ -1109,7 +1113,9 @@ string pair = EnginePair(repo);
         ["identity"] = new JsonObject
         {
             ["key"] = identity, ["map"] = map.Fingerprint.ToString("x16", CultureInfo.InvariantCulture),
-            ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture), ["sources"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
+            ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture),
+            ["placementDraws"] = placementDraws.ToString("x16", CultureInfo.InvariantCulture),
+            ["sources"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
             ["stamps"] = LayerStamps(),
         },
         ["cache"] = new JsonObject
@@ -1448,6 +1454,7 @@ static bool CheckLayerStamps(Action<string> log)
     Require(tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/UndergroundPlan.cs"), "TileInputs missing UndergroundPlan.cs");
     Require(tile.Contains("content/game/flora/catalog.json"), "TileInputs missing flora/catalog.json");
     Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/CaveInterior.cs"), "TileInputs must not include CaveInterior.cs");
+    Require(!tile.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/PoiStructures.cs"), "TileInputs must not include PoiStructures.cs");
     Require(!tile.Contains("src/CraftSurvive.Game/Modules/World/WorldExport.cs"), "TileInputs must not include non-tile WorldExport.cs");
     Require(!tile.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "TileInputs must not include content/game/towns/");
     Require(!tile.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "TileInputs must not include Modules/Towns/");
@@ -1455,7 +1462,11 @@ static bool CheckLayerStamps(Action<string> log)
     Require(!tile.Any(p => p.Contains("/Modules/Player/", StringComparison.Ordinal)), "TileInputs must not include Modules/Player/");
     Require(!tile.Contains("Directory.Build.props"), "TileInputs must not include Directory.Build.props");
 
-    // TownsStamp: Towns sources + town JSON + town exporters, isolated from Dungeons and CaveInterior.
+    // TownsStamp (R12640-4): Towns sources + town JSON + town exporters + walked karst/underground plan, isolated from Dungeons and CaveInterior.
+    Require(towns.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/PlannedUnderground.cs"), "TownsInputs missing PlannedUnderground.cs");
+    Require(towns.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/UndergroundPlan.cs"), "TownsInputs missing UndergroundPlan.cs");
+    Require(towns.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/UndergroundNetworks.cs"), "TownsInputs missing UndergroundNetworks.cs");
+    Require(towns.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/DeepDrains.cs"), "TownsInputs missing DeepDrains.cs");
     Require(towns.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "TownsInputs missing Modules/Towns/");
     Require(towns.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "TownsInputs missing content/game/towns/");
     Require(towns.Contains("authoring/tools/golden-seed/TownCensus.cs"), "TownsInputs missing TownCensus.cs");
@@ -1470,9 +1481,13 @@ static bool CheckLayerStamps(Action<string> log)
     Require(!cave.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "CaveInputs must not include content/game/towns/");
     Require(!cave.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "CaveInputs must not include Modules/Towns/");
 
-    // UndergroundStamp and ReliefStamp: include their own exporters, isolated from Towns, Dungeons, and CaveInterior.
+    // UndergroundStamp and ReliefStamp (R12640-4): include their own exporters + PlannedUnderground/karst plan, isolated from Towns, Dungeons, and CaveInterior.
     Require(underground.Contains("authoring/tools/golden-seed/UndergroundExport.cs"), "UndergroundInputs missing UndergroundExport.cs");
     Require(relief.Contains("authoring/tools/golden-seed/ReliefExport.cs"), "ReliefInputs missing ReliefExport.cs");
+    Require(relief.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/PlannedUnderground.cs"), "ReliefInputs missing PlannedUnderground.cs");
+    Require(relief.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/UndergroundPlan.cs"), "ReliefInputs missing UndergroundPlan.cs");
+    Require(relief.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/UndergroundNetworks.cs"), "ReliefInputs missing UndergroundNetworks.cs");
+    Require(relief.Contains("src/CraftSurvive.Game/Modules/WorldGen/Walked/DeepDrains.cs"), "ReliefInputs missing DeepDrains.cs");
     Require(!underground.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal) || p.Contains("/Modules/Towns/", StringComparison.Ordinal) || p.Contains("/Modules/Dungeons/", StringComparison.Ordinal) || p.EndsWith("/CaveInterior.cs", StringComparison.Ordinal)),
         "UndergroundInputs must not include Towns, Dungeons, or CaveInterior");
     Require(!relief.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal) || p.Contains("/Modules/Towns/", StringComparison.Ordinal) || p.Contains("/Modules/Dungeons/", StringComparison.Ordinal) || p.EndsWith("/CaveInterior.cs", StringComparison.Ordinal)),
@@ -1523,6 +1538,61 @@ static bool CheckLayerStamps(Action<string> log)
     log($"layer stamps check: {(ok ? "PASS" : "FAIL")} (geo={GoldenSeedSource.GeographyStamp:x16}/{geo.Count} macro={GoldenSeedSource.MacroDrainageStamp:x16}/{macro.Count} tile={GoldenSeedSource.TileStamp:x16}/{tile.Count} towns={GoldenSeedSource.TownsStamp:x16}/{towns.Count} ug={GoldenSeedSource.UndergroundStamp:x16}/{underground.Count} cave={GoldenSeedSource.CaveStamp:x16}/{cave.Count} relief={GoldenSeedSource.ReliefStamp:x16}/{relief.Count})");
     foreach (string problem in problems) log("  ERROR: " + problem);
     return ok;
+}
+
+static ulong PlacementDrawFingerprint(TerrainRecipe recipe, ITerrainDraws draws)
+{
+    // Placement-specific runtime KeyedRng & site/crossing probe (#12640 R12640-3): catches any Engine KeyedRng
+    // or placement change without hashing voxel chunks or PoiStructures voxel materials.
+    const ulong FnvOffsetBasis = 14695981039346656037UL;
+    const ulong FnvPrime = 1099511628211UL;
+    static ulong Mix(ulong h, ulong value)
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes, value);
+        foreach (byte b in bytes) h = unchecked((h ^ b) * FnvPrime);
+        return h;
+    }
+
+    TerrainGeneratorContract contract = recipe.Contract;
+    ulong hash = FnvOffsetBasis;
+    hash = Mix(hash, contract.Version);
+    hash = Mix(hash, contract.Seed);
+    hash = Mix(hash, (ulong)contract.Extent);
+    hash = Mix(hash, TerrainGeneratorContract.PoiSeedVersion);
+    hash = Mix(hash, TerrainGeneratorContract.CrossingSeedVersion);
+
+    string[] poiPurposes = ["poi.present", "poi.offset.x", "poi.offset.z", "poi.kind", "poi.height", "poi.variant"];
+    string[] crossingPurposes = ["crossing.present", "crossing.pick", "crossing.row", "crossing.column"];
+    const long ProbeRadius = 2;
+    for (long cx = -ProbeRadius; cx <= ProbeRadius; cx++)
+    for (long cz = -ProbeRadius; cz <= ProbeRadius; cz++)
+    {
+        foreach (string p in poiPurposes)
+            hash = Mix(hash, (ulong)contract.DrawLong(draws, p, cx, cz, 0, PoiConstants.DistributionDrawScale - 1, TerrainGeneratorContract.PoiSeedVersion));
+        foreach (string p in crossingPurposes)
+            hash = Mix(hash, (ulong)contract.DrawLong(draws, p, cx, cz, 0, PoiConstants.DistributionDrawScale - 1, TerrainGeneratorContract.CrossingSeedVersion));
+
+        PoiSite[] sites = [.. recipe.Placement.SitesAt(cx, cz)];
+        hash = Mix(hash, (ulong)sites.Length);
+        foreach (PoiSite site in sites)
+        {
+            foreach (long value in (ReadOnlySpan<long>)[site.CellX, site.CellZ, (long)site.Kind, site.X, site.Z, site.Ground, site.Height, site.Variant, site.Aspect])
+                hash = Mix(hash, (ulong)value);
+        }
+
+        if (recipe.Crossings.SiteAt(cx, cz) is CrossingSite crossing)
+        {
+            foreach (long value in (ReadOnlySpan<long>)[crossing.CellX, crossing.CellZ, crossing.FromX, crossing.FromZ, crossing.ToX, crossing.ToZ, crossing.DeckY, crossing.AlongX ? 1 : 0, (long)crossing.Style])
+                hash = Mix(hash, (ulong)value);
+        }
+        else
+        {
+            hash = Mix(hash, 0);
+        }
+    }
+
+    return hash;
 }
 
 static void Log(string text) => Console.WriteLine(text);

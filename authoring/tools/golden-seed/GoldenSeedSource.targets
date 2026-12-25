@@ -161,7 +161,9 @@
       <_MacroDrainageSource Include="$(ProductModules)WorldGen/Walked/CanyonGates.cs" />
       <_MacroDrainageSource Include="$(ProductModules)WorldGen/Walked/DeepDrains.cs" />
 
-      <!-- Narrow Layer 3 walked ground / column inputs (no CaveInterior, no voxel structure builders, no Towns, no Dungeons). -->
+      <!-- Narrow Layer 3 walked ground / column inputs (includes PlannedUnderground & karst plan because
+           TerrainRecipe.ContinuousHeight / SurfaceAt / WaterSurfaceAt call PlannedUnderground.KarstGround, #12640 R12640-4).
+           Explicitly excludes CaveInterior.cs, voxel structure builders (PoiStructures, etc.), Towns, and Dungeons. -->
       <_WalkedGroundSource Include="@(_GeoProductSource)" />
       <_WalkedGroundSource Include="../../../content/game/flora/catalog.json" />
       <_WalkedGroundSource Include="$(ProductModules)Content/BlockId.cs" />
@@ -179,9 +181,17 @@
       <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/Forest.cs" />
       <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/FloraCatalog.cs" />
       <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/FarmFields.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/CaveUnderground.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/PlannedCaves.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/PlannedUnderground.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/UndergroundPlan.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/UndergroundNetworks.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/CanyonGates.cs" />
+      <_WalkedGroundSource Include="$(ProductModules)WorldGen/Walked/DeepDrains.cs" />
 
-      <!-- Tile placement cache inputs (#12640 R12640-2): ONLY the walked placement/underground-plan sources and WorldExport.Tile.cs.
-           Explicitly excludes CaveInterior.cs, non-tile WorldExport.cs, voxel/mesh builders, Towns, Dungeons, Player, and Directory.Build.props. -->
+      <!-- Tile placement cache inputs (#12640 R12640-2, R12640-3): ONLY walked ground + placement/crossing/underground-plan
+           sources and WorldExport.Tile.cs. Explicitly excludes CaveInterior.cs, PoiStructures.cs, non-tile WorldExport.cs,
+           voxel/mesh builders, Towns, Dungeons, Player, and Directory.Build.props. -->
       <_TileWalkedSource Include="@(_WalkedGroundSource)" />
       <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/PoiConstants.cs" />
       <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/PoiKind.cs" />
@@ -190,18 +200,11 @@
       <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/CrossingDistribution.cs" />
       <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/CrossingPlacement.cs" />
       <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/CrossingLayout.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/CaveUnderground.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/PlannedCaves.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/PlannedUnderground.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/UndergroundPlan.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/UndergroundNetworks.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/CanyonGates.cs" />
-      <_TileWalkedSource Include="$(ProductModules)WorldGen/Walked/DeepDrains.cs" />
 
       <_TileSource Include="@(_TileWalkedSource)" />
       <_TileSource Include="$(ProductModules)World/WorldExport.Tile.cs" />
 
-      <!-- Towns export inputs: walked ground + Towns product sources + town content JSON + town exporters. -->
+      <!-- Towns export inputs: walked ground (incl. PlannedUnderground/karst) + Towns product sources + town content JSON + town exporters. -->
       <_TownsSource Include="@(_WalkedGroundSource)" />
       <_TownsSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Replace('\','/').Contains('/src/CraftSurvive.Game/Modules/Towns/'))" />
       <_TownsSource Include="$(ProductModules)World/TownExport.cs" />
@@ -210,11 +213,6 @@
 
       <!-- Underground plan export inputs (town sample labels from places.json are hashed at runtime into the cache key). -->
       <_UndergroundSource Include="@(_WalkedGroundSource)" />
-      <_UndergroundSource Include="$(ProductModules)WorldGen/Walked/UndergroundPlan.cs" />
-      <_UndergroundSource Include="$(ProductModules)WorldGen/Walked/UndergroundNetworks.cs" />
-      <_UndergroundSource Include="$(ProductModules)WorldGen/Walked/PlannedUnderground.cs" />
-      <_UndergroundSource Include="$(ProductModules)WorldGen/Walked/CanyonGates.cs" />
-      <_UndergroundSource Include="$(ProductModules)WorldGen/Walked/DeepDrains.cs" />
       <_UndergroundSource Include="UndergroundExport.cs" />
 
       <!-- Cave-interior generation and CMS cave/system view cache inputs (owns CaveInterior.cs and Dungeons/*.cs). -->
@@ -226,11 +224,8 @@
       <_CaveSource Include="$(ProductModules)Player/PlayerConstants.cs" />
       <_CaveSource Include="CaveView.cs;SystemView.cs" />
 
-      <!-- Walked relief export inputs. -->
+      <!-- Walked relief export inputs (incl. PlannedUnderground/karst via _WalkedGroundSource, R12640-4). -->
       <_ReliefSource Include="@(_WalkedGroundSource)" />
-      <_ReliefSource Include="$(ProductModules)WorldGen/Walked/UndergroundPlan.cs" />
-      <_ReliefSource Include="$(ProductModules)WorldGen/Walked/CanyonGates.cs" />
-      <_ReliefSource Include="$(ProductModules)WorldGen/Walked/DeepDrains.cs" />
       <_ReliefSource Include="ReliefExport.cs" />
     </ItemGroup>
 
