@@ -166,6 +166,9 @@ internal sealed class Arena : IDisposable
     /// <param name="up">How far over the hall's floor.</param>
     internal void Jump(float x, float z, float up = 0) => grounds.Call(_ => Player.MoveWithinSeparateSpace(space.At(x, z) + (up * Vector3.UnitY)));
 
+    /// <summary>Every creature of the hall is gone.</summary>
+    internal void Clear() => grounds.Call(_ => Creatures.ClearSpace(space));
+
     /// <summary>One of the creatures is somewhere else on the hall's floor at once.</summary>
     internal void Shift(CreatureModule.SeenCreature one, float x, float z) => Creatures.Shift(one, new Vector2(x, z));
 

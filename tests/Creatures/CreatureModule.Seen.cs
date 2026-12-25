@@ -40,6 +40,13 @@ internal sealed partial class CreatureModule
         creature.Hunter.Member.Position = to;
     }
 
+    /// <summary>A wall runner's drops: whether it is falling onto someone now, how high it is, how many it began and how many hit.</summary>
+    internal (bool Falling, float Height, long Begun, long Hit) SeenDrop(SeenCreature one)
+    {
+        Creature creature = about.Single(creature => creature.Id == one.Number);
+        return creature.Crawler is Crawler crawler ? (crawler.Dropping, SpaceOf(creature).ToWorld(crawler.Local).Y, crawler.Drops, crawler.DropsLanded) : default;
+    }
+
     /// <summary>What stands or hangs about that isn't a creature: seals and how far grown, shut bowers, clouds of spores.</summary>
     internal IReadOnlyList<(string What, string Now)> SeenAround() =>
     [

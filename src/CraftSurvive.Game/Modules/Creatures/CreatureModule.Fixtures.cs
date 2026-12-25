@@ -65,6 +65,8 @@ internal sealed partial class CreatureModule
 
         bool sameFloor = Math.Abs(feet.Y - StandingAt(creature)) <= CreatureSimulation.MeleeHeightMetres;
         double metres = sameFloor ? CreatureSimulation.PlanarDistance(creature.Position, feet) : double.PositiveInfinity;
+        // It reaches nobody through a wall (#12708).
+        if (metres <= fixture.ReachMetres + FixtureRules.LashSlackMetres && !HasClearLineToPlayer(creature)) metres = double.PositiveInfinity;
         bool holds = player.Hazards.SeizedBy == creature.Id;
         bool brokeFree = state.Phase == FixturePhase.Acting && fixture.Act == FixtureAct.Seizes && !holds && player.Hazards.TakeBrokeFree();
         bool struck = state.StruckPending;

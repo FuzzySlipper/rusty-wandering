@@ -254,7 +254,9 @@ internal sealed partial class CreatureModule
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
         bool canBeHit = creature.Foe is not null || player.Vitals.MayBeHurt;
         string whom = creature.Foe is Creature foe ? $"{foe.Kind.Name} {foe.Id}" : "the player";
-        if (canBeHit && CrawlRules.DropLands(CrawlRules.ToBody(at, quarryFeet, QuarryHeight(creature)), creature.Kind.ReachMetres))
+        // They may have got round a corner while it fell (R12708-1).
+        if (canBeHit && CrawlRules.DropLands(CrawlRules.ToBody(at, quarryFeet, QuarryHeight(creature)), creature.Kind.ReachMetres)
+            && (creature.Foe is null ? HasClearLineToPlayer(creature) : HasClearLine(creature, creature.Foe)))
         {
             AttackProfile bite = creature.Kind.Attack;
             crawler.DropsLanded++;

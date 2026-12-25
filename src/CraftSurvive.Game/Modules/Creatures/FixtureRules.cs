@@ -50,7 +50,7 @@ internal enum FixtureEffect
 }
 
 /// <summary>What a fixture senses this step: all read before it decides.</summary>
-/// <param name="PlayerMetres">How far the player stands from its middle, across the ground; infinity on another floor.</param>
+/// <param name="PlayerMetres">How far the player stands from its middle, across the ground; infinity on another floor or behind a wall.</param>
 /// <param name="SeesPlayer">The Engine's perception: a vessel acts only on a player it sees.</param>
 /// <param name="PlayerCanBeHit">The player is up and not just risen.</param>
 /// <param name="Struck">A blow landed on it since it last decided.</param>

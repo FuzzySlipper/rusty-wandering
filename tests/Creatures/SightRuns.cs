@@ -24,6 +24,11 @@ internal static class SightRuns
         ("S-bite", arena => Bite(arena, "reaper")),
         ("S-bite-hears", arena => Bite(arena, Hears)),
         ("S-bite-foe", BiteFoe),
+        ("S-drop", arena => Drop(arena, kind: null)),
+        ("S-drop-foe", arena => Drop(arena, kind: "hummock")),
+        ("S-seizes", arena => Reaches(arena, "niche-unfolder")),
+        ("S-stings", arena => Reaches(arena, "vault-filter")),
+        ("S-shuts", arena => Reaches(arena, "folding-bower")),
         ("S-hears", Heard),
     ];
 
@@ -143,6 +148,65 @@ internal static class SightRuns
             Check.Equal(health, Of("hummock").Health, $"bite {bites + 1} doesn't reach through the wall");
             arena.Shift(Of("hummock"), AlongWall, NearSide - 2.5f);
         }
+    }
+
+    /// <summary>
+    /// A wall runner that drops from the ceiling hits nobody who has got behind the wall while it fell, and somebody as near to
+    /// it in the open (R12708-1).
+    /// </summary>
+    /// <param name="kind">The kind it drops onto; null for the player.</param>
+    private static void Drop(Arena arena, string? kind)
+    {
+        const string Runner = "wall-runner";
+        const float Lands = 59.5f, Under = 58.6f, Apart = 1.9f, JustOver = 1.5f;
+        foreach ((float to, bool hits, string where) in new[] { (Lands + Apart, false, "behind the wall"), (Lands - Apart, true, "in the open") })
+        {
+            CreatureModule.SeenCreature Of(string which) => arena.Seen.Single(one => one.Kind == which);
+            void Put(float z)
+            {
+                if (kind is null) arena.Jump(AlongWall, z);
+                else arena.Shift(Of(kind), AlongWall, z);
+            }
+
+            arena.Jump(40, 40);
+            if (kind is not null)
+            {
+                arena.Unseen(600);
+                arena.Place(kind, AlongWall, Under, start: Up);
+            }
+
+            arena.Place(Runner, AlongWall, Lands, start: AtRest);
+            // It takes hold of the ceiling before anyone is near.
+            arena.Advance();
+            if (kind is null)
+            {
+                // The hall's ceiling is higher than one at rest looks down.
+                arena.Jump(AlongWall, Under);
+                arena.Rouse();
+            }
+
+            // The moment before it lands, so that it has no time to think again.
+            bool Landing() => arena.Creatures.SeenDrop(Of(Runner)) is { Falling: true } drop && drop.Height < arena.Player.WorldFeetPosition.Y + JustOver;
+            Check.That(arena.Stand(20, until: Landing), $"it drops: {How(arena)}");
+            Put(to);
+            arena.Stand(5, until: () => !arena.Creatures.SeenDrop(Of(Runner)).Falling);
+            (_, _, long begun, long hit) = arena.Creatures.SeenDrop(Of(Runner));
+            Check.Equal((1L, hits ? 1L : 0L), (begun, hit), $"it lands on nobody but the one it can reach, {where}: {How(arena)}");
+            arena.Clear();
+        }
+    }
+
+    /// <summary>What is rooted reaches nobody through the wall, and somebody as near to it on its own side.</summary>
+    private static void Reaches(Arena arena, string kind)
+    {
+        const float Rooted = 59.95f, Apart = 1.45f;
+        string Acts() => $"{Only(arena).Does} {arena.Player.Hazards.SeizedBy} {arena.Player.Vitals.State.Health}";
+        arena.Jump(AlongWall, Rooted + Apart);
+        arena.Place(kind, AlongWall, Rooted);
+        string still = Acts();
+        Check.That(!arena.Stand(6, until: () => Acts() != still), $"the {kind} does nothing to a player behind the wall: {How(arena)}");
+        arena.Jump(AlongWall, Rooted - Apart);
+        Check.That(arena.Stand(6, until: () => arena.Player.Vitals.State.Health < arena.Player.Vitals.MaximumHealth || arena.Player.Hazards.SeizedBy is not null), $"it does on its own side: {How(arena)}");
     }
 
     /// <summary>What hunts by hearing comes for a player it can't see.</summary>

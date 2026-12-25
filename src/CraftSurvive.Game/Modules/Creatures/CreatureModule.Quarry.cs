@@ -225,13 +225,29 @@ internal sealed partial class CreatureModule
     {
         CreatureSpace space = SpaceOf(creature);
         Vector3 eye = CrawlerEye(creature) ?? space.ToLocal(creature.Position.X, StandingAt(creature) + EyeHeightMetres, creature.Position.Y);
-        Vector3 way = space.ToLocal(ChestOf(foe).Chest) - eye;
+        return IsOpen(space, eye, space.ToLocal(ChestOf(foe).Chest)) && (seals.Count == 0 || !SealedOff(creature, Feet(foe)));
+    }
+
+    /// <summary>
+    /// Whether nothing of the world stands between a creature and the player's middle, or their eyes, and no whole seal (#12708).
+    /// For what strikes by nearness alone: a bite goes by what the creature sees.
+    /// </summary>
+    private bool HasClearLineToPlayer(Creature creature)
+    {
+        CreatureSpace space = SpaceOf(creature);
+        Vector3 from = CrawlerEye(creature) ?? space.ToLocal(creature.Position.X, StandingAt(creature) + EyeHeightMetres, creature.Position.Y);
+        return (IsOpen(space, from, space.ToLocal(player.WorldPosition)) || IsOpen(space, from, space.ToLocal(player.WorldEyePosition)))
+            && (seals.Count == 0 || !SealedOff(creature, player.WorldFeetPosition));
+    }
+
+    /// <summary>Whether nothing of the world stands between two points of a space, both in its own metres.</summary>
+    private bool IsOpen(CreatureSpace space, Vector3 from, Vector3 to)
+    {
+        Vector3 way = to - from;
         float metres = way.Length();
-        if (metres < LeastLineMetres) return true;
-        SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(space.Session, eye, way / metres, metres,
+        return metres < LeastLineMetres || !engine.Spatial.CastRay(new SpatialRaycastRequest(space.Session, from, way / metres, metres,
             new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
-            ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty));
-        return !hit.Present && (seals.Count == 0 || !SealedOff(creature, Feet(foe)));
+            ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty)).Present;
     }
 
     /// <summary>Nothing stands between two this near one another.</summary>
