@@ -116,12 +116,62 @@ internal static class Step2Runs
             "KeyV toggles ReadyWeapon and never opens Command Radial (#11308)");
         input.Consume([InputEvents.Key(KeyboardControl.KeyV, InputEdge.Released)], StepDt);
 
-        // Also verify KeyX through real CraftSurviveProduct.Update increments radialOpenSequence & clears input.
+        // Also verify KeyX, MenuOpen context switching, and Start unpause through real CraftSurviveProduct.Update (R12727-1).
         using (ProductHarness harness = new())
         {
+            Check.Equal(WanderingControls.Afoot, harness.Product.ProbePlayer.InputState.LiveSet,
+                "live gameplay runs in Afoot context set");
             harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
             harness.Update(InputEvents.Key(KeyboardControl.KeyX, InputEdge.Pressed));
-            Check.Equal(1L, harness.Product.ProbeRadialOpenSequence, "KeyX opens Command Radial through CraftSurviveProduct.Update (#11308)");
+            harness.Update(InputEvents.Key(KeyboardControl.KeyX, InputEdge.Released));
+            Check.Equal(1L, harness.Product.ProbeRadialOpenSequence,
+                "KeyX opens Command Radial through shared WanderingActions -> RequestRadialOpen (#11308, R12727-1)");
+
+            // Pause via Start (Button9) -> switches context set to MenuOpen; play actions (KeyX/Y/Select) are inactive.
+            harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
+            Check.That(harness.Product.ProbePaused, "Start (Button9) pauses gameplay through shared Pause control");
+            harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+            Check.Equal(WanderingControls.MenuOpen, harness.Product.ProbePlayer.InputState.LiveSet,
+                "paused menu selects WanderingControls.MenuOpen context set (R12727-1)");
+
+            harness.Update(
+                InputEvents.Key(KeyboardControl.KeyX, InputEdge.Pressed),
+                InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Pressed),
+                InputEvents.ControllerButton(ControllerButton.Button8, InputEdge.Pressed));
+            Check.Equal(1L, harness.Product.ProbeRadialOpenSequence,
+                "radial controls are blocked while WanderingControls.MenuOpen is active (R12727-1)");
+
+            // Press Start (Button9) again inside MenuOpen -> ConsumeMenuControls resumes play & returns to Afoot.
+            harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
+            Check.That(!harness.Product.ProbePaused, "Start (Button9) inside MenuOpen unpauses gameplay (R12727-1)");
+            harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+            Check.Equal(WanderingControls.Afoot, harness.Product.ProbePlayer.InputState.LiveSet,
+                "resuming from pause switches context set back to Afoot (R12727-1)");
+
+            // Verify Climb (KeyF) dispatches through shared WanderingActions pre-step on ClimbHall wall (R12727-1).
+            harness.Call(p => p.ProbePlayer.LookTo(0d, 0d));
+            harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
+            for (int i = 0; i < 45; i++)
+                harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+            harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
+            harness.Update(InputEvents.Key(KeyboardControl.KeyF, InputEdge.Pressed));
+            Check.That(harness.Product.ProbePlayer.ClimbState.Held,
+                "KeyF dispatches Climb through shared WanderingActions pre-step onto the ClimbHall wall (R12727-1)");
+            harness.Update(InputEvents.Key(KeyboardControl.KeyF, InputEdge.Released));
+        }
+
+        // Verify retired prototype key hints are absent from all debug room descriptions & markers (R12727-2).
+        foreach (DebugRoomSpec lab in DebugRoomCatalog.All)
+        {
+            Check.That(!lab.Description.Contains("(L)", StringComparison.OrdinalIgnoreCase),
+                $"room '{lab.Id}' description must not advertise retired (L) key (R12727-2)");
+            DebugRoomBlueprint bp = lab.BuildBlueprint();
+            foreach (DebugRoomMarker marker in bp.Markers)
+            {
+                Check.That(!marker.Label.Contains("PRESS F", StringComparison.OrdinalIgnoreCase)
+                    && !marker.Label.Contains("PRESS L", StringComparison.OrdinalIgnoreCase),
+                    $"room '{lab.Id}' marker '{marker.Label}' must not advertise retired F/L prototype keys (R12727-2)");
+            }
         }
 
         // Fix B: Sub-step jump (Pressed + Released within the same update) is preserved via JumpPressed.
@@ -344,7 +394,29 @@ internal static class Step2Runs
             $"words 'dig down' starts pickaxe swing aimed downward ({downDig})");
         for (int i = 0; i < 55; i++) session.StepPlay();
 
-        // 6. Early-strike buffer via Presses: pressing Primary slightly before swing ends buffers & fires once idle!
+        // 6a. R12727-4: Quick pickaxe tap+release during recovery (0.15 s left inside the 0.30 s Presses buffer)
+        // fires EXACTLY ONE follow-up swing once recovery finishes, and NO further repeats!
+        stage.Call(_ => session.Player.LookTo(0d, 0d));
+        int pickaxeBeforeBuffer = session.Combat.Swing.SwingCount;
+        session.StepPlay(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed));
+        session.StepPlay(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.Equal(pickaxeBeforeBuffer + 1, session.Combat.Swing.SwingCount, "pickaxe swing #1 begins on tap");
+        // Pickaxe swing = 0.28 + 0.14 + 0.36 = 0.78 s (~47 frames at 60 Hz). Step to frame 38 (~0.15 s left in recovery).
+        for (int i = 0; i < 36; i++) session.StepPlay();
+        Check.That(session.Combat.Swing.Busy, "pickaxe is still in recovery with ~0.15 s remaining (R12727-4)");
+        session.StepPlay(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed));
+        session.StepPlay(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.Equal(pickaxeBeforeBuffer + 1, session.Combat.Swing.SwingCount,
+            "buffered pickaxe tap waits until recovery completes (R12727-4)");
+        Check.That(!session.Combat.IsHoldingDig, "pickaxe hold flag is cleared immediately on release (R12727-4)");
+        for (int i = 0; i < 20; i++) session.StepPlay();
+        Check.Equal(pickaxeBeforeBuffer + 2, session.Combat.Swing.SwingCount,
+            "buffered pickaxe tap fires exactly one follow-up swing when recovery finishes (R12727-4)");
+        for (int i = 0; i < 60; i++) session.StepPlay();
+        Check.Equal(pickaxeBeforeBuffer + 2, session.Combat.Swing.SwingCount,
+            "released buffered pickaxe tap stops after that one follow-up with zero further repeats (R12727-4)");
+
+        // 6b. Early-strike buffer via Presses for blade as well: pressing KeyJ slightly before swing ends buffers & fires once idle.
         stage.Call(_ => session.Combat.SelectWeaponFromCommand(WeaponCatalog.BladeId));
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed));
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Released));
@@ -359,15 +431,91 @@ internal static class Step2Runs
         Check.Equal(swingStartCount + 1, session.Combat.Swing.SwingCount,
             "Presses early-strike buffer fires the buffered strike as soon as swing finishes (#12727)");
 
-        // 7. Words grammar for spot actions (`place wall`, `place floor`, `place torch`, `undo`).
+        // 7. Words grammar for spot actions including material-first and dimensioned forms (R12727-3).
         Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place wall")),
             "'place wall' refuses without a build tool in hand");
+        Check.Equal(new SpotPlacementRequest("wall", null, 1, 1, null), session.Actions.Unified.LastPlacementRequest,
+            "'place wall' parses default 1x1 wall");
+
+        Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place stone wall")),
+            "'place stone wall' reaches missing-tool refusal (R12727-3)");
+        Check.Equal(new SpotPlacementRequest("wall", "stone", 1, 1, null), session.Actions.Unified.LastPlacementRequest,
+            "'place stone wall' preserves material-first form (R12727-3)");
+
+        Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place 3x3 floor")),
+            "'place 3x3 floor' reaches missing-tool refusal (R12727-3)");
+        Check.Equal(new SpotPlacementRequest("floor", null, 3, 3, null), session.Actions.Unified.LastPlacementRequest,
+            "'place 3x3 floor' preserves 3x3 dimensions (R12727-3)");
+
+        Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place 4x2 wall")),
+            "'place 4x2 wall' reaches missing-tool refusal (R12727-3)");
+        Check.Equal(new SpotPlacementRequest("wall", null, 4, 2, null), session.Actions.Unified.LastPlacementRequest,
+            "'place 4x2 wall' preserves width=4 height=2 (R12727-3)");
+
+        Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place stone 4x2 wall ahead")),
+            "'place stone 4x2 wall ahead' reaches missing-tool refusal (R12727-3)");
+        Check.Equal(new SpotPlacementRequest("wall", "stone", 4, 2, "ahead"), session.Actions.Unified.LastPlacementRequest,
+            "'place stone 4x2 wall ahead' preserves material, both dimensions, and direction (R12727-3)");
+
         Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place floor stone 2")),
             "'place floor stone 2' refuses without a build tool in hand");
+        Check.Equal(new SpotPlacementRequest("floor", "stone", 2, 2, null), session.Actions.Unified.LastPlacementRequest,
+            "'place floor stone 2' preserves square floor dimension");
+
         Check.Equal($"refused: {WanderingActions.NoTorchRefusal}", stage.Call(_ => session.Actions.ExecuteWords("place torch")),
             "'place torch' refuses when carrying no torch");
         Check.Equal($"refused: {WanderingActions.NothingToUndoRefusal}", stage.Call(_ => session.Actions.ExecuteWords("undo")),
             "'undo' refuses cleanly when nothing has been built");
+
+        // 8. R12727-5: A pickaxe swing that strikes a creature standing against a diggable wall must NOT excavate
+        // the backing voxel on subsequent active ticks of the same swing!
+        using (ProductHarness combatWallHarness = new())
+        {
+            TerrainVoxelAddress backingWall = default;
+            combatWallHarness.Call(p =>
+            {
+                p.ProbePlayer.EnterDebugRoom(DigHall);
+                p.ProbePlayer.LookTo(0d, 0d);
+                int slot = p.ProbeInventory.Held().First(s => s.Item == ItemCatalog.Pickaxe).Slot;
+                p.ProbeInventory.Equip(slot);
+                DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+                p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(10f, 10f), new Vector2(22f, 22f));
+                int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", room.ToSession(new Vector3(16f, 2f, 15.35f)), 1, "idle");
+                Check.Equal(1, spawned, "spawned passive gaunt directly in front of DigHall dirt wall (R12727-5)");
+            });
+            combatWallHarness.Update();
+            combatWallHarness.Update();
+            combatWallHarness.Call(p =>
+            {
+                backingWall = p.ProbePlayer.Aim().Target;
+                Check.Equal((ushort)BlockId.Dirt, p.ProbePlayer.ActiveDebugRoom!.MaterialAt(backingWall),
+                    "backing wall behind gaunt is intact Dirt before pickaxe swing (R12727-5)");
+            });
+
+            // Swing pickaxe across the entire active window (~9 active frames) + recovery.
+            combatWallHarness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed));
+            combatWallHarness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int i = 0; i < 55; i++) combatWallHarness.Update();
+
+            combatWallHarness.Call(p =>
+            {
+                Check.That(p.ProbeCreatures.LastStrike.Length > 0 && !p.ProbeCreatures.LastStrike.Contains("miss", StringComparison.OrdinalIgnoreCase),
+                    $"pickaxe swing landed a melee hit on the creature in front of the wall (strike='{p.ProbeCreatures.LastStrike}') (R12727-5)");
+                Check.Equal((ushort)BlockId.Dirt, p.ProbePlayer.ActiveDebugRoom!.MaterialAt(backingWall),
+                    "backing dirt wall stays completely intact across every active tick after hitting the creature (R12727-5)");
+
+                // Now clear the creature and verify a clean pickaxe swing DOES dig the exact same wall block.
+                p.ProbeCreatures.ClearSpace(p.ProbePlayer.ActiveDebugRoom.CreatureSpace);
+            });
+            combatWallHarness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed));
+            combatWallHarness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int i = 0; i < 55; i++) combatWallHarness.Update();
+            combatWallHarness.Call(p =>
+            {
+                Check.Equal((ushort)BlockId.Air, p.ProbePlayer.ActiveDebugRoom!.MaterialAt(backingWall),
+                    "with the creature gone, the exact same backing wall block digs normally (R12727-5)");
+            });
+        }
 
         // Return to overworld and verify `place torch` needs NO build tool in hand (only a torch in pack) and `undo` works.
         stage.Call(_ => session.Player.ReturnFromSeparateSpace());
@@ -400,45 +548,64 @@ internal static class Step2Runs
 
     internal static void UseKeyAndInteractions(Stage stage)
     {
-        // 1. WanderingUseKey tap vs hold vs LetGo contract (ready for multi-use objects without rework).
-        WanderingUseKey useKey = new();
-        int singleRuns = 0, tapRuns = 0;
-        UseOffer[] singleOffer = [new("boat", "Board boat", () => { singleRuns++; return null; })];
-        UseOffer[] multiOffers =
-        [
-            new("open", "Open chest", () => { tapRuns++; return null; }),
-            new("take", "Take all", () => null),
-        ];
-
-        // Single offer fires immediately on press.
-        (bool actedSingle, _) = useKey.Update(pressed: true, isDown: true, released: false, StepDt, () => singleOffer);
-        Check.That(actedSingle && singleRuns == 1 && !useKey.ShowingList, "single use fires immediately on press");
-        useKey.Update(pressed: false, isDown: false, released: true, StepDt, () => singleOffer);
-
-        // Multi offer: quick tap fires first offer on release.
-        (bool downMulti, _) = useKey.Update(pressed: true, isDown: true, released: false, StepDt, () => multiOffers);
-        Check.That(!downMulti && tapRuns == 0 && !useKey.ShowingList, "multi-use waits on press to distinguish tap from hold");
-        (bool upMulti, _) = useKey.Update(pressed: false, isDown: false, released: true, 0.05f, () => multiOffers);
-        Check.That(upMulti && tapRuns == 1 && !useKey.ShowingList, "quick release on multi-use fires first offer");
-
-        // Multi offer: holding >= HoldForSeconds reveals the full offer list.
-        useKey.Update(pressed: true, isDown: true, released: false, StepDt, () => multiOffers);
-        useKey.Update(pressed: false, isDown: true, released: false, 0.20f, () => multiOffers);
-        Check.That(!useKey.ShowingList, "holding below HoldForSeconds does not open list yet");
-        useKey.Update(pressed: false, isDown: true, released: false, 0.20f, () => multiOffers);
-        Check.That(useKey.ShowingList && useKey.Shown.Count == 2, "holding past HoldForSeconds reveals multi-use list");
-
-        // LetGo cancels pending hold cleanly without firing a tap.
-        useKey.LetGo();
-        useKey.Update(pressed: true, isDown: true, released: false, StepDt, () => multiOffers);
-        useKey.LetGo();
-        useKey.Update(pressed: false, isDown: false, released: true, StepDt, () => multiOffers);
-        Check.Equal(1, tapRuns, "LetGo on focus loss cancels pending tap without firing");
-
-        // 2. #11308 Use key move (KeyE / controller X) across keeper talk, tower gate, and dungeon enter/leave.
         using ActionSession session = new(stage);
         session.WaitForSpawnGround();
 
+        // 1. Real RustyWorlds.Handling.UseKey tap vs hold vs LetGo contract through shared WanderingActions (R12727-1).
+        Check.That(session.Actions.Unified.UseKey.Underlying is RustyWorlds.Handling.UseKey,
+            "WanderingUseKey wraps the real RustyWorlds.Handling.UseKey (R12727-1)");
+
+        Vector3 eyes = new(0f, 1.65f, 0f);
+        Vector3 forward = -Vector3.UnitZ;
+        int singleRuns = 0, tapRuns = 0;
+        UseOffer[] singleOffer = [new("boat", "Board boat", () => { singleRuns++; return "boarded"; })];
+        UseOffer[] multiOffers =
+        [
+            new("open", "Open chest", () => { tapRuns++; return "opened"; }),
+            new("take", "Take all", () => "took all"),
+        ];
+
+        WanderingUseKey useKey = session.Actions.Unified.UseKey;
+
+        // Single offer fires immediately on press via shared WanderingActions.Catalog ("use").
+        (bool actedSingle, string? singleOutcome) = stage.Call(_ => useKey.Update(isDown: true, StepDt, eyes, forward, () => singleOffer));
+        Check.That(actedSingle && singleRuns == 1 && singleOutcome == "boarded" && !useKey.ShowingList,
+            "single use fires immediately on press via real RustyWorlds.Handling.UseKey + shared Catalog (R12727-1)");
+        stage.Call(_ => useKey.Update(isDown: false, StepDt, eyes, forward, () => singleOffer));
+
+        // Multi offer: quick tap fires first offer on release.
+        (bool downMulti, _) = stage.Call(_ => useKey.Update(isDown: true, StepDt, eyes, forward, () => multiOffers));
+        Check.That(!downMulti && tapRuns == 0 && !useKey.ShowingList, "multi-use waits on press to distinguish tap from hold");
+        (bool upMulti, string? tapOutcome) = stage.Call(_ => useKey.Update(isDown: false, 0.05f, eyes, forward, () => multiOffers));
+        Check.That(upMulti && tapRuns == 1 && tapOutcome == "opened" && !useKey.ShowingList,
+            "quick release on multi-use fires first offer via shared Catalog (R12727-1)");
+
+        // Multi offer: LetGo cancels a pending hold before the list opens without firing a tap on release.
+        stage.Call(_ => useKey.Update(isDown: true, StepDt, eyes, forward, () => multiOffers));
+        stage.Call(_ => useKey.LetGo());
+        stage.Call(_ => useKey.Update(isDown: false, StepDt, eyes, forward, () => multiOffers));
+        Check.Equal(1, tapRuns, "LetGo on focus loss cancels pending tap without firing");
+
+        // Multi offer: holding >= HoldFor (0.35 s) reveals the full offer list via RustyWorlds.Handling.UseKey,
+        // and Choose(1) dispatches the second offer ('take') through the shared Catalog and closes the list.
+        int takeRuns = 0;
+        UseOffer[] multiOffersWithTake =
+        [
+            new("open", "Open chest", () => { tapRuns++; return "opened"; }),
+            new("take", "Take all", () => { takeRuns++; return "took all"; }),
+        ];
+        stage.Call(_ => useKey.Update(isDown: true, StepDt, eyes, forward, () => multiOffersWithTake));
+        stage.Call(_ => useKey.Update(isDown: true, 0.20f, eyes, forward, () => multiOffersWithTake));
+        Check.That(!useKey.ShowingList, "holding below HoldFor does not open list yet");
+        stage.Call(_ => useKey.Update(isDown: true, 0.20f, eyes, forward, () => multiOffersWithTake));
+        Check.That(useKey.ShowingList && useKey.Shown.Count == 2,
+            "holding past HoldFor reveals multi-use list through real RustyWorlds.Handling.UseKey (R12727-1)");
+        stage.Call(_ => useKey.Update(isDown: false, StepDt, eyes, forward, () => multiOffersWithTake));
+        stage.Call(_ => useKey.Underlying.Choose(1));
+        Check.That(takeRuns == 1 && !useKey.ShowingList,
+            "Choose(1) on open UseKey list dispatches second offer through shared Catalog and closes list (R12727-1)");
+
+        // 2. #11308 Use key move (KeyE / controller X) across keeper talk, tower gate, and dungeon enter/leave.
         int talkCalls = 0, gateCalls = 0, dungeonCalls = 0;
         bool talkActive = true;
         bool gateInside = false;
@@ -456,7 +623,7 @@ internal static class Step2Runs
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
 
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyE, InputEdge.Pressed));
-        Check.Equal(1, talkCalls, "KeyE talks to faced town keeper (#11308)");
+        Check.Equal(1, talkCalls, "KeyE talks to faced town keeper via real UseKey + shared Catalog (#11308, R12727-1)");
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyE, InputEdge.Released));
 
         // Controller X (Button2) also triggers Use -> talks to keeper.
@@ -484,5 +651,18 @@ internal static class Step2Runs
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyE, InputEdge.Pressed));
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyE, InputEdge.Released));
         Check.Equal(1, dungeonCalls, "KeyE triggers dungeon enter/leave when standing at entrance/exit (#11308)");
+
+        // 3. Shared catalog dispatch for bound hotbar ('rest') and UI ('talk') actions (R12727-1).
+        session.StepPlay(InputEvents.UiAction("""{"action":"bind","slot":0,"kind":"action","id":"rest"}"""));
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed));
+        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
+        Check.That(session.Actions.Readout().Contains("rest:", StringComparison.Ordinal),
+            "bound hotbar 'rest' action dispatches through shared WanderingActions.Catalog (R12727-1)");
+
+        int catalogTalkCalls = 0;
+        session.Actions.Talk = () => { catalogTalkCalls++; return true; };
+        session.StepPlay(InputEvents.UiAction("""{"action":"talk"}"""));
+        Check.Equal(1, catalogTalkCalls, "UI 'talk' action dispatches through shared WanderingActions.Catalog (R12727-1)");
+        Check.Equal(2, talkCalls, "UI 'talk' uses Actions.Talk without re-firing KeyE faced-use");
     }
 }

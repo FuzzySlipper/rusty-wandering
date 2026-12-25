@@ -257,7 +257,7 @@ internal sealed class BuildPieceModule : IProductModule
                 return false;
             case BuildEditOutcome.Refused:
                 // Out of building nothing is placed, and digging stops at a piece rather than taking it down.
-                last = edit == TerrainEditKind.Set ? "not building (T builds)" : "a piece is in the way (T builds, to take it down)";
+                last = edit == TerrainEditKind.Set ? "not building" : "a piece is in the way";
                 return true;
         }
 

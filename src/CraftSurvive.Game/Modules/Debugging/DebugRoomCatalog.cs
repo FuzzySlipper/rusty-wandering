@@ -35,7 +35,7 @@ internal static class DebugRoomCatalog
     internal static readonly DebugRoomSpec LineLab = new(
         Id: LineLabId,
         Label: "Guideline & Mist Sump Lab (#10173)",
-        Description: "Controlled mist sump arena: anchor & lay Verlet guideline (L), test tug/fray/sever physics against live fade-ribbons (J to drive off), and cross to secure.",
+        Description: "Controlled mist sump arena: anchor & lay Verlet guideline (craft.guideline.toggle), test tug/fray/sever physics against live fade-ribbons (J to drive off), and cross to secure.",
         SurfaceMode: VoxelSurfaceMode.GreedyCubes,
         AllowEditing: false,
         BuildBlueprint: BuildLineLab);
@@ -177,7 +177,7 @@ internal static class DebugRoomCatalog
         room.AddMarker(new Vector3(26.5f, 5.7f, 12.5f), "5. BEDROCK (H=INF)", bedrockColor);
 
         // Overhead workshop lights + helper marker.
-        room.AddMarker(new Vector3(16f, 4.5f, 17.5f), "PRESS F TO DIG · craft.dig.strength <soft|timber|pick> · craft.debugroom.reset", stoneColor);
+        room.AddMarker(new Vector3(16f, 4.5f, 17.5f), "EQUIP PICKAXE & LMB/J TO DIG · craft.dig.strength <soft|timber|pick> · craft.debugroom.reset", stoneColor);
         room.AddLight(new Vector3(16f, 9f, 18f), new Color(1f, 0.96f, 0.88f, 1f), intensity: 6f, range: 30f);
 
         return room.Build(spawnFeet: new Vector3(16.0f, 2.0f, 22.5f), spawnYawDegrees: 0f, spawnPitchDegrees: -8f);
@@ -201,7 +201,7 @@ internal static class DebugRoomCatalog
         room.Set(30, 2, 48, BlockId.Cobblestone);
         room.Set(30, 3, 48, BlockId.Lamp);
         room.AddLight(new Vector3(24f, 7.5f, 54f), new Color(1.0f, 0.90f, 0.72f, 1f), intensity: 5.5f, range: 22f);
-        room.AddMarker(new Vector3(24f, 4.6f, 49.5f), "1. NEAR SAFE BANK · PRESS L TO ANCHOR & LAY LINE", nearColor);
+        room.AddMarker(new Vector3(24f, 4.6f, 49.5f), "1. NEAR SAFE BANK · craft.line.toggle TO ANCHOR & LAY LINE", nearColor);
         room.AddZoneBox(new Vector3(6f, 2f, 48f), new Vector3(42f, 2.15f, 61f), "Near safe bank", nearColor);
 
         // Mist Sump Crossing (z = 16..46, x = 6..42): volumetric stirrable fog region + 2 offset stone guide pillars

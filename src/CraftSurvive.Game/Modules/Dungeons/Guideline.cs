@@ -650,7 +650,7 @@ internal sealed class GuidelineSimulation
                 $"SECURED {totalLengthMetres:F1}m (safe)"),
             GuidelineStatus.Severed when AnchorBlockedHintActive => "SEVERED — return to the starting bank to re-anchor",
             GuidelineStatus.Severed when playerInMist => "SEVERED — bearings lost (retreat to the starting bank)",
-            GuidelineStatus.Severed => "SEVERED — bearings lost (return to the starting bank & press L)",
+            GuidelineStatus.Severed => "SEVERED — bearings lost (return to the starting bank to re-anchor)",
             GuidelineStatus.Laying when UnderAttack => string.Create(CultureInfo.InvariantCulture,
                 $"UNDER ATTACK {totalLengthMetres:F1}m · {pct}% · {HorizontalDistance(playerFeet, lastGnawPoint):F0}m away!"),
             GuidelineStatus.Laying => string.Create(CultureInfo.InvariantCulture,

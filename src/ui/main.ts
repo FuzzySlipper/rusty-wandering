@@ -22,12 +22,13 @@ import { mountTooltips } from './tooltip.js';
 import { mountTown } from './town.js';
 import { mountWorld } from './world.js';
 
-const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprints, Ctrl crouches (and dives in water); E climbs; '
-  + 'J attacks; F digs; T cycles building and terrain brush (G places, F removes, Q steps piece, Z material, B brush); '
-  + '1-9 or wheel select a hotbar slot and R uses it or talks to a town keeper you face; '
-  + 'X opens the Command Radial (quick commands, character, fieldcraft, map, rest, field tools & provisional casting ring); '
+const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprints, Ctrl crouches (and dives in water); '
+  + 'E uses what you face (console buttons, town keepers, tower gates, boats, caves); F climbs; '
+  + 'Left-Click or J strikes (or digs with a pickaxe in hand), Right-Click aims firearms, V readies or puts away weapon; '
+  + '1-9 or wheel select a hotbar slot and R uses it; '
+  + 'X or Middle-Click opens the Command Radial (quick commands, character, fieldcraft, map, rest, field tools & provisional casting ring); '
   + 'I opens Pack & Gear, U opens Character & Status, K opens Fieldcraft, M opens Journal & Local Map, Esc closes the open surface or opens the Pause Menu, ` opens Developer Tools. '
-  + 'Controller: left stick moves, right stick looks, A jumps/accepts, B crouches/backs out, D-pad left climbs, LB/RB step hotbar or menu tabs, D-pad up uses or talks, Y or Select opens the Command Radial, Start pauses.';
+  + 'Controller: left stick moves, right stick looks, A jumps/accepts, B crouches/backs out, X uses what you face, D-pad left climbs, LB/RB step hotbar or menu tabs, D-pad up uses chosen hotbar slot, RT strikes/digs, LT aims, Y or Select opens the Command Radial, Start pauses.';
 
 /**
  * The DOM companion for Wandering Years.

@@ -260,7 +260,12 @@ internal sealed class CombatModule : IProductModule
             StrikeResult hitResult = strike.Swing(swing.Equipped, struckThisSwing, IsWallBlocked);
             Struck(hitResult);
 
-            if (HasPickaxeInHand && !dugThisSwing && hitResult.Hits == 0)
+            // R12727-5: once a pickaxe swing strikes a creature, suppress terrain excavation for the rest of this swing's active window.
+            if (hitResult.Hits > 0 || swing.HitAnyThisSwing)
+            {
+                dugThisSwing = true;
+            }
+            else if (HasPickaxeInHand && !dugThisSwing)
             {
                 dugThisSwing = true;
                 TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);

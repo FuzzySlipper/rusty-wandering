@@ -23,7 +23,7 @@ namespace CraftSurvive.Game.Modules.Actions;
 /// blast or build module - and publishes what it came to. It holds no game state of its own beyond
 /// those counts; the UI only claims intents and reads the projection.
 /// </summary>
-internal sealed class PlayerActionModule
+internal sealed class PlayerActionModule : IDisposable
 {
     /// <summary>What a UI-placed door, light and container start as: closed, lit, empty.</summary>
     private const long DoorClosed = 0;
@@ -75,16 +75,34 @@ internal sealed class PlayerActionModule
         this.combat = combat;
 
         this.player.OnInputCleared += () => unified?.Reset();
+        this.player.OnPreStepActionEdge = ev => Unified.HandleEdge(ev);
+        this.player.OnUseKeyStep = (isDown, elapsed, eyes, forward, gatherOffers) =>
+        {
+            (bool acted, string? outcome) = Unified.UseKey.Update(isDown, elapsed, eyes, forward, gatherOffers);
+            if (acted && !string.IsNullOrEmpty(outcome))
+            {
+                this.player.PublishNotice(outcome);
+            }
+        };
         if (this.combat is not null)
         {
             this.combat.OnStepped = dt => Unified.Stepped(dt);
         }
     }
 
-    /// <summary>Unified <see cref="WanderingActions"/> router for keys, buffered presses, and words commands (#12727).</summary>
+    /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to open the Command Radial from shared <see cref="WanderingActions"/> (#12727 R12727-1).</summary>
+    internal Action? OpenRadial { get; set; }
+
+    /// <summary>Unified <see cref="WanderingActions"/> router for keys, buffered presses, UseKey, and words commands (#12727).</summary>
     internal WanderingActions Unified => unified ??= CreateUnified();
 
-    private WanderingActions CreateUnified() => new(player.Spatial, player.Session, new WanderingActionBindings
+    public void Dispose()
+    {
+        unified?.Dispose();
+        unified = null;
+    }
+
+    private WanderingActions CreateUnified() => new(player.Spatial, () => player.Session, new WanderingActionBindings
     {
         HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
         HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
@@ -102,19 +120,22 @@ internal sealed class PlayerActionModule
             ExecuteUndo();
             return last;
         },
-        UseFaced = () => player.UseFacedNow(),
+        UseFaced = _ => player.UseFacedNow(),
         Climb = () => player.RequestClimb(),
         ReadyWeapon = () => combat?.ToggleWeaponReady(),
         SetAiming = held => combat?.SetAimHeld(held),
         Cast = () =>
         {
-            if (Casting is not null)
+            if (Casting is null)
             {
-                string outcome = Casting.Cast();
-                if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"cast: {outcome}");
-                else Accept($"cast: {outcome}");
+                Refuse("cast: casting is not ready");
+                return;
             }
+            string outcome = Casting.Cast();
+            if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"cast: {outcome}");
+            else Accept($"cast: {outcome}");
         },
+        OpenRadial = () => OpenRadial?.Invoke(),
         UseHotbar = UseSelected,
         SelectCombatWeapon = slot => combat?.SelectCombatLabWeapon(slot) == true,
         Rest = () =>
@@ -242,8 +263,8 @@ internal sealed class PlayerActionModule
         bool acted = false;
         foreach (ActionEvent ev in player.InputState.Happened)
         {
-            // Climb and Use are applied during PlayerController.Update before StepCharacter so movement/boarding happens same step;
-            // Radial is handled by CraftSurviveProduct/GameMenu before gameplay updates.
+            // Climb, Use, and Radial are dispatched via shared WanderingActions during PlayerController.Update
+            // before StepCharacter so movement, boarding, and radial handoff occur on the same step.
             if (ev.Action == WanderingControls.Climb
                 || ev.Action == WanderingControls.Use
                 || ev.Action == WanderingControls.Radial
@@ -386,7 +407,13 @@ internal sealed class PlayerActionModule
             return;
         }
 
-        if (action.Kind is PlayerActionKind.Compose or PlayerActionKind.Cast or PlayerActionKind.Formula or PlayerActionKind.Overlay)
+        if (action.Kind == PlayerActionKind.Cast)
+        {
+            AskShared("cast");
+            return;
+        }
+
+        if (action.Kind is PlayerActionKind.Compose or PlayerActionKind.Formula or PlayerActionKind.Overlay)
         {
             if (Casting is null)
             {
@@ -397,7 +424,6 @@ internal sealed class PlayerActionModule
             string outcome = action.Kind switch
             {
                 PlayerActionKind.Compose => Casting.Compose(action.Name, action.Other),
-                PlayerActionKind.Cast => Casting.Cast(),
                 PlayerActionKind.Formula => Casting.CastFormula(action.Name),
                 _ => Casting.ShowOverlay(action.Name),
             };
@@ -495,8 +521,7 @@ internal sealed class PlayerActionModule
 
         if (action.Kind == PlayerActionKind.Talk)
         {
-            if (Talk?.Invoke() == true) Accept("talk: opened conversation");
-            else Refuse("talk: nobody is within reach to talk to");
+            AskShared("talk");
             return;
         }
 
@@ -516,16 +541,13 @@ internal sealed class PlayerActionModule
 
         if (action.Kind is PlayerActionKind.Enter or PlayerActionKind.Leave)
         {
-            long refusedBefore = dungeons.Refused;
-            string outcome = action.Kind == PlayerActionKind.Enter ? dungeons.Enter() : dungeons.Leave();
-            Settle(name, outcome, dungeons.Refused > refusedBefore, Cue.Portal);
+            AskShared(action.Kind == PlayerActionKind.Enter ? "enter" : "leave");
             return;
         }
 
         if (action.Kind == PlayerActionKind.Rest)
         {
-            long refusedBefore = survival.RestsRefused;
-            Settle(name, survival.Rest(), survival.RestsRefused > refusedBefore);
+            AskShared("rest");
             return;
         }
 
@@ -551,7 +573,7 @@ internal sealed class PlayerActionModule
 
         if (action.Kind == PlayerActionKind.Undo)
         {
-            ExecuteUndo();
+            AskShared("undo");
             return;
         }
 
@@ -824,19 +846,10 @@ internal sealed class PlayerActionModule
             switch (binding.Id)
             {
                 case "rest":
-                    long restRefused = survival.RestsRefused;
-                    Settle("rest", survival.Rest(), survival.RestsRefused > restRefused);
-                    return;
                 case "enter":
-                    long enterRefused = dungeons.Refused;
-                    Settle("enter", dungeons.Enter(), dungeons.Refused > enterRefused, Cue.Portal);
-                    return;
                 case "leave":
-                    long leaveRefused = dungeons.Refused;
-                    Settle("leave", dungeons.Leave(), dungeons.Refused > leaveRefused, Cue.Portal);
-                    return;
                 case "undo":
-                    ExecuteUndo();
+                    AskShared(binding.Id);
                     return;
                 case "light":
                     if (inventory.Count(ItemCatalog.Torch) <= 0)
@@ -877,6 +890,15 @@ internal sealed class PlayerActionModule
     }
 
     private bool CanUndoBuild => (player.Pieces?.CanUndo ?? false) || build.CanUndo;
+
+    /// <summary>Dispatches a UI or bound-hotbar action through Wandering's shared <see cref="WanderingActions.Catalog"/> (#12727 R12727-1).</summary>
+    private void AskShared(string actionName)
+    {
+        if (Unified.Catalog.Ask(new RustyWorlds.Playing.Asked(actionName)) is RustyWorlds.Playing.Refusal refusal)
+        {
+            Refuse(refusal.Why);
+        }
+    }
 
     private void ExecuteUndo()
     {

@@ -11,9 +11,17 @@ using WorldPlayerAction = RustyWorlds.Playing.PlayerAction;
 
 namespace CraftSurvive.Game.Modules.Actions;
 
+/// <summary>Parsed spot-placement request preserving piece kind, optional material, both dimensions, and optional direction (#12727 R12727-3).</summary>
+internal readonly record struct SpotPlacementRequest(
+    string Kind,
+    string? Material,
+    int Width,
+    int HeightOrDepth,
+    string? Direction);
+
 /// <summary>
-/// Callbacks supplied by Wandering's owning modules so every button press, word command, and buffered
-/// early press flows through one <see cref="WorldActions"/> list and one <see cref="Presses"/> router (#12727).
+/// Callbacks supplied by Wandering's owning modules so every button press, word command, UI/hotbar action,
+/// and buffered early press flows through one <see cref="WorldActions"/> list and one <see cref="Presses"/> router (#12727).
 /// </summary>
 internal sealed class WanderingActionBindings
 {
@@ -32,7 +40,7 @@ internal sealed class WanderingActionBindings
     internal Action<bool>? SetHoldDig { get; init; }
     internal Func<Vector3?, string?>? PlaceTorch { get; init; }
     internal Func<string?>? Undo { get; init; }
-    internal Func<string?>? UseFaced { get; init; }
+    internal Func<string?, string?>? UseFaced { get; init; }
     internal Action? Climb { get; init; }
     internal Action? ReadyWeapon { get; init; }
     internal Action<bool>? SetAiming { get; init; }
@@ -48,18 +56,19 @@ internal sealed class WanderingActionBindings
 }
 
 /// <summary>
-/// Wandering's unified <see cref="WorldActions"/> + <see cref="Presses"/> layer (#12727).
+/// Wandering's unified <see cref="WorldActions"/> + <see cref="Presses"/> + <see cref="WanderingUseKey"/> layer (#12727).
 /// <list type="bullet">
 /// <item>Registers every gameplay action once in <see cref="Catalog"/>.</item>
 /// <item>Routes physical <see cref="ActionEvent"/> edges through <see cref="Presses"/> with Patch's
-/// <see cref="EarlyStrikeBufferSeconds"/> early-strike buffer.</item>
-/// <item>Uses <see cref="PlayerKey.While"/> for pickaxe digging so holding continues digging swing-by-swing,
-/// and <see cref="PlayerKey.Once"/> for melee/firearm strikes so holding never auto-repeats (c2b64618).</item>
-/// <item>Parses and runs words commands (<c>dig</c>, <c>dig down</c>, <c>place wall</c>, <c>place floor</c>,
-/// <c>place torch</c>, <c>undo</c>, etc.) through the exact same refusal and execution checks.</item>
+/// <see cref="EarlyStrikeBufferSeconds"/> early-strike buffer (including quick pickaxe taps during recovery).</item>
+/// <item>Separates pickaxe initial swing (<see cref="PlayerKey.Once"/>, bufferable on <see cref="RefusalKind.NotReady"/>)
+/// from continuous hold-to-dig (<see cref="PlayerKey.While"/>) so both hold-repeat and buffered quick-tap work cleanly.</item>
+/// <item>Drives <c>Use</c> (<c>KeyE</c> / controller <c>X</c>) through the real <see cref="RustyWorlds.Handling.UseKey"/>.</item>
+/// <item>Parses and runs words commands (<c>dig</c>, <c>dig down</c>, <c>place stone wall</c>, <c>place 3x3 floor</c>,
+/// <c>place 4x2 wall</c>, <c>place torch</c>, <c>undo</c>, etc.) through the exact same refusal and execution checks.</item>
 /// </list>
 /// </summary>
-internal sealed class WanderingActions
+internal sealed class WanderingActions : IDisposable
 {
     /// <summary>Early-strike buffer duration in seconds of play (matches Crossroads' 0.30 s buffer).</summary>
     internal const double EarlyStrikeBufferSeconds = 0.30d;
@@ -72,14 +81,24 @@ internal sealed class WanderingActions
     internal const string NothingToUndoRefusal = "Nothing to undo.";
     internal const string StillSwingingRefusal = "Still swinging.";
 
+    private const int MinDimension = 1;
+    private const int MaxDimension = 8;
+
     private static readonly string[] Directions = ["ahead", "down", "up", "left", "right", "here"];
+    private static readonly HashSet<string> Materials = new(StringComparer.OrdinalIgnoreCase)
+        { "planks", "timber", "masonry", "stone", "shingles", "brick", "cobblestone", "wood", "dirt" };
+    private static readonly HashSet<string> DirectionSet = new(Directions, StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> PlaceFillers = new(StringComparer.OrdinalIgnoreCase)
+        { "a", "an", "the", "of", "at", "to", "with" };
 
     private readonly WanderingActionBindings bindings;
     private readonly WorldActions catalog;
     private readonly Presses presses;
+    private readonly WanderingUseKey useKey;
 
     private readonly PlayerKey strikeKey = PlayerKey.Once(new Asked("strike"));
-    private readonly PlayerKey digHoldKey = PlayerKey.While(new Asked("dig-begin"), new Asked("dig-end"));
+    private readonly PlayerKey digSwingKey = PlayerKey.Once(new Asked("dig-swing"));
+    private readonly PlayerKey digHoldKey = PlayerKey.While(new Asked("dig-hold-begin"), new Asked("dig-hold-end"));
     private readonly PlayerKey aimKey = PlayerKey.While(new Asked("aim-start"), new Asked("aim-end"));
     private readonly PlayerKey climbKey = PlayerKey.Once(new Asked("climb"));
     private readonly PlayerKey readyWeaponKey = PlayerKey.Once(new Asked("ready-weapon"));
@@ -91,11 +110,12 @@ internal sealed class WanderingActions
     private bool primaryBeganAsDig;
     private string lastWordOutcome = string.Empty;
 
-    internal WanderingActions(ISpatialService spatial, SpatialSession session, WanderingActionBindings bindings)
+    internal WanderingActions(ISpatialService spatial, Func<SpatialSession> currentSession, WanderingActionBindings bindings)
     {
         ArgumentNullException.ThrowIfNull(spatial);
+        ArgumentNullException.ThrowIfNull(currentSession);
         this.bindings = bindings ?? throw new ArgumentNullException(nameof(bindings));
-        Sight sight = new(new WanderingSightRules(), new WalkGround(new Barriers(spatial, session)));
+        Sight sight = new(new WanderingSightRules(), new WalkGround(new Barriers(spatial, currentSession())));
         catalog = new WorldActions(sight, static _ => { })
         {
             Held = () => this.bindings.IsHeld?.Invoke(),
@@ -113,10 +133,13 @@ internal sealed class WanderingActions
         {
             // Keep early strike/dig presses for 0.30 s when mid-swing; never buffer weapon switches or other actions.
             KeepsFor = static (asked, why) =>
-                why.Kind == RefusalKind.NotReady && asked.Do is "strike" or "dig" or "dig-begin"
+                why.Kind == RefusalKind.NotReady && asked.Do is "strike" or "dig" or "dig-swing"
                     ? EarlyStrikeBufferSeconds
                     : 0d,
         };
+
+        useKey = new WanderingUseKey(spatial, currentSession, asked =>
+            catalog.Ask(new Asked("use", To: asked.Do)));
     }
 
     /// <summary>The unified <see cref="WorldActions"/> catalog of every action Wandering exposes.</summary>
@@ -125,8 +148,16 @@ internal sealed class WanderingActions
     /// <summary>The <see cref="Presses"/> router handling edges and early-strike buffering.</summary>
     internal Presses Presses => presses;
 
-    /// <summary>Last refusal or outcome produced by a words command.</summary>
+    /// <summary>Press-and-hold interaction controller backed by <see cref="RustyWorlds.Handling.UseKey"/>.</summary>
+    internal WanderingUseKey UseKey => useKey;
+
+    /// <summary>Last refusal or outcome produced by a words or shared catalog action.</summary>
     internal string LastWordOutcome => lastWordOutcome;
+
+    /// <summary>Structured placement request parsed from the latest <c>place ...</c> words command (#12727 R12727-3).</summary>
+    internal SpotPlacementRequest? LastPlacementRequest { get; private set; }
+
+    public void Dispose() => useKey.Dispose();
 
     private void RegisterActions()
     {
@@ -166,22 +197,34 @@ internal sealed class WanderingActions
             },
         });
 
-        catalog.Add(new WorldPlayerAction("dig-begin", "Begin digging continuously with a pickaxe", _ =>
+        // Bufferable pickaxe primary swing (R12727-4): returns NotReady when busy so quick taps during recovery buffer cleanly.
+        catalog.Add(new WorldPlayerAction("dig-swing", "Swing your pickaxe to dig or strike", _ =>
         {
-            bindings.SetHoldDig?.Invoke(true);
-            if (bindings.IsSwingBusy?.Invoke() != true)
-                bindings.BeginPickaxeDig?.Invoke(null);
+            bindings.BeginPickaxeDig?.Invoke(null);
         })
         {
             Refuses = _ =>
             {
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
+                if (bindings.IsSwingBusy?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
                 return null;
             },
         });
 
-        catalog.Add(new WorldPlayerAction("dig-end", "Stop digging continuously", _ =>
+        // Continuous pickaxe dig hold state (PlayerKey.While): independent of the bufferable initial swing.
+        catalog.Add(new WorldPlayerAction("dig-hold-begin", "Continue digging while held", _ =>
+        {
+            bindings.SetHoldDig?.Invoke(true);
+        })
+        {
+            Refuses = _ => bindings.HasPickaxeInHand?.Invoke() == true
+                ? null
+                : new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal),
+        });
+
+        catalog.Add(new WorldPlayerAction("dig-hold-end", "Stop continuous digging", _ =>
         {
             bindings.SetHoldDig?.Invoke(false);
         })
@@ -202,8 +245,8 @@ internal sealed class WanderingActions
         catalog.Add(new WorldPlayerAction("place-wall", "Place a wall where you look", _ => { })
         {
             On = ActsOn.AChoice,
-            Choices = () => ["planks", "timber", "masonry", "stone", "shingles", .. Directions],
-            Much = new Amount("metres", 1, 8),
+            Choices = () => [.. Materials, .. Directions],
+            Much = new Amount("metres", MinDimension, MaxDimension),
             Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
                 ? null
                 : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
@@ -212,8 +255,8 @@ internal sealed class WanderingActions
         catalog.Add(new WorldPlayerAction("place-floor", "Place a floor where you look", _ => { })
         {
             On = ActsOn.AChoice,
-            Choices = () => ["planks", "timber", "masonry", "stone", "shingles", .. Directions],
-            Much = new Amount("metres", 1, 8),
+            Choices = () => [.. Materials, .. Directions],
+            Much = new Amount("metres", MinDimension, MaxDimension),
             Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
                 ? null
                 : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
@@ -248,10 +291,20 @@ internal sealed class WanderingActions
                 : new Refusal(RefusalKind.AgainstTheRules, NothingToUndoRefusal),
         });
 
-        catalog.Add(new WorldPlayerAction("use", "Use what you face", _ =>
+        // Use what you face (dispatched from real RustyWorlds.Handling.UseKey or typed 'use').
+        catalog.Add(new WorldPlayerAction("use", "Use what you face", asked =>
         {
-            lastWordOutcome = bindings.UseFaced?.Invoke() ?? string.Empty;
-        }));
+            string? outcome = asked.To is { Length: > 0 } verbId
+                ? useKey.ExecuteOffer(verbId)
+                : bindings.UseFaced?.Invoke(null);
+            lastWordOutcome = outcome ?? string.Empty;
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = () => useKey.CurrentOfferIds.Count > 0
+                ? useKey.CurrentOfferIds
+                : ["button", "talk", "gate", "boat", "dungeon", "world", "open", "take"],
+        });
 
         catalog.Add(new WorldPlayerAction("climb", "Take hold of or let go of a climbable face", _ =>
         {
@@ -333,13 +386,29 @@ internal sealed class WanderingActions
             if (ev.Edge == ActionEdge.Pressed)
             {
                 primaryBeganAsDig = bindings.HasPickaxeInHand?.Invoke() == true;
-                presses.Take(primaryBeganAsDig ? digHoldKey : strikeKey, ev.Edge);
+                if (primaryBeganAsDig)
+                {
+                    presses.Take(digHoldKey, ActionEdge.Pressed);
+                    presses.Take(digSwingKey, ActionEdge.Pressed);
+                }
+                else
+                {
+                    presses.Take(strikeKey, ActionEdge.Pressed);
+                }
             }
             else
             {
-                presses.Take(primaryBeganAsDig ? digHoldKey : strikeKey, ev.Edge);
-                if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
-                    primaryBeganAsDig = false;
+                if (primaryBeganAsDig)
+                {
+                    presses.Take(digHoldKey, ev.Edge);
+                    presses.Take(digSwingKey, ev.Edge);
+                    if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
+                        primaryBeganAsDig = false;
+                }
+                else
+                {
+                    presses.Take(strikeKey, ev.Edge);
+                }
             }
             return;
         }
@@ -390,27 +459,136 @@ internal sealed class WanderingActions
         }
     }
 
-    /// <summary>Advances buffered presses (such as an early strike) by <paramref name="seconds"/> of play.</summary>
+    /// <summary>Advances buffered presses (such as an early strike or quick pickaxe tap) by <paramref name="seconds"/> of play.</summary>
     internal void Stepped(double seconds) => presses.Stepped(seconds);
 
-    /// <summary>Drops all held/buffered presses on focus loss, pause, or camera handoff.</summary>
+    /// <summary>Drops all held/buffered presses and pending Use holds on focus loss, pause, or camera handoff.</summary>
     internal void Reset()
     {
         primaryBeganAsDig = false;
         bindings.SetHoldDig?.Invoke(false);
         bindings.SetAiming?.Invoke(false);
+        useKey.LetGo();
         presses.Forget();
     }
 
     /// <summary>
-    /// Parses and runs a typed spot-action command (e.g. <c>dig</c>, <c>dig down</c>, <c>place wall</c>,
-    /// <c>place floor stone 2</c>, <c>place torch</c>, <c>place torch here</c>, <c>undo</c>) through the
+    /// Parses spot-placement words including material-first and dimensioned forms (#12727 R12727-3):
+    /// <c>place wall</c>, <c>place stone wall</c>, <c>place 3x3 floor</c>, <c>place 4x2 wall</c>,
+    /// <c>place stone 4x2 wall ahead</c>, <c>place torch</c>, <c>place torch here</c>.
+    /// </summary>
+    internal static bool TryParsePlaceWords(string line, out SpotPlacementRequest request)
+    {
+        request = default;
+        if (string.IsNullOrWhiteSpace(line))
+            return false;
+
+        string[] tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length < 2 || !string.Equals(tokens[0], "place", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string? kind = null;
+        string? material = null;
+        string? direction = null;
+        int width = 0;
+        int heightOrDepth = 0;
+
+        for (int i = 1; i < tokens.Length; i++)
+        {
+            string token = tokens[i].ToLowerInvariant();
+            if (PlaceFillers.Contains(token))
+                continue;
+
+            if (token is "wall" or "floor" or "plate" or "torch")
+            {
+                if (kind is not null) return false;
+                kind = token == "plate" ? "floor" : token;
+                continue;
+            }
+
+            if (Materials.Contains(token))
+            {
+                if (material is not null) return false;
+                material = token;
+                continue;
+            }
+
+            if (DirectionSet.Contains(token))
+            {
+                if (direction is not null) return false;
+                direction = token;
+                continue;
+            }
+
+            if (TryParseDimensions(token, out int w, out int h))
+            {
+                if (width > 0) return false;
+                width = w;
+                heightOrDepth = h;
+                continue;
+            }
+
+            if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out int scalar)
+                && scalar is >= MinDimension and <= MaxDimension)
+            {
+                if (width == 0)
+                {
+                    width = scalar;
+                }
+                else if (heightOrDepth == 0)
+                {
+                    heightOrDepth = scalar;
+                }
+                else
+                {
+                    return false;
+                }
+                continue;
+            }
+
+            return false;
+        }
+
+        if (kind is null)
+            return false;
+
+        if (kind == "torch" && (material is not null || width > 0 || heightOrDepth > 0))
+            return false;
+
+        int resolvedWidth = width > 0 ? width : 1;
+        int resolvedHeightOrDepth = heightOrDepth > 0
+            ? heightOrDepth
+            : (kind == "floor" ? resolvedWidth : 1);
+
+        request = new SpotPlacementRequest(kind, material, resolvedWidth, resolvedHeightOrDepth, direction);
+        return true;
+    }
+
+    private static bool TryParseDimensions(string token, out int width, out int heightOrDepth)
+    {
+        width = 0;
+        heightOrDepth = 0;
+        int sep = token.IndexOf('x');
+        if (sep < 0) sep = token.IndexOf('×');
+        if (sep <= 0 || sep >= token.Length - 1)
+            return false;
+
+        return int.TryParse(token[..sep], NumberStyles.Integer, CultureInfo.InvariantCulture, out width)
+            && int.TryParse(token[(sep + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out heightOrDepth)
+            && width is >= MinDimension and <= MaxDimension
+            && heightOrDepth is >= MinDimension and <= MaxDimension;
+    }
+
+    /// <summary>
+    /// Parses and runs a typed spot-action command (e.g. <c>dig</c>, <c>dig down</c>, <c>place stone wall</c>,
+    /// <c>place 3x3 floor</c>, <c>place 4x2 wall</c>, <c>place torch</c>, <c>undo</c>) through the
     /// unified <see cref="WorldActions"/> list. Returns the refusal if refused, or null on success.
     /// </summary>
     internal Refusal? ExecuteWords(string line, out string summary)
     {
         ArgumentNullException.ThrowIfNull(line);
         lastWordOutcome = string.Empty;
+        LastPlacementRequest = null;
         string trimmed = line.Trim();
         if (trimmed.Length == 0)
         {
@@ -418,7 +596,22 @@ internal sealed class WanderingActions
             return new Refusal(RefusalKind.NoSuchCommand, summary);
         }
 
-        Asked? asked = catalog.Read(trimmed);
+        Asked? asked;
+        if (TryParsePlaceWords(trimmed, out SpotPlacementRequest parsedPlace))
+        {
+            LastPlacementRequest = parsedPlace;
+            asked = parsedPlace.Kind switch
+            {
+                "torch" => new Asked("place-torch", To: parsedPlace.Direction),
+                "wall" => new Asked("place-wall", To: parsedPlace.Material ?? parsedPlace.Direction, Much: parsedPlace.Width),
+                _ => new Asked("place-floor", To: parsedPlace.Material ?? parsedPlace.Direction, Much: parsedPlace.Width),
+            };
+        }
+        else
+        {
+            asked = catalog.Read(trimmed);
+        }
+
         if (asked is not Asked parsed)
         {
             summary = $"Could not understand '{trimmed}'.";

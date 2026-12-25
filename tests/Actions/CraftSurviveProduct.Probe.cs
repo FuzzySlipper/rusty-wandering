@@ -1,5 +1,9 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Combat;
+using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Player;
 
 namespace CraftSurvive.Game;
@@ -7,11 +11,20 @@ namespace CraftSurvive.Game;
 /// <summary>
 /// Test-only observation probes on <see cref="CraftSurviveProduct"/> compiled solely into
 /// <c>tests/Actions</c> so baseline recordings can inspect real product routing (observer-camera
-/// handoff #11667, Command Radial button handling #11783) without altering production sources.
+/// handoff #11667, Command Radial button handling #11783, MenuOpen &amp; combat-vs-dig #12727)
+/// without altering production sources.
 /// </summary>
 public sealed partial class CraftSurviveProduct
 {
     internal PlayerController ProbePlayer => player;
+
+    internal CombatModule ProbeCombat => combat;
+
+    internal CreatureModule ProbeCreatures => creatures;
+
+    internal PlayerActionModule ProbeActions => actions;
+
+    internal InventoryModule ProbeInventory => inventory;
 
     internal ObserverCamera ProbeObserverCamera => observerCamera;
 

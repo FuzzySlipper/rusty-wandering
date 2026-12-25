@@ -16,13 +16,6 @@ namespace CraftSurvive.Game;
 /// </summary>
 public sealed partial class CraftSurviveProduct
 {
-    /// <summary>The controller's Start button (the standard gamepad's button 9) opens and closes the menu.</summary>
-    private const ControllerButton MenuButton = ControllerButton.Button9;
-
-    /// <summary>The controller's Y (button 3) and Select/View (button 8) buttons open the Command Radial from gameplay (#11783).</summary>
-    private const ControllerButton RadialButton = ControllerButton.Button3;
-    private const ControllerButton RadialSelectButton = ControllerButton.Button8;
-
     /// <summary>The world actions that control the pause menu, title screen, and Debug Start launcher (#9916, #11669).</summary>
     private const string
         MenuPauseAction = "menu-pause",
@@ -48,7 +41,11 @@ public sealed partial class CraftSurviveProduct
         if (hold && startupMenu.OnTitle) return;
         if (paused == hold) return;
         paused = hold;
-        if (worldBuilt) player.ClearInput();
+        if (worldBuilt)
+        {
+            player.SetMenuContext(hold);
+            player.ClearInput();
+        }
         town.ClearInput();
         PublishMenu();
     }
@@ -64,7 +61,11 @@ public sealed partial class CraftSurviveProduct
         }
 
         if (!changed) return;
-        if (worldBuilt) player.ClearInput();
+        if (worldBuilt)
+        {
+            player.SetMenuContext(false);
+            player.ClearInput();
+        }
         town.ClearInput();
         PublishMenu();
     }
@@ -80,7 +81,11 @@ public sealed partial class CraftSurviveProduct
         }
 
         if (!changed) return;
-        if (worldBuilt) player.ClearInput();
+        if (worldBuilt)
+        {
+            player.SetMenuContext(true);
+            player.ClearInput();
+        }
         observerCamera.ClearInput();
         town.Back();
         town.ClearInput();
@@ -246,36 +251,5 @@ public sealed partial class CraftSurviveProduct
                 }));
 
         return launcher.Execute(plan);
-    }
-
-    /// <summary>Whether the controller's menu button was pressed this update.</summary>
-    private static bool MenuButtonPressed(ProductUpdate update)
-    {
-        foreach (ProductInputEvent input in update.Input)
-        {
-            if (input.Kind == InputEventKind.ControllerButton && input.ControllerButton == MenuButton && input.Edge == InputEdge.Pressed) return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>Whether a Command Radial control (KeyX, Middle-Click, Y, or Select) was pressed this update (#11308, #11783, #12727).</summary>
-    private static bool RadialButtonPressed(ProductUpdate update)
-    {
-        foreach (ProductInputEvent input in update.Input)
-        {
-            if (input.Edge != InputEdge.Pressed) continue;
-            if (input.Kind == InputEventKind.Key && input.Keyboard == KeyboardControl.KeyX)
-                return true;
-            if (input.Kind == InputEventKind.PointerButton && input.PointerButton == PointerButton.Middle)
-                return true;
-            if (input.Kind == InputEventKind.ControllerButton
-                && (input.ControllerButton == RadialButton || input.ControllerButton == RadialSelectButton))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

@@ -799,11 +799,13 @@ test('Controls distinguishes keyboard tab stepping ([ / ]) from panel scrolling 
   assert.match(optsSrc, /Scroll Panel',\s*keyboard:\s*'PgUp \/ PgDn'/, 'Controls advertises PgUp / PgDn for Scroll Panel');
 });
 
-test('Gamepad Y / Select in locked gameplay requests Command Radial via C# radialOpenSequence (#11783 R11783-13)', () => {
-  const gameMenuSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/GameMenu.cs'), 'utf8');
+test('Gamepad Y / Select in locked gameplay requests Command Radial via C# radialOpenSequence (#11783 R11783-13, #12727 R12727-1)', () => {
+  const controlsSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Actions/WanderingControls.cs'), 'utf8');
+  const productSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/CraftSurviveProduct.cs'), 'utf8');
   const radialSrc = readFileSync(join(uiRoot, 'command-radial.ts'), 'utf8');
-  assert.match(gameMenuSrc, /RadialButton = ControllerButton\.Button3/, 'C# recognizes gamepad Y (Button3) in gameplay');
-  assert.match(gameMenuSrc, /RadialSelectButton = ControllerButton\.Button8/, 'C# recognizes gamepad Select (Button8) in gameplay');
+  assert.match(controlsSrc, /Radial\s*=\s*new[\s\S]*?ControllerButton\.Button3/, 'C# WanderingControls binds gamepad Y (Button3) to Radial');
+  assert.match(controlsSrc, /RadialSelect\s*=\s*new[\s\S]*?ControllerButton\.Button8/, 'C# WanderingControls binds gamepad Select (Button8) to RadialSelect');
+  assert.match(productSrc, /actions\.OpenRadial\s*=\s*RequestRadialOpen/, 'CraftSurviveProduct routes shared WanderingActions radial open to RequestRadialOpen');
   assert.match(radialSrc, /number\(latest, 'radialOpenSequence'\)[\s\S]*?openSeq > lastOpenSeq[\s\S]*?open\('button', true\)/, 'command-radial.ts opens on radialOpenSequence increment');
   assert.match(radialSrc, /consumeToggleButton/, 'command-radial.ts guards against same-press toggle bounce on opening');
 });

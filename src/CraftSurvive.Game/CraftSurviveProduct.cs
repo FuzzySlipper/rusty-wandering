@@ -397,6 +397,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.ChooseOption = ChooseOption;
         actions.Talk = TalkInTown;
         actions.Casting = casting;
+        actions.OpenRadial = RequestRadialOpen;
+        player.OnPauseRequested = () => SetPaused(true);
         worldBuilt = true;
         ApplyOptions();
         // Registering again replaces the earlier store (rusty-engine #9868): last write wins.
@@ -765,14 +767,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         // The player can be hurt whatever this update does: on the map and at rest nothing walks, and the weather still cuts (#12608).
         player.Vitals.Step = ProductStep.From(update.Facts).Step;
-        if (!OnTitle && MenuButtonPressed(update)) SetPaused(!paused);
-        if (!OnTitle && !paused && !town.Open && !mapOpen && RadialButtonPressed(update)) RequestRadialOpen();
         // Options apply in every state, the title screen, pause menu and the map included; play's own actions wait below.
         actions.UpdateOptions(update);
         if (HandleTownActions(update)) return ProductUpdateResult.None;
         if (HandleWorldActions(update)) return ProductUpdateResult.None;
         if (OnTitle)
         {
+            player.SetMenuContext(true);
             player.ClearInput();
             observerCamera.ClearInput();
             mapView?.ClearInput();
@@ -784,10 +785,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         if (paused)
         {
-            // As when nobody watches: the steps the Engine already admitted finish, then everything waits.
-            // Keep the observer camera responsive while paused so developers can inspect a frozen town from overhead (#11667).
+            // Keep PlayerControls strictly in MenuOpen so only Pause (Start/Esc) is live and play/radial inputs stay inactive (#12727 R12727-1).
+            bool unpauseRequested = player.ConsumeMenuControls(update.Input);
             player.ClearInput();
             mapView?.ClearInput();
+            if (unpauseRequested)
+            {
+                SetPaused(false);
+                return ProductUpdateResult.None;
+            }
             if (observerCamera.Active)
             {
                 observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
@@ -806,6 +812,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // Talking costs no expedition time (#11405): the clock, survival and creatures wait while the traveller stands
             // where they talked. The town's presentation moves on, and the ground around them stays resident.
             ProductStep talk = ProductStep.From(update.Facts);
+            player.SetMenuContext(true);
             player.ClearInput();
             town.Advance(update.Facts.HostElapsedSeconds);
             SyncPeoplePortrait();
@@ -819,6 +826,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         if (mapOpen)
         {
+            player.SetMenuContext(true);
             mapView?.Profile.Begin();
             ApplyRequestedMapStyle();
             if (worlds.Preparing)
@@ -1051,6 +1059,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
             DisposeTowns();
 
+            actions.Dispose();
             player.Dispose();
             terrain.Dispose();
             worldBuilt = false;

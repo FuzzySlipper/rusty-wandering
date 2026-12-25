@@ -34,7 +34,6 @@ internal sealed partial class PlayerController : IDisposable
     private readonly Cues cues;
     private readonly PlayerFootfalls footfalls = new();
     private readonly PlayerInputState input;
-    private readonly WanderingUseKey useKey = new();
     private readonly PlayerInputDiagnostics diagnostics = new();
     private readonly PlayerWaterProbe water;
     private readonly PlayerClimbProbe climb;
@@ -178,6 +177,15 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Optional hook notified whenever <see cref="ClearInput"/> drops held/buffered player inputs.</summary>
     internal Action? OnInputCleared { get; set; }
 
+    /// <summary>Shared action edge dispatcher invoked pre-step for Climb and Radial (#12727 R12727-1).</summary>
+    internal Action<Rusty.Engine.Input.ActionEvent>? OnPreStepActionEdge { get; set; }
+
+    /// <summary>Shared press-and-hold Use step backed by <see cref="RustyWorlds.Handling.UseKey"/> (#12727 R12727-1).</summary>
+    internal Action<bool, float, Vector3, Vector3, Func<IReadOnlyList<UseOffer>>>? OnUseKeyStep { get; set; }
+
+    /// <summary>Invoked when <see cref="WanderingControls.Pause"/> is pressed during live gameplay (#12727 R12727-1).</summary>
+    internal Action? OnPauseRequested { get; set; }
+
     /// <summary>Current player dig tool strength for material hardness admission (#11289).</summary>
     internal float DigStrength { get; set; } = TerrainEditStrength.DefaultDig;
 
@@ -285,8 +293,27 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>This update's hotbar requests: a slot picked by number (-1 for none), steps along it, and a use of what it holds (<c>KeyR</c> / D-pad Up).</summary>
     internal (int Pick, int Steps, bool Use) HotbarRequests => (input.LastFrame.HotbarPick, input.LastFrame.HotbarSteps, input.LastFrame.HotbarUseRequested);
 
-    /// <summary>Press-and-hold interaction controller wired underneath <c>KeyE</c> / controller <c>X</c> (#11308, #12727).</summary>
-    internal WanderingUseKey UseKey => useKey;
+    /// <summary>Switches <see cref="PlayerInputState"/> into or out of the <see cref="WanderingControls.MenuOpen"/> context set (#12727 R12727-1).</summary>
+    internal void SetMenuContext(bool menuOpen) =>
+        input.SetLiveSet(menuOpen ? WanderingControls.MenuOpen : WanderingControls.LiveSetFor(
+            menuOpen: false,
+            inCombatLab: debugRoom?.Spec.Id == DebugRoomCatalog.CombatLabId,
+            aiming: AimingThroughSights,
+            climbing: climbHeld,
+            aboard: aboard,
+            swimming: InWater));
+
+    /// <summary>
+    /// Consumes input strictly under the <see cref="WanderingControls.MenuOpen"/> context set (where only
+    /// <see cref="WanderingControls.Pause"/> is live and play controls such as Radial are inactive).
+    /// Returns true if <see cref="WanderingControls.Pause"/> was pressed this update.
+    /// </summary>
+    internal bool ConsumeMenuControls(ReadOnlySpan<ProductInputEvent> events)
+    {
+        input.SetLiveSet(WanderingControls.MenuOpen);
+        input.Controls.Consume(events);
+        return input.Controls.Pressed(WanderingControls.Pause);
+    }
 
     internal EntityStore EntityStore => entityWorld;
 
@@ -421,20 +448,50 @@ internal sealed partial class PlayerController : IDisposable
         jumpPending |= frame.JumpPressed || (frame.JumpHeld && !jumpHeld);
         impulsePending |= frame.ImpulsePressed || (frame.ImpulseHeld && !impulseHeld);
 
-        // Use what you face (KeyE / controller X, #11308): console buttons, town keepers, tower gates, boats, dungeon enter/leave.
-        (bool useActed, string? useNotice) = useKey.Update(
-            frame.UseRequested,
-            frame.UseHeld,
-            frame.UseReleased,
-            checked((float)step.ElapsedSeconds),
-            GatherUseOffers);
-        if (useActed && !string.IsNullOrEmpty(useNotice))
+        // Route Pause, Radial, and Climb through shared WanderingControls / WanderingActions before movement (#12727 R12727-1).
+        if (input.Controls.Pressed(WanderingControls.Pause) && OnPauseRequested is not null)
         {
-            PublishNotice(useNotice);
+            OnPauseRequested();
+            return;
         }
 
-        // Climb (KeyF / D-pad Left, #11308): take hold of a climbable face or let go.
-        if (frame.ClimbRequested)
+        Rusty.Engine.Input.ActionEvent? radialEdge = null;
+        Rusty.Engine.Input.ActionEvent? climbEdge = null;
+        foreach (Rusty.Engine.Input.ActionEvent ev in input.Happened)
+        {
+            if (ev.Edge == Rusty.Engine.Input.ActionEdge.Pressed
+                && (ev.Action == WanderingControls.Radial || ev.Action == WanderingControls.RadialSelect))
+            {
+                radialEdge = ev;
+            }
+            else if (ev.Action == WanderingControls.Climb)
+            {
+                climbEdge = ev;
+            }
+        }
+
+        if (radialEdge is Rusty.Engine.Input.ActionEvent openRadial && OnPreStepActionEdge is not null)
+        {
+            OnPreStepActionEdge(openRadial);
+            return;
+        }
+
+        // Use what you face (KeyE / controller X, #11308): driven through the real RustyWorlds.Handling.UseKey inside WanderingActions.
+        if (OnUseKeyStep is not null)
+        {
+            OnUseKeyStep(frame.UseHeld, checked((float)step.ElapsedSeconds), EyePosition(), lookReceipt.Forward, GatherUseOffers);
+        }
+        else if (frame.UseRequested)
+        {
+            UseFacedNow();
+        }
+
+        // Climb (KeyF / D-pad Left, #11308): routed through shared WanderingActions pre-step so take-hold applies on this step.
+        if (climbEdge is Rusty.Engine.Input.ActionEvent climbEv && OnPreStepActionEdge is not null)
+        {
+            OnPreStepActionEdge(climbEv);
+        }
+        else if (frame.ClimbRequested)
         {
             RequestClimb();
         }
@@ -661,7 +718,7 @@ internal sealed partial class PlayerController : IDisposable
         return notice;
     }
 
-    private IReadOnlyList<UseOffer> GatherUseOffers()
+    internal IReadOnlyList<UseOffer> GatherUseOffers()
     {
         List<UseOffer> offers = [];
         if (!climbHeld && InteractButtonHandler is { } buttonHandler)
@@ -1028,7 +1085,6 @@ internal sealed partial class PlayerController : IDisposable
     internal void ClearInput()
     {
         input.Reset();
-        useKey.LetGo();
         OnInputCleared?.Invoke();
     }
 

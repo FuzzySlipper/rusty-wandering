@@ -414,6 +414,7 @@ internal sealed class ActionSession : IDisposable
     public void Dispose() => stage.Call(_ =>
     {
         Combat.Dispose();
+        Actions.Dispose();
         Creatures.Dispose();
         actors.Dispose();
         Dungeons.Dispose();
