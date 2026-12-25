@@ -43,6 +43,8 @@ internal static class FoeRuns
         ("L-at-rest", AtRest),
         ("L-woken", Woken),
         ("L-nearer", Nearer),
+        ("L-first-sight", FirstSight),
+        ("L-after-player", AfterPlayer),
         ("L-hurt-last", HurtLast),
         ("L-tenders", Tenders),
         ("L-wall", Wall),
@@ -102,12 +104,14 @@ internal static class FoeRuns
     /// <summary>The bare rules of whom to go for, how near to come and what a bite reaches.</summary>
     private static void Choice(Arena arena)
     {
-        Check.That(QuarryRules.PrefersFoe(9, foeHurtIt: false, playerMetres: null, playerHurtIt: false, after: false), "a foe, when it knows nothing of the player");
-        Check.That(QuarryRules.PrefersFoe(9, foeHurtIt: true, playerMetres: 2, playerHurtIt: false, after: false), "the foe that bit it, though the player is nearer");
-        Check.That(!QuarryRules.PrefersFoe(2, foeHurtIt: false, playerMetres: 9, playerHurtIt: true, after: true), "the player who struck it, though a foe is nearer");
-        Check.That(QuarryRules.PrefersFoe(5, foeHurtIt: false, playerMetres: 9, playerHurtIt: false, after: false), "else the nearer one");
-        Check.That(!QuarryRules.PrefersFoe(8, foeHurtIt: false, playerMetres: 9, playerHurtIt: false, after: false), "but not for a metre's sake");
-        Check.That(QuarryRules.PrefersFoe(9, foeHurtIt: false, playerMetres: 8, playerHurtIt: false, after: true), "nor back again for one");
+        Check.That(QuarryRules.PrefersFoe(9, foeHurtIt: false, playerMetres: null, playerHurtIt: false, after: QuarryChoice.Nobody), "a foe, when it knows nothing of the player");
+        Check.That(QuarryRules.PrefersFoe(9, foeHurtIt: true, playerMetres: 2, playerHurtIt: false, after: QuarryChoice.Nobody), "the foe that bit it, though the player is nearer");
+        Check.That(!QuarryRules.PrefersFoe(2, foeHurtIt: false, playerMetres: 9, playerHurtIt: true, after: QuarryChoice.Foe), "the player who struck it, though a foe is nearer");
+        Check.That(QuarryRules.PrefersFoe(5, foeHurtIt: false, playerMetres: 9, playerHurtIt: false, after: QuarryChoice.Nobody), "else the nearer one");
+        Check.That(QuarryRules.PrefersFoe(8.9, foeHurtIt: false, playerMetres: 9, playerHurtIt: false, after: QuarryChoice.Nobody), "by however little, when it is after neither yet");
+        Check.That(!QuarryRules.PrefersFoe(9, foeHurtIt: false, playerMetres: 8.9, playerHurtIt: false, after: QuarryChoice.Nobody), "and the player as well");
+        Check.That(!QuarryRules.PrefersFoe(8, foeHurtIt: false, playerMetres: 9, playerHurtIt: false, after: QuarryChoice.Player), "one that is after the player doesn't leave them for a metre's sake");
+        Check.That(QuarryRules.PrefersFoe(9, foeHurtIt: false, playerMetres: 8, playerHurtIt: false, after: QuarryChoice.Foe), "nor a foe for the player");
 
         // A body three metres long and one wide at the origin, looking along x: one comes nearer its middle at its flank.
         Vector2 At(float x, float y) => QuarryRules.NearSide(new Vector2(x, y), Vector2.Zero, Vector2.UnitX, 3, 1);
@@ -151,6 +155,27 @@ internal static class FoeRuns
         arena.Jump(43, 40);
         arena.Stand(1.5);
         Check.That(One(arena, Collector).Foe is null, $"now the player is: {Health(arena)}");
+    }
+
+    /// <summary>One that sees the player and a foe for the first time goes for the nearer one, though it be by a metre.</summary>
+    private static void FirstSight(Arena arena)
+    {
+        arena.Jump(40, 50);
+        arena.Place(Collector, 40, 40, start: Up);
+        arena.Place("mouldback", 40, 30.5f, start: Up);
+        arena.Stand(0.5, until: () => One(arena, Collector).Foe is not null);
+        Check.That(One(arena, Collector).Foe == One(arena, "mouldback").Number, $"the foe is a little nearer: {Health(arena)}");
+    }
+
+    /// <summary>One that was after the player when a foe came keeps to them, unless the foe is nearer by a good deal.</summary>
+    private static void AfterPlayer(Arena arena)
+    {
+        arena.Jump(40, 50);
+        arena.Place(Collector, 40, 40, start: Up);
+        arena.Stand(0.5);
+        arena.Place("mouldback", 40, 30.5f, start: Up);
+        arena.Stand(0.5);
+        Check.That(One(arena, Collector).Foe is null, $"it was after the player when the foe came: {Health(arena)}");
     }
 
     /// <summary>It turns on whoever hurt it last.</summary>

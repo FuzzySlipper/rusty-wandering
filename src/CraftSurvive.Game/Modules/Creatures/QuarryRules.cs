@@ -2,6 +2,14 @@ using System.Numerics;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
+/// <summary>Whom a creature chose when it last looked about.</summary>
+internal enum QuarryChoice
+{
+    Nobody,
+    Player,
+    Foe,
+}
+
 /// <summary>Whom a creature goes for when it could go for the player or for one its side fights (#12610), and how near it comes. Engine-free.</summary>
 internal static class QuarryRules
 {
@@ -19,11 +27,12 @@ internal static class QuarryRules
 
     /// <summary>Whether it goes for a foe and not for the player: whoever of them hurt it last, else the nearer one.</summary>
     /// <param name="playerMetres">How far the player is; null when it doesn't know of them.</param>
-    /// <param name="after">Whether it is after that foe already.</param>
-    internal static bool PrefersFoe(double foeMetres, bool foeHurtIt, double? playerMetres, bool playerHurtIt, bool after)
+    /// <param name="after">Whom it is after already: that foe, the player, or nobody, and then a step nearer is enough.</param>
+    internal static bool PrefersFoe(double foeMetres, bool foeHurtIt, double? playerMetres, bool playerHurtIt, QuarryChoice after)
     {
         if (playerMetres is not double metres || foeHurtIt) return true;
-        return !playerHurtIt && foeMetres < metres + (after ? KeepMetres : -KeepMetres);
+        double kept = after switch { QuarryChoice.Foe => KeepMetres, QuarryChoice.Player => -KeepMetres, _ => 0 };
+        return !playerHurtIt && foeMetres < metres + kept;
     }
 
     /// <summary>

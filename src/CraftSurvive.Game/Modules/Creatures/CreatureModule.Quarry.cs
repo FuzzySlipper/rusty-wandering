@@ -48,7 +48,8 @@ internal sealed partial class CreatureModule
         foreach (Creature creature in about)
         {
             if (!creature.TakesSides || !creature.Awake) continue;
-            if (creature.Behavior.State is CreatureState.Resting or CreatureState.Idle) creature.HurtBy = null;
+            bool calm = creature.Behavior.State is CreatureState.Resting or CreatureState.Idle;
+            if (calm) (creature.HurtBy, creature.Chose) = (null, QuarryChoice.Nobody);
             // It bites to the end whom it began to bite.
             if (step >= creature.LooksAt && creature.Hunter.Blow is null)
             {
@@ -56,6 +57,8 @@ internal sealed partial class CreatureModule
                 bool looks = fighting && creature.Space == here && InReachOfWays(creature) && ForcedState(creature) is null && !Frozen(creature) && creature.Errand is null or { Why: GuardErrand };
                 (Creature? foe, bool clear) = looks ? Prefer(creature, alerted.Contains(creature.Id)) : default;
                 TurnTo(creature, foe);
+                // One that has only just noticed the player hasn't chosen them over a foe yet: its next look does.
+                creature.Chose = foe is not null ? QuarryChoice.Foe : !calm && alerted.Contains(creature.Id) ? QuarryChoice.Player : QuarryChoice.Nobody;
                 creature.FoeClear = clear;
                 creature.VainLooks = foe is null || MetresTo(creature, foe) > creature.Kind.ReachMetres || Bites(creature, foe) ? 0 : creature.VainLooks + 1;
                 if (creature.VainLooks >= VainLooks) LetBe(creature);
@@ -72,7 +75,9 @@ internal sealed partial class CreatureModule
         (Creature? foe, bool clear) = Notice(creature);
         if (foe is null) return default;
         double? playerMetres = sensesPlayer ? CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition) : null;
-        return QuarryRules.PrefersFoe(MetresTo(creature, foe), foe.Who == creature.HurtBy, playerMetres, creature.HurtBy == actors.Player, after: creature.Foe == foe) ? (foe, clear) : default;
+        // Another foe than the one it is after, now gone or out of sight, is a new choice.
+        QuarryChoice after = creature.Chose == QuarryChoice.Foe && creature.Foe != foe ? QuarryChoice.Nobody : creature.Chose;
+        return QuarryRules.PrefersFoe(MetresTo(creature, foe), foe.Who == creature.HurtBy, playerMetres, creature.HurtBy == actors.Player, after) ? (foe, clear) : default;
     }
 
     /// <summary>

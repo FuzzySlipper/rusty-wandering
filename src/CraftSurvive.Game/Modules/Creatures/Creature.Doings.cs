@@ -22,6 +22,9 @@ internal sealed partial class Creature
     /// <summary>Who hurt it last since it was last at rest, the player or another creature: it goes for them first.</summary>
     internal ActorId? HurtBy { get; set; }
 
+    /// <summary>Whom it was after when it last looked about, between the player and its foes: it keeps to them for a little. Nobody while it rests or idles.</summary>
+    internal QuarryChoice Chose { get; set; }
+
     /// <summary>The step from which it looks about for foes again.</summary>
     internal long LooksAt { get; set; }
 
