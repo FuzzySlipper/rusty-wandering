@@ -31,6 +31,9 @@ internal sealed class Pasture : IDisposable
     /// <summary>Where the runs play: far enough from home that none of the ground loaded round it is in reach.</summary>
     internal static readonly Vector2 Field = new(-450, 0);
 
+    /// <summary>Where the world starts, and the one place whose ground is loaded.</summary>
+    private static readonly Vector2 Home = Vector2.Zero;
+
     /// <summary>The runs begin on the morning of the first day.</summary>
     private const double FirstMorning = 1.25;
 
@@ -90,6 +93,9 @@ internal sealed class Pasture : IDisposable
     /// <summary>The player is somewhere else at once, on the ground there.</summary>
     internal void Put(Vector2 place) => grounds.Call(_ => Player.Put(place.X, grounds.Terrain.GroundAt(place.X, place.Y), place.Y));
 
+    /// <summary>The player is at home, at the land's own height: the loaded ground's is another, and may not be there yet.</summary>
+    private void GoHome() => grounds.Call(_ => Player.Put(Home.X, grounds.Terrain.Recipe.ContinuousHeightAt((long)Home.X, (long)Home.Y), Home.Y));
+
     /// <summary>The player goes toward or away from a point that may move, for a while or until something is so.</summary>
     internal void Go(Func<Vector2> to, double metresPerSecond, double seconds, Func<bool>? until = null)
     {
@@ -145,9 +151,13 @@ internal sealed class Pasture : IDisposable
     internal StrikeResult Swing(WeaponDefinition weapon) => grounds.Call(_ =>
         new PlayerStrike(Player, Seed + (ulong)++blows, Actors, new Nothing()).Swing(weapon with { MaxTargetsPerSwing = 1 }, [], (_, _) => false, aimed: false));
 
-    /// <summary>The player goes into a debug room, or comes back to the land.</summary>
+    /// <summary>
+    /// The player goes into a debug room, or comes back to the land: from home and to home. The ground they come back to is
+    /// loaded by workers, which take as long as they need, and near a herd it would change under its feet at no set moment.
+    /// </summary>
     internal void Room(bool into)
     {
+        if (into) GoHome();
         grounds.Call(_ =>
         {
             if (into) Check.That(Player.EnterDebugRoom(Grounds.Hall), "the debug room opens");
@@ -179,9 +189,10 @@ internal sealed class Pasture : IDisposable
     /// <summary>Something is done to the wildlife from outside the run.</summary>
     internal void Tell(Action<WildlifeModule> tell) => grounds.Call(_ => tell(Wildlife));
 
-    /// <summary>The game is closed and opened again on what it saved.</summary>
+    /// <summary>The game is closed at home, for the same reason as in <see cref="Room"/>, and opened again on what it saved.</summary>
     internal void Reload()
     {
+        GoHome();
         End();
         (Player, Actors, Wildlife) = Begin();
         Note("the game is closed and opened again");

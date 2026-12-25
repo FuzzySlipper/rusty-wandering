@@ -11,7 +11,7 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal static class KillRuns
 {
-    private const string Always = "F055131B25053780";
+    private const string Always = "35EB32E7DC5DA1BA";
 
     private const string Herd = "hipparion@-1,-1#0", Kind = "hipparion";
 
