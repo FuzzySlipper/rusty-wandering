@@ -20,7 +20,7 @@ namespace CraftSurvive.Game.Modules.Player;
 /// diagnostics and world-origin rebasing are its parts; Engine services integrate look,
 /// collision, world origin and the camera view.
 /// </summary>
-internal sealed class PlayerController : IDisposable
+internal sealed partial class PlayerController : IDisposable
 {
     internal static readonly ComponentType<PlayerRuntimeComponent> RuntimeComponent =
         ComponentType<PlayerRuntimeComponent>.Create(

@@ -3,13 +3,20 @@ using CraftSurvive.Game.Tests;
 
 // Long fixed runs of the game's own creatures, in a hall without a window (#12606). Each run is written down as it is seen
 // and compared with what it always came to. With names given, only those runs are played; RECORD_RUNS=<folder> writes them out.
-using Grounds grounds = new();
+Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(Pasture.Seed, Pasture.WorldMetres));
 (string Name, Action Play)[] runs =
 [
-    .. SoloRuns.All.Select(run => ($"D-{run.Kind}", (Action)(() => SoloRuns.Run(grounds, run.Kind, run.Always)))),
-    .. PackRuns.All.Select(run => ($"E-{run.Kind}", (Action)(() => PackRuns.Run(grounds, run.Kind, run.Count, run.Always)))),
-    ("G-defeat", () => DefeatRun.Run(grounds)),
-    .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(grounds, run.Name)))),
+    .. HerdRuns.All.Select(run => ($"B-{run.Kind}", (Action)(() => HerdRuns.Run(pasture.Value, run.Kind, run.Notices, run.Always)))),
+    ("C-losses", () =>
+    {
+        // Its own world, since it saves.
+        using Grounds saved = new(Pasture.Seed, Pasture.WorldMetres, saves: true);
+        HerdRuns.Losses(saved);
+    }),
+    .. SoloRuns.All.Select(run => ($"D-{run.Kind}", (Action)(() => SoloRuns.Run(hall.Value, run.Kind, run.Always)))),
+    .. PackRuns.All.Select(run => ($"E-{run.Kind}", (Action)(() => PackRuns.Run(hall.Value, run.Kind, run.Count, run.Always)))),
+    ("G-defeat", () => DefeatRun.Run(hall.Value)),
+    .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(hall.Value, run.Name)))),
 ];
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))
 {
@@ -18,4 +25,6 @@ foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || arg
     if (args.Length > 0) Console.WriteLine($"{name}: {clock.ElapsedMilliseconds} ms");
 }
 
+if (hall.IsValueCreated) hall.Value.Dispose();
+if (pasture.IsValueCreated) pasture.Value.Dispose();
 return Check.Finish("Creatures");

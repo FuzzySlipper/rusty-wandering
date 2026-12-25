@@ -41,7 +41,7 @@ internal static class SpecialRuns
     internal static void Run(Grounds grounds, string name)
     {
         (_, Action<Arena> play, string always) = All.Single(run => run.Name == name);
-        Arena arena = new(grounds, name);
+        using Arena arena = new(grounds, name);
         play(arena);
         arena.End(always);
     }

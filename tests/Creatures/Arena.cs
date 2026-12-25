@@ -236,11 +236,7 @@ internal sealed class Arena : IDisposable
 
     internal int Draw(int below) => recording.Draw(below);
 
-    internal void End(string always)
-    {
-        recording.End(always);
-        Dispose();
-    }
+    internal void End(string always) => recording.End(always);
 
     public void Dispose() => grounds.Call(_ =>
     {

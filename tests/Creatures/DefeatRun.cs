@@ -11,7 +11,7 @@ internal static class DefeatRun
 
     internal static void Run(Grounds grounds)
     {
-        Arena arena = new(grounds, "G-defeat") { Tough = false };
+        using Arena arena = new(grounds, "G-defeat") { Tough = false };
         bool Down() => arena.Player.Vitals.IsDown;
         arena.Jump(48, 90);
         arena.Stand(1);

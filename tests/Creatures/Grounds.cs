@@ -26,26 +26,33 @@ internal sealed class Grounds : IDisposable
     /// <summary>The wall across the hall, and the opening in its middle that is as wide and high as a ruin's doorway.</summary>
     private const int WallZ = 60, DoorX = 47, DoorHeight = 3;
 
+    /// <summary>
+    /// The world's own workers each ask for more workers when a town may be near. With few threads to begin with they wait
+    /// on each other for half a minute, until the runtime has added enough.
+    /// </summary>
+    private const int WorkerThreads = 64;
+
     /// <summary>Content the runs never draw or hear, left out so that the lane starts quickly.</summary>
     private static readonly string[] Unread = ["audio/", "music/", "people/"];
 
-    private readonly string saves = Directory.CreateTempSubdirectory("creatures-lane-").FullName;
+    private readonly string folder = Directory.CreateTempSubdirectory("creatures-lane-").FullName;
     private readonly EngineTestHost host;
 
-    internal Grounds()
+    internal Grounds(ulong seed = TerrainConstants.DefaultSeed, int worldMetres = WorldMetres, bool saves = false)
     {
+        ThreadPool.SetMinThreads(WorkerThreads, WorkerThreads);
         string root = ContentRoot();
         Dictionary<string, ReadOnlyMemory<byte>> files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Select(path => (Path: path, Name: Path.GetRelativePath(root, path).Replace('\\', '/')))
             .Where(file => !Unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal)))
             .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
-        host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = saves, Content = files });
+        host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder, Content = files });
         Content = new ProductContent(files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray());
         (Store, Ui, Terrain) = host.Call(engine =>
         {
-            ProductStore store = new(engine) { DiagnosticSavesSuppressed = true };
+            ProductStore store = new(engine) { DiagnosticSavesSuppressed = !saves };
             ProductUiPublisher ui = new(engine);
-            return (store, ui, new TerrainWorld(engine, Content, new TerrainConfiguration(TerrainConstants.DefaultSeed, WorldMetres), Frame, store, ui));
+            return (store, ui, new TerrainWorld(engine, Content, new TerrainConfiguration(seed, worldMetres), Frame, store, ui));
         });
         host.Call(_ => Terrain.Start());
     }
@@ -81,7 +88,7 @@ internal sealed class Grounds : IDisposable
     public void Dispose()
     {
         host.Dispose();
-        Directory.Delete(saves, recursive: true);
+        Directory.Delete(folder, recursive: true);
     }
 
     private static string ContentRoot()

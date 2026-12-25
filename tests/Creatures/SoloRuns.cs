@@ -45,7 +45,7 @@ internal static class SoloRuns
 
     internal static void Run(Grounds grounds, string kind, string always)
     {
-        Arena arena = new(grounds, $"D-{kind}");
+        using Arena arena = new(grounds, $"D-{kind}");
         arena.Mist = true;
         arena.Jump(48, 90);
         arena.Place(kind, 48, 25);

@@ -19,7 +19,7 @@ internal static class PackRuns
 
     internal static void Run(Grounds grounds, string kind, int count, string always)
     {
-        Arena arena = new(grounds, $"E-{kind}");
+        using Arena arena = new(grounds, $"E-{kind}");
         arena.Jump(48, 90);
         arena.Place(kind, 48, 25, count);
         arena.Stand(1);
