@@ -46,26 +46,40 @@ internal static class HotbarAndPackRuns
         void Log(string label) => rec.Line(step++, label, null,
             $"sel={session.Inventory.Selected} | {session.Actions.Readout()} | entries=[{DescribeBindings()}]");
 
-        // 1. Direct selection (Digit1..Digit9), bumper wrap-around (LB/RB), and wheel sub-step accumulation (#8605).
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit1, InputEdge.Pressed));
-        Log("select-1");
-        Check.Equal(0, session.Inventory.Selected, "Digit1 selects slot 0");
-
+        // 1. Direct selection for ALL nine hotbar keys (Digit1..Digit9), each from a different currently
+        // selected slot, plus bumper wrap-around (LB/RB) and wheel sub-step accumulation (#8605).
         session.StepPlay(InputEvents.ControllerButton(ControllerButton.Button4, InputEdge.Pressed)); // LB wraps 0 -> 8
         Log("lb-wrap-to-8");
         Check.Equal(8, session.Inventory.Selected, "LB wraps from slot 0 to slot 8");
+
+        KeyboardControl[] digitKeys =
+        [
+            KeyboardControl.Digit1,
+            KeyboardControl.Digit2,
+            KeyboardControl.Digit3,
+            KeyboardControl.Digit4,
+            KeyboardControl.Digit5,
+            KeyboardControl.Digit6,
+            KeyboardControl.Digit7,
+            KeyboardControl.Digit8,
+            KeyboardControl.Digit9,
+        ];
+        for (int expectedSlot = 0; expectedSlot < digitKeys.Length; expectedSlot++)
+        {
+            Check.That(session.Inventory.Selected != expectedSlot,
+                $"Digit{expectedSlot + 1} changes selection from a different slot (was {session.Inventory.Selected})");
+            session.StepPlay(InputEvents.Key(digitKeys[expectedSlot], InputEdge.Pressed));
+            Log($"select-{expectedSlot + 1}");
+            Check.Equal(expectedSlot, session.Inventory.Selected, $"Digit{expectedSlot + 1} selects slot {expectedSlot}");
+        }
 
         session.StepPlay(InputEvents.ControllerButton(ControllerButton.Button5, InputEdge.Pressed)); // RB wraps 8 -> 0
         Log("rb-wrap-to-0");
         Check.Equal(0, session.Inventory.Selected, "RB wraps from slot 8 to slot 0");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit9, InputEdge.Pressed));
-        Log("select-9");
-        Check.Equal(8, session.Inventory.Selected, "Digit9 selects slot 8");
-
         session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed));
-        Log("select-3");
-        Check.Equal(2, session.Inventory.Selected, "Digit3 selects slot 2");
+        Log("select-3-for-wheel");
+        Check.Equal(2, session.Inventory.Selected, "Digit3 selects slot 2 before wheel test");
 
         // Touchpad wheel accumulation (#8605): WheelStep = 50 -> 20 + 20 + 20 = 60 => +1 step (slot 2 -> 3), +10 remainder.
         session.StepPlay(InputEvents.Wheel(20f));
@@ -142,7 +156,7 @@ internal static class HotbarAndPackRuns
         Check.Equal(0, session.Inventory.Selected, "Restart resets selected hotbar slot to 0");
         Check.Equal("none", DescribeBindings(), "Restart clears all hotbar bindings");
 
-        rec.End("A816806D63F63447");
+        rec.End("E105979257EAD9F8");
     }
 
     internal static void SpendOrderAndPackUse(Stage stage)

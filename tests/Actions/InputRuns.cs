@@ -139,7 +139,7 @@ internal static class InputRuns
         rec.End("198D3A5F7D60D250");
     }
 
-    internal static void ClearAndHandoff(Stage stage)
+    internal static void ClearAndHandoff()
     {
         Recording rec = new("input-clear-and-handoff", seed: 12725);
         long step = 0;
@@ -175,39 +175,80 @@ internal static class InputRuns
         rec.Line(step++, "wheel-after-clear", null, FormatFrame(afterWheel));
         Check.Equal(0, afterWheel.HotbarSteps, "focus-loss clear discards partial wheel travel");
 
-        // Part B: Camera handoff / pause Reset() atomically publishes neutral LastFrame (#11667 R11667-1).
-        using ActionSession session = new(stage);
-        ObserverCamera observer = stage.Call(engine => new ObserverCamera(engine, w => stage.Frame.ToLocal(w)));
-        try
+        // Part B: Real CraftSurviveProduct.Update observer-camera handoff (#11667 R11667-1, R11667-2).
+        // Routes live updates through CraftSurviveProduct's `if (observerCamera.Active)` branch without
+        // the test calling ClearInput(), verifying that the product itself clears player input, anchors
+        // the player body, and routes movement keys to the observer camera.
+        using ProductHarness harness = new();
+        for (int i = 0; i < 6; i++) harness.Update();
+
+        Vector3 feetBeforeWalk = harness.Product.ProbePlayer.WorldFeetPosition;
+        harness.Update(
+            InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed),
+            InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed));
+        for (int i = 0; i < 6; i++)
         {
-            stage.Call(_ => session.Player.EnterDebugRoom(Stage.ClimbHall));
-            session.StepPlay(
-                InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed),
-                InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+            harness.Update(
+                InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Held));
+        }
+        // Final on-foot frame carries movement + sprint + one-shot actions so LastFrame is non-neutral.
+        harness.Update(
+            InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+            InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Held),
+            InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed),
+            InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed),
+            InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed));
+
+        Vector3 feetAtHandoff = harness.Product.ProbePlayer.WorldFeetPosition;
+        rec.Line(step++, "live-before-handoff", null,
+            $"moved={feetAtHandoff.Z < feetBeforeWalk.Z - 0.1f} sprint={harness.Product.ProbePlayer.Sprinting} "
+            + $"attack={harness.Product.ProbePlayer.AttackRequested} hotbar={harness.Product.ProbePlayer.HotbarRequests.Pick}/{harness.Product.ProbePlayer.HotbarRequests.Use}");
+        Check.That(feetAtHandoff.Z < feetBeforeWalk.Z - 0.1f && harness.Product.ProbePlayer.Sprinting,
+            "player walks and sprints through CraftSurviveProduct.Update before observer handoff");
+
+        // Activate ObserverCamera and feed movement + sprint + attack + hotbar input through CraftSurviveProduct.Update.
+        harness.Call(p => p.ProbeEnterObserverOverhead(feetAtHandoff, 20f));
+        Vector3 obsStart = harness.Product.ProbeObserverCamera.FocusWorldPos;
+        for (int anchored = 0; anchored < 5; anchored++)
+        {
+            InputEdge edge = anchored == 0 ? InputEdge.Pressed : InputEdge.Held;
+            harness.Update(
+                InputEvents.Key(KeyboardControl.KeyW, edge),
+                InputEvents.Key(KeyboardControl.ShiftLeft, edge),
                 InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed),
                 InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed),
-                InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed));
-            rec.Line(step++, "live-before-handoff", null,
-                $"sprint={session.Player.Sprinting} attack={session.Player.AttackRequested} hotbar={session.Player.HotbarRequests.Pick}/{session.Player.HotbarRequests.Use}");
+                InputEvents.Key(KeyboardControl.Digit5, InputEdge.Pressed));
 
-            stage.Call(_ => observer.EnterOverheadTown(session.Player.WorldFeetPosition, 20f));
-            for (int anchored = 0; anchored < 3; anchored++)
-            {
-                session.Player.ClearInput();
-                (int pick, int steps, bool use) = session.Player.HotbarRequests;
-                rec.Line(step++, $"anchored-{anchored}", null,
-                    $"sprint={session.Player.Sprinting} attack={session.Player.AttackRequested} primary={session.Player.PrimaryClickRequested} secondary={session.Player.SecondaryHeld} hotbar={pick}/{steps}/{use}");
-                Check.That(!session.Player.Sprinting && !session.Player.AttackRequested && !session.Player.PrimaryClickRequested
-                    && !session.Player.SecondaryHeld && pick == -1 && steps == 0 && !use,
-                    $"anchored frame {anchored}: ClearInput publishes neutral LastFrame (#11667)");
-            }
-        }
-        finally
-        {
-            stage.Call(_ => observer.Dispose());
+            Vector3 feetNow = harness.Product.ProbePlayer.WorldFeetPosition;
+            (int pick, int steps, bool use) = harness.Product.ProbePlayer.HotbarRequests;
+            bool playerStill = Vector3.Distance(feetNow, feetAtHandoff) < 1e-4f;
+            rec.Line(step++, $"observer-routed-{anchored}", null,
+                $"still={playerStill} sprint={harness.Product.ProbePlayer.Sprinting} attack={harness.Product.ProbePlayer.AttackRequested} "
+                + $"primary={harness.Product.ProbePlayer.PrimaryClickRequested} secondary={harness.Product.ProbePlayer.SecondaryHeld} "
+                + $"hotbar={pick}/{steps}/{use} obsMoved={Vector3.Distance(harness.Product.ProbeObserverCamera.FocusWorldPos, obsStart) > 0.05f}");
+            Check.That(playerStill, $"observer frame {anchored}: player body remains anchored (#11667)");
+            Check.That(!harness.Product.ProbePlayer.Sprinting && !harness.Product.ProbePlayer.AttackRequested
+                && !harness.Product.ProbePlayer.PrimaryClickRequested && !harness.Product.ProbePlayer.SecondaryHeld
+                && pick == -1 && steps == 0 && !use,
+                $"observer frame {anchored}: CraftSurviveProduct.Update clears player input while ObserverCamera is active (#11667)");
         }
 
-        rec.End("B813212CB53734A1");
+        Vector3 obsEnd = harness.Product.ProbeObserverCamera.FocusWorldPos;
+        Check.That(Vector3.Distance(obsEnd, obsStart) > 0.1f,
+            "CraftSurviveProduct.Update routes movement input to active ObserverCamera (#11667)");
+
+        // Exit ObserverCamera -> gameplay resumes and player walks backward into the open hall again.
+        harness.Call(p => p.ProbeExitObserver());
+        harness.Update(InputEvents.Key(KeyboardControl.KeyS, InputEdge.Pressed));
+        for (int i = 0; i < 6; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyS, InputEdge.Held));
+        Vector3 feetAfterExit = harness.Product.ProbePlayer.WorldFeetPosition;
+        rec.Line(step++, "resumed-after-observer", null,
+            $"obsActive={harness.Product.ProbeObserverCamera.Active} resumedWalk={feetAfterExit.Z > feetAtHandoff.Z + 0.1f}");
+        Check.That(!harness.Product.ProbeObserverCamera.Active && feetAfterExit.Z > feetAtHandoff.Z + 0.1f,
+            "exiting ObserverCamera returns movement control to the player");
+
+        rec.End("EA6F08B8E1930D39");
     }
 
     internal static void ClimbGrace(Stage stage)

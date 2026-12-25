@@ -166,14 +166,53 @@ internal static class MenuAndRadialRuns
         Check.That(session.Actions.Readout().Contains("opened conversation", StringComparison.Ordinal),
             "talk accepts when a keeper is faced");
 
-        // 4. Radial open handoff clears held player input so opening the radial never keeps sprinting (#11783).
-        session.StepPlay(
+        // 4. Real CraftSurviveProduct.Update Command Radial button routing (#11783):
+        // Y (Button3) and Select (Button8) trigger RequestRadialOpen(), incrementing radialOpenSequence
+        // in both product state and published UI projection while clearing held player input; while
+        // paused (Start / Button9), Y must not open the radial.
+        using ProductHarness harness = new();
+        long ReadProjectedRadialSeq()
+        {
+            using JsonDocument doc = JsonDocument.Parse(harness.LatestProjectionJson());
+            return doc.RootElement.TryGetProperty("radialOpenSequence", out JsonElement seq) ? seq.GetInt64() : -1L;
+        }
+
+        harness.Update(
             InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed));
-        Check.That(session.Player.Sprinting, "player is sprinting before radial handoff");
-        session.Player.ClearInput();
-        rec.Line(step++, "radial-handoff-clear", null, $"sprinting={session.Player.Sprinting}");
-        Check.That(!session.Player.Sprinting, "radial open handoff clears player sprint input");
+        Check.That(harness.Product.ProbePlayer.Sprinting, "player is sprinting before Y radial request");
+        Check.Equal(0L, harness.Product.ProbeRadialOpenSequence, "radialOpenSequence starts at 0");
+
+        // Press Y (ControllerButton.Button3) in live gameplay -> RequestRadialOpen increments sequence & clears input.
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Pressed));
+        long seqAfterY = ReadProjectedRadialSeq();
+        rec.Line(step++, "radial-y-button", null,
+            $"seq={harness.Product.ProbeRadialOpenSequence} projSeq={seqAfterY} sprinting={harness.Product.ProbePlayer.Sprinting}");
+        Check.Equal(1L, harness.Product.ProbeRadialOpenSequence, "Y (Button3) increments radialOpenSequence (#11783)");
+        Check.Equal(1L, seqAfterY, "UI projection publishes incremented radialOpenSequence after Y (#11783)");
+        Check.That(!harness.Product.ProbePlayer.Sprinting, "RequestRadialOpen clears held sprint on Y (#11783)");
+
+        // Resume sprinting, then press Select (ControllerButton.Button8) -> increments sequence to 2 & clears input.
+        harness.Update(
+            InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed),
+            InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed));
+        Check.That(harness.Product.ProbePlayer.Sprinting, "player resumes sprinting before Select radial request");
+
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button8, InputEdge.Pressed));
+        long seqAfterSelect = ReadProjectedRadialSeq();
+        rec.Line(step++, "radial-select-button", null,
+            $"seq={harness.Product.ProbeRadialOpenSequence} projSeq={seqAfterSelect} sprinting={harness.Product.ProbePlayer.Sprinting}");
+        Check.Equal(2L, harness.Product.ProbeRadialOpenSequence, "Select (Button8) increments radialOpenSequence (#11783)");
+        Check.Equal(2L, seqAfterSelect, "UI projection publishes incremented radialOpenSequence after Select (#11783)");
+        Check.That(!harness.Product.ProbePlayer.Sprinting, "RequestRadialOpen clears held sprint on Select (#11783)");
+
+        // While paused (ControllerButton.Button9 Start), pressing Y must NOT open the radial.
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
+        Check.That(harness.Product.ProbePaused, "Start (Button9) pauses gameplay");
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Pressed));
+        rec.Line(step++, "radial-ignored-while-paused", null,
+            $"paused={harness.Product.ProbePaused} seq={harness.Product.ProbeRadialOpenSequence}");
+        Check.Equal(2L, harness.Product.ProbeRadialOpenSequence, "Y does not increment radialOpenSequence while paused");
 
         // 5. Malformed browser payloads are refused safely and never throw (#8904).
         (string Tag, string Payload)[] badPayloads =
@@ -195,7 +234,7 @@ internal static class MenuAndRadialRuns
             rec.Line(step++, $"malformed-{tag}", null, session.Actions.Readout());
         }
 
-        rec.End("29A37D019D314B7A");
+        rec.End("7B173901F5DC5E63");
     }
 
     private static string DescribeSlots(InventoryModule inv) =>

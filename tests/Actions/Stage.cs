@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Actions;
@@ -18,7 +19,9 @@ using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 
 namespace CraftSurvive.Game.Tests;
@@ -34,7 +37,7 @@ internal sealed class Stage : IDisposable
     private const int WorkerThreads = 64;
 
     /// <summary>Content never needed by headless controls, combat or pack runs, skipped so the lane starts fast.</summary>
-    private static readonly string[] Unread = ["audio/", "music/", "people/"];
+    private static readonly string[] Unread = ["audio/", "people/parahuman/"];
 
     private readonly string folder = Directory.CreateTempSubdirectory("actions-lane-").FullName;
     private readonly EngineTestHost host;
@@ -108,7 +111,7 @@ internal sealed class Stage : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    private static string ContentRoot()
+    internal static string ContentRoot()
     {
         for (DirectoryInfo? at = new(AppContext.BaseDirectory); at is not null; at = at.Parent)
         {
@@ -117,6 +120,160 @@ internal sealed class Stage : IDisposable
         }
 
         throw new DirectoryNotFoundException("The lane runs from inside the repository: no content/game above it.");
+    }
+
+    internal static Dictionary<string, ReadOnlyMemory<byte>> LoadContentFiles()
+    {
+        string root = ContentRoot();
+        return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Select(path => (Path: path, Name: Path.GetRelativePath(root, path).Replace('\\', '/')))
+            .Where(file => !Unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal)))
+            .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
+    }
+}
+
+/// <summary>
+/// Runs the real <see cref="CraftSurviveProduct"/> headlessly over an isolated 256 m world so
+/// recordings exercise exact production update routing (observer-camera handoff #11667, Command
+/// Radial button handling #11783, pause gating) without duplicating product branching logic.
+/// </summary>
+internal sealed class ProductHarness : IDisposable
+{
+    private const int WorldMetres = 256;
+    private const int StepsPerSecond = 60;
+    private const double FixedDeltaSeconds = 1d / StepsPerSecond;
+
+    private readonly string folder = Directory.CreateTempSubdirectory("actions-product-").FullName;
+    private readonly EngineTestHost host;
+    private readonly UiSpy uiSpy;
+    private readonly IEngineContext proxyEngine;
+
+    internal ProductHarness()
+    {
+        Dictionary<string, ReadOnlyMemory<byte>> files = Stage.LoadContentFiles();
+        host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder, Content = files });
+        ProductContent content = new(
+            files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray(),
+            host.Engine.Content);
+        uiSpy = new UiSpy(host.Engine);
+        proxyEngine = ProductEngineProxy.Create(host.Engine, uiSpy);
+
+        // Pre-seed a tiny 256 m non-continental world so CraftSurviveProduct starts synchronously and fast.
+        host.Call(engine =>
+        {
+            using ProductStore seedStore = new(engine);
+            ProductSaveSlot<WorldMapSave> worldSlot = new(engine, seedStore, SaveManifest.WorldMap, new WorldMapCodec());
+            WorldMap map = WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, WorldMetres));
+            worldSlot.Save(new WorldMapSave(1, map));
+        });
+
+        Product = host.Call(_ =>
+        {
+            ProductInputConfiguration inputConfig = new(
+                default,
+                default,
+                ReadOnlyMemory<ProductInputDescriptor>.Empty,
+                ReadOnlyMemory<ProductInputMapping>.Empty,
+                default);
+            CraftSurviveProduct made = new(new ProductCreateContext(
+                proxyEngine, content, inputConfig, new DebugExecutionContext(), new PreparationJobs()));
+            made.Start();
+            made.ProbeEnterPlay();
+            made.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
+            made.ProbePlayer.LookTo(0d, 0d);
+            return made;
+        });
+    }
+
+    internal CraftSurviveProduct Product { get; }
+
+    internal long Step { get; private set; }
+
+    internal void Call(Action<CraftSurviveProduct> action) => host.Call(_ => action(Product));
+
+    internal void Update(params ProductInputEvent[] events)
+    {
+        host.Call(_ =>
+        {
+            uint admitted = Product.ProbePaused ? 0U : 1U;
+            ProductUpdate update = new(new ProductUpdateFacts(
+                ProductLifecycleState.Running,
+                1,
+                1,
+                0,
+                (ulong)Step,
+                StepsPerSecond,
+                admitted,
+                0,
+                FixedDeltaSeconds), events);
+            Product.Update(update);
+            Step++;
+        });
+    }
+
+    internal string LatestProjectionJson() =>
+        uiSpy.Latest is UiValue value ? UiValueJson.Encode(value) : "{}";
+
+    public void Dispose()
+    {
+        host.Call(_ => Product.Dispose());
+        host.Dispose();
+        Directory.Delete(folder, recursive: true);
+    }
+}
+
+/// <summary>
+/// Dynamic proxy around <see cref="IEngineContext"/> that forwards every service to the real
+/// <see cref="EngineTestHost.Engine"/> while substituting <see cref="UiSpy"/> and reporting
+/// <c>Watching = true</c> from <see cref="ICameraViewService.ReadSurface"/> so
+/// <see cref="CraftSurviveProduct.Update"/> runs live gameplay updates headlessly.
+/// </summary>
+internal class ProductEngineProxy : DispatchProxy
+{
+    private IEngineContext real = null!;
+    private IUiService ui = null!;
+    private ICameraViewService cameraView = null!;
+
+    internal static IEngineContext Create(IEngineContext real, IUiService ui)
+    {
+        object proxy = Create<IEngineContext, ProductEngineProxy>();
+        ProductEngineProxy instance = (ProductEngineProxy)proxy;
+        instance.real = real;
+        instance.ui = ui;
+        instance.cameraView = WatchingCameraViewProxy.Create(real.CameraView);
+        return (IEngineContext)proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod is null) return null;
+        if (targetMethod.Name == nameof(IEngineContext.Ui) || targetMethod.Name == "get_Ui") return ui;
+        if (targetMethod.Name == nameof(IEngineContext.CameraView) || targetMethod.Name == "get_CameraView") return cameraView;
+        return targetMethod.Invoke(real, args);
+    }
+}
+
+internal class WatchingCameraViewProxy : DispatchProxy
+{
+    private ICameraViewService real = null!;
+
+    internal static ICameraViewService Create(ICameraViewService real)
+    {
+        object proxy = Create<ICameraViewService, WatchingCameraViewProxy>();
+        ((WatchingCameraViewProxy)proxy).real = real;
+        return (ICameraViewService)proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod is null) return null;
+        if (targetMethod.Name == nameof(ICameraViewService.ReadSurface))
+        {
+            CameraSurfaceReadout surface = real.ReadSurface();
+            return surface with { Reported = true, Watching = true };
+        }
+
+        return targetMethod.Invoke(real, args);
     }
 }
 

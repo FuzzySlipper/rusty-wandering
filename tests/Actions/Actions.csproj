@@ -14,9 +14,9 @@
     <PackageReference Include="RustyWorlds.Land" Version="[$(WorldsLandVersion)]" Condition="'$(WorldsSource)' == ''" />
     <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
     <ProjectReference Include="../../external/rusty-chemistry/src/RustyChemistry/RustyChemistry.csproj" />
-    <!-- Actions, input, combat, hotbar and pack-use modules reference the product's player,
-         inventory, survival, combat and world types, so the lane links every module and runs
-         the game's own classes directly. -->
+    <!-- Actions, input, combat, hotbar, pack-use, observer-camera handoff and radial-open routing
+         exercise the real CraftSurviveProduct root and every gameplay module directly. -->
+    <Compile Include="../../src/CraftSurvive.Game/*.cs" LinkBase="ProductRoot" />
     <Compile Include="$(ProductModules)**/*.cs" LinkBase="Product" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />

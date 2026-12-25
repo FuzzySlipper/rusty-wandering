@@ -9,7 +9,7 @@ Lazy<Stage> stage = new(() => new Stage());
 (string Name, Action Play)[] runs =
 [
     ("input-movement-edges", InputRuns.MovementAndEdges),
-    ("input-clear-and-handoff", () => InputRuns.ClearAndHandoff(stage.Value)),
+    ("input-clear-and-handoff", InputRuns.ClearAndHandoff),
     ("input-climb-grace", () => InputRuns.ClimbGrace(stage.Value)),
     ("combat-strike-and-stance", () => CombatRuns.StrikeAndStance(stage.Value)),
     ("combat-firearm-ads", () => CombatRuns.FirearmAds(stage.Value)),
