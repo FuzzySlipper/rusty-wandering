@@ -60,7 +60,7 @@ internal sealed class TravelEncounterCodec(SaveIdentity identity) : IProductStat
     private static void Validate(TravelEncounter state)
     {
         if (!Enum.IsDefined(state.Water) || state.Hunters < 0 || (state.Asked && state.Hunters > 0)
-            || (state.Stop is TravelStop stop && (!state.Asked || !float.IsFinite(stop.At.X) || !float.IsFinite(stop.At.Y))))
+            || (state.Stop is TravelStop stop && (state.Hunters > 0 || !float.IsFinite(stop.At.X) || !float.IsFinite(stop.At.Y))))
         {
             throw new InvalidOperationException($"{Key.Key} holds an encounter no journey comes to.");
         }

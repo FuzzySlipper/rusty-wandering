@@ -197,7 +197,7 @@ public sealed partial class CraftSurviveProduct
         if (pendingEvent is not null || party is null || encounter.Now is not { Asked: true, Water: TravelWater water }) return;
         if (PartyInSanctuary)
         {
-            encounter.Set(TravelEncounter.None);
+            encounter.Over();
             return;
         }
 
@@ -266,7 +266,9 @@ public sealed partial class CraftSurviveProduct
         }
 
         pendingEvent = null;
-        encounter.Set(TravelEncounter.None);
+        // Taken up again after a reload, the party has no route to tell by whether it is on the water.
+        bool afloat = party.Afloat || encounter.Now.Water != TravelWater.Ashore;
+        encounter.Over();
         switch (choice)
         {
             case TravelEvents.Evade:
@@ -295,7 +297,6 @@ public sealed partial class CraftSurviveProduct
                 break;
             case TravelEvents.Push:
                 // Afloat (#9904), what is lost goes over the side.
-                bool afloat = party.Afloat;
                 if (inventory.Spend(ItemCatalog.Ration)) worldMessage = afloat ? "Ran it; a ration went over the side." : "Pushed through; a ration was lost.";
                 else
                 {
@@ -305,8 +306,8 @@ public sealed partial class CraftSurviveProduct
                 SaveJourney();
                 break;
         }
-        // Answered events let the journey carry on.
-        party.Begin();
+        // Answered events let the journey carry on. Without a route the party waits where it stopped.
+        if (party.Begin()) encounter.Settled();
     }
 
     /// <summary>Hours spent without progress: the clock, food and fatigue all pay for them.</summary>

@@ -29,6 +29,9 @@ internal sealed class TravelEncounterStore
         slot.Save(now);
     }
 
-    /// <summary>The player stands where the party stopped for it, or cannot and stays at their last camp.</summary>
+    /// <summary>It is over. A stop that the player has not come to yet is still ahead of them.</summary>
+    internal void Over() => Set(TravelEncounter.None with { Stop = Now.Stop });
+
+    /// <summary>The player stands where the party stopped for it, or cannot and stays at their last camp, or the party has gone on.</summary>
     internal void Settled() => Set(Now with { Stop = null });
 }

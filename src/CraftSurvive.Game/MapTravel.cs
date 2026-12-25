@@ -173,6 +173,7 @@ public sealed partial class CraftSurviveProduct
             case "go":
                 if (pendingEvent is not null) throw new FormatException("Answer the event first.");
                 if (!party.Begin()) throw new FormatException("Plan a route first.");
+                encounter.Settled();
                 break;
             case "pause":
                 party.Pause();

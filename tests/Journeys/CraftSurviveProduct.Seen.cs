@@ -1,5 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Travel;
+using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Weather;
@@ -70,6 +72,32 @@ public sealed partial class CraftSurviveProduct
     internal void KillAll()
     {
         foreach (CreatureModule.SeenCreature one in creatures.Seen()) creatures.Hurt(one, one.Health);
+    }
+
+    /// <summary>
+    /// The party is stopped by an encounter in its canoe, as on a journey by river, and the player is still at their last camp. The
+    /// lane's world is too small for journeys by water, so the canoe is put on the sea here.
+    /// </summary>
+    internal Vector2 MeetAfloat()
+    {
+        Vector2 at = AnyWater();
+        boat.Put(Boats.Canoe, at, 0);
+        boat.Save();
+        encounter.Set(new TravelEncounter(Asked: true, TravelWater.Lake, Hunters: 0, new TravelStop(at, Afloat: true, Sled: false)));
+        return at;
+    }
+
+    /// <summary>Whether the player sits in the boat, and where that lies.</summary>
+    internal (bool Seated, Vector2 At) SeenBoat => (boat.Seated && player.Aboard, boat.Boat!.Position);
+
+    private Vector2 AnyWater()
+    {
+        const int Step = 32, Near = 300, Far = 1000;
+        BoatFloat canoe = new(Boats.Canoe, 0, 0, 0);
+        for (int x = -Far; x <= Far; x += Step)
+            for (int z = -Far; z <= Far; z += Step)
+                if (Math.Abs(x) + Math.Abs(z) > Near && canoe.Floats(boat.WaterAt(x, z))) return new(x, z);
+        throw new InvalidOperationException("The world has no water for a canoe.");
     }
 
     /// <summary>The player falls.</summary>
