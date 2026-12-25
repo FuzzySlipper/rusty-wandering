@@ -30,8 +30,61 @@ internal static class TownCensus
     /// <summary>Water shallower than this (m) is wet ground, not water a piece stands over.</summary>
     private const double WetMetres = 0.05;
 
-    internal static int Run(WorldMap map, TerrainRecipe recipe, TownContent content, string output, Action<string> log)
+    internal static string CacheKey(TerrainConfiguration configuration) => LayerCache.Hash(string.Create(CultureInfo.InvariantCulture,
+        $"towns|{configuration.Seed}|{configuration.Size}|{configuration.GeneratorVersion}|{GoldenSeedSource.TownsStamp:x16}"));
+
+    internal static bool TryReuse(string cacheKey, string output, string? cacheRoot, Action<string> log)
     {
+        string folder = Path.Combine(output, "towns");
+        if (MatchesDirectory(folder, cacheKey))
+        {
+            log($"towns: warm hit ({cacheKey}), reusing existing {folder}");
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(cacheRoot))
+        {
+            string cached = Path.Combine(cacheRoot, "towns", cacheKey);
+            if (File.Exists(Path.Combine(cached, LayerCache.CompleteMarker)) && MatchesDirectory(cached, cacheKey))
+            {
+                LayerCache.CopyDirectory(cached, folder);
+                log($"towns: reused from cache ({cacheKey}) into {folder}");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesDirectory(string folder, string expectedKey)
+    {
+        string indexPath = Path.Combine(folder, "index.json");
+        if (!File.Exists(indexPath) || !File.Exists(Path.Combine(folder, "census.txt"))) return false;
+        try
+        {
+            JsonObject? index = JsonNode.Parse(File.ReadAllText(indexPath))?.AsObject();
+            if (index?["cacheKey"]?.GetValue<string>() != expectedKey) return false;
+            foreach (JsonNode? town in index["towns"]?.AsArray() ?? [])
+            {
+                string? slug = town?["slug"]?.GetValue<string>();
+                if (string.IsNullOrEmpty(slug)) return false;
+                if (!File.Exists(Path.Combine(folder, slug + ".json"))
+                    || !File.Exists(Path.Combine(folder, slug + ".ground.f32"))
+                    || !File.Exists(Path.Combine(folder, slug + ".water.f32")))
+                    return false;
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    internal static int Run(WorldMap map, TerrainRecipe recipe, TownContent content, string output, Action<string> log, string? cacheRoot = null, string? cacheKey = null)
+    {
+        cacheKey ??= CacheKey(map.Configuration);
         string folder = Path.Combine(output, "towns");
         Directory.CreateDirectory(folder);
         foreach (string stale in Directory.EnumerateFiles(folder)) File.Delete(stale);
@@ -249,12 +302,15 @@ internal static class TownCensus
             ["seed"] = map.Configuration.Seed,
             ["size"] = map.Configuration.Size,
             ["townsStamp"] = GoldenSeedSource.TownsStamp.ToString("x16", CultureInfo.InvariantCulture),
+            ["cacheKey"] = cacheKey,
             ["towns"] = towns,
             ["rejected"] = rejected,
         };
         File.WriteAllText(Path.Combine(folder, "index.json"), index.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.WriteAllText(Path.Combine(folder, "census.txt"), census.ToString());
-        log($"wrote {towns.Count} towns and {rejected.Count} rejected sites to {folder}");
+        if (!string.IsNullOrEmpty(cacheRoot))
+            LayerCache.SaveDirectory(folder, Path.Combine(cacheRoot, "towns", cacheKey));
+        log($"wrote {towns.Count} towns and {rejected.Count} rejected sites to {folder} (key {cacheKey})");
         return 0;
 
         JsonObject Cell(TownGrid grid, int column, int row, PlanCell cell, JsonArray? swaps)

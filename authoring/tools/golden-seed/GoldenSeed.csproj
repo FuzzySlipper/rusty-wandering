@@ -43,6 +43,7 @@
     <Compile Include="$(ProductModules)Terrain/ChunkNeighbours.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)World/MapColours.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/WorldExport.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/WorldExport.Tile.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/TownExport.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductIds.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />

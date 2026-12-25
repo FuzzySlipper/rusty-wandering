@@ -50,6 +50,62 @@ internal static class UndergroundExport
     private const int DepthBinMetres = 32;
     private const int SamplesPerCategory = 3;
 
+    internal static string CacheKey(TerrainConfiguration configuration, int pixels, IReadOnlyList<UndergroundCoarseness> presets, string groundName, string outputRoot)
+    {
+        // Sample labels depend on places.json town names and coordinates (#12640 R12640-1), so include their exact digest.
+        List<(string Name, double X, double Z)> towns = ReadTowns(Path.Combine(outputRoot, "places.json"));
+        string townDigest = LayerCache.Hash(string.Join('\n', towns.Select(t => string.Create(CultureInfo.InvariantCulture, $"{t.Name}|{t.X:R}|{t.Z:R}"))));
+        string levels = string.Join(",", presets.Select(p => p.Name));
+        return LayerCache.Hash(string.Create(CultureInfo.InvariantCulture,
+            $"underground|{configuration.Seed}|{configuration.Size}|{configuration.GeneratorVersion}|{pixels}|{groundName}|{levels}|{GoldenSeedSource.UndergroundStamp:x16}|{townDigest}"));
+    }
+
+    internal static bool TryReuse(string cacheKey, IReadOnlyList<UndergroundCoarseness> presets, string outputRoot, string? cacheRoot, Action<string> log)
+    {
+        string ugRoot = Path.Combine(outputRoot, "underground");
+        if (MatchesDirectory(ugRoot, cacheKey, presets))
+        {
+            log($"underground: warm hit ({cacheKey}), reusing existing {ugRoot}");
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(cacheRoot))
+        {
+            string cached = Path.Combine(cacheRoot, "underground", cacheKey);
+            if (File.Exists(Path.Combine(cached, LayerCache.CompleteMarker)) && MatchesDirectory(cached, cacheKey, presets))
+            {
+                LayerCache.CopyDirectory(cached, ugRoot);
+                log($"underground: reused from cache ({cacheKey}) into {ugRoot}");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesDirectory(string ugRoot, string expectedKey, IReadOnlyList<UndergroundCoarseness> presets)
+    {
+        string manifestPath = Path.Combine(ugRoot, "manifest.json");
+        if (!File.Exists(manifestPath) || !File.Exists(Path.Combine(ugRoot, "solubility.f32"))) return false;
+        try
+        {
+            JsonObject? manifest = JsonNode.Parse(File.ReadAllText(manifestPath))?.AsObject();
+            if (manifest?["cacheKey"]?.GetValue<string>() != expectedKey) return false;
+            foreach (UndergroundCoarseness preset in presets)
+            {
+                if (!File.Exists(Path.Combine(ugRoot, preset.Name, "summary.json.gz"))
+                    || !Directory.Exists(Path.Combine(ugRoot, preset.Name, "tiles")))
+                    return false;
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal static int Run(
         WorldMap map,
         int pixels,
@@ -60,8 +116,11 @@ internal static class UndergroundExport
         string groundName,
         Action<string> log,
         Func<MapCanyons>? canyons = null,
-        Func<UndergroundWater>? water = null)
+        Func<UndergroundWater>? water = null,
+        string? cacheRoot = null,
+        string? cacheKey = null)
     {
+        cacheKey ??= CacheKey(map.Configuration, pixels, presets, groundName, outputRoot);
         string ugRoot = Path.Combine(outputRoot, "underground");
         Directory.CreateDirectory(ugRoot);
 
@@ -93,6 +152,7 @@ internal static class UndergroundExport
             ["note"] = "CMS-only exploratory underground plan (#11209, round 3). Numbers measure the continent plan and its serialisation, not runtime suitability.",
             ["ground"] = groundName,
             ["undergroundStamp"] = GoldenSeedSource.UndergroundStamp.ToString("x16", CultureInfo.InvariantCulture),
+            ["cacheKey"] = cacheKey,
             ["world"] = new JsonObject
             {
                 ["seed"] = map.Configuration.Seed,
@@ -113,6 +173,8 @@ internal static class UndergroundExport
         };
 
         File.WriteAllText(Path.Combine(ugRoot, "manifest.json"), manifest.ToJsonString(Indented));
+        if (!string.IsNullOrEmpty(cacheRoot))
+            LayerCache.SaveDirectory(ugRoot, Path.Combine(cacheRoot, "underground", cacheKey));
         PrintComparisonTable(levelManifests, log);
         return 0;
     }

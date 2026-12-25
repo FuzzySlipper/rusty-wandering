@@ -63,6 +63,7 @@
     <Compile Include="$(ProductModules)Horizon/HorizonSink.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Horizon/HorizonLandmarkRules.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)World/WorldExport.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)World/WorldExport.Tile.cs" LinkBase="Product" />
     <!-- What the export writes for a cave (#11125): its seed and setting, from the shared cave inputs. -->
     <Compile Include="$(ProductModules)Dungeons/DungeonVolume.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/DungeonLayout.cs" LinkBase="Product" />

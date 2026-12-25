@@ -26,9 +26,68 @@ internal static class ReliefExport
     /// <summary>Region tiles built in parallel ahead of a row: each holds about 30 MB and is mostly single-threaded.</summary>
     private const int MostRegionWorkers = 12;
 
-    internal static int Run(WorldMap map, TerrainRecipe recipe, int step, string output, int workers, Func<int, int, bool> allSea,
-        JsonObject source, Action<string> log)
+    internal static string CacheKey(TerrainConfiguration configuration, int step, HashSet<(int X, int Z)>? onlyTiles)
     {
+        string tileScope = onlyTiles is null
+            ? "all"
+            : string.Join(",", onlyTiles.OrderBy(t => t.Z).ThenBy(t => t.X).Select(t => string.Create(CultureInfo.InvariantCulture, $"{t.X}:{t.Z}")));
+        return LayerCache.Hash(string.Create(CultureInfo.InvariantCulture,
+            $"relief|{configuration.Seed}|{configuration.Size}|{configuration.GeneratorVersion}|{step}|{tileScope}|{GoldenSeedSource.ReliefStamp:x16}"));
+    }
+
+    internal static bool TryReuse(string cacheKey, int step, string output, string? cacheRoot, Action<string> log)
+    {
+        string folder = Path.Combine(output, "relief");
+        if (MatchesDirectory(folder, cacheKey, step))
+        {
+            log($"relief: warm hit ({cacheKey}), reusing existing {folder}");
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(cacheRoot))
+        {
+            string cached = Path.Combine(cacheRoot, "relief", cacheKey);
+            if (File.Exists(Path.Combine(cached, LayerCache.CompleteMarker)) && MatchesDirectory(cached, cacheKey, step))
+            {
+                LayerCache.CopyDirectory(cached, folder);
+                log($"relief: reused from cache ({cacheKey}) into {folder}");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesDirectory(string folder, string expectedKey, int expectedStep)
+    {
+        string manifestPath = Path.Combine(folder, "manifest.json");
+        if (!File.Exists(manifestPath)) return false;
+        try
+        {
+            JsonObject? manifest = JsonNode.Parse(File.ReadAllText(manifestPath))?.AsObject();
+            if (manifest?["cacheKey"]?.GetValue<string>() != expectedKey) return false;
+            string sub = expectedStep.ToString(CultureInfo.InvariantCulture);
+            if (manifest["folder"]?.GetValue<string>() != sub) return false;
+            foreach (JsonNode? entry in manifest["tiles"]?.AsArray() ?? [])
+            {
+                JsonArray? pair = entry?.AsArray();
+                if (pair is null || pair.Count != 2) return false;
+                if (!File.Exists(Path.Combine(folder, sub, $"{pair[0]!.GetValue<int>()}_{pair[1]!.GetValue<int>()}.i16.gz")))
+                    return false;
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    internal static int Run(WorldMap map, TerrainRecipe recipe, int step, string output, int workers, Func<int, int, bool> allSea,
+        JsonObject source, Action<string> log, string? cacheRoot = null, string? cacheKey = null)
+    {
+        cacheKey ??= CacheKey(map.Configuration, step, null);
         if (step <= 0 || MapRegions.TileSpacing % step != 0) throw new ArgumentException($"The relief step must divide the region tile spacing ({MapRegions.TileSpacing} m).");
         MapRegions regions = MapRegions.For(map);
         int side = (int)(MapRegions.TileSpacing / step) + 1;
@@ -95,6 +154,7 @@ internal static class ReliefExport
             ["side"] = side,
             ["offMap"] = OffMap,
             ["folder"] = step.ToString(CultureInfo.InvariantCulture),
+            ["cacheKey"] = cacheKey,
             ["tiles"] = written,
             ["bytes"] = bytes,
             ["source"] = source,
@@ -109,8 +169,10 @@ internal static class ReliefExport
         File.WriteAllText(Path.Combine(work, "manifest.json"), manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
         Directory.Move(work, folder);
+        if (!string.IsNullOrEmpty(cacheRoot))
+            LayerCache.SaveDirectory(folder, Path.Combine(cacheRoot, "relief", cacheKey));
         log($"relief: {written.Count} tiles at {step} m, {bytes / 1e6:F0} MB, in {total.Elapsed.TotalSeconds:F0} s " +
-            $"(regions {regionSeconds:F0} s, sampling {sampleSeconds:F0} s) to {folder}");
+            $"(regions {regionSeconds:F0} s, sampling {sampleSeconds:F0} s) to {folder} (key {cacheKey})");
         return 0;
     }
 
