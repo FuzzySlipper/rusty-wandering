@@ -48,10 +48,10 @@ internal static class WanderingControls
     { Group = "Movement", Sets = PlaySets };
 
     internal static readonly InputAction Crouch = new("crouch", "Crouch / Dive", KeyboardControl.ControlLeft, ControllerButton.Button1)
-    { SecondKey = KeyboardControl.ControlRight, Group = "Movement", Sets = PlaySets };
+    { SecondKey = KeyboardControl.ControlRight, Group = "Movement", Sets = PlaySets, Switching = PlayerActionSwitching.Hold };
 
     internal static readonly InputAction Sprint = new("sprint", "Sprint", KeyboardControl.ShiftLeft, ControllerButton.Button10)
-    { SecondKey = KeyboardControl.ShiftRight, Group = "Movement", Sets = PlaySets };
+    { SecondKey = KeyboardControl.ShiftRight, Group = "Movement", Sets = PlaySets, Switching = PlayerActionSwitching.Hold };
 
     /// <summary>Climb wall / let go (#11308: moved from KeyE to KeyF; D-pad Left on controller).</summary>
     internal static readonly InputAction Climb = new("climb", "Climb", KeyboardControl.KeyF, ControllerButton.Button14)
@@ -70,7 +70,7 @@ internal static class WanderingControls
     { SecondKey = KeyboardControl.KeyJ, Group = "Combat", Sets = PlaySets };
 
     internal static readonly InputAction Aim = new("aim", "Aim", PointerButton.Secondary, ControllerButton.Button6)
-    { Group = "Combat", Sets = PlaySets };
+    { Group = "Combat", Sets = PlaySets, Switching = PlayerActionSwitching.Hold };
 
     /// <summary>Ready or put away the equipped weapon (#11308: moved from KeyX to KeyV to resolve KeyX clash).</summary>
     internal static readonly InputAction ReadyWeapon = new("ready-weapon", "Ready / Put away weapon", KeyboardControl.KeyV)
@@ -119,7 +119,7 @@ internal static class WanderingControls
     { Group = "Menus", Sets = PlaySets };
 
     internal static readonly InputAction Pause = new("pause", "Pause", KeyboardControl.Escape, ControllerButton.Button9)
-    { Group = "Menus", Sets = AllSets };
+    { Group = "Menus", Sets = AllSets, FixedBecause = "Escape and the controller Menu button always open and close the menu." };
 
     /// <summary>Every action declared by Wandering, in menu order.</summary>
     internal static readonly InputAction[] All =

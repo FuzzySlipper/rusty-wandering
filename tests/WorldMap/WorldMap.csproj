@@ -36,7 +36,6 @@
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Player/PlayerStatusEffects.cs" LinkBase="Product" />
-    <Compile Include="$(ProductModules)Options/GameOptions.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)WorldGen/**/*.cs" LinkBase="Product/WorldGen" />
     <!-- The towns as they stand on generated continents (#11402): their doors, keepers and arrival on their ground. -->
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />

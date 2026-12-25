@@ -1,7 +1,7 @@
 /**
  * Skinned `<select>` dropdown listbox (after rusty-dagger's `select-list.ts`).
  *
- * Intercepts every `<select>` inside the game shell (including `@rusty-engine/video-options`)
+ * Intercepts every `<select>` inside the game shell (such as Pack hotbar binding and debug starts)
  * so the desktop window's Servo never opens an unstyled native popup. Choosing an option updates
  * the `<select>` and dispatches `input` and `change` as a browser would.
  */

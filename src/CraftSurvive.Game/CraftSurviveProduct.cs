@@ -57,9 +57,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private readonly ProductStore store;
     private readonly ProductUiPublisher ui;
 
-    /// <summary>The game's own options (#9759), kept for the install; the Engine keeps the renderer's.</summary>
-    private readonly GameOptionsStore optionsStore;
-    private GameOptions gameOptions;
+    /// <summary>Wandering's options on the Engine's PlayerOptions (#12646); persisted by the Engine per install.</summary>
+    private readonly WanderingOptions options;
+    /// <summary>Product-owned PlayerInputState declared at startup so the Controls tab shows every binding even on the Title Screen before a world is created (#12646).</summary>
+    private readonly PlayerInputState playerInput;
+    private ulong appliedOptionsRevision = ulong.MaxValue;
     private TerrainWorld terrain = null!;
     private PlayerController player = null!;
     private DayNightSky sky = null!;
@@ -164,9 +166,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         town = new TownModule(engine, townContent, ui.PublishTown);
         townCollision = new TownCollision(context.Content);
         music = new MusicSystem(engine, context.Content);
-        optionsStore = new GameOptionsStore(context.Engine);
-        gameOptions = optionsStore.Load();
-        ui.PublishOptions(gameOptions.Describe(), gameOptions.UiScaleFactor);
+        options = new WanderingOptions(context.Engine);
+        playerInput = new PlayerInputState(context.Engine);
         worlds = new WorldCatalog(engine, store);
         if (worlds.HasWorld) CreateWorld();
         creatureDebug = new CreatureDebugModule(() => Owner(creatures));
@@ -195,7 +196,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         LocateTowns();
         worldNotables = null;
         System.Numerics.Vector2 start = StartColumn();
-        player = new PlayerController(context.Engine, terrain, frame, store, ui, cues, start);
+        player = new PlayerController(context.Engine, terrain, frame, store, ui, cues, start, playerInput);
         pieces = new BuildPieceModule(context.Engine, context.Content, store, terrain, frame, cues);
         player.Pieces = pieces;
         BindBounds();
@@ -482,30 +483,32 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     }
 
     /// <summary>
-    /// Changes one of the game's own options from the options panel: keeps it for the install, applies
-    /// it to the world at once (no reload), and publishes the options again.
+    /// Changes one option by name through <see cref="WanderingOptions"/> (Engine <c>PlayerOptions</c>)
+    /// and applies it immediately to the running world (#12646).
     /// </summary>
     private string ChooseOption(string id, int value)
     {
-        gameOptions = gameOptions.With(id, value);
-        optionsStore.Save(gameOptions);
+        string result = options.Change(id, value);
         ApplyOptions();
-        ui.PublishOptions(gameOptions.Describe(), gameOptions.UiScaleFactor);
-        GameOptionSpec spec = GameOptions.Specs.First(spec => spec.Id == id);
-        return optionsStore.LastFailure is string failure
-            ? $"{spec.Label} {value} {spec.Unit} for this session (not kept: {failure})"
-            : $"{spec.Label} {value} {spec.Unit}";
+        return result;
     }
 
-    /// <summary>Applies the game's options to the world's owners: the camera, how far the land is drawn, and the weather on screen.</summary>
+    /// <summary>Applies the current Engine + product options to the world's owners whenever <see cref="WanderingOptions.Revision"/> advances (#12646).</summary>
     private void ApplyOptions()
     {
         if (!worldBuilt) return;
-        player.FieldOfViewDegrees = gameOptions.FieldOfViewDegrees;
-        terrain.ViewDistanceChunks = gameOptions.ViewDistanceChunks;
-        terrain.GroundCoverMetres = gameOptions.GroundCoverMetres;
-        player.FarDistance = Math.Max(PlayerConstants.CameraFarDistance, FarField.FarthestMetres(gameOptions.ViewDistanceChunks));
-        sky.Options(gameOptions.WeatherEffectsPercent / 100f, (float)gameOptions.ViewDistanceChunks / FarField.DefaultRadiusChunks);
+        appliedOptionsRevision = options.Revision;
+        PlayerLookReadout look = options.Look;
+        int viewDistance = options.ViewDistanceChunks;
+        player.FieldOfViewDegrees = options.FieldOfViewDegrees;
+        player.ApplyLookOptions(look);
+        combat.SetCameraMotion(options.CameraMotion);
+        terrain.ViewDistanceChunks = viewDistance;
+        terrain.GroundCoverMetres = options.GroundCoverMetres;
+        player.FarDistance = Math.Max(PlayerConstants.CameraFarDistance, FarField.FarthestMetres(viewDistance));
+        sky.Options(options.WeatherEffectsPercent / 100f, (float)viewDistance / FarField.DefaultRadiusChunks);
+        if (lifecycle == ProductLifecycleState.Running)
+            player.RefreshPublishedState();
     }
 
     /// <summary>Start the world's owners and present it; disposes them all if any start fails.</summary>
@@ -729,7 +732,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             music.Dispose();
             ui.Dispose();
             store.Dispose();
-            optionsStore.Dispose();
+            playerInput.Dispose();
+            options.Dispose();
             throw;
         }
     }
@@ -739,6 +743,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireState(ProductLifecycleState.Running, nameof(Update));
         if (HasMusicCatalogReload(update.ContentChanges))
             music.Reload(context.Content);
+        if (worldBuilt && options.Revision != appliedOptionsRevision)
+            ApplyOptions();
         town.Present(update.Facts.HostElapsedSeconds, InTown());
         music.Present(update.Facts.HostElapsedSeconds, CurrentMusicPlace(), town.Open);
         if (worldBuilt) feedback.SceneGain(town.OutdoorGain);
@@ -1067,7 +1073,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
         ui.Dispose();
         store.Dispose();
-        optionsStore.Dispose();
+        playerInput.Dispose();
+        options.Dispose();
         lifecycle = ProductLifecycleState.Disposed;
     }
 

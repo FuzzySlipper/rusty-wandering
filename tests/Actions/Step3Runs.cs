@@ -1,0 +1,248 @@
+using System.Numerics;
+using System.Text.Json;
+using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Options;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Tests;
+
+/// <summary>
+/// Step 3 (#12646) focused verification runs covering:
+/// 1. Every Wandering product option (viewDistance, groundCover, weatherEffects) and Engine option part
+///    (fieldOfView, cameraMotion, interfaceSize, mouse/stick look, deadzone, sound volumes, video/lighting)
+///    declared on Engine PlayerOptions and applying immediately to live product state.
+/// 2. Mouse speed/inversion, stick swap, and Hold-or-Switch (Crouch, Sprint, Aim) options.
+/// 3. Key rebinding via PlayerControls taking effect immediately in live play and dynamic Controls.Label prompts.
+/// 4. Prompt device following the last active gameplay device (PlayerControls.OnController) rather than menu focus.
+/// </summary>
+internal static class Step3Runs
+{
+    private const float StepDt = 1f / 60f;
+
+    internal static void OptionsAndLiveApply()
+    {
+        using ProductHarness harness = new();
+
+        // 1. Every expected product and Engine option is present in PlayerOptions.All.
+        HashSet<string> ids = [];
+        harness.Call(p =>
+        {
+            foreach (var entry in p.ProbeOptions.EngineOptions.All.Span)
+                ids.Add(entry.Name);
+        });
+
+        string[] required =
+        [
+            "viewDistance", "groundCover", "weatherEffects",
+            "fieldOfView", "cameraMotion", "interfaceSize",
+            "mouseSpeed", "mouseInverted",
+            "stickSpeed", "stickInverted", "sticksSwapped", "stickDeadZone",
+            "soundVolume", "musicVolume", "effectsVolume", "ambienceVolume", "interfaceVolume",
+        ];
+        foreach (string id in required)
+        {
+            Check.That(ids.Contains(id), $"Engine PlayerOptions exposes '{id}' (#12646)");
+        }
+
+        // 2. Changing product and Engine options updates live product state on the very next update.
+        harness.Call(p =>
+        {
+            Check.That(p.ProbeOptions.TryChange("viewDistance", "8", out _), "viewDistance accepts 8");
+            Check.That(p.ProbeOptions.TryChange("groundCover", "192", out _), "groundCover accepts 192");
+            Check.That(p.ProbeOptions.TryChange("weatherEffects", "25", out _), "weatherEffects accepts 25");
+            Check.That(p.ProbeOptions.TryChange("fieldOfView", "90", out _), "fieldOfView accepts 90");
+            Check.That(p.ProbeOptions.TryChange("cameraMotion", "0", out _), "cameraMotion accepts 0");
+            Check.That(!p.ProbeOptions.TryChange("viewDistance", "far", out _), "non-numeric viewDistance is refused");
+            Check.That(!p.ProbeOptions.TryChange("nonexistentOption", "1", out _), "unknown option id is refused");
+        });
+        harness.Update();
+
+        harness.Call(p =>
+        {
+            Check.Equal(8, p.ProbeTerrain.ViewDistanceChunks, "TerrainWorld.ViewDistanceChunks updates live from PlayerOptions");
+            Check.Equal(192, p.ProbeTerrain.GroundCoverMetres, "TerrainWorld.GroundCoverMetres updates live from PlayerOptions");
+            Check.Equal(25, p.ProbeOptions.WeatherEffectsPercent, "WeatherEffectsPercent updates live from PlayerOptions");
+            Check.Equal(90d, p.ProbePlayer.FieldOfViewDegrees, "PlayerController.FieldOfViewDegrees updates live from PlayerOptions");
+            Check.Equal(0f, p.ProbeOptions.CameraMotion, "CameraMotion updates live from PlayerOptions");
+            Check.That(p.ProbeOptions.TryChange("viewDistance", "99", out _), "Engine PlayerOptions clamps out-of-range numeric range inputs");
+            Check.Equal(16, p.ProbeOptions.ViewDistanceChunks, "out-of-range viewDistance=99 clamps to maximum 16");
+        });
+
+        // 3. Mouse speed, mouse inversion, and stick swap apply to PlayerInputState.
+        harness.Call(p =>
+        {
+            PlayerInputState input = p.ProbePlayer.InputState;
+            input.ApplyLookOptions(new PlayerLookReadout(
+                MouseSpeed: 2f,
+                MouseInverted: true,
+                StickSpeed: 1f,
+                StickInverted: false,
+                SticksSwapped: true,
+                StickDeadZone: 0.18f,
+                FieldOfViewDegrees: 70f,
+                CameraMotion: 1f));
+            PlayerInputFrame scaled = input.Consume([InputEvents.PointerDelta(10f, 4f)], StepDt);
+            Check.Equal(20f, scaled.LookDelta.X, "mouseSpeed=2x doubles horizontal mouse delta (#12646)");
+            Check.Equal(-8f, scaled.LookDelta.Y, "mouseInverted=true negates and scales vertical mouse delta (#12646)");
+
+            // With sticksSwapped=true, Axis2/Axis3 drive PlanarIntent instead of look.
+            PlayerInputFrame swapped = input.Consume(
+            [
+                InputEvents.ControllerAxis(ControllerAxis.Axis2, 1f),
+                InputEvents.ControllerAxis(ControllerAxis.Axis3, 0f),
+            ], StepDt);
+            Check.That(swapped.PlanarIntent.X > 0.9f, "sticksSwapped=true routes right stick (Axis2) to movement (#12646)");
+            input.Reset();
+            input.ApplyLookOptions(p.ProbeOptions.Look);
+        });
+
+        // 4. Hold-or-Switch mode on Crouch and Sprint via PlayerControls.TrySwitch.
+        harness.Call(p =>
+        {
+            PlayerInputState input = p.ProbePlayer.InputState;
+            Check.That(input.Controls.TrySwitch("crouch", true, out string crouchRefusal), $"crouch switches to toggle mode ({crouchRefusal})");
+            Check.That(input.Controls.TrySwitch("sprint", true, out string sprintRefusal), $"sprint switches to toggle mode ({sprintRefusal})");
+
+            // Tap+release ControlLeft -> crouch toggles ON and stays ON across idle frames until tapped again.
+            PlayerInputFrame crouchOn = input.Consume(
+            [
+                InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Pressed),
+                InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Released),
+            ], StepDt);
+            Check.That(crouchOn.CrouchRequested, "switched crouch toggles ON on tap (#12646)");
+            PlayerInputFrame crouchHeld = input.Consume([], StepDt);
+            Check.That(crouchHeld.CrouchRequested, "switched crouch stays ON without holding key (#12646)");
+            PlayerInputFrame crouchOff = input.Consume(
+            [
+                InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Pressed),
+                InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Released),
+            ], StepDt);
+            Check.That(!crouchOff.CrouchRequested, "second switched crouch tap toggles OFF (#12646)");
+
+            // Tap+release ShiftLeft while holding W -> sprint stays ON across subsequent W frames.
+            input.Consume([InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed)], StepDt);
+            PlayerInputFrame sprintOn = input.Consume(
+            [
+                InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+                InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released),
+            ], StepDt);
+            Check.That(sprintOn.SprintRequested, "switched sprint toggles ON on tap while moving (#12646)");
+            PlayerInputFrame sprintStay = input.Consume([InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held)], StepDt);
+            Check.That(sprintStay.SprintRequested, "switched sprint stays ON while moving (#12646)");
+            PlayerInputFrame sprintStop = input.Consume([InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released)], StepDt);
+            Check.That(!sprintStop.SprintRequested, "switched sprint clears cleanly when movement stops (#12646)");
+
+            // Restore Hold defaults cleanly.
+            Check.That(input.Controls.TrySwitch("crouch", false, out _), "crouch restores to Hold mode");
+            Check.That(input.Controls.TrySwitch("sprint", false, out _), "sprint restores to Hold mode");
+            input.Reset();
+        });
+    }
+
+    internal static void RebindingAndDynamicPrompts()
+    {
+        using ProductHarness harness = new();
+
+        int useCalls = 0;
+        harness.Call(p =>
+        {
+            p.ProbePlayer.UseDungeonHandler = () => { useCalls++; return null; };
+            p.ProbeUi.PublishDungeon(new DungeonUiFacts("outside", 0, "Old Crypt", true, false, ""));
+        });
+
+        // 1. Default Use key is E (keyboard) / X (controller) in Controls.Label and projection prompt.
+        harness.Update();
+        harness.Call(p =>
+        {
+            Check.Equal("E", p.ProbePlayer.ActionLabel(WanderingControls.Use, false), "default keyboard Use label is E");
+            Check.Equal("X", p.ProbePlayer.ActionLabel(WanderingControls.Use, true), "default controller Use label is X");
+        });
+        CheckPrompt(harness.LatestProjectionJson(), expectedDevice: "keyboard", expectedKb: "E", expectedPad: "X", expectedActive: "E");
+
+        // 2. Rebind Use from E -> G: takes effect immediately in both Controls.Label, prompt projection, and live input!
+        harness.Call(p =>
+        {
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("use", "key-g", PlayerBindingClash.Refuse, out string refusal),
+                $"rebind Use to key-g succeeds ({refusal})");
+        });
+        harness.Update();
+        harness.Call(p => Check.Equal("G", p.ProbePlayer.ActionLabel(WanderingControls.Use, false), "rebound keyboard Use label updates to G (#12646)"));
+        CheckPrompt(harness.LatestProjectionJson(), expectedDevice: "keyboard", expectedKb: "G", expectedPad: "X", expectedActive: "G");
+
+        // Old key E no longer triggers Use; rebound key G triggers Use immediately!
+        harness.Update(InputEvents.Key(KeyboardControl.KeyE, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyE, InputEdge.Released));
+        Check.Equal(0, useCalls, "old KeyE no longer triggers Use after rebinding to KeyG (#12646)");
+        harness.Update(InputEvents.Key(KeyboardControl.KeyG, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyG, InputEdge.Released));
+        Check.Equal(1, useCalls, "rebound KeyG triggers Use immediately in live play (#12646)");
+
+        // 3. Rebind Climb from F -> T and Radial from X -> B; verify both take effect immediately.
+        harness.Call(p =>
+        {
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("climb", "key-t", PlayerBindingClash.Refuse, out string cr),
+                $"rebind Climb to key-t succeeds ({cr})");
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("radial", "key-b", PlayerBindingClash.Refuse, out string rr),
+                $"rebind Radial to key-b succeeds ({rr})");
+            p.ProbePlayer.LookTo(0d, 0d);
+        });
+        harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
+        for (int i = 0; i < 45; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+        harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
+
+        harness.Update(InputEvents.Key(KeyboardControl.KeyF, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyF, InputEdge.Released));
+        Check.That(!harness.Product.ProbePlayer.ClimbState.Held, "old KeyF no longer climbs after rebinding to KeyT (#12646)");
+        harness.Update(InputEvents.Key(KeyboardControl.KeyT, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyT, InputEdge.Released));
+        Check.That(harness.Product.ProbePlayer.ClimbState.Held, "rebound KeyT climbs immediately in live play (#12646)");
+        harness.Update(InputEvents.Key(KeyboardControl.KeyT, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyT, InputEdge.Released));
+
+        long radialBefore = harness.Product.ProbeRadialOpenSequence;
+        harness.Update(InputEvents.Key(KeyboardControl.KeyX, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyX, InputEdge.Released));
+        Check.Equal(radialBefore, harness.Product.ProbeRadialOpenSequence, "old KeyX no longer opens radial after rebinding to KeyB (#12646)");
+        harness.Update(InputEvents.Key(KeyboardControl.KeyB, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyB, InputEdge.Released));
+        Check.Equal(radialBefore + 1, harness.Product.ProbeRadialOpenSequence, "rebound KeyB opens Command Radial immediately (#12646)");
+
+        // 4. Prompt device follows the last active GAMEPLAY device — NOT menu focus or paused menu inputs!
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button0, InputEdge.Pressed),
+            InputEvents.ControllerButton(ControllerButton.Button0, InputEdge.Released));
+        Check.That(harness.Product.ProbePlayer.LastGameplayOnController, "controller gameplay input switches prompt device to controller");
+        CheckPrompt(harness.LatestProjectionJson(), expectedDevice: "controller", expectedKb: "G", expectedPad: "X", expectedActive: "X");
+
+        // Pause and send keyboard events while MenuOpen -> LastGameplayOnController MUST stay true!
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+        Check.That(harness.Product.ProbePaused, "game paused");
+        harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
+        Check.That(harness.Product.ProbePlayer.LastGameplayOnController,
+            "keyboard input while paused in MenuOpen does NOT flip gameplay prompt device away from controller (#12646)");
+        CheckPrompt(harness.LatestProjectionJson(), expectedDevice: "controller", expectedKb: "G", expectedPad: "X", expectedActive: "X");
+
+        // Resume and press a gameplay keyboard key -> prompt device switches back to keyboard (showing rebound 'G')!
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
+        harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+        harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
+        Check.That(!harness.Product.ProbePlayer.LastGameplayOnController, "live gameplay keyboard input switches prompt device back to keyboard");
+        CheckPrompt(harness.LatestProjectionJson(), expectedDevice: "keyboard", expectedKb: "G", expectedPad: "X", expectedActive: "G");
+
+        // 5. ResetAllKeys restores defaults cleanly.
+        harness.Call(p => p.ProbePlayer.InputState.Controls.ResetAllKeys());
+        harness.Update();
+        harness.Call(p =>
+        {
+            Check.Equal("E", p.ProbePlayer.ActionLabel(WanderingControls.Use, false), "ResetAllKeys restores Use to E");
+            Check.Equal("F", p.ProbePlayer.ActionLabel(WanderingControls.Climb, false), "ResetAllKeys restores Climb to F");
+            Check.Equal("X", p.ProbePlayer.ActionLabel(WanderingControls.Radial, false), "ResetAllKeys restores Radial to X");
+        });
+    }
+
+    private static void CheckPrompt(string json, string expectedDevice, string expectedKb, string expectedPad, string expectedActive)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        Check.Equal(expectedDevice, doc.RootElement.GetProperty("promptDevice").GetString(), $"top-level promptDevice={expectedDevice}");
+        JsonElement prompt = doc.RootElement.GetProperty("prompt");
+        Check.Equal(expectedDevice, prompt.GetProperty("device").GetString(), $"prompt.device={expectedDevice}");
+        Check.Equal(expectedKb, prompt.GetProperty("keyboardKey").GetString(), $"prompt.keyboardKey={expectedKb}");
+        Check.Equal(expectedPad, prompt.GetProperty("controllerButton").GetString(), $"prompt.controllerButton={expectedPad}");
+        Check.Equal(expectedActive, prompt.GetProperty("activeKey").GetString(), $"prompt.activeKey={expectedActive}");
+    }
+}

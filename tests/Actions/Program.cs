@@ -20,6 +20,8 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step2-context-sets-and-key-fixes", () => Step2Runs.ContextSetsAndKeyFixes(stage.Value)),
     ("step2-pickaxe-dig-and-words", () => Step2Runs.PickaxeDigAndWords(stage.Value)),
     ("step2-use-key-and-interactions", () => Step2Runs.UseKeyAndInteractions(stage.Value)),
+    ("step3-options-and-live-apply", () => Step3Runs.OptionsAndLiveApply()),
+    ("step3-rebinding-and-prompts", () => Step3Runs.RebindingAndDynamicPrompts()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

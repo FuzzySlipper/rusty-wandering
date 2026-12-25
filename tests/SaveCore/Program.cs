@@ -10,7 +10,6 @@ using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Manipulation;
-using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
@@ -629,38 +628,6 @@ Check.That(harmTracker.Sequence == firstExposureSeq + 1, "taking shelter ends th
 
 harmTracker.Reset();
 Check.That(harmTracker.Sequence == 0 && harmTracker.LastHarm == SurvivalHarm.None, "Reset clears harm sequence and cause");
-// The game's own options (#9759, #11785): kept for the install as a small JSON object, read back leniently.
-GameOptions chosenOptions = GameOptions.Defaults.With(GameOptions.ViewDistance, 8).With(GameOptions.FieldOfView, 90).With(GameOptions.WeatherEffects, 25)
-    .With(GameOptions.GroundCover, 192).With(GameOptions.UiScale, 150);
-Check.That(GameOptions.Defaults.UiScaleFactor is null, "default UI scale (0%) resolves to Automatic (null)");
-Check.That(chosenOptions.UiScaleFactor == 1.5d, "explicit UI scale percent converts to scale multiplier");
-Check.That(GameOptions.Defaults.With(GameOptions.UiScale, 50).UiScaleFactor == 0.5d, "minimum fixed UI scale (50%) resolves to 0.5x");
-Check.That(RefusedOption(() => GameOptions.Defaults.With(GameOptions.UiScale, 25)), "25% UI scale below 50% minimum is refused rather than silently clamped");
-Check.That(GameOptions.Decode("""{"uiscale":25}"""u8) == GameOptions.Defaults, "invalid stored 25% UI scale falls back to Automatic (0%)");
-Check.That(GameOptions.Decode(chosenOptions.Encode()) == chosenOptions, "the game's options round-trip through their stored form");
-Check.That(GameOptions.Decode("{}"u8) == GameOptions.Defaults, "options missing from the stored form keep their defaults");
-Check.That(GameOptions.Decode("""{"fieldofview":400,"viewdistance":"far","weathereffects":40}"""u8) == GameOptions.Defaults.With(GameOptions.WeatherEffects, 40),
-    "an option out of range or unreadable keeps its default, and the rest are read");
-Check.That(RefusedOption(() => GameOptions.Defaults.With(GameOptions.FieldOfView, 30)) && RefusedOption(() => GameOptions.Defaults.With("brightness", 1)),
-    "a change out of range, or to an option the game does not have, is refused");
-string[] describedOptions = GameOptions.Defaults.Describe().Split(';');
-Check.That(describedOptions.Length == GameOptions.Specs.Count && describedOptions.All(entry => entry.Split('|').Length == 8),
-    "the options panel's list has one entry of eight fields per option");
-Check.That(GameOptions.Specs.All(spec => !(spec.Label + spec.Description + spec.Unit).Any(c => c is ';' or '|')),
-    "no option's label, unit or description holds the list's separators");
-
-static bool RefusedOption(Func<GameOptions> change)
-{
-    try
-    {
-        _ = change();
-        return false;
-    }
-    catch (FormatException)
-    {
-        return true;
-    }
-}
 
 return Check.Finish("SaveCore");
 

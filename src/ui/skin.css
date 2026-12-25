@@ -255,11 +255,6 @@ body, dialog {
   cursor: var(--wy-cursor-pointer);
 }
 
-.wy-hud input[type="range"] {
-  accent-color: var(--accent-bright);
-  cursor: var(--wy-cursor-pointer);
-}
-
 .wy-hud input[type="checkbox"] {
   accent-color: var(--accent-bright);
   cursor: var(--wy-cursor-pointer);
@@ -580,23 +575,113 @@ body, dialog {
   display: none;
 }
 
-/* Theme bridge for Engine video options panel (no monospace in game UI) */
-.wy-options,
-.wy-options .rusty-video-options {
-  width: 100%;
-  max-width: none;
+/* Frontier Ledger polish for @rusty-engine/options-menu (#12646) */
+.wy-hud .rusty-options-overlay {
+  pointer-events: auto;
 }
 
-.wy-options .rusty-video-options {
-  --rusty-video-options-background: transparent;
-  --rusty-video-options-foreground: var(--ink-chrome);
-  --rusty-video-options-muted: var(--ink-chrome-dim);
-  --rusty-video-options-accent: var(--accent-bright);
-  --rusty-video-options-border: var(--border-chrome-subtle);
-  --rusty-video-options-warning: var(--status-warn);
-  --rusty-video-options-radius: var(--radius-control);
-  --rusty-video-options-font: .88rem/1.35 var(--font-body);
-  border: 0;
+.wy-hud .rusty-options {
+  border: var(--border-frame) solid var(--border-chrome);
+  box-shadow: var(--shadow-frame);
+}
+
+.wy-hud .rusty-options button {
+  font-family: var(--font-body);
+  font-size: .88rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  background: var(--surface-chrome-raised);
+  border: 1px solid var(--border-chrome-subtle);
+  color: var(--ink-chrome);
+  padding: .3rem .7rem;
+  min-height: 2.1rem;
   box-shadow: none;
-  padding: .25rem 0;
+  border-image: none;
+}
+
+.wy-hud .rusty-options button:hover {
+  background: var(--surface-chrome-hover);
+  border-color: var(--accent-bright);
+  color: var(--ink-chrome-bright);
+}
+
+.wy-hud .rusty-options .rusty-options__tab {
+  font-family: var(--font-label);
+  font-size: .88rem;
+  letter-spacing: .05em;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-chrome-dim);
+  padding: .42rem 1rem;
+}
+
+.wy-hud .rusty-options .rusty-options__tab:hover {
+  background: var(--surface-chrome-hover);
+  border-color: transparent;
+  color: var(--ink-chrome-bright);
+}
+
+.wy-hud .rusty-options .rusty-options__tab[aria-selected="true"] {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+  color: var(--ink-paper-strong);
+  font-weight: 700;
+}
+
+.wy-hud .rusty-options .rusty-options__toggle[aria-checked="true"] {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+  color: var(--ink-paper-strong);
+  font-weight: 700;
+}
+
+.wy-hud .rusty-options .rusty-options__number {
+  width: 5.5rem;
+  white-space: nowrap;
+  padding: .3rem .35rem;
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.wy-hud .rusty-options .rusty-options__number:hover {
+  background: var(--surface-chrome-raised);
+  border-color: var(--border-chrome-subtle);
+}
+
+.wy-hud .rusty-options .rusty-options__reset {
+  width: 4rem;
+  padding: .3rem .45rem;
+  font-size: .82rem;
+  min-height: 0;
+}
+
+.wy-hud .rusty-options .rusty-options__close,
+.wy-hud .rusty-options .rusty-options__reset-tab {
+  font-family: var(--font-label);
+  letter-spacing: .04em;
+}
+
+.wy-hud .rusty-options .rusty-options__slot--empty {
+  color: var(--ink-chrome-dim);
+}
+
+.wy-hud .rusty-options .rusty-options__slot--listening {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+  color: var(--ink-paper-strong);
+}
+
+.wy-hud .rusty-options__group > h3,
+.wy-hud .rusty-options__columns,
+.wy-hud .rusty-options__hints kbd {
+  font-family: var(--font-label);
+}
+
+.wy-hud .rusty-options__group > h3 {
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--accent);
 }

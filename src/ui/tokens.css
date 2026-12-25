@@ -154,6 +154,22 @@
   --wy-cursor: default;
   --wy-cursor-pointer: pointer;
   --wy-cursor-grab: grabbing;
+
+  /* Engine standard options menu (@rusty-engine/options-menu) themed to Frontier Ledger (#12646) */
+  --rusty-options-background: var(--surface-chrome-solid);
+  --rusty-options-raised: var(--surface-chrome-raised);
+  --rusty-options-lit: var(--surface-chrome-hover);
+  --rusty-options-text: var(--ink-chrome);
+  --rusty-options-muted: var(--ink-chrome-dim);
+  --rusty-options-accent: var(--accent-bright);
+  --rusty-options-on-accent: var(--ink-paper-strong);
+  --rusty-options-border: var(--border-chrome);
+  --rusty-options-warning: var(--status-warn);
+  --rusty-options-radius: var(--radius-panel);
+  --rusty-options-font: .9375rem/1.45 var(--font-body);
+  --rusty-options-heading-font: 700 1.45rem/1.2 var(--font-title);
+  --rusty-options-backdrop: var(--wy-scrim);
+  --rusty-options-layer: 900;
 }
 
 /* Alternate preset: Twilight Slate & Warm Linen (Living Worlds cool shadow / warm shelter) */

@@ -32,7 +32,7 @@ export interface DeveloperTools {
 export function mountDeveloperTools(
   root: Element,
   context: RustyApplicationUiContext,
-  controlsHelp: string,
+  controlsHelp: string | (() => string),
   onOpenChange?: (open: boolean) => void,
   isBlocked?: () => boolean,
 ): DeveloperTools {
@@ -66,7 +66,8 @@ export function mountDeveloperTools(
         }
         const disposeFacts = mountHud(target, context.projection);
         const disposeActions = mountActions(target, context.intents, context.projection);
-        target.append(element('p', 'margin:.35rem 0 0;opacity:.75;', controlsHelp));
+        const helpText = typeof controlsHelp === 'function' ? controlsHelp() : controlsHelp;
+        target.append(element('p', 'margin:.35rem 0 0;opacity:.75;', helpText));
         return () => { disposeFacts(); disposeActions(); };
       }),
       productPanel('Casting', (target) => mountCasting(target, context.intents, context.projection)),

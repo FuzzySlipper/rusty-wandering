@@ -1,132 +1,141 @@
 using System.Globalization;
-using System.Text.Json;
+using CraftSurvive.Game.Modules.Player;
+using Rusty.Engine;
+using Rusty.Engine.Options;
 
 namespace CraftSurvive.Game.Modules.Options;
 
-/// <summary>One of the game's own options: its id, how it reads, its range in whole steps, and what it does.</summary>
-internal sealed record GameOptionSpec(string Id, string Label, string Description, int Minimum, int Maximum, int Step, string Unit, int Default);
-
 /// <summary>
-/// The game's own video options (#9759), beside the Engine's renderer settings in the options panel:
-/// how far the land is drawn, how far grass and flowers grow, the field of view, and how strong weather
-/// effects are on the screen. They are the player's for the install, not a world's.
+/// Wandering's options declared on the Engine's <see cref="PlayerOptions"/> (#12646):
+/// View distance, Ground cover, and Weather effects beside the Engine's built-in Field of view,
+/// Camera motion, Interface size, Mouse/Stick look, Sound buses, and Video/Lighting renderer settings.
+/// The Engine owns persistence (<c>engine-player-options.json</c>) and the standard options menu;
+/// Wandering reads live values here and applies them whenever <see cref="Revision"/> advances.
 /// </summary>
-internal readonly record struct GameOptions(int ViewDistanceChunks, int FieldOfViewDegrees, int WeatherEffectsPercent, int GroundCoverMetres, int UiScalePercent = 0)
+internal sealed class WanderingOptions : IDisposable
 {
-    internal const string ViewDistance = "viewdistance", FieldOfView = "fieldofview", WeatherEffects = "weathereffects", GroundCover = "groundcover", UiScale = "uiscale";
+    /// <summary>Default field of view in degrees when the player has not chosen another.</summary>
+    internal const double DefaultFieldOfViewDegrees = PlayerConstants.CameraFieldOfViewDegrees;
 
-    /// <summary>Minimum, maximum and step for explicit UI scale (0 means Automatic fit to window).</summary>
-    internal const double UiScaleMinimum = 0.5d, UiScaleMaximum = 3.0d, UiScaleStep = 0.25d;
+    /// <summary>Default controller stick deadzone share when the player has not chosen another.</summary>
+    internal const double DefaultStickDeadZone = PlayerConstants.ControllerStickDeadzone;
 
-    /// <summary>The far field's reach in its chunk columns (128 m each): twelve, a mile and a half, is the game's own.</summary>
-    internal static GameOptionSpec ViewDistanceSpec { get; } = new(ViewDistance, "View distance",
-        "How far the land is drawn beyond the near ground, in 128 m steps. The haze closes in to match a shorter reach.",
-        Minimum: 6, Maximum: 16, Step: 1, Unit: "× 128 m", Default: 12);
-
-    /// <summary>How far ground cover grows (#10016): it thins with distance, each kept plant grown to keep the cover.</summary>
-    internal static GameOptionSpec GroundCoverSpec { get; } = new(GroundCover, "Ground cover",
-        "How far grass, flowers and stones grow, thinning with distance. Farther costs more on the graphics card.",
-        Minimum: 128, Maximum: 384, Step: 32, Unit: "m", Default: 256);
-
-    internal static GameOptionSpec FieldOfViewSpec { get; } = new(FieldOfView, "Field of view",
-        "The vertical field of view in first person.", Minimum: 55, Maximum: 100, Step: 1, Unit: "°", Default: 70);
-
-    internal static GameOptionSpec WeatherEffectsSpec { get; } = new(WeatherEffects, "Weather effects",
-        "How much rain, snow, dust and glass falls on screen, and how strongly the glass storm ripples the view. Weather still acts on the game.",
-        Minimum: 0, Maximum: 100, Step: 5, Unit: "%", Default: 100);
-
-    /// <summary>Interface scale preference: 0 = automatic fit for window resolution; 50–300 = fixed percent in 25% steps.</summary>
-    internal static GameOptionSpec UiScaleSpec { get; } = new(UiScale, "Interface scale",
-        "Scale of the game HUD and menus. Auto fits your window (100% at 1080p, 200% at 4K). Fixed steps run from 50% to 300%.",
-        Minimum: 0, Maximum: 300, Step: 25, Unit: "%", Default: 0);
-
-    internal const int UiScaleMinimumPercent = 50;
-
-    internal static bool IsValidUiScalePercent(int value) =>
-        value == 0 || (value >= UiScaleMinimumPercent && value <= UiScaleSpec.Maximum && value % UiScaleSpec.Step == 0);
-
-    internal static IReadOnlyList<GameOptionSpec> Specs { get; } = [ViewDistanceSpec, GroundCoverSpec, FieldOfViewSpec, WeatherEffectsSpec, UiScaleSpec];
-
-    internal static GameOptions Defaults { get; } = new(ViewDistanceSpec.Default, FieldOfViewSpec.Default, WeatherEffectsSpec.Default, GroundCoverSpec.Default, UiScaleSpec.Default);
-
-    /// <summary>Effective explicit UI scale multiplier, or null when set to Automatic (0%).</summary>
-    internal double? UiScaleFactor => UiScalePercent == 0 ? null : UiScalePercent / 100d;
-
-    internal int ValueOf(string id) => id switch
+    /// <summary>The far field's reach in chunk columns (128 m each): twelve is the game's default.</summary>
+    internal static readonly RangeOption ViewDistance = new(
+        "viewDistance",
+        "View distance",
+        minimum: 6f,
+        maximum: 16f,
+        step: 1f,
+        start: 12f)
     {
-        ViewDistance => ViewDistanceChunks,
-        FieldOfView => FieldOfViewDegrees,
-        WeatherEffects => WeatherEffectsPercent,
-        GroundCover => GroundCoverMetres,
-        UiScale => UiScalePercent,
-        _ => throw new FormatException($"\"{id}\" is not one of the game's options."),
+        Unit = "× 128 m",
+        Tab = "video",
+        Group = "World",
+        Description = "How far the land is drawn beyond the near ground, in 128 m steps. The haze closes in to match a shorter reach.",
     };
 
-    /// <summary>The options with one changed. A value outside its range is refused, not clamped: the panel offers only the range.</summary>
-    internal GameOptions With(string id, int value)
+    /// <summary>How far ground cover grows (#10016): thins with distance, each kept plant grown to keep cover.</summary>
+    internal static readonly RangeOption GroundCover = new(
+        "groundCover",
+        "Ground cover",
+        minimum: 128f,
+        maximum: 384f,
+        step: 32f,
+        start: 256f)
     {
-        GameOptionSpec spec = Specs.FirstOrDefault(spec => spec.Id == id) ?? throw new FormatException($"\"{id}\" is not one of the game's options.");
-        if (id == UiScale)
-        {
-            if (!IsValidUiScalePercent(value))
-                throw new FormatException($"{spec.Label} must be 0 (Auto) or {UiScaleMinimumPercent} to {spec.Maximum} in {spec.Step}% steps, not {value}.");
-        }
-        else if (value < spec.Minimum || value > spec.Maximum)
-        {
-            throw new FormatException($"{spec.Label} must be {spec.Minimum} to {spec.Maximum}, not {value}.");
-        }
+        Unit = "m",
+        Tab = "video",
+        Group = "World",
+        Description = "How far grass, flowers and stones grow, thinning with distance. Farther costs more on the graphics card.",
+    };
 
-        return id switch
-        {
-            ViewDistance => this with { ViewDistanceChunks = value },
-            FieldOfView => this with { FieldOfViewDegrees = value },
-            GroundCover => this with { GroundCoverMetres = value },
-            UiScale => this with { UiScalePercent = value },
-            _ => this with { WeatherEffectsPercent = value },
-        };
+    /// <summary>Intensity of rain, snow, dust, and glass storm screen effects (weather still acts on gameplay).</summary>
+    internal static readonly RangeOption WeatherEffects = new(
+        "weatherEffects",
+        "Weather effects",
+        minimum: 0f,
+        maximum: 100f,
+        step: 5f,
+        start: 100f)
+    {
+        Unit = "%",
+        Tab = PlayerOption.GameTab,
+        Group = "World",
+        Description = "How much rain, snow, dust and glass falls on screen, and how strongly the glass storm ripples the view. Weather still acts on the game.",
+    };
+
+    /// <summary>All product-owned options declared on <see cref="PlayerOptions"/>.</summary>
+    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects];
+
+    private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["viewdistance"] = "viewDistance",
+        ["groundcover"] = "groundCover",
+        ["weathereffects"] = "weatherEffects",
+        ["fieldofview"] = "fieldOfView",
+        ["fov"] = "fieldOfView",
+        ["uiscale"] = "interfaceSize",
+        ["interfacesize"] = "interfaceSize",
+        ["cameramotion"] = "cameraMotion",
+    };
+
+    private readonly PlayerOptions options;
+
+    internal WanderingOptions(IEngineContext engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        options = new PlayerOptions(engine, ProductOptions);
+        options.Use(PlayerOptionPart.FieldOfView, DefaultFieldOfViewDegrees);
+        options.Use(PlayerOptionPart.CameraMotion);
+        options.Use(PlayerOptionPart.InterfaceSize);
+        options.Use(PlayerOptionPart.MouseLook);
+        options.Use(PlayerOptionPart.StickLook);
+        options.Use(PlayerOptionPart.StickDeadZone, Math.Round(DefaultStickDeadZone * 100d));
+        options.Use(PlayerOptionPart.Music);
+        options.Use(PlayerOptionPart.Effects);
+        options.Use(PlayerOptionPart.Ambience);
+        options.Use(PlayerOptionPart.InterfaceSounds);
     }
 
-    /// <summary>The options as the UI draws them: one entry per option, <c>id|label|min|max|step|unit|value|description</c>.</summary>
-    internal string Describe()
-    {
-        GameOptions chosen = this;
-        return string.Join(';', Specs.Select(spec => string.Join('|',
-        spec.Id, spec.Label, spec.Minimum.ToString(CultureInfo.InvariantCulture), spec.Maximum.ToString(CultureInfo.InvariantCulture),
-        spec.Step.ToString(CultureInfo.InvariantCulture), spec.Unit, chosen.ValueOf(spec.Id).ToString(CultureInfo.InvariantCulture), spec.Description)));
-    }
+    /// <summary>Underlying Engine <see cref="PlayerOptions"/> holding all product and Engine choices.</summary>
+    internal PlayerOptions EngineOptions => options;
 
-    /// <summary>The stored form: a small JSON object of the options by id.</summary>
-    internal byte[] Encode()
-    {
-        using MemoryStream bytes = new();
-        using (Utf8JsonWriter writer = new(bytes))
-        {
-            writer.WriteStartObject();
-            foreach (GameOptionSpec spec in Specs) writer.WriteNumber(spec.Id, ValueOf(spec.Id));
-            writer.WriteEndObject();
-        }
+    /// <summary>Monotonic revision incremented on every product or Engine option change.</summary>
+    internal ulong Revision => options.Revision;
 
-        return bytes.ToArray();
-    }
+    /// <summary>Current Engine look, FOV, deadzone, and camera motion choices.</summary>
+    internal PlayerLookReadout Look => options.Look;
+
+    internal int ViewDistanceChunks => (int)MathF.Round(options.Get(ViewDistance));
+
+    internal int GroundCoverMetres => (int)MathF.Round(options.Get(GroundCover));
+
+    internal int WeatherEffectsPercent => (int)MathF.Round(options.Get(WeatherEffects));
+
+    internal double FieldOfViewDegrees =>
+        options.Look.FieldOfViewDegrees > 0f ? options.Look.FieldOfViewDegrees : DefaultFieldOfViewDegrees;
+
+    internal float CameraMotion => Math.Clamp(options.Look.CameraMotion, 0f, 1f);
 
     /// <summary>
-    /// Reads the stored form. An option missing, out of range or unreadable keeps its default, so a
-    /// newer or older game's file never stops this one starting.
+    /// Changes any product or Engine option by name (accepting both Engine canonical ids and legacy
+    /// lowercase command ids like <c>viewdistance</c> / <c>fieldofview</c>).
     /// </summary>
-    internal static GameOptions Decode(ReadOnlySpan<byte> stored)
+    internal bool TryChange(string name, string value, out string refusal)
     {
-        GameOptions options = Defaults;
-        using JsonDocument document = JsonDocument.Parse(stored.ToArray());
-        if (document.RootElement.ValueKind != JsonValueKind.Object) return options;
-        foreach (GameOptionSpec spec in Specs)
-        {
-            if (document.RootElement.TryGetProperty(spec.Id, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int chosen)
-                && (spec.Id == UiScale ? IsValidUiScalePercent(chosen) : chosen >= spec.Minimum && chosen <= spec.Maximum))
-            {
-                options = options.With(spec.Id, chosen);
-            }
-        }
-
-        return options;
+        string resolved = OptionAliases.TryGetValue(name, out string? mapped) ? mapped : name;
+        return options.TryChange(resolved, value, out refusal);
     }
+
+    /// <summary>Changes a numeric option by name, throwing <see cref="FormatException"/> on refusal.</summary>
+    internal string Change(string name, int value)
+    {
+        string textValue = value.ToString(CultureInfo.InvariantCulture);
+        if (!TryChange(name, textValue, out string refusal))
+            throw new FormatException(refusal);
+        return $"{name} {textValue}";
+    }
+
+    public void Dispose() => options.Dispose();
 }

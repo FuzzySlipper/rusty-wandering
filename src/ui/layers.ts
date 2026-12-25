@@ -8,6 +8,7 @@ export const layers = {
   screen: false,
   ring: false,
   menu: false,
+  options: false,
   title: false,
   town: false,
   developer: false,
@@ -17,7 +18,7 @@ export const layers = {
   changed: (_focus?: boolean): void => {},
 };
 
-type Surface = 'screen' | 'ring' | 'menu' | 'title' | 'town' | 'developer' | 'loading' | 'scene';
+type Surface = 'screen' | 'ring' | 'menu' | 'options' | 'title' | 'town' | 'developer' | 'loading' | 'scene';
 
 /** Marks a surface open or closed and syncs the interaction & navigation owners. */
 export function open(surface: Surface, value: boolean): void {

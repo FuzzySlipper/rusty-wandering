@@ -38,8 +38,13 @@ export interface RenderedPrompt {
  * Formats a C#-owned structured prompt for the active input device without reconstructing
  * gameplay wording or key names in the DOM companion.
  */
-export function formatPromptView(prompt: ProjectedPrompt, device: 'keyboard' | 'controller'): RenderedPrompt {
-  const key = device === 'controller' ? prompt.controllerButton : prompt.keyboardKey;
+export function formatPromptView(prompt: ProjectedPrompt, device?: 'keyboard' | 'controller'): RenderedPrompt {
+  const effectiveDevice = device ?? prompt.device ?? 'keyboard';
+  const key = device === undefined && prompt.activeKey !== undefined
+    ? prompt.activeKey
+    : effectiveDevice === 'controller'
+      ? (prompt.controllerButton !== '' ? prompt.controllerButton : prompt.keyboardKey)
+      : (prompt.keyboardKey !== '' ? prompt.keyboardKey : prompt.controllerButton);
   // Prefer complete C#-owned actionable label verbatim so TS never reconstructs gameplay wording (#11785 R11785-3, R11785-11).
   const label = prompt.label !== ''
     ? prompt.label
@@ -378,9 +383,6 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
 
   let drawnHits: number | null = null;
   let latestValues: Values | null = null;
-  const shell = host.closest<HTMLElement>('.wy-hud');
-  const activeDevice = (): 'keyboard' | 'controller' =>
-    shell?.classList.contains('controller-navigation') ? 'controller' : 'keyboard';
 
   const drawPrompt = (values: Values): void => {
     const projectedPrompt = readProjectedPrompt(values);
@@ -388,7 +390,10 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
       prompt.hidden = true;
       return;
     }
-    const view = formatPromptView(projectedPrompt, activeDevice());
+    // Follow C#'s last active gameplay device (PlayerControls.OnController, #12646) rather than menu focus.
+    const projectedDevice = projectedPrompt.device
+      ?? (values['promptDevice'] === 'controller' ? 'controller' : values['promptDevice'] === 'keyboard' ? 'keyboard' : undefined);
+    const view = formatPromptView(projectedPrompt, projectedDevice);
     promptKey.hidden = view.key === '';
     promptKey.textContent = view.key;
     promptText.textContent = view.label;
@@ -396,13 +401,6 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
     promptDetail.hidden = view.detail === '';
     prompt.hidden = false;
   };
-
-  const deviceObserver = shell
-    ? new MutationObserver(() => { if (latestValues !== null) drawPrompt(latestValues); })
-    : null;
-  if (shell && deviceObserver) {
-    deviceObserver.observe(shell, { attributes: true, attributeFilter: ['class'] });
-  }
 
   const setVital = (
     row: { label: HTMLElement; bar: HTMLElement; fill: HTMLElement; note: HTMLElement },
@@ -513,7 +511,6 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
   const unsubscribe = projection.subscribe((envelope) => draw(projectionValues(envelope)));
   return () => {
     unsubscribe();
-    deviceObserver?.disconnect();
     stopReading();
     clearTimeout(paceTimer);
     clearTimeout(idleTimer);

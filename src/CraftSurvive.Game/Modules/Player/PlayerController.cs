@@ -34,6 +34,7 @@ internal sealed partial class PlayerController : IDisposable
     private readonly Cues cues;
     private readonly PlayerFootfalls footfalls = new();
     private readonly PlayerInputState input;
+    private readonly bool ownsInput;
     private readonly PlayerInputDiagnostics diagnostics = new();
     private readonly PlayerWaterProbe water;
     private readonly PlayerClimbProbe climb;
@@ -204,6 +205,22 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Monotonic counter incremented on every edit refusal so repeated refusals re-trigger the HUD toast.</summary>
     internal long EditNoticeSequence { get; private set; }
 
+    /// <summary>Last active gameplay input device (true = controller, false = keyboard/mouse) (#12646).</summary>
+    internal bool LastGameplayOnController => input.LastGameplayOnController;
+
+    /// <summary>Dynamic key/button label for <paramref name="action"/> on the last active gameplay device (#12646).</summary>
+    internal string ActionLabel(Rusty.Engine.Input.InputAction action) =>
+        input.Controls.Label(action, input.LastGameplayOnController);
+
+    /// <summary>Dynamic key or controller button label for <paramref name="action"/> (#12646).</summary>
+    internal string ActionLabel(Rusty.Engine.Input.InputAction action, bool controller) =>
+        input.Controls.Label(action, controller);
+
+    /// <summary>Applies Engine look, stick, and deadzone choices from <see cref="Rusty.Engine.Options.PlayerOptions.Look"/> (#12646).</summary>
+    internal void ApplyLookOptions(PlayerLookReadout look) => input.ApplyLookOptions(look);
+
+    /// <summary>Republishes player UI facts (e.g. after key rebinding in options while paused) (#12646).</summary>
+    internal void RefreshPublishedState() => ui.PublishPlayer(ToUiFacts());
     /// <summary>Horizontal speed on the ground from the latest character step (m/s).</summary>
     internal Vector3 Velocity => motion.ControlledVelocity;
 
@@ -242,7 +259,7 @@ internal sealed partial class PlayerController : IDisposable
     private PlayerWorldPosition? lastInBounds;
 
     internal PlayerController(IEngineContext engine, TerrainWorld terrain, WorldFrame frame, ProductStore store, ProductUiPublisher ui, Cues cues,
-        System.Numerics.Vector2? start = null)
+        System.Numerics.Vector2? start = null, PlayerInputState? sharedInput = null)
     {
         startColumn = start ?? PlayerConstants.SpawnColumn;
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
@@ -250,7 +267,9 @@ internal sealed partial class PlayerController : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         ArgumentNullException.ThrowIfNull(frame);
-        input = new PlayerInputState(engine);
+        ownsInput = sharedInput is null;
+        input = sharedInput ?? new PlayerInputState(engine);
+        input.Reset();
         water = new PlayerWaterProbe(engine);
         climb = new PlayerClimbProbe(engine);
         camera = new PlayerCamera(engine);
@@ -1179,7 +1198,8 @@ internal sealed partial class PlayerController : IDisposable
         landscapeSpace?.Dispose();
         landscapeSpace = null;
         camera.Dispose();
-        input.Dispose();
+        if (ownsInput) input.Dispose();
+        else input.Reset();
         started = false;
         entityWorld.Dispose();
     }
@@ -1569,6 +1589,9 @@ internal sealed partial class PlayerController : IDisposable
         Guideline = GuidelineHud?.Invoke() ?? string.Empty,
         Combat = CombatHud?.Invoke() ?? string.Empty,
         AimingThroughSights = AimingThroughSights,
+        OnController = input.LastGameplayOnController,
+        UseKeyLabel = input.Controls.Label(WanderingControls.Use, false),
+        UseControllerLabel = input.Controls.Label(WanderingControls.Use, true),
     };
 
     private FootingSample ResolveFooting()

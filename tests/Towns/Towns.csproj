@@ -17,7 +17,6 @@
     <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Player/PlayerStatusEffects.cs" LinkBase="Product/Player" />
-    <Compile Include="$(ProductModules)Options/GameOptions.cs" LinkBase="Product/Options" />
     <Compile Include="$(ProductModules)Content/PropMesh.cs;$(ProductModules)Content/PropMaterials.cs;$(ProductModules)Content/SurfaceMoss.cs" LinkBase="Product/Content" />
     <None Include="../../content/game/towns/**/*" Link="Content/towns/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../content/game/culture/catalog.json" Link="Content/culture/catalog.json" CopyToOutputDirectory="PreserveNewest" />

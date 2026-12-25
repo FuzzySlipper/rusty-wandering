@@ -1319,12 +1319,10 @@ Check.Section("PlayerStatusEffects and structured ProductUiProjection sub-trees 
     Check.Equal("picked up 2 meat", multiDrop.PassiveOutcomes[0].Text, "first multi-drop pickup is retained");
     Check.Equal("picked up 1 hide", multiDrop.PassiveOutcomes[1].Text, "second multi-drop pickup is retained");
 
-    // UI scale and bounds (#11785 R11785-6)
-    Check.Equal(1.25d, root.GetProperty("uiScale").GetDouble(), "uiScale number matches");
-    JsonElement scaleRange = root.GetProperty("uiScaleRange");
-    Check.Equal(0.5d, scaleRange.GetProperty("minimum").GetDouble(), "uiScaleRange.minimum is 0.5");
-    Check.Equal(3.0d, scaleRange.GetProperty("maximum").GetDouble(), "uiScaleRange.maximum is 3.0");
-    Check.Equal(0.25d, scaleRange.GetProperty("step").GetDouble(), "uiScaleRange.step is 0.25");
+    // Dynamic prompt device and active key follow C# PlayerControls.OnController (#12646)
+    Check.Equal("keyboard", root.GetProperty("promptDevice").GetString(), "promptDevice defaults to keyboard");
+    Check.Equal("E", root.GetProperty("prompt").GetProperty("activeKey").GetString(), "prompt.activeKey reflects UseKeyLabel");
+    Check.Equal("keyboard", root.GetProperty("prompt").GetProperty("device").GetString(), "prompt.device reflects last gameplay device");
 
     // Compass markers include sled, camp/home, waypoint, AND live 4-field DiscoveryModule POIs (#11783 R11783-3, R11783-7)
     JsonElement compassMarkers = root.GetProperty("compassMarkers");
@@ -1636,8 +1634,7 @@ static UiValue BuildRepresentativeProjection()
         dungeon: dungeon,
         map: worldMap,
         sled: sled,
-        town: town,
-        uiScale: 1.25);
+        town: town);
 }
 
 /// <summary>Decodes a <see cref="UiValue"/> strictly by following its root, edges, and child slices to JSON.</summary>

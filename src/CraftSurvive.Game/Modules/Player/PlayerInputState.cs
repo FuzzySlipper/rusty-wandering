@@ -27,6 +27,16 @@ internal sealed class PlayerInputState : IDisposable
     private float controllerLookX;
     private float controllerLookY;
     private Vector2 pendingLookDelta;
+    private float mouseSpeed = 1f;
+    private bool mouseInverted;
+    private float stickSpeed = 1f;
+    private bool stickInverted;
+    private bool sticksSwapped;
+    private float stickDeadzone = PlayerConstants.ControllerStickDeadzone;
+    private bool crouchSwitchedOn;
+    private bool sprintSwitchedOn;
+    private bool aimSwitchedOn;
+    private bool lastGameplayOnController;
 
     /// <summary>Wheel travel not yet a whole step, so a touchpad's many small scrolls make steps at a mouse's rate (#8605).</summary>
     private float wheelTravel;
@@ -46,6 +56,28 @@ internal sealed class PlayerInputState : IDisposable
 
     /// <summary>Whether the player most recently used a controller.</summary>
     internal bool OnController => controls.OnController;
+
+    /// <summary>
+    /// Last active gameplay input device (true = controller, false = keyboard/mouse) (#12646).
+    /// Updated strictly on live gameplay <see cref="Consume"/> calls so menu clicks/focus never switch HUD prompts.
+    /// </summary>
+    internal bool LastGameplayOnController => lastGameplayOnController;
+
+    /// <summary>Whether the player chose press-to-toggle (Switch) mode for Aim in the Engine Controls tab.</summary>
+    internal bool IsAimSwitched => controls.IsSwitched(WanderingControls.Aim);
+
+    /// <summary>Applies Engine look, stick, and deadzone choices from <see cref="Rusty.Engine.Options.PlayerOptions.Look"/> (#12646).</summary>
+    internal void ApplyLookOptions(PlayerLookReadout look)
+    {
+        mouseSpeed = look.MouseSpeed > 0f ? look.MouseSpeed : 1f;
+        mouseInverted = look.MouseInverted;
+        stickSpeed = look.StickSpeed > 0f ? look.StickSpeed : 1f;
+        stickInverted = look.StickInverted;
+        sticksSwapped = look.SticksSwapped;
+        stickDeadzone = look.StickDeadZone >= 0f
+            ? Math.Clamp(look.StickDeadZone, 0f, 0.9f)
+            : PlayerConstants.ControllerStickDeadzone;
+    }
 
     /// <summary>Every action edge from the latest <see cref="Consume"/> call, in arrival order.</summary>
     internal ReadOnlySpan<ActionEvent> Happened => controls.Happened;
@@ -103,6 +135,37 @@ internal sealed class PlayerInputState : IDisposable
         }
 
         controls.Consume(events);
+        lastGameplayOnController = controls.OnController;
+
+        if (controls.IsSwitched(WanderingControls.Crouch))
+        {
+            if (controls.Pressed(WanderingControls.Crouch))
+                crouchSwitchedOn = !crouchSwitchedOn;
+        }
+        else
+        {
+            crouchSwitchedOn = false;
+        }
+
+        if (controls.IsSwitched(WanderingControls.Sprint))
+        {
+            if (controls.Pressed(WanderingControls.Sprint))
+                sprintSwitchedOn = !sprintSwitchedOn;
+        }
+        else
+        {
+            sprintSwitchedOn = false;
+        }
+
+        if (controls.IsSwitched(WanderingControls.Aim))
+        {
+            if (controls.Pressed(WanderingControls.Aim))
+                aimSwitchedOn = !aimSwitchedOn;
+        }
+        else
+        {
+            aimSwitchedOn = false;
+        }
 
         int hotbarPick = -1;
         int combatWeaponPick = -1;
@@ -142,21 +205,46 @@ internal sealed class PlayerInputState : IDisposable
             }
         }
 
-        Vector2 controllerMove = ApplyRadialDeadzone(new Vector2(controllerMoveX, -controllerMoveY));
-        Vector2 controllerLook = ApplyRadialDeadzone(new Vector2(controllerLookX, controllerLookY));
+        Vector2 rawMoveStick = sticksSwapped
+            ? new Vector2(controllerLookX, -controllerLookY)
+            : new Vector2(controllerMoveX, -controllerMoveY);
+        Vector2 rawLookStick = sticksSwapped
+            ? new Vector2(controllerMoveX, controllerMoveY)
+            : new Vector2(controllerLookX, controllerLookY);
+        Vector2 controllerMove = ApplyRadialDeadzone(rawMoveStick, stickDeadzone);
+        Vector2 controllerLook = ApplyRadialDeadzone(rawLookStick, stickDeadzone);
+        if (stickInverted)
+            controllerLook.Y = -controllerLook.Y;
+        controllerLook *= stickSpeed;
+
+        Vector2 mouseLook = new(pendingLookDelta.X * mouseSpeed, pendingLookDelta.Y * mouseSpeed * (mouseInverted ? -1f : 1f));
         Vector2 keyboardMove = new(
             Axis(controls.Held(WanderingControls.MoveRight), controls.Held(WanderingControls.MoveLeft)),
             Axis(controls.Held(WanderingControls.MoveForward), controls.Held(WanderingControls.MoveBackward)));
+        Vector2 planarIntent = Vector2.Clamp(keyboardMove + controllerMove, -Vector2.One, Vector2.One);
+
+        if (sprintSwitchedOn && planarIntent == Vector2.Zero && !controls.Pressed(WanderingControls.Sprint))
+            sprintSwitchedOn = false;
+
+        bool crouchRequested = controls.IsSwitched(WanderingControls.Crouch)
+            ? crouchSwitchedOn
+            : controls.Held(WanderingControls.Crouch);
+        bool sprintRequested = controls.IsSwitched(WanderingControls.Sprint)
+            ? sprintSwitchedOn
+            : controls.Held(WanderingControls.Sprint);
+        bool aimRequested = controls.IsSwitched(WanderingControls.Aim)
+            ? aimSwitchedOn
+            : controls.Held(WanderingControls.Aim);
 
         PlayerInputFrame frame = new(
-            PlanarIntent: Vector2.Clamp(keyboardMove + controllerMove, -Vector2.One, Vector2.One),
+            PlanarIntent: planarIntent,
             JumpHeld: controls.Held(WanderingControls.Jump),
             JumpPressed: controls.Pressed(WanderingControls.Jump),
-            CrouchRequested: controls.Held(WanderingControls.Crouch),
-            SprintRequested: controls.Held(WanderingControls.Sprint),
+            CrouchRequested: crouchRequested,
+            SprintRequested: sprintRequested,
             ImpulseHeld: controls.Held(WanderingControls.Impulse),
             ImpulsePressed: controls.Pressed(WanderingControls.Impulse),
-            LookDelta: pendingLookDelta + controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * simulationDeltaSeconds),
+            LookDelta: mouseLook + controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * simulationDeltaSeconds),
             ClimbRequested: controls.Pressed(WanderingControls.Climb),
             ClimbHeld: controls.Held(WanderingControls.Climb),
             ClimbReleased: controls.Released(WanderingControls.Climb),
@@ -171,7 +259,7 @@ internal sealed class PlayerInputState : IDisposable
             PrimaryPressed: controls.Pressed(WanderingControls.Primary),
             PrimaryHeld: controls.Held(WanderingControls.Primary),
             PrimaryReleased: controls.Released(WanderingControls.Primary),
-            SecondaryHeld: controls.Held(WanderingControls.Aim),
+            SecondaryHeld: aimRequested,
             ReadyWeaponToggleRequested: controls.Pressed(WanderingControls.ReadyWeapon),
             CastRequested: controls.Pressed(WanderingControls.Cast),
             RadialRequested: controls.Pressed(WanderingControls.Radial) || controls.Pressed(WanderingControls.RadialSelect),
@@ -187,6 +275,9 @@ internal sealed class PlayerInputState : IDisposable
     {
         controls.DropAll();
         ClearAnalogAndWheel();
+        crouchSwitchedOn = false;
+        sprintSwitchedOn = false;
+        aimSwitchedOn = false;
         LastFrame = PlayerInputFrame.Neutral();
     }
 
@@ -221,17 +312,20 @@ internal sealed class PlayerInputState : IDisposable
         }
     }
 
-    internal static Vector2 ApplyRadialDeadzone(Vector2 value)
+    internal static Vector2 ApplyRadialDeadzone(Vector2 value) =>
+        ApplyRadialDeadzone(value, PlayerConstants.ControllerStickDeadzone);
+
+    internal static Vector2 ApplyRadialDeadzone(Vector2 value, float deadzone)
     {
         float magnitude = value.Length();
-        if (magnitude <= PlayerConstants.ControllerStickDeadzone)
+        if (magnitude <= deadzone)
         {
             return Vector2.Zero;
         }
 
         float clampedMagnitude = MathF.Min(magnitude, 1f);
-        float remappedMagnitude = (clampedMagnitude - PlayerConstants.ControllerStickDeadzone)
-            / (1f - PlayerConstants.ControllerStickDeadzone);
+        float remappedMagnitude = (clampedMagnitude - deadzone)
+            / MathF.Max(1e-4f, 1f - deadzone);
         return value / magnitude * remappedMagnitude;
     }
 

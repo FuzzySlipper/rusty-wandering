@@ -36,7 +36,6 @@
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Player/PlayerStatusEffects.cs" LinkBase="Product/Player" />
-    <Compile Include="$(ProductModules)Options/GameOptions.cs" LinkBase="Product/Options" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerBody.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Actions/WanderingControls.cs" LinkBase="Product/Actions" />

@@ -106,20 +106,20 @@ test('floating HUD toolbar buttons and minimap stay purged', () => {
   assert.ok(!titleBody.includes("'CraftSurvive'"), 'title.ts must not display the internal CraftSurvive subtitle');
 });
 
-test('scale.chooseScale fits 1080p, 1440p, 4K and respects bounds', async (t) => {
-  const scalePath = join(compiledRoot, 'scale.js');
-  if (!existsSync(scalePath)) {
-    t.skip('Run UI build before unit-testing compiled modules');
-    return;
-  }
-  const { chooseScale, DEFAULT_SCALE_RANGE } = await import(scalePath);
-  assert.equal(chooseScale(1920, 1080, null, DEFAULT_SCALE_RANGE), 1);
-  assert.equal(chooseScale(2560, 1440, null, DEFAULT_SCALE_RANGE), 1.333);
-  assert.equal(chooseScale(3840, 2160, null, DEFAULT_SCALE_RANGE), 2);
-  assert.equal(chooseScale(1920, 1080, 1.5, DEFAULT_SCALE_RANGE), 1.5);
-  assert.equal(chooseScale(1920, 1080, 10, DEFAULT_SCALE_RANGE), 3);
-  assert.equal(chooseScale(1920, 1080, 0.1, DEFAULT_SCALE_RANGE), 0.5);
-  assert.equal(chooseScale(0, 0, null, DEFAULT_SCALE_RANGE), 1);
+test('Engine options menu replaces custom options.ts, range.ts, scale.ts, and GameOptionsStore.cs (#12646)', () => {
+  assert.equal(existsSync(join(uiRoot, 'options.ts')), false, 'src/ui/options.ts is deleted');
+  assert.equal(existsSync(join(uiRoot, 'range.ts')), false, 'src/ui/range.ts is deleted');
+  assert.equal(existsSync(join(uiRoot, 'scale.ts')), false, 'src/ui/scale.ts is deleted');
+  assert.equal(existsSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Options/GameOptionsStore.cs')), false, 'GameOptionsStore.cs is deleted');
+
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  const tokensCss = readFileSync(join(uiRoot, 'tokens.css'), 'utf8');
+  assert.match(mainSrc, /from '@rusty-engine\/options-menu'/, 'main.ts uses @rusty-engine/options-menu');
+  assert.match(mainSrc, /from '@rusty-engine\/screen-navigation'/, 'main.ts shares @rusty-engine/screen-navigation');
+  assert.match(mainSrc, /Lighting:\s*'lighting'/, 'main.ts places Lighting group on the lighting tab');
+  assert.match(mainSrc, /tabs:\s*\['game',\s*'video',\s*'lighting',\s*'sound',\s*'controls'\]/, 'main.ts exposes all 5 options tabs');
+  assert.match(tokensCss, /--rusty-options-background:/, 'tokens.css themes --rusty-options-* custom properties');
+  assert.match(tokensCss, /--rusty-options-accent:/, 'tokens.css themes --rusty-options-accent');
 });
 
 test('skin.skinProperty and icon rule generation bind all three semantic icon hooks (#11782 R11782-1)', async (t) => {
@@ -264,13 +264,13 @@ test('fieldcraft parses recipe book entries cleanly', async (t) => {
   assert.equal(parsed[1].ready, false);
 });
 
-test('projection.ts runtime type guards validate statuses, mixed hotbar entries, and uiScale', async (t) => {
+test('projection.ts runtime type guards validate statuses, mixed hotbar entries, and dynamic prompt device (#12646)', async (t) => {
   const projPath = join(compiledRoot, 'projection.js');
   if (!existsSync(projPath)) {
     t.skip('Run UI build before unit-testing compiled modules');
     return;
   }
-  const { readProjectedStatuses, readProjectedHotbar, readProjectedUiScale } = await import(projPath);
+  const { readProjectedStatuses, readProjectedHotbar, readProjectedPrompt } = await import(projPath);
 
   assert.equal(readProjectedStatuses({}), null);
   const statuses = readProjectedStatuses({
@@ -296,51 +296,11 @@ test('projection.ts runtime type guards validate statuses, mixed hotbar entries,
   assert.equal(hotbar[1].kind, 'formula');
   assert.equal(hotbar[1].usable, false);
 
-  assert.equal(readProjectedUiScale({}), null);
-  const autoScale = readProjectedUiScale({ uiScale: null, uiScaleRange: { minimum: 0.5, maximum: 3, step: 0.25 } });
-  assert.equal(autoScale.chosen, null);
-  assert.equal(autoScale.range.maximum, 3);
-  const fixedScale = readProjectedUiScale({ uiScale: 1.5 });
-  assert.equal(fixedScale.chosen, 1.5);
-});
-
-test('options partitions Game vs Video settings, formats Auto UI scale, excludes invalid 25% scale, and routes Lighting groups', async (t) => {
-  const optsPath = join(compiledRoot, 'options.js');
-  if (!existsSync(optsPath)) {
-    t.skip('Run UI build before unit-testing compiled modules');
-    return;
-  }
-  const { parseGameOptions, partitionGameOptions, formatOptionValue, buildUiScaleOptions, videoGroupBelongsToTab } = await import(optsPath);
-  const parsed = parseGameOptions({
-    gameOptions: [
-      'viewdistance|View distance|6|16|1|× 128 m|12|Far field.',
-      'groundcover|Ground cover|128|384|32|m|256|Grass reach.',
-      'fieldofview|Field of view|55|100|1|°|70|Vertical FOV.',
-      'weathereffects|Weather effects|0|100|5|%|100|Rain & snow.',
-      'uiscale|Interface scale|0|300|25|%|0|HUD scale.',
-    ].join(';'),
+  const prompt = readProjectedPrompt({
+    prompt: { action: 'talk', label: 'Talk to Mara', verb: 'Talk to', target: 'Mara', detail: 'Inn', keyboardKey: 'G', controllerButton: 'Y', activeKey: 'Y', device: 'controller' },
   });
-  const { game, video } = partitionGameOptions(parsed);
-  assert.deepEqual(game.map((o) => o.id), ['fieldofview', 'weathereffects', 'uiscale']);
-  assert.deepEqual(video.map((o) => o.id), ['viewdistance', 'groundcover']);
-  assert.equal(formatOptionValue({ id: 'uiscale', unit: '%' }, 0), 'Auto');
-  assert.equal(formatOptionValue({ id: 'uiscale', unit: '%' }, 125), '125%');
-  assert.equal(formatOptionValue({ id: 'fieldofview', unit: '°' }, 70), '70°');
-
-  // R11785-6: UI scale cycler driven by uiScaleRange offers Auto + 50%..300% step 25%, never 25%.
-  const choices = buildUiScaleOptions({ minimum: 0.5, maximum: 3.0, step: 0.25 });
-  assert.equal(choices[0].id, '0');
-  assert.equal(choices[0].label, 'Auto');
-  assert.equal(choices[1].id, '50');
-  assert.equal(choices[choices.length - 1].id, '300');
-  assert.ok(!choices.some((c) => c.id === '25'), '25% must never be offered by Interface scale');
-
-  assert.equal(videoGroupBelongsToTab('Display', 'video'), true);
-  assert.equal(videoGroupBelongsToTab('Quality', 'video'), true);
-  assert.equal(videoGroupBelongsToTab('World', 'video'), true);
-  assert.equal(videoGroupBelongsToTab('Lighting', 'video'), false);
-  assert.equal(videoGroupBelongsToTab('Lighting', 'lighting'), true);
-  assert.equal(videoGroupBelongsToTab('Advanced', 'lighting'), true);
+  assert.equal(prompt?.activeKey, 'Y');
+  assert.equal(prompt?.device, 'controller');
 });
 
 test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structured reader (#11785 R11785-8)', async (t) => {
@@ -365,7 +325,6 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
     readProjectedOutcomeLog,
     readProjectedCompassMarkers,
     readProjectedRadialContext,
-    readProjectedUiScale,
     readProjectedSlotDropRules,
     readProjectedEquipment,
     readProjectedEquipmentSummary,
@@ -429,11 +388,11 @@ test('C#-produced ProductUiProjection JSON snapshot satisfies every TS structure
   assert.notEqual(outcomes[0].id, outcomes[1].id);
   assert.equal(outcomes[0].text, outcomes[1].text);
 
-  // Structured UI scale & range
-  const scale = readProjectedUiScale(snapshot);
-  assert.ok(scale !== null);
-  assert.equal(scale.chosen, 1.25);
-  assert.deepEqual(scale.range, { minimum: 0.5, maximum: 3, step: 0.25 });
+  // Dynamic prompt device & activeKey follow C# PlayerControls.OnController (#12646)
+  assert.equal(snapshot.promptDevice, 'keyboard');
+  assert.equal(prompt.device, 'keyboard');
+  assert.equal(prompt.activeKey, 'E');
+  assert.deepEqual(formatPromptView(prompt), { key: 'E', label: 'Talk to Mara', detail: "The Gull's Rest" });
 
   // Compass markers include sled, camp, waypoint, AND 4-field DiscoveryModule POIs (#11783 R11783-3, R11783-7)
   const markers = readProjectedCompassMarkers(snapshot);
@@ -604,7 +563,7 @@ test('Developer Tools rechecks blocking decisions after catalog fetch and keeps 
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
   assert.match(devSrc, /shell = mountShell\(refusal\);[\s\S]*?if \(isBlocked\?\.\(\)\) return;/, 'toggle rechecks isBlocked after async catalog fetch');
   assert.match(mainSrc, /isDeveloperBlocked\(\)[\s\S]*?developer\.close\(\)/, 'main.ts closes Developer Tools if a blocking modal arrives while active');
-  assert.match(mainSrc, /const suspended = devOpen \|\| world\.hasEvent\(\) \|\| loading\.isOpen\(\)/, 'suspended dialogs stay behind active travel events when Developer Tools closes');
+  assert.match(mainSrc, /const suspended = devOpen \|\| isOptionsOpen\(\) \|\| world\.hasEvent\(\) \|\| loading\.isOpen\(\)/, 'suspended dialogs stay behind active Options, travel events, and loading modals');
 });
 
 test('Command Radial omits retired prototype Build Mode and compass suppresses overworld markers underground (#11783 R11783-12, #12727)', () => {
@@ -743,7 +702,7 @@ test('Slot skin states fall back to base nine-slice and use focus/invalid geomet
 test('Unified Player Menu dialog switches cleanly across wide, narrow, and full-screen sizes (#11784 R11784-16)', () => {
   const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
   assert.match(screensSrc, /if \(tab === 'journal'\) return 'full'/, 'Journal & Local Map uses full-screen dialog size');
-  assert.match(screensSrc, /if \(tab === 'system' && systemSubPage !== 'options'\) return 'narrow'/, 'System navigation/new-world uses narrow dialog size');
+  assert.match(screensSrc, /if \(tab === 'system' && systemSubPage !== 'debug'\) return 'narrow'/, 'System navigation/new-world uses narrow dialog size');
   assert.match(screensSrc, /dialog\.dataset\.size = screenDialogSize\(activeTab, systemSubPage\)/, 'draw updates dialog data-size on every tab switch');
   assert.match(screensSrc, /dialog\.dataset\.size = screenDialogSize\('system', next\)/, 'showSystemPage updates dialog data-size on sub-page switch');
 
@@ -791,12 +750,10 @@ test('Character Sheet labels player defeats accurately rather than as foes defea
   assert.match(charSrc, /\(Max\)/, 'Character Sheet indicates max level when nextLevelExperience is omitted (#11785 R11785-23)');
 });
 
-test('Controls distinguishes keyboard tab stepping ([ / ]) from panel scrolling (PgUp / PgDn) (#11784 R11784-21)', () => {
+test('Navigation distinguishes keyboard tab stepping ([ / ]) from panel scrolling (PgUp / PgDn) (#11784 R11784-21)', () => {
   const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
-  const optsSrc = readFileSync(join(uiRoot, 'options.ts'), 'utf8');
   assert.match(navSrc, /event\.code === 'BracketLeft' \|\| event\.code === 'BracketRight'[\s\S]*?top\.panel\(/, '[ / ] steps menu tabs via top.panel');
-  assert.match(optsSrc, /Step Menu Tabs',\s*keyboard:\s*'\[ \/ \]'/, 'Controls advertises [ / ] for Step Menu Tabs');
-  assert.match(optsSrc, /Scroll Panel',\s*keyboard:\s*'PgUp \/ PgDn'/, 'Controls advertises PgUp / PgDn for Scroll Panel');
+  assert.match(navSrc, /event\.code === 'PageUp' \|\| event\.code === 'PageDown'/, 'PgUp / PgDn scrolls overflowing panels');
 });
 
 test('Gamepad Y / Select in locked gameplay requests Command Radial via C# radialOpenSequence (#11783 R11783-13, #12727 R12727-1)', () => {

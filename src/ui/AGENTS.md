@@ -10,7 +10,7 @@ On top of the root `AGENTS.md` and Rusty Engine's game-UI rules. Settled design:
 ## The window (Servo)
 
 - No `::backdrop` (dim modals with `--wy-scrim` spread shadow), no `:has()`; focus rings match both `:focus-visible` and `.keyed-navigation :focus`.
-- Every `<select>` inside `.wy-hud` opens `select-list.ts`'s skinned modal list, never Servo's native popup; `range.ts` adds pointer drag and arrow keys to `<input type="range">`; `scrollbar.ts` draws scrollbars for overflowing panels.
+- Every `<select>` inside `.wy-hud` opens `select-list.ts`'s skinned modal list, never Servo's native popup; `scrollbar.ts` draws scrollbars for overflowing panels.
 - Menus and HUD set `user-select: none`; text entry fields remain selectable.
 - Inline SVG keeps all paint, `display`, and `font-family` in attributes; no SVG `<title>` tooltips.
 - Never use `alert`, `confirm`, `prompt`, native HTML `title` for tooltips, `window.open`, `target="_blank"`, native file/colour pickers, native HTML5 drag (`draggable`), `system-ui`, `ui-monospace`, or browser-tab copy in game UI.
@@ -23,7 +23,7 @@ On top of the root `AGENTS.md` and Rusty Engine's game-UI rules. Settled design:
 
 ## Scale, tokens, and skin
 
-- Size in `rem`, hairlines excepted. Only `scale.ts` calls `context.ui.setScale`. Design for 1920×1080 at scale 1.
+- Size in `rem`, hairlines excepted. Only `@rusty-engine/options-menu`'s `readPlayerOptions` calls `context.ui.setScale`. Design for 1920×1080 at scale 1.
 - All colors, typefaces (`--font-title`, `--font-label`, `--font-body` via bundled static `.woff2` fonts), radii, borders, scrims, and panel/slot dimensions live centrally in `tokens.css`.
 - Screens lay out in `layout.css` and apply semantic hooks from `skin.css`; never write inline visual `style.cssText` in game-UI TypeScript modules. Every primitive in `skin.css` must render completely from `tokens.css` when no authored art kit is loaded via `skin.ts`.
 

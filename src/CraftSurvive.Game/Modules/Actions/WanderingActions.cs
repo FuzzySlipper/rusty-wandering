@@ -44,6 +44,7 @@ internal sealed class WanderingActionBindings
     internal Action? Climb { get; init; }
     internal Action? ReadyWeapon { get; init; }
     internal Action<bool>? SetAiming { get; init; }
+    internal Func<bool>? IsAimSwitched { get; init; }
     internal Action? Cast { get; init; }
     internal Action? OpenRadial { get; init; }
     internal Action? UseHotbar { get; init; }
@@ -108,6 +109,7 @@ internal sealed class WanderingActions : IDisposable
     private readonly PlayerKey[] combatWeaponKeys;
 
     private bool primaryBeganAsDig;
+    private bool aimSwitchActive;
     private string lastWordOutcome = string.Empty;
 
     internal WanderingActions(ISpatialService spatial, Func<SpatialSession> currentSession, WanderingActionBindings bindings)
@@ -415,7 +417,24 @@ internal sealed class WanderingActions : IDisposable
 
         if (ev.Action == WanderingControls.Aim)
         {
-            presses.Take(aimKey, ev.Edge);
+            if (bindings.IsAimSwitched?.Invoke() == true)
+            {
+                if (ev.Edge == ActionEdge.Pressed)
+                {
+                    aimSwitchActive = !aimSwitchActive;
+                    bindings.SetAiming?.Invoke(aimSwitchActive);
+                }
+                else if (ev.Edge == ActionEdge.Dropped)
+                {
+                    aimSwitchActive = false;
+                    bindings.SetAiming?.Invoke(false);
+                }
+            }
+            else
+            {
+                aimSwitchActive = false;
+                presses.Take(aimKey, ev.Edge);
+            }
             return;
         }
 
@@ -466,6 +485,7 @@ internal sealed class WanderingActions : IDisposable
     internal void Reset()
     {
         primaryBeganAsDig = false;
+        aimSwitchActive = false;
         bindings.SetHoldDig?.Invoke(false);
         bindings.SetAiming?.Invoke(false);
         useKey.LetGo();

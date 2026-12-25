@@ -433,6 +433,14 @@ internal sealed class FirstPersonHeldView : IDisposable
     private float swayPhase;
     private Vector3 swayMove;
     private Vector3 swayTurn;
+    private float cameraMotionScale = 1f;
+
+    /// <summary>Player's Engine Camera Motion option scale [0..1] damping first-person walk/sprint sway (#12646).</summary>
+    internal float CameraMotionScale
+    {
+        get => cameraMotionScale;
+        set => cameraMotionScale = Math.Clamp(value, 0f, 1f);
+    }
 
     private float recoilElapsed = RecoilDurationSeconds;
     private float recoilStrength;
@@ -625,7 +633,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         // Subtle walk/sprint figure-8 sway + stride pitch, damped down during an active weapon swing or iron-sight ADS;
         // standing still settles into a dead-calm neutral rest pose with zero idle bob or jitter.
         float speedShare = grounded && horizontalSpeed > 0.25f ? Math.Clamp(horizontalSpeed / 5.5f, 0f, 1.35f) : 0f;
-        float swayScale = (swinging ? 0.25f : 1f) * (1f - (0.72f * adsBlend));
+        float swayScale = (swinging ? 0.25f : 1f) * (1f - (0.72f * adsBlend)) * cameraMotionScale;
         swayPhase += deltaSeconds * (speedShare > 0f ? 6.8f + (speedShare * 2.2f) : 0f);
         float targetX = MathF.Cos(swayPhase) * (0.009f * speedShare) * swayScale;
         float targetY = MathF.Abs(MathF.Sin(swayPhase)) * (-0.012f * speedShare) * swayScale;

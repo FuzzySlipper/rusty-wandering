@@ -1,5 +1,4 @@
 import type { Values } from './hud.js';
-import { DEFAULT_SCALE_RANGE, type UiScaleRange } from './scale.js';
 
 export type StatusSeverity = 'positive' | 'neutral' | 'warn' | 'danger' | 'arcane' | 'cold' | 'wet';
 
@@ -103,6 +102,8 @@ export interface ProjectedPrompt {
   readonly detail: string;
   readonly keyboardKey: string;
   readonly controllerButton: string;
+  readonly activeKey?: string;
+  readonly device?: 'keyboard' | 'controller';
 }
 
 export interface ProjectedBindOption {
@@ -177,6 +178,9 @@ export function readProjectedPrompt(values: Values): ProjectedPrompt | null {
   const target = typeof raw['target'] === 'string' ? raw['target'] : '';
   const verb = typeof raw['verb'] === 'string' ? raw['verb'] : '';
   if (label === '' && target === '' && verb === '') return null;
+  const rawDevice = raw['device'];
+  const device = rawDevice === 'controller' || rawDevice === 'keyboard' ? rawDevice : undefined;
+  const activeKey = typeof raw['activeKey'] === 'string' ? raw['activeKey'] : undefined;
   return {
     action: typeof raw['action'] === 'string' ? raw['action'] : '',
     label,
@@ -185,6 +189,8 @@ export function readProjectedPrompt(values: Values): ProjectedPrompt | null {
     detail: typeof raw['detail'] === 'string' ? raw['detail'] : '',
     keyboardKey: typeof raw['keyboardKey'] === 'string' ? raw['keyboardKey'] : '',
     controllerButton: typeof raw['controllerButton'] === 'string' ? raw['controllerButton'] : '',
+    ...(activeKey !== undefined ? { activeKey } : {}),
+    ...(device !== undefined ? { device } : {}),
   };
 }
 
@@ -307,24 +313,6 @@ export function readProjectedRadialContext(values: Values): ProjectedRadialConte
     undoAllowed: raw['undoAllowed'] === true,
     undoReason: strOrNull(raw['undoReason']) ?? (raw['undoAllowed'] === true ? '' : 'Nothing to undo.'),
   };
-}
-
-/**
- * Validates the persisted UI scale preference (`uiScale`: number or null for Automatic) and its
- * published bounds (`uiScaleRange`). Returns null if neither field is present.
- */
-export function readProjectedUiScale(values: Values): { readonly chosen: number | null; readonly range: UiScaleRange } | null {
-  if (!('uiScale' in values) && !('uiScaleRange' in values)) return null;
-  const rawScale = values['uiScale'];
-  const chosen = typeof rawScale === 'number' && Number.isFinite(rawScale) && rawScale > 0 ? rawScale : null;
-  const rawRange = values['uiScaleRange'];
-  const range: UiScaleRange = isRecord(rawRange)
-    && typeof rawRange['minimum'] === 'number'
-    && typeof rawRange['maximum'] === 'number'
-    && typeof rawRange['step'] === 'number'
-    ? { minimum: rawRange['minimum'], maximum: rawRange['maximum'], step: rawRange['step'] }
-    : DEFAULT_SCALE_RANGE;
-  return { chosen, range };
 }
 
 /** C#-owned valid move, half-split, and equipment drop targets for one occupied inventory slot (#11784 R11784-5, #11804). */

@@ -4,7 +4,10 @@ using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.World;
 
 namespace CraftSurvive.Game;
 
@@ -25,6 +28,12 @@ public sealed partial class CraftSurviveProduct
     internal PlayerActionModule ProbeActions => actions;
 
     internal InventoryModule ProbeInventory => inventory;
+
+    internal WanderingOptions ProbeOptions => options;
+
+    internal TerrainWorld ProbeTerrain => terrain;
+
+    internal ProductUiPublisher ProbeUi => ui;
 
     internal ObserverCamera ProbeObserverCamera => observerCamera;
 

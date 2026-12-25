@@ -1,5 +1,4 @@
 using System.Globalization;
-using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
 using Rusty.Engine;
 
@@ -8,8 +7,7 @@ namespace CraftSurvive.Game.Modules.World;
 /// <summary>
 /// The product's one UI projection: keeps all existing flat root keys for backwards compatibility
 /// while emitting structured nested <see cref="UiValue"/> sub-trees (<c>statuses</c>,
-/// <c>hotbarEntries</c>, <c>prompt</c>, <c>character</c>, <c>outcomeLog</c>, <c>uiScale</c>,
-/// <c>uiScaleRange</c>) for RPG surfaces (#11785, #11091, #11308).
+/// <c>hotbarEntries</c>, <c>prompt</c>, <c>character</c>, <c>outcomeLog</c>) for RPG surfaces (#11785, #11091, #11308, #12646).
 /// </summary>
 internal static class ProductUiProjection
 {
@@ -24,11 +22,9 @@ internal static class ProductUiProjection
         DungeonUiFacts? dungeon,
         WorldMapUiFacts? map = null,
         SledUiFacts? sled = null,
-        string? gameOptions = null,
         GameMenuUiFacts? menu = null,
         TownUiFacts? town = null,
         ChemistryUiFacts? chemistry = null,
-        double? uiScale = null,
         IReadOnlyList<UiOutcomeEntry>? outcomeLog = null)
     {
         UiValueBuilder builder = new();
@@ -53,13 +49,10 @@ internal static class ProductUiProjection
             AddText("castLast", casting.Last);
         }
 
-        if (gameOptions is not null) AddText("gameOptions", gameOptions);
-
-        fields.Add(("uiScale", uiScale is double explicitScale ? builder.Number(explicitScale) : builder.Null()));
-        fields.Add(("uiScaleRange", builder.Object(
-            ("minimum", builder.Number(GameOptions.UiScaleMinimum)),
-            ("maximum", builder.Number(GameOptions.UiScaleMaximum)),
-            ("step", builder.Number(GameOptions.UiScaleStep)))));
+        if (player is PlayerUiFacts activePlayer)
+        {
+            AddText("promptDevice", activePlayer.OnController ? "controller" : "keyboard");
+        }
 
         if (menu is GameMenuUiFacts paused)
         {
@@ -258,8 +251,8 @@ internal static class ProductUiProjection
 
         fields.Add(("statuses", builder.Array(statusNodes)));
 
-        // Unified C#-owned contextual prompt (#11308, #11785): zero wording/key synthesis in TS.
-        fields.Add(("prompt", BuildPrompt(builder, town, dungeon)));
+        // Unified C#-owned contextual prompt (#11308, #11785, #12646): dynamic Controls.Label(Use) for last gameplay device.
+        fields.Add(("prompt", BuildPrompt(builder, player, town, dungeon)));
 
         // Structured Character Sheet & Calendar facts (#11785).
         if (player is not null || conditions is not null || survival is not null || discovery is not null || inventory is not null)
@@ -449,10 +442,18 @@ internal static class ProductUiProjection
             ("undoReason", builder.String(undoReason)));
     }
 
-    private static uint BuildPrompt(UiValueBuilder builder, TownUiFacts? town, DungeonUiFacts? dungeon)
+    private static uint BuildPrompt(UiValueBuilder builder, PlayerUiFacts? player, TownUiFacts? town, DungeonUiFacts? dungeon)
     {
         bool townOpen = town is { Open: true };
         if (townOpen) return builder.Null();
+
+        string useKb = player?.UseKeyLabel ?? "E";
+        string usePad = player?.UseControllerLabel ?? "X";
+        bool onController = player?.OnController == true;
+        string activeUse = onController
+            ? (usePad.Length > 0 ? usePad : useKb)
+            : (useKb.Length > 0 ? useKb : usePad);
+        string deviceName = onController ? "controller" : "keyboard";
 
         if (town is TownUiFacts visit && !string.IsNullOrEmpty(visit.Prompt))
         {
@@ -464,13 +465,15 @@ internal static class ProductUiProjection
                 ("verb", builder.String("Talk to")),
                 ("target", builder.String(speaker)),
                 ("detail", builder.String(visit.PromptPlace)),
-                ("keyboardKey", builder.String("E")),
-                ("controllerButton", builder.String("X")));
+                ("keyboardKey", builder.String(useKb)),
+                ("controllerButton", builder.String(usePad)),
+                ("activeKey", builder.String(activeUse)),
+                ("device", builder.String(deviceName)));
         }
 
         if (dungeon is DungeonUiFacts below && !string.IsNullOrEmpty(below.Prompt))
         {
-            // Publish complete C#-owned actionable labels for live dungeon entrance/exit copy (#11308, #11785, #12727).
+            // Publish complete C#-owned actionable labels for live dungeon entrance/exit copy (#11308, #11785, #12727, #12646).
             string action = below.CanEnter ? "enter" : below.CanLeave ? "leave" : "info";
             string label = below.CanEnter ? "Enter dungeon"
                 : below.CanLeave ? "Leave dungeon"
@@ -480,8 +483,10 @@ internal static class ProductUiProjection
             string detail = below.CanEnter || below.CanLeave
                 ? below.Prompt
                 : string.Empty;
-            string kb = below.CanEnter || below.CanLeave ? "E" : string.Empty;
-            string pad = below.CanEnter || below.CanLeave ? "X" : string.Empty;
+            bool actionable = below.CanEnter || below.CanLeave;
+            string kb = actionable ? useKb : string.Empty;
+            string pad = actionable ? usePad : string.Empty;
+            string active = actionable ? activeUse : string.Empty;
             return builder.Object(
                 ("action", builder.String(action)),
                 ("label", builder.String(label)),
@@ -489,7 +494,9 @@ internal static class ProductUiProjection
                 ("target", builder.String(target)),
                 ("detail", builder.String(detail)),
                 ("keyboardKey", builder.String(kb)),
-                ("controllerButton", builder.String(pad)));
+                ("controllerButton", builder.String(pad)),
+                ("activeKey", builder.String(active)),
+                ("device", builder.String(deviceName)));
         }
 
         return builder.Null();

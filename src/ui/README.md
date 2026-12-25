@@ -15,9 +15,9 @@ Pack & Gear with Item Action Bar, pointer + keyboard/controller `drag.ts`, and t
 `transfer.ts`; Character & Status sheet `character.ts`; split-pane Fieldcraft `fieldcraft.ts`; paper
 Journal & Local Map `map.ts`), the provisional casting ring (`radial.ts`, reachable from the Command
 Radial's Field Tools submenu), town conversations (`town.ts`), the 3D world map HUD (`world.ts`), the
-modal loading screen (`loading.ts`), and the Title / Pause menu with options (`title.ts`, `menu.ts`,
-`options.ts`). It obeys Servo window rules and is verified in `rusty dev --output window` at 1920×1080
-or larger.
+modal loading screen (`loading.ts`), the Title screen (`title.ts`), and the Engine standard options
+menu (`@rusty-engine/options-menu` + `@rusty-engine/screen-navigation`, `#12646`). It obeys Servo
+window rules and is verified in `rusty dev --output window` at 1920×1080 or larger.
 
 **Diagnostic UI** (`developer.ts`, `actions.ts`, `casting.ts`, `observe.ts`, `hud.ts`) mounts outside
 `.wy-hud` and never shapes a game surface. It opens with `` ` `` or through the collapsed diagnostic
@@ -32,16 +32,18 @@ disclosure in the Pause/Title menu; no floating developer button sits on the gam
   `layout.css` and apply semantic hooks (`.wy-frame`, `.wy-frame[data-surface="paper"]`, `.wy-panel`,
   `.wy-slot`, `.wy-bar`). Plain CSS renders cleanly from `tokens.css` today; a future 9-slice/icon
   art kit plugs into `skin.ts` without touching screens.
-- **Scale (`scale.ts`):** Single owner of `context.ui.setScale` (1920×1080 = scale 1), driven by the
-  persisted `uiscale` option (`GameOptions.UiScalePercent`, 0 = Automatic) projected in `projection`.
+- **Options & Scale (`@rusty-engine/options-menu`):** `readPlayerOptions(context)` reads Engine
+  options (including `interfaceSize`) and owns `context.ui.setScale`; `mountOptionsMenu` renders `Game`,
+  `Video`, `Lighting`, `Sound`, and `Controls` (with rebindable keys, hold-or-switch, mouse/stick speed,
+  and sound volumes) themed via `--rusty-options-*` tokens in `tokens.css`.
 - **Structured projections (`projection.ts`):** Runtime type guards validate structured C# arrays and
   objects emitted by `ProductUiProjection` (`UiValueBuilder`) — active status effects from
-  `PlayerStatusEffects` (`statuses`), mixed-slot hotbar entries (`hotbarEntries`), and UI scale
-  preferences (`uiScale`, `uiScaleRange`) — so DOM surfaces render C#-owned meaning without guessing.
-- **Servo shims:** `select-list.ts` replaces native `<select>` popups (including inside
-  `@rusty-engine/video-options`), `range.ts` enables slider dragging/arrows, `scrollbar.ts` draws
-  scrollbars, `tooltip.ts` renders `data-tooltip` on hover and focus, `confirm.ts` provides a drawn
-  modal confirmation, and `redraw.ts` preserves focus across per-update snapshots.
+  `PlayerStatusEffects` (`statuses`), mixed-slot hotbar entries (`hotbarEntries`), dynamic prompts
+  (`prompt`), character facts, and outcomes — so DOM surfaces render C#-owned meaning without guessing.
+- **Servo shims:** `select-list.ts` replaces native `<select>` popups in Pack hotbar binding and debug
+  starts, `scrollbar.ts` draws scrollbars, `tooltip.ts` renders `data-tooltip` on hover and focus,
+  `confirm.ts` provides a drawn modal confirmation, and `redraw.ts` preserves focus across per-update
+  snapshots.
 
 ## Input and navigation
 

@@ -24,7 +24,7 @@ export interface InteractionOptions {
 }
 
 export const needsCursor = (): boolean =>
-  layers.loading || layers.screen || layers.ring || layers.menu || layers.title || layers.developer;
+  layers.loading || layers.screen || layers.ring || layers.menu || layers.options || layers.title || layers.developer;
 
 export function mountInteraction(ui: RustyApplicationUiPort, options: InteractionOptions = {}): Interaction {
   let mode: 'interface' | 'gameplay' | null = null;

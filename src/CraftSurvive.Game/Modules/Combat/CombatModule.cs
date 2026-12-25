@@ -165,6 +165,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Shows or hides the equipped off-hand utility item (lantern, pitch torch) in first-person view.</summary>
     internal void SyncOffHandItem(string? itemId) => heldView.SetOffHandItem(itemId);
 
+    /// <summary>Applies the Engine's Camera Motion option [0..1] to first-person viewmodel sway (#12646).</summary>
+    internal void SetCameraMotion(float scale) => heldView.CameraMotionScale = scale;
+
     private void ApplyWeapon(string targetId)
     {
         if (string.Equals(swing.Equipped.Id, targetId, StringComparison.OrdinalIgnoreCase))
@@ -185,7 +188,10 @@ internal sealed class CombatModule : IProductModule
             if (!inCombatLab && !swing.Busy && noticeLeft <= 0f)
                 return string.Empty;
 
-            string weaponPart = $"{swing.Equipped.Name} [1-4/LMB/J]";
+            string strikeLabel = player.ActionLabel(Modules.Actions.WanderingControls.Primary);
+            string weaponPart = string.IsNullOrEmpty(strikeLabel)
+                ? swing.Equipped.Name
+                : $"{swing.Equipped.Name} [1-4/{strikeLabel}]";
             string? prompt = null;
             if (room is not null && room.Blueprint.Buttons.Count > 0)
             {
@@ -396,7 +402,9 @@ internal sealed class CombatModule : IProductModule
         {
             swing.Select(WeaponCatalog.BladeId);
             heldView.SetWeapon(WeaponCatalog.BladeId);
-            SetNotice("Combat Arena ready · targets PASSIVE (E on buttons, LMB/J to swing, 1-4 weapons)");
+            string useLabel = player.ActionLabel(Modules.Actions.WanderingControls.Use);
+            string strikeLabel = player.ActionLabel(Modules.Actions.WanderingControls.Primary);
+            SetNotice($"Combat Arena ready · targets PASSIVE ({useLabel} on buttons, {strikeLabel} to swing, 1-4 weapons)");
         }
         else
         {
@@ -658,17 +666,21 @@ internal sealed class CombatModule : IProductModule
 
     private string FormatPrompt(DebugRoomButton btn, DebugRoomSession room)
     {
+        string useLabel = player.ActionLabel(Modules.Actions.WanderingControls.Use);
+        if (string.IsNullOrEmpty(useLabel)) useLabel = "E";
         if (btn.Action == "toggle-aggro")
         {
             bool passive = creatures.IsSpacePassive(room.CreatureSpace);
-            return passive ? "E · Switch AI to HOSTILE" : "E · Switch AI to PASSIVE";
+            return passive ? $"{useLabel} · Switch AI to HOSTILE" : $"{useLabel} · Switch AI to PASSIVE";
         }
         if (btn.Action == "cycle-weapon")
         {
             WeaponDefinition next = WeaponCatalog.NextAfter(swing.Equipped);
-            return $"E · Equip {next.Name} & heal";
+            return $"{useLabel} · Equip {next.Name} & heal";
         }
-        return btn.Prompt;
+        return btn.Prompt.StartsWith("E · ", StringComparison.Ordinal)
+            ? $"{useLabel} · {btn.Prompt[4..]}"
+            : btn.Prompt;
     }
 
     private void SetNotice(string text)

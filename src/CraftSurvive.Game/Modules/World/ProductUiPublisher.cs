@@ -86,6 +86,15 @@ internal readonly record struct PlayerUiFacts(
 
     /// <summary>True while the player stands inside a separate space (cave/dungeon or debug room) whose coordinates are not overworld coordinates (#11783 R11783-12).</summary>
     internal bool InSeparateSpace { get; init; }
+
+    /// <summary>True when the player's last gameplay input came from a controller rather than keyboard/mouse (#12646).</summary>
+    internal bool OnController { get; init; }
+
+    /// <summary>Dynamic keyboard label for the Use action from <c>PlayerControls.Label</c> (#12646).</summary>
+    internal string UseKeyLabel { get; init; } = "E";
+
+    /// <summary>Dynamic controller button label for the Use action from <c>PlayerControls.Label</c> (#12646).</summary>
+    internal string UseControllerLabel { get; init; } = "X";
 }
 
 /// <summary>One C#-owned non-item hotbar slot binding (formula, technique, or field action, #11785).</summary>
@@ -381,18 +390,6 @@ internal sealed class ProductUiPublisher : IDisposable
 
     internal void PublishMap(WorldMapUiFacts facts) { map = facts; Publish(); }
 
-    /// <summary>The game's own options (#9759) and persisted UI scale preference (#11785): the install's, so a world's reset keeps them.</summary>
-    internal void PublishOptions(string described, double? scale = null)
-    {
-        if (gameOptions == described && uiScale == scale) return;
-        gameOptions = described;
-        uiScale = scale;
-        Publish();
-    }
-
-    private string? gameOptions;
-    private double? uiScale;
-
     /// <summary>The pause menu (#9916): the install's, so a world's reset keeps it.</summary>
     internal void PublishMenu(GameMenuUiFacts facts)
     {
@@ -512,8 +509,8 @@ internal sealed class ProductUiPublisher : IDisposable
         WorldUiFacts? facts = world?.Invoke();
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
-            ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, gameOptions, menu, town,
-                chemistry, uiScale, outcomeLog)));
+            ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, menu, town,
+                chemistry, outcomeLog)));
     }
 
     public void Dispose()

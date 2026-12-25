@@ -5,33 +5,31 @@ import { button, isolateEvents } from './dom.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { open as openLayer } from './layers.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
-import { mountOptions } from './options.js';
 import { mountScrollbar } from './scrollbar.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
 const MENU_PLAY = 'menu-play';
 
-type TitlePage = 'main' | 'debug' | 'world' | 'options';
+type TitlePage = 'main' | 'debug' | 'world';
 
 export interface TitleScreen {
   readonly root: HTMLElement;
   isOpen(): boolean;
   back(): void;
   start(): void;
-  hasTabs(): boolean;
-  stepTab(direction: -1 | 1): void;
   dispose(): void;
 }
 
 /**
- * Startup Title Screen (`Wandering Years`). Reuses the shared New Expedition form, Options panel,
- * and collapsed diagnostic disclosure from `menu.ts`, with zero browser-y chrome or internal subtitles.
+ * Startup Title Screen (`Wandering Years`). Reuses the shared New Expedition form,
+ * Engine standard options menu callback (`openOptions`), and collapsed diagnostic disclosure.
  */
 export function mountTitleScreen(
   host: HTMLElement,
   intents: RustyApplicationUiIntentsPort | undefined,
   projection: RustyApplicationUiProjectionView | undefined,
   openDeveloper: () => void,
+  openOptions: () => void,
   confirm: ConfirmPrompt,
   onStateChange?: () => void,
 ): TitleScreen {
@@ -74,7 +72,7 @@ export function mountTitleScreen(
   const playBtn = addEntry('Continue', () => claim({ action: MENU_PLAY }));
   playBtn.setAttribute('autofocus', '');
   addEntry('New expedition', () => show('world'));
-  addEntry('Options', () => show('options'));
+  addEntry('Options', () => openOptions());
   const quitBtn = addEntry('Quit', () => claim({ action: 'quit' }));
   mainPage.append(buildDiagnosticDisclosure(doc, openDeveloper, () => show('debug')));
 
@@ -96,16 +94,7 @@ export function mountTitleScreen(
   debugPage.className = 'wy-page-stack';
   debugPage.append(debugHost, makeBack());
 
-  const settingsHost = doc.createElement('div');
-  const options = mountOptions(settingsHost, intents, projection, status, () => {
-    scrollbar.update();
-    onStateChange?.();
-  });
-  const optionsPage = doc.createElement('div');
-  optionsPage.className = 'wy-page-stack';
-  optionsPage.append(settingsHost, makeBack());
-
-  panel.append(heading, mainPage, debugPage, worldPage, optionsPage, status);
+  panel.append(heading, mainPage, debugPage, worldPage, status);
   const scrollbar = mountScrollbar(panel);
 
   let page: TitlePage = 'main';
@@ -117,14 +106,11 @@ export function mountTitleScreen(
     mainPage.hidden = page !== 'main';
     debugPage.hidden = page !== 'debug';
     worldPage.hidden = page !== 'world';
-    optionsPage.hidden = page !== 'options';
     heading.textContent = page === 'debug' ? 'Debug starts'
       : page === 'world' ? 'New expedition'
-      : page === 'options' ? 'Options'
       : 'Wandering Years';
-    panel.dataset.size = page === 'debug' || page === 'options' ? 'medium' : 'narrow';
+    panel.dataset.size = page === 'debug' ? 'medium' : 'narrow';
     status.hidden = true;
-    if (page === 'options') options.show();
     if (page === 'world') seedInput.focus();
     scrollbar.update();
     onStateChange?.();
@@ -175,12 +161,9 @@ export function mountTitleScreen(
       if (page !== 'main') show('main');
       else claim({ action: MENU_PLAY });
     },
-    hasTabs: () => page === 'options',
-    stepTab: (direction) => { if (page === 'options') options.stepTab(direction); },
     dispose() {
       unsubscribe?.();
       debugStarts.dispose();
-      options.dispose();
       scrollbar.dispose();
       openLayer('title', false);
       overlay.remove();

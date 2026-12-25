@@ -125,6 +125,7 @@ internal sealed class PlayerActionModule : IDisposable
         Climb = () => player.RequestClimb(),
         ReadyWeapon = () => combat?.ToggleWeaponReady(),
         SetAiming = held => combat?.SetAimHeld(held),
+        IsAimSwitched = () => player.InputState.IsAimSwitched,
         Cast = () =>
         {
             if (Casting is null)

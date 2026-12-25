@@ -11,7 +11,6 @@ import { layers, open as openLayer } from './layers.js';
 import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
 import { FOCUSABLE } from './navigation.js';
-import { mountOptions } from './options.js';
 import { readProjectedBindableEntries, readProjectedEquipment, readProjectedEquipmentSummary, readProjectedHotbar, readProjectedSlotDropRules, type ProjectedBindOption, type ProjectedEquipmentSlot, type ProjectedHotbarEntry } from './projection.js';
 import { redraw } from './redraw.js';
 import { mountScrollbar } from './scrollbar.js';
@@ -40,10 +39,10 @@ export type ScreenDialogSize = 'narrow' | 'wide' | 'full';
 /** Maps each Player Menu tab / System sub-page to its panel size (wide, narrow, or full-screen, #11784 R11784-16). */
 export function screenDialogSize(
   tab: ScreenTab,
-  systemSubPage: 'main' | 'options' | 'world' | 'debug' = 'main',
+  systemSubPage: 'main' | 'world' | 'debug' = 'main',
 ): ScreenDialogSize {
   if (tab === 'journal') return 'full';
-  if (tab === 'system' && systemSubPage !== 'options') return 'narrow';
+  if (tab === 'system' && systemSubPage !== 'debug') return 'narrow';
   return 'wide';
 }
 export const SCREEN_TABS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal', 'system'];
@@ -116,6 +115,7 @@ export interface PlayerScreens {
 export interface PlayerScreensCallbacks {
   readonly onOpenWorldMap?: () => void;
   readonly onPackOpenChange?: (open: boolean) => void;
+  readonly openOptions?: () => void;
   readonly openDeveloper?: () => void;
   readonly confirm?: ConfirmPrompt;
   readonly onStateChange?: () => void;
@@ -142,7 +142,7 @@ export function mountScreens(
   projection: RustyApplicationUiProjectionView | undefined,
   callbacks: PlayerScreensCallbacks = {},
 ): PlayerScreens {
-  const { onOpenWorldMap, onPackOpenChange, openDeveloper, confirm, onStateChange } = callbacks;
+  const { onOpenWorldMap, onPackOpenChange, openOptions, openDeveloper, confirm, onStateChange } = callbacks;
   const doc = host.ownerDocument;
   const claim = (data: Readonly<Record<string, string | number>>): void => {
     intents?.claim(ACTION_INTENT, { kind: 'product-payload', contract: ACTION_CONTRACT, data });
@@ -211,8 +211,8 @@ export function mountScreens(
   const scrollbar = mountScrollbar(dialog);
   host.append(dialog, refusal);
 
-  // Persistent System tab inside the unified Player Menu (#11784 R11784-4)
-  type SystemSubPage = 'main' | 'options' | 'world' | 'debug';
+  // Persistent System tab inside the unified Player Menu (#11784 R11784-4); Options opens @rusty-engine/options-menu (#12646).
+  type SystemSubPage = 'main' | 'world' | 'debug';
   let systemSubPage: SystemSubPage = 'main';
   const systemRoot = doc.createElement('div');
   systemRoot.className = 'wy-page-stack wy-system-tab';
@@ -230,7 +230,7 @@ export function mountScreens(
     return control;
   };
   addSysBtn('Resume play', () => closeAll());
-  addSysBtn('Options', () => showSystemPage('options'));
+  addSysBtn('Options', () => openOptions?.());
   addSysBtn('World map', () => { closeAll(); onOpenWorldMap?.(); });
   addSysBtn('New expedition', () => showSystemPage('world'));
   addSysBtn('Return to title', () => { closeAll(); worldClaim({ action: 'menu-title' }); });
@@ -244,14 +244,6 @@ export function mountScreens(
     control.addEventListener('click', () => showSystemPage('main'));
     return control;
   };
-  const sysOptsHost = doc.createElement('div');
-  const sysOptions = mountOptions(sysOptsHost, intents, projection, systemStatus, () => {
-    scrollbar.update();
-    onStateChange?.();
-  });
-  const sysOptionsPage = doc.createElement('div');
-  sysOptionsPage.className = 'wy-page-stack';
-  sysOptionsPage.append(sysOptsHost, makeSysBack());
 
   const { form: sysWorldPage, seedInput: sysSeedInput } = buildNewWorldForm(doc, worldClaim, makeSysBack(), {
     confirm,
@@ -264,7 +256,7 @@ export function mountScreens(
   sysDebugPage.className = 'wy-page-stack';
   sysDebugPage.append(sysDebugHost, makeSysBack());
 
-  systemRoot.append(systemNav, sysOptionsPage, sysWorldPage, sysDebugPage, systemStatus);
+  systemRoot.append(systemNav, sysWorldPage, sysDebugPage, systemStatus);
 
   let activeTab: ScreenTab | null = null;
   let paused = false;
@@ -283,13 +275,11 @@ export function mountScreens(
   const showSystemPage = (next: SystemSubPage): void => {
     systemSubPage = next;
     systemNav.hidden = next !== 'main';
-    sysOptionsPage.hidden = next !== 'options';
     sysWorldPage.hidden = next !== 'world';
     sysDebugPage.hidden = next !== 'debug';
     if (activeTab === 'system') {
       dialog.dataset.size = screenDialogSize('system', next);
-      title.textContent = next === 'options' ? 'Options'
-        : next === 'world' ? 'New Expedition'
+      title.textContent = next === 'world' ? 'New Expedition'
         : next === 'debug' ? 'Debug Starts'
         : (paused ? 'Paused' : TAB_LABELS.system);
     }
@@ -300,7 +290,6 @@ export function mountScreens(
     } else {
       systemStatus.hidden = true;
     }
-    if (next === 'options') sysOptions.show();
     if (next === 'world') sysSeedInput.focus();
     scrollbar.update();
     onStateChange?.();
@@ -1127,8 +1116,7 @@ export function mountScreens(
     const onWorldMap = latest !== null && number(latest, 'worldMapOpen') === 1;
     tablist.hidden = onWorldMap;
     title.textContent = activeTab === 'system'
-      ? (systemSubPage === 'options' ? 'Options'
-        : systemSubPage === 'world' ? 'New Expedition'
+      ? (systemSubPage === 'world' ? 'New Expedition'
         : systemSubPage === 'debug' ? 'Debug Starts'
         : (paused ? 'Paused' : TAB_LABELS.system))
       : TAB_LABELS[activeTab];
@@ -1303,7 +1291,6 @@ export function mountScreens(
       openLayer('menu', false);
       openLayer('screen', false);
       scrollbar.dispose();
-      sysOptions.dispose();
       sysDebugStarts.dispose();
       drag.dispose();
       if (dialog.open) dialog.close();

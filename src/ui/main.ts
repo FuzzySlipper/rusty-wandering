@@ -1,18 +1,17 @@
+import { mountOptionsMenu, readPlayerOptions, type OptionsMenu, type PageOptions } from '@rusty-engine/options-menu';
 import type { RustyApplicationUiContext } from '@rusty-engine/product-ui';
+import { mountScreenNavigation } from '@rusty-engine/screen-navigation';
 import { COMMAND_RADIAL_BUTTONS, mountCommandRadial } from './command-radial.js';
 import { mountConfirm } from './confirm.js';
 import { mountDeveloperTools } from './developer.js';
 import { mountHotbar } from './hotbar.js';
 import { mountInteraction } from './interaction.js';
-import { layers } from './layers.js';
+import { layers, open as openLayer } from './layers.js';
 import { mountLoading } from './loading.js';
 import { CONTROLLER, mountNavigation } from './navigation.js';
 import { mountOverlay } from './overlay.js';
 import { mountCastingRing } from './radial.js';
 import { projectionValues } from './hud.js';
-import { readProjectedUiScale } from './projection.js';
-import { mountRangeInput } from './range.js';
-import { mountScale } from './scale.js';
 import { mountScreens } from './screens.js';
 import { mountSelectList } from './select-list.js';
 import { mountShell } from './shell.js';
@@ -22,27 +21,82 @@ import { mountTooltips } from './tooltip.js';
 import { mountTown } from './town.js';
 import { mountWorld } from './world.js';
 
-const CONTROLS_HELP = 'WASD and mouse to move and look; Space jumps, Shift sprints, Ctrl crouches (and dives in water); '
-  + 'E uses what you face (console buttons, town keepers, tower gates, boats, caves); F climbs; '
-  + 'Left-Click or J strikes (or digs with a pickaxe in hand), Right-Click aims firearms, V readies or puts away weapon; '
-  + '1-9 or wheel select a hotbar slot and R uses it; '
-  + 'X or Middle-Click opens the Command Radial (quick commands, character, fieldcraft, map, rest, field tools & provisional casting ring); '
-  + 'I opens Pack & Gear, U opens Character & Status, K opens Fieldcraft, M opens Journal & Local Map, Esc closes the open surface or opens the Pause Menu, ` opens Developer Tools. '
-  + 'Controller: left stick moves, right stick looks, A jumps/accepts, B crouches/backs out, X uses what you face, D-pad left climbs, LB/RB step hotbar or menu tabs, D-pad up uses chosen hotbar slot, RT strikes/digs, LT aims, Y or Select opens the Command Radial, Start pauses.';
+/** Tab layout and Lighting tab placement for `@rusty-engine/options-menu` (#12646). */
+export const WANDERING_OPTIONS_MENU_CONFIG = Object.freeze({
+  title: 'Options',
+  tabs: ['game', 'video', 'lighting', 'sound', 'controls'] as const,
+  place: Object.freeze({
+    View: 'game',
+    Interface: 'game',
+    Lighting: 'lighting',
+    Advanced: 'lighting',
+  }),
+  order: [
+    'Interface',
+    'View',
+    'Display',
+    'Quality',
+    'Lighting',
+    'Advanced',
+    'Mouse',
+    'Controller',
+    'Movement',
+    'World',
+    'Combat',
+    'Hotbar',
+    'Menus',
+  ] as const,
+  labels: Object.freeze({
+    lighting: 'Lighting',
+  }),
+  hide: [
+    'impulse',
+    'combat-weapon-1',
+    'combat-weapon-2',
+    'combat-weapon-3',
+    'combat-weapon-4',
+  ] as const,
+});
+
+function buildControlsHelp(options: PageOptions): string {
+  const key = (id: string, fallback: string): string => options.label(id, 'keys') || fallback;
+  const pad = (id: string, fallback: string): string => options.label(id, 'controller') || fallback;
+  return `${key('move-forward', 'W')}/${key('move-left', 'A')}/${key('move-backward', 'S')}/${key('move-right', 'D')} and mouse to move and look; `
+    + `${key('jump', 'Space')} jumps, ${key('sprint', 'Shift')} sprints, ${key('crouch', 'Ctrl')} crouches (and dives in water); `
+    + `${key('use', 'E')} uses what you face (console buttons, town keepers, tower gates, boats, caves); ${key('climb', 'F')} climbs; `
+    + `${key('primary', 'Left-Click')} strikes (or digs with a pickaxe in hand), ${key('aim', 'Right-Click')} aims firearms, ${key('ready-weapon', 'V')} readies or puts away weapon; `
+    + `1-9 or wheel select a hotbar slot and ${key('hotbar-use', 'R')} uses it; `
+    + `${key('radial', 'X')} opens the Command Radial (quick commands, character, fieldcraft, map, rest, field tools & provisional casting ring); `
+    + `I opens Pack & Gear, U opens Character & Status, K opens Fieldcraft, M opens Journal & Local Map, Esc closes the open surface or opens the Pause Menu, \` opens Developer Tools. `
+    + `Controller: left stick moves, right stick looks, ${pad('jump', 'A')} jumps/accepts, ${pad('crouch', 'B')} crouches/backs out, `
+    + `${pad('use', 'X')} uses what you face, ${pad('climb', 'D-pad Left')} climbs, ${pad('hotbar-prev', 'LB')}/${pad('hotbar-next', 'RB')} step hotbar or menu tabs, `
+    + `${pad('hotbar-use', 'D-pad Up')} uses chosen hotbar slot, ${pad('primary', 'RT')} strikes/digs, ${pad('aim', 'LT')} aims, ${pad('radial', 'Y')} opens the Command Radial, Start pauses.`;
+}
 
 /**
  * The DOM companion for Wandering Years.
  *
- * Mounts one game shell (`shell.ts`) with centralized CSS tokens and skin primitives, one rem
- * scale owner (`scale.ts`), one interaction-mode owner (`interaction.ts`), one keyboard/controller
- * focus navigator (`navigation.ts`), and Servo-hardened controls (`select-list`, `range`,
- * `tooltip`, `confirm`). Diagnostic UI (`developer.ts`) mounts beside the shell, never inside it.
+ * Mounts one game shell (`shell.ts`) with centralized CSS tokens and skin primitives, Engine
+ * player options and interface scaling (`@rusty-engine/options-menu`), shared Engine screen
+ * navigation (`@rusty-engine/screen-navigation`) for the options menu, one interaction-mode owner
+ * (`interaction.ts`), and Servo-hardened controls (`select-list`, `tooltip`, `confirm`).
+ * Diagnostic UI (`developer.ts`) mounts beside the shell, never inside it.
  */
 export function mountProductUi(root: Element, context: RustyApplicationUiContext): Readonly<{ dispose(): void }> {
   let suspendModals = (_open: boolean): void => {};
   let isDeveloperBlocked = (): boolean => false;
+
+  const pageOptions = readPlayerOptions(context);
+  void pageOptions.refresh().catch(() => undefined);
+
   // Diagnostic developer tools mount outside the game shell so game skinning never affects them.
-  const developer = mountDeveloperTools(root, context, CONTROLS_HELP, (open) => suspendModals(open), () => isDeveloperBlocked());
+  const developer = mountDeveloperTools(
+    root,
+    context,
+    () => buildControlsHelp(pageOptions),
+    (open) => suspendModals(open),
+    () => isDeveloperBlocked(),
+  );
   const { shell, setSkin, dispose: disposeShell } = mountShell(root);
   // Expose live skin-kit hook on the shell element and subscribe to projected `skinAssets` when supplied (#11782 R11782-1, R11782-5).
   const applyProjectedSkin = (envelope: Parameters<typeof projectionValues>[0]): void => {
@@ -71,22 +125,54 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   playHud.className = 'wy-play-hud';
   shell.append(playHud);
 
-  const scale = mountScale(context.ui);
-  const applyProjectedScale = (envelope: Parameters<typeof projectionValues>[0]): void => {
-    const values = projectionValues(envelope);
-    if (values === null) return;
-    const pref = readProjectedUiScale(values);
-    if (pref !== null) scale.update(pref.chosen, pref.range);
-  };
-  applyProjectedScale(context.projection?.current() ?? null);
-  const unsubscribeScale = context.projection?.subscribe(applyProjectedScale);
   const tooltips = mountTooltips(shell);
-  const rangeInput = mountRangeInput(shell.ownerDocument);
 
   let sync = (_focus = false): void => {};
 
   const confirm = mountConfirm(shell, () => sync());
   const selectList = mountSelectList(shell, () => sync());
+
+  // Engine standard options menu (@rusty-engine/options-menu + @rusty-engine/screen-navigation, #12646),
+  // shared by both the Title Screen and Player Menu -> System tab.
+  const engineNavigation = mountScreenNavigation(context, { switchesMode: false }, shell.ownerDocument);
+  const optionsOverlay = shell.ownerDocument.createElement('div');
+  optionsOverlay.className = 'rusty-options-overlay';
+  optionsOverlay.dataset.rustyUiInteractive = '';
+  optionsOverlay.setAttribute('role', 'dialog');
+  optionsOverlay.setAttribute('aria-modal', 'true');
+  optionsOverlay.hidden = true;
+  shell.append(optionsOverlay);
+
+  let mountedOptions: OptionsMenu | null = null;
+  const isOptionsOpen = (): boolean => mountedOptions !== null;
+  const closeOptions = (): void => {
+    if (mountedOptions === null) return;
+    mountedOptions.dispose();
+    mountedOptions = null;
+    optionsOverlay.hidden = true;
+    openLayer('options', false);
+    sync();
+  };
+  const openOptions = (tab?: string): void => {
+    if (mountedOptions === null) {
+      optionsOverlay.hidden = false;
+      mountedOptions = mountOptionsMenu(optionsOverlay, {
+        context,
+        navigation: engineNavigation,
+        options: pageOptions,
+        title: WANDERING_OPTIONS_MENU_CONFIG.title,
+        tabs: WANDERING_OPTIONS_MENU_CONFIG.tabs,
+        place: WANDERING_OPTIONS_MENU_CONFIG.place,
+        order: WANDERING_OPTIONS_MENU_CONFIG.order,
+        labels: WANDERING_OPTIONS_MENU_CONFIG.labels,
+        hide: WANDERING_OPTIONS_MENU_CONFIG.hide,
+        onClose: closeOptions,
+      });
+      openLayer('options', true);
+      sync();
+    }
+    if (tab !== undefined) mountedOptions.show(tab);
+  };
 
   const openDeveloper = (): void => { if (!developer.isOpen()) void developer.toggle(); };
 
@@ -97,13 +183,22 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   const screens = mountScreens(shell, context.intents, context.projection, {
     onOpenWorldMap: () => world.open(),
     onPackOpenChange: (open) => hotbar.setSuppressed(open),
+    openOptions: () => openOptions('game'),
     openDeveloper,
     confirm,
     onStateChange: () => sync(),
   });
   const town = mountTown(shell, context.ui, context.intents, context.projection, context.viewport);
   const castingRing = mountCastingRing(shell, context.intents, context.projection);
-  const title = mountTitleScreen(shell, context.intents, context.projection, openDeveloper, confirm, () => sync());
+  const title = mountTitleScreen(
+    shell,
+    context.intents,
+    context.projection,
+    openDeveloper,
+    () => openOptions('game'),
+    confirm,
+    () => sync(),
+  );
   const commandRadial = mountCommandRadial(shell, context.intents, context.projection, {
     openPack: () => screens.open('pack'),
     openCharacter: () => screens.open('character'),
@@ -115,17 +210,17 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     isWorldMapOpen: () => world.isOpen(),
   });
   const applyModalSuspension = (devOpen = developer.isOpen() || layers.developer): void => {
-    // Keep sibling/background dialogs suspended while Developer Tools OR a blocking travel/loading modal owns the top layer (#11782 R11782-13).
-    const suspended = devOpen || world.hasEvent() || loading.isOpen();
+    // Keep sibling/background modal <dialog>s suspended while Developer Tools, Options, or a blocking travel/loading modal owns the top layer (#11782 R11782-13, #12646).
+    const suspended = devOpen || isOptionsOpen() || world.hasEvent() || loading.isOpen();
     screens.setSuspended(suspended);
     commandRadial.setSuspended(suspended);
     castingRing.setSuspended(suspended);
   };
   suspendModals = (open: boolean) => applyModalSuspension(open);
-  isDeveloperBlocked = () => loading.isOpen() || confirm.open() || selectList.isOpen() || world.hasEvent();
+  isDeveloperBlocked = () => loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent();
 
   const navigation = mountNavigation(shell, context.input, {
-    isBlocked: () => layers.developer,
+    isBlocked: () => layers.developer || isOptionsOpen(),
     onPlayEscape: () => {
       if (!loading.isOpen() && !title.isOpen() && !screens.isOpen()) screens.pause();
     },
@@ -137,7 +232,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       return false;
     },
     onButton: (button) => {
-      if (confirm.open() || selectList.isOpen()) return;
+      if (confirm.open() || selectList.isOpen() || isOptionsOpen()) return;
       if (COMMAND_RADIAL_BUTTONS.has(button) && !title.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
         commandRadial.open('button');
         return;
@@ -177,7 +272,6 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       layer: 55,
       isOpen: title.isOpen,
       back: title.back,
-      panel: title.stepTab,
     }),
     navigation.register({ name: 'town', root: town.root, layer: 50, isOpen: town.isOpen, back: town.back, initialFocus: town.initialFocus }),
     navigation.register({ name: 'world-map', root: world.screen, layer: 40, isOpen: world.isOpen, back: () => screens.pause(), showHints: false }),
@@ -185,9 +279,9 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
 
   const interaction = mountInteraction(context.ui, {
     onLockLostInPlay: () => {
-      if (!loading.isOpen() && !title.isOpen() && !screens.isOpen()) screens.pause();
+      if (!loading.isOpen() && !title.isOpen() && !screens.isOpen() && !isOptionsOpen()) screens.pause();
     },
-    extraNeedsCursor: () => confirm.open() || selectList.isOpen() || world.hasEvent(),
+    extraNeedsCursor: () => confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent(),
     onSync: (mode) => {
       shell.classList.toggle('is-interface', mode === 'interface');
       if (isDeveloperBlocked() && (developer.isOpen() || layers.developer)) developer.close();
@@ -202,16 +296,17 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   return Object.freeze({
     dispose: () => {
       for (const unregister of unregisterSurfaces) unregister();
+      closeOptions();
+      optionsOverlay.remove();
+      engineNavigation.dispose();
+      pageOptions.dispose();
       interaction.dispose();
       navigation.dispose();
       selectList.dispose();
       confirm.dispose();
-      rangeInput.dispose();
       tooltips.dispose();
-      unsubscribeScale?.();
       unsubscribeSkin?.();
       shell.removeEventListener('wy-apply-skin', onSkinEvent);
-      scale.dispose();
       commandRadial.dispose();
       town.dispose();
       castingRing.dispose();
