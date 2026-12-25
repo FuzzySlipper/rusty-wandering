@@ -128,10 +128,11 @@ internal sealed class PlayerInputState : IDisposable
             }
         }
 
+        // Always drop held gameplay controls and toggles while world time is paused, preserving sustained look
+        // stick axes across paused frames so controller turning never stalls (#12728 R12728-1).
+        ClearGameplayHoldsPreservingLookAxes();
         if (cleared)
         {
-            controls.DropAll();
-            LastFrame = PlayerInputFrame.Neutral();
             return (Vector2.Zero, Vector2.Zero);
         }
 
@@ -331,8 +332,14 @@ internal sealed class PlayerInputState : IDisposable
     /// <summary>Drops held, queued, and published player input facts when gameplay yields input (map, pause, observer camera).</summary>
     internal void Reset()
     {
-        controls.DropAll();
+        ClearGameplayHoldsPreservingLookAxes();
         ClearAnalogAndWheel();
+    }
+
+    internal void ClearGameplayHoldsPreservingLookAxes()
+    {
+        controls.DropAll();
+        wheelTravel = 0f;
         crouchSwitchedOn = false;
         sprintSwitchedOn = false;
         aimSwitchedOn = false;

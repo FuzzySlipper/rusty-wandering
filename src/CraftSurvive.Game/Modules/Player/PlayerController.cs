@@ -630,11 +630,18 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>
     /// Updates camera look from mouse and controller right-stick using real host-frame seconds while world
-    /// simulation time is paused, keeping movement and gameplay actions cleared and residency held (#12728).
+    /// simulation time is paused, clearing gameplay holds/buffers while preserving sustained look axes (#12728 R12728-1).
     /// </summary>
     internal void LookWhileWorldPaused(ProductUpdate update)
     {
         EnsureStarted();
+        jumpPending = false;
+        impulsePending = false;
+        jumpHeld = false;
+        impulseHeld = false;
+        letGoPending = false;
+        OnInputCleared?.Invoke();
+
         double hostSeconds = update.Facts.HostElapsedSeconds;
         float lookDeltaSeconds = hostSeconds > 0d
             ? (float)Math.Min(hostSeconds, PlayerConstants.MaximumLookStepSeconds)

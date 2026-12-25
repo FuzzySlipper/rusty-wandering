@@ -101,6 +101,68 @@ internal static class Step4Runs
             p.ProbePlayer.InputState.Reset();
             p.ProbePlayer.InputState.ApplyLookOptions(p.ProbeOptions.Look);
         });
+
+        // 5. R12728-1: Holding RT with Pickaxe, pausing world time (scale 0), releasing RT during pause while
+        //    holding a sustained right stick must clear hold-digging cleanly on resume while the sustained stick still turns!
+        DebugRoomSpec pauseDigHall = new(
+            "step4-pause-dig-hall",
+            "Step 4 Pause Dig Hall",
+            "Dirt wall for RT release-during-pause regression check (R12728-1).",
+            VoxelSurfaceMode.GreedyCubes,
+            AllowEditing: true,
+            () =>
+            {
+                DebugRoomBuilder room = new(24, 14, 24);
+                room.AddEnclosedChamber(0, 0, 23, 23, BlockId.Stone, BlockId.Stone, 8);
+                room.FillBox(6, 2, 9, 17, 6, 10, BlockId.Dirt);
+                return room.Build(spawnFeet: new Vector3(12f, 2f, 12.8f));
+            });
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(pauseDigHall);
+            p.ProbePlayer.LookTo(0d, 0d);
+            int pickSlot = p.ProbeInventory.Held().First(s => s.Item == ItemCatalog.Pickaxe).Slot;
+            p.ProbeInventory.Equip(pickSlot);
+        });
+        int swingsBeforePauseDig = harness.Product.ProbeCombat.Swing.SwingCount;
+        // Start holding RT to dig + tilt right stick before entering world pause.
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button7, InputEdge.Pressed),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.75f));
+        for (int i = 0; i < 6; i++)
+        {
+            harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerButton(ControllerButton.Button7, InputEdge.Held));
+        }
+        Check.Equal(swingsBeforePauseDig + 1, harness.Product.ProbeCombat.Swing.SwingCount,
+            "RT hold begins pickaxe swing before world pause (R12728-1)");
+        Check.That(harness.Product.ProbeCombat.IsHoldingDig, "pickaxe hold-digging is active before world pause (R12728-1)");
+
+        // Pause world time (debug.time.scale 0), release RT during pause while keeping right stick tilted (no new Axis2 event!).
+        harness.Call(p => p.ProbeSetWorldTimePaused(true));
+        double yawAtPauseRelease = harness.Product.ProbePlayer.Observe().YawDegrees;
+        harness.UpdateWithHostTime(StepDt, 0U, InputEvents.ControllerButton(ControllerButton.Button7, InputEdge.Released));
+        Check.That(!harness.Product.ProbeCombat.IsHoldingDig,
+            "world pause clears pickaxe hold-digging immediately so RT release is never lost (R12728-1)");
+        // Sustained right stick (without resending Axis2) keeps turning across subsequent paused frames!
+        for (int i = 0; i < 8; i++)
+        {
+            harness.UpdateWithHostTime(StepDt, 0U);
+        }
+        double yawAfterSustainedPauseStick = harness.Product.ProbePlayer.Observe().YawDegrees;
+        Check.That(Math.Abs(yawAfterSustainedPauseStick - yawAtPauseRelease) > 5d,
+            $"sustained right stick keeps turning across paused frames after clearing gameplay holds (before={yawAtPauseRelease:F2}, after={yawAfterSustainedPauseStick:F2}, R12728-1)");
+        harness.UpdateWithHostTime(StepDt, 0U, InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
+
+        // Resume world time (scale 1): let the first swing finish and verify NO repeat pickaxe swing fires!
+        harness.Call(p => p.ProbeSetWorldTimePaused(false));
+        for (int i = 0; i < 70; i++)
+        {
+            harness.UpdateWithHostTime(StepDt, 1U);
+        }
+        Check.Equal(swingsBeforePauseDig + 1, harness.Product.ProbeCombat.Swing.SwingCount,
+            "releasing RT during world pause stops repeat pickaxe swings on resume (R12728-1)");
+        Check.That(!harness.Product.ProbeCombat.IsHoldingDig,
+            "pickaxe hold-digging stays cleared after resume (R12728-1)");
     }
 
     internal static void AimAssistFoesAndWorldTargets()
@@ -248,10 +310,21 @@ internal static class Step4Runs
 
     internal static void ActionCompletenessAudit()
     {
-        // Documented, explicit exceptions to full keyboard + controller + word reachability:
+        // Load real Command Radial definitions from src/ui/command-radial.ts so indirect radial/screen controller
+        // paths are verified against actual live UI code rather than hardcoded trust lists (#12728 R12728-2).
+        string repoRoot = LocateRepoRoot();
+        string radialSource = File.ReadAllText(Path.Combine(repoRoot, "src", "ui", "command-radial.ts"));
+        HashSet<string> realRadialClaimActions = ExtractRadialClaimActions(radialSource);
+        HashSet<string> realRadialScreenTabs = ExtractRadialScreenTabs(radialSource);
+        Check.That(realRadialClaimActions.Count >= 6,
+            $"parsed real Command Radial claimed actions from command-radial.ts (found {realRadialClaimActions.Count})");
+        Check.That(realRadialScreenTabs.Count == 4,
+            $"parsed all 4 real Command Radial screen tabs from command-radial.ts (found {realRadialScreenTabs.Count})");
+
+        // Documented, explicit exceptions on WanderingControls.All:
         // - impulse: diagnostic-only sidestep test action (hidden in Options menu).
-        // - combat-weapon-1..4: Combat Lab debug-room quick weapon rack (hidden in Options; controller uses Switch Weapon button).
-        HashSet<string> debugOnlyExceptions = new(StringComparer.Ordinal)
+        // - combat-weapon-1..4: Combat Lab debug-room quick weapon rack (controller uses Switch Weapon console button).
+        HashSet<string> debugOnlyControlExceptions = new(StringComparer.Ordinal)
         {
             "impulse",
             "combat-weapon-1",
@@ -260,21 +333,38 @@ internal static class Step4Runs
             "combat-weapon-4",
         };
 
-        // Actions reachable on controller via Command Radial (Y / Select) or bumpers (LB / RB) rather than a dedicated direct face button.
-        HashSet<string> radialOrBumperControllerPaths = new(StringComparer.Ordinal)
-        {
-            "move-forward", "move-backward", "move-left", "move-right", // Left Stick (Axis0/Axis1)
-            "ready-weapon", // Command Radial -> Field Tools -> Ready / Put Away Weapon (+ auto-ready on RT/LT)
-            "cast", // Command Radial -> Field Tools -> Cast Formula
-            "pack", "character", "fieldcraft", "journal", // Command Radial root sectors (+ rebindable controller slot)
-            "hotbar-1", "hotbar-2", "hotbar-3", "hotbar-4", "hotbar-5",
-            "hotbar-6", "hotbar-7", "hotbar-8", "hotbar-9", // LB / RB step + D-pad Up use
-        };
-
         // Pad-only shortcut aliases whose keyboard/mouse equivalent is wheel / digits / KeyX.
         HashSet<string> padAliasForKeyboardWheelOrRadial = new(StringComparer.Ordinal)
         {
             "hotbar-prev", "hotbar-next", "radial-select",
+        };
+
+        // Continuous locomotion / menu-chrome controls that intentionally do not expose a chat-style word command.
+        HashSet<string> continuousOrMenuWordExceptions = new(StringComparer.Ordinal)
+        {
+            "move-forward", "move-backward", "move-left", "move-right",
+            "jump", "crouch", "sprint", "pause",
+            "hotbar-prev", "hotbar-next",
+            "hotbar-1", "hotbar-2", "hotbar-3", "hotbar-4", "hotbar-5",
+            "hotbar-6", "hotbar-7", "hotbar-8", "hotbar-9",
+            "radial-select",
+        };
+
+        // Map InputAction name -> canonical RustyWorlds.Playing.Actions catalog word name.
+        Dictionary<string, string> controlToCatalogWord = new(StringComparer.Ordinal)
+        {
+            ["primary"] = "strike",
+            ["aim"] = "aim-start",
+            ["use"] = "use",
+            ["climb"] = "climb",
+            ["ready-weapon"] = "ready-weapon",
+            ["cast"] = "cast",
+            ["hotbar-use"] = "hotbar-use",
+            ["radial"] = "radial",
+            ["pack"] = "screen",
+            ["character"] = "screen",
+            ["fieldcraft"] = "screen",
+            ["journal"] = "screen",
         };
 
         // 1. Context-set completeness & zero intra-set clashes across EVERY play set.
@@ -308,58 +398,188 @@ internal static class Step4Runs
             }
         }
 
-        // Continuous locomotion / menu-chrome controls that intentionally do not expose a chat-style word command:
-        // movement axes, jump, crouch, sprint, pause, radial open, hotbar stepping/selection, and screen toggles.
-        HashSet<string> continuousOrMenuWordExceptions = new(StringComparer.Ordinal)
-        {
-            "move-forward", "move-backward", "move-left", "move-right",
-            "jump", "crouch", "sprint", "pause",
-            "hotbar-prev", "hotbar-next",
-            "hotbar-1", "hotbar-2", "hotbar-3", "hotbar-4", "hotbar-5",
-            "hotbar-6", "hotbar-7", "hotbar-8", "hotbar-9",
-            "radial-select",
-        };
-
-        // Map InputAction name -> canonical RustyWorlds.Playing.Actions catalog word name.
-        Dictionary<string, string> actionToCatalogWord = new(StringComparer.Ordinal)
-        {
-            ["primary"] = "strike",
-            ["aim"] = "aim-start",
-            ["use"] = "use",
-            ["climb"] = "climb",
-            ["ready-weapon"] = "ready-weapon",
-            ["cast"] = "cast",
-            ["hotbar-use"] = "hotbar-use",
-            ["radial"] = "radial",
-            ["pack"] = "screen",
-            ["character"] = "screen",
-            ["fieldcraft"] = "screen",
-            ["journal"] = "screen",
-        };
-
-        // 2. Every declared action has keyboard/mouse, controller, AND word/catalog paths (or sits on an explicit short exception list).
+        // 2. Audit EVERY declared InputAction in WanderingControls.All against real keyboard, controller, radial/screen, and catalog definitions.
         using ProductHarness catalogHarness = new();
-        HashSet<string> catalogWords = catalogHarness.Product.ProbeActions.Unified.Catalog.All
-            .Select(a => a.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, RustyWorlds.Playing.PlayerAction> catalogByName = catalogHarness.Product.ProbeActions.Unified.Catalog.All
+            .ToDictionary(a => a.Name, StringComparer.OrdinalIgnoreCase);
+        HashSet<string> controlNames = WanderingControls.All.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+        bool radialHasControllerButton = WanderingControls.Radial.Button != ControllerButton.None
+            || WanderingControls.RadialSelect.Button != ControllerButton.None;
+        bool radialHasKeyboardOrMouse = !WanderingControls.Radial.Key.Equals(default)
+            || !WanderingControls.Radial.SecondKey.Equals(default);
+        bool hotbarStepHasControllerButtons = WanderingControls.HotbarPrev.Button != ControllerButton.None
+            && WanderingControls.HotbarNext.Button != ControllerButton.None
+            && WanderingControls.HotbarUse.Button != ControllerButton.None;
+
+        // Anti-rot check: every documented control exception must still exist in WanderingControls.All.
+        foreach (string name in debugOnlyControlExceptions.Concat(padAliasForKeyboardWheelOrRadial).Concat(continuousOrMenuWordExceptions))
+        {
+            Check.That(controlNames.Contains(name), $"Documented control exception '{name}' still exists in WanderingControls.All (anti-rot, R12728-2)");
+        }
+
         foreach (InputAction action in WanderingControls.All)
         {
-            if (debugOnlyExceptions.Contains(action.Name))
+            if (debugOnlyControlExceptions.Contains(action.Name))
                 continue;
 
-            bool hasKeyboardOrMouse = !action.Key.Equals(default) || !action.SecondKey.Equals(default) || padAliasForKeyboardWheelOrRadial.Contains(action.Name);
-            bool hasController = action.Button != ControllerButton.None || radialOrBumperControllerPaths.Contains(action.Name);
+            bool hasKeyboardOrMouse = !action.Key.Equals(default)
+                || !action.SecondKey.Equals(default)
+                || padAliasForKeyboardWheelOrRadial.Contains(action.Name);
+
+            bool hasDirectControllerButton = action.Button != ControllerButton.None;
+            bool isLeftStickMovement = action.Name is "move-forward" or "move-backward" or "move-left" or "move-right";
+            bool isHotbarSlotViaBumpers = action.Name.StartsWith("hotbar-", StringComparison.Ordinal)
+                && action.Name.Length == "hotbar-1".Length
+                && hotbarStepHasControllerButtons;
+            bool isRealRadialClaim = radialHasControllerButton && realRadialClaimActions.Contains(action.Name);
+            bool isRealRadialScreen = radialHasControllerButton && realRadialScreenTabs.Contains(action.Name);
+            bool hasVerifiedControllerPath = hasDirectControllerButton
+                || isLeftStickMovement
+                || isHotbarSlotViaBumpers
+                || isRealRadialClaim
+                || isRealRadialScreen;
+
             bool hasWordOrDocumentedException = continuousOrMenuWordExceptions.Contains(action.Name)
-                || (actionToCatalogWord.TryGetValue(action.Name, out string? word) && catalogWords.Contains(word));
-            Check.That(hasKeyboardOrMouse, $"Action '{action.Name}' has a keyboard/mouse binding or wheel/radial equivalent (#12728)");
-            Check.That(hasController, $"Action '{action.Name}' has a direct controller button, stick, bumper, or Command Radial path (#12728)");
-            Check.That(hasWordOrDocumentedException, $"Action '{action.Name}' has a shared catalog word command or sits on the documented locomotion/UI exception list (#12728)");
+                || (controlToCatalogWord.TryGetValue(action.Name, out string? word) && catalogByName.ContainsKey(word));
+
+            Check.That(hasKeyboardOrMouse, $"Control '{action.Name}' has a keyboard/mouse binding or wheel/radial equivalent (#12728)");
+            Check.That(hasVerifiedControllerPath,
+                $"Control '{action.Name}' has a verified controller path (direct button, left stick, bumpers, or real command-radial.ts entry, #12728 R12728-2)");
+            Check.That(hasWordOrDocumentedException,
+                $"Control '{action.Name}' has a shared catalog word command or sits on the documented locomotion/UI exception list (#12728)");
         }
-        // Spot words commands (`dig`, `place`, `place-torch`, `undo`) also remain registered in the shared catalog.
-        foreach (string requiredWord in new[] { "dig", "place", "place-torch", "undo" })
+
+        // 3. Audit EVERY action in WanderingActions.Catalog (catches catalog-only actions like rest/talk/enter/leave/place-torch/undo, #12728 R12728-2).
+        // Explicit, documented catalog exceptions:
+        // - Internal PlayerKey.While / buffer helper pairs owned by another public catalog action (`dig` / `aim-start`).
+        HashSet<string> internalHelperCatalogActions = new(StringComparer.Ordinal)
         {
-            Check.That(catalogWords.Contains(requiredWord), $"Spot word command '{requiredWord}' is registered in shared catalog (#12728)");
+            "dig-swing",
+            "dig-hold-begin",
+            "dig-hold-end",
+            "aim-end",
+        };
+        // - Deferred to Step 5 (#12729 BlacksmithHammer build tool): words verbs parse and refuse without a build tool today.
+        HashSet<string> deferredStep5CatalogActions = new(StringComparer.Ordinal)
+        {
+            "place",
+            "place-wall",
+            "place-floor",
+        };
+        // - Debug-room only Combat Lab quick weapon rack (`Digit1..Digit4`; controller uses Combat Lab Switch Weapon button).
+        HashSet<string> debugOnlyCatalogActions = new(StringComparer.Ordinal)
+        {
+            "combat-weapon",
+        };
+
+        // Anti-rot check: every documented catalog exception must actually exist in WanderingActions.Catalog.
+        foreach (string name in internalHelperCatalogActions.Concat(deferredStep5CatalogActions).Concat(debugOnlyCatalogActions))
+        {
+            Check.That(catalogByName.ContainsKey(name),
+                $"Documented catalog exception '{name}' still exists in WanderingActions.Catalog (anti-rot, R12728-2)");
         }
+
+        // Direct gameplay control lookup by catalog word name (including dig -> Primary when holding Pickaxe, talk/enter/leave -> Use).
+        Dictionary<string, InputAction> directControlForCatalogAction = new(StringComparer.Ordinal)
+        {
+            ["strike"] = WanderingControls.Primary,
+            ["dig"] = WanderingControls.Primary,
+            ["aim-start"] = WanderingControls.Aim,
+            ["use"] = WanderingControls.Use,
+            ["climb"] = WanderingControls.Climb,
+            ["ready-weapon"] = WanderingControls.ReadyWeapon,
+            ["cast"] = WanderingControls.Cast,
+            ["radial"] = WanderingControls.Radial,
+            ["hotbar-use"] = WanderingControls.HotbarUse,
+            ["talk"] = WanderingControls.Use,
+            ["enter"] = WanderingControls.Use,
+            ["leave"] = WanderingControls.Use,
+            ["place-torch"] = WanderingControls.HotbarUse, // Torch is an ordinary usable item in hotbar/pack (KeyR / D-pad Up)
+        };
+
+        foreach (string catalogName in catalogByName.Keys)
+        {
+            if (internalHelperCatalogActions.Contains(catalogName)
+                || deferredStep5CatalogActions.Contains(catalogName)
+                || debugOnlyCatalogActions.Contains(catalogName))
+            {
+                continue;
+            }
+
+            bool hasDirectKb = false;
+            bool hasDirectPad = false;
+            if (directControlForCatalogAction.TryGetValue(catalogName, out InputAction? bound))
+            {
+                hasDirectKb = !bound.Key.Equals(default) || !bound.SecondKey.Equals(default);
+                hasDirectPad = bound.Button != ControllerButton.None;
+            }
+
+            bool hasRadialClaim = realRadialClaimActions.Contains(catalogName);
+            if (hasRadialClaim)
+            {
+                // Verify the C# PlayerAction parser actually accepts the JSON claim emitted by command-radial.ts!
+                PlayerAction parsed = PlayerAction.Parse(System.Text.Encoding.UTF8.GetBytes($"{{\"action\":\"{catalogName}\"}}"));
+                Check.That(parsed.Kind != default,
+                    $"Command Radial claim '{catalogName}' parses cleanly in PlayerAction.Parse (kind={parsed.Kind}, R12728-2)");
+            }
+
+            bool hasScreenPath = catalogName == "screen"
+                && realRadialScreenTabs.SetEquals(["pack", "character", "fieldcraft", "journal"])
+                && !WanderingControls.Pack.Key.Equals(default)
+                && !WanderingControls.Character.Key.Equals(default)
+                && !WanderingControls.Fieldcraft.Key.Equals(default)
+                && !WanderingControls.Journal.Key.Equals(default);
+
+            bool kbPath = hasDirectKb || (hasRadialClaim && radialHasKeyboardOrMouse) || hasScreenPath;
+            bool padPath = hasDirectPad || (hasRadialClaim && radialHasControllerButton) || (hasScreenPath && radialHasControllerButton);
+
+            Check.That(kbPath,
+                $"Catalog action '{catalogName}' has a verified keyboard/mouse path (direct binding, real command-radial.ts claim, or screen shortcut, R12728-2)");
+            Check.That(padPath,
+                $"Catalog action '{catalogName}' has a verified controller path (direct button, real command-radial.ts claim, or real radial screen sector, R12728-2)");
+        }
+
+        // Verify torch is truly usable via the hotbar/pack path cited for `place-torch` above.
+        Check.That(ItemCatalog.Torch.Use != ItemUse.None, "ItemCatalog.Torch has a live pack/hotbar Use rule backing place-torch (R12728-2)");
+    }
+
+    private static string LocateRepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "src", "ui", "command-radial.ts")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate repository root containing src/ui/command-radial.ts.");
+    }
+
+    private static HashSet<string> ExtractRadialClaimActions(string source)
+    {
+        HashSet<string> actions = new(StringComparer.Ordinal);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+            source, @"claim\(\{\s*action:\s*'([^']+)'"))
+        {
+            actions.Add(m.Groups[1].Value);
+        }
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+            source, @"claim\(\{\s*action:\s*[^?]+\?\s*'([^']+)'\s*:\s*'([^']+)'"))
+        {
+            actions.Add(m.Groups[1].Value);
+            actions.Add(m.Groups[2].Value);
+        }
+        return actions;
+    }
+
+    private static HashSet<string> ExtractRadialScreenTabs(string source)
+    {
+        HashSet<string> tabs = new(StringComparer.Ordinal);
+        if (source.Contains("callbacks.openPack()", StringComparison.Ordinal)) tabs.Add("pack");
+        if (source.Contains("callbacks.openCharacter()", StringComparison.Ordinal)) tabs.Add("character");
+        if (source.Contains("callbacks.openFieldcraft()", StringComparison.Ordinal)) tabs.Add("fieldcraft");
+        if (source.Contains("callbacks.openJournal()", StringComparison.Ordinal)) tabs.Add("journal");
+        return tabs;
     }
 
     internal static void ControllerCombatEncounterRun()
