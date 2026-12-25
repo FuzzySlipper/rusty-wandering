@@ -1210,8 +1210,8 @@ internal sealed class TerrainRecipe : ITerrainColumns
     private const int ShapedReachCacheLimit = 512;
     private readonly SharedCache<int, RiverPoint[]> shapedReaches = new(ShapedReachCacheLimit);
 
-    /// <summary>Whether a point lies on a town's pad or near enough its edge that nothing natural grows there.</summary>
-    private bool InTown(long x, long z) => TownsNear(x, z).Any(town => town.Weight(x, z) > 0);
+    /// <summary>Whether a point lies on a town's pad or near enough its edge that nothing natural grows there. Safe on workers (the towns are built once).</summary>
+    internal bool InTown(long x, long z) => TownsNear(x, z).Any(town => town.Weight(x, z) > 0);
 
     /// <summary>Whether a column is a town's yard: trodden earth where nothing grows. Safe on workers (the towns are built once).</summary>
     internal bool InTownYard(long x, long z) => TownsNear(x, z).Any(town => town.InYard(x, z));

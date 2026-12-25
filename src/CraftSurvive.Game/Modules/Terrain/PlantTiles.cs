@@ -17,7 +17,7 @@ namespace CraftSurvive.Game.Modules.Terrain;
 /// (the Dirt topsoil under a closed canopy), so the meadow's grass carries on under the trees, deeper and darker.
 /// It reaches <see cref="FloorReach"/>: past that, the trunks hide the floor.</item>
 /// </list>
-/// Placed on the tiles' workers from pure hashes, never in a town's yard; a record over an edited column is
+/// Placed on the tiles' workers from pure hashes, never on a town's pad or apron (#12661); a record over an edited column is
 /// dropped before its tile is committed, and an edit re-asks the tiles under it. Meadow grass, meadow flowers and
 /// field stones stay the voxel and tile scatter's. Plants are presentation only, but deadwood is solid: as a tile is
 /// committed its logs and stumps are kept, and <see cref="DeadwoodNear"/> gives those about the player, with each
@@ -42,18 +42,11 @@ internal sealed class PlantTiles : IDisposable
     private const float FadeShare = 0.2f, FloorFadeShare = 0.3f;
 
     /// <summary>A plant's root sits this far into the ground, so a slope never shows under it.</summary>
-    private const float Sink = 0.1f, FloorSink = 0.05f;
-    private const double ScaleMinimum = 0.8, ScaleMaximum = 1.2;
-    /// <summary>Deadwood varies less, so a fallen trunk always stands above the player's step and mostly below a jump.</summary>
-    private const double DeadwoodScaleMinimum = 0.9, DeadwoodScaleMaximum = 1.1;
+    private const float FloorSink = 0.05f;
     /// <summary>Rocks vary widely, and one this tall or taller collides as deadwood does; scree is walked through, as field stones are.</summary>
-    private const double RockScaleMinimum = 0.6, RockScaleMaximum = 1.5, RockCollidesFrom = 1;
+    private const double RockCollidesFrom = 1;
     private const double ShadeScaleMinimum = 1.15, ShadeScaleMaximum = 1.8;
-    /// <summary>A sapling stands this tall, whatever its species grows to.</summary>
-    private const double SaplingHeightMinimum = 1.2, SaplingHeightMaximum = 3.6;
 
-    /// <summary>Layer keys: one per plant species variant, and one per tree species for its saplings.</summary>
-    private const uint PlantBase = 0x400, VariantsPerSpecies = 4, SaplingBase = 0x600;
     private const uint MaximumPerLayer = 65_536;
     private const int CommitsPerUpdate = 8;
     private const double FocusStepMetres = 4;
@@ -64,8 +57,8 @@ internal sealed class PlantTiles : IDisposable
     private static readonly Color White = new(1, 1, 1, 1);
     private const string ModelsFolder = "models/";
 
-    /// <summary>Where in its cell a plant stands, and its variant, turn and size, are hashed from the world's seed mixed with these.</summary>
-    private const ulong PlacementSeed = 0x5EED_F10A_0000_0001UL, FloorSeed = 0x5EED_F10A_0000_0002UL;
+    /// <summary>Where in its cell shade grass stands, and its variant, turn and size, are hashed from the world's seed mixed with this.</summary>
+    private const ulong FloorSeed = 0x5EED_F10A_0000_0002UL;
 
     private readonly IEngineContext engine;
     private readonly Func<TerrainOverlayState> overlay;
@@ -88,15 +81,6 @@ internal sealed class PlantTiles : IDisposable
     /// step: a log lies only where the ground is level enough under it.
     /// </summary>
     private readonly Dictionary<uint, (double Half, bool Blocking)> deadwoodLying = [];
-
-    /// <summary>A log or trunk lies only where the ground under both ends is within this of its middle's: on a slope one end would float.</summary>
-    private const double DeadwoodEndTolerance = 0.3;
-
-    /// <summary>
-    /// Deadwood taller than the player's step also needs the ground either side of its middle within this: from
-    /// the uphill side it would otherwise be low enough to step onto.
-    /// </summary>
-    private const double DeadwoodSideTolerance = 0.2, DeadwoodSideMetres = 1.5;
 
     /// <summary>Kept tiles' deadwood is forgotten past this many metres from the focus.</summary>
     private const double DeadwoodKeptMetres = Reach * 1.5;
@@ -125,7 +109,7 @@ internal sealed class PlantTiles : IDisposable
 
         foreach (FloraSpecies species in Plants(recipe.Forest.Catalog))
         {
-            Appearance[] variants = [.. species.Variants.Take((int)VariantsPerSpecies).Select((name, variant) =>
+            Appearance[] variants = [.. species.Variants.Take((int)PlantPlacement.VariantsPerSpecies).Select((name, variant) =>
             {
                 MeshResourceCreateRequest request = PropMesh.Read(content, ModelsFolder + species.Folder + "/" + name + PropMesh.Suffix,
                     (role, texture) => texture is null ? plain : textured.For(role, texture));
@@ -161,7 +145,7 @@ internal sealed class PlantTiles : IDisposable
 
         VegetationGround ground = new(recipe);
         plantStreamer = new VegetationStreamer(engine.Vegetation, plants,
-            new PlantSampler(recipe, ground, recipe.Configuration.Seed ^ PlacementSeed, variantCounts, deadwoodLying), CommitPlants, CommitsPerUpdate);
+            new PlantSampler(recipe, ground, recipe.Configuration.Seed ^ PlantPlacement.PlacementSeed, variantCounts, deadwoodLying), CommitPlants, CommitsPerUpdate);
         floorStreamer = new VegetationStreamer(engine.Vegetation, floor,
             new FloorSampler(recipe, ground, recipe.Configuration.Seed ^ FloorSeed, shadeShares), DropEdited, CommitsPerUpdate);
     }
@@ -301,9 +285,9 @@ internal sealed class PlantTiles : IDisposable
         return ([.. positions], [.. indices]);
     }
 
-    private static uint PlantKey(ushort species, int variant) => PlantBase + ((uint)species * VariantsPerSpecies) + (uint)variant;
+    private static uint PlantKey(ushort species, int variant) => PlantPlacement.PlantKey(species, variant);
 
-    private static uint SaplingKey(ushort species) => SaplingBase + species;
+    private static uint SaplingKey(ushort species) => PlantPlacement.SaplingKey(species);
 
     private void SetLayer(VegetationField field, uint key, Appearance look, float reach, float fadeShare, bool castsShadows) =>
         engine.Vegetation.SetLayer(new VegetationLayerRequest(field, key, look, default, 0, reach) with
@@ -348,13 +332,6 @@ internal sealed class PlantTiles : IDisposable
             (long)Math.Floor(tile.OriginZ + record.Position.Z)));
     }
 
-    /// <summary>
-    /// Whether a plant may root in a column's top: meadow, forest floor or dry sand, never a town's yard nor a bed under
-    /// water (#11466), whose sand it would stand on to show through the water's surface, the far field's opaque water most.
-    /// </summary>
-    private static bool Soil(TerrainRecipe recipe, BlockId top, bool underwater, long x, long z) =>
-        !underwater && (top is BlockId.Grass or BlockId.DryGrass or BlockId.Sand || (top == BlockId.Dirt && !recipe.InTownYard(x, z)));
-
     /// <summary>A tile's cells, in the given cell size, covering the tile.</summary>
     private static (long First, long Last) Cells(double origin, double size, double cell) =>
         ((long)Math.Floor(origin / cell), (long)Math.Ceiling((origin + size) / cell) - 1);
@@ -368,71 +345,9 @@ internal sealed class PlantTiles : IDisposable
         public void Sample(VegetationTileRequest tile, VegetationTileSamples samples)
         {
             heights.Sample(tile, samples);
-            double size = tile.TileCells * tile.CellSize;
-            (long firstX, long lastX) = Cells(tile.OriginX, size, CellMetres);
-            (long firstZ, long lastZ) = Cells(tile.OriginZ, size, CellMetres);
-            List<(FloraSpecies Species, ulong Hash)> growing = [];
-            for (long cellX = firstX; cellX <= lastX; cellX++)
-            for (long cellZ = firstZ; cellZ <= lastZ; cellZ++)
-            {
-                long centreX = (cellX * CellMetres) + (CellMetres / 2), centreZ = (cellZ * CellMetres) + (CellMetres / 2);
-                if (ground.At(centreX, centreZ) is not var (_, centreTop, geography, centreUnderwater)) continue;
-                bool snow = centreTop == BlockId.Snow;
-                if (!snow && !Soil(recipe, centreTop, centreUnderwater, centreX, centreZ)) continue;
-                // Fields, their headlands and lanes grow no wild plants (#11428): the crops are CropTiles'.
-                if (recipe.Forest.Cleared(centreX, centreZ) >= 1) continue;
-                double canopy = recipe.Forest.Canopy(centreX, centreZ, geography);
-                growing.Clear();
-                recipe.Forest.Plants(cellX, cellZ, canopy, geography, growing);
-                foreach ((FloraSpecies species, ulong hash) in growing)
-                {
-                    // Rocks lie on snow and nothing else does.
-                    if ((species.Role == FloraRole.Rock) != snow) continue;
-                    int variant = (int)(Part(hash, Draw.Variant) * variantCounts[species.Id]);
-                    (double low, double high) = species.Role switch
-                    {
-                        FloraRole.Deadwood => (DeadwoodScaleMinimum, DeadwoodScaleMaximum),
-                        FloraRole.Rock => (RockScaleMinimum, RockScaleMaximum),
-                        _ => (ScaleMinimum, ScaleMaximum),
-                    };
-                    double scale = low + ((high - low) * Part(hash, Draw.Scale));
-                    Place(tile, samples, cellX, cellZ, CellMetres, CombinedHash(placement, hash), PlantKey(species.Id, variant), scale, Sink, snow);
-                }
-
-                if (!snow && recipe.Forest.Sapling(cellX, cellZ, centreX, centreZ, canopy, geography, out ulong saplingHash) is FloraSpecies sapling)
-                {
-                    double tall = SaplingHeightMinimum + ((SaplingHeightMaximum - SaplingHeightMinimum) * Part(saplingHash, Draw.Scale));
-                    Place(tile, samples, cellX, cellZ, CellMetres, CombinedHash(placement, saplingHash), SaplingKey(sapling.Id), tall / sapling.Height, Sink, false);
-                }
-            }
+            PlantPlacement.Sample(recipe, ground, placement, variantCounts, lying,
+                tile.OriginX, tile.OriginZ, tile.TileCells * tile.CellSize, samples.Records);
         }
-
-        private void Place(VegetationTileRequest tile, VegetationTileSamples samples, long cellX, long cellZ, double cell, ulong hash,
-            uint key, double scale, float sink, bool onSnow)
-        {
-            double x = (cellX + Part(hash, Draw.X)) * cell, z = (cellZ + Part(hash, Draw.Z)) * cell;
-            long column = (long)Math.Floor(x), row = (long)Math.Floor(z);
-            if (ground.At(column, row) is not var (height, top, _, underwater) || !(onSnow ? top == BlockId.Snow : Soil(recipe, top, underwater, column, row))) return;
-            float yaw = (float)(Part(hash, Draw.Yaw) * Math.Tau);
-            if (lying.TryGetValue(key, out (double Half, bool Blocking) shape))
-            {
-                // The mesh's +X turned by the yaw about +Y, as the Engine turns a record.
-                double reach = shape.Half * scale, alongX = Math.Cos(yaw) * reach, alongZ = -Math.Sin(yaw) * reach;
-                double acrossX = Math.Sin(yaw) * DeadwoodSideMetres, acrossZ = Math.Cos(yaw) * DeadwoodSideMetres;
-                if (!Level(x - alongX, z - alongZ, height, DeadwoodEndTolerance) || !Level(x + alongX, z + alongZ, height, DeadwoodEndTolerance)) return;
-                if (shape.Blocking && (!Level(x - acrossX, z - acrossZ, height, DeadwoodSideTolerance) || !Level(x + acrossX, z + acrossZ, height, DeadwoodSideTolerance)))
-                    return;
-            }
-
-            samples.Records.Add(new VegetationRecord(key,
-                new Vector3((float)(x - tile.OriginX), (float)(height - sink), (float)(z - tile.OriginZ)), yaw, (float)scale));
-        }
-
-        /// <summary>Whether the ground at a point is within a tolerance of a height.</summary>
-        private bool Level(double x, double z, double height, double tolerance) =>
-            ground.At((long)Math.Floor(x), (long)Math.Floor(z)) is var (other, _, _, _) && Math.Abs(other - height) <= tolerance;
-
-        private static ulong CombinedHash(ulong placement, ulong hash) => TerrainRecipe.CoordinateHash(placement, (long)hash, (long)(hash >> 32));
     }
 
     /// <summary>One forest-floor tile on a worker: a shade-grass clump in every cell of forest floor.</summary>

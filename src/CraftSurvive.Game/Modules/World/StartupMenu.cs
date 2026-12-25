@@ -391,6 +391,77 @@ internal sealed class StartupMenu
     }
 
     /// <summary>
+    /// Parses optional text overrides supplied from <c>debug.start.launch</c> (#11669, #12661) into
+    /// <see cref="DebugStartLaunchOptions"/>, returning a clear message when any override is malformed.
+    /// </summary>
+    internal static bool TryParseLaunchOptions(
+        string hour,
+        string weather,
+        string scale,
+        string schematic,
+        string overlays,
+        out DebugStartLaunchOptions options,
+        out string error)
+    {
+        options = new DebugStartLaunchOptions();
+        error = "";
+
+        double? parsedHour = null;
+        if (!string.IsNullOrWhiteSpace(hour))
+        {
+            if (!double.TryParse(hour, NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
+            {
+                error = $"Invalid hour '{hour}'.";
+                return false;
+            }
+
+            parsedHour = h;
+        }
+
+        double? parsedScale = null;
+        if (!string.IsNullOrWhiteSpace(scale))
+        {
+            if (!double.TryParse(scale, NumberStyles.Float, CultureInfo.InvariantCulture, out double s))
+            {
+                error = $"Invalid scale '{scale}'.";
+                return false;
+            }
+
+            parsedScale = s;
+        }
+
+        bool? parsedSchematic = null;
+        if (!string.IsNullOrWhiteSpace(schematic))
+        {
+            string norm = schematic.Trim().ToLowerInvariant();
+            if (norm is "on" or "true" or "1") parsedSchematic = true;
+            else if (norm is "off" or "false" or "0") parsedSchematic = false;
+            else
+            {
+                error = $"Expected schematic on|off, not '{schematic}'.";
+                return false;
+            }
+        }
+
+        IReadOnlyList<string>? parsedOverlays = null;
+        if (!string.IsNullOrWhiteSpace(overlays))
+        {
+            string trimmed = overlays.Trim();
+            parsedOverlays = string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase)
+                ? []
+                : trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+
+        options = new DebugStartLaunchOptions(
+            StartHour: parsedHour,
+            WeatherPreset: string.IsNullOrWhiteSpace(weather) ? null : weather,
+            TimeScale: parsedScale,
+            Schematic: parsedSchematic,
+            Overlays: parsedOverlays);
+        return true;
+    }
+
+    /// <summary>
     /// Resolves and validates a <see cref="DebugStartPlan"/> merging optional pre-launch overrides onto the preset's
     /// declared defaults. Throws <see cref="FormatException"/> on unknown preset or invalid option values.
     /// </summary>

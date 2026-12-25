@@ -12,6 +12,13 @@ if (args is ["residency-hold"])
     Check.Section("chunks held for a shared hand-over", ResidencyHoldChecks.Run);
     return Check.Finish("ResidencyHold");
 }
+if (args is ["check-all-seed19"])
+{
+    WorldMap allMap = GreatRiverChecks.GoldenMap;
+    MapRegions.For(allMap).Capacity = 64;
+    Check.Section("all walked town arrival points on seed 19 clear of trees, crowns, and saplings (#12661)", () => TownArrivalChecks.Seed19(allMap, allWalked: true));
+    return Check.Finish("TownArrivalsSeed19");
+}
 
 string root = Path.Combine(Path.GetTempPath(), "craft-world-map-" + Guid.NewGuid().ToString("N"));
 ulong expectedFingerprint = 0;
@@ -186,6 +193,7 @@ MapRegions.For(goldenMap).Capacity = 64;
 Check.Section("the great river's trunk on the golden seed (#11426)", GreatRiverChecks.Golden);
 Check.Section("settlement names (#11519)", SettlementNameChecks.Run);
 Check.Section("Keld estuary and trunk settlement anchors on the golden seed (#11726)", () => SettlementChecks.KeldAnchors(goldenMap));
+Check.Section("town arrival points on the golden seed stand clear of trees, crowns, and saplings (#12661)", () => TownArrivalChecks.Seed19(goldenMap));
 Check.Section("design areas' rock and dryness on a continent", () => InfluenceChecks.Continent(goldenMap));
 Check.Section("the range network and its peaks", PeakChecks.Design);
 Check.Section("ancient tower peaks on the golden continent", () => PeakChecks.Continent(goldenMap));

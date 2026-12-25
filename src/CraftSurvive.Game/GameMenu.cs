@@ -142,7 +142,7 @@ public sealed partial class CraftSurviveProduct
         return FormattableString.Invariant($"{startupMenu.Readout()} paused={paused} hasWorld={worldBuilt}");
     }
 
-    /// <summary>Executes <c>debug.start.launch</c> (#11669) parsing optional text overrides and launching the resolved plan.</summary>
+    /// <summary>Executes <c>debug.start.launch</c> (#11669, #12661) parsing optional text overrides and launching the resolved plan.</summary>
     private DebugCommandResult LaunchDebugStartCommand(
         string preset,
         string hour,
@@ -151,49 +151,11 @@ public sealed partial class CraftSurviveProduct
         string schematic,
         string overlays)
     {
+        if (!StartupMenu.TryParseLaunchOptions(hour, weather, scale, schematic, overlays, out DebugStartLaunchOptions options, out string error))
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, error);
         try
         {
-            double? parsedHour = null;
-            if (!string.IsNullOrWhiteSpace(hour))
-            {
-                if (!double.TryParse(hour, NumberStyles.Float, CultureInfo.InvariantCulture, out double h))
-                    return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid hour '{hour}'.");
-                parsedHour = h;
-            }
-
-            double? parsedScale = null;
-            if (!string.IsNullOrWhiteSpace(scale))
-            {
-                if (!double.TryParse(scale, NumberStyles.Float, CultureInfo.InvariantCulture, out double s))
-                    return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid scale '{scale}'.");
-                parsedScale = s;
-            }
-
-            bool? parsedSchematic = null;
-            if (!string.IsNullOrWhiteSpace(schematic))
-            {
-                string norm = schematic.Trim().ToLowerInvariant();
-                if (norm is "on" or "true" or "1") parsedSchematic = true;
-                else if (norm is "off" or "false" or "0") parsedSchematic = false;
-                else return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Expected schematic on|off, not '{schematic}'.");
-            }
-
-            IReadOnlyList<string>? parsedOverlays = null;
-            if (!string.IsNullOrWhiteSpace(overlays))
-            {
-                string trimmed = overlays.Trim();
-                parsedOverlays = string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase)
-                    ? []
-                    : trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            }
-
-            DebugStartPlan plan = startupMenu.ResolveLaunch(preset, new DebugStartLaunchOptions(
-                StartHour: parsedHour,
-                WeatherPreset: string.IsNullOrWhiteSpace(weather) ? null : weather,
-                TimeScale: parsedScale,
-                Schematic: parsedSchematic,
-                Overlays: parsedOverlays));
-
+            DebugStartPlan plan = startupMenu.ResolveLaunch(preset, options);
             string result = RequestDebugStart(plan);
             return DebugCommandResult.Success(result);
         }
