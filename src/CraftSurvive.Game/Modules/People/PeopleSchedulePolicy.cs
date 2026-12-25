@@ -166,9 +166,6 @@ internal sealed class PeopleWeatherShelterClock
 /// <summary>Where a resident stands analytically at one moment (#11639).</summary>
 internal enum PersonPresenceMode
 {
-    /// <summary>Suppressed in <see cref="PeopleLedger"/> (dead, removed, travelling, off-stage, or relocated elsewhere).</summary>
-    Suppressed,
-
     /// <summary>Inside a non-enterable building (sleeping or sheltering behind <see cref="ScheduledActivity.DoorAnchor"/>).</summary>
     IndoorsOffStage,
 
@@ -219,12 +216,11 @@ internal static class PeopleSchedulePolicy
         return Math.Clamp((int)Math.Floor(wrapped * MinutesPerDay), 0, MinutesPerDay - 1);
     }
 
-    /// <summary>Evaluates every resident in a town at one instant, enforcing single-body ledger suppression and inn capacity.</summary>
+    /// <summary>Evaluates every resident in a town at one instant, enforcing inn capacity.</summary>
     internal static IReadOnlyList<ScheduledActivity> EvaluateTown(
         TownRoster roster,
         TownAnchorSet anchors,
         PeopleCatalog catalog,
-        PeopleLedger? ledger,
         WorldTime time,
         EnvironmentChannels weather,
         PeopleShelterElapsed shelterElapsed)
@@ -234,7 +230,7 @@ internal static class PeopleSchedulePolicy
         ArgumentNullException.ThrowIfNull(catalog);
 
         ScheduledActivity[] raw = [.. roster.People.Select(person =>
-            Evaluate(roster.WorldSeed, person, anchors, catalog, ledger, time, weather, shelterElapsed))];
+            Evaluate(roster.WorldSeed, person, anchors, catalog, time, weather, shelterElapsed))];
 
         // Enforce per-inn capacity cap (deterministic priority by keyed hash; overflow returns to home indoors).
         int innCount = anchors.ByKind(TownAnchorKind.InnDoor).Count;
@@ -244,7 +240,7 @@ internal static class PeopleSchedulePolicy
             List<(int Index, ulong Priority)> innVisitors = [];
             for (int i = 0; i < raw.Length; i++)
             {
-                if (raw[i].Presence != PersonPresenceMode.Suppressed && raw[i].Anchor.Kind == TownAnchorKind.InnDoor)
+                if (raw[i].Anchor.Kind == TownAnchorKind.InnDoor)
                     innVisitors.Add((i, TownPopulation.Hash($"inn-priority|{roster.WorldSeed}|{time.Day}|{raw[i].PersonId.Value}")));
             }
 
@@ -253,7 +249,7 @@ internal static class PeopleSchedulePolicy
                 HashSet<int> admitted = [.. innVisitors.OrderByDescending(v => v.Priority).Take(capacity).Select(v => v.Index)];
                 for (int i = 0; i < raw.Length; i++)
                 {
-                    if (raw[i].Presence != PersonPresenceMode.Suppressed && raw[i].Anchor.Kind == TownAnchorKind.InnDoor && !admitted.Contains(i))
+                    if (raw[i].Anchor.Kind == TownAnchorKind.InnDoor && !admitted.Contains(i))
                     {
                         TownAnchor homeDoor = anchors.HomeDoorFor(roster.People[i].Home);
                         raw[i] = raw[i] with
@@ -415,7 +411,6 @@ internal static class PeopleSchedulePolicy
         PersonRecord person,
         TownAnchorSet anchors,
         PeopleCatalog catalog,
-        PeopleLedger? ledger,
         WorldTime time,
         EnvironmentChannels weather,
         PeopleShelterElapsed shelterElapsed)
@@ -428,34 +423,19 @@ internal static class PeopleSchedulePolicy
         PeopleScheduleProfile profile = catalog.Schedules.Profiles[person.ScheduleId];
         (int jitter, int shelterDelay, double socialRoll, double devotionalRoll) = SlotRolls(worldSeed, person, profile, time.Day);
 
-        // 1. Ledger single-body suppression: dead, removed, travelling, off-stage, or relocated residents never spawn at home.
-        if (ledger is not null && ledger.IsHomeSlotSuppressed(person.Id, person.SettlementKey))
-        {
-            return new ScheduledActivity(
-                person.Id,
-                PersonPresenceMode.Suppressed,
-                "suppressed",
-                homeDoor,
-                homeDoor,
-                profile.Id,
-                "ledger-suppressed",
-                jitter,
-                shelterDelay);
-        }
-
-        // 2. Resolve the active daily block using the resident's deterministic minute jitter.
+        // 1. Resolve the active daily block using the resident's deterministic minute jitter.
         int minuteOfDay = MinuteOfDay(time);
         int shiftedMinute = NormalizeMinute(minuteOfDay - jitter);
         ScheduleBlockSpec block = SelectBlock(profile, shiftedMinute);
 
-        // 3. Resolve target anchor and whether this block is indoors/off-stage.
+        // 2. Resolve target anchor and whether this block is indoors/off-stage.
         bool indoors = block.Indoors;
         string activity = block.Activity;
         string reason = block.Activity;
         TownAnchor anchor = ResolveTargetAnchor(worldSeed, person, block, anchors, time, socialRoll, devotionalRoll,
             profile.EveningSocialShare, profile.DevotionalShare, ref indoors, ref activity, ref reason);
 
-        // 4. Continuous weather-channel sheltering (rain & cold — never a weather enum), staggered by per-person delay.
+        // 3. Continuous weather-channel sheltering (rain & cold — never a weather enum), staggered by per-person delay.
         if (!indoors && block.SheltersInWeather)
         {
             bool rainExceeded = weather.Precipitation >= profile.ShelterRainThreshold && !anchor.Covered;

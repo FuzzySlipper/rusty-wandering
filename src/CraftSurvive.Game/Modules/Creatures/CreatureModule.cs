@@ -455,7 +455,7 @@ internal sealed partial class CreatureModule : IProductModule
                 TendDrink(creature, hunter, creature.Space == here, creature.Foe is null && seeing.Contains(creature.Id), CreatureSimulation.PlanarDistance(creature.Position, playerWorld));
             if (creature.Override?.Clip is WildlifeClipRole held) hunter.Member.Clip = held;
             playerCanBeHit = playerCanBeHit && !player.Vitals.IsDown;
-            if (Vector2.DistanceSquared(creature.Position, creature.Stood) > GameActors.StandEveryMetres * GameActors.StandEveryMetres) Stand(creature);
+            if (Vector2.DistanceSquared(creature.Position, creature.Stood) > ComingAndGoing.StandEveryMetres * ComingAndGoing.StandEveryMetres) Stand(creature);
         }
 
         routing.RecordBodies(System.Diagnostics.Stopwatch.GetElapsedTime(bodiesStarted).TotalMilliseconds, bodiesStepped, bodiesRefused);

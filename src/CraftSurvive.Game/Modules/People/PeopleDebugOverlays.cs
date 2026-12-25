@@ -30,7 +30,6 @@ internal static class PeopleDebugOverlays
     private static readonly Color AnchoredColor = new(0.28f, 0.92f, 0.45f, 1f);
     private static readonly Color WalkingColor = new(0.25f, 0.85f, 1.00f, 1f);
     private static readonly Color ShelterColor = new(1.00f, 0.65f, 0.20f, 1f);
-    private static readonly Color SuppressedColor = new(0.75f, 0.30f, 0.30f, 1f);
     private static readonly Color HomeIndoorsColor = new(0.45f, 0.72f, 1.00f, 1f);
     private static readonly Color InnIndoorsColor = new(1.00f, 0.82f, 0.28f, 1f);
     private static readonly Color RouteColor = new(0.20f, 0.95f, 1.00f, 1f);
@@ -65,7 +64,6 @@ internal static class PeopleDebugOverlays
         Func<IReadOnlyList<ResolvedNotable>> getNotables,
         Func<ulong> getWorldSeed,
         Func<WorldTime> getTime,
-        Func<PeopleLedger?> getLedger,
         Func<double, double, double> groundAt,
         PeopleCatalog catalog)
     {
@@ -74,7 +72,6 @@ internal static class PeopleDebugOverlays
         ArgumentNullException.ThrowIfNull(getNotables);
         ArgumentNullException.ThrowIfNull(getWorldSeed);
         ArgumentNullException.ThrowIfNull(getTime);
-        ArgumentNullException.ThrowIfNull(getLedger);
         ArgumentNullException.ThrowIfNull(groundAt);
         ArgumentNullException.ThrowIfNull(catalog);
 
@@ -95,7 +92,7 @@ internal static class PeopleDebugOverlays
                 TrailsLayerName,
                 GroupName,
                 "WalkedTrails smoothed overland roads and live OnTrail travellers near observer focus",
-                (ctx, items) => CollectTrails(getTrails(), getNotables(), getWorldSeed(), getTime(), getLedger(), groundAt, catalog, ctx, items)),
+                (ctx, items) => CollectTrails(getTrails(), getNotables(), getWorldSeed(), getTime(), groundAt, catalog, ctx, items)),
         ];
     }
 
@@ -118,7 +115,6 @@ internal static class PeopleDebugOverlays
             : snap.State switch
             {
                 TownPersonState.IndoorsOffStage => "off-stage(indoors)",
-                TownPersonState.Suppressed => "off-stage(suppressed)",
                 _ => "none",
             };
 
@@ -140,24 +136,6 @@ internal static class PeopleDebugOverlays
                 indoorsByDoor[key] = indoorsByDoor.TryGetValue(key, out (TownAnchor Door, int Count) cur)
                     ? (cur.Door, cur.Count + 1)
                     : (snap.DoorAnchor, 1);
-                continue;
-            }
-
-            if (snap.State == TownPersonState.Suppressed)
-            {
-                Vector3 suppressedWorld = float.IsFinite(snap.WorldPos.X) && float.IsFinite(snap.WorldPos.Y) && float.IsFinite(snap.WorldPos.Z)
-                    ? snap.WorldPos
-                    : new Vector3((float)snap.DoorAnchor.WorldPos.X, (float)snap.DoorAnchor.WorldPos.Y, (float)snap.DoorAnchor.WorldPos.Z);
-                Vector3 supFeet = context.WorldToLocal(suppressedWorld);
-                Vector3 supTop = supFeet + new Vector3(0f, ActorBeaconHeightMetres * 0.85f, 0f);
-                items.Add(OverlayItem.Marker(WorldPlace, supFeet + new Vector3(0f, 0.20f, 0f), 0.32f, SuppressedColor, onTop: true));
-                items.Add(OverlayItem.Segment(WorldPlace, supFeet, supTop, SuppressedColor, onTop: true));
-                items.Add(OverlayItem.Label(
-                    WorldPlace,
-                    supFeet + new Vector3(0f, ActorLabelHeightMetres, 0f),
-                    $"{snap.Person.FullName} · suppressed ({snap.Reason})",
-                    SuppressedColor,
-                    onTop: true));
                 continue;
             }
 
@@ -252,7 +230,6 @@ internal static class PeopleDebugOverlays
         IReadOnlyList<ResolvedNotable> notables,
         ulong worldSeed,
         WorldTime time,
-        PeopleLedger? ledger,
         Func<double, double, double> groundAt,
         PeopleCatalog catalog,
         DebugOverlayContext context,
@@ -288,7 +265,7 @@ internal static class PeopleDebugOverlays
         }
 
         IReadOnlyList<ActiveTownPersonSnapshot> travellers = WorldNotables.TrailTravellersNear(
-            notables, worldSeed, time, ledger, context.FocusWorldPos, (float)TrailOverlayRadiusMetres, groundAt, catalog);
+            notables, worldSeed, time, context.FocusWorldPos, (float)TrailOverlayRadiusMetres, groundAt, catalog);
         foreach (ActiveTownPersonSnapshot traveller in travellers)
         {
             Vector3 feet = context.WorldToLocal(traveller.WorldPos);

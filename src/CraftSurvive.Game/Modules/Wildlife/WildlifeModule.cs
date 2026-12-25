@@ -669,7 +669,7 @@ internal sealed partial class WildlifeModule : IProductModule
                 state.Body = null;
             }
 
-            if (Vector2.DistanceSquared(member.Position, state.Stood) > GameActors.StandEveryMetres * GameActors.StandEveryMetres) Stand(member, state);
+            if (Vector2.DistanceSquared(member.Position, state.Stood) > ComingAndGoing.StandEveryMetres * ComingAndGoing.StandEveryMetres) Stand(member, state);
         }
     }
 

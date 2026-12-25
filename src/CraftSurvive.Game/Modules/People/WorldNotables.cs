@@ -9,7 +9,8 @@ namespace CraftSurvive.Game.Modules.People;
 /// <summary>Analytical whereabouts of one world-scope notable at a given <see cref="WorldTime"/> (#11642).</summary>
 internal enum NotableLocationKind
 {
-    Suppressed,
+    /// <summary>In none of this world's settlements: nothing here suits them.</summary>
+    Nowhere,
     AtSettlement,
     OnTrail,
 }
@@ -123,35 +124,9 @@ internal static class WorldNotables
         return resolved;
     }
 
-    /// <summary>Evaluates a notable's analytical settlement or trail whereabouts on <paramref name="day"/> (at midday), respecting <see cref="PeopleLedger"/>.</summary>
-    internal static NotableWhereabouts Locate(ResolvedNotable entry, ulong worldSeed, long day, PeopleLedger? ledger) =>
-        Locate(entry, worldSeed, new WorldTime(day, MiddayFraction), ledger);
-
-    /// <summary>Evaluates a notable's analytical settlement or continuous overland trail position at <paramref name="time"/>, respecting <see cref="PeopleLedger"/>.</summary>
-    internal static NotableWhereabouts Locate(ResolvedNotable entry, ulong worldSeed, WorldTime time, PeopleLedger? ledger)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        PersonId id = entry.Notable.Id;
-
-        if (ledger is not null && ledger.TryGet(id, out PersonLedgerEntry? diff) && diff is not null)
-        {
-            if (diff.Vitals?.Kind is PersonVitalKind.Dead or PersonVitalKind.Removed)
-                return new(NotableLocationKind.Suppressed, null, null);
-
-            if (diff.Location is PersonLocationDiff loc)
-            {
-                return loc.Kind switch
-                {
-                    PersonLocationKind.OffStage => new(NotableLocationKind.Suppressed, null, null),
-                    PersonLocationKind.Travelling => LocateLedgerTrail(entry, time, loc.RouteId),
-                    PersonLocationKind.Relocated => new(NotableLocationKind.AtSettlement, loc.SettlementKey, null),
-                    _ => LocateAnalytical(entry, worldSeed, time),
-                };
-            }
-        }
-
-        return LocateAnalytical(entry, worldSeed, time);
-    }
+    /// <summary>Evaluates a notable's analytical settlement or trail whereabouts on <paramref name="day"/> (at midday).</summary>
+    internal static NotableWhereabouts Locate(ResolvedNotable entry, ulong worldSeed, long day) =>
+        Locate(entry, worldSeed, new WorldTime(day, MiddayFraction));
 
     /// <summary>
     /// Projects any notables currently present at <paramref name="site"/> on <paramref name="day"/> into
@@ -164,8 +139,7 @@ internal static class WorldNotables
         IReadOnlyList<ResolvedNotable> notables,
         ulong worldSeed,
         long day,
-        PeopleCatalog catalog,
-        PeopleLedger? ledger)
+        PeopleCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(anchors);
@@ -179,7 +153,7 @@ internal static class WorldNotables
         List<PersonRecord> visiting = [];
         foreach (ResolvedNotable entry in notables)
         {
-            NotableWhereabouts where = Locate(entry, worldSeed, day, ledger);
+            NotableWhereabouts where = Locate(entry, worldSeed, day);
             if (where.Kind != NotableLocationKind.AtSettlement
                 || !string.Equals(where.SettlementKey, site.Key, StringComparison.Ordinal))
                 continue;
@@ -231,7 +205,6 @@ internal static class WorldNotables
         IReadOnlyList<ResolvedNotable> notables,
         ulong worldSeed,
         WorldTime time,
-        PeopleLedger? ledger,
         Vector3 playerWorldPos,
         float reachMetres,
         Func<double, double, double> groundAt,
@@ -245,7 +218,7 @@ internal static class WorldNotables
         List<ActiveTownPersonSnapshot> near = [];
         foreach (ResolvedNotable entry in notables)
         {
-            NotableWhereabouts where = Locate(entry, worldSeed, time, ledger);
+            NotableWhereabouts where = Locate(entry, worldSeed, time);
             if (where.Kind != NotableLocationKind.OnTrail || where.ActiveLeg is null || where.TrailAt is not TrailPosition pos)
                 continue;
 
@@ -395,21 +368,12 @@ internal static class WorldNotables
             PostId: spec.WorkPost);
     }
 
-    private static NotableWhereabouts LocateLedgerTrail(ResolvedNotable entry, WorldTime time, string? routeId)
+    /// <summary>Evaluates a notable's settlement or continuous overland trail position at <paramref name="time"/>.</summary>
+    internal static NotableWhereabouts Locate(ResolvedNotable entry, ulong worldSeed, WorldTime time)
     {
-        TrailLeg? leg = !string.IsNullOrWhiteSpace(routeId)
-            ? entry.CircuitLegs.FirstOrDefault(l => string.Equals(l.RouteId, routeId, StringComparison.Ordinal))
-            : null;
-        leg ??= entry.CircuitLegs.FirstOrDefault();
-        TrailPosition? pos = leg is null ? null : SampleLeg(leg, time.DayFraction);
-        string label = leg?.RouteId ?? routeId ?? "trail";
-        return new(NotableLocationKind.OnTrail, null, label, leg, pos);
-    }
-
-    private static NotableWhereabouts LocateAnalytical(ResolvedNotable entry, ulong worldSeed, WorldTime time)
-    {
+        ArgumentNullException.ThrowIfNull(entry);
         if (entry.CircuitSettlementKeys.Length == 0)
-            return new(NotableLocationKind.Suppressed, null, null);
+            return new(NotableLocationKind.Nowhere, null, null);
 
         if (!entry.Spec.Itinerant || entry.CircuitSettlementKeys.Length == 1 || entry.CircuitLegs.Length == 0)
             return new(NotableLocationKind.AtSettlement, entry.CircuitSettlementKeys[0], null);

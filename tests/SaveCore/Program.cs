@@ -11,7 +11,6 @@ using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Options;
-using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
@@ -148,26 +147,6 @@ SavedForm[] forms =
         (left, right) => left.SequenceEqual(right), seed => new TownDevelopmentCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.ActorLedger, new ActorLedgerCodec(identity), actors, ActorLedgerCodec.RecordBytes, SameActors,
         seed => new ActorLedgerCodec(identity with { Seed = seed })),
-    SavedForm.For(SaveManifest.PeopleLedger, new PeopleLedgerCodec(identity),
-        (IReadOnlyList<PersonLedgerEntry>)new[]
-        {
-            new PersonLedgerEntry(
-                TownPopulation.TownSlotId("town:Port Lee", "0,1/house-north/0"),
-                PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"),
-                Vitals: PersonVitalDiff.Dead(14, (-183810.5, 4.0, 133420.25)),
-                Memory: new PersonMemoryDiff(true, 15, ["met-at-quay", "vouched"])),
-            new PersonLedgerEntry(
-                TownPopulation.NotablePersonId("port-lee-reckoner-chief"),
-                PersonOrigin.Notable("port-lee-reckoner-chief"),
-                Location: PersonLocationDiff.Travelling("trail:port-lee-stonebridge"),
-                Identity: new PersonIdentityDiff(RoleId: "reckoner")),
-            new PersonLedgerEntry(
-                new PersonId(0x9000_0000_0000_0007UL),
-                PersonOrigin.Minted(0x1234_5678_9ABC_DEF0UL, "traveller", "french"),
-                Location: PersonLocationDiff.Relocated("town:Stonebridge")),
-        }.OrderBy(e => e.Id).ToArray(),
-        PeopleLedgerCodec.RecordBytes,
-        (left, right) => left.SequenceEqual(right), seed => new PeopleLedgerCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------

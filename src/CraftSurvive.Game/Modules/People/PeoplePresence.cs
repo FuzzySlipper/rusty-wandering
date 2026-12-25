@@ -333,7 +333,7 @@ internal sealed class PeoplePresence : IDisposable
                 PollReady(entry);
         }
 
-        // Retire residents who stepped IndoorsOffStage or became Suppressed.
+        // Retire residents who stepped IndoorsOffStage.
         List<PersonId>? gone = null;
         foreach (PersonId id in residents.Keys)
         {

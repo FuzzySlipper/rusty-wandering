@@ -50,7 +50,6 @@ internal sealed class PeopleRecord(string run)
     {
         (string state, string door) = person.State switch
         {
-            TownPersonState.Suppressed => ("hidden", "-"),
             TownPersonState.IndoorsOffStage => ("indoors", person.DoorAnchor.Id),
             TownPersonState.Anchored => ("there", "-"),
             _ => ("walking", "-"),

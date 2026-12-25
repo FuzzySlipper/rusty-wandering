@@ -17,7 +17,7 @@ internal readonly record struct PersonId(ulong Value) : IComparable<PersonId>
     public override string ToString() => ShortHex;
 }
 
-/// <summary>How a human person comes to exist (#11637; sparse ledger in #11638).</summary>
+/// <summary>How a human person comes to exist (#11637).</summary>
 internal enum PersonOriginKind
 {
     /// <summary>Deterministic resident anchored to a building container slot in a settlement.</summary>
@@ -25,9 +25,6 @@ internal enum PersonOriginKind
 
     /// <summary>Cross-world notable or fellow explorer resolved at world scope rather than one town's plan.</summary>
     Notable,
-
-    /// <summary>Runtime-minted person not derived from a deterministic town slot or notable entry.</summary>
-    Minted,
 }
 
 /// <summary>

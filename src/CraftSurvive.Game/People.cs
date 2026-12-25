@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
@@ -25,7 +26,6 @@ public sealed partial class CraftSurviveProduct
 
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
-    private PeopleLedgerStore peopleLedger = null!;
     private TownPeopleSim? townPeople;
     private PeoplePresence? peoplePresence;
     private PeoplePortraitView? peoplePortrait;
@@ -49,44 +49,12 @@ public sealed partial class CraftSurviveProduct
         return (resolved.Key, resolved.Geography);
     }
 
-    /// <summary>Resolves one stood town's human population lazily from the current world seed and prunes stale ledger slots.</summary>
+    /// <summary>Resolves one stood town's human population lazily from the current world seed.</summary>
     private TownRoster ResolvePeople(TownSite site)
     {
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
         (string valley, ValleyGeography geography) = ValleyOf(site.Settlement);
-        TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, valley, townCulture, peopleCatalog, geography);
-        peopleLedger.ReconcileTown(roster);
-        return roster;
-    }
-
-    /// <summary>
-    /// Builds the current-world target resolver passed to <see cref="PeopleLedgerStore.Start"/> (#11638) so stale slots,
-    /// renamed settlements, and retired notables are pruned immediately on load without eagerly standing untouched towns.
-    /// </summary>
-    private Func<PersonOrigin, PersonId, bool> CreateLoadedLedgerResolver()
-    {
-        Dictionary<string, WalkedPlace>? placesByKey = null;
-        Dictionary<string, WalkedPlace> Places()
-        {
-            if (placesByKey is not null) return placesByKey;
-            placesByKey = new Dictionary<string, WalkedPlace>(StringComparer.Ordinal);
-            foreach (WalkedPlace place in walkedPlaces.All)
-                placesByKey.TryAdd(place.Site.Key, place);
-            return placesByKey;
-        }
-
-        return PeopleLedgerStore.CreateTargetResolver(
-            hasSettlement: settlementKey => Places().ContainsKey(settlementKey),
-            resolveTownResidentIds: settlementKey =>
-            {
-                if (!Places().TryGetValue(settlementKey, out WalkedPlace? place)) return null;
-                if (StandTown(place) is not TownSite site) return null;
-                ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
-                (string valley, ValleyGeography geography) = ValleyOf(site.Settlement);
-                TownRoster roster = TownPopulation.Resolve(worldSeed, site, townContent, valley, townCulture, peopleCatalog, geography);
-                return new HashSet<PersonId>(roster.People.Select(p => p.Id));
-            },
-            resolveNotableIds: () => new HashSet<PersonId>(ResolveWorldNotables().Select(n => n.Notable.Id)));
+        return TownPopulation.Resolve(worldSeed, site, townContent, valley, townCulture, peopleCatalog, geography);
     }
 
     /// <summary>Creates the active-town Engine-backed people simulation bound to the walking spatial session (#11640).</summary>
@@ -103,7 +71,9 @@ public sealed partial class CraftSurviveProduct
                 Modules.Water.WaterSample sample = terrain.Water.Sample(wx, wz);
                 return sample.Wet ? (sample.Top, sample.Depth, sample.Ice) : null;
             });
-        townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt);
+        TownFolk folk = new(actors.Ledger, () => actors.Roster, GameActors.Land);
+        actors.Folk = folk;
+        townPeople = new TownPeopleSim(townContent, peopleCatalog, nav, TownGroundAt, folk);
         peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes, peopleCatalog.Animations);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;
@@ -164,7 +134,6 @@ public sealed partial class CraftSurviveProduct
         townPeople.Update(
             active,
             ResolvePeople,
-            peopleLedger.Ledger,
             conditions.Time,
             weather.Here.Channels,
             player.WorldFeetPosition,
@@ -187,7 +156,6 @@ public sealed partial class CraftSurviveProduct
                 notables,
                 unchecked((ulong)worlds.Current.Map.Configuration.Seed),
                 conditions.Time,
-                peopleLedger.Ledger,
                 player.WorldFeetPosition,
                 TrailTravellerReachMetres,
                 TownGroundAt,
@@ -242,7 +210,6 @@ public sealed partial class CraftSurviveProduct
             () => worldBuilt ? ResolveWorldNotables() : [],
             () => worldBuilt ? unchecked((ulong)worlds.Current.Map.Configuration.Seed) : 0UL,
             () => worldBuilt ? conditions.Time : WorldClock.Start,
-            () => worldBuilt ? peopleLedger.Ledger : null,
             TownGroundAt,
             peopleCatalog);
 
@@ -277,7 +244,7 @@ public sealed partial class CraftSurviveProduct
 
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
         IReadOnlyList<ActiveTownPersonSnapshot> trails = WorldNotables.TrailTravellersNear(
-            ResolveWorldNotables(), worldSeed, conditions.Time, peopleLedger.Ledger,
+            ResolveWorldNotables(), worldSeed, conditions.Time,
             player.WorldFeetPosition, TrailTravellerReachMetres, TownGroundAt, peopleCatalog);
         ActiveTownPersonSnapshot? traveller = trails
             .Where(t => t.Person.Id.ShortHex.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
@@ -310,7 +277,7 @@ public sealed partial class CraftSurviveProduct
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"notables={list.Count} day={time.Day}"));
         foreach (ResolvedNotable entry in list)
         {
-            NotableWhereabouts where = WorldNotables.Locate(entry, worldSeed, time, peopleLedger.Ledger);
+            NotableWhereabouts where = WorldNotables.Locate(entry, worldSeed, time);
             string loc = where.Kind switch
             {
                 NotableLocationKind.AtSettlement => $"at={where.SettlementKey}",
@@ -318,7 +285,7 @@ public sealed partial class CraftSurviveProduct
                     string.Create(CultureInfo.InvariantCulture,
                         $"trail={leg.RouteId} {(leg.ResolvedOnTrailNetwork ? "network" : "direct")} progress={pos.Progress:F2}@{pos.X:F0},{pos.Z:F0} pts={leg.Waypoints.Length}"),
                 NotableLocationKind.OnTrail => $"trail={where.TrailLabel}",
-                _ => "suppressed",
+                _ => "nowhere",
             };
             WorldNotable n = entry.Notable;
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
@@ -327,26 +294,6 @@ public sealed partial class CraftSurviveProduct
         }
 
         return sb.ToString().TrimEnd();
-    }
-
-    /// <summary>Live readout for <c>craft.people.ledger</c>: sparse entry counts and any diverged people.</summary>
-    private string PeopleLedgerReadout()
-    {
-        if (!worldBuilt) return "no world";
-        (bool present, int bytes) = peopleLedger.Probe();
-        StringBuilder sb = new();
-        sb.Append(string.Create(CultureInfo.InvariantCulture, $"{peopleLedger.Readout} stored={(present ? $"{bytes}B" : "absent(0B)")}"));
-        foreach (PersonLedgerEntry entry in peopleLedger.Ledger.All)
-        {
-            sb.AppendLine();
-            sb.Append($"  {entry.Id.ShortHex[..8]} origin={entry.Origin.Kind}({entry.Origin.SettlementKey ?? entry.Origin.NotableId ?? entry.Origin.RoleId})");
-            if (entry.Vitals is { } v) sb.Append($" vitals={v.Kind}@d{v.Day}");
-            if (entry.Location is { } l) sb.Append($" loc={l.Kind}({l.SettlementKey ?? l.RouteId ?? "off"})");
-            if (entry.Identity is { } i) sb.Append($" id=({i.GivenName ?? "-"} {i.Surname ?? "-"}/{i.RoleId ?? "-"})");
-            if (entry.Memory is { } m) sb.Append($" mem=(met={m.Met},delta={m.StandingDelta},tags={m.Tags?.Length ?? 0})");
-        }
-
-        return sb.ToString();
     }
 
     /// <summary>
@@ -380,16 +327,15 @@ public sealed partial class CraftSurviveProduct
         double drawn = TownStanding.Drawn(site.Settlement.Ground, TownGroundAt);
         TownAnchorSet anchors = TownAnchors.Build(site, townContent, drawn);
         IReadOnlyList<ScheduledActivity> activities = PeopleSchedulePolicy.EvaluateTown(
-            roster, anchors, peopleCatalog, peopleLedger.Ledger, time, channels, PeopleShelterElapsed.Settled);
+            roster, anchors, peopleCatalog, time, channels, PeopleShelterElapsed.Settled);
 
         int outdoors = activities.Count(a => a.Presence == PersonPresenceMode.Outdoors);
         int indoors = activities.Count(a => a.Presence == PersonPresenceMode.IndoorsOffStage);
-        int suppressed = activities.Count(a => a.Presence == PersonPresenceMode.Suppressed);
 
         StringBuilder sb = new();
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
             $"{roster.SettlementKey} at {WorldClock.Describe(time)} precip={channels.Precipitation:F2} cold={channels.Cold:F2} wind={channels.Wind:F2} " +
-            $"anchors={anchors.All.Count} outdoors={outdoors} indoors={indoors} suppressed={suppressed}"));
+            $"anchors={anchors.All.Count} outdoors={outdoors} indoors={indoors}"));
         for (int i = 0; i < roster.People.Count; i++)
         {
             PersonRecord person = roster.People[i];
@@ -440,11 +386,9 @@ public sealed partial class CraftSurviveProduct
         foreach (PersonRecord person in roster.People)
         {
             string work = person.Work is { } w ? w.Key : "none";
-            bool suppressed = peopleLedger.Ledger.IsHomeSlotSuppressed(person.Id, roster.SettlementKey);
-            string delta = suppressed ? " [suppressed]" : peopleLedger.Ledger.TryGet(person.Id, out _) ? " [diff]" : "";
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
                 $"  {person.Id.ShortHex[..8]} {person.FullName} ({person.Gender.ToString().ToLowerInvariant()}/{PeopleCatalog.AgeBandName(person.AgeBand)}) " +
-                $"role={person.RoleId} sched={person.ScheduleId} shading={person.Shading} trad={person.TraditionId} home={person.Home.Key} work={work} look={person.Look.ProfileId}/{person.Look.PaletteId}{delta}"));
+                $"role={person.RoleId} sched={person.ScheduleId} shading={person.Shading} trad={person.TraditionId} home={person.Home.Key} work={work} look={person.Look.ProfileId}/{person.Look.PaletteId}"));
         }
 
         return sb.ToString().TrimEnd();
@@ -464,11 +408,6 @@ public sealed partial class CraftSurviveProduct
         string garments = person.Look.GarmentSlots.Count == 0
             ? "none"
             : string.Join(", ", person.Look.GarmentSlots.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"));
-
-        string ledgerStatus = peopleLedger.Ledger.TryGet(person.Id, out PersonLedgerEntry? delta) && delta is not null
-            ? $"vitals={delta.Vitals?.Kind.ToString() ?? "healthy"} loc={delta.Location?.Kind.ToString() ?? "home"} " +
-              $"suppressed={peopleLedger.Ledger.IsHomeSlotSuppressed(person.Id, roster.SettlementKey)}"
-            : "baseline (0 save bytes)";
 
         ActivePersonDebugSnapshot? liveState = townPeople is not null
             && townPeople.ActiveSite == site
@@ -491,7 +430,6 @@ public sealed partial class CraftSurviveProduct
             $"height={person.Look.HeightMetres:F3}m ageParam={person.Look.AgeParam:F3} muscle={person.Look.MuscleParam:F3} fat={person.Look.FatParam:F3}\n" +
             $"colours=(skin={person.Look.SkinTone}, hair={person.Look.HairColour}, eyes={person.Look.EyeColour}, palette={person.Look.PaletteId}:{person.Look.AccentColour})\n" +
             $"garments=[{garments}] tags=[{string.Join(", ", person.Look.WardrobeTags)}] recipeSeed={person.RecipeSeed:x16}\n" +
-            $"ledger={ledgerStatus}\n" +
             $"{liveLines}");
     }
 }

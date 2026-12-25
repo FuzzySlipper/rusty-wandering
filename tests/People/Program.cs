@@ -49,8 +49,9 @@ static Settlement Seated(string name, SettlementKind kind, double x, double z, b
 static double Flat(double x, double z) => PadHeight;
 
 // What the people of a village and of Port Lee do for a day, and where the explorers are for a month, as the game had it before
-// they became Rusty Worlds' actors (#12616). `-- record` plays these alone, and `-- compare <old> <new> [metres] [degrees]` says where
-// two of their texts differ.
+// they became Rusty Worlds' actors (#12616), but for this: a new day no longer starts everyone afresh (#12611), so from the first
+// waking on they glance about at other moments and give way a little otherwise. `-- record` plays these alone, and
+// `-- compare <old> <new> [metres] [degrees]` says where two of their texts differ.
 if (args is ["compare", string oldRecord, string newRecord, .. string[] tolerance])
 {
     double Allowed(int place, double otherwise) => tolerance.Length > place ? double.Parse(tolerance[place], CultureInfo.InvariantCulture) : otherwise;
@@ -95,8 +96,8 @@ static (Settlement[] Places, TrailNetwork Trails) RecordedWorld()
 
 // A day in one of the recorded towns from 05:00, with rain from 8:30 to 11:00: a midnight lived through, a rest until evening
 // and a night slept through, until 08:00 two days later. An explorer comes to either town in the first night, and one leaves the
-// village in the second. `each` makes every step's update, and is told the time and where you are.
-void LiveTownDay(int place, double stepSeconds, Action<Action, TownPeopleSim, WorldTime, Vector3, IEngineContext> each)
+// village in the second. `each` makes every step's update, steps the actors, and is told the time and where you are.
+void LiveTownDay(int place, double stepSeconds, Action<Action, TownPeopleSim, TownActors, WorldTime, Vector3, IEngineContext> each)
 {
     const long FirstDay = 6;
     const double WalkMetresPerSecond = 3, LeaveMetresPerSecond = 40;
@@ -125,8 +126,8 @@ void LiveTownDay(int place, double stepSeconds, Action<Action, TownPeopleSim, Wo
     {
         SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
         UploadTownCollision(engine, session, site, towns, content, origin);
-        TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat);
-        PeopleLedger ledger = new();
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, new TownPeopleNavigation(engine, session, w => w - origin, l => l + origin, Flat), Flat, actors.Folk);
         WorldTime time = new(FirstDay, 5d / 24d);
         Vector3 you = arrival;
 
@@ -139,7 +140,7 @@ void LiveTownDay(int place, double stepSeconds, Action<Action, TownPeopleSim, Wo
                 float far = Vector3.Distance(you, to), pace = (float)(speed * stepSeconds);
                 you = far <= pace ? to : you + ((to - you) * (pace / far));
                 EnvironmentChannels weather = time.Day == FirstDay && hour is >= 8.5 and < 11 ? storm : EnvironmentChannels.Clear;
-                each(() => sim.Update(site, _ => roster, ledger, time, weather, you, collisionRevision: 1, stepSeconds, notables: notables), sim, time, you, engine);
+                each(() => sim.Update(site, _ => roster, time, weather, you, collisionRevision: 1, stepSeconds, notables: notables), sim, actors, time, you, engine);
                 time = WorldClock.Advance(time, stepSeconds);
             }
         }
@@ -154,7 +155,7 @@ void LiveTownDay(int place, double stepSeconds, Action<Action, TownPeopleSim, Wo
         Pass(WorldClock.WakingFraction);
         Live(1.5);
         Check.Equal(FirstDay + 2, time.Day, "a midnight is lived through and another slept through");
-        Check.Equal(0, ledger.Count, "a day in town changes nobody for good");
+        Check.Equal(0, actors.Saved, "a day in town changes nobody for good, so a save has nothing to say of them");
     });
 }
 
@@ -177,8 +178,9 @@ if (args is ["cost"])
             return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         }
 
-        LiveTownDay(place, UpdateSeconds, (update, sim, time, you, engine) =>
+        LiveTownDay(place, UpdateSeconds, (update, sim, actors, time, you, engine) =>
         {
+            Add("the actors' own step", Milliseconds(() => actors.Roster.Step(time.Seconds)));
             (long grids, int placed) = (sim.Navigation.PublishRevision, sim.Reconciliations);
             double took = Milliseconds(update);
             long now = PeopleWeatherShelterClock.TotalMinutes(time);
@@ -230,16 +232,33 @@ if (args is ["cost"])
     return 0;
 }
 
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "1F3463695E91774B"), ("H-port-lee", 0, "B17BA5D6DB05CBCF") })
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "F82066F7233ECBD5"), ("H-port-lee", 0, "6CF0998132843104") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
         PeopleRecord record = new(name);
-        LiveTownDay(place, stepSeconds: 0.25, (update, sim, time, _, _) =>
+        long day = -1;
+        int midnights = 0, astray = 0;
+        HashSet<PersonId> about = [];
+        LiveTownDay(place, stepSeconds: 0.25, (update, sim, actors, time, _, _) =>
         {
+            actors.Roster.Step(time.Seconds);
+            (int leaps, (int Came, int Went) before) = (sim.Reconciliations, actors.Moves);
             update();
+            HashSet<PersonId> now = [.. sim.AllPeople().Select(one => one.Person.Id)];
+            if (day >= 0 && time.Day != day && sim.Reconciliations == leaps)
+            {
+                midnights++;
+                Check.Equal((now.Count(who => !about.Contains(who)), about.Count(who => !now.Contains(who))), (actors.Moves.Came - before.Came, actors.Moves.Went - before.Went),
+                    "at midnight a named visitor may come or go, and nobody else is taken away or put back (#12611)");
+            }
+
+            (day, about) = (time.Day, now);
+            astray += sim.AllPeople().Count(one => !actors.HasThem(one));
             record.Step(time, sim.AllPeople().Select(PeopleRecord.Townsperson));
         });
+        Check.Equal(1, midnights, "midnights lived through");
+        Check.Equal(0, astray, "the actors know where everyone is, and who is behind a door (#12611)");
         record.End(always);
     });
 }
@@ -254,7 +273,7 @@ Check.Section("I: the explorers are where they always were, each hour for a mont
     for (int hour = 0; hour < Days * 24; hour++)
     {
         WorldTime time = new(hour / 24, hour % 24 / 24d);
-        record.Step(time, explorers.Select(one => PeopleRecord.Explorer(one, WorldNotables.Locate(one, TestWorldSeed, time, null))));
+        record.Step(time, explorers.Select(one => PeopleRecord.Explorer(one, WorldNotables.Locate(one, TestWorldSeed, time))));
     }
 
     record.End("A4C4D58D1150DCAA");
@@ -575,383 +594,6 @@ Check.Section("WorldNotable contract builds stable notable IDs without requiring
         "WorldNotable contract should produce stable ID and full name");
 });
 
-Check.Section("PeopleLedger self-prunes baseline entries and enforces single-body suppression (#11638)", () =>
-{
-    PeopleLedger ledger = new();
-    Check.That(ledger.Count == 0 && ledger.Capture().Length == 0, "fresh ledger holds zero entries");
-
-    string homeTown = "town:Port Lee";
-    string slotKey = TownPopulation.AdultSlotKey(0, 1, "house-north", 0);
-    PersonId residentId = TownPopulation.TownSlotId(homeTown, slotKey);
-    PersonOrigin residentOrigin = PersonOrigin.TownSlot(homeTown, slotKey);
-
-    // Upserting a pure baseline deterministic entry must immediately self-prune to 0 entries.
-    Check.That(!ledger.Upsert(new PersonLedgerEntry(residentId, residentOrigin)),
-        "untouched deterministic TownSlot entry must self-prune");
-    Check.That(ledger.Count == 0, "ledger remains empty after baseline upsert");
-
-    // Injured at home does not suppress the home slot; healing self-prunes back to 0.
-    Check.That(ledger.MarkInjured(residentId, residentOrigin, day: 5), "MarkInjured stores sparse diff");
-    Check.That(ledger.Count == 1 && !ledger.IsHomeSlotSuppressed(residentId, homeTown),
-        "injured resident at home stays at home slot");
-    Check.That(!ledger.ClearVitals(residentId) && ledger.Count == 0,
-        "clearing vitals on otherwise-baseline resident self-prunes to zero entries");
-
-    // Relocating to another town suppresses home slot and surfaces in EntriesAtSettlement; returning home self-prunes.
-    Check.That(ledger.Relocate(residentId, residentOrigin, "town:Stonebridge"), "Relocate stores location diff");
-    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown), "relocated resident suppresses home slot");
-    Check.That(ledger.EntriesAtSettlement("town:Stonebridge").Select(e => e.Id).SequenceEqual([residentId]),
-        "relocated resident appears at destination settlement");
-    Check.That(!ledger.Relocate(residentId, residentOrigin, homeTown) && ledger.Count == 0,
-        "relocating back to home settlement without target slot self-prunes to zero entries");
-
-    // Relocating within same town to a different slot still suppresses the original home slot.
-    Check.That(ledger.Relocate(residentId, residentOrigin, homeTown, "1,1/house-west/0"),
-        "relocating to a different slot in the same town keeps a delta");
-    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown),
-        "relocating to another slot in the same town suppresses original home slot");
-    Check.That(!ledger.ReturnHome(residentId) && ledger.Count == 0,
-        "ReturnHome self-prunes back to zero entries");
-
-    // Travelling, OffStage, Dead, and Removed all suppress home slot and never duplicate across settlements.
-    Check.That(ledger.SetTravelling(residentId, residentOrigin, "trail:keld-west"), "SetTravelling stores transit diff");
-    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown)
-        && ledger.EntriesTravelling("trail:keld-west").Count == 1
-        && ledger.EntriesAtSettlement(homeTown).Count == 0,
-        "travelling resident is suppressed at home and listed on route");
-
-    Check.That(ledger.SetOffStage(residentId, residentOrigin), "SetOffStage stores off-stage diff");
-    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown), "off-stage resident suppresses home slot");
-
-    Check.That(ledger.MarkDead(residentId, residentOrigin, day: 12, (-183801.5, 4.0, 133434.25)), "MarkDead stores death diff");
-    Check.That(ledger.IsHomeSlotSuppressed(residentId, homeTown) && ledger.EntriesAtSettlement(homeTown).Count == 0,
-        "dead resident suppresses home slot and is excluded from living settlement arrivals");
-
-    // Memory tags normalize, deduplicate, and collapse to null when cleared.
-    PersonId notableId = TownPopulation.NotablePersonId("port-lee-factor");
-    PersonOrigin notableOrigin = PersonOrigin.Notable("port-lee-factor");
-    Check.That(ledger.RecordMemory(notableId, notableOrigin, met: true, standingDelta: 10, addTag: "referred"), "RecordMemory stores sparse memory");
-    Check.That(ledger.RecordMemory(notableId, notableOrigin, addTag: "almanac"), "adding second memory tag succeeds");
-    Check.That(ledger.TryGet(notableId, out PersonLedgerEntry? notableEntry) && notableEntry?.Memory?.Tags?.SequenceEqual(["almanac", "referred"]) == true,
-        "memory tags are sorted canonically");
-    Check.That(!ledger.RecordMemory(notableId, notableOrigin, met: false, standingDelta: 0, removeTag: "almanac") || ledger.Count > 0,
-        "partial memory clear still keeps remaining tag");
-    Check.That(!ledger.RecordMemory(notableId, notableOrigin, removeTag: "referred") && !ledger.TryGet(notableId, out _),
-        "clearing last memory field self-prunes notable entry");
-
-    // Minted entries do not auto-prune when all optional diffs are null.
-    PersonId mintedId = new(0x7000_0000_0000_0001UL);
-    PersonOrigin mintedOrigin = PersonOrigin.Minted(0xABCD_1234UL, "traveller", "spanish");
-    Check.That(ledger.Upsert(new PersonLedgerEntry(mintedId, mintedOrigin)),
-        "Minted entry with null deltas stays persisted because it has no deterministic baseline");
-});
-
-Check.Section("PeopleLedger prunes unresolvable targets cleanly on load or town block swap (#11638)", () =>
-{
-    PeopleLedger ledger = new();
-    Settlement townSettlement = Seated("Alder Reach", SettlementKind.Town, -50_000, 35_000, farmed: true);
-    TownSite baseSite = TownSite.For(townSettlement, towns, Flat)!;
-    TownRoster baseRoster = TownPopulation.Resolve(TestWorldSeed, baseSite, towns, "valley:alder", culture, people);
-
-    // Record a diff on one real resident, one stale renamed-town resident, one stale notable, and one minted person.
-    PersonRecord real = baseRoster.People[0];
-    ledger.MarkInjured(real.Id, PersonOrigin.TownSlot(real.SettlementKey, real.SlotKey), day: 3);
-
-    PersonId staleSlotId = TownPopulation.TownSlotId(baseRoster.SettlementKey, "9,9/removed-house/0");
-    ledger.MarkDead(staleSlotId, PersonOrigin.TownSlot(baseRoster.SettlementKey, "9,9/removed-house/0"), day: 2);
-
-    PersonId renamedTownId = TownPopulation.TownSlotId("town:Old Renamed Town", "0,0/house-north/0");
-    ledger.MarkDead(renamedTownId, PersonOrigin.TownSlot("town:Old Renamed Town", "0,0/house-north/0"), day: 2);
-
-    PersonId staleNotableId = TownPopulation.NotablePersonId("retired-notable");
-    ledger.SetOffStage(staleNotableId, PersonOrigin.Notable("retired-notable"));
-
-    PersonId mintedId = new(0x8000_0000_0000_0099UL);
-    ledger.Upsert(new PersonLedgerEntry(mintedId, PersonOrigin.Minted(42UL, "traveller", "french")));
-
-    int prunedTown = ledger.PruneStaleTownSlots(baseRoster.SettlementKey, new HashSet<PersonId>(baseRoster.People.Select(p => p.Id)));
-    Check.Equal(1, prunedTown, "PruneStaleTownSlots drops only the stale slot in that settlement");
-    Check.That(ledger.TryGet(real.Id, out _) && !ledger.TryGet(staleSlotId, out _),
-        "valid resident kept while unresolvable slot in same town is pruned");
-    Check.That(ledger.TryGet(renamedTownId, out _) && ledger.TryGet(mintedId, out _),
-        "other towns and minted entries untouched by single-town prune");
-
-    int prunedWorld = ledger.PruneUnresolvable((origin, id) =>
-        origin.Kind == PersonOriginKind.TownSlot && origin.SettlementKey == baseRoster.SettlementKey && id == real.Id);
-    Check.Equal(2, prunedWorld, "PruneUnresolvable drops renamed-town slot and unresolvable notable");
-    Check.That(ledger.Count == 2 && ledger.TryGet(real.Id, out _) && ledger.TryGet(mintedId, out _),
-        "only resolvable TownSlot and Minted entries survive world prune");
-});
-
-Check.Section("PeopleLedgerCodec validates, round-trips, and rejects invalid/unsorted blobs (#11638)", () =>
-{
-    SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
-    PeopleLedgerCodec codec = new(id);
-
-    byte[] emptyBlob = codec.Encode([]);
-    Check.Equal(SaveEnvelope.HeaderBytes, emptyBlob.Length, "empty ledger encodes to 32-byte envelope with 0 payload bytes");
-    Check.Equal(0, codec.Decode(emptyBlob).Count, "empty ledger decodes to 0 entries");
-
-    PersonId p1 = TownPopulation.TownSlotId("town:Port Lee", "0,1/house-north/0");
-    PersonId p2 = TownPopulation.NotablePersonId("port-lee-factor");
-    PersonId p3 = new(0x9000_0000_0000_0005UL);
-    PersonLedgerEntry[] entries =
-    [
-        .. new[]
-        {
-            new PersonLedgerEntry(p1, PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"),
-                Vitals: PersonVitalDiff.Dead(14, (-183801.5, 4.0, 133434.25)),
-                Identity: new PersonIdentityDiff(GivenName: "Old Martin", RoleId: "keeper"),
-                Memory: new PersonMemoryDiff(true, -5, ["grudge", "met-at-quay"])),
-            new PersonLedgerEntry(p2, PersonOrigin.Notable("port-lee-factor"),
-                Location: PersonLocationDiff.Travelling("trail:keld")),
-            new PersonLedgerEntry(p3, PersonOrigin.Minted(777UL, "traveller", "spanish"),
-                Location: PersonLocationDiff.Relocated("town:Stonebridge", "1,0/inn/0")),
-        }.OrderBy(e => e.Id),
-    ];
-
-    byte[] encoded = codec.Encode(entries);
-    IReadOnlyList<PersonLedgerEntry> decoded = codec.Decode(encoded);
-    Check.That(entries.SequenceEqual(decoded), "codec round-trips TownSlot, Notable, and Minted entries identically");
-
-    // Reject empty baseline deterministic entry at codec boundary.
-    Check.Throws<InvalidOperationException>(() =>
-        codec.Encode([new PersonLedgerEntry(p1, PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"))]),
-        "codec refuses empty baseline deterministic entry");
-
-    // Reject mismatched deterministic PersonId.
-    Check.Throws<InvalidOperationException>(() =>
-        codec.Encode([new PersonLedgerEntry(new PersonId(12345UL), PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"), Vitals: PersonVitalDiff.Injured(1))]),
-        "codec refuses mismatched deterministic PersonId");
-
-    // Reject unsorted entries.
-    Check.Throws<InvalidOperationException>(() => codec.Encode([entries[1], entries[0]]),
-        "codec refuses entries out of canonical PersonId order");
-
-    // Reject non-finite death coordinates.
-    Check.Throws<InvalidOperationException>(() =>
-        codec.Encode([new PersonLedgerEntry(p1, PersonOrigin.TownSlot("town:Port Lee", "0,1/house-north/0"), Vitals: PersonVitalDiff.Dead(1, (double.NaN, 0, 0)))]),
-        "codec refuses non-finite death coordinates");
-});
-
-Check.Section("PeopleLedgerStore persists zero bytes while untouched and round-trips through ProductStore (#11638)", () =>
-{
-    string root = Path.Combine(Path.GetTempPath(), "craft-people-ledger-" + Guid.NewGuid().ToString("N"));
-    try
-    {
-        SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
-        string homeTown = "town:Port Lee";
-        string slotKey = TownPopulation.AdultSlotKey(0, 1, "house-north", 0);
-        PersonId residentId = TownPopulation.TownSlotId(homeTown, slotKey);
-        PersonOrigin origin = PersonOrigin.TownSlot(homeTown, slotKey);
-
-        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
-        host.Call(engine =>
-        {
-            using ProductStore store = new(engine);
-            PeopleLedgerStore first = new(engine, store, id);
-            first.Start();
-
-            // Saving an untouched ledger writes 0 bytes (key remains absent on disk).
-            Check.That(first.Save(), "saving untouched ledger succeeds as no-op");
-            (bool presentUntouched, int bytesUntouched) = first.Probe();
-            Check.That(!presentUntouched && bytesUntouched == 0, "untouched world writes 0 bytes for people/ledger");
-
-            // Recording a real sparse diff writes the blob; reloading restores it cleanly.
-            Check.That(first.ApplyAndSave(l => l.MarkDead(residentId, origin, day: 9, (10.5, 4.0, -22.25))),
-                "recording death diff saves ledger");
-            (bool presentAfter, int bytesAfter) = first.Probe();
-            Check.That(presentAfter && bytesAfter > SaveEnvelope.HeaderBytes, "diverged resident persists non-empty ledger");
-
-            PeopleLedgerStore reloaded = new(engine, store, id);
-            reloaded.Start();
-            Check.That(reloaded.Ledger.Count == 1 && reloaded.Ledger.IsHomeSlotSuppressed(residentId, homeTown),
-                "reloaded store restores sparse death diff and suppresses home slot");
-
-            // Clearing the diff self-prunes to 0 entries and saves cleanly so a subsequent reload stays empty.
-            Check.That(reloaded.ApplyAndSave(l => l.ClearVitals(residentId)), "clearing vitals self-prunes and saves");
-            PeopleLedgerStore afterClear = new(engine, store, id);
-            afterClear.Start();
-            Check.Equal(0, afterClear.Ledger.Count, "reloading after self-prune stays at zero entries");
-        });
-    }
-    finally
-    {
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-    }
-});
-
-Check.Section("PeopleLedger enforces the 64-tag memory boundary at mutation, codec, and store reload (#11638)", () =>
-{
-    string root = Path.Combine(Path.GetTempPath(), "craft-people-tags-" + Guid.NewGuid().ToString("N"));
-    try
-    {
-        SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
-        PeopleLedgerCodec codec = new(id);
-        string homeTown = "town:Port Lee";
-        string slotKey = TownPopulation.AdultSlotKey(0, 1, "house-north", 0);
-        PersonId residentId = TownPopulation.TownSlotId(homeTown, slotKey);
-        PersonOrigin residentOrigin = PersonOrigin.TownSlot(homeTown, slotKey);
-        PersonId siblingId = TownPopulation.TownSlotId(homeTown, TownPopulation.AdultSlotKey(0, 1, "house-north", 1));
-        PersonOrigin siblingOrigin = PersonOrigin.TownSlot(homeTown, TownPopulation.AdultSlotKey(0, 1, "house-north", 1));
-
-        string[] sixtyFour = [.. Enumerable.Range(0, PersonMemoryDiff.MaximumTags).Select(i => $"t{i:D2}")];
-        string[] sixtyFive = [.. Enumerable.Range(0, PersonMemoryDiff.MaximumTags + 1).Select(i => $"t{i:D2}")];
-
-        // 65 tags must be rejected before encoding (model validation + codec guard).
-        Check.Throws<InvalidOperationException>(() =>
-            new PersonMemoryDiff(true, 1, sixtyFive).Validate(),
-            "PersonMemoryDiff.Validate rejects 65 tags");
-        Check.Throws<InvalidOperationException>(() =>
-            codec.Encode([new PersonLedgerEntry(residentId, residentOrigin, Memory: new PersonMemoryDiff(true, 1, sixtyFive))]),
-            "PeopleLedgerCodec.Encode rejects 65 tags before writing");
-
-        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
-        host.Call(engine =>
-        {
-            using ProductStore store = new(engine);
-            PeopleLedgerStore writer = new(engine, store, id);
-            writer.Start();
-
-            Check.That(writer.ApplyAndSave(l =>
-            {
-                l.MarkInjured(siblingId, siblingOrigin, day: 4);
-                foreach (string tag in sixtyFour)
-                    l.RecordMemory(residentId, residentOrigin, met: true, standingDelta: 2, addTag: tag);
-            }), "64 distinct memory tags save cleanly");
-
-            // Re-adding an existing tag or swapping one tag out for a new tag at capacity 64 succeeds.
-            Check.That(writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t00"),
-                "re-adding duplicate tag at 64-tag limit stays valid");
-            Check.That(writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t64", removeTag: "t00"),
-                "swapping one tag at 64-tag limit succeeds");
-            Check.That(writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t00", removeTag: "t64"),
-                "swapping tag back at 64-tag limit succeeds");
-
-            // Adding a 65th distinct tag throws and leaves the existing 64-tag entry intact.
-            Check.Throws<InvalidOperationException>(() =>
-                writer.Ledger.RecordMemory(residentId, residentOrigin, addTag: "t64"),
-                "RecordMemory rejects a 65th distinct tag at mutation time");
-            Check.That(writer.Ledger.TryGet(residentId, out PersonLedgerEntry? kept)
-                && kept?.Memory?.Tags?.SequenceEqual(sixtyFour, StringComparer.Ordinal) == true,
-                "rejected 65th tag leaves existing 64-tag entry intact");
-            Check.That(writer.Save(), "saving 64-tag ledger succeeds");
-
-            // Reloading into a fresh store restores both the 64-tag resident and sibling entry without discarding the ledger.
-            PeopleLedgerStore reloaded = new(engine, store, id);
-            reloaded.Start();
-            Check.Equal(2, reloaded.Ledger.Count, "reload keeps both the 64-tag entry and sibling entry");
-            Check.That(reloaded.Ledger.TryGet(residentId, out PersonLedgerEntry? restored)
-                && restored?.Memory?.Tags?.SequenceEqual(sixtyFour, StringComparer.Ordinal) == true,
-                "64-tag memory entry round-trips intact through ProductStore");
-            Check.That(reloaded.Ledger.TryGet(siblingId, out PersonLedgerEntry? restoredSibling)
-                && restoredSibling?.Vitals?.Kind == PersonVitalKind.Injured,
-                "sibling entry survives 64-tag boundary reload");
-        });
-    }
-    finally
-    {
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-    }
-});
-
-Check.Section("PeopleLedgerStore prunes stale slots, renamed settlements, and retired notables on load and persists removal (#11638)", () =>
-{
-    string root = Path.Combine(Path.GetTempPath(), "craft-people-prune-" + Guid.NewGuid().ToString("N"));
-    try
-    {
-        SaveIdentity id = new(GeneratorVersion: 108, Seed: TestWorldSeed);
-        Settlement alder = Seated("Alder Reach", SettlementKind.Town, -50_000, 35_000, farmed: true);
-        Settlement untouched = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
-        TownSite alderSite = TownSite.For(alder, towns, Flat)!;
-        TownRoster alderRoster = TownPopulation.Resolve(TestWorldSeed, alderSite, towns, "valley:alder", culture, people);
-        IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [alder, untouched], people);
-
-        PersonRecord validResident = alderRoster.People[0];
-        WorldNotable validNotable = notables[0].Notable;
-        PersonId staleSlotId = TownPopulation.TownSlotId(alder.Key, "9,9/removed-house/0");
-        PersonId renamedTownId = TownPopulation.TownSlotId("town:Old Renamed Town", "0,0/house-north/0");
-        PersonId retiredNotableId = TownPopulation.NotablePersonId("retired-notable-old");
-        PersonId mintedId = new(0x8000_0000_0000_0042UL);
-
-        using EngineTestHost host = EngineTestHost.Create(new() { PersistenceRoot = root });
-        host.Call(engine =>
-        {
-            using ProductStore store = new(engine);
-
-            // Seed a saved ledger containing valid, minted, stale-slot, renamed-town, and retired-notable entries.
-            PeopleLedgerStore writer = new(engine, store, id);
-            writer.Start();
-            Check.That(writer.ApplyAndSave(l =>
-            {
-                l.MarkInjured(validResident.Id, PersonOrigin.TownSlot(validResident.SettlementKey, validResident.SlotKey), day: 3);
-                l.SetOffStage(validNotable.Id, PersonOrigin.Notable(validNotable.NotableId));
-                l.Upsert(new PersonLedgerEntry(mintedId, PersonOrigin.Minted(42UL, "traveller", "french"),
-                    Location: PersonLocationDiff.Travelling("trail:north")));
-                l.MarkDead(staleSlotId, PersonOrigin.TownSlot(alder.Key, "9,9/removed-house/0"), day: 2);
-                l.MarkDead(renamedTownId, PersonOrigin.TownSlot("town:Old Renamed Town", "0,0/house-north/0"), day: 2);
-                l.SetOffStage(retiredNotableId, PersonOrigin.Notable("retired-notable-old"));
-            }), "initial mixed ledger saves cleanly");
-            Check.Equal(6, writer.Ledger.Count, "initial saved ledger holds 6 entries before load-time prune");
-
-            // Load into a fresh store wired with the production CreateTargetResolver helper.
-            int townResolveCalls = 0;
-            HashSet<string> knownSettlements = new([alder.Key, untouched.Key], StringComparer.Ordinal);
-            Func<PersonOrigin, PersonId, bool> resolver = PeopleLedgerStore.CreateTargetResolver(
-                hasSettlement: knownSettlements.Contains,
-                resolveTownResidentIds: key =>
-                {
-                    townResolveCalls++;
-                    return key == alder.Key ? new HashSet<PersonId>(alderRoster.People.Select(p => p.Id)) : null;
-                },
-                resolveNotableIds: () => new HashSet<PersonId>(notables.Select(n => n.Notable.Id)));
-
-            PeopleLedgerStore loaded = new(engine, store, id);
-            int pruned = loaded.Start(resolver);
-            Check.Equal(3, pruned, "load-time reconciliation prunes stale slot, renamed town, and retired notable");
-            Check.Equal(1, townResolveCalls, "lazy resolver resolves Alder Reach once and never touches untouched settlements");
-            Check.Equal(3, loaded.Ledger.Count, "valid TownSlot, valid Notable, and Minted entries survive load-time prune");
-            Check.That(loaded.Ledger.TryGet(validResident.Id, out _)
-                && loaded.Ledger.TryGet(validNotable.Id, out _)
-                && loaded.Ledger.TryGet(mintedId, out _),
-                "preserved entries remain intact in memory");
-            Check.That(!loaded.Ledger.TryGet(staleSlotId, out _)
-                && !loaded.Ledger.TryGet(renamedTownId, out _)
-                && !loaded.Ledger.TryGet(retiredNotableId, out _),
-                "pruned entries are absent from memory");
-
-            // Reload a second time WITHOUT a resolver to verify the pruned state was persisted to disk.
-            PeopleLedgerStore persisted = new(engine, store, id);
-            persisted.Start();
-            Check.Equal(3, persisted.Ledger.Count, "persisted removal prevents pruned entries from resurrecting on next load");
-            Check.That(persisted.Ledger.TryGet(validResident.Id, out _)
-                && persisted.Ledger.TryGet(validNotable.Id, out _)
-                && persisted.Ledger.TryGet(mintedId, out _),
-                "second reload retains only valid and minted entries");
-
-            // Also verify when ALL saved entries become unresolvable on load, the empty ledger persists cleanly.
-            Check.That(persisted.ApplyAndSave(l =>
-            {
-                l.Clear();
-                l.MarkDead(renamedTownId, PersonOrigin.TownSlot("town:Old Renamed Town", "0,0/house-north/0"), day: 2);
-                l.SetOffStage(retiredNotableId, PersonOrigin.Notable("retired-notable-old"));
-            }), "all-stale ledger saves cleanly");
-
-            PeopleLedgerStore prunedAll = new(engine, store, id);
-            Check.Equal(2, prunedAll.Start(resolver), "all-stale load prunes every unresolvable entry");
-            Check.Equal(0, prunedAll.Ledger.Count, "all-stale load leaves ledger empty");
-
-            PeopleLedgerStore afterAllPruned = new(engine, store, id);
-            afterAllPruned.Start();
-            Check.Equal(0, afterAllPruned.Ledger.Count, "subsequent reload after all-stale prune stays empty");
-        });
-    }
-    finally
-    {
-        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-    }
-});
-
 static bool IsFiniteAnchor(TownAnchor anchor) =>
     double.IsFinite(anchor.WorldPos.X) && double.IsFinite(anchor.WorldPos.Y) && double.IsFinite(anchor.WorldPos.Z)
     && float.IsFinite(anchor.YawRadians);
@@ -1008,18 +650,17 @@ Check.Section("PeopleSchedulePolicy resolves time-of-day rhythms purely and dete
     TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
     TownRoster roster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
     TownAnchorSet anchors = TownAnchors.Build(portSite, towns);
-    PeopleLedger untouchedLedger = new();
 
     WorldTime night = new(Day: 3, DayFraction: 2.0 / 24.0);
     WorldTime morning = new(Day: 3, DayFraction: 10.0 / 24.0);
     WorldTime evening = new(Day: 3, DayFraction: 19.5 / 24.0);
 
     IReadOnlyList<ScheduledActivity> atNight = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, untouchedLedger, night, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+        roster, anchors, people, night, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
     IReadOnlyList<ScheduledActivity> atMorning = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, untouchedLedger, morning, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+        roster, anchors, people, morning, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
     IReadOnlyList<ScheduledActivity> atEvening = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, untouchedLedger, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+        roster, anchors, people, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
 
     // Night (02:00): every resident is sleeping indoors off-stage behind their HomeDoor.
     Check.Equal(roster.People.Count, atNight.Count, "night evaluation covers every resident");
@@ -1034,15 +675,14 @@ Check.Section("PeopleSchedulePolicy resolves time-of-day rhythms purely and dete
 
     // Evening (19:30): inn doors host evening social crowd up to inn capacity, remainder stay home indoors or work inn.
     int innCap = anchors.ByKind(TownAnchorKind.InnDoor).Count * people.Schedules.InnCapacity;
-    int eveningInnCount = atEvening.Count(a => a.Presence != PersonPresenceMode.Suppressed && a.Anchor.Kind == TownAnchorKind.InnDoor);
+    int eveningInnCount = atEvening.Count(a => a.Anchor.Kind == TownAnchorKind.InnDoor);
     Check.That(eveningInnCount > 0 && eveningInnCount <= innCap,
         $"evening inn crowd ({eveningInnCount}) must be positive and within inn capacity ({innCap})");
 
-    // Pure time-jump determinism: jumping forward and back yields identical placements and 0 ledger bytes.
+    // Pure time-jump determinism: jumping forward and back yields identical placements.
     IReadOnlyList<ScheduledActivity> atMorningAgain = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, untouchedLedger, morning, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+        roster, anchors, people, morning, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
     Check.That(atMorning.SequenceEqual(atMorningAgain), "analytical schedule evaluation must be purely deterministic across time jumps");
-    Check.Equal(0, untouchedLedger.Count, "schedule evaluation must never mutate or dirty PeopleLedger");
 });
 
 Check.Section("PeopleSchedulePolicy reads continuous EnvironmentChannels with staggered shelter onset (#11639)", () =>
@@ -1058,13 +698,13 @@ Check.Section("PeopleSchedulePolicy reads continuous EnvironmentChannels with st
     EnvironmentChannels bitterCold = new(Precipitation: 0.0, Cloud: 0.40, Wind: 0.30, Cold: 0.85, Murk: 0.05, Arcane: 0);
 
     IReadOnlyList<ScheduledActivity> inClear = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, midday, clear, PeopleShelterElapsed.Settled);
+        roster, anchors, people, midday, clear, PeopleShelterElapsed.Settled);
     IReadOnlyList<ScheduledActivity> inLightRain = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, midday, lightRain, PeopleShelterElapsed.Settled);
+        roster, anchors, people, midday, lightRain, PeopleShelterElapsed.Settled);
     IReadOnlyList<ScheduledActivity> inHeavyRain = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, midday, heavyRain, PeopleShelterElapsed.Settled);
+        roster, anchors, people, midday, heavyRain, PeopleShelterElapsed.Settled);
     IReadOnlyList<ScheduledActivity> inBitterCold = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, midday, bitterCold, PeopleShelterElapsed.Settled);
+        roster, anchors, people, midday, bitterCold, PeopleShelterElapsed.Settled);
 
     // Light rain (0.30): sensitive profiles (0.25 threshold) shelter, while hardy day-labour (0.55) and covered counters stay out.
     int lightRainSheltered = inLightRain.Count(a => a.Activity == "shelter");
@@ -1097,7 +737,7 @@ Check.Section("PeopleSchedulePolicy reads continuous EnvironmentChannels with st
     Check.Equal(1, atOneMin.RainElapsedMinutes, "1 minute into rain reports elapsed=1");
 
     IReadOnlyList<ScheduledActivity> atOnsetEval = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, oneMinuteLater, lightRain, atOneMin);
+        roster, anchors, people, oneMinuteLater, lightRain, atOneMin);
     Check.That(atOnsetEval.Any(a => a.Reason.EndsWith("-weather-linger", StringComparison.Ordinal)),
         "at 1 minute after rain onset, sensitive residents should linger before their 2..10m delay elapses");
     Check.Equal(0, atOnsetEval.Count(a => a.Activity == "shelter"),
@@ -1107,7 +747,7 @@ Check.Section("PeopleSchedulePolicy reads continuous EnvironmentChannels with st
     PeopleShelterElapsed atFifteenMin = clock.Observe(lightRain, fifteenMinutesLater);
     Check.Equal(15, atFifteenMin.RainElapsedMinutes, "15 minutes into rain reports elapsed=15");
     IReadOnlyList<ScheduledActivity> atFifteenEval = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, fifteenMinutesLater, lightRain, atFifteenMin);
+        roster, anchors, people, fifteenMinutesLater, lightRain, atFifteenMin);
     Check.That(atFifteenEval.Count(a => a.Activity == "shelter") > 0,
         "after 15 minutes of rain, sensitive residents have sheltered indoors");
 
@@ -1117,39 +757,20 @@ Check.Section("PeopleSchedulePolicy reads continuous EnvironmentChannels with st
     Check.Equal(int.MaxValue, settledOnLoad.RainElapsedMinutes, "initial observation during rain settles immediately");
 });
 
-Check.Section("PeopleSchedulePolicy enforces inn capacity overflow and PeopleLedger single-body suppression (#11639)", () =>
+Check.Section("PeopleSchedulePolicy enforces inn capacity overflow (#11639)", () =>
 {
     TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
     TownRoster roster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
     TownAnchorSet anchors = TownAnchors.Build(portSite, towns);
 
-    // Pick a subset of residents to mark Dead, Travelling, and Relocated in PeopleLedger.
-    PersonRecord deadPerson = roster.People[0];
-    PersonRecord travellingPerson = roster.People[1];
-    PersonRecord relocatedPerson = roster.People[2];
-
-    PeopleLedger ledger = new();
-    ledger.MarkDead(deadPerson.Id, PersonOrigin.TownSlot(deadPerson.SettlementKey, deadPerson.SlotKey), day: 2, (0, 10, 0));
-    ledger.SetTravelling(travellingPerson.Id, PersonOrigin.TownSlot(travellingPerson.SettlementKey, travellingPerson.SlotKey), "trail:keld");
-    ledger.Relocate(relocatedPerson.Id, PersonOrigin.TownSlot(relocatedPerson.SettlementKey, relocatedPerson.SlotKey), "town:Stonebridge");
-
     WorldTime evening = new(Day: 5, DayFraction: 19.5 / 24.0);
     EnvironmentChannels heavyStorm = new(Precipitation: 0.80, Cloud: 0.95, Wind: 0.75, Cold: 0.75, Murk: 0.30, Arcane: 0);
 
-    IReadOnlyList<ScheduledActivity> eveningActs = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, ledger, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
-    Dictionary<PersonId, ScheduledActivity> byId = eveningActs.ToDictionary(a => a.PersonId);
-
-    Check.That(byId[deadPerson.Id].Presence == PersonPresenceMode.Suppressed
-        && byId[travellingPerson.Id].Presence == PersonPresenceMode.Suppressed
-        && byId[relocatedPerson.Id].Presence == PersonPresenceMode.Suppressed,
-        "dead, travelling, and relocated residents must evaluate as Suppressed at home");
-
     // Verify storm shelter and evening inn capacity both respect the per-inn cap and overflow cleanly to home indoors.
     IReadOnlyList<ScheduledActivity> stormActs = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, ledger, new WorldTime(Day: 5, DayFraction: 10.0 / 24.0), heavyStorm, PeopleShelterElapsed.Settled);
+        roster, anchors, people, new WorldTime(Day: 5, DayFraction: 10.0 / 24.0), heavyStorm, PeopleShelterElapsed.Settled);
     int innCap = anchors.ByKind(TownAnchorKind.InnDoor).Count * people.Schedules.InnCapacity;
-    Check.That(stormActs.Count(a => a.Presence != PersonPresenceMode.Suppressed && a.Anchor.Kind == TownAnchorKind.InnDoor) <= innCap,
+    Check.That(stormActs.Count(a => a.Anchor.Kind == TownAnchorKind.InnDoor) <= innCap,
         "storm inn shelter crowd must not exceed innCapacity");
 
     // With innCapacity artificially lowered to 1, verify overflow redirects excess inn visitors back to HomeDoor.
@@ -1161,9 +782,9 @@ Check.Section("PeopleSchedulePolicy enforces inn capacity overflow and PeopleLed
         content.ReadText(PeopleCatalog.SchedulesFile).Replace("\"innCapacity\": 10", "\"innCapacity\": 1"),
         culture);
     IReadOnlyList<ScheduledActivity> tightEvening = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, tightInnCatalog, ledger, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+        roster, anchors, tightInnCatalog, evening, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
     int tightCap = anchors.ByKind(TownAnchorKind.InnDoor).Count;
-    int tightInnCount = tightEvening.Count(a => a.Presence != PersonPresenceMode.Suppressed && a.Anchor.Kind == TownAnchorKind.InnDoor);
+    int tightInnCount = tightEvening.Count(a => a.Anchor.Kind == TownAnchorKind.InnDoor);
     Check.That(tightInnCount <= tightCap, "tight innCapacity=1 must be strictly enforced");
     Check.That(tightEvening.Any(a => a.Reason.EndsWith("-inn-overflow-home", StringComparison.Ordinal) && a.Presence == PersonPresenceMode.IndoorsOffStage && a.Anchor.Kind == TownAnchorKind.HomeDoor),
         "overflowing inn visitors must fall back cleanly to IndoorsOffStage behind their HomeDoor");
@@ -1280,7 +901,7 @@ Check.Section("Multi-post buildings and EvaluateTown enforce zero duplicate outd
         {
             WorldTime t = new(Day: 3, DayFraction: hour / 24.0);
             IReadOnlyList<ScheduledActivity> acts = PeopleSchedulePolicy.EvaluateTown(
-                r, a, people, null, t, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+                r, a, people, t, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
             ScheduledActivity[] outdoors = [.. acts.Where(x => x.Presence == PersonPresenceMode.Outdoors)];
             Check.That(outdoors.Length > 0, $"{label} at {hour:F0}:00 must have outdoor residents");
 
@@ -1319,7 +940,7 @@ Check.Section("Light-rain elapsed time does not eliminate staggered onset when s
     Check.Equal(0, afterLight.SevereElapsedMinutes, "0.30 light rain must keep SevereElapsedMinutes=0");
 
     IReadOnlyList<ScheduledActivity> beforeSevere = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, AtMinute(620), lightRain, afterLight);
+        roster, anchors, people, AtMinute(620), lightRain, afterLight);
     HashSet<PersonId> unshelteredInLight = [.. beforeSevere
         .Where(a => a.Presence == PersonPresenceMode.Outdoors && a.ScheduleId is "shopkeeper" or "day-labour")
         .Select(a => a.PersonId)];
@@ -1333,7 +954,7 @@ Check.Section("Light-rain elapsed time does not eliminate staggered onset when s
     PeopleShelterElapsed atSevereStart = rainToSevere.Observe(heavyRain, AtMinute(620));
     Check.Equal(0, atSevereStart.SevereElapsedMinutes, "severe rain onset starts SevereElapsedMinutes at 0");
     IReadOnlyList<ScheduledActivity> evalSevereStart = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, AtMinute(620), heavyRain, atSevereStart);
+        roster, anchors, people, AtMinute(620), heavyRain, atSevereStart);
     Dictionary<PersonId, ScheduledActivity> byIdStart = evalSevereStart.ToDictionary(a => a.PersonId);
     Check.That(unshelteredInLight.All(id => byIdStart[id].Presence == PersonPresenceMode.Outdoors && byIdStart[id].Reason.EndsWith("-weather-linger", StringComparison.Ordinal)),
         "previously unsheltered shopkeeper/day-labour must linger at severe rain onset despite 20m prior light rain");
@@ -1343,7 +964,7 @@ Check.Section("Light-rain elapsed time does not eliminate staggered onset when s
     // Mid-window (5 minutes into severe rain): staggered transition (some newly sheltered, some still lingering).
     PeopleShelterElapsed atSevereMid = rainToSevere.Observe(heavyRain, AtMinute(625));
     IReadOnlyList<ScheduledActivity> evalSevereMid = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, AtMinute(625), heavyRain, atSevereMid);
+        roster, anchors, people, AtMinute(625), heavyRain, atSevereMid);
     Dictionary<PersonId, ScheduledActivity> byIdMid = evalSevereMid.ToDictionary(a => a.PersonId);
     int newlyShelteredMid = unshelteredInLight.Count(id => byIdMid[id].Activity == "shelter");
     int stillLingeringMid = unshelteredInLight.Count(id => byIdMid[id].Presence == PersonPresenceMode.Outdoors);
@@ -1353,7 +974,7 @@ Check.Section("Light-rain elapsed time does not eliminate staggered onset when s
     // Past max delay (15 minutes into severe rain): all previously unsheltered shopkeeper/day-labour have sheltered.
     PeopleShelterElapsed atSevereSettled = rainToSevere.Observe(heavyRain, AtMinute(635));
     IReadOnlyList<ScheduledActivity> evalSevereSettled = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, AtMinute(635), heavyRain, atSevereSettled);
+        roster, anchors, people, AtMinute(635), heavyRain, atSevereSettled);
     Dictionary<PersonId, ScheduledActivity> byIdSettled = evalSevereSettled.ToDictionary(a => a.PersonId);
     Check.That(unshelteredInLight.All(id => byIdSettled[id].Activity == "shelter"),
         "15m into severe rain all eligible shopkeeper/day-labour residents should have staggered indoors");
@@ -1365,14 +986,14 @@ Check.Section("Light-rain elapsed time does not eliminate staggered onset when s
     rainToCold.Observe(lightRain, AtMinute(620));
     PeopleShelterElapsed atColdStart = rainToCold.Observe(bitterColdWithLightRain, AtMinute(620));
     IReadOnlyList<ScheduledActivity> evalColdStart = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, AtMinute(620), bitterColdWithLightRain, atColdStart);
+        roster, anchors, people, AtMinute(620), bitterColdWithLightRain, atColdStart);
     Dictionary<PersonId, ScheduledActivity> byIdColdStart = evalColdStart.ToDictionary(a => a.PersonId);
     Check.That(unshelteredInLight.All(id => byIdColdStart[id].Presence == PersonPresenceMode.Outdoors && byIdColdStart[id].Reason.EndsWith("-weather-linger", StringComparison.Ordinal)),
         "prior light rain must not bypass staggered onset when bitter cold starts");
 
     PeopleShelterElapsed atColdSettled = rainToCold.Observe(bitterColdWithLightRain, AtMinute(635));
     IReadOnlyList<ScheduledActivity> evalColdSettled = PeopleSchedulePolicy.EvaluateTown(
-        roster, anchors, people, null, AtMinute(635), bitterColdWithLightRain, atColdSettled);
+        roster, anchors, people, AtMinute(635), bitterColdWithLightRain, atColdSettled);
     Dictionary<PersonId, ScheduledActivity> byIdColdSettled = evalColdSettled.ToDictionary(a => a.PersonId);
     Check.That(unshelteredInLight.All(id => byIdColdSettled[id].Activity == "shelter"),
         "15m into bitter cold all eligible residents should have sheltered");
@@ -1475,14 +1096,13 @@ Check.Section("TownPeopleNavigation publishes on dedicated GridId over real town
     });
 });
 
-Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & rain transitions via Engine nav, and writes 0 ledger bytes (#11640)", () =>
+Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & rain transitions via Engine nav, and leaves nothing to save (#11640)", () =>
 {
     Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
     TownSite site = TownSite.For(village, towns, Flat)!;
     TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
     Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
     Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
-    PeopleLedger ledger = new();
 
     using EngineTestHost host = EngineTestHost.Create();
     host.Call(engine =>
@@ -1491,11 +1111,12 @@ Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & ra
         UploadTownCollision(engine, session, site, towns, content, origin);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, nav, Flat, actors.Folk);
 
         // 1. Arrive at night (02:00 clear): everyone reconciles to IndoorsOffStage (0 visible).
         WorldTime night = new(Day: 1, DayFraction: 2.0 / 24.0);
-        sim.Update(site, _ => roster, ledger, night, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, night, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
         Check.Equal(1, sim.Reconciliations, "initial arrival triggers analytical reconciliation");
         Check.Equal(roster.People.Count, sim.IndoorsCount, "at 02:00 all residents reconcile to IndoorsOffStage");
         Check.Equal(0, sim.VisiblePeople().Count, "sleeping residents stay unmaterialized off-stage");
@@ -1503,7 +1124,7 @@ Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & ra
         // 2. Time-jump to early morning (05:00 clear) then advance live minute-by-minute across dawn (05:00 -> 08:30)
         //    so residents emerge from HomeDoors and walk via Engine navigation to their daytime anchors.
         WorldTime preDawn = new(Day: 1, DayFraction: 5.0 / 24.0);
-        sim.Update(site, _ => roster, ledger, preDawn, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, preDawn, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
         Check.Equal(2, sim.Reconciliations, "time jump > 5m triggers instant reconciliation");
 
         int peakWalkers = 0;
@@ -1513,7 +1134,7 @@ Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & ra
             // Step 4 seconds of walking per in-game minute (matches 20m real = 24h game -> ~0.83s/min, faster here so routes finish cleanly).
             for (int tick = 0; tick < 16; tick++)
             {
-                sim.Update(site, _ => roster, ledger, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+                sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
                 if (sim.WalkingCount > peakWalkers) peakWalkers = sim.WalkingCount;
             }
         }
@@ -1541,7 +1162,7 @@ Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & ra
             WorldTime t = new(Day: 1, DayFraction: (510.0 + minuteOffset) / 1440.0);
             for (int tick = 0; tick < 20; tick++)
             {
-                sim.Update(site, _ => roster, ledger, t, storm, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+                sim.Update(site, _ => roster, t, storm, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
             }
         }
 
@@ -1550,12 +1171,12 @@ Check.Section("TownPeopleSim reconciles arrival/time-jumps, walks live dawn & ra
         Check.Equal(0, sim.StuckRecoveries, $"rain shelter walks must complete with zero stuck recoveries (failedQueries={nav.FailedQueries}, last={nav.LastFailure})");
         Check.That(sim.LiveReadout().Contains($"active={roster.SettlementKey}", StringComparison.Ordinal), "craft.people.live readout reports active town");
 
-        // 4. Leaving active range releases sim and clears Engine navigation, writing 0 ledger bytes.
+        // 4. Leaving active range releases sim and clears Engine navigation.
         Vector3 farAway = arrival + new Vector3(5_000f, 0f, 5_000f);
-        sim.Update(site, _ => roster, ledger, new WorldTime(1, 0.5), EnvironmentChannels.Clear, farAway, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: true);
+        sim.Update(site, _ => roster, new WorldTime(1, 0.5), EnvironmentChannels.Clear, farAway, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: true);
         Check.That(sim.ActiveSite is null && sim.TotalCount == 0 && !nav.Published,
             "leaving active town range must release live residents and clear Engine navigation");
-        Check.Equal(0, ledger.Count, "active-town live walking and release must write zero bytes to PeopleLedger");
+        Check.Equal((roster.People.Count, roster.People.Count, 0), (actors.Moves.Came, actors.Moves.Went, actors.Saved), "everyone came once and went home, and a save has nothing to say of them (#12611)");
     });
 });
 
@@ -1566,7 +1187,6 @@ Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block sw
     TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
     Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
     Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
-    PeopleLedger ledger = new();
 
     // Also build a block-swapped Port Lee site (#11407) to verify clean re-activation on TownSite replacement.
     (int Column, int Row, string SwapTo)? swap = null;
@@ -1594,21 +1214,21 @@ Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block sw
         UploadTownCollision(engine, session, portSite, towns, content, origin);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
 
         // Arrive at midday clear (10:00), then step across evening transition (18:00 -> 19:00) so workers walk to inns/homes.
         WorldTime midday = new(Day: 2, DayFraction: 10.0 / 24.0);
-        sim.Update(portSite, _ => portRoster, ledger, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        sim.Update(portSite, _ => portRoster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
         Check.That(sim.OutdoorsCount > 0 && nav.LastWalkableCells > 500,
             $"Port Lee midday should have active outdoor residents and rich Engine nav mesh (outdoors={sim.OutdoorsCount}, walkable={nav.LastWalkableCells})");
 
         WorldTime duskStart = new(Day: 2, DayFraction: 17.75 / 24.0);
-        sim.Update(portSite, _ => portRoster, ledger, duskStart, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        sim.Update(portSite, _ => portRoster, duskStart, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
         for (int minuteOffset = 1; minuteOffset <= 60; minuteOffset++)
         {
             WorldTime t = new(Day: 2, DayFraction: (1065.0 + minuteOffset) / 1440.0);
             for (int tick = 0; tick < 16; tick++)
-                sim.Update(portSite, _ => portRoster, ledger, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+                sim.Update(portSite, _ => portRoster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
         }
 
         Check.That(sim.RoutesDispatched > 0 && sim.RoutesCompleted > 0,
@@ -1616,12 +1236,11 @@ Check.Section("TownPeopleSim handles Port Lee scale and TownDevelopment block sw
         Check.Equal(0, sim.StuckRecoveries,
             $"Port Lee dusk walks must finish with zero stuck recoveries (failedQueries={nav.FailedQueries}, last={nav.LastFailure})");
 
-        // Block swap replaces TownSite and bumps collision revision: sim cleanly re-activates with updated roster and zero ledger writes.
+        // Block swap replaces TownSite and bumps collision revision: sim cleanly re-activates with updated roster.
         UploadTownCollision(engine, session, swappedSite, towns, content, origin);
-        sim.Update(swappedSite, _ => swappedRoster, ledger, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 2, deltaSeconds: 0.1, enforceRange: false);
+        sim.Update(swappedSite, _ => swappedRoster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 2, deltaSeconds: 0.1, enforceRange: false);
         Check.That(ReferenceEquals(sim.ActiveSite, swappedSite) && sim.TotalCount == swappedRoster.People.Count,
             "TownDevelopment block swap must cleanly re-activate TownPeopleSim for the new TownSite");
-        Check.Equal(0, ledger.Count, "Port Lee live sim and block swap must write zero bytes to PeopleLedger");
     });
 });
 
@@ -1651,9 +1270,9 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
 
         // 1. Inn shelter -> rain clears (live transitions, zero analytical re-reconciliation):
         //    Resident enters InnDoor during heavy rain, then when rain clears must emerge from InnDoor (NOT HomeDoor).
-        TownPeopleSim shelterSim = new(towns, people, nav, Flat);
+        TownPeopleSim shelterSim = new(towns, people, nav, Flat, new TownActors().Folk);
         int startMin = 10 * 60;
-        shelterSim.Update(portSite, _ => portRoster, null, new WorldTime(3, startMin / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        shelterSim.Update(portSite, _ => portRoster, new WorldTime(3, startMin / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
         Check.Equal(1, shelterSim.Reconciliations, "initial midday arrival performs one analytical reconciliation");
 
         int minute = startMin;
@@ -1662,7 +1281,7 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
             minute = startMin + step;
             WorldTime t = new(3, minute / 1440.0);
             for (int tick = 0; tick < 28; tick++)
-                shelterSim.Update(portSite, _ => portRoster, null, t, heavyRain, arrival, 1, 0.25, enforceRange: false);
+                shelterSim.Update(portSite, _ => portRoster, t, heavyRain, arrival, 1, 0.25, enforceRange: false);
         }
 
         Check.Equal(1, shelterSim.Reconciliations, "minute-by-minute rain sheltering must not trigger analytical reconciliation");
@@ -1683,7 +1302,7 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
 
             // Clear the rain on the very next minute with dt=0 so we inspect the exact emergence position before walking steps.
             minute++;
-            shelterSim.Update(portSite, _ => portRoster, null, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
+            shelterSim.Update(portSite, _ => portRoster, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
             Check.Equal(1, shelterSim.Reconciliations, "clearing rain one minute later must stay on live transition path");
 
             ActiveTownPersonSnapshot emerged = shelterSim.AllPeople().Single(p => p.Person.Id == sheltered.Person.Id);
@@ -1696,7 +1315,7 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
 
             // Step walking until arrival and confirm clean completion with zero stuck recoveries.
             for (int tick = 0; tick < 240; tick++)
-                shelterSim.Update(portSite, _ => portRoster, null, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+                shelterSim.Update(portSite, _ => portRoster, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
             ActiveTownPersonSnapshot arrived = shelterSim.AllPeople().Single(p => p.Person.Id == sheltered.Person.Id);
             Check.Equal(TownPersonState.Anchored, arrived.State, "resident emerging from inn reaches outdoor anchor cleanly");
             Check.Equal(0, shelterSim.StuckRecoveries, "inn-to-outdoors walk finishes with zero stuck recoveries");
@@ -1705,9 +1324,9 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
         // 2. Inn occupant -> bedtime sleep at home (live transitions, zero analytical re-reconciliation):
         //    Resident currently IndoorsOffStage at InnDoor (direct evening-social -> sleep schedule) must emerge from
         //    InnDoor, walk to HomeDoor, and enter HomeDoor on arrival instead of staying off-stage.
-        TownPeopleSim bedtimeSim = new(towns, people, nav, Flat);
+        TownPeopleSim bedtimeSim = new(towns, people, nav, Flat, new TownActors().Folk);
         int eveningMin = 19 * 60 + 30;
-        bedtimeSim.Update(portSite, _ => portRoster, null, new WorldTime(4, eveningMin / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        bedtimeSim.Update(portSite, _ => portRoster, new WorldTime(4, eveningMin / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
         Check.Equal(1, bedtimeSim.Reconciliations, "initial evening arrival performs one analytical reconciliation");
 
         ActiveTownPersonSnapshot? innPatron = bedtimeSim.AllPeople()
@@ -1733,7 +1352,7 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
             {
                 WorldTime t = new(4, m / 1440.0);
                 // First tick with dt=0 catches the exact transition frame.
-                bedtimeSim.Update(portSite, _ => portRoster, null, t, EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
+                bedtimeSim.Update(portSite, _ => portRoster, t, EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
                 ActiveTownPersonSnapshot now = bedtimeSim.AllPeople().Single(p => p.Person.Id == patron.Person.Id);
 
                 if (!sawWalkHome && now.Activity == "sleep")
@@ -1752,7 +1371,7 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
                 }
 
                 for (int tick = 0; tick < 8; tick++)
-                    bedtimeSim.Update(portSite, _ => portRoster, null, t, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+                    bedtimeSim.Update(portSite, _ => portRoster, t, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
 
                 ActiveTownPersonSnapshot afterWalk = bedtimeSim.AllPeople().Single(p => p.Person.Id == patron.Person.Id);
                 prevState = afterWalk.State;
@@ -2023,9 +1642,9 @@ Check.Section("PeoplePresence loads base bundle + 1840s overlay + Mixamo clips, 
         UploadTownCollision(engine, session, site, towns, content, origin);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
         WorldTime midday = new(Day: 1, DayFraction: 10.0 / 24.0);
-        sim.Update(site, _ => roster, null, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
 
         IReadOnlyList<ActiveTownPersonSnapshot> visible = sim.VisiblePeople();
         Check.That(visible.Count > 0, "expected outdoors residents at 10:00 in Cedar Run");
@@ -2146,8 +1765,8 @@ Check.Section("PeoplePresence allocates unique ObjectIds across resident turnove
         UploadTownCollision(engine, session, site, towns, content, origin);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
-        sim.Update(site, _ => roster, null, new WorldTime(1, 10.0 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
+        sim.Update(site, _ => roster, new WorldTime(1, 10.0 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
 
         IReadOnlyList<ActiveTownPersonSnapshot> visible = sim.VisiblePeople();
         Check.That(visible.Count >= 3, "expected at least 3 visible residents in Cedar Run for turnover regression");
@@ -2322,7 +1941,7 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
     long? sampleTrailDay = null;
     for (long day = 0; day < 20; day++)
     {
-        NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, day, null);
+        NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, day);
         if (where.Kind == NotableLocationKind.AtSettlement && where.SettlementKey is not null) visitedTowns.Add(where.SettlementKey);
         if (where.Kind == NotableLocationKind.OnTrail && where.ActiveLeg is not null && where.TrailAt is not null)
             sampleTrailDay ??= day;
@@ -2333,8 +1952,8 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
 
     WorldTime morning = new(sampleTrailDay!.Value, 0.15);
     WorldTime evening = new(sampleTrailDay.Value, 0.85);
-    NotableWhereabouts startPos = WorldNotables.Locate(explorer, TestWorldSeed, morning, null);
-    NotableWhereabouts endPos = WorldNotables.Locate(explorer, TestWorldSeed, evening, null);
+    NotableWhereabouts startPos = WorldNotables.Locate(explorer, TestWorldSeed, morning);
+    NotableWhereabouts endPos = WorldNotables.Locate(explorer, TestWorldSeed, evening);
     Check.That(startPos.TrailAt is { } p0 && endPos.TrailAt is { } p1 && p1.Progress > p0.Progress
         && double.Hypot(p1.X - p0.X, p1.Z - p0.Z) > 200.0
         && trails.Walked.Trodden(p0.X, p0.Z) && trails.Walked.Trodden(p1.X, p1.Z),
@@ -2343,25 +1962,16 @@ Check.Section("WorldNotables resolves Port Lee Reckoning House figures and circu
     // Player standing near the interpolated trail coordinate sees the traveller walking right on the drawn trail; far away hides them.
     Vector3 nearRoad = new((float)startPos.TrailAt!.Value.X + 10f, (float)PadHeight, (float)startPos.TrailAt.Value.Z);
     IReadOnlyList<ActiveTownPersonSnapshot> nearTravellers = WorldNotables.TrailTravellersNear(
-        resolved, TestWorldSeed, morning, null, nearRoad, 160f, Flat, people);
+        resolved, TestWorldSeed, morning, nearRoad, 160f, Flat, people);
     ActiveTownPersonSnapshot? liveExplorer = nearTravellers.FirstOrDefault(t => t.Person.Id == explorer.Notable.Id);
     Check.That(liveExplorer is { State: TownPersonState.Walking, Activity: "stroll" }
         && trails.Walked.Trodden(liveExplorer.Value.WorldPos.X, liveExplorer.Value.WorldPos.Z),
         "TrailTravellersNear must project the active OnTrail explorer onto the drawn WalkedTrails geometry");
     IReadOnlyList<ActiveTownPersonSnapshot> farTravellers = WorldNotables.TrailTravellersNear(
-        resolved, TestWorldSeed, morning, null, nearRoad + new Vector3(10_000f, 0f, 0f), 160f, Flat, people);
+        resolved, TestWorldSeed, morning, nearRoad + new Vector3(10_000f, 0f, 0f), 160f, Flat, people);
     Check.That(farTravellers.All(t => t.Person.Id != explorer.Notable.Id),
         "TrailTravellersNear must omit travellers outside reach");
 
-    // Ledger overrides analytical notable location cleanly.
-    PeopleLedger ledger = new();
-    ledger.Relocate(chiefReckoner.Notable.Id, PersonOrigin.Notable(chiefReckoner.Spec.Id), "town:Stonebridge");
-    NotableWhereabouts relocated = WorldNotables.Locate(chiefReckoner, TestWorldSeed, day: 1, ledger);
-    Check.That(relocated.Kind == NotableLocationKind.AtSettlement && relocated.SettlementKey == "town:Stonebridge",
-        "PeopleLedger relocation overrides anchored notable home");
-    ledger.MarkDead(chiefReckoner.Notable.Id, PersonOrigin.Notable(chiefReckoner.Spec.Id), day: 2, (0, 10, 0));
-    Check.Equal(NotableLocationKind.Suppressed, WorldNotables.Locate(chiefReckoner, TestWorldSeed, day: 3, ledger).Kind,
-        "PeopleLedger death suppresses notable everywhere");
 });
 
 Check.Section("Civic/office town blocks, workplace binding, retired legacy keepers, and 3D PeoplePortraitView (#11642)", () =>
@@ -2397,7 +2007,7 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
 
     // Verify anchored Port Lee notables bind directly to reckoning-house and harbour-office work anchors (non-overlapping posts).
     IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
-    IReadOnlyList<PersonRecord> visitors = WorldNotables.VisitorsAt(portSite, portAnchors, notables, TestWorldSeed, day: 1, people, null);
+    IReadOnlyList<PersonRecord> visitors = WorldNotables.VisitorsAt(portSite, portAnchors, notables, TestWorldSeed, day: 1, people);
     PersonRecord gideon = visitors.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-chief-reckoner"));
     PersonRecord miriam = visitors.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-almanac-clerk"));
     PersonRecord mateo = visitors.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-harbour-factor"));
@@ -2421,9 +2031,9 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         UploadTownCollision(engine, session, portSite, towns, content, origin);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
         WorldTime midday = new(Day: 1, DayFraction: 10.0 / 24.0);
-        sim.Update(portSite, _ => portRoster, null, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false, notables: notables);
+        sim.Update(portSite, _ => portRoster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false, notables: notables);
 
         Check.That(sim.TotalCount > portRoster.People.Count,
             $"Port Lee live sim should include anchored notables (total={sim.TotalCount} > base={portRoster.People.Count})");
@@ -2498,7 +2108,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
     Check.That(!control.TrySetWeatherPreset("monsoon"), "unknown weather override preset is rejected");
 
     // Full real-owner integration over real PersistenceRoot:
-    // WorldConditionsModule + SurvivalRules/ProductSaveSlot + RiverStage/ProductSaveSlot + PeopleLedgerStore + TownPeopleSim
+    // WorldConditionsModule + SurvivalRules/ProductSaveSlot + RiverStage/ProductSaveSlot + TownPeopleSim
     // driven through the shared SimulationTickDriver (pause, 30x fast-forward, debug.time.step, weather override, Dispose).
     Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
     TownSite site = TownSite.For(village, towns, Flat)!;
@@ -2520,8 +2130,6 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             using ProductStore store = new(engine);
             using ProductUiPublisher ui = new(engine);
             ui.OpenStream();
-            PeopleLedgerStore ledgerStore = new(engine, store, identity);
-            ledgerStore.Start();
             WorldConditionsModule conditions = new(engine, store, identity, sky: null, () => false, ui);
             conditions.Start();
 
@@ -2536,7 +2144,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             RiverAutosaveTestModule riverModule = new(riverSlot, () => conditions.Time.Day * 24d + (conditions.Time.DayFraction * 24d));
 
             TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-            TownPeopleSim sim = new(towns, people, nav, Flat);
+            TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
 
             EnvironmentChannels? activeOverride = null;
             EnvironmentChannels CurrentWeather() => activeOverride ?? EnvironmentChannels.Clear;
@@ -2545,7 +2153,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             conditions.Pass((WorldClock.DaySeconds * (1d + (4.5 / 24d))) - (WorldClock.DaySeconds * (conditions.Time.Day + conditions.Time.DayFraction)), save: false);
 
             // Initial arrival at 04:30 clear: analytical reconciliation #1 places everyone IndoorsOffStage.
-            sim.Update(site, _ => roster, ledgerStore.Ledger, conditions.Time, CurrentWeather(), arrival, 1, 0.1, enforceRange: false);
+            sim.Update(site, _ => roster, conditions.Time, CurrentWeather(), arrival, 1, 0.1, enforceRange: false);
             Check.Equal(1, sim.Reconciliations, "initial pre-dawn arrival performs one analytical reconciliation");
             Check.Equal(roster.People.Count, sim.IndoorsCount, "all residents start asleep indoors at 04:30");
 
@@ -2554,7 +2162,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
                 control,
                 store,
                 simModules,
-                dt => sim.Update(site, _ => roster, ledgerStore.Ledger, conditions.Time, CurrentWeather(), arrival, 1, dt, enforceRange: false));
+                dt => sim.Update(site, _ => roster, conditions.Time, CurrentWeather(), arrival, 1, dt, enforceRange: false));
 
             TimeDebugModule timeDebug = new(
                 control,
@@ -2636,8 +2244,6 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             Check.Equal((false, 0), conditionsProbe.Probe(), "WorldConditions save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
             Check.Equal((false, 0), survivalSlot.Probe(), "PlayerSurvival save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
             Check.Equal((false, 0), riverSlot.Probe(), "WaterStage save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
-            Check.Equal((false, 0), ledgerStore.Probe(), "PeopleLedger save holds 0 bytes after diagnostic run (R11666-1)");
-            Check.Equal(0, ledgerStore.Ledger.Count, "PeopleLedger stays empty during diagnostic run");
 
             control.Reset();
             Check.That(control.Scale == 1d && !control.Paused && !control.FastForward && !control.ShouldSuppressSaves && control.WeatherPreset == WeatherOverridePreset.Auto,
@@ -2714,7 +2320,7 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
     for (long day = 0; day < 20; day++)
     {
         WorldTime candidate = new(day, 0.45);
-        NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, candidate, null);
+        NotableWhereabouts where = WorldNotables.Locate(explorer, TestWorldSeed, candidate);
         if (where.Kind == NotableLocationKind.OnTrail && where.TrailAt is TrailPosition tp)
         {
             trailTime = candidate;
@@ -2750,23 +2356,15 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
         UploadTownCollision(engine, session, site, towns, content, origin, barrier);
 
         TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
-        TownPeopleSim sim = new(towns, people, nav, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
 
-        // Suppress one resident via a temporary ledger so Suppressed state beacons are exercised without touching gameplay presence (#11668 R11668-2).
-        PersonRecord suppressedResident = roster.People[0];
-        PeopleLedger overlayLedger = new();
-        overlayLedger.Upsert(new PersonLedgerEntry(
-            suppressedResident.Id,
-            PersonOrigin.TownSlot(roster.SettlementKey, suppressedResident.SlotKey),
-            Vitals: PersonVitalDiff.Dead(2)));
-
-        // Start at 06:00 clear so we have a mix of Suppressed, IndoorsOffStage, Anchored, and live Walking residents (via dawn steps).
+        // Start at 06:00 clear so we have a mix of IndoorsOffStage, Anchored, and live Walking residents (via dawn steps).
         WorldTime clock = new(Day: 2, DayFraction: 6.0 / 24.0);
-        sim.Update(site, _ => roster, overlayLedger, clock, EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, clock, EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
         for (int step = 0; step < 90; step++)
         {
             clock = WorldClock.Advance(clock, 0.25);
-            sim.Update(site, _ => roster, overlayLedger, clock, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+            sim.Update(site, _ => roster, clock, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
             if (sim.WalkingCount > 0 && sim.AnchoredCount > 0 && sim.IndoorsCount > 0) break;
         }
 
@@ -2777,19 +2375,15 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
             for (int step = 0; step < 80 && (sim.WalkingCount == 0 || sim.IndoorsCount == 0); step++)
             {
                 clock = WorldClock.Advance(clock, 0.25);
-                sim.Update(site, _ => roster, overlayLedger, clock, rain, arrival, 1, 0.25, enforceRange: false);
+                sim.Update(site, _ => roster, clock, rain, arrival, 1, 0.25, enforceRange: false);
             }
         }
-
-        Check.Equal(1, sim.SuppressedCount, "ledger-suppressed resident enters TownPersonState.Suppressed");
-        Check.That(sim.VisiblePeople().All(v => v.Person.Id != suppressedResident.Id),
-            "suppressed resident remains excluded from VisiblePeople gameplay presence");
 
         List<OverlaySetRequest> captured = [];
         DebugOverlayHost overlayHost = new(captured.Add);
         WorldTime overlayTime = trailTime!.Value;
         foreach (IDebugOverlayLayer layer in PeopleDebugOverlays.CreateLayers(
-            () => sim, () => trails, () => notables, () => TestWorldSeed, () => overlayTime, () => overlayLedger, Flat, people))
+            () => sim, () => trails, () => notables, () => TestWorldSeed, () => overlayTime, Flat, people))
         {
             overlayHost.Register(layer);
         }
@@ -2814,11 +2408,6 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
             $"people.actors emits finite beacons/routes/door badges (count={actorItems.Length})");
         Check.That(actorItems.Any(i => i.Shape == OverlayShape.Segment) && actorItems.Any(i => i.Shape == OverlayShape.Label),
             "people.actors emits segments (beacons/routes) and labels");
-        Check.That(actorItems.Any(i => i.Shape == OverlayShape.Label
-            && i.Text.Contains(suppressedResident.FullName, StringComparison.Ordinal)
-            && i.Text.Contains("suppressed", StringComparison.Ordinal)),
-            "people.actors renders a distinct suppressed-state beacon and label for Suppressed residents (R11668-2)");
-
         Check.That(anchorsReq.Items.Length >= sim.ActiveAnchors!.All.Count && anchorsReq.Items.ToArray().All(IsFiniteOverlay),
             $"people.anchors emits finite geometry for all town anchors (items={anchorsReq.Items.Length})");
         Check.That(anchorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.WireBox),
@@ -3019,9 +2608,8 @@ Check.Section("Stepped multi-tier Alder Reach (@10/@9/@8 terrace-steps) navigate
 
         // 2. Run live sim across dawn (06:30), work (10:30), heavy rain shelter, and clear recovery:
         //    verify 0 stuck recoveries, zero co-located anchored stacking (< 0.35m), and Counter keepers stay pinned.
-        TownPeopleSim sim = new(towns, people, nav, SteppedGroundAt);
-        PeopleLedger ledger = new();
-        void AssertNoAnchoredStackingAndCountersPinned(string stage)
+        TownPeopleSim sim = new(towns, people, nav, SteppedGroundAt, new TownActors().Folk);
+            void AssertNoAnchoredStackingAndCountersPinned(string stage)
         {
             ActiveTownPersonSnapshot[] anchored = [.. sim.VisiblePeople().Where(p => p.State == TownPersonState.Anchored)];
             for (int i = 0; i < anchored.Length; i++)
@@ -3044,10 +2632,10 @@ Check.Section("Stepped multi-tier Alder Reach (@10/@9/@8 terrace-steps) navigate
         }
 
         // Reconcile at 06:30 (dawn shrine worshippers + household door pairs) and 10:30 (multi-post inn/mill/counter workers).
-        sim.Update(site, _ => roster, ledger, new WorldTime(1, 6.5 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, new WorldTime(1, 6.5 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
         AssertNoAnchoredStackingAndCountersPinned("06:30 reconcile");
 
-        sim.Update(site, _ => roster, ledger, new WorldTime(1, 10.5 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+        sim.Update(site, _ => roster, new WorldTime(1, 10.5 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
         AssertNoAnchoredStackingAndCountersPinned("10:30 reconcile");
         Check.That(sim.VisiblePeople().Any(p => p.TargetAnchor.Kind == TownAnchorKind.Counter),
             "Alder Reach at 10:30 must include at least one active Counter keeper");
@@ -3058,7 +2646,7 @@ Check.Section("Stepped multi-tier Alder Reach (@10/@9/@8 terrace-steps) navigate
         {
             WorldTime t = new(1, (630.0 + minuteOffset) / 1440.0);
             for (int tick = 0; tick < 20; tick++)
-                sim.Update(site, _ => roster, ledger, t, storm, arrival, 1, 0.25, enforceRange: false);
+                sim.Update(site, _ => roster, t, storm, arrival, 1, 0.25, enforceRange: false);
         }
 
         Check.Equal(0, sim.StuckRecoveries, $"Alder Reach stepped rain shelter must have 0 stuck recoveries ({nav.Readout()})");
@@ -3068,7 +2656,7 @@ Check.Section("Stepped multi-tier Alder Reach (@10/@9/@8 terrace-steps) navigate
         {
             WorldTime t = new(1, (630.0 + minuteOffset) / 1440.0);
             for (int tick = 0; tick < 20; tick++)
-                sim.Update(site, _ => roster, ledger, t, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
+                sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, 1, 0.25, enforceRange: false);
         }
 
         Check.Equal(0, sim.StuckRecoveries, $"Alder Reach stepped clear recovery must have 0 stuck recoveries ({nav.Readout()})");
@@ -3221,7 +2809,7 @@ Check.Section("Villages and hamlets expose garden, outdoor craft workpost, and g
         foreach (double hour in new[] { 9.5, 14.5 })
         {
             IReadOnlyList<ScheduledActivity> acts = PeopleSchedulePolicy.EvaluateTown(
-                r, a, people, null, new WorldTime(3, hour / 24.0), EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+                r, a, people, new WorldTime(3, hour / 24.0), EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
             ScheduledActivity[] outdoors = [.. acts.Where(x => x.Presence == PersonPresenceMode.Outdoors)];
             Check.That(outdoors.Length > 0, $"{label} at {hour:F1}h must have outdoor residents");
             int strollCount = outdoors.Count(x => x.Anchor.Kind == TownAnchorKind.StreetStroll);
@@ -3296,7 +2884,7 @@ Check.Section("Institutional austere culture, resident Reckoners on offices/sign
     // Port Lee's resident Reckoning House clerk must stand at a distinct workplace position from both Gideon (chief) and Miriam (assistant) (R11727-4).
     TownAnchorSet portAnchors11727 = TownAnchors.Build(portSite, towns, 0);
     IReadOnlyList<ResolvedNotable> portNotables11727 = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
-    IReadOnlyList<PersonRecord> portVisitors11727 = WorldNotables.VisitorsAt(portSite, portAnchors11727, portNotables11727, TestWorldSeed, day: 1, people, null);
+    IReadOnlyList<PersonRecord> portVisitors11727 = WorldNotables.VisitorsAt(portSite, portAnchors11727, portNotables11727, TestWorldSeed, day: 1, people);
     PersonRecord gideon11727 = portVisitors11727.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-chief-reckoner"));
     PersonRecord miriam11727 = portVisitors11727.First(v => v.Id == TownPopulation.NotablePersonId("port-lee-almanac-clerk"));
     PersonRecord clerk11727 = portReckoners.First(r => r.Work is { Slot: "reckoning-house" });

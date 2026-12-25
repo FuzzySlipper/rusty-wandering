@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Sky;
@@ -18,7 +19,7 @@ namespace CraftSurvive.Game.Modules.Actors;
 /// <summary>
 /// Everyone in the world who can be hurt or lost, by Rusty Worlds' actors (#12607): the ledger of what has happened to them,
 /// the roster of who is here, the one way to be harmed, the one save that keeps it, and the one place that pays for a kill.
-/// The animals are such actors, those that graze and those that hunt (#12608), and so is the player.
+/// The animals are such actors, those that graze and those that hunt (#12608), the people of the towns (#12611), and the player.
 ///
 /// It keeps time by the world's clock, in seconds of play, and runs before anyone who moves or strikes: whoever is hurt
 /// heals, and whoever was sent off or called comes and goes. What an animal is like comes from <see cref="WildlifeActors"/>,
@@ -28,9 +29,6 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 {
     /// <summary>The land with the caves beneath it, which the player walks into: one ground, by its world metres.</summary>
     internal const string Land = "land";
-
-    /// <summary>Someone who walks is stood where they have got to each time they are this much further on.</summary>
-    internal const float StandEveryMetres = 0.5f;
 
     /// <summary>A separate space that nobody but the player is ever in.</summary>
     private const string Apart = "apart";
@@ -102,6 +100,9 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>What an animal is like, once the wildlife has read its kinds.</summary>
     internal WildlifeActors? Wildlife { get; set; }
 
+    /// <summary>Who the people of the towns are, once there are towns.</summary>
+    internal TownFolk? Folk { get; set; }
+
     /// <summary>How long someone takes to heal from almost nothing, in days: endless for none at all, as a test may want.</summary>
     internal double HealingDays { get; set; } = DaysToHeal;
 
@@ -161,21 +162,10 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     internal string PlaceOf(CreatureSpace space) => space == walking ? Land : space.Name;
 
     /// <summary>These come now, each as hurt as they are by today, to where somebody has found a place for them.</summary>
-    internal Actor[] Call(string place, IReadOnlyCollection<Placing> there)
-    {
-        Roster.Belong(place, there);
-        Roster.Step(Roster.Now);
-        return [.. there.Select(one => Roster.TryGet(Ledger.Know(one.Who), out Actor? actor) ? actor
-            : throw new InvalidOperationException($"{one.Who.Name}/{one.Who.Seed} was called and didn't come"))];
-    }
+    internal Actor[] Call(string place, IReadOnlyCollection<Placing> there) => Roster.Call(Ledger, place, there);
 
     /// <summary>These go home now, each as hurt as they are, and may be called again at once.</summary>
-    internal void SendHome(IReadOnlyCollection<ActorId> those)
-    {
-        if (those.Count == 0) return;
-        foreach (ActorId who in those) Roster.Send(who, null);
-        Roster.Step(Roster.Now);
-    }
+    internal void SendHome(IReadOnlyCollection<ActorId> those) => Roster.SendHome(those);
 
     /// <summary>Test aid: leaves someone here so many points of health, and at least one.</summary>
     internal void SetHealth(ActorId who, int points)
@@ -244,13 +234,13 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             return;
         }
 
-        if (origin.Kind != OriginKind.Born) throw new InvalidOperationException($"nobody knows what {origin.Name} is like");
-        (Wildlife ?? throw new InvalidOperationException("the wildlife has not started")).Make(actor, origin, kept);
+        if (origin.Kind == OriginKind.Born) (Wildlife ?? throw new InvalidOperationException("the wildlife has not started")).Make(actor, origin, kept);
+        else (Folk ?? throw new InvalidOperationException("the towns have not started")).Make(actor, origin);
     }
 
     ActorChanges? IActorMaker<ActorChanges, string>.Read(ActorId who, Actor actor, ActorOrigin origin)
     {
-        if (who == Player) return null;
+        if (!Heals(who, actor)) return null;
         Track health = HealthOf(actor);
         int? left = health.Current < health.MaximumValue ? (int)health.Current : null;
         UsedUp? used = actor.TryGet(out Reserve? reserve) ? reserve.Missing(Roster.Now) : null;
@@ -335,9 +325,12 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         else Roster.Send(Player, Whereabouts.At(new Spot(place, feet, player.YawRadians)));
     }
 
+    /// <summary>Whether time heals someone: the player has rules of their own for it, and nothing can hurt a townsperson yet.</summary>
+    private bool Heals(ActorId who, Actor actor) => who != Player && !actor.Has<Townsperson>();
+
     private void Remember(ActorId who, Actor actor)
     {
-        if (who == Player) return;
+        if (!Heals(who, actor)) return;
         Track health = HealthOf(actor);
         if (health.Current < health.MaximumValue && !hurt.Contains(who)) hurt.Add(who);
     }
@@ -364,7 +357,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>Gives an animal the whole points of health that a stretch of time brings, so many whether it comes in one piece or in many.</summary>
     private void Heal(ActorId who, Actor actor, double from, double to)
     {
-        if (who == Player || Ledger.FateOf(who) == Fate.Dead) return;
+        if (!Heals(who, actor) || Ledger.FateOf(who) == Fate.Dead) return;
         double each = HealthOf(actor).MaximumValue / (HealingDays * WorldClock.DaySeconds);
         double points = Math.Floor(to * each) - Math.Floor(from * each);
         if (points > 0 && Harm.Heal(who, points, "time").Amount > 0) changed = true;

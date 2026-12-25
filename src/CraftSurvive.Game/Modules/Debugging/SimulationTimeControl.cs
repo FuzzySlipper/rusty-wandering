@@ -21,7 +21,7 @@ internal enum WeatherOverridePreset
 /// Sub-steps fast-forward and explicit <c>debug.time.step</c> advances into bounded slices
 /// (<see cref="MaxSubStepSeconds"/> &lt;= 0.25 s, ~0.3 in-game minutes per slice) so <c>TownPeopleSim</c>
 /// stays on its live Engine-navigation walking and staggered weather-sheltering path instead of snapping
-/// through analytical time-jump reconciliation. Writes zero bytes to saves or <c>PeopleLedger</c>.
+/// through analytical time-jump reconciliation. Writes zero bytes to saves.
 /// </summary>
 internal sealed class SimulationTimeControl
 {

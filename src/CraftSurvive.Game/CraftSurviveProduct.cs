@@ -191,8 +191,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // A continent's expedition starts at its sea port (#9895); a world without one at the spawn column.
         LocateTowns();
         worldNotables = null;
-        peopleLedger = new Modules.People.PeopleLedgerStore(context.Engine, store, terrain.SaveIdentity);
-        peopleLedger.Start(CreateLoadedLedgerResolver());
         System.Numerics.Vector2 start = StartColumn();
         player = new PlayerController(context.Engine, terrain, frame, store, ui, cues, start);
         pieces = new BuildPieceModule(context.Engine, context.Content, store, terrain, frame, cues);
@@ -617,7 +615,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleLedgerReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(new DebugOverlayDebugModule(debugOverlays, () => worldBuilt ? CurrentOverlayContext() : null)));

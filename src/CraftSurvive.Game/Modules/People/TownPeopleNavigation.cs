@@ -50,7 +50,7 @@ internal sealed class TownPeopleNavigation
     // Human adult capsule matching CraftSurvive's player proportions so streets, ramps, piers, and doorway approaches agree.
     private const float HumanStandingHeight = 1.75f;
     private const float HumanCrouchedHeight = 1.0f;
-    private const float HumanCapsuleRadius = 0.30f;
+    internal const float HumanCapsuleRadius = 0.30f;
     private const float HumanContactSkin = 0.015f;
     private const float HumanMaxSlopeDegrees = 50f;
     private const float HumanMaxStepHeight = 1.05f;
