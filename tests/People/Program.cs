@@ -230,7 +230,7 @@ if (args is ["cost"])
     return 0;
 }
 
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "903283B921B559A8"), ("H-port-lee", 0, "3B7878CCA1BA507D") })
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "1F3463695E91774B"), ("H-port-lee", 0, "B17BA5D6DB05CBCF") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -257,7 +257,7 @@ Check.Section("I: the explorers are where they always were, each hour for a mont
         record.Step(time, explorers.Select(one => PeopleRecord.Explorer(one, WorldNotables.Locate(one, TestWorldSeed, time, null))));
     }
 
-    record.End("A502462CAF83AE21");
+    record.End("A4C4D58D1150DCAA");
 });
 
 if (args is ["record"]) return Check.Finish("People");

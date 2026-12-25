@@ -24,7 +24,7 @@ internal sealed class PeopleRecord(string run)
         string hour = string.Create(CultureInfo.InvariantCulture, $"day {time.Day} {Math.Floor(time.DayFraction * 24d):00} h");
         foreach ((string who, (double X, double Y, double Z)? at, string what) in people.OrderBy(one => one.Who, StringComparer.Ordinal).Prepend((Clock, null, hour)))
         {
-            now.Add(who);
+            if (!now.Add(who)) throw new InvalidOperationException($"Two people are called {who}.");
             string looks = at is (double x, double y, double z) ? $"{Recording.Metres(x)} {Recording.Metres(y)} {Recording.Metres(z)}{Between}{what}" : what;
             if (seen.TryGetValue(who, out string? was) && was == looks) continue;
             seen[who] = looks;
@@ -42,7 +42,10 @@ internal sealed class PeopleRecord(string run)
 
     internal void End(string always) => recording.End(always);
 
-    /// <summary>State, facing, the doorway they are in, the spot they are at or going to, and what they are about.</summary>
+    /// <summary>
+    /// Their name and home, and then: state, facing, the doorway they are in, the spot they are at or going to, and what they are
+    /// about, which shows in how they walk and stand.
+    /// </summary>
     internal static (string Who, (double X, double Y, double Z)? At, string What) Townsperson(ActiveTownPersonSnapshot person)
     {
         (string state, string door) = person.State switch
@@ -52,18 +55,15 @@ internal sealed class PeopleRecord(string run)
             TownPersonState.Anchored => ("there", "-"),
             _ => ("walking", "-"),
         };
-        return (Who(person.Person.Id, person.Person.FullName), (person.WorldPos.X, person.WorldPos.Y, person.WorldPos.Z),
+        return ($"{person.Person.FullName}, {person.Person.SlotKey}", (person.WorldPos.X, person.WorldPos.Y, person.WorldPos.Z),
             $"{state} {Degrees(person.YawRadians)} {door} {person.TargetAnchor.Id} {person.Activity}");
     }
 
     /// <summary>The town they are in, or the trail with the place on it and the way they face.</summary>
-    internal static (string Who, (double X, double Y, double Z)? At, string What) Explorer(ResolvedNotable explorer, NotableWhereabouts at)
-    {
-        string who = Who(explorer.Notable.Id, explorer.Notable.FullName);
-        return at.TrailAt is TrailPosition on
-            ? (who, (on.X, 0d, on.Z), $"{at.TrailLabel} {Degrees(on.YawRadians)}")
-            : (who, null, at.SettlementKey ?? "nowhere");
-    }
+    internal static (string Who, (double X, double Y, double Z)? At, string What) Explorer(ResolvedNotable explorer, NotableWhereabouts at) =>
+        at.TrailAt is TrailPosition on
+            ? (explorer.Notable.FullName, (on.X, 0d, on.Z), $"{at.TrailLabel} {Degrees(on.YawRadians)}")
+            : (explorer.Notable.FullName, null, at.SettlementKey ?? "nowhere");
 
     /// <summary>
     /// Compares two written runs by how everyone was at each step, not by their lines: a place that rounds the other way is then no
@@ -100,9 +100,6 @@ internal sealed class PeopleRecord(string run)
             $"{differs.Count} differ, at {stepsApart} steps. Where all else is the same, places are at most {most.Metres:F2} m apart and facings {most.Degrees:F0} degrees."));
         return (stepsApart, string.Join('\n', report));
     }
-
-    /// <summary>A person's name, after enough of their id to tell two of the same name apart.</summary>
-    private static string Who(PersonId id, string name) => $"{id.ShortHex[..8]} {name}";
 
     private static string Degrees(double radians) =>
         string.Create(CultureInfo.InvariantCulture, $"{Facing}{(((int)Math.Round(radians * 180d / Math.PI) % 360) + 360) % 360}");
