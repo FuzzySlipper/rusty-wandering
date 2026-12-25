@@ -116,8 +116,10 @@ internal static class HotbarAndPackRuns
         });
         session.StepPlay(InputEvents.UiAction("""{"action":"select","slot":0}"""));
         Log("bound-with-torch");
-        Check.That(DescribeBindings().Contains("0:action/light:ok", StringComparison.Ordinal),
-            "bound light action projects usable once carrying a torch");
+        // R12729-1: with a torch in pack and no reachable surface aimed, Hotbar.Look accurately transitions from
+        // "Carrying no torch" to the catalog's surface refusal instead of erroneously claiming usable=true.
+        Check.That(DescribeBindings().Contains("0:action/light:no(Nothing within reach to place the torch on.)", StringComparison.Ordinal),
+            "bound light action switches from missing-torch to surface refusal once carrying a torch with no aimed surface (R12729-1)");
 
         // 3. Move onto a bound hotbar slot clears its non-item binding (#11784 R11784-8).
         session.StepPlay(InputEvents.UiAction("""{"action":"move","from":15,"to":1,"count":0}"""));
@@ -156,7 +158,9 @@ internal static class HotbarAndPackRuns
         Check.Equal(0, session.Inventory.Selected, "Restart resets selected hotbar slot to 0");
         Check.Equal("none", DescribeBindings(), "Restart clears all hotbar bindings");
 
-        rec.End("E105979257EAD9F8");
+        // Step 5 (#12729 R12729-1): E105979257EAD9F8 -> AF76392F92A2E15B (unified preview/execution eligibility:
+        // Steady Footing dims at full stamina and Place Light keeps its catalog no-reachable-surface refusal).
+        rec.End("AF76392F92A2E15B");
     }
 
     internal static void SpendOrderAndPackUse(Stage stage)
@@ -261,7 +265,7 @@ internal static class HotbarAndPackRuns
             "empty hotbar slot refuses cleanly");
 
         // Step 2 (#12727): 98B1E7B24947E065 -> E2B0A41EDFDDF5B3 (starting pack Pickaxe + BlacksmithHammer).
-        // Step 5 (#12729): E2B0A41EDFDDF5B3 -> F9D54D9A52A90B14 (Patch's settled shared Hotbar ByKind/DoesAtOnce default: Digit1..4 act at once on consumables).
-        rec.End("F9D54D9A52A90B14");
+        // Step 5 (#12729): E2B0A41EDFDDF5B3 -> BAFB41BA231089D5 (Patch's settled shared Hotbar ByKind/DoesAtOnce default + live passive usability projection R12729-2).
+        rec.End("BAFB41BA231089D5");
     }
 }

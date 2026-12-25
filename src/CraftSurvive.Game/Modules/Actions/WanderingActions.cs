@@ -59,6 +59,7 @@ internal sealed class WanderingActionBindings
     internal Func<string, string?>? WouldRefuseItem { get; init; }
     internal Func<string, string?>? CastFormula { get; init; }
     internal Func<string, string?>? WouldRefuseFormula { get; init; }
+    internal Func<IEnumerable<string>>? FormulaChoices { get; init; }
     internal Func<string, string?>? UseTechnique { get; init; }
     internal Func<string, string?>? WouldRefuseTechnique { get; init; }
     internal Func<int, bool>? SelectCombatWeapon { get; init; }
@@ -95,6 +96,7 @@ internal sealed class WanderingActions : IDisposable
     internal const string NothingToUndoRefusal = "Nothing to undo.";
     internal const string StillSwingingRefusal = "Still swinging.";
     internal const string SizedHotbarBindRefusal = "Sized placement requests cannot be bound to the hotbar.";
+    internal const string NonBindableHotbarActionRefusal = "Hotbar controls cannot be bound to a hotbar slot.";
 
     private const int MinDimension = 1;
     private const int MaxDimension = 8;
@@ -477,7 +479,7 @@ internal sealed class WanderingActions : IDisposable
         })
         {
             On = ActsOn.AChoice,
-            Choices = static () => ["composed", "spark", "ward", "flare", "mend", "frost", "gale"],
+            Choices = () => bindings.FormulaChoices?.Invoke() ?? ["composed"],
             Refuses = asked => bindings.WouldRefuseFormula?.Invoke(asked.To ?? "composed") is string why
                 ? new Refusal(RefusalKind.AgainstTheRules, why)
                 : null,
@@ -710,6 +712,14 @@ internal sealed class WanderingActions : IDisposable
         useKey.LetGo();
         presses.Forget();
     }
+
+    /// <summary>
+    /// True when <paramref name="actionName"/> is a hotbar dispatcher/meta action (such as <c>hotbar-use</c>)
+    /// that must never be bound to a hotbar slot to prevent self-recursion (#12729 R12729-3).
+    /// </summary>
+    internal static bool IsNonBindableHotbarAction(string? actionName) =>
+        !string.IsNullOrWhiteSpace(actionName) && actionName.Trim().ToLowerInvariant() is
+            "hotbar-use" or "hotbar-select" or "hotbar-next" or "hotbar-prev" or "hotbar-bind" or "hotbar";
 
     /// <summary>
     /// True when <paramref name="words"/> is a sized placement request (such as <c>place 3x3 floor</c> or

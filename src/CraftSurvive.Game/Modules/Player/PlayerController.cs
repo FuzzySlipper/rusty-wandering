@@ -1641,11 +1641,18 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Stamina regained when bracing with the Steady Footing technique (#11785 R11785-9).</summary>
     internal const float SteadyFootingStamina = 12f;
 
+    /// <summary>Shared eligibility check for Steady Footing used identically by hotbar preview and execution (#12729 R12729-1).</summary>
+    internal string? WouldRefuseSteadyFooting()
+    {
+        if (Stamina.Numbed) return "steady footing refused: stamina is numbed";
+        if (Stamina.Full) return "steady footing refused: stamina is already full";
+        return null;
+    }
+
     /// <summary>Braces stance to recover stamina and break exhaustion (#11785 R11785-9).</summary>
     internal (bool Applied, string Message) SteadyFooting()
     {
-        if (Stamina.Numbed) return (false, "steady footing refused: stamina is numbed");
-        if (Stamina.Full) return (false, "steady footing refused: stamina is already full");
+        if (WouldRefuseSteadyFooting() is string refusal) return (false, refusal);
         float gained = Stamina.Recover(SteadyFootingStamina);
         ui.PublishPlayer(ToUiFacts());
         return (true, $"steady footing: braced stance (+{Math.Round(gained)} stamina)");

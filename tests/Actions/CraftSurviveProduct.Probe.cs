@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
 
 namespace CraftSurvive.Game;
 
@@ -36,6 +37,10 @@ public sealed partial class CraftSurviveProduct
 
     internal TerrainWorld ProbeTerrain => terrain;
 
+    internal ProductStore ProbeStore => store;
+
+    internal IEngineContext ProbeEngine => engine;
+
     internal ProductUiPublisher ProbeUi => ui;
 
     internal ObserverCamera ProbeObserverCamera => observerCamera;
@@ -58,4 +63,6 @@ public sealed partial class CraftSurviveProduct
     internal void ProbeExitObserver() => observerCamera.Reset(() => player.ActivateCamera());
 
     internal void ProbeSetWorldTimePaused(bool pausedState) => simulationTime.TrySetScale(pausedState ? 0d : 1d);
+
+    internal void ProbeSetMapOpen(bool open) => mapOpen = open;
 }

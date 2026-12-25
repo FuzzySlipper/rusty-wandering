@@ -3,11 +3,15 @@ using System.Text.Json;
 using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Combat;
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using RustyWorlds.Hotbars;
 using RustyWorlds.Playing;
 
 namespace CraftSurvive.Game.Tests;
@@ -75,6 +79,54 @@ internal static class Step5Runs
         Check.Equal("technique", harness.Product.ProbeActions.SharedHotbar[5]?.Do, "technique binding survives save/load");
         Check.Equal("rest", harness.Product.ProbeActions.SharedHotbar[6]?.Do, "field action binding survives save/load");
         Check.Equal(4, harness.Product.ProbeInventory.Selected, "chosen hotbar slot survives save/load (#12729)");
+
+        // 3b. R12729-3: Binding 'hotbar-use' (hotbar meta/dispatcher action) is refused at bind time AND a
+        //     loaded save containing a self-referential 'hotbar-use' entry refuses cleanly at preview & execution with zero recursion!
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":7,"kind":"words","id":"hotbar-use"}"""));
+        Check.That(harness.Product.ProbeActions.SharedHotbar[8] is null,
+            "binding words 'hotbar-use' is rejected at bind time (R12729-3)");
+        Check.That(harness.Product.ProbeActions.Readout().Contains(WanderingActions.NonBindableHotbarActionRefusal, StringComparison.Ordinal),
+            $"refused 'hotbar-use' bind explains why (got '{harness.Product.ProbeActions.Readout()}', R12729-3)");
+        // Defense-in-depth: persist a tampered/pre-existing HotbarState containing `hotbar-use` in slot 7, restore it, select slot 7, press R.
+        harness.Call(p =>
+        {
+            HotbarState beforeTamper = p.ProbeActions.SharedHotbar.Save();
+            Asked?[] places = new Asked?[InventorySlots.HotbarSlots];
+            for (int i = 0; i < Math.Min(places.Length, beforeTamper.Places.Count); i++) places[i] = beforeTamper.Places[i];
+            places[7] = new Asked("hotbar-use");
+            ProductSaveSlot<HotbarState> rawSlot = new(p.ProbeEngine, p.ProbeStore, SaveManifest.PlayerHotbar, new HotbarCodec(p.ProbeTerrain.SaveIdentity));
+            _ = rawSlot.Restore();
+            Check.That(rawSlot.Save(new HotbarState(places, 8)), $"saved synthetic self-referential hotbar state for R12729-3 ({rawSlot.LastFailure})");
+            p.ProbeActions.RestoreHotbarNow();
+            Check.That(p.ProbeActions.SharedHotbar.Look(8).WhyNot is not null,
+                "Hotbar.Look refuses a restored self-referential hotbar-use entry (R12729-3)");
+        });
+        harness.Update(InputEvents.UiAction("""{"action":"select","slot":7}"""));
+        harness.Update(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
+        Check.That(harness.Product.ProbeActions.Readout().Contains(WanderingActions.NonBindableHotbarActionRefusal, StringComparison.Ordinal),
+            $"executing restored self-referential hotbar-use refuses cleanly with zero recursion (got '{harness.Product.ProbeActions.Readout()}', R12729-3)");
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":7,"kind":"empty"}"""));
+
+        // 3d. R12729-4: Binding a non-item action onto an item-occupied hotbar slot resolves occupancy BEFORE accepting!
+        harness.Call(p =>
+        {
+            p.ProbeInventory.Grant("cloth", 2);
+            int clothSlot = p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.Cloth).Slot;
+            if (clothSlot != 8) p.ProbeInventory.Move(clothSlot, 8, 0);
+        });
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":8,"kind":"action","id":"rest"}"""));
+        Check.Equal("rest", harness.Product.ProbeActions.SharedHotbar[9]?.Do,
+            "binding 'rest' onto item-occupied slot 8 succeeds and stays bound (R12729-4)");
+        Check.That(harness.Product.ProbeInventory.Count(ItemCatalog.Cloth) == 2
+            && !harness.Product.ProbeInventory.Held().Any(c => c.Slot == 8),
+            "preexisting item in slot 8 was moved cleanly to a free pack slot (R12729-4)");
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> afterOccupiedBind = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Check.Equal("action", afterOccupiedBind[8].Kind, "slot 8 projects 'action' immediately after binding over occupied slot (R12729-4)");
+        Check.Equal("rest", afterOccupiedBind[8].Id, "slot 8 projects 'rest' immediately after binding over occupied slot (R12729-4)");
+        harness.Call(p => p.ProbeActions.RestoreHotbarNow());
+        Check.Equal("rest", harness.Product.ProbeActions.SharedHotbar[9]?.Do,
+            "'rest' binding over occupied slot survives save/reload (R12729-4)");
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":8,"kind":"empty"}"""));
 
         // 4. Sized placement request hotbar bind refusal (settled invariant from rusty-worlds.lead, #12729)!
         string[] sizedRequests = ["place 3x3 floor", "place 4x2 wall", "place-wall 2", "place-floor stone 3", "place stone 4x2 wall ahead"];
@@ -198,7 +250,9 @@ internal static class Step5Runs
         });
         harness.Update(InputEvents.UiAction("""{"action":"bind","slot":6,"kind":"item","id":"ration"}"""));
 
-        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id)> entries = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> entries = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Check.That(!entries[1].Usable && entries[1].Refusal.Contains("stamina is already full", StringComparison.OrdinalIgnoreCase),
+            $"slot 1 Steady Footing dims at full stamina via shared preview/execution rule (refusal='{entries[1].Refusal}', R12729-1)");
         Check.That(!entries[2].Usable && entries[2].Refusal.Contains("Carrying no torch", StringComparison.OrdinalIgnoreCase),
             $"slot 2 light dims without torches (refusal='{entries[2].Refusal}', #12729)");
         Check.That(!entries[3].Usable && entries[3].Refusal.Contains("already at full health", StringComparison.OrdinalIgnoreCase),
@@ -208,34 +262,110 @@ internal static class Step5Runs
         Check.That(!entries[6].Usable && entries[6].Refusal.Contains("ration", StringComparison.OrdinalIgnoreCase),
             $"slot 6 named-item ration dims when out of stock via Hotbar.Look (refusal='{entries[6].Refusal}', #12729)");
 
-        // Hurt player + grant ration -> slots 3 & 6 immediately become usable!
+        // 2b. R12729-1: Enter an editable chamber with an open sky ceiling so aiming up has no reachable surface
+        //     and aiming down hits a real editable floor — prove Place Light keeps its catalog surface refusal when
+        //     aiming up (NOT overwritten to usable=true) and flips to usable=true automatically on idle update when aiming down!
+        DebugRoomSpec torchRoom = new(
+            "step5-torch-usability-room",
+            "Step 5 Torch Usability Room",
+            "Editable floor with open sky for Place Light preview check (R12729-1).",
+            VoxelSurfaceMode.GreedyCubes,
+            AllowEditing: true,
+            () =>
+            {
+                DebugRoomBuilder room = new(24, 24, 24);
+                room.FillBox(2, 1, 2, 21, 1, 21, BlockId.Stone);
+                return room.Build(spawnFeet: new Vector3(12f, 2f, 12f));
+            });
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(torchRoom);
+            p.ProbeInventory.Grant("torch", 1);
+            p.ProbePlayer.LookTo(0d, 1.35d); // Aim straight up at open sky (no reachable surface)
+        });
+        harness.Update(); // Pure idle update (no select/claim!) -> R12729-2 refreshes projection automatically!
+        entries = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Check.That(!entries[2].Usable
+            && entries[2].Refusal.Contains("Nothing within reach to place the torch on", StringComparison.OrdinalIgnoreCase),
+            $"Place Light aimed into sky keeps catalog surface refusal on rendered projection (usable={entries[2].Usable}, refusal='{entries[2].Refusal}', R12729-1)");
+
+        // Aim at editable floor -> pure idle update flips Place Light to usable=true automatically!
+        harness.Call(p => p.ProbePlayer.LookTo(0d, -0.75d));
+        harness.Update();
+        entries = ReadProjectedHotbar(harness.LatestProjectionJson());
+        Check.That(entries[2].Usable && entries[2].Refusal.Length == 0,
+            $"Place Light aimed at reachable floor flips to usable=true on idle update (refusal='{entries[2].Refusal}', R12729-1, R12729-2)");
+
+        // 2c. R12729-2: Passive damage, stamina drain, and passive pickup MUST refresh visible hotbar slots
+        //     on an idle update with ZERO select/claim actions!
+        int bandageCountBefore = entries[3].Count;
         harness.Call(p =>
         {
             p.ProbePlayer.Vitals.TakeHit(20, "usability-check");
+            p.ProbePlayer.Stamina.Spend(25f);
             p.ProbeInventory.Grant("ration", 1);
+            p.ProbeInventory.Receive(ItemCatalog.Bandage, 1);
         });
-        harness.Update(InputEvents.UiAction("""{"action":"select","slot":3}"""));
+        harness.Update(); // ZERO claims, ZERO select!
         entries = ReadProjectedHotbar(harness.LatestProjectionJson());
-        Check.That(entries[3].Usable, "slot 3 bandage becomes usable once player is hurt (#12729)");
-        Check.That(entries[6].Usable, "slot 6 named-item ration becomes usable once ration is carried (#12729)");
+        Check.That(entries[1].Usable, "slot 1 Steady Footing flips usable=true on idle update after stamina drain (R12729-1, R12729-2)");
+        Check.That(entries[3].Usable, "slot 3 bandage flips usable=true on idle update after damage without any select/claim (R12729-2)");
+        Check.Equal(bandageCountBefore + 1, entries[3].Count, "slot 3 bandage count updates on idle update after passive pickup (R12729-2)");
+        Check.That(entries[6].Usable, "slot 6 named-item ration flips usable=true on idle update after grant without any select/claim (R12729-2)");
 
-        // 3. Hotbar.Look runs ONLY while HotbarVisible is true (zero cost while hotbar UI is hidden, #12729)!
+        // 3. R12729-2: Hotbar.Look runs ONLY while HotbarVisible is true — verify through real projection-requesting paths!
         long looksWhileVisible = harness.Product.ProbeActions.HotbarLookEvaluations;
         Check.That(looksWhileVisible > 0, "Hotbar.Look ran while hotbar HUD was visible");
-        harness.Call(p => p.ProbeActions.HotbarVisible = false);
-        harness.Update(InputEvents.UiAction("""{"action":"select","slot":4}"""));
-        // Note: CraftSurviveProduct sets HotbarVisible = !OnTitle && !mapOpen && !town.Open inside Update;
-        // verify through the real World Map open state (which hides the gameplay hotbar HUD)!
-        harness.Update(InputEvents.UiAction("""{"action":"select","slot":4}"""));
+
+        // Open World Map (hides hotbar HUD in CraftSurviveProduct.Update) and also run a real Claimed/UpdatePausedMenu path while hidden:
+        harness.Call(p => p.ProbeSetMapOpen(true));
+        harness.Update();
+        long looksAfterMapOpen = harness.Product.ProbeActions.HotbarLookEvaluations;
+        for (int i = 0; i < 4; i++)
+        {
+            harness.Update();
+        }
+        // Also drive a real projection-requesting UpdatePausedMenu while HotbarVisible is false!
         harness.Call(p =>
         {
             p.ProbeActions.HotbarVisible = false;
-            long beforeHidden = p.ProbeActions.HotbarLookEvaluations;
-            p.ProbeActions.BindHotbar(6, "action", "undo");
-            Check.Equal(beforeHidden, p.ProbeActions.HotbarLookEvaluations,
-                "Hotbar.Look performs zero evaluations while HotbarVisible is false (#12729)");
-            p.ProbeActions.HotbarVisible = true;
+            ProductUpdate pausedProjectionUpdate = new(new ProductUpdateFacts(
+                ProductLifecycleState.Running, 1, 1, 0, (ulong)harness.Step, 60, 0, 0, 1d / 60d),
+                [InputEvents.UiAction("""{"action":"select","slot":4}""")]);
+            p.ProbeActions.UpdatePausedMenu(pausedProjectionUpdate);
         });
+        Check.Equal(looksAfterMapOpen, harness.Product.ProbeActions.HotbarLookEvaluations,
+            "Hotbar.Look performs ZERO evaluations while hidden across real projection-requesting updates (R12729-2)");
+
+        // Close World Map -> HotbarVisible flips false -> true -> idle Update immediately resumes Hotbar.Look and publishes!
+        harness.Call(p => p.ProbeSetMapOpen(false));
+        harness.Update();
+        Check.That(harness.Product.ProbeActions.HotbarLookEvaluations > looksAfterMapOpen,
+            "Hotbar.Look resumes automatically when hotbar becomes visible again (R12729-2)");
+
+        // 4. R12729-4: Binding onto an occupied hotbar slot when EVERY pack & hotbar slot is full refuses cleanly!
+        using ProductHarness fullPackHarness = new();
+        fullPackHarness.Call(p =>
+        {
+            // Fill every single slot 0..35 (starting pack already holds Pickaxe at 9 and BlacksmithHammer at 10).
+            p.ProbeInventory.Grant("cloth", 1);
+            for (int s = 0; s < InventorySlots.Count; s++)
+            {
+                if (!p.ProbeInventory.Held().Any(c => c.Slot == s))
+                {
+                    p.ProbeInventory.Grant("cloth", 1);
+                    int src = p.ProbeInventory.Held().Last(c => c.Item == ItemCatalog.Cloth && c.Count > 1).Slot;
+                    p.ProbeInventory.Move(src, s, 1);
+                }
+            }
+        });
+        Check.Equal(InventorySlots.Count, fullPackHarness.Product.ProbeInventory.Held().Count, "all 36 pack+hotbar slots occupied");
+        CatalogItem originalSlot0Item = fullPackHarness.Product.ProbeInventory.Held().First(c => c.Slot == 0).Item;
+        fullPackHarness.Update(InputEvents.UiAction("""{"action":"bind","slot":0,"kind":"action","id":"rest"}"""));
+        Check.That(fullPackHarness.Product.ProbeActions.Readout().Contains("free a pack slot first", StringComparison.OrdinalIgnoreCase),
+            $"binding onto occupied hotbar slot when pack is full refuses cleanly (got '{fullPackHarness.Product.ProbeActions.Readout()}', R12729-4)");
+        Check.Equal(originalSlot0Item, fullPackHarness.Product.ProbeInventory.Held().First(c => c.Slot == 0).Item,
+            "refused full-pack bind leaves the existing item in slot 0 intact (R12729-4)");
     }
 
     internal static void BuildToolAndWordsParity()
@@ -430,11 +560,28 @@ internal static class Step5Runs
             "putting BlacksmithHammer away turns off BuildMode and hides ghost immediately (#12729)");
         Check.Equal($"refused: {WanderingActions.NeedBuildToolRefusal}", harness.Call(p => p.ProbeActions.ExecuteWords("place wall")),
             "stowed BlacksmithHammer refuses 'place wall' cleanly (#12729)");
+
+        // 6. R12729-5: Bind the shipped Formula "torch" (from content/game/chemistry/formulas.json) to an empty slot,
+        //    save & reload, aim at reachable overworld ground, and activate it from the hotbar -> actually casts!
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":7,"kind":"formula","id":"torch"}"""));
+        Check.Equal("formula", harness.Product.ProbeActions.SharedHotbar[8]?.Do, "slot 7 binds formula Asked (R12729-5)");
+        Check.Equal("torch", harness.Product.ProbeActions.SharedHotbar[8]?.To, "slot 7 targets shipped 'torch' formula (R12729-5)");
+        harness.Call(p =>
+        {
+            Check.That(p.ProbeActions.SaveHotbarNow(), "save hotbar with shipped torch formula (R12729-5)");
+            p.ProbeActions.RestoreHotbarNow();
+            p.ProbePlayer.LookTo(0d, -0.68d); // Aim at reachable overworld ground
+        });
+        harness.Update();
+        Check.Equal("torch", harness.Product.ProbeActions.SharedHotbar[8]?.To, "shipped 'torch' formula survives save/reload (R12729-5)");
+        harness.Update(InputEvents.Key(KeyboardControl.Digit8, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit8, InputEdge.Released));
+        Check.That(harness.Product.ProbeActions.Readout().Contains("last=formula: Torch on ", StringComparison.Ordinal),
+            $"activating saved Formula 'torch' aimed at reachable ground casts cleanly (got '{harness.Product.ProbeActions.Readout()}', R12729-5)");
     }
 
-    private static Dictionary<int, (bool Usable, string Refusal, string Kind, string Id)> ReadProjectedHotbar(string json)
+    private static Dictionary<int, (bool Usable, string Refusal, string Kind, string Id, int Count)> ReadProjectedHotbar(string json)
     {
-        Dictionary<int, (bool, string, string, string)> map = [];
+        Dictionary<int, (bool, string, string, string, int)> map = [];
         using JsonDocument doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("hotbarEntries", out JsonElement entries)) return map;
         foreach (JsonElement e in entries.EnumerateArray())
@@ -444,7 +591,8 @@ internal static class Step5Runs
             string refusal = e.GetProperty("refusal").GetString() ?? string.Empty;
             string kind = e.GetProperty("kind").GetString() ?? string.Empty;
             string id = e.GetProperty("id").GetString() ?? string.Empty;
-            map[slot] = (usable, refusal, kind, id);
+            int count = e.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 0;
+            map[slot] = (usable, refusal, kind, id, count);
         }
         return map;
     }

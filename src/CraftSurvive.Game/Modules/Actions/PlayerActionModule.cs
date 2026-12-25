@@ -57,6 +57,9 @@ internal sealed class PlayerActionModule : IDisposable
     private bool hotbarVisible = true;
     private long hotbarLookEvaluations;
     private bool hotbarDirty;
+    private bool executingHotbar;
+    private bool lastPublishedHotbarVisible = true;
+    private IReadOnlyList<HotbarSlotBinding> lastPublishedHotbar = [];
     private const int MaximumOutcomeLog = 6;
 
     private long applied;
@@ -194,6 +197,7 @@ internal sealed class PlayerActionModule : IDisposable
         WouldRefuseItem = WouldRefuseNamedItem,
         CastFormula = ExecuteBoundFormula,
         WouldRefuseFormula = WouldRefuseBoundFormula,
+        FormulaChoices = GetLiveFormulaChoices,
         UseTechnique = ExecuteBoundTechnique,
         WouldRefuseTechnique = WouldRefuseBoundTechnique,
         SelectCombatWeapon = slot => combat?.SelectCombatLabWeapon(slot) == true,
@@ -265,10 +269,13 @@ internal sealed class PlayerActionModule : IDisposable
     private void PublishActionsSnapshot()
     {
         bool canUndoNow = CanUndoBuild;
+        IReadOnlyList<HotbarSlotBinding> hotbarSnapshot = SnapshotHotbarBindings();
         lastPublishedCanUndo = canUndoNow;
+        lastPublishedHotbarVisible = hotbarVisible;
+        lastPublishedHotbar = hotbarSnapshot;
         ui.PublishActions(new ActionUiFacts(
             applied, refused, last, BuildPalette.Names,
-            SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
+            hotbarSnapshot, [.. outcomes], SnapshotBindableEntries(),
             UndoAllowed: canUndoNow,
             UndoReason: canUndoNow ? string.Empty : BuildModule.NothingToUndoReason));
         published = true;
@@ -420,15 +427,22 @@ internal sealed class PlayerActionModule : IDisposable
             }
         }
 
-        // The first update publishes too, so the UI has the palette before anything is claimed;
-        // also republish whenever Build Mode piece or stamp undo eligibility changes (#11783 R11783-15, R11783-16).
+        // Publish on first update, on any claim, on undo-eligibility change, or whenever visible hotbar
+        // usability/counts/visibility changed passively (damage, stamina, aim, pickup, #12729 R12729-2).
         bool canUndoNow = CanUndoBuild;
-        if (claimed || !published || canUndoNow != lastPublishedCanUndo)
+        bool checkHotbar = filter != ClaimFilter.Options;
+        IReadOnlyList<HotbarSlotBinding>? hotbarSnapshot = checkHotbar ? SnapshotHotbarBindings() : null;
+        bool hotbarChanged = checkHotbar
+            && (hotbarVisible != lastPublishedHotbarVisible || !HotbarSnapshotsEqual(lastPublishedHotbar, hotbarSnapshot!));
+        if (claimed || !published || canUndoNow != lastPublishedCanUndo || hotbarChanged)
         {
+            hotbarSnapshot ??= SnapshotHotbarBindings();
             lastPublishedCanUndo = canUndoNow;
+            lastPublishedHotbarVisible = hotbarVisible;
+            lastPublishedHotbar = hotbarSnapshot;
             ui.PublishActions(new ActionUiFacts(
                 applied, refused, last, BuildPalette.Names,
-                SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
+                hotbarSnapshot, [.. outcomes], SnapshotBindableEntries(),
                 UndoAllowed: canUndoNow,
                 UndoReason: canUndoNow ? string.Empty : BuildModule.NothingToUndoReason));
             published = true;
@@ -456,10 +470,13 @@ internal sealed class PlayerActionModule : IDisposable
         SyncHotbarPackSlots();
         SaveHotbarNow();
         lastPublishedCanUndo = false;
+        IReadOnlyList<HotbarSlotBinding> restartHotbar = SnapshotHotbarBindings();
+        lastPublishedHotbarVisible = hotbarVisible;
+        lastPublishedHotbar = restartHotbar;
         // Publish cleared bindings, undo eligibility, and outcomes immediately on restart so HUD and radial stay in sync (#11785 R11785-13, #11783 R11783-15).
         ui.PublishActions(new ActionUiFacts(
             applied, refused, last, BuildPalette.Names,
-            SnapshotHotbarBindings(), [.. outcomes], SnapshotBindableEntries(),
+            restartHotbar, [.. outcomes], SnapshotBindableEntries(),
             UndoAllowed: false,
             UndoReason: BuildModule.NothingToUndoReason));
         published = true;
@@ -743,6 +760,12 @@ internal sealed class PlayerActionModule : IDisposable
             return;
         }
 
+        if (WanderingActions.IsNonBindableHotbarAction(id))
+        {
+            Refuse($"bind: {WanderingActions.NonBindableHotbarActionRefusal}");
+            return;
+        }
+
         int place = slot + 1;
         switch (kind)
         {
@@ -764,6 +787,11 @@ internal sealed class PlayerActionModule : IDisposable
 
                 if (string.Equals(id, "composed", StringComparison.Ordinal))
                 {
+                    if (!TryVacateHotbarSlotForBinding(slot, out string vacateWhy))
+                    {
+                        Refuse(vacateWhy);
+                        return;
+                    }
                     SetExplicitBinding(slot, new Asked("formula", To: "composed"));
                     Accept($"bind: {Casting.Composed.Label} bound to slot {place}");
                     return;
@@ -776,6 +804,11 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
+                if (!TryVacateHotbarSlotForBinding(slot, out string formulaVacateWhy))
+                {
+                    Refuse(formulaVacateWhy);
+                    return;
+                }
                 SetExplicitBinding(slot, new Asked("formula", To: formula.Id));
                 Accept($"bind: {formula.Label} bound to slot {place}");
                 return;
@@ -799,6 +832,11 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
+                if (!TryVacateHotbarSlotForBinding(slot, out string actionVacateWhy))
+                {
+                    Refuse(actionVacateWhy);
+                    return;
+                }
                 SetExplicitBinding(slot, resolvedAction, uiActionId: id);
                 Accept($"bind: {actionLabel} bound to slot {place}");
                 return;
@@ -815,6 +853,11 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
+                if (!TryVacateHotbarSlotForBinding(slot, out string techVacateWhy))
+                {
+                    Refuse(techVacateWhy);
+                    return;
+                }
                 SetExplicitBinding(slot, new Asked("technique", To: id));
                 Accept($"bind: {techniqueLabel} bound to slot {place}");
                 return;
@@ -826,6 +869,11 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
+                if (!TryVacateHotbarSlotForBinding(slot, out string itemVacateWhy))
+                {
+                    Refuse(itemVacateWhy);
+                    return;
+                }
                 SetExplicitBinding(slot, new Asked("use-item", To: item.Id));
                 Accept($"bind: {item.Name} bound to slot {place}");
                 return;
@@ -838,6 +886,11 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
+                if (!TryVacateHotbarSlotForBinding(slot, out string slotVacateWhy))
+                {
+                    Refuse(slotVacateWhy);
+                    return;
+                }
                 SetExplicitBinding(slot, new Asked("use-slot", Much: packSlot + 1));
                 Accept($"bind: pack slot {packSlot + 1} bound to slot {place}");
                 return;
@@ -854,7 +907,7 @@ internal sealed class PlayerActionModule : IDisposable
         }
     }
 
-    /// <summary>Binds a typed words request to a hotbar slot; explicitly refuses sized placement requests (#12729).</summary>
+    /// <summary>Binds a typed words request to a hotbar slot; explicitly refuses sized placement and hotbar meta requests (#12729).</summary>
     internal bool BindHotbarWords(int slot, string words)
     {
         EnsureHotbarReady();
@@ -882,8 +935,72 @@ internal sealed class PlayerActionModule : IDisposable
             return false;
         }
 
+        if (WanderingActions.IsNonBindableHotbarAction(parsed.Do))
+        {
+            Refuse($"bind: {WanderingActions.NonBindableHotbarActionRefusal}");
+            return false;
+        }
+
+        if (!TryVacateHotbarSlotForBinding(slot, out string vacateWhy))
+        {
+            Refuse(vacateWhy);
+            return false;
+        }
+
         SetExplicitBinding(slot, parsed);
         Accept($"bind: {parsed} bound to slot {slot + 1}");
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves occupancy BEFORE accepting an explicit hotbar binding on <paramref name="slot"/> (#12729 R12729-4):
+    /// moves any preexisting item into an open non-reserved pack/hotbar slot, or refuses cleanly if the pack is full.
+    /// </summary>
+    private bool TryVacateHotbarSlotForBinding(int slot, out string refusal)
+    {
+        refusal = string.Empty;
+        IReadOnlyList<SlotContents> held = inventory.Held();
+        SlotContents? occupied = held.FirstOrDefault(c => c.Slot == slot) is { Count: > 0 } found ? found : null;
+        if (occupied is not SlotContents existing)
+            return true;
+
+        HashSet<int> usedSlots = [.. held.Select(c => c.Slot)];
+        int freeSlot = -1;
+        // Prefer free pack slots first so other hotbar slots stay undisturbed.
+        for (int s = InventorySlots.HotbarSlots; s < InventorySlots.Count; s++)
+        {
+            if (!usedSlots.Contains(s))
+            {
+                freeSlot = s;
+                break;
+            }
+        }
+        if (freeSlot < 0)
+        {
+            for (int s = 0; s < InventorySlots.HotbarSlots; s++)
+            {
+                if (s != slot && !usedSlots.Contains(s) && !explicitBoundSlots.Contains(s))
+                {
+                    freeSlot = s;
+                    break;
+                }
+            }
+        }
+
+        if (freeSlot < 0)
+        {
+            refusal = $"bind: slot {slot + 1} holds {existing.Item.Name}; free a pack slot first";
+            return false;
+        }
+
+        long refusedBefore = inventory.Refused;
+        string outcome = inventory.Move(slot, freeSlot, 0);
+        if (inventory.Refused > refusedBefore)
+        {
+            refusal = $"bind: could not vacate slot {slot + 1} ({outcome})";
+            return false;
+        }
+
         return true;
     }
 
@@ -1108,15 +1225,53 @@ internal sealed class PlayerActionModule : IDisposable
 
     private void ExecuteHotbarAsked(Asked asked)
     {
-        long before = applied + refused;
-        Refusal? refusal = Unified.Catalog.Ask(asked);
-        if (refusal is Refusal why && applied + refused == before)
+        if (WanderingActions.IsNonBindableHotbarAction(asked.Do) || executingHotbar)
         {
-            Refuse(why.Why);
+            Refuse($"use: {WanderingActions.NonBindableHotbarActionRefusal}");
+            return;
+        }
+
+        executingHotbar = true;
+        try
+        {
+            long before = applied + refused;
+            Refusal? refusal = Unified.Catalog.Ask(asked);
+            if (refusal is Refusal why && applied + refused == before)
+            {
+                Refuse(why.Why);
+            }
+        }
+        finally
+        {
+            executingHotbar = false;
         }
     }
 
-    private Refusal? WouldRefuseHotbarAsked(Asked asked) => Unified.Catalog.WouldRefuse(asked);
+    private Refusal? WouldRefuseHotbarAsked(Asked asked) =>
+        WanderingActions.IsNonBindableHotbarAction(asked.Do)
+            ? new Refusal(RefusalKind.AgainstTheRules, WanderingActions.NonBindableHotbarActionRefusal)
+            : Unified.Catalog.WouldRefuse(asked);
+
+    private IEnumerable<string> GetLiveFormulaChoices()
+    {
+        if (Casting is null) return ["composed"];
+        List<string> choices = new(Casting.Formulas.Count + 1) { "composed" };
+        foreach (var f in Casting.Formulas)
+        {
+            choices.Add(f.Id);
+        }
+        return choices;
+    }
+
+    private static bool HotbarSnapshotsEqual(IReadOnlyList<HotbarSlotBinding> a, IReadOnlyList<HotbarSlotBinding> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
+    }
 
     private IReadOnlyList<HotbarBindOption> SnapshotBindableEntries()
     {
@@ -1245,6 +1400,12 @@ internal sealed class PlayerActionModule : IDisposable
     /// <summary>Uses what the selected hotbar slot holds through shared <see cref="RustyWorlds.Hotbars.Hotbar"/>.</summary>
     private void UseSelected()
     {
+        if (executingHotbar)
+        {
+            Refuse($"use: {WanderingActions.NonBindableHotbarActionRefusal}");
+            return;
+        }
+
         EnsureHotbarReady();
         SyncHotbarPackSlots();
         EnsureHotbarChosenSynced();
@@ -1398,6 +1559,7 @@ internal sealed class PlayerActionModule : IDisposable
         return item.Use switch
         {
             ItemUse.Healing when player.Vitals.State.Health >= player.Vitals.MaximumHealth => "already at full health",
+            ItemUse.Light when player.Aim().Outcome != TerrainPickOutcome.Picked => WanderingActions.NothingForTorchRefusal,
             ItemUse.Food or ItemUse.Healing or ItemUse.Light => null,
             _ => $"{item.Name} is for crafting, not using",
         };
@@ -1439,8 +1601,10 @@ internal sealed class PlayerActionModule : IDisposable
         return why;
     }
 
-    private static string? WouldRefuseBoundTechnique(string id) =>
-        string.Equals(id, "steady", StringComparison.Ordinal) ? null : $"Unknown technique \"{id}\"";
+    private string? WouldRefuseBoundTechnique(string id) =>
+        string.Equals(id, "steady", StringComparison.Ordinal)
+            ? player.WouldRefuseSteadyFooting()
+            : $"Unknown technique \"{id}\"";
 
     /// <summary>
     /// Unified building placement handler called identically by the build hammer key (<c>Primary</c> / <c>RT</c>)

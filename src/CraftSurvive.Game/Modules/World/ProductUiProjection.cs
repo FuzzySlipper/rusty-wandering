@@ -675,15 +675,24 @@ internal static class ProductUiProjection
         {
             if (bound.TryGetValue(slot, out HotbarSlotBinding custom))
             {
-                // Keep Place Light / Place Torch availability in lockstep with live carried torches across sled transfers, drops, and pickups (#11785 R11785-17, #12729).
+                // Preserve WanderingActions refusal reasons (e.g. no reachable surface, #12729 R12729-1) while keeping
+                // Place Light's torch-count lockstep for legacy snapshots where only torch count changed (#11785 R11785-17).
                 bool usable = custom.Usable;
                 string refusal = custom.Refusal;
                 if (string.Equals(custom.Kind, "action", StringComparison.Ordinal)
                     && (string.Equals(custom.Id, "light", StringComparison.Ordinal)
                         || string.Equals(custom.Id, "place-torch", StringComparison.Ordinal)))
                 {
-                    usable = carriesTorch;
-                    refusal = carriesTorch ? string.Empty : "Carrying no torch";
+                    if (!carriesTorch)
+                    {
+                        usable = false;
+                        refusal = "Carrying no torch";
+                    }
+                    else if (!usable && string.Equals(refusal.TrimEnd('.'), "Carrying no torch", StringComparison.OrdinalIgnoreCase))
+                    {
+                        usable = true;
+                        refusal = string.Empty;
+                    }
                 }
 
                 nodes.Add(builder.Object(
