@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Player;
-using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.WorldGen;
 
 namespace GoldenSeed;
@@ -15,8 +14,8 @@ namespace GoldenSeed;
 /// not negative) gives each open sample its clearance, the distance to the rock's surface, and the space a body fits through from
 /// the arrival is filled: at <see cref="KarstCave.StandRadius"/> a body stands, down to <see cref="KarstCave.CrawlRadius"/> it
 /// crawls. Open space beyond a pinch narrower than a crawl, and open space no opening joins at all, are what a poor layout
-/// leaves. Climbing is judged along the main route the generator laid: each climb against a starting character's full stamina
-/// bar (<see cref="PlayerStamina.ClimbReachMetres"/>). The plan looks down the box; the sections look along its two axes.
+/// Climbing is judged along the main route the generator laid: each climb against a starting character's full stamina
+/// bar (<see cref="PlayerConstants.StartingClimbReachMetres"/>). The plan looks down the box; the sections look along its two axes.
 /// </summary>
 internal static class CaveView
 {
@@ -40,7 +39,7 @@ internal static class CaveView
     private static readonly (int X, int Y, int Z)[] Faces = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
 
     /// <summary>The tallest face a starting character's full stamina bar climbs, in metres.</summary>
-    internal static double ClimbReach => PlayerStamina.ClimbReachMetres(CharacterRules.Derive(CharacterAttributes.Starting, CharacterRules.MinimumLevel).MaximumStamina);
+    internal static double ClimbReach => PlayerConstants.StartingClimbReachMetres;
 
     /// <param name="settings">The box's switches as the walking session generates it (#11220: its planned box's, <see cref="PlannedCaveSettings.For"/>).</param>
     internal static string Make(string id, ulong seed, CaveSetting setting, KarstCave.Settings settings, CavePlacement placement)

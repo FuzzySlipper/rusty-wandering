@@ -1,54 +1,196 @@
 <Project>
   <!--
-    The exporter's tile cache must never serve a tile made by different generator code. This hashes the
-    GoldenSeedSource items (the product sources and content the exporter compiles or reads) at build
-    time, sorted by path and with line endings normalised, into GoldenSeedSource.Stamp below obj/,
-    as the product's TerrainGeneratorSource.targets does for its chunk cache.
+    Layer-scoped build-time source stamps (#12640): each exported layer hashes only the product sources,
+    content files, and layer exporter sources that actually feed its output, sorted by repo-relative path
+    with LF-normalised line endings, into GoldenSeedSource.g.cs below obj/.
+    This keeps the 2-hour tile cache warm across unrelated edits (town JSON, cave-interior dressing,
+    unrelated gameplay/UI code, or Engine bumps whose live terrainFingerprint is unchanged) while still
+    busting any layer whose real inputs moved.
   -->
-  <UsingTask TaskName="StampGoldenSeedSource" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+  <UsingTask TaskName="WriteGoldenSeedStamps" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
-      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-      <Stamp ParameterType="System.String" Output="true" />
+      <RepoRoot ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+      <GeographyFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <TileFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <TownsFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <UndergroundFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <CaveFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <ReliefFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <AllProductFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
     </ParameterGroup>
     <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
       <Using Namespace="System.Linq" />
       <Using Namespace="System.Security.Cryptography" />
       <Using Namespace="System.Text" />
       <Code Type="Fragment" Language="cs"><![CDATA[
-        using var sha = SHA256.Create();
-        foreach (var item in Files.OrderBy(f => f.ItemSpec.Replace('\\', '/'), StringComparer.Ordinal))
+        string root = Path.GetFullPath(RepoRoot).Replace('\\', '/').TrimEnd('/') + "/";
+        string Normalize(string fullPath)
         {
-            string text = File.ReadAllText(item.GetMetadata("FullPath")).Replace("\r\n", "\n");
-            byte[] entry = Encoding.UTF8.GetBytes(item.ItemSpec.Replace('\\', '/') + "\n" + text + "\n");
-            sha.TransformBlock(entry, 0, entry.Length, null, 0);
+            string norm = Path.GetFullPath(fullPath).Replace('\\', '/');
+            return norm.StartsWith(root, StringComparison.Ordinal) ? norm.Substring(root.Length) : norm;
         }
 
-        sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        Stamp = string.Concat(sha.Hash.Take(8).Select(b => b.ToString("x2")));
+        (string Stamp, string[] Paths) Compute(Microsoft.Build.Framework.ITaskItem[] items)
+        {
+            var unique = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                string full = item.GetMetadata("FullPath");
+                if (string.IsNullOrEmpty(full) || !File.Exists(full)) continue;
+                string rel = Normalize(full);
+                if (!unique.ContainsKey(rel)) unique[rel] = full;
+            }
+
+            using var sha = SHA256.Create();
+            foreach (var kv in unique)
+            {
+                string text = File.ReadAllText(kv.Value).Replace("\r\n", "\n");
+                byte[] entry = Encoding.UTF8.GetBytes(kv.Key + "\n" + text + "\n");
+                sha.TransformBlock(entry, 0, entry.Length, null, 0);
+            }
+
+            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            string stamp = string.Concat(sha.Hash.Take(8).Select(b => b.ToString("x2")));
+            return (stamp, unique.Keys.ToArray());
+        }
+
+        string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+        var geo = Compute(GeographyFiles);
+        var tile = Compute(TileFiles);
+        var towns = Compute(TownsFiles);
+        var ug = Compute(UndergroundFiles);
+        var cave = Compute(CaveFiles);
+        var relief = Compute(ReliefFiles);
+        var allProduct = AllProductFiles
+            .Select(f => f.GetMetadata("FullPath"))
+            .Where(p => !string.IsNullOrEmpty(p) && File.Exists(p))
+            .Select(Normalize)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+
+        var sb = new StringBuilder();
+        sb.AppendLine("namespace GoldenSeed;");
+        sb.AppendLine();
+        sb.AppendLine("/// <summary>Build-time layer-scoped source and content hashes; see GoldenSeedSource.targets (#12640).</summary>");
+        sb.AppendLine("internal static class GoldenSeedSource");
+        sb.AppendLine("{");
+        sb.AppendLine("    /// <summary>Layers 1–2 geography, continent, drainage, settlements, farmland, and trails.</summary>");
+        sb.AppendLine($"    internal const ulong GeographyStamp = 0x{geo.Stamp}UL;");
+        sb.AppendLine("    /// <summary>Walked tile placement (POIs, cave ways, crossings) feeding WorldExport.Tile.</summary>");
+        sb.AppendLine($"    internal const ulong TileStamp = 0x{tile.Stamp}UL;");
+        sb.AppendLine("    /// <summary>Town seating, plans, standing pieces, and town content JSON.</summary>");
+        sb.AppendLine($"    internal const ulong TownsStamp = 0x{towns.Stamp}UL;");
+        sb.AppendLine("    /// <summary>Continent underground plan export inputs.</summary>");
+        sb.AppendLine($"    internal const ulong UndergroundStamp = 0x{ug.Stamp}UL;");
+        sb.AppendLine("    /// <summary>Cave-interior generation, planned settings, and CMS cave/system views.</summary>");
+        sb.AppendLine($"    internal const ulong CaveStamp = 0x{cave.Stamp}UL;");
+        sb.AppendLine("    /// <summary>Walked relief sampling export inputs.</summary>");
+        sb.AppendLine($"    internal const ulong ReliefStamp = 0x{relief.Stamp}UL;");
+        sb.AppendLine();
+
+        void EmitArray(string name, string[] paths)
+        {
+            sb.Append($"    internal static readonly string[] {name} = [");
+            for (int i = 0; i < paths.Length; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('"').Append(Escape(paths[i])).Append('"');
+            }
+            sb.AppendLine("];");
+        }
+
+        EmitArray("GeographyInputs", geo.Paths);
+        EmitArray("TileInputs", tile.Paths);
+        EmitArray("TownsInputs", towns.Paths);
+        EmitArray("UndergroundInputs", ug.Paths);
+        EmitArray("CaveInputs", cave.Paths);
+        EmitArray("ReliefInputs", relief.Paths);
+        EmitArray("AllCompiledProductInputs", allProduct);
+        sb.AppendLine("}");
+
+        string content = sb.ToString();
+        string dir = Path.GetDirectoryName(OutputFile);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        if (!File.Exists(OutputFile) || File.ReadAllText(OutputFile) != content)
+        {
+            File.WriteAllText(OutputFile, content, new UTF8Encoding(false));
+        }
       ]]></Code>
     </Task>
   </UsingTask>
 
   <Target Name="StampGoldenSeedSource" BeforeTargets="CoreCompile">
-    <!-- Every product source the exporter compiles, beside the content listed in the project. -->
-    <ItemGroup>
-      <GoldenSeedSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Replace('\','/').Contains('/src/CraftSurvive.Game/'))" />
-    </ItemGroup>
-    <StampGoldenSeedSource Files="@(GoldenSeedSource)">
-      <Output TaskParameter="Stamp" PropertyName="GoldenSeedSourceStamp" />
-    </StampGoldenSeedSource>
-    <!-- Every source compiled, the exporter's own too: what a cached cave view was made by. -->
-    <StampGoldenSeedSource Files="@(Compile);@(GoldenSeedSource)">
-      <Output TaskParameter="Stamp" PropertyName="GoldenSeedToolStamp" />
-    </StampGoldenSeedSource>
     <PropertyGroup>
+      <_GoldenSeedRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))</_GoldenSeedRepoRoot>
       <GoldenSeedSourceFile>$(IntermediateOutputPath)GoldenSeedSource.g.cs</GoldenSeedSourceFile>
     </PropertyGroup>
-    <WriteLinesToFile
-      File="$(GoldenSeedSourceFile)"
-      Lines="namespace GoldenSeed%3B;internal static class GoldenSeedSource;{;    /// &lt;summary&gt;A hash of the product sources and content the exporter compiles, at build time%3B see GoldenSeedSource.targets.&lt;/summary&gt;;    internal const ulong Stamp = 0x$(GoldenSeedSourceStamp)UL%3B;    /// &lt;summary&gt;The same over every source compiled, the exporter's own included.&lt;/summary&gt;;    internal const ulong ToolStamp = 0x$(GoldenSeedToolStamp)UL%3B;}"
-      Overwrite="true"
-      WriteOnlyWhenDifferent="true" />
+
+    <ItemGroup>
+      <!-- Every compiled product source under src/CraftSurvive.Game/ (for check completeness verification). -->
+      <_AllProductCompile Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Replace('\','/').Contains('/src/CraftSurvive.Game/'))" />
+
+      <!-- Layer 1 & 2 geography / continent / macro inputs (pure C#, no Walked/Towns/Dungeons/EnginePair). -->
+      <_GeoSource Include="$(ProductModules)Terrain/TerrainConfiguration.cs" />
+      <_GeoSource Include="$(ProductModules)WorldGen/Land/*.cs" />
+      <_GeoSource Include="$(ProductModules)WorldGen/Land/Designed/*.cs" />
+      <_GeoSource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" />
+      <_GeoSource Include="$(ProductModules)WorldGen/Macro/*.cs" />
+      <_GeoSource Include="../../../content/game/settlements/names.json" />
+
+      <!-- Shared Layer 3 walked-terrain product inputs (no Towns, no Dungeons, no Player/UI/Save). -->
+      <_WalkedCoreSource Include="@(_GeoSource)" />
+      <_WalkedCoreSource Include="$(ProductModules)WorldGen/Walked/*.cs" />
+      <_WalkedCoreSource Include="../../../content/game/flora/catalog.json" />
+      <_WalkedCoreSource Include="$(ProductModules)Content/BlockId.cs" />
+      <_WalkedCoreSource Include="$(ProductModules)Content/BlockDefinition.cs" />
+      <_WalkedCoreSource Include="$(ProductModules)Content/BlockRegistry.cs" />
+      <_WalkedCoreSource Include="$(ProductModules)Terrain/TerrainConstants.cs" />
+      <_WalkedCoreSource Include="$(ProductModules)Terrain/VoxelAddress.cs" />
+
+      <!-- Tile placement cache inputs: only what actually feeds WorldExport.Tile(...). -->
+      <_TileSource Include="@(_WalkedCoreSource)" />
+      <_TileSource Include="$(ProductModules)World/WorldExport.cs" />
+
+      <!-- Towns export inputs: walked ground + Towns product sources + town content JSON + town exporters. -->
+      <_TownsSource Include="@(_WalkedCoreSource)" />
+      <_TownsSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Replace('\','/').Contains('/src/CraftSurvive.Game/Modules/Towns/'))" />
+      <_TownsSource Include="$(ProductModules)World/TownExport.cs" />
+      <_TownsSource Include="../../../content/game/towns/**/*.json" />
+      <_TownsSource Include="TownCensus.cs;TownShores.cs" />
+
+      <!-- Underground plan export inputs. -->
+      <_UndergroundSource Include="@(_WalkedCoreSource)" />
+      <_UndergroundSource Include="UndergroundExport.cs" />
+
+      <!-- Cave-interior generation and CMS cave/system view cache inputs. -->
+      <_CaveSource Include="@(_WalkedCoreSource)" />
+      <_CaveSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Replace('\','/').Contains('/src/CraftSurvive.Game/Modules/Dungeons/'))" />
+      <_CaveSource Include="$(ProductModules)Content/SurfaceMoss.cs" />
+      <_CaveSource Include="$(ProductModules)Terrain/ChunkNeighbours.cs" />
+      <_CaveSource Include="$(ProductModules)Player/PlayerConstants.cs" />
+      <_CaveSource Include="CaveView.cs;SystemView.cs" />
+
+      <!-- Walked relief export inputs. -->
+      <_ReliefSource Include="@(_WalkedCoreSource)" />
+      <_ReliefSource Include="ReliefExport.cs" />
+    </ItemGroup>
+
+    <WriteGoldenSeedStamps
+      RepoRoot="$(_GoldenSeedRepoRoot)"
+      OutputFile="$(GoldenSeedSourceFile)"
+      GeographyFiles="@(_GeoSource)"
+      TileFiles="@(_TileSource)"
+      TownsFiles="@(_TownsSource)"
+      UndergroundFiles="@(_UndergroundSource)"
+      CaveFiles="@(_CaveSource)"
+      ReliefFiles="@(_ReliefSource)"
+      AllProductFiles="@(_AllProductCompile)" />
+
     <ItemGroup>
       <Compile Include="$(GoldenSeedSourceFile)" />
       <FileWrites Include="$(GoldenSeedSourceFile)" />

@@ -38,74 +38,38 @@ internal static class MapPalette
         _ => new(0.7f, 0.7f, 0.75f, 1),
     };
 
-    private const float RockBlend = 0.45f;
-
     // The environments' colours are steps of the content palette's ramps (content/style/palette.json, #9813),
-    // so the map, the horizon and the authored materials share one palette: a ramp's name and its step
-    // (0 dark to 4 light). WorldMap's checks hold them to the file.
-    internal static readonly (string Ramp, int Step) StoneSource = ("stone", 2), RiverSource = ("water", 2);
-    internal static readonly Color Stone = Hex(0x6f6a62);
-    internal static readonly Color River = Hex(0x3f7378);
+    // owned by MapColours so offline tools can read them without pulling in Engine types.
+    internal static readonly (string Ramp, int Step) StoneSource = MapColours.StoneSource, RiverSource = MapColours.RiverSource;
+    internal static readonly Color Stone = ToColor(MapColours.Stone);
+    internal static readonly Color River = ToColor(MapColours.River);
 
     /// <summary>Lakes (#9877): fresh water as deep as a river's, a salt lake pale and milky, a playa a dry salt-crusted tan.</summary>
-    internal static readonly Color Lake = Hex(0x335f74);
-    internal static readonly Color SaltLake = Hex(0x9fbcc0);
-    internal static readonly Color Playa = Hex(0xcdbf9c);
+    internal static readonly Color Lake = ToColor(MapColours.Lake);
+    internal static readonly Color SaltLake = ToColor(MapColours.SaltLake);
+    internal static readonly Color Playa = ToColor(MapColours.Playa);
 
     /// <summary>The colour a lake of a kind is drawn in on the map and the horizon.</summary>
-    internal static Color LakeColour(LakeKind kind) => kind switch
-    {
-        LakeKind.Salt => SaltLake,
-        LakeKind.Playa => Playa,
-        _ => Lake,
-    };
+    internal static Color LakeColour(LakeKind kind) => ToColor(MapColours.LakeColour(kind));
+
     /// <summary>A settlement's marker (#9817, #9875): a banner red from the cloth ramp.</summary>
-    internal static readonly (string Ramp, int Step) TownSource = ("cloth", 2);
-    internal static readonly Color Town = Hex(0xa5463a);
+    internal static readonly (string Ramp, int Step) TownSource = MapColours.TownSource;
+    internal static readonly Color Town = ToColor(MapColours.Town);
+
     /// <summary>The frontier's posts on the map (#9817): a darker cloth red, to read on snow.</summary>
-    internal static readonly (string Ramp, int Step) FrontierSource = ("cloth", 1);
-    internal static readonly Color Frontier = Hex(0x7a2f22);
+    internal static readonly (string Ramp, int Step) FrontierSource = MapColours.FrontierSource;
+    internal static readonly Color Frontier = ToColor(MapColours.Frontier);
 
     /// <summary>Each environment's ramp and step in the content palette.</summary>
-    internal static (string Ramp, int Step) Source(MapBiome biome) => biome switch
-    {
-        MapBiome.Sea => ("water", 1),
-        MapBiome.IceField => ("snow", 3),
-        MapBiome.Tundra => ("sage", 3),
-        MapBiome.BorealForest => ("teal", 0),
-        MapBiome.ColdSteppe => ("sage", 2),
-        MapBiome.TemperateForest => ("foliage", 2),
-        MapBiome.Grassland => ("meadow", 2),
-        MapBiome.Shrubland => ("sandstone", 2),
-        MapBiome.Desert => ("sandstone", 3),
-        MapBiome.Rainforest => ("foliage", 1),
-        _ => ("stone", 2),
-    };
+    internal static (string Ramp, int Step) Source(MapBiome biome) => MapColours.Source(biome);
 
-    internal static Color For(MapBiome biome) => biome switch
-    {
-        MapBiome.Sea => Hex(0x2c5560),
-        MapBiome.IceField => Hex(0xe2e2dc),
-        MapBiome.Tundra => Hex(0x9ea183),
-        MapBiome.BorealForest => Hex(0x2d4a48),
-        MapBiome.ColdSteppe => Hex(0x7a8160),
-        MapBiome.TemperateForest => Hex(0x476530),
-        MapBiome.Grassland => Hex(0x6c8a36),
-        MapBiome.Shrubland => Hex(0xc7966c),
-        MapBiome.Desert => Hex(0xe0b98a),
-        MapBiome.Rainforest => Hex(0x2f4a27),
-        _ => Hex(0x6f6a62),
-    };
+    internal static Color For(MapBiome biome) => ToColor(MapColours.For(biome));
 
     /// <summary>A palette colour as the palette file writes it: sRGB hex.</summary>
-    internal static Color Hex(int rgb) => new(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, 1);
+    internal static Color Hex(int rgb) => ToColor(MapColours.Hex(rgb));
 
     /// <summary>A sample's environment colour, greyed toward stone as its rock is exposed.</summary>
-    internal static Color Tint(MapSample sample)
-    {
-        Color baseColor = For(WorldMap.Biome(sample));
-        float r = (float)sample.Rock * RockBlend;
-        return new(baseColor.R + (Stone.R - baseColor.R) * r, baseColor.G + (Stone.G - baseColor.G) * r,
-            baseColor.B + (Stone.B - baseColor.B) * r, 1);
-    }
+    internal static Color Tint(MapSample sample) => ToColor(MapColours.Tint(sample));
+
+    private static Color ToColor(MapRgb colour) => new(colour.R, colour.G, colour.B, 1);
 }

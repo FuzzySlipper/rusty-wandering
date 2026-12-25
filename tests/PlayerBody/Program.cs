@@ -973,6 +973,13 @@ host.Call(engine =>
                 "R10173-2 rib: crossing to opposite mouth (35,2,10) auto-secures cleanly");
         }
     });
+    Check.Section("starting climb reach constant matches PlayerStamina and CharacterRules", () =>
+    {
+        double derived = PlayerStamina.ClimbReachMetres(
+            CharacterRules.Derive(CharacterAttributes.Starting, CharacterRules.MinimumLevel).MaximumStamina);
+        Check.Equal(derived, PlayerConstants.StartingClimbReachMetres,
+            "PlayerConstants.StartingClimbReachMetres must stay aligned with starting stamina and climb speed");
+    });
 });
 
 return Check.Finish("PlayerBody");

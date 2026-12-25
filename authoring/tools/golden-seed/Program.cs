@@ -169,6 +169,7 @@ if (command == "relief")
     {
         ["seed"] = reliefConfiguration.Seed, ["size"] = reliefConfiguration.Size, ["generatorVersion"] = reliefConfiguration.GeneratorVersion,
         ["map"] = reliefMap.Fingerprint.ToString("x16", CultureInfo.InvariantCulture), ["terrain"] = reliefTerrain.ToString("x16", CultureInfo.InvariantCulture),
+        ["reliefStamp"] = GoldenSeedSource.ReliefStamp.ToString("x16", CultureInfo.InvariantCulture),
         ["commit"] = Git(repo, "rev-parse HEAD"), ["enginePair"] = EnginePair(repo), ["exportedAt"] = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture),
     };
     long reliefRadius = reliefConfiguration.Size / 2;
@@ -500,6 +501,26 @@ if (command == "shared-mouth-cell")
     return UndergroundExport.FindSharedMouthCells(near.Length > 0 ? near[0] : 0, near.Length > 1 ? near[1] : 0, near.Length > 2 ? near[2] : 40_000, Console.WriteLine);
 }
 
+if (command == "stamps")
+{
+    JsonObject report = new()
+    {
+        ["stamps"] = LayerStamps(),
+        ["inputCounts"] = new JsonObject
+        {
+            ["geography"] = GoldenSeedSource.GeographyInputs.Length,
+            ["tile"] = GoldenSeedSource.TileInputs.Length,
+            ["towns"] = GoldenSeedSource.TownsInputs.Length,
+            ["underground"] = GoldenSeedSource.UndergroundInputs.Length,
+            ["cave"] = GoldenSeedSource.CaveInputs.Length,
+            ["relief"] = GoldenSeedSource.ReliefInputs.Length,
+            ["compiledProduct"] = GoldenSeedSource.AllCompiledProductInputs.Length,
+        },
+    };
+    Console.WriteLine(report.ToJsonString(indented));
+    return 0;
+}
+
 if (command == "check")
 {
     // The cave view's reach on synthetic caves (#11125 R11125-2): two round chambers joined by a throat, which a body passes
@@ -509,6 +530,7 @@ if (command == "check")
     WorldMap checkMap = WorldMapGenerator.Generate(checkConfig);
     MapRegions.For(checkMap).Capacity = 64;
     TerrainRecipe checkRecipe = checkConfig.CreateRecipe(EngineTerrainDraws.Shared, checkMap);
+    bool stamps = CheckLayerStamps(Console.WriteLine);
     bool throats = CaveView.CheckThroats(Console.WriteLine);
     bool prefetch = CheckPrefetchRecovery(Console.WriteLine);
     bool underground = UndergroundExport.CheckPlan(Console.WriteLine, checkMap);
@@ -521,7 +543,7 @@ if (command == "check")
     bool beds = CoverCensus.CheckBeds(repo, Console.WriteLine);
     // The karst's pits and the caves' shafts share one wall, and dolines are closed (#11331).
     bool karst = KarstSurfaceCensus.Check(Console.WriteLine);
-    return Pinch.CheckRegressions(Console.WriteLine) && throats && prefetch && underground && seams && sharedMouths && relief && sinks && beds && karst ? 0 : 1;
+    return Pinch.CheckRegressions(Console.WriteLine) && stamps && throats && prefetch && underground && seams && sharedMouths && relief && sinks && beds && karst ? 0 : 1;
 }
 
 if (command == "column")
@@ -678,23 +700,27 @@ string pair = EnginePair(repo);
     EngineTerrainDraws draws = EngineTerrainDraws.Shared;
     TerrainRecipe recipe = configuration.CreateRecipe(draws, map);
     ulong terrainFingerprint = TerrainGenerationFingerprint.Compute(configuration.CreateRecipe(draws, map), TerrainGenerationFingerprint.Startup);
-    string identity = Hash($"{seed}|{size}|{map.Fingerprint:x16}|{terrainFingerprint:x16}|{GoldenSeedSource.Stamp:x16}|{pair}");
+    // Tile cache identity (#12640): keyed on seed, size, map & live terrain fingerprints (catching any Engine KeyedRng
+    // change automatically), and TileStamp (only sources that actually feed WorldExport.Tile) — independent of enginePair,
+    // town JSON, cave-interior dressing, and unrelated gameplay/UI files so Engine bumps keep the 2-hour cache warm.
+    string identity = Hash($"{seed}|{size}|{map.Fingerprint:x16}|{terrainFingerprint:x16}|{GoldenSeedSource.TileStamp:x16}");
     string tileCache = Path.Combine(cacheRoot, identity, "tiles");
     Directory.CreateDirectory(tileCache);
     // What made the cache: the generator version decides whether an earlier identity's tiles can be carried.
     File.WriteAllText(Path.Combine(cacheRoot, identity, "identity.json"), new JsonObject
     {
         ["generatorVersion"] = configuration.GeneratorVersion, ["map"] = map.Fingerprint.ToString("x16", CultureInfo.InvariantCulture),
-        ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture), ["sources"] = GoldenSeedSource.Stamp.ToString("x16", CultureInfo.InvariantCulture), ["enginePair"] = pair,
+        ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture), ["sources"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
+        ["stamps"] = LayerStamps(), ["enginePair"] = pair,
     }.ToJsonString());
-    Log($"generator identity {identity} (terrain {terrainFingerprint:x16}, sources {GoldenSeedSource.Stamp:x16}, pair {pair})");
+    Log($"generator identity {identity} (terrain {terrainFingerprint:x16}, tileStamp {GoldenSeedSource.TileStamp:x16}, geoStamp {GoldenSeedSource.GeographyStamp:x16}, pair {pair})");
 
     // The towns as the game seats them: on the recipe's continuous ground (Towns.cs, TownGroundAt).
     TownContent townContent = TownContent.Read(TownContentFiles(repo));
     ExportedTown[] towns = [.. Settlements.For(map)
-        .Select(settlement => TownSite.For(settlement, townContent, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace,
+        .Select(settlement => TownSite.For(settlement, townContent, (x, z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + TerrainConstants.GroundTopFace,
             (x, z) => recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z)) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z))))
-        .OfType<TownSite>().Select(site => WorldExportDebugModule.Exported(site, (_, service) => townContent.Services[service].Role))];
+        .OfType<TownSite>().Select(site => TownExport.From(site, (_, service) => townContent.Services[service].Role))];
     WorldExport export = new(map, () => towns, draws, recipe);
 
     string work = output + ".partial";
@@ -986,7 +1012,8 @@ string pair = EnginePair(repo);
         ["identity"] = new JsonObject
         {
             ["key"] = identity, ["map"] = map.Fingerprint.ToString("x16", CultureInfo.InvariantCulture),
-            ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture), ["sources"] = GoldenSeedSource.Stamp.ToString("x16", CultureInfo.InvariantCulture),
+            ["terrain"] = terrainFingerprint.ToString("x16", CultureInfo.InvariantCulture), ["sources"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
+            ["stamps"] = LayerStamps(),
         },
         ["continent"] = new JsonObject
         {
@@ -1030,8 +1057,8 @@ int CaveCommand(string id)
 {
     JsonObject manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "manifest.json")))!.AsObject();
     string identity = manifest["identity"]?["key"]?.GetValue<string>() ?? throw new InvalidOperationException("The export has no generator identity; rerun the export.");
-    // A cave view is the generator's cave reduced by this tool: cached under both, so a change to either makes it afresh.
-    string directory = Path.Combine(cacheRoot, identity, "caves-" + GoldenSeedSource.ToolStamp.ToString("x16", CultureInfo.InvariantCulture));
+    // A cave view is the generator's cave reduced by this tool: cached under the export identity and CaveStamp (#12640).
+    string directory = Path.Combine(cacheRoot, identity, "caves-" + GoldenSeedSource.CaveStamp.ToString("x16", CultureInfo.InvariantCulture));
     Directory.CreateDirectory(directory);
     string file = Path.Combine(directory, id.Replace(':', '_') + ".json.gz");
     if (!File.Exists(file))
@@ -1051,7 +1078,7 @@ int SystemCommand(string level, string id)
     if (UndergroundPlan.Presets.FirstOrDefault(p => p.Name == level) is not UndergroundCoarseness preset) throw new ArgumentException($"Unknown underground level '{level}'.");
     JsonObject manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "underground", "manifest.json")))!.AsObject();
     string identity = manifest["world"]!["fingerprint"]!.GetValue<string>();
-    string directory = Path.Combine(cacheRoot, identity, "systems-" + GoldenSeedSource.ToolStamp.ToString("x16", CultureInfo.InvariantCulture));
+    string directory = Path.Combine(cacheRoot, identity, "systems-" + GoldenSeedSource.CaveStamp.ToString("x16", CultureInfo.InvariantCulture));
     Directory.CreateDirectory(directory);
     // --measure-step S measures the reach finer or coarser than KarstCave's own 0.5 m field (a diagnostic; memory grows with it).
     float measureStep = float.Parse(options.GetValueOrDefault("measure-step", "0.5"), CultureInfo.InvariantCulture);
@@ -1251,6 +1278,111 @@ static bool CheckPrefetchRecovery(Action<string> log)
         && failed["1_0"].Contains("simulated region failure", StringComparison.Ordinal)
         && cache[(0, 0)].IsValueCreated && cache[(3, 0)].IsValueCreated;
     log($"prefetch recovery check: {(ok ? "PASS" : "FAIL")} (exported=[{string.Join(",", exported)}] failed=[{string.Join(",", failed.Keys)}])");
+    return ok;
+}
+
+static JsonObject LayerStamps() => new()
+{
+    ["geography"] = GoldenSeedSource.GeographyStamp.ToString("x16", CultureInfo.InvariantCulture),
+    ["tile"] = GoldenSeedSource.TileStamp.ToString("x16", CultureInfo.InvariantCulture),
+    ["towns"] = GoldenSeedSource.TownsStamp.ToString("x16", CultureInfo.InvariantCulture),
+    ["underground"] = GoldenSeedSource.UndergroundStamp.ToString("x16", CultureInfo.InvariantCulture),
+    ["cave"] = GoldenSeedSource.CaveStamp.ToString("x16", CultureInfo.InvariantCulture),
+    ["relief"] = GoldenSeedSource.ReliefStamp.ToString("x16", CultureInfo.InvariantCulture),
+};
+
+static bool CheckLayerStamps(Action<string> log)
+{
+    // Verify layer-scoped source stamp isolation and completeness (#12640):
+    // each layer hashes its real inputs without leaking unrelated layers, and every compiled product file
+    // is accounted for either in a layer stamp or in the explicit non-layer-output helper allowlist.
+    List<string> problems = [];
+    void Require(bool condition, string message) { if (!condition) problems.Add(message); }
+
+    Require(GoldenSeedSource.GeographyStamp != 0, "GeographyStamp must be non-zero");
+    Require(GoldenSeedSource.TileStamp != 0, "TileStamp must be non-zero");
+    Require(GoldenSeedSource.TownsStamp != 0, "TownsStamp must be non-zero");
+    Require(GoldenSeedSource.UndergroundStamp != 0, "UndergroundStamp must be non-zero");
+    Require(GoldenSeedSource.CaveStamp != 0, "CaveStamp must be non-zero");
+    Require(GoldenSeedSource.ReliefStamp != 0, "ReliefStamp must be non-zero");
+    Require(GoldenSeedSource.GeographyStamp != GoldenSeedSource.TileStamp, "GeographyStamp and TileStamp must differ");
+    Require(GoldenSeedSource.TileStamp != GoldenSeedSource.TownsStamp, "TileStamp and TownsStamp must differ");
+    Require(GoldenSeedSource.TileStamp != GoldenSeedSource.CaveStamp, "TileStamp and CaveStamp must differ");
+    Require(GoldenSeedSource.TownsStamp != GoldenSeedSource.CaveStamp, "TownsStamp and CaveStamp must differ");
+
+    HashSet<string> geo = new(GoldenSeedSource.GeographyInputs, StringComparer.Ordinal);
+    HashSet<string> tile = new(GoldenSeedSource.TileInputs, StringComparer.Ordinal);
+    HashSet<string> towns = new(GoldenSeedSource.TownsInputs, StringComparer.Ordinal);
+    HashSet<string> underground = new(GoldenSeedSource.UndergroundInputs, StringComparer.Ordinal);
+    HashSet<string> cave = new(GoldenSeedSource.CaveInputs, StringComparer.Ordinal);
+    HashSet<string> relief = new(GoldenSeedSource.ReliefInputs, StringComparer.Ordinal);
+
+    // GeographyStamp: Layers 1-2 only (Land, Land/Designed, Macro, TerrainConfiguration, names.json).
+    Require(geo.Contains("src/CraftSurvive.Game/Modules/Terrain/TerrainConfiguration.cs"), "GeographyInputs missing TerrainConfiguration.cs");
+    Require(geo.Contains("content/game/settlements/names.json"), "GeographyInputs missing settlements/names.json");
+    Require(geo.Any(p => p.StartsWith("src/CraftSurvive.Game/Modules/WorldGen/Land/", StringComparison.Ordinal)), "GeographyInputs missing WorldGen/Land/");
+    Require(geo.Any(p => p.StartsWith("src/CraftSurvive.Game/Modules/WorldGen/Macro/", StringComparison.Ordinal)), "GeographyInputs missing WorldGen/Macro/");
+    Require(!geo.Any(p => p.Contains("/WorldGen/Walked/", StringComparison.Ordinal)), "GeographyInputs must not include WorldGen/Walked/");
+    Require(!geo.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "GeographyInputs must not include Modules/Towns/");
+    Require(!geo.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "GeographyInputs must not include Modules/Dungeons/");
+    Require(!geo.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "GeographyInputs must not include content/game/towns/");
+    Require(!geo.Contains("content/game/flora/catalog.json"), "GeographyInputs must not include flora/catalog.json");
+    Require(!geo.Contains("Directory.Build.props"), "GeographyInputs must not include Directory.Build.props");
+
+    // TileStamp: feeds WorldExport.Tile (Layers 1-3 + flora + WorldExport.cs), isolated from towns/dungeons/player/EnginePair.
+    Require(geo.IsSubsetOf(tile), "TileInputs must include all GeographyInputs");
+    Require(tile.Any(p => p.StartsWith("src/CraftSurvive.Game/Modules/WorldGen/Walked/", StringComparison.Ordinal)), "TileInputs missing WorldGen/Walked/");
+    Require(tile.Contains("content/game/flora/catalog.json"), "TileInputs missing flora/catalog.json");
+    Require(tile.Contains("src/CraftSurvive.Game/Modules/World/WorldExport.cs"), "TileInputs missing WorldExport.cs");
+    Require(!tile.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "TileInputs must not include content/game/towns/");
+    Require(!tile.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "TileInputs must not include Modules/Towns/");
+    Require(!tile.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "TileInputs must not include Modules/Dungeons/");
+    Require(!tile.Any(p => p.Contains("/Modules/Player/", StringComparison.Ordinal)), "TileInputs must not include Modules/Player/");
+    Require(!tile.Contains("Directory.Build.props"), "TileInputs must not include Directory.Build.props");
+
+    // TownsStamp: Towns sources + town JSON, isolated from Dungeons.
+    Require(towns.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "TownsInputs missing Modules/Towns/");
+    Require(towns.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "TownsInputs missing content/game/towns/");
+    Require(!towns.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "TownsInputs must not include Modules/Dungeons/");
+
+    // CaveStamp: Dungeons + CaveView/SystemView, isolated from Towns.
+    Require(cave.Any(p => p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)), "CaveInputs missing Modules/Dungeons/");
+    Require(cave.Contains("authoring/tools/golden-seed/CaveView.cs"), "CaveInputs missing CaveView.cs");
+    Require(cave.Contains("authoring/tools/golden-seed/SystemView.cs"), "CaveInputs missing SystemView.cs");
+    Require(!cave.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal)), "CaveInputs must not include content/game/towns/");
+    Require(!cave.Any(p => p.Contains("/Modules/Towns/", StringComparison.Ordinal)), "CaveInputs must not include Modules/Towns/");
+
+    // UndergroundStamp and ReliefStamp: isolated from Towns and Dungeons.
+    Require(!underground.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal) || p.Contains("/Modules/Towns/", StringComparison.Ordinal) || p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)),
+        "UndergroundInputs must not include Towns or Dungeons");
+    Require(!relief.Any(p => p.StartsWith("content/game/towns/", StringComparison.Ordinal) || p.Contains("/Modules/Towns/", StringComparison.Ordinal) || p.Contains("/Modules/Dungeons/", StringComparison.Ordinal)),
+        "ReliefInputs must not include Towns or Dungeons");
+
+    // Completeness: every compiled product source is either in at least one layer stamp or in the explicit helper allowlist.
+    HashSet<string> covered = new(StringComparer.Ordinal);
+    covered.UnionWith(geo);
+    covered.UnionWith(tile);
+    covered.UnionWith(towns);
+    covered.UnionWith(underground);
+    covered.UnionWith(cave);
+    covered.UnionWith(relief);
+    HashSet<string> nonLayerHelpers = new(StringComparer.Ordinal)
+    {
+        "src/CraftSurvive.Game/Modules/Terrain/TerrainChunk.cs",
+        "src/CraftSurvive.Game/Modules/Terrain/TerrainGenerationFingerprint.cs",
+        "src/CraftSurvive.Game/Modules/Terrain/TerrainGenerationGoldens.cs",
+        "src/CraftSurvive.Game/Modules/Terrain/VoxelMaterialRules.cs",
+        "src/CraftSurvive.Game/Modules/Terrain/TerrainSurfaces.cs",
+        "src/CraftSurvive.Game/Modules/World/MapColours.cs",
+        "src/CraftSurvive.Game/Modules/World/ProductIds.cs",
+        "src/CraftSurvive.Game/Modules/Player/PlayerBody.cs",
+    };
+    List<string> unaccounted = [.. GoldenSeedSource.AllCompiledProductInputs.Where(p => !covered.Contains(p) && !nonLayerHelpers.Contains(p))];
+    Require(unaccounted.Count == 0, $"Unaccounted compiled product files not assigned to any layer stamp: {string.Join(", ", unaccounted)}");
+
+    bool ok = problems.Count == 0;
+    log($"layer stamps check: {(ok ? "PASS" : "FAIL")} (geo={GoldenSeedSource.GeographyStamp:x16}/{geo.Count} tile={GoldenSeedSource.TileStamp:x16}/{tile.Count} towns={GoldenSeedSource.TownsStamp:x16}/{towns.Count} ug={GoldenSeedSource.UndergroundStamp:x16}/{underground.Count} cave={GoldenSeedSource.CaveStamp:x16}/{cave.Count} relief={GoldenSeedSource.ReliefStamp:x16}/{relief.Count})");
+    foreach (string problem in problems) log("  ERROR: " + problem);
     return ok;
 }
 

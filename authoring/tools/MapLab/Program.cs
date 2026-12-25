@@ -6,7 +6,6 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using MapLab;
-using Rusty.Engine;
 
 // MapLab (#9814): generate a world map from a seed, size and recipe, then write what it looks like
 // and the numbers that say whether its ranges will read on the horizon. Runs the product's own
@@ -130,7 +129,7 @@ WorldMap map = new(configuration, MapSimulation.Run(configuration, recipe, desig
 double generationSeconds = clock.Elapsed.TotalSeconds;
 // With --erosion-filter, every height MapLab reads has the horizon's erosion filter cut in (#9822).
 ErodedHeights? eroded = options.ContainsKey("erosion-filter")
-    ? new(map, new ErosionFilter(configuration.Contract.GeographyNoiseSeed, ErosionFilterSettings.Continent), design)
+    ? new(map, new ErosionFilter(configuration.GeographyNoiseSeed, ErosionFilterSettings.Continent), design)
     : null;
 MapSample Sample(double x, double z)
 {
@@ -143,7 +142,7 @@ double reach = Math.Min(options.TryGetValue("reach-km", out List<string>? reachA
 if (options.ContainsKey("bench-filter"))
 {
     // Where a filtered sample's time goes (#9822): the map sample, the slope's four more, the river query, the filter, the crest.
-    ErosionFilter bench = new(configuration.Contract.GeographyNoiseSeed, ErosionFilterSettings.Continent);
+    ErosionFilter bench = new(configuration.GeographyNoiseSeed, ErosionFilterSettings.Continent);
     const int Count = 100_000;
     double[] xs = [.. Enumerable.Range(0, Count).Select(k => (k % 300 * 250.0) - 40_000)], zs = [.. Enumerable.Range(0, Count).Select(k => (k / 300 * 250.0) - 140_000)];
     double sink = 0;
@@ -261,9 +260,9 @@ Image DrawRelief()
     for (int px = 0; px < pixels; px++)
     {
         MapSample sample = samples[px, py];
-        Color colour = sample.Elevation < GenerationConstants.WaterLevel ? MapPalette.For(MapBiome.Sea)
-            : sample.InRiver ? MapPalette.River
-            : MapPalette.Tint(sample);
+        MapRgb colour = sample.Elevation < GenerationConstants.WaterLevel ? MapColours.For(MapBiome.Sea)
+            : sample.InRiver ? MapColours.River
+            : MapColours.Tint(sample);
         double dx = (height[Math.Min(px + 1, pixels - 1), py] - height[Math.Max(px - 1, 0), py]) / (2 * cell);
         double dz = (height[px, Math.Min(py + 1, pixels - 1)] - height[px, Math.Max(py - 1, 0)]) / (2 * cell);
         Vector3d normal = Normalise(new(-dx * exaggeration, 1, -dz * exaggeration));

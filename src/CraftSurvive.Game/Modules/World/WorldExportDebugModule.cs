@@ -43,18 +43,8 @@ public sealed class WorldExportDebugModule : IDebugCommandModule
     public string Window(long x, long z, long half, long step) => Read(e => e.Window(x, z, half, step));
 
     /// <summary>A town as the export writes it; the authoring tools' exporter seats towns the same way.</summary>
-    internal static ExportedTown Exported(TownSite town, Func<TownSite, string, string>? keeperName = null)
-    {
-        (double arrivalX, double arrivalZ) = town.Arrival;
-        Settlement settlement = town.Settlement;
-        Dictionary<string, string> keepers = town.ServiceNames.Keys.ToDictionary(
-            service => service,
-            service => keeperName?.Invoke(town, service) ?? service,
-            StringComparer.Ordinal);
-        return new(town.Key, town.Name, settlement.Kind, settlement.Reason, town.Frame.X, town.Frame.Z, town.Frame.Y,
-            town.Frame.FacingX, town.Frame.FacingZ, arrivalX, arrivalZ, town.Recipe, town.Plan.Source, town.Plan.Describe, town.Palette,
-            settlement.Reach, settlement.Score, settlement.Shelter, settlement.Flat, town.ServiceNames, keepers);
-    }
+    internal static ExportedTown Exported(TownSite town, Func<TownSite, string, string>? keeperName = null) =>
+        TownExport.From(town, keeperName);
 
     private string Read(Func<WorldExport, string> page)
     {

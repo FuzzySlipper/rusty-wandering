@@ -139,10 +139,9 @@ internal static class TerrainGenerationFingerprint
 
         // Whole chunks: the origin's surface, the nearest structure, and the border wall.
         TerrainChunkGenerator generator = new(recipe);
-        TerrainOverlaySnapshot pristine = new(contract.Seed, []);
         foreach (TerrainChunkAddress address in ProbeChunks(recipe, scale, nearest))
         {
-            TerrainChunk chunk = generator.Generate(address, pristine);
+            TerrainChunk chunk = generator.GeneratePristine(address);
             foreach (ushort material in chunk.Materials.Span)
             {
                 hash = Mix(hash, material);

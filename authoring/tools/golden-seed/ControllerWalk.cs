@@ -69,13 +69,12 @@ internal sealed class ControllerWalk : IDisposable
         long z0 = Math.Min(Chunk(start.Z), Chunk(goal.Z)) - ChunksAside, z1 = Math.Max(Chunk(start.Z), Chunk(goal.Z)) + ChunksAside;
         long y0 = Math.Min(Chunk(start.Y), Chunk(goal.Y)) - ChunksBelow, y1 = Math.Max(Chunk(start.Y), Chunk(goal.Y)) + ChunksAbove;
         TerrainChunkGenerator generator = new(recipe);
-        TerrainOverlaySnapshot overlay = new(0, []);
         List<TerrainChunk> chunks = [];
         for (long cz = z0; cz <= z1; cz++)
         for (long cy = y0; cy <= y1; cy++)
         for (long cx = x0; cx <= x1; cx++)
         {
-            chunks.Add(generator.GenerateUncached(new TerrainChunkAddress(cx, cy, cz), overlay));
+            chunks.Add(generator.GenerateUncachedPristine(new TerrainChunkAddress(cx, cy, cz)));
         }
 
         if (Environment.GetEnvironmentVariable("WALK_SLICE") is not null) Slice(chunks, start, headingDegrees, goal);

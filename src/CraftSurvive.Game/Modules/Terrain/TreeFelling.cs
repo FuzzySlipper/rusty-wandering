@@ -40,19 +40,11 @@ internal static class TreeFelling
     }
 
     /// <summary>Whether a tree still stands: every core cell in place, on collidable ground.</summary>
-    internal static bool Stands(TerrainTree tree, Func<VoxelAddress, ushort> materialAt) =>
-        Core(tree).All(cell => materialAt(cell) == (ushort)BlockId.TreeCore)
-        && BlockRegistry.TryGetBySlot(materialAt(Support(tree)), out BlockDefinition ground) && ground.Collidable;
+    internal static bool Stands(TerrainTree tree, Func<VoxelAddress, ushort> materialAt) => TerrainTree.Stands(tree, materialAt);
 
-    internal static IEnumerable<VoxelAddress> Core(TerrainTree tree)
-    {
-        for (long y = 0; y < GenerationConstants.TreeCoreHeight; y++)
-        {
-            yield return new VoxelAddress(tree.X, tree.GroundY + y, tree.Z);
-        }
-    }
+    internal static IEnumerable<VoxelAddress> Core(TerrainTree tree) => TerrainTree.Core(tree);
 
-    internal static VoxelAddress Support(TerrainTree tree) => new(tree.X, tree.GroundY - 1, tree.Z);
+    internal static VoxelAddress Support(TerrainTree tree) => TerrainTree.Support(tree);
 
     /// <summary>An edit fells a tree when it changes a core cell to anything else, or leaves its support not collidable.</summary>
     private static bool Fells(TerrainVoxelEdit edit, TerrainTree tree)

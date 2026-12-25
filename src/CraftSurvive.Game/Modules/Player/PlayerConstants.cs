@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Player;
 
@@ -34,6 +33,13 @@ internal static class PlayerConstants
     /// and how far from it the Engine takes hold. Which faces are climbable is <see cref="PlayerClimb"/>'s.
     /// </summary>
     internal const float ClimbSpeed = 2.5f;
+
+    /// <summary>
+    /// The tallest face a starting character's full stamina bar climbs, in metres: matches
+    /// <c>PlayerStamina.ClimbReachMetres(CharacterRules.Derive(CharacterAttributes.Starting, CharacterRules.MinimumLevel).MaximumStamina)</c>
+    /// (verified in <c>tests/PlayerBody</c>), kept here so offline cave checks do not link RPG/stamina state.
+    /// </summary>
+    internal const double StartingClimbReachMetres = 8.75d;
 
     /// <summary>How long after the climb action the player takes hold of a face they reach: walking or jumping onto a wall just after pressing still grabs it.</summary>
     internal const double TakeHoldWindowSeconds = 0.5d;

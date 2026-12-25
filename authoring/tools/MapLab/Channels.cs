@@ -50,7 +50,7 @@ internal static class ChannelRun
         }
 
         double Ground(double x, double z, MapSample g) =>
-            Math.Max(g.Elevation + RegionalTerrain.Relief(configuration.Contract.GeographyNoiseSeed, g, x, z), GenerationConstants.MinimumTerrainHeight);
+            Math.Max(g.Elevation + RegionalTerrain.Relief(configuration.GeographyNoiseSeed, g, x, z), GenerationConstants.MinimumTerrainHeight);
 
         if (options.ContainsKey("lakes"))
             foreach (Lake lake in map.Lakes)

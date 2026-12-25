@@ -23,7 +23,7 @@ internal static class TownShores
         MapRegions regions = MapRegions.For(map);
         MapDrainage drainage = regions.Drainage;
         ulong seed = map.Configuration.Contract.GeographyNoiseSeed;
-        double GroundAt(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace;
+        double GroundAt(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + TerrainConstants.GroundTopFace;
         double DepthAt(double x, double z)
         {
             long column = (long)Math.Floor(x), row = (long)Math.Floor(z);

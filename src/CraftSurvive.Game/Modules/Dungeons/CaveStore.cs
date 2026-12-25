@@ -8,17 +8,6 @@ using Rusty.Engine;
 namespace CraftSurvive.Game.Modules.Dungeons;
 
 /// <summary>
-/// A cave under the world, generated (or read from the store) and ready to be read into the walking session's chunks
-/// (#10889): what dresses it (its layout, without the voxels it was generated in), its voxels in its own frame, and the
-/// walking session's chunks that hold its air. A freshly generated one carries its encoding for the store.
-/// </summary>
-internal sealed record UndergroundCave(DungeonLayout Layout, CaveInterior Interior, HashSet<TerrainChunkAddress> Shell)
-{
-    /// <summary>The cave encoded for the store, made off the update when it was generated; null once stored, or when read from it.</summary>
-    internal byte[]? Encoded { get; init; }
-}
-
-/// <summary>
 /// A cave under the world as the store keeps it (#10888 R10888-2): what admitting and dressing it reads, and nothing it
 /// does not. That is its voxels in its own box, the walking chunks holding its air, the dressing's placements and its lakes'
 /// finished surfaces (the cave's shape, a function, is not kept). Pure: encoded and decoded off the update.

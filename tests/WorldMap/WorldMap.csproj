@@ -8,6 +8,7 @@
     <Compile Include="$(ProductModules)Terrain/TerrainConstants.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/TerrainConfiguration.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/TerrainChunk.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Terrain/TerrainChunk.Overlay.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/TerrainChunkCache.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/TerrainChunkPreparer.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/TerrainResidencyPolicy.cs" LinkBase="Product" />
@@ -98,6 +99,7 @@
     <Compile Include="$(ProductModules)Dungeons/DungeonRoutes.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/DungeonCandidates.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/CaveGenerator.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Dungeons/UndergroundCave.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/CaveStore.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/CaveWaterGeometry.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Dungeons/CaveFooting.cs" LinkBase="Product" />
@@ -113,6 +115,7 @@
     <Compile Include="$(ProductModules)Dungeons/DungeonBrushAdmission.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Player/PlayerStamina.cs;$(ProductModules)Player/PlayerClimb.cs;$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Terrain/ChunkNeighbours.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)World/MapColours.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)World/MapPalette.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Content/ColourSpace.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Horizon/HorizonGround.cs" LinkBase="Product" />

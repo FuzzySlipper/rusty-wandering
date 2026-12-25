@@ -17,6 +17,7 @@
     <Compile Include="$(ProductModules)Player/SwimCurrent.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Player/PlayerBody.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Player/PlayerStamina.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)World/ProductIds.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Dungeons/Guideline.cs" LinkBase="Product/Dungeons" />

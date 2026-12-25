@@ -19,6 +19,12 @@ internal static class TerrainConstants
     internal const int ChunkEdgeLength = 16;
     internal const int ChunkPlaneLength = ChunkEdgeLength * ChunkEdgeLength;
     internal const int ChunkVolume = ChunkPlaneLength * ChunkEdgeLength;
+
+    /// <summary>
+    /// The drawn ground stands this far above the recipe's continuous height: the top face of its unrounded
+    /// top cell, where the voxels' isosurface lies (<see cref="WorldGen.TerrainDensity"/>).
+    /// </summary>
+    internal const double GroundTopFace = 1d;
     // The request window is the ground the player sees: the drawn world ends at its edge, under
     // the distance fog (#9544). The retained ring is one wider, so crossing a chunk boundary
     // reuses chunks instead of regenerating them. Beyond 48 m the Engine draws coarse meshes

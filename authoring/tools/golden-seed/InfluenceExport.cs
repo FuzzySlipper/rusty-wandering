@@ -232,7 +232,7 @@ internal static class InfluenceExport
                 ["proposal"] = design is not null,
                 ["waterLevel"] = GenerationConstants.WaterLevel,
                 ["biomes"] = new JsonArray([.. Enum.GetNames<MapBiome>().Select(name => (JsonNode)name)]),
-                ["biomeColours"] = new JsonArray([.. Enum.GetValues<MapBiome>().Select(b => (JsonNode)WorldExport.Css(MapPalette.For(b)))]),
+                ["biomeColours"] = new JsonArray([.. Enum.GetValues<MapBiome>().Select(b => (JsonNode)MapColours.Css(MapColours.For(b)))]),
                 ["rockKinds"] = new JsonArray([.. RockKinds.All.Select(kind => (JsonNode)new JsonObject
                 {
                     ["name"] = kind.Name, ["colour"] = kind.AtlasColour, ["typicalHardness"] = kind.TypicalHardness,

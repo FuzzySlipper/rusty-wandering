@@ -36,7 +36,7 @@ internal static class TownCensus
         Directory.CreateDirectory(folder);
         foreach (string stale in Directory.EnumerateFiles(folder)) File.Delete(stale);
         MapRegions regions = MapRegions.For(map);
-        double GroundAt(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace;
+        double GroundAt(double x, double z) => recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + TerrainConstants.GroundTopFace;
         double SurfaceAt(double x, double z) => recipe.WaterSurfaceAt((long)Math.Floor(x), (long)Math.Floor(z));
         double DepthAt(double x, double z) => SurfaceAt(x, z) - recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z));
 
@@ -173,7 +173,7 @@ internal static class TownCensus
                     double x = x0 + (i * PatchStepMetres), z = z0 + (j * PatchStepMetres);
                     double height = GroundAt(x, z), surface = SurfaceAt(x, z);
                     heights[(j * side) + i] = (float)height;
-                    water[(j * side) + i] = surface - (height - FarGround.GroundTopFace) > WetMetres ? (float)surface : float.NaN;
+                    water[(j * side) + i] = surface - (height - TerrainConstants.GroundTopFace) > WetMetres ? (float)surface : float.NaN;
                 }
             });
             File.WriteAllBytes(Path.Combine(folder, slug + ".ground.f32"), Bytes(heights));
@@ -248,6 +248,7 @@ internal static class TownCensus
             ["generatorVersion"] = map.Configuration.GeneratorVersion,
             ["seed"] = map.Configuration.Seed,
             ["size"] = map.Configuration.Size,
+            ["townsStamp"] = GoldenSeedSource.TownsStamp.ToString("x16", CultureInfo.InvariantCulture),
             ["towns"] = towns,
             ["rejected"] = rejected,
         };

@@ -1364,9 +1364,9 @@ internal sealed class TerrainRecipe : ITerrainColumns
         long x = (anchorX * TreeCellMetres) + shape.OffsetX;
         long z = (anchorZ * TreeCellMetres) + shape.OffsetZ;
         TerrainTree tree = new(x, shape.GroundY, z, shape.Species, shape.Variant, shape.Scale, shape.Yaw);
-        bool structured = TreeFelling.Core(tree).Append(TreeFelling.Support(tree))
+        bool structured = TerrainTree.Core(tree).Append(TerrainTree.Support(tree))
             .Any(cell => !PoiAt(cell.X, cell.Y, cell.Z).IsNone);
-        return !structured || TreeFelling.Stands(tree, MaterialAt) ? (tree, continuousGround) : null;
+        return !structured || TerrainTree.Stands(tree, MaterialAt) ? (tree, continuousGround) : null;
     }
 
     /// <summary>

@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.WorldGen;
-using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.World;
 
@@ -82,14 +81,14 @@ internal sealed class WorldExport
             Names(writer, "channels", Enum.GetNames<ChannelType>());
             Names(writer, "water", ["land", "sea", "lake", "river"]);
             // The world map's own colours, so the atlas draws biomes and water as the game's map does.
-            Names(writer, "biomeColours", Enum.GetValues<MapBiome>().Select(biome => Css(MapPalette.For(biome))));
+            Names(writer, "biomeColours", Enum.GetValues<MapBiome>().Select(biome => MapColours.Css(MapColours.For(biome))));
             writer.WriteStartObject("mapColours");
-            writer.WriteString("stone", Css(MapPalette.Stone));
-            writer.WriteString("river", Css(MapPalette.River));
-            writer.WriteString("lake", Css(MapPalette.Lake));
-            writer.WriteString("saltLake", Css(MapPalette.SaltLake));
-            writer.WriteString("playa", Css(MapPalette.Playa));
-            writer.WriteString("town", Css(MapPalette.Town));
+            writer.WriteString("stone", MapColours.Css(MapColours.Stone));
+            writer.WriteString("river", MapColours.Css(MapColours.River));
+            writer.WriteString("lake", MapColours.Css(MapColours.Lake));
+            writer.WriteString("saltLake", MapColours.Css(MapColours.SaltLake));
+            writer.WriteString("playa", MapColours.Css(MapColours.Playa));
+            writer.WriteString("town", MapColours.Css(MapColours.Town));
             writer.WriteEndObject();
         });
     }
@@ -679,19 +678,19 @@ internal sealed class WorldExport
             {
                 // A mouth's cave is its planned box (#11220), generated with the plan's own seed and setting.
                 if (terrain.Caves.For(site) is not CavePlacement cave || cave.Planned is not PlannedBox planned) continue;
-                (ulong caveSeed, Dungeons.CaveSetting setting) = Dungeons.PlannedCaveSettings.Identity(planned.System, planned.Box.Index);
+                UndergroundBox box = planned.Box;
                 writer.WriteStartObject();
                 writer.WriteString("id", site.Id);
                 writer.WriteNumber("x", site.X);
                 writer.WriteNumber("z", site.Z);
                 writer.WriteNumber("ground", site.Ground);
                 writer.WriteString("system", planned.System.Id);
-                writer.WriteNumber("boxIndex", planned.Box.Index);
-                writer.WriteString("seed", caveSeed.ToString("x16", CultureInfo.InvariantCulture));
+                writer.WriteNumber("boxIndex", box.Index);
+                writer.WriteString("seed", box.BoxSeed.ToString("x16", CultureInfo.InvariantCulture));
                 writer.WriteStartArray("setting");
-                writer.WriteNumberValue(setting.Temperature);
-                writer.WriteNumberValue(setting.Moisture);
-                writer.WriteNumberValue(setting.DepthMetres);
+                writer.WriteNumberValue(planned.System.Temperature);
+                writer.WriteNumberValue(planned.System.Moisture);
+                writer.WriteNumberValue(box.DepthBelowSurface);
                 writer.WriteEndArray();
                 writer.WriteNumber("turns", cave.QuarterTurns);
                 CaveWay(writer, cave, site);
@@ -748,10 +747,7 @@ internal sealed class WorldExport
         writer.WriteEndArray();
     }
 
-    internal static string Css(Color colour) => string.Create(CultureInfo.InvariantCulture,
-        $"#{Channel(colour.R):x2}{Channel(colour.G):x2}{Channel(colour.B):x2}");
-
-    private static int Channel(float value) => (int)Math.Round(Math.Clamp(value, 0, 1) * byte.MaxValue);
+    internal static string Css(MapRgb colour) => MapColours.Css(colour);
 
     private static IEnumerable<T> Page<T>(IReadOnlyList<T> items, int page)
     {

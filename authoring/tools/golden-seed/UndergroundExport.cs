@@ -92,6 +92,7 @@ internal static class UndergroundExport
             ["provisional"] = true,
             ["note"] = "CMS-only exploratory underground plan (#11209, round 3). Numbers measure the continent plan and its serialisation, not runtime suitability.",
             ["ground"] = groundName,
+            ["undergroundStamp"] = GoldenSeedSource.UndergroundStamp.ToString("x16", CultureInfo.InvariantCulture),
             ["world"] = new JsonObject
             {
                 ["seed"] = map.Configuration.Seed,

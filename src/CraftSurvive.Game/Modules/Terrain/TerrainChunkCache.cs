@@ -200,7 +200,7 @@ internal static class TerrainChunkCachePayload
 /// A cache is an optimisation, so a store that refuses a write or a delete does not stop the
 /// world: the cache stops writing for the session and keeps the store's reason for readouts.
 /// </summary>
-internal sealed class TerrainChunkCache : IDisposable
+internal sealed class TerrainChunkCache : ITerrainChunkCache, IDisposable
 {
     /// <summary>The index is saved every this many writes, and on dispose.</summary>
     private const int IndexSaveInterval = 16;
@@ -254,7 +254,7 @@ internal sealed class TerrainChunkCache : IDisposable
     /// counts as a miss rather than as an error: a cache is an optimisation, and a wrong one must
     /// not be able to stop a world from generating.
     /// </summary>
-    internal bool TryRead(TerrainChunkAddress address, out ushort[] materials)
+    public bool TryRead(TerrainChunkAddress address, out ushort[] materials)
     {
         materials = [];
         using PersistenceBlob blob = engine.Persistence.Load(new PersistenceLoadRequest(
