@@ -72,7 +72,7 @@ internal static class SaveManifest
 
     /// <summary>The encounter the journey has come to and not got past (#12752).</summary>
     internal static SaveKey TravelEncounter { get; } =
-        new("travel/encounter", "travel/encounter.backup", "TravelEncounterStore", 0x544E_4345, 1);
+        new("travel/encounter", "travel/encounter.backup", "TravelEncounterStore", 0x544E_4345, 2);
 
     /// <summary>The river stage's stores (#9878 review): carried between sessions, as no warm-up recovers them.</summary>
     internal static SaveKey WaterStage { get; } =

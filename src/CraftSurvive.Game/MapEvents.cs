@@ -174,7 +174,13 @@ public sealed partial class CraftSurviveProduct
         if (raised is null || party is null) return;
         party.Pause();
         pendingEvent = raised;
-        if (kind == TravelEventKind.Encounter) encounter.Set(new TravelEncounter(Asked: true, place.Water, Hunters: 0));
+        if (kind == TravelEventKind.Encounter)
+        {
+            encounter.Set(new TravelEncounter(Asked: true, place.Water, Hunters: 0, new TravelStop(party.Position, party.Afloat, sledWithParty)));
+            // The boat the party is in is kept there with it.
+            if (boatWithParty) boat.Save();
+        }
+
         worldMessage = raised.Title + ": " + raised.Text;
         SettleParty();
     }
@@ -201,9 +207,22 @@ public sealed partial class CraftSurviveProduct
         worldMessage = pendingEvent.Title + ": " + pendingEvent.Text;
     }
 
-    /// <summary>A fight the game was closed or begun afresh in goes on (#12752): those still after the player close in again.</summary>
-    private void FightOn()
+    /// <summary>
+    /// Takes up the encounter the game was closed in (#12752). The expedition goes to where it had stopped, if the ground there
+    /// was not ready yet: the player was saved at their last camp. In a fight, those still after the player close in again.
+    /// </summary>
+    private void TakeUpEncounter()
     {
+        if (encounter.Now.Stop is TravelStop stop)
+        {
+            party = new PartyTravel(stop.At);
+            // Its boat is saved here with the encounter, the sled only where it was left: a canoe leaves that at the landing.
+            TakeBoatIfNear();
+            sledWithParty = stop.Sled;
+            ApplySledLoad();
+            SettleParty();
+        }
+
         if (encounter.Now.Hunters > 0) creatures.Ambush(encounter.Now.Hunters);
     }
 

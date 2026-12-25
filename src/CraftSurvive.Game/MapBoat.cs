@@ -158,8 +158,8 @@ public sealed partial class CraftSurviveProduct
         RefreshPlaces();
     }
 
-    /// <summary>Whether a journey stopping now stops on the water, the boat with it.</summary>
-    private bool StopsAfloat => boatWithParty && party is { Afloat: true } && boat.Boat is not null;
+    /// <summary>Whether a journey stopping now stops on the water, the boat with it. One taken up again at a stop has no route to tell by (#12752).</summary>
+    private bool StopsAfloat => boatWithParty && boat.Boat is not null && (party is { Afloat: true } || encounter.Now.Stop is { Afloat: true });
 
     /// <summary>
     /// A journey stopped on the water puts the player aboard, seated, where the party is (#9879): the boat

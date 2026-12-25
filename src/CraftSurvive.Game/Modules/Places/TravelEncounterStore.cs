@@ -28,4 +28,7 @@ internal sealed class TravelEncounterStore
         Now = now;
         slot.Save(now);
     }
+
+    /// <summary>The player stands where the party stopped for it, or cannot and stays at their last camp.</summary>
+    internal void Settled() => Set(Now with { Stop = null });
 }

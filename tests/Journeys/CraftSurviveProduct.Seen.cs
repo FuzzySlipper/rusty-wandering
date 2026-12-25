@@ -24,6 +24,8 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Where the party's token stands, and what it does.</summary>
     internal (Vector2 At, string Does) SeenParty => (party!.Position, party.State.ToString());
 
+    internal Vector2 SeenSled => sled.Sled.Position;
+
     internal Vector3 SeenFeet => player.WorldFeetPosition;
 
     internal WorldFrame SeenFrame => frame;
@@ -73,6 +75,6 @@ public sealed partial class CraftSurviveProduct
     /// <summary>The player falls.</summary>
     internal void Fall() => player.Vitals.TakeHit(player.Vitals.State.Health, "a test");
 
-    /// <summary>The whole country is as a town's surroundings are, where no creature may come, or none of it is.</summary>
-    internal void MakeSanctuary(bool all = true) => creatures.Sanctuary = (_, _) => all;
+    /// <summary>A place's surroundings are as a town's are, where no creature may come.</summary>
+    internal void MakeTown(Vector2 at) => creatures.Sanctuary = (x, z) => Vector2.Distance(new((float)x, (float)z), at) < SanctuaryMetres;
 }

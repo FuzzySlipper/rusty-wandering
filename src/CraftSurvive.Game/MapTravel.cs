@@ -42,6 +42,8 @@ public sealed partial class CraftSurviveProduct
     /// </summary>
     private void SyncPartyToPlayer()
     {
+        // Where it stopped for an encounter, the party waits for the player, who comes once the ground there is ready (#12752).
+        if (party is not null && encounter.Now.Stop is not null) return;
         Vector3 feet = player.WorldFeetPosition;
         Vector2 here = new(feet.X, feet.Z);
         TravelRoute? resumed = null;
@@ -417,6 +419,7 @@ public sealed partial class CraftSurviveProduct
         if (SettleAfloat())
         {
             player.SaveContinuationNow();
+            encounter.Settled();
             SaveJourney();
             then?.Invoke();
             return Settlement.Settled;
@@ -426,9 +429,11 @@ public sealed partial class CraftSurviveProduct
             && player.Teleport(party.Position.X, terrain.GroundAt(party.Position.X, party.Position.Y) + ArrivalClearance, party.Position.Y) is null)
         {
             worldMessage = "No clear ground at the party's position; the expedition waits at its last camp.";
+            encounter.Settled();
             return Settlement.Refused;
         }
         player.SaveContinuationNow();
+        encounter.Settled();
         SettleSled();
         SaveJourney();
         then?.Invoke();

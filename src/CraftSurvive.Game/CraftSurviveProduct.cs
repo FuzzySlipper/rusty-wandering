@@ -493,7 +493,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 module.Start();
             }
 
-            FightOn();
+            TakeUpEncounter();
             PublishAppearanceSnapshot();
             PublishMenu();
             ApplyPendingDebugStart();
@@ -963,7 +963,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             module.Restart();
         }
 
-        FightOn();
+        encounter.Set(Modules.Travel.TravelEncounter.None);
         PublishAppearanceSnapshot();
         lifecycle = ProductLifecycleState.Running;
         engine.GameplayTime.RunRealtime();

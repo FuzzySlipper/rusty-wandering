@@ -36,7 +36,9 @@ internal static class Encounters
         ("slip away", SlippedAway),
         ("leave the map", LeftTheMap),
         ("close the game unanswered", ClosedUnanswered),
+        ("close the game before the stop is ready", ClosedBeforeTheStop),
         ("close the game in the fight", ClosedInTheFight),
+        ("begin afresh", BegunAfresh),
         ("fall", Fell),
         ("by a town", ByATown),
     ];
@@ -136,6 +138,51 @@ internal static class Encounters
         Check.Equal("", trip.Game.SeenEvent, "and does not ask once it was answered");
     }
 
+    /// <summary>
+    /// The player is saved at their last camp, here a town, while the ground of the stop is made ready. The encounter stays where
+    /// it was met, and the expedition goes there when the game does.
+    /// </summary>
+    private static void ClosedBeforeTheStop()
+    {
+        using Expedition trip = new();
+        MeetFarFromReadyGround(trip);
+        Vector2 town = trip.PlayerAt, stop = trip.Game.SeenParty.At;
+        Check.That(Vector2.Distance(trip.Game.SeenSled, town) < BesideMetres, "the sled they pull is still kept where they set out");
+        Begin(trip);
+        trip.Ask(game => { game.MakeTown(town); return true; });
+        trip.Press("open");
+        Check.Equal(Asked, trip.Game.SeenEvent, "the map asks at once");
+        Check.Equal(stop, trip.Game.SeenParty.At, "at the stop");
+        Check.That(Vector2.Distance(trip.PlayerAt, stop) > 100, "whose ground is not ready yet");
+        Begin(trip);
+        trip.Ask(game => { game.MakeTown(town); return true; });
+        Check.That(trip.Wait(60, until: () => Vector2.Distance(trip.PlayerAt, stop) < 1, asPlayed: true), $"the player comes to the stop by themselves: {trip.PlayerAt}");
+        Check.Equal(stop, trip.Game.SeenSled, "with their sled");
+        trip.Press("open");
+        Check.Equal(Asked, trip.Game.SeenEvent, "the map asks there");
+        trip.Press("event", Fight);
+        Come(trip);
+        Win(trip);
+        Begin(trip);
+        trip.Press("open");
+        Check.Equal("", trip.Game.SeenEvent, "and does not ask after the fight");
+        Check.That(Vector2.Distance(trip.Game.SeenParty.At, stop) < BesideMetres, "the party is still there");
+        NobodyComes(trip);
+    }
+
+    /// <summary>A session begun afresh puts the player back at the start, and nothing of the fight with them.</summary>
+    private static void BegunAfresh()
+    {
+        using Expedition trip = new();
+        Meet(trip);
+        trip.Press("event", Fight);
+        Come(trip);
+        trip.Ask(game => { game.Restart(); return true; });
+        NobodyComes(trip);
+        Begin(trip);
+        NobodyComes(trip);
+    }
+
     /// <summary>The fight goes on when the game does, until it is won.</summary>
     private static void ClosedInTheFight()
     {
@@ -170,16 +217,17 @@ internal static class Encounters
     private static void ByATown()
     {
         using Expedition trip = new();
-        trip.Ask(game => { game.MakeSanctuary(); return true; });
+        trip.Ask(game => { game.MakeTown(Field); return true; });
         SetOut(trip, Field);
         trip.Wait(20, until: () => Vector2.Distance(trip.Game.SeenParty.At, Field) < 60);
         trip.Ask(game => game.ForceTravelEvent(Asked));
         Check.Equal("", trip.Game.SeenEvent, "no fight is offered that nobody would come to");
         // One met before the party got there is behind them.
-        trip.Ask(game => { game.MakeSanctuary(false); return game.ForceTravelEvent(Asked); });
+        trip.Ask(game => { game.MakeTown(Beyond); return game.ForceTravelEvent(Asked); });
         Check.Equal(Asked, trip.Game.SeenEvent, "out in the country it is");
+        Check.That(trip.Wait(60, until: () => Vector2.Distance(trip.PlayerAt, trip.Game.SeenParty.At) < 1, asPlayed: true), "the player stands at the party");
         Begin(trip);
-        trip.Ask(game => { game.MakeSanctuary(); return true; });
+        trip.Ask(game => { game.MakeTown(Field); return true; });
         trip.Press("open");
         Check.Equal("", trip.Game.SeenEvent, "and not asked again by a town");
     }
