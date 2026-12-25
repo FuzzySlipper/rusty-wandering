@@ -88,7 +88,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         {
             HerdEntry herd = state.Herds[index];
             if (index > 0 && string.CompareOrdinal(state.Herds[index - 1].Key, herd.Key) >= 0) Refuse("its herds out of order");
-            if (herd.Began < 0 || herd.Born < (ulong)herd.Began || Off(herd.Since)) Refuse("a herd that never was");
+            if (herd.Began < 0 || herd.Born < (ulong)herd.Began || Off(herd.Since) || Off(herd.LastBorn)) Refuse("a herd that never was");
             if (herd.Members.Any(number => number >= herd.Born) || herd.Members.Distinct().Count() != herd.Members.Count) Refuse("a herd of animals that were never born");
         }
     }
@@ -133,8 +133,8 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             WriteUInt64(into, herd.Born);
             WriteInt32(into, herd.Members.Count);
             foreach (ulong number in herd.Members) WriteUInt64(into, number);
-            WriteByte(into, herd.Since is null ? (byte)0 : (byte)1);
-            if (herd.Since is double since) WriteDouble(into, since);
+            WriteTime(into, herd.Since);
+            WriteTime(into, herd.LastBorn);
         }
     }
 
@@ -175,7 +175,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             ulong born = reader.UInt64();
             ulong[] members = new ulong[reader.Count()];
             for (int member = 0; member < members.Length; member++) members[member] = reader.UInt64();
-            herds[index] = new HerdEntry(key, began, born, members, reader.Bool() ? reader.Double() : null);
+            herds[index] = new HerdEntry(key, began, born, members, reader.Time()) { LastBorn = reader.Time() };
         }
 
         return new LedgerState<ActorChanges, string>(made, entries) { Herds = herds };
@@ -257,6 +257,12 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         into.Advance(sizeof(double));
     }
 
+    private static void WriteTime(IBufferWriter<byte> into, double? time)
+    {
+        WriteByte(into, time is null ? (byte)0 : (byte)1);
+        if (time is double at) WriteDouble(into, at);
+    }
+
     private static void WriteText(IBufferWriter<byte> into, string value)
     {
         byte[] utf8 = Encoding.UTF8.GetBytes(value);
@@ -287,6 +293,8 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         internal float Single() => BinaryPrimitives.ReadSingleLittleEndian(Take(sizeof(float)));
 
         internal double Double() => BinaryPrimitives.ReadDoubleLittleEndian(Take(sizeof(double)));
+
+        internal double? Time() => Bool() ? Double() : null;
 
         /// <summary>How many of something follow: each takes a byte at least, so no more than are left.</summary>
         internal int Count()

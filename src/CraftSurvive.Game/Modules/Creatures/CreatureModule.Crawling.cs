@@ -109,7 +109,7 @@ internal sealed partial class CreatureModule
     private long crawlSteps, crawlRefused, crawlTicks;
 
     /// <summary>Whether a creature crawls: a hunter whose kind runs on walls and ceilings.</summary>
-    private bool Crawls(Creature creature) => hunters.TryGetValue(creature.Id, out Hunter? hunter) && hunter.Kind.Hunt!.Crawls is not null;
+    private static bool Crawls(Creature creature) => creature.Hunter.Kind.Hunt!.Crawls is not null;
 
     private CrawlerConfig CrawlerConfigOf(WildlifeCrawling crawling, double speed) =>
         engine.Spatial.DefaultCrawlerConfig() with { Radius = (float)crawling.RadiusMetres, Speed = (float)Math.Max(0.5, speed) };
@@ -143,7 +143,8 @@ internal sealed partial class CreatureModule
     /// </summary>
     private Vector2 CrawlBody(Creature creature, Vector2 waypoint, double travel, double seconds)
     {
-        if (!hunters.TryGetValue(creature.Id, out Hunter? hunter) || hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return creature.Position;
+        Hunter hunter = creature.Hunter;
+        if (hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return creature.Position;
         long started = Stopwatch.GetTimestamp();
         CreatureSpace space = SpaceOf(creature);
         Crawler crawler = CrawlerOf(creature, hunter, crawling);
@@ -253,13 +254,13 @@ internal sealed partial class CreatureModule
         if (!crawler.Dropping) return;
         crawler.Dropping = false;
         Vector3 at = SpaceOf(creature).ToWorld(crawler.Local);
-        bool canBeHit = !player.Vitals.IsDown && !player.Vitals.IsInvulnerable(step);
+        bool canBeHit = player.Vitals.MayBeHurt;
         if (canBeHit && CrawlRules.DropLands(CrawlRules.ToBody(at, playerFeet), creature.Kind.ReachMetres))
         {
             AttackProfile bite = creature.Kind.Attack;
             crawler.DropsLanded++;
             lastEvent = $"wall runner {creature.Id} dropped onto the player";
-            ResolveStrike(new CreatureStrike(creature.Id, bite with { Power = (int)Math.Round(bite.Power * crawling.DropPower) }));
+            ResolveStrike(creature, new CreatureStrike(creature.Id, bite with { Power = (int)Math.Round(bite.Power * crawling.DropPower) }));
         }
         else
         {
@@ -286,7 +287,7 @@ internal sealed partial class CreatureModule
     /// <summary>A crawling hunter's bite starts (#10975): once it is done it runs off up the walls, as after a drop.</summary>
     private void CrawlerBit(Creature creature)
     {
-        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler) || !hunters.TryGetValue(creature.Id, out Hunter? hunter) || hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
+        if (!crawlers.TryGetValue(creature.Id, out Crawler? crawler) || creature.Hunter.Kind.Hunt!.Crawls is not WildlifeCrawling crawling) return;
         StartRetreat(creature, crawler, crawling, player.WorldFeetPosition);
     }
 
@@ -394,7 +395,7 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void TendSurfaceGrids(Vector3 playerFeet, CreatureSpace? here)
     {
-        if (here is null || !roster.All.Any(creature => creature.Awake && creature.Space == here && Crawls(creature))) return;
+        if (here is null || !about.Exists(creature => creature.Awake && creature.Space == here && Crawls(creature))) return;
         if (!surfaceGrids.TryGetValue(here, out SurfaceGrid? grid)) surfaceGrids[here] = grid = new SurfaceGrid();
         Vector3 local = here.ToLocal(playerFeet);
         if (grid.Pending)
@@ -417,7 +418,7 @@ internal sealed partial class CreatureModule
         }
 
         if (grid.Publications > 0 && Vector3.Distance(new Vector3(grid.Centre.X, 0, grid.Centre.Z), new Vector3(local.X, 0, local.Z)) < SurfaceRepublishMetres) return;
-        WildlifeCrawling crawling = hunters.Values.Select(hunter => hunter.Kind.Hunt!.Crawls).First(crawls => crawls is not null)!;
+        WildlifeCrawling crawling = about.Select(creature => creature.Hunter.Kind.Hunt!.Crawls).First(crawls => crawls is not null)!;
         CrawlerConfig crawler = CrawlerConfigOf(crawling, 1);
         SurfaceNavigationConfig config = engine.Spatial.DefaultSurfaceNavigationConfig() with
         {
@@ -465,8 +466,8 @@ internal sealed partial class CreatureModule
         IEnumerable<string> each = crawlers.Select(entry =>
         {
             Crawler c = entry.Value;
-            string state = roster.TryGet(entry.Key, out Creature creature) ? creature.Behavior.State.ToString() : "gone";
-            Vector3 world = creature is not null && roster.TryGet(entry.Key, out _) ? SpaceOf(creature).ToWorld(c.Local) : c.Local;
+            string state = TryGet(entry.Key, out Creature? creature) ? creature.Behavior.State.ToString() : "gone";
+            Vector3 world = creature is not null ? SpaceOf(creature).ToWorld(c.Local) : c.Local;
             return string.Create(CultureInfo.InvariantCulture,
                 $"{entry.Key} {c.Phase} hold={c.Hold} state={state} at={world.X:F1},{world.Y:F1},{world.Z:F1} up={c.Motion.Up.X:F1},{c.Motion.Up.Y:F1},{c.Motion.Up.Z:F1} toBody={CrawlRules.ToBody(world, playerFeet):F1}m path={c.PathOutcome} {c.Next}/{c.Path.Length}{(c.Next < c.Path.Length ? $" next={c.Path[c.Next].Position.X:F1},{c.Path[c.Next].Position.Y:F1},{c.Path[c.Next].Position.Z:F1}({c.Path[c.Next].Surface},{c.Path[c.Next].Edge})" : "")} stuck={c.StuckSeconds:F1}s unstuck={c.Unstuck} retreat={c.RetreatLeft:F1}s dazed={Math.Max(0, c.DazedLeft):F1}s drops={c.Drops} landed={c.DropsLanded} knocked={c.KnockedLoose}");
         });

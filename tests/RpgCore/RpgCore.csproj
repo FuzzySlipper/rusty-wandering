@@ -22,7 +22,7 @@
     <Compile Include="$(ProductModules)Combat/StrikeRules.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)Creatures/CreatureBody.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Creatures/CreatureGround.cs" LinkBase="Product/Creatures" />
-    <Compile Include="$(ProductModules)Creatures/CreatureRoster.cs" LinkBase="Product/Creatures" />
+    <Compile Include="$(ProductModules)Creatures/Creature.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Creatures/CreatureSimulation.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Content/BlockDefinition.cs" LinkBase="Product/Content" />
     <Compile Include="$(ProductModules)Content/BlockId.cs" LinkBase="Product/Content" />
@@ -30,7 +30,6 @@
     <Compile Include="$(ProductModules)Player/PlayerBody.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerConstants.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerRecovery.cs" LinkBase="Product/Player" />
-    <Compile Include="$(ProductModules)Player/PlayerVitals.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Terrain/TerrainConstants.cs" LinkBase="Product/Terrain" />
     <Compile Include="$(ProductModules)World/ProductIds.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />

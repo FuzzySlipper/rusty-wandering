@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Wildlife;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
@@ -9,12 +10,12 @@ namespace CraftSurvive.Game.Modules.Creatures;
 /// </summary>
 internal sealed partial class CreatureModule
 {
-    /// <summary>One creature as it is seen: in the order it came, where it stands, where its body is, what it does, what its body shows.</summary>
-    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, Vector3 Chest, string Does, string Shows, int Health, string Look);
+    /// <summary>One creature as it is seen: in the order it came, where it stands, where its body is, what it does, what its body shows, and which of its home it is.</summary>
+    internal readonly record struct SeenCreature(int Number, string Kind, Vector3 At, float Lift, Vector3 Chest, string Does, string Shows, int Health, string Look, string Name);
 
-    internal IReadOnlyList<SeenCreature> Seen() => [.. roster.All.Select(creature =>
+    internal IReadOnlyList<SeenCreature> Seen() => [.. about.Select(creature =>
     {
-        Hunter hunter = hunters[creature.Id];
+        Hunter hunter = creature.Hunter;
         WildlifeMember member = hunter.Member;
         string look = string.Join(' ', new[]
         {
@@ -22,8 +23,11 @@ internal sealed partial class CreatureModule
             podsSplit.ContainsKey(hunter.Record.Key) ? "pods split" : null,
         }.Where(part => part is not null));
         return new SeenCreature(creature.Id, hunter.Kind.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), member.Lift, ChestOf(creature).Chest,
-            creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.Combat.Health, look);
+            creature.Behavior.State.ToString(), member.NamedClip ?? member.Clip.ToString(), creature.HealthLeft, look, member.Name);
     })];
+
+    /// <summary>One of them loses health to the player.</summary>
+    internal void Hurt(SeenCreature one, int points) => actors.Harm.Hurt(about.Single(creature => creature.Id == one.Number).Who, new Blow(points, "test", actors.Player));
 
     /// <summary>What stands or hangs about that isn't a creature: seals and how far grown, shut bowers, clouds of spores.</summary>
     internal IReadOnlyList<(string What, string Now)> SeenAround() =>

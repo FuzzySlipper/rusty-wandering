@@ -234,7 +234,7 @@ public sealed partial class CraftSurviveProduct
                 if (inventory.Spend(ItemCatalog.Ration)) worldMessage = afloat ? "Ran it; a ration went over the side." : "Pushed through; a ration was lost.";
                 else
                 {
-                    player.Vitals.TakeHit(TravelEvents.HazardDamage, 0);
+                    player.Vitals.TakeHit(TravelEvents.HazardDamage, "the way");
                     worldMessage = string.Create(CultureInfo.InvariantCulture, $"{(afloat ? "Ran it" : "Pushed through")} and took {TravelEvents.HazardDamage} damage.");
                 }
                 SaveJourney();

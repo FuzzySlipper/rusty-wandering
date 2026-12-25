@@ -83,11 +83,11 @@ internal sealed partial class CreatureModule
         count = Math.Clamp(count, 1, MostSpawned);
         if (Wildlife.HunterKinds.FirstOrDefault(kind => kind.Id == kindId) is WildlifeKind hunter)
         {
-            HashSet<int> before = [.. roster.All.Select(creature => creature.Id)];
+            HashSet<int> before = [.. about.Select(creature => creature.Id)];
             if (PlayerSpace is not CreatureSpace space) return "no creatures live in the space the player is in";
             HerdRecord record = new($"{hunter.Id}@spawn#{++hunterRegions}", hunter.Id, new Vector2(at.X, at.Z), count) { Floor = at.Y, Passing = true };
             PlaceCaveHunter(record, hunter, at + Vector3.UnitY, count, space);
-            int[] made = [.. roster.All.Select(creature => creature.Id).Where(id => !before.Contains(id))];
+            int[] made = [.. about.Select(creature => creature.Id).Where(id => !before.Contains(id))];
             CreatureState? state = start switch
             {
                 "rest" => CreatureState.Resting,
@@ -97,7 +97,7 @@ internal sealed partial class CreatureModule
             };
             foreach (int id in made)
             {
-                if (state is CreatureState s && roster.TryGet(id, out Creature creature)) creature.Behavior = creature.Behavior with { State = s };
+                if (state is CreatureState s && TryGet(id, out Creature? creature)) creature.Behavior = creature.Behavior with { State = s };
             }
 
             return string.Create(CultureInfo.InvariantCulture,
@@ -119,10 +119,10 @@ internal sealed partial class CreatureModule
         if (Wildlife.HunterKinds.FirstOrDefault(kind => kind.Id == kindId) is not WildlifeKind hunter)
             return 0;
 
-        HashSet<int> before = [.. roster.All.Select(creature => creature.Id)];
+        HashSet<int> before = [.. about.Select(creature => creature.Id)];
         HerdRecord record = new($"{hunter.Id}@{space.Name}#{++hunterRegions}", hunter.Id, new Vector2(feet.X, feet.Z), count) { Floor = feet.Y, Passing = true };
         PlaceCaveHunter(record, hunter, feet + Vector3.UnitY, count, space);
-        int[] made = [.. roster.All.Select(creature => creature.Id).Where(id => !before.Contains(id))];
+        int[] made = [.. about.Select(creature => creature.Id).Where(id => !before.Contains(id))];
         CreatureState? state = start switch
         {
             "rest" => CreatureState.Resting,
@@ -132,7 +132,7 @@ internal sealed partial class CreatureModule
         };
         foreach (int id in made)
         {
-            if (state is CreatureState s && roster.TryGet(id, out Creature creature))
+            if (state is CreatureState s && TryGet(id, out Creature? creature))
                 creature.Behavior = creature.Behavior with { State = s };
         }
         return made.Length;
@@ -196,7 +196,7 @@ internal sealed partial class CreatureModule
         Vector3 eye = player.WorldPosition;
         Vector2 at = new(eye.X, eye.Z);
         // Hunters and herd animals alike: which creature, and the point a label or a look aims at.
-        List<Candidate> awake = [.. roster.All.Where(creature => creature.Awake)
+        List<Candidate> awake = [.. about.Where(creature => creature.Awake)
             .Select(creature => new Candidate(creature.Id.ToString(CultureInfo.InvariantCulture), creature.Kind.Name, false, creature, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y)))];
         if (Wildlife is not null) awake.AddRange(Wildlife.HerdMembers().Select(member => new Candidate(member.Pick.Name, member.Pick.Kind, true, member.Pick.Animal, member.Feet)));
         Candidate? chosen = which switch
@@ -251,8 +251,7 @@ internal sealed partial class CreatureModule
         }
 
         // The very creature selected: one given its id since, of any kind, is another (R10926-4).
-        return !roster.TryGet(((Creature)animal).Id, out Creature creature) || !ReferenceEquals(creature, animal) ? (null, false, "", $"creature {id} ({kind}) is gone")
-            : (creature, false, Describe(creature), "");
+        return about.Contains((Creature)animal) ? ((Creature)animal, false, Describe((Creature)animal), "") : (null, false, "", $"creature {id} ({kind}) is gone");
     }
 
     /// <summary>Whether the selection names a creature still here.</summary>
@@ -273,31 +272,28 @@ internal sealed partial class CreatureModule
         Vector3 feet = Feet(creature);
         double distance = CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition);
         BehaviorTuning tuning = creature.Kind.Tuning;
-        hunters.TryGetValue(creature.Id, out Hunter? hunter);
+        Hunter hunter = creature.Hunter;
         StringBuilder text = new();
         void Part(string name, string value) => text.Append(name).Append(": ").Append(value).Append(" | ");
         Part("creature", FormattableString.Invariant(
-            $"id={creature.Id} kind={creature.Kind.Name} space={SpaceOf(creature).Name} awake={creature.Awake} hp={creature.Combat.Health}/{creature.Combat.MaximumHealth}")
-            + (hunter is null ? " (no hunter record)" : FormattableString.Invariant($" home={hunter.Record.Key} floor={(hunter.Record.Floor is float f ? f.ToString("F1", CultureInfo.InvariantCulture) : "ground")} upwind={(hunter.Record.Upwind is Vector2 u ? HunterRules.HeadingDegrees(u).ToString("F0", CultureInfo.InvariantCulture) : "none")} pack={(hunter.Kind.Hunt?.Pack is null ? "no" : "yes")} side={hunter.Side} flankBlocked={hunter.FlankBlocked} ringBlocked={hunter.RingBlocked}")));
+            $"id={creature.Id} kind={creature.Kind.Name} space={SpaceOf(creature).Name} awake={creature.Awake} hp={creature.HealthLeft}/{creature.MostHealth}")
+            + FormattableString.Invariant($" home={hunter.Record.Key} floor={(hunter.Record.Floor is float f ? f.ToString("F1", CultureInfo.InvariantCulture) : "ground")} upwind={(hunter.Record.Upwind is Vector2 u ? HunterRules.HeadingDegrees(u).ToString("F0", CultureInfo.InvariantCulture) : "none")} pack={(hunter.Kind.Hunt?.Pack is null ? "no" : "yes")} side={hunter.Side} flankBlocked={hunter.FlankBlocked} ringBlocked={hunter.RingBlocked}"));
         CreatureBehaviorState behaviour = creature.Behavior;
         Part("state", FormattableString.Invariant(
             $"{behaviour.State} lastAttackTick={behaviour.LastAttackTick} canAttack={behaviour.CanAttack(step, tuning)} searchLeft={(behaviour.SearchUntilTick < 0 ? "none" : $"{Math.Max(0, behaviour.SearchUntilTick - step) / HunterRules.StepsPerSecond:F1}s")}")
-            + (hunter is null ? "" : FormattableString.Invariant($" display={hunter.ThreatSeconds:F2}s threatened={hunter.Threatened} bite={hunter.BiteSeconds:F2}s blowIn={(hunter.Blow is null ? "none" : $"{hunter.BlowInSeconds:F2}s")} hurt={hunter.HurtSeconds:F2}s alarm={(packAlarms.TryGetValue(hunter.Record.Key, out double alarm) ? $"{alarm:F1}s" : "none")}")));
+            + FormattableString.Invariant($" display={hunter.ThreatSeconds:F2}s threatened={hunter.Threatened} bite={hunter.BiteSeconds:F2}s blowIn={(hunter.Blow is null ? "none" : $"{hunter.BlowInSeconds:F2}s")} hurt={hunter.HurtSeconds:F2}s alarm={(packAlarms.TryGetValue(hunter.Record.Key, out double alarm) ? $"{alarm:F1}s" : "none")}"));
         Part("perception", string.Create(CultureInfo.InvariantCulture,
             $"sees={lastSeeing.Contains(creature.Id)} alerted={lastAlerted.Contains(creature.Id)} d={distance:F2} sight={tuning.SightRange:F0}m x{SightScale(creature, lastAlerted):F2} wake={tuning.WakeRange:F0}m x{WakeShare(hunter, creature, player.WorldPosition):F2} reach={tuning.AttackRange:F1}m unseenAid={step < unseenUntil}"));
         Part("route", string.Create(CultureInfo.InvariantCulture,
             $"outcome={creature.RouteOutcome} waypoint={(creature.Waypoint is Vector2 w ? $"{w.X:F1},{w.Y:F1}" : "none")} path={(creature.Path is Vector2[] p ? $"{creature.PathIndex}/{p.Length}" : "none")} stuck={creature.StuckSteps} backoff={Math.Max(0, creature.BackoffUntil - step)} lastSeen={(creature.LastSeen is Vector3 seen ? $"{seen.X:F1},{seen.Y:F1},{seen.Z:F1}" : "none")} grid={NavigationOf(creature).GridId} why={NavigationOf(creature).Diagnose(feet)}"));
-        if (hunter is not null)
-        {
-            WildlifeMember member = hunter.Member;
-            Vector2 toPlayer = new Vector2(playerFeet.X, playerFeet.Z) - creature.Position;
-            Part("body", string.Create(CultureInfo.InvariantCulture,
-                $"feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2} standing={StandingAt(creature):F2} lift={member.Lift:F2} ceiling={(hunter.CeilingLift is float c ? c.ToString("F1", CultureInfo.InvariantCulture) : "none")} hangs={hunter.Hangs} speed={member.Velocity.Length():F2} yaw={Degrees(member.Yaw):F0} toPlayer={HunterRules.HeadingDegrees(toPlayer):F0}"));
-            WildlifeRig rig = Wildlife!.RigOf(hunter.Kind);
-            double runsAbove = (rig.Clip(WildlifeClipRole.Walk).Speed + rig.Clip(WildlifeClipRole.Run).Speed) / 2 * member.Size;
-            (WildlifeClipRole want, string why) = HunterRules.WantWhy(hunter, behaviour.State, member.Velocity.Length(), runsAbove);
-            Part("animation", $"wants={want} ({why}) shows={member.Clip} {Wildlife.BodyReadout(member)}");
-        }
+        WildlifeMember member = hunter.Member;
+        Vector2 toPlayer = new Vector2(playerFeet.X, playerFeet.Z) - creature.Position;
+        Part("body", string.Create(CultureInfo.InvariantCulture,
+            $"feet={feet.X:F2},{feet.Y:F2},{feet.Z:F2} standing={StandingAt(creature):F2} lift={member.Lift:F2} ceiling={(hunter.CeilingLift is float c ? c.ToString("F1", CultureInfo.InvariantCulture) : "none")} hangs={hunter.Hangs} speed={member.Velocity.Length():F2} yaw={Degrees(member.Yaw):F0} toPlayer={HunterRules.HeadingDegrees(toPlayer):F0}"));
+        WildlifeRig rig = Wildlife!.RigOf(hunter.Kind);
+        double runsAbove = (rig.Clip(WildlifeClipRole.Walk).Speed + rig.Clip(WildlifeClipRole.Run).Speed) / 2 * member.Size;
+        (WildlifeClipRole want, string why) = HunterRules.WantWhy(hunter, behaviour.State, member.Velocity.Length(), runsAbove);
+        Part("animation", $"wants={want} ({why}) shows={member.Clip} {Wildlife.BodyReadout(member)}");
 
         Part("override", overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? held.Readout() : "none");
         return text.ToString().TrimEnd(' ', '|');
@@ -346,11 +342,11 @@ internal sealed partial class CreatureModule
         string context;
         if (chosen.Creature is Creature creature)
         {
-            hunters.TryGetValue(creature.Id, out Hunter? hunter);
-            now = new(creature.Behavior.State.ToString(), hunter?.Member.Clip.ToString() ?? "none", creature.RouteOutcome, lastSeeing.Contains(creature.Id), lastAlerted.Contains(creature.Id), creature.Combat.Health, creature.Awake);
+            Hunter hunter = creature.Hunter;
+            now = new(creature.Behavior.State.ToString(), hunter.Member.Clip.ToString(), creature.RouteOutcome, lastSeeing.Contains(creature.Id), lastAlerted.Contains(creature.Id), creature.HealthLeft, creature.Awake);
             double distance = CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition);
             context = string.Create(CultureInfo.InvariantCulture,
-                $"d={distance:F1} sees={now.Sees} wake={creature.Kind.Tuning.WakeRange * WakeShare(hunter, creature, player.WorldPosition):F1}m sight={creature.Kind.Tuning.SightRange * SightScale(creature, lastAlerted):F0}m{(hunter is not null && packAlarms.ContainsKey(hunter.Record.Key) ? " packAlarm" : "")}{(overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? $" override[{held.Readout()}]" : "")}");
+                $"d={distance:F1} sees={now.Sees} wake={creature.Kind.Tuning.WakeRange * WakeShare(hunter, creature, player.WorldPosition):F1}m sight={creature.Kind.Tuning.SightRange * SightScale(creature, lastAlerted):F0}m{(packAlarms.ContainsKey(hunter.Record.Key) ? " packAlarm" : "")}{(overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? $" override[{held.Readout()}]" : "")}");
         }
         else if (SelectedHerd is HerdPick watching && Wildlife!.MemberFacts(watching) is var (state, clip, route, sees, alerted, health, facts))
         {
@@ -394,7 +390,7 @@ internal sealed partial class CreatureModule
         CreatureOverride held = overrides.TryGetValue(creature.Id, out CreatureOverride? kept) && kept.Kind == creature.Kind.Name
             ? kept
             : overrides[creature.Id] = new CreatureOverride(creature.Kind.Name);
-        hunters.TryGetValue(creature.Id, out Hunter? hunter);
+        Hunter hunter = creature.Hunter;
         switch (what)
         {
             case "state" when ParseState(value) is CreatureState state:
@@ -411,15 +407,15 @@ internal sealed partial class CreatureModule
             case "freeze":
                 held.Frozen = true;
                 // Its body is held too: the mesh pauses its playback and keeps its seat and feet (R10926-3).
-                if (hunter is not null) hunter.Member.Hold = new WildlifeHold { Frozen = true };
+                hunter.Member.Hold = new WildlifeHold { Frozen = true };
                 break;
             case "health" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int health):
-                creature.Combat = creature.Combat with { Health = Math.Clamp(health, 1, creature.Combat.MaximumHealth) };
+                actors.SetHealth(creature.Who, health);
                 if (held.Empty) overrides.Remove(creature.Id);
-                return $"{Describe(creature)} health set to {creature.Combat.Health}/{creature.Combat.MaximumHealth}";
+                return $"{Describe(creature)} health set to {creature.HealthLeft}/{creature.MostHealth}";
             case "release":
                 overrides.Remove(creature.Id);
-                if (hunter is not null) hunter.Member.Hold = null;
+                hunter.Member.Hold = null;
                 // A creature sent somewhere searched without end: its search ends now, and the rules take it from here.
                 if (creature.Behavior.SearchUntilTick == long.MaxValue) creature.Behavior = creature.Behavior with { SearchUntilTick = step };
                 return $"released {Describe(creature)}";
@@ -454,11 +450,11 @@ internal sealed partial class CreatureModule
     private void SteerOverrides()
     {
         // A hold outlives its creature only until the id goes or is taken by another kind.
-        foreach (int gone in overrides.Where(entry => !roster.TryGet(entry.Key, out Creature c) || c.Kind.Name != entry.Value.Kind).Select(entry => entry.Key).ToArray())
+        foreach (int gone in overrides.Where(entry => !TryGet(entry.Key, out Creature? c) || c.Kind.Name != entry.Value.Kind).Select(entry => entry.Key).ToArray())
             overrides.Remove(gone);
         foreach ((int id, CreatureOverride held) in overrides)
         {
-            if (held.GoTo is Vector3 to && roster.TryGet(id, out Creature creature) && creature.Kind.Name == held.Kind)
+            if (held.GoTo is Vector3 to && TryGet(id, out Creature? creature) && creature.Kind.Name == held.Kind)
             {
                 creature.LastSeen = to;
                 creature.Behavior = creature.Behavior with { State = CreatureState.Searching, SearchUntilTick = long.MaxValue };
@@ -520,12 +516,12 @@ internal sealed partial class CreatureModule
         bool selectedOnly = labels == "selected";
         object? chosenAnimal = selected?.Animal;
         int? chosen = Selected().Creature?.Id;
-        foreach (Creature creature in roster.All.Where(c => c.Awake && SpaceOf(c) == here && (!selectedOnly || c.Id == chosen)))
+        foreach (Creature creature in about.Where(c => c.Awake && SpaceOf(c) == here && (!selectedOnly || c.Id == chosen)))
         {
-            hunters.TryGetValue(creature.Id, out Hunter? hunter);
-            float above = hunter is null ? LabelAboveMetres : (float)hunter.Kind.Body.HeightMetres + LabelGapMetres + hunter.Member.Lift;
+            Hunter hunter = creature.Hunter;
+            float above = (float)hunter.Kind.Body.HeightMetres + LabelGapMetres + hunter.Member.Lift;
             Vector3 at = here.ToLocal(creature.Position.X, StandingAt(creature) + above, creature.Position.Y);
-            string text = $"{creature.Id} {creature.Kind.Name} {creature.Behavior.State} {hunter?.Member.Clip.ToString() ?? ""} {creature.RouteOutcome}"
+            string text = $"{creature.Id} {creature.Kind.Name} {creature.Behavior.State} {hunter.Member.Clip} {creature.RouteOutcome}"
                 + (overrides.TryGetValue(creature.Id, out CreatureOverride? held) && !held.Empty ? $" [{held.Readout()}]" : "");
             items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), at, text, creature.Id == chosen ? SelectedColour : LabelColour, true));
         }
@@ -540,5 +536,5 @@ internal sealed partial class CreatureModule
         }
     }
 
-    private const float LabelAboveMetres = 2f, LabelGapMetres = 0.4f;
+    private const float LabelGapMetres = 0.4f;
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
@@ -17,15 +18,22 @@ namespace CraftSurvive.Game.Modules.Actors;
 /// <summary>
 /// Everyone in the world who can be hurt or lost, by Rusty Worlds' actors (#12607): the ledger of what has happened to them,
 /// the roster of who is here, the one way to be harmed, the one save that keeps it, and the one place that pays for a kill.
-/// The grazing animals are such actors now, and every herd counts here, those that hunt too.
+/// The animals are such actors, those that graze and those that hunt (#12608), and so is the player.
 ///
 /// It keeps time by the world's clock, in seconds of play, and runs before anyone who moves or strikes: whoever is hurt
-/// heals, and whoever was sent off or called comes and goes. What an animal is like comes from <see cref="WildlifeActors"/>.
+/// heals, and whoever was sent off or called comes and goes. What an animal is like comes from <see cref="WildlifeActors"/>,
+/// and what being hurt means for the player from <see cref="PlayerVitals"/>.
 /// </summary>
 internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, string>, IRosterRules, IHarmRules
 {
     /// <summary>The land with the caves beneath it, which the player walks into: one ground, by its world metres.</summary>
     internal const string Land = "land";
+
+    /// <summary>Someone who walks is stood where they have got to each time they are this much further on.</summary>
+    internal const float StandEveryMetres = 0.5f;
+
+    /// <summary>A separate space that nobody but the player is ever in.</summary>
+    private const string Apart = "apart";
 
     /// <summary>Someone hurt until almost nothing is left is whole again after this many days.</summary>
     internal const double DaysToHeal = 2;
@@ -73,8 +81,19 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     internal Harm Harm => harm ?? throw new InvalidOperationException("the actors have not started");
 
-    /// <summary>The player, as whoever is struck knows them. Their health is still the player's own.</summary>
     internal ActorId Player { get; private set; }
+
+    /// <summary>The space of its own that the player is in, a loaded dungeon's or a debug room's, where creatures can live in it.</summary>
+    internal Func<CreatureSpace?>? SeparateSpace { get; set; }
+
+    /// <summary>The space the player is in: the walking session, a separate space's, or none for a separate space that holds no creatures.</summary>
+    internal CreatureSpace? PlayerSpace => player.InSeparateSpace ? SeparateSpace?.Invoke() : walking;
+
+    /// <summary>Someone has died, whatever killed them. Their body lies where they fell.</summary>
+    internal event Action<ActorId, Actor>? Died;
+
+    /// <summary>Someone who was here is going, dead or alive, and takes all their parts along.</summary>
+    internal event Action<ActorId, Actor>? Left;
 
     /// <summary>What an animal is like, once the wildlife has read its kinds.</summary>
     internal WildlifeActors? Wildlife { get; set; }
@@ -103,10 +122,16 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             if (entry.Fate == Fate.Dead) roster.ClearBody(entry.Id);
             else if (entry.Where is { Kind: WhereKind.At }) roster.Send(entry.Id, null);
         }
+
+        FollowPlayer();
+        roster.Step(roster.Now);
+        player.Vitals.Join(harm, Player);
     }
 
     public void Update(ProductStep step)
     {
+        player.Vitals.Step = step.Step;
+        FollowPlayer();
         // The clock can be set back for a look at the light; for the actors it stands still until it is past where it was.
         double before = Roster.Now, now = Math.Max(before, clock().Seconds);
         if (now - before > step.ElapsedSeconds + PassedAtOnceSeconds) Roster.Jump(now);
@@ -127,6 +152,36 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     public void Dispose() => Save();
 
+    /// <summary>The name the actors know a space by.</summary>
+    internal string PlaceOf(CreatureSpace space) => space == walking ? Land : space.Name;
+
+    /// <summary>These come now, each as hurt as they are by today, to where somebody has found a place for them.</summary>
+    internal Actor[] Call(string place, IReadOnlyCollection<Placing> there)
+    {
+        Roster.Belong(place, there);
+        Roster.Step(Roster.Now);
+        return [.. there.Select(one => Roster.TryGet(Ledger.Know(one.Who), out Actor? actor) ? actor
+            : throw new InvalidOperationException($"{one.Who.Name}/{one.Who.Seed} was called and didn't come"))];
+    }
+
+    /// <summary>These go home now, each as hurt as they are, and may be called again at once.</summary>
+    internal void SendHome(IReadOnlyCollection<ActorId> those)
+    {
+        if (those.Count == 0) return;
+        foreach (ActorId who in those) Roster.Send(who, null);
+        Roster.Step(Roster.Now);
+    }
+
+    /// <summary>Test aid: leaves someone here so many points of health, and at least one.</summary>
+    internal void SetHealth(ActorId who, int points)
+    {
+        if (!Roster.TryGet(who, out Actor? actor)) return;
+        Track health = HealthOf(actor);
+        health.SetCurrent(Math.Clamp(points, 1, health.MaximumValue));
+        Remember(who, actor);
+        changed = true;
+    }
+
     /// <summary>Something is so that the save has yet to say.</summary>
     internal void Changed() => changed = true;
 
@@ -139,7 +194,9 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     }
 
     /// <summary>Someone's health, whoever they are.</summary>
-    internal static Track HealthOf(Actor actor) => actor.Get<StatsComponent>().GetTrack(HealthTrack);
+    internal static Track HealthOf(Actor actor) => HealthOf(actor.Get<StatsComponent>());
+
+    internal static Track HealthOf(StatsComponent numbers) => numbers.GetTrack(HealthTrack);
 
     /// <summary>The numbers of someone who has this much health at most, and what was left of it when they were last seen.</summary>
     internal static StatsComponent Numbers(double most, int? left)
@@ -161,20 +218,27 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             $"here={Roster.Here.Count} hurt={kept.Entries.Count(entry => entry.Kept is not null)} short={kept.Herds.Count(herd => herd.Members.Count < herd.Began)} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
     }
 
-    /// <summary>Everything the save keeps: herds that only pass through are no part of the world.</summary>
+    /// <summary>Everything the save keeps: herds that only pass through are no part of the world, and the player has a save of their own.</summary>
     private LedgerState<ActorChanges, string> Kept()
     {
         LedgerState<ActorChanges, string> all = Ledger.Read();
         bool Stays(string herd) => Wildlife?.Passes(herd) != true;
         return all with
         {
-            Entries = [.. all.Entries.Where(entry => entry.Origin.Kind != OriginKind.Born || Stays(entry.Origin.Name))],
+            Entries = [.. all.Entries.Where(entry => entry.Id != Player && (entry.Origin.Kind != OriginKind.Born || Stays(entry.Origin.Name)))],
             Herds = [.. all.Herds.Where(herd => Stays(herd.Key))],
         };
     }
 
     void IActorMaker<ActorChanges, string>.Make(ActorId who, Actor actor, ActorOrigin origin, ActorChanges? kept, string? notes)
     {
+        if (who == Player)
+        {
+            actor.Add(new Body(new BodySize(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight)));
+            actor.Add(player.Vitals.Numbers);
+            return;
+        }
+
         if (origin.Kind != OriginKind.Born) throw new InvalidOperationException($"nobody knows what {origin.Name} is like");
         (Wildlife ?? throw new InvalidOperationException("the wildlife has not started")).Make(actor, origin, kept);
     }
@@ -182,10 +246,11 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     ActorChanges? IActorMaker<ActorChanges, string>.Read(ActorId who, Actor actor, ActorOrigin origin)
     {
         Track health = HealthOf(actor);
-        return health.Current < health.MaximumValue ? new ActorChanges((int)health.Current) : null;
+        return who != Player && health.Current < health.MaximumValue ? new ActorChanges((int)health.Current) : null;
     }
 
-    Ground IRosterRules.GroundAt(in Spot spot) => walking.Live ? Ground.Ready : Ground.Elsewhere;
+    /// <summary>The land is there while the player walks it. Another space is only ever spoken of while it is loaded.</summary>
+    Ground IRosterRules.GroundAt(in Spot spot) => spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
 
     /// <summary>Whoever calls someone here has found their place already.</summary>
     Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => near;
@@ -194,15 +259,28 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     void IRosterRules.Came(ActorId who, Actor actor) => Remember(who, actor);
 
+    void IRosterRules.Going(ActorId who, Actor actor, Parting parting)
+    {
+        if (parting != Parting.Asleep) Left?.Invoke(who, actor);
+    }
+
     TrackId IHarmRules.Health => HealthTrack;
 
-    /// <summary>Any animal can be killed.</summary>
-    bool IHarmRules.Protects(ActorId who, ActorOrigin origin) => false;
+    /// <summary>The player goes down and comes round. Any animal can be killed.</summary>
+    bool IHarmRules.Protects(ActorId who, ActorOrigin origin) => who == Player;
+
+    bool IHarmRules.MayHurt(ActorId who, Actor actor, in Blow blow) => who != Player || player.Vitals.MayBeHurt;
 
     Fate IHarmRules.WithoutHealth(ActorId who, Actor actor, Fate was, in Blow blow) => Fate.Dead;
 
     void IHarmRules.Hurt(ActorId who, Actor actor, in Blow blow, double lost)
     {
+        if (who == Player)
+        {
+            player.Vitals.WasHurt();
+            return;
+        }
+
         changed = true;
         if (Roster.PresenceOf(who) != Presence.Away) Remember(who, actor);
     }
@@ -210,9 +288,15 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>What follows from a death, whatever killed them: the herd is told, the player who did it is paid, and it is saved with that.</summary>
     void IHarmRules.FateChanged(in FateChange change, Actor actor)
     {
+        if (change.Who == Player)
+        {
+            if (change.Is == Fate.Down) player.Vitals.WentDown();
+            return;
+        }
+
         changed = true;
         if (change.Is != Fate.Dead) return;
-        Wildlife?.Died(actor);
+        Died?.Invoke(change.Who, actor);
         LastPay = "";
         // A debug room and what is killed in it are no part of the world.
         if (change.By == Player && player.ActiveDebugRoom is null) Pay(change.Who, actor);
@@ -232,20 +316,33 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             $"xp={progression.Experience} drops={string.Join(",", reward.Drops.Select(drop => $"{drop.ItemId}:{drop.Quantity}"))}");
     }
 
+    /// <summary>The player stands among the actors where they have got to, in whichever space they are.</summary>
+    private void FollowPlayer()
+    {
+        string place = PlayerSpace is CreatureSpace space ? PlaceOf(space) : Apart;
+        Vector3 feet = player.WorldFeetPosition;
+        if (Roster.TryGet(Player, out _) && Roster.StandingOf(Player).Place == place) Roster.Walk(Player, feet, player.YawRadians);
+        else Roster.Send(Player, Whereabouts.At(new Spot(place, feet, player.YawRadians)));
+    }
+
     private void Remember(ActorId who, Actor actor)
     {
+        if (who == Player) return;
         Track health = HealthOf(actor);
         if (health.Current < health.MaximumValue && !hurt.Contains(who)) hurt.Add(who);
     }
 
-    /// <summary>Whoever is here and hurt heals as time goes by, until they are whole, dead or gone.</summary>
+    /// <summary>
+    /// Whoever is here and hurt heals as time goes by, until they are whole, dead or gone. What time does to those asleep is
+    /// worked out when they wake.
+    /// </summary>
     private void HealThoseHere(double from, double to)
     {
         for (int i = hurt.Count - 1; i >= 0; i--)
         {
             if (Roster.TryGet(hurt[i], out Actor? actor) && Ledger.FateOf(hurt[i]) != Fate.Dead)
             {
-                Heal(hurt[i], actor, from, to);
+                if (Roster.PresenceOf(hurt[i]) == Presence.Awake) Heal(hurt[i], actor, from, to);
                 Track health = HealthOf(actor);
                 if (health.Current < health.MaximumValue) continue;
             }
@@ -254,10 +351,10 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         }
     }
 
-    /// <summary>Gives someone the whole points of health that a stretch of time brings, so many whether it comes in one piece or in many.</summary>
+    /// <summary>Gives an animal the whole points of health that a stretch of time brings, so many whether it comes in one piece or in many.</summary>
     private void Heal(ActorId who, Actor actor, double from, double to)
     {
-        if (Ledger.FateOf(who) == Fate.Dead) return;
+        if (who == Player || Ledger.FateOf(who) == Fate.Dead) return;
         double each = HealthOf(actor).MaximumValue / (HealingDays * WorldClock.DaySeconds);
         double points = Math.Floor(to * each) - Math.Floor(from * each);
         if (points > 0 && Harm.Heal(who, points, "time").Amount > 0) changed = true;

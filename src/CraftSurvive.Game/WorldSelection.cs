@@ -365,7 +365,6 @@ public sealed partial class CraftSurviveProduct
         frame = new(); cues = new Cues(); entities = new BlockEntityIndex();
         CreateWorld();
         entityDebug.RegisterStore("craft", player.EntityStore);
-        entityDebug.RegisterStore("creatures", creatures.EntityStore);
         entityDebug.RegisterStore("actors", actors.EntityStore);
         terrain.Start(); player.Start();
         foreach (IProductModule module in gameplay) module.Start();

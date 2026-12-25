@@ -143,7 +143,7 @@ internal sealed class Pasture : IDisposable
 
     /// <summary>One blow at whoever is nearest, by the game's own rules.</summary>
     internal StrikeResult Swing(WeaponDefinition weapon) => grounds.Call(_ =>
-        new PlayerStrike(Player, Seed + (ulong)++blows, [Wildlife]).Swing(weapon with { MaxTargetsPerSwing = 1 }, [], (_, _) => false, aimed: false));
+        new PlayerStrike(Player, Seed + (ulong)++blows, Actors, new Nothing()).Swing(weapon with { MaxTargetsPerSwing = 1 }, [], (_, _) => false, aimed: false));
 
     /// <summary>The player goes into a debug room, or comes back to the land.</summary>
     internal void Room(bool into)
@@ -172,7 +172,7 @@ internal sealed class Pasture : IDisposable
     /// <summary>The player kills one of a hunter's home.</summary>
     internal void KillHunter(string home)
     {
-        Note($"the player kills one of {home}: {grounds.Call(_ => Wildlife.KillHunter(home, new WalkingCreatureSpace(grounds.Terrain, grounds.Frame, () => true)))}");
+        Note($"the player kills one of {home}: {grounds.Call(_ => Wildlife.KillHunter(home))}");
         Observe();
     }
 
@@ -287,5 +287,11 @@ internal sealed class Pasture : IDisposable
         if (shown.GetValueOrDefault(who) == seen) return;
         shown[who] = seen;
         recording.Line(Step, who, seen);
+    }
+
+    /// <summary>Out here there is nothing to strike but who is about.</summary>
+    private sealed class Nothing : IStrikable
+    {
+        public void InReach(in StrikeReach reach, List<StrikeTarget> into) { }
     }
 }

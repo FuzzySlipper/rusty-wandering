@@ -48,6 +48,7 @@ internal sealed class Arena : IDisposable
     private readonly Dictionary<string, string> shown = [];
     private Vector2 look;
     private SurvivalModule? survival;
+    private bool outside;
 
     internal Arena(Grounds grounds, string run)
     {
@@ -59,16 +60,16 @@ internal sealed class Arena : IDisposable
             PlayerController player = new(engine, grounds.Terrain, grounds.Frame, grounds.Store, grounds.Ui, cues);
             player.Start();
             WalkingCreatureSpace walking = new(grounds.Terrain, grounds.Frame, () => !player.InSeparateSpace);
-            CreatureModule creatures = new(engine, grounds.Terrain, player, grounds.Frame, walking, () => false, cues);
             static WorldTime Noon() => new(1, 0.5);
             GameActors actors = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, player, walking, Noon);
+            CreatureModule creatures = new(engine, actors, grounds.Terrain, player, walking, () => false, cues);
             WildlifeModule wildlife = new(engine, grounds.Content, actors, grounds.Terrain, player, grounds.Frame, walking, Noon, cues);
             player.Barriers = creatures.Barriers;
             wildlife.Seals = creatures.SealFacts;
             creatures.Wildlife = wildlife;
             wildlife.HunterNear = creatures.AdmitHunter;
             wildlife.Hunters = creatures.HunterFacts;
-            CombatModule combat = new(engine, grounds.Content, player, creatures, new PlayerStrike(player, grounds.Terrain.Recipe.Contract.Seed, [creatures, wildlife]), grounds.Frame, cues);
+            CombatModule combat = new(engine, grounds.Content, player, creatures, new PlayerStrike(player, grounds.Terrain.Recipe.Contract.Seed, actors, creatures), grounds.Frame, cues);
             actors.Start();
             combat.Start();
             creatures.Start();
@@ -77,7 +78,7 @@ internal sealed class Arena : IDisposable
         });
         grounds.Call(_ => Player.EnterDebugRoom(Grounds.Hall));
         space = new HallSpace(Player.ActiveDebugRoom!);
-        Creatures.SeparateSpace = () => space;
+        actors.SeparateSpace = () => space;
         Creatures.InMist = _ => Mist;
         Creatures.Lantern = Lantern;
         Weapon(WeaponCatalog.BladeId);
@@ -230,6 +231,42 @@ internal sealed class Arena : IDisposable
     internal CreatureModule.SeenCreature? Nearest(string? kind = null) => Creatures.Seen().Where(one => kind is null || one.Kind == kind)
         .OrderBy(one => Vector2.Distance(new Vector2(one.At.X, one.At.Z), PlayerAt)).Cast<CreatureModule.SeenCreature?>().FirstOrDefault();
 
+    /// <summary>
+    /// The player leaves the hall for a place of the open world, once the ground round some others there is loaded. What is seen
+    /// of the creatures there is not written down.
+    /// </summary>
+    internal void Outside(Vector2 at, IReadOnlyList<Vector2> loaded)
+    {
+        grounds.Call(_ => Player.ReturnFromSeparateSpace());
+        WalkingCreatureSpace land = new(grounds.Terrain, grounds.Frame, () => true);
+        Work.Wait ground = Work.Until(() => grounds.Call(_ =>
+        {
+            Player.HoldResidency();
+            return loaded.All(place => land.IsResident(new Vector3(place.X, land.GroundAt(place.X, place.Y) - 1, place.Y)));
+        }), TimeSpan.FromMinutes(3));
+        Check.That(ground.Done, $"the ground round home is loaded: {ground}");
+        grounds.Call(_ => Player.Put(at.X, grounds.Terrain.GroundAt(at.X, at.Y), at.Y));
+        outside = true;
+    }
+
+    /// <summary>A home's hunters are near the player, as wildlife tells of them.</summary>
+    internal void Admit(HerdRecord home, int alive)
+    {
+        grounds.Call(_ => Creatures.AdmitHunter(home, Wildlife.SeenKind(home.KindId), home.Home, alive));
+        Advance();
+    }
+
+    internal IReadOnlyList<CreatureModule.SeenCreature> OfHome(HerdRecord home) => [.. Seen.Where(one => one.Name.StartsWith($"{home.Key}/", StringComparison.Ordinal))];
+
+    /// <summary>One of the creatures loses health to the player.</summary>
+    internal void Hurt(CreatureModule.SeenCreature one, int points) => grounds.Call(_ => Creatures.Hurt(one, points));
+
+    /// <summary>A home's place is made anew, as when a cave is grown afresh.</summary>
+    internal void Forget(HerdRecord home) => grounds.Call(_ => Wildlife.Forget(home));
+
+    /// <summary>How many lie dead.</summary>
+    internal int Fallen => Wildlife.SeenFallen().Count;
+
     /// <summary>From now on the player hungers and tires as in the game, and the weather can hurt them.</summary>
     internal void Endure() => survival = grounds.Call(engine =>
     {
@@ -322,7 +359,7 @@ internal sealed class Arena : IDisposable
             if (Cost is null) Creature();
             else Cost.Of(Creature);
         });
-        if (!asleep) Observe();
+        if (!asleep && !outside) Observe();
     }
 
     private static ProductInputEvent Key(KeyboardControl key, InputEdge edge) => new(InputEventKind.Key, edge, InputDevice.Keyboard, InputChannel.Key, default, key,

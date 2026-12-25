@@ -427,12 +427,12 @@ Check.Section("hostile animals", () =>
 
     HerdRecord den = new("runners", runner.Id, Vector2.Zero, 3), other = new("others", runner.Id, Vector2.Zero, 1);
     WildlifeMember Runner(int number) => WildlifeRules.Animal(runner, catalog.Variety, 7, den.Key, number);
-    Dictionary<int, Hunter> packed = new()
-    {
-        [1] = new Hunter(runner, den, Runner(1), 0),
-        [2] = new Hunter(runner, den, Runner(2), 1),
-        [3] = new Hunter(runner, other, Runner(3)),
-    };
+    (int, Hunter)[] packed =
+    [
+        (1, new Hunter(runner, den, Runner(1), 0)),
+        (2, new Hunter(runner, den, Runner(2), 1)),
+        (3, new Hunter(runner, other, Runner(3))),
+    ];
     Dictionary<string, double> alarms = [];
     bool InSight(int _) => true;
     bool OutOfSight(int _) => false;

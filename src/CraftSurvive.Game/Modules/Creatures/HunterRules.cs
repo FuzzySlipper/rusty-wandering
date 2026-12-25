@@ -228,7 +228,7 @@ internal static class HunterRules
     /// <param name="seeing">Who has a clear line to the player, however far: perception does not apply an animal's sight.</param>
     /// <param name="alarms">Each calling pack's record and how long its call has left: this moves them on.</param>
     /// <param name="inSight">Whether the player is within an animal's own sight. Only then can it raise or renew a call.</param>
-    internal static HashSet<int> Alerted(HashSet<int> seeing, IReadOnlyDictionary<int, Hunter> hunters, Dictionary<string, double> alarms, double seconds, Func<int, bool> inSight)
+    internal static HashSet<int> Alerted(HashSet<int> seeing, IReadOnlyCollection<(int Id, Hunter Hunter)> hunters, Dictionary<string, double> alarms, double seconds, Func<int, bool> inSight)
     {
         foreach (string key in alarms.Keys.ToArray())
         {

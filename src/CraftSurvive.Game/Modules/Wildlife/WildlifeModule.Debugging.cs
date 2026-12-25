@@ -71,13 +71,7 @@ internal sealed partial class WildlifeModule
     private (WildlifeHerd Herd, WildlifeMember Member)? FindMember(HerdPick pick) => HerdPick.Find(awake, pick);
 
     /// <summary>Test aid: an awake animal has so much health left, to the nearest of what it can have; it is not struck, and its health is no less than one.</summary>
-    private void SetHealth(WildlifeMember member, int points)
-    {
-        MemberBody body = bodies[member];
-        double less = body.Health!.Current - Math.Clamp(points, 1, body.Health.MaximumValue);
-        if (less > 0) actors.Harm.Hurt(body.Who!.Value, new Blow(less, "test"));
-        else actors.Harm.Heal(body.Who!.Value, -less, "test");
-    }
+    private void SetHealth(WildlifeMember member, int points) => actors.SetHealth(bodies[member].Who, points);
 
     /// <summary>How a picked herd animal went, once it is no longer awake: killed by the player, or let go with its herd.</summary>
     internal string HowGone(HerdPick pick) => ReferenceEquals(lastKilled, pick.Animal) ? "killed by the player" : "released";

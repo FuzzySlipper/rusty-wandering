@@ -40,7 +40,7 @@ internal sealed partial class WildlifeModule
     internal void Wound(string name, int damage)
     {
         WildlifeMember member = awake.SelectMany(herd => herd.Members).Single(one => one.Name == name);
-        actors.Harm.Hurt(bodies[member].Who!.Value, new Blow(damage, "test", actors.Player));
+        actors.Harm.Hurt(bodies[member].Who, new Blow(damage, "test", actors.Player));
         member.Struck = true;
     }
 
@@ -64,14 +64,15 @@ internal sealed partial class WildlifeModule
     internal (string Home, WildlifeKind Kind) SeenHuntersHome() => CaveHomes.Select(home => (home.Key, Kind: Catalog.Kind(home.KindId)))
         .Where(home => home.Kind.Pressed == PressedResponse.Hunt).OrderBy(home => home.Key, StringComparer.Ordinal).First();
 
-    /// <summary>The player has killed one of a hunter's home, as when the creatures tell of it: what it paid, in words.</summary>
-    internal string KillHunter(string home, Creatures.CreatureSpace space)
+    /// <summary>The player has killed one of a hunter's home, wherever it is: what it paid, in words.</summary>
+    internal string KillHunter(string home)
     {
         HerdRecord record = AnyHome(home);
-        WildlifeKind kind = Catalog.Kind(record.KindId);
-        WildlifeMember one = WildlifeRules.Animal(kind, Catalog.Variety, Seed, record.Key, Animals.Numbers(record)[0]);
-        return HunterFell(new Creatures.Hunter(kind, record, one), 0, space, WeaponCatalog.BladeId);
+        actors.Harm.Hurt(Animals.Know(record, Animals.Numbers(record)[0]), Blow.Everything(WeaponCatalog.BladeId, actors.Player));
+        return actors.LastPay;
     }
+
+    internal void Forget(HerdRecord home) => Animals.Forget(home);
 
     private HerdRecord AnyHome(string key) => Homes.Regions.SelectMany(region => region.Herds).Concat(CaveHomes).Single(home => home.Key == key);
 

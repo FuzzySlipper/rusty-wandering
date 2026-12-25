@@ -300,7 +300,7 @@ public sealed partial class CraftSurviveProduct
         int wounds = (int)woundsOwed;
         if (wounds <= 0) return;
         woundsOwed -= wounds;
-        player.Vitals.TakeHit(wounds, 0);
+        player.Vitals.TakeHit(wounds, "weather");
         worldMessage = string.Create(CultureInfo.InvariantCulture, $"The {sky.Dominant?.Front.Kind.Name.ToLowerInvariant() ?? "weather"} cuts at the party: {wounds} damage.");
     }
 

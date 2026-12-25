@@ -16,8 +16,8 @@ internal readonly record struct PlayerDefeatState(int Health, int MaximumHealth,
 }
 
 /// <summary>
-/// The rules for taking lethal damage and for coming back, so an encounter can be
-/// lost as well as won.
+/// The rules for coming back after going down, so an encounter can be lost as well
+/// as won.
 /// </summary>
 internal static class PlayerDefeatRules
 {
@@ -30,31 +30,14 @@ internal static class PlayerDefeatRules
     internal const long RespawnGraceTicks = 100;
     internal const long RespawnDelayTicks = 200;
 
-    internal static bool IsDefeated(int health) => health <= 0;
-
-    internal static PlayerDefeatState Strike(PlayerDefeatState state, int damage, long tick)
-    {
-        // A defeated player absorbs nothing: a further hit would count another defeat and
-        // move the respawn schedule, so a player under attack would never come back.
-        if (state.Health <= 0)
-        {
-            return state;
-        }
-
-        int health = Math.Max(0, state.Health - Math.Max(0, damage));
-        return health > 0
-            ? state with { Health = health }
-            : state with { Health = 0, Defeats = state.Defeats + 1, RespawnTick = tick + RespawnDelayTicks };
-    }
+    /// <summary>When a player who went down may come round.</summary>
+    internal static long RespawnAt(long tick) => tick + RespawnDelayTicks;
 
     internal static bool CanRespawn(PlayerDefeatState state, long tick) =>
         state.Health <= 0 && state.RespawnTick >= 0 && tick >= state.RespawnTick;
 
-    internal static PlayerDefeatState Respawn(PlayerDefeatState state) => state with
-    {
-        Health = Math.Max(1, state.MaximumHealth * RespawnHealthPercent / 100),
-        RespawnTick = -1,
-    };
+    /// <summary>The health a player comes round with.</summary>
+    internal static int RespawnHealth(int maximumHealth) => Math.Max(1, maximumHealth * RespawnHealthPercent / 100);
 
     internal static long GraceUntil(long tick) => tick + RespawnGraceTicks;
 

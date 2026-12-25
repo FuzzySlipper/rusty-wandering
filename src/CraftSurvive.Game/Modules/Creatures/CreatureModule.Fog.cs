@@ -57,11 +57,12 @@ internal sealed partial class CreatureModule
     private void Listen(Vector3 playerFeet, CreatureSpace? here, double seconds)
     {
         lastLoudness = FogRules.Loudness(player.TakeBodySounds(), player.Sprinting, player.AttackRequested);
-        foreach ((int id, Hunter hunter) in hunters)
+        foreach (Creature creature in about)
         {
+            Hunter hunter = creature.Hunter;
             if (hunter.Kind.Hunt is not WildlifeHunt hunt || hunt.Fog is null) continue;
             hunter.HeardAgoSeconds += seconds;
-            if (!roster.TryGet(id, out Creature creature) || !creature.Awake || creature.Space != here) continue;
+            if (!creature.Awake || creature.Space != here) continue;
             // A fade-ribbon (#10173) senses an exposed guideline strung in its mist even if the player walks quietly.
             if (hunt.Fog.DartMetres is not null && SelectLineTarget is not null
                 && SelectLineTarget(SpaceOf(creature).Session, Feet(creature)) is GuidelineAttackTarget lineTarget
@@ -99,9 +100,10 @@ internal sealed partial class CreatureModule
         bool playerInMist = FeetInMist(playerFeet);
         fogClear.Clear();
         fogSensing.Clear();
-        foreach ((int id, Hunter hunter) in hunters)
+        foreach (Creature creature in about)
         {
-            if (hunter.Kind.Hunt?.Fog is not WildlifeFog fog || !roster.TryGet(id, out Creature creature) || !creature.Awake) continue;
+            (int id, Hunter hunter) = (creature.Id, creature.Hunter);
+            if (hunter.Kind.Hunt?.Fog is not WildlifeFog fog || !creature.Awake) continue;
             // What the Engine's sight found is kept as the clear line a bite needs; the hunt itself goes by hearing.
             if (seeing.Remove(id)) fogClear.Add(id);
             if (FogRules.Senses(fog, playerInMist, hunter.HeardAgoSeconds, CreatureSimulation.PlanarDistance(creature.Position, playerFeet)))
@@ -120,9 +122,9 @@ internal sealed partial class CreatureModule
     /// Whether a body may step to these feet: a fog foe never steps out of the mist, and one that finds itself outside it
     /// (set down there, or where the floor rises at a mouth) only swims back toward its home, which is in the mist.
     /// </summary>
-    private bool MayStep(Hunter? hunter, Vector2 from, float fromFloor, Vector3 to)
+    private bool MayStep(Hunter hunter, Vector2 from, float fromFloor, Vector3 to)
     {
-        if (hunter?.Kind.Hunt?.Fog is null || FeetInMist(to)) return true;
+        if (hunter.Kind.Hunt?.Fog is null || FeetInMist(to)) return true;
         if (FeetInMist(from, fromFloor)) return false;
         Vector2 home = hunter.Record.Home;
         return Vector2.Distance(new Vector2(to.X, to.Z), home) < Vector2.Distance(from, home);
@@ -380,8 +382,8 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>A fog foe's part of the readout: how loud the player was, how many noises were heard, and each foe's hearing.</summary>
-    private string FogReadout() => hunters.Values.Any(hunter => hunter.Floats)
+    private string FogReadout() => about.Exists(creature => creature.Hunter.Floats)
         ? string.Create(CultureInfo.InvariantCulture,
-            $" fog: loudness={lastLoudness:F1} heard={noisesHeard} circle={lastCircle} loop={lastLoop} lineGnaw={lastLineGnaw} wait={lastWait} [{string.Join(" ", hunters.Where(pair => pair.Value.Floats).Select(pair => string.Create(CultureInfo.InvariantCulture, $"{pair.Key}:ago={Math.Min(pair.Value.HeardAgoSeconds, 999):F1},lift={pair.Value.Member.Lift:F2},circling={pair.Value.Circling},gnawing={pair.Value.GnawingLine},clear={fogClear.Contains(pair.Key)}")))}]")
+            $" fog: loudness={lastLoudness:F1} heard={noisesHeard} circle={lastCircle} loop={lastLoop} lineGnaw={lastLineGnaw} wait={lastWait} [{string.Join(" ", about.Where(one => one.Hunter.Floats).Select(one => string.Create(CultureInfo.InvariantCulture, $"{one.Id}:ago={Math.Min(one.Hunter.HeardAgoSeconds, 999):F1},lift={one.Hunter.Member.Lift:F2},circling={one.Hunter.Circling},gnawing={one.Hunter.GnawingLine},clear={fogClear.Contains(one.Id)}")))}]")
         : "";
 }

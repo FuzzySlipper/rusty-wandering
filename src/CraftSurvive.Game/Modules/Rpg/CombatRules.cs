@@ -86,7 +86,6 @@ internal enum AttackResult
     Landed = 0,
     Critical = 1,
     Missed = 2,
-    TargetDown = 3,
 }
 
 internal readonly record struct AttackOutcome(
@@ -103,7 +102,6 @@ internal readonly record struct AttackOutcome(
     {
         AttackResult.Critical => "a critical blow landed",
         AttackResult.Missed => "the blow missed",
-        AttackResult.TargetDown => "the target is already down",
         _ => "the blow landed",
     };
 }

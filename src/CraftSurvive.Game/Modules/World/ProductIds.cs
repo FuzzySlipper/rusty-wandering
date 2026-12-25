@@ -10,9 +10,6 @@ internal static class ProductIds
     /// <summary>The player: a spatial entity and the target creatures perceive.</summary>
     internal const ulong PlayerEntity = 1UL;
 
-    /// <summary>Creature appearance objects are this base plus the creature id.</summary>
-    internal const ulong CreatureAppearanceBase = 0x1_0000UL;
-
     /// <summary>
     /// Creature perception observers are this base plus the creature id, so an observer never
     /// shares an id with the player it is looking for.
@@ -329,6 +326,4 @@ internal static class ProductIds
 
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;
-
-    internal const uint CreatureRuntimeComponent = 0x1001U;
 }

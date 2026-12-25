@@ -139,7 +139,7 @@ public sealed class CraftDebugModule : IDebugCommandModule
     [DebugCommand("craft.player.strike", Description = "Deals damage to the player through their vitals, so an encounter can be lost as well as won.")]
     public string StrikePlayer(int damage)
     {
-        PlayerDefeatState state = player.Vitals.TakeHit(damage, player.CurrentStep);
+        PlayerDefeatState state = player.Vitals.TakeHit(damage, "test");
         return FormattableString.Invariant(
             $"health={state.Health}/{state.MaximumHealth} defeats={state.Defeats} respawnStep={state.RespawnTick} outcome={player.Vitals.Outcome(player.CurrentStep)}");
     }

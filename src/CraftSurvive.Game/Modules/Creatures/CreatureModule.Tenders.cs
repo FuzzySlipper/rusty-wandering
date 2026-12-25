@@ -89,7 +89,7 @@ internal sealed partial class CreatureModule
     {
         foreach ((int id, Errand errand) in errands.ToArray())
         {
-            if (!roster.TryGet(id, out Creature creature))
+            if (!TryGet(id, out Creature? creature))
             {
                 errands.Remove(id);
                 continue;
@@ -129,14 +129,15 @@ internal sealed partial class CreatureModule
         HatchDue(playerFeet);
         foreach (int id in broodsDue)
         {
-            if (roster.TryGet(id, out Creature bearer) && hunters.TryGetValue(id, out Hunter? hunter)) ReleaseBrood(bearer, hunter, playerFeet);
+            if (TryGet(id, out Creature? bearer)) ReleaseBrood(bearer, bearer.Hunter, playerFeet);
         }
 
         broodsDue.Clear();
         Vector2 player = new(playerFeet.X, playerFeet.Z);
-        foreach (Creature creature in roster.All.ToArray())
+        foreach (Creature creature in about.ToArray())
         {
-            if (!creature.Awake || !hunters.TryGetValue(creature.Id, out Hunter? hunter)) continue;
+            if (!creature.Awake) continue;
+            Hunter hunter = creature.Hunter;
             if (hunter.Kind.Hunt!.Brood is WildlifeBrood brood) TendBearer(creature, hunter, brood, player, playerFeet);
             if (hunter.Kind.Hunt.Seals is WildlifeSealing sealing) TendMender(creature, hunter, sealing, playerFeet, here, seconds);
             if (hunter.Kind.Hunt.Calls is WildlifeCalling calling) TendGrazer(creature, hunter, calling, player);
@@ -163,7 +164,7 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void DropOrphans()
     {
-        bool Tending(int mender) => roster.TryGet(mender, out Creature creature) && creature.Awake && hunters.ContainsKey(mender);
+        bool Tending(int mender) => TryGet(mender, out Creature? creature) && creature.Awake;
         int dropped = seals.RemoveAll(seal => !seal.Whole && !Tending(seal.Mender));
         if (dropped > 0) lastEvent = $"{dropped} unfinished seal(s) dropped: their mender is gone";
         // A seal goes with its space when that is let go, and with its doorway when the cave under the world holding it is (#11097).
@@ -245,9 +246,10 @@ internal sealed partial class CreatureModule
         CreatureSpace space = SpaceOf(grazer);
         Vector3 at = new(grazer.Position.X, StandingAt(grazer), grazer.Position.Y);
         int answered = 0, heard = 0;
-        foreach (Creature other in roster.All)
+        foreach (Creature other in about)
         {
-            if (other.Id == grazer.Id || SpaceOf(other) != space || !hunters.TryGetValue(other.Id, out Hunter? answering) || !TenderRules.Answers(answering.Kind)) continue;
+            Hunter answering = other.Hunter;
+            if (other.Id == grazer.Id || SpaceOf(other) != space || !TenderRules.Answers(answering.Kind)) continue;
             float metres = Vector2.Distance(other.Position, grazer.Position);
             if (metres > calling.ReachMetres) continue;
             heard++;
@@ -299,12 +301,12 @@ internal sealed partial class CreatureModule
         if (space != walking || walking.UnderRock(new Vector3(spill.X, floor, spill.Y)))
             PlaceCaveHunter(record, kind, new Vector3(spill.X, floor + 1f, spill.Y), count, space);
         else
-            PlaceHunter(record, kind, spill, 0, (int)Math.Ceiling(BroodSpillMetres * 2), count: count);
+            PlaceHunter(record, kind, spill, (int)Math.Ceiling(BroodSpillMetres * 2), count);
 
         int released = 0;
         for (int id = first; id < nextId; id++)
         {
-            if (!roster.TryGet(id, out Creature hatched)) continue;
+            if (!TryGet(id, out Creature? hatched)) continue;
             broodOf[id] = parent.Id;
             hatched.Behavior = hatched.Behavior with { State = CreatureState.Alert };
             hatched.LastSeen = playerFeet;
@@ -323,15 +325,14 @@ internal sealed partial class CreatureModule
     {
         foreach ((int id, int bearerId) in broodOf.ToArray())
         {
-            if (!roster.TryGet(id, out Creature hatched))
+            if (!TryGet(id, out Creature? hatched))
             {
                 broodOf.Remove(id);
                 continue;
             }
 
             // A bearer's brood, or a brood vessel's (#10963).
-            if (!roster.TryGet(bearerId, out Creature bearer) || !hunters.TryGetValue(bearerId, out Hunter? hunter)
-                || (hunter.Kind.Hunt!.Brood ?? hunter.Kind.Hunt.Fixture?.Brood) is not WildlifeBrood brood)
+            if (!TryGet(bearerId, out Creature? bearer) || (bearer.Hunter.Kind.Hunt!.Brood ?? bearer.Hunter.Kind.Hunt.Fixture?.Brood) is not WildlifeBrood brood)
             {
                 broodOf.Remove(id);
                 continue;

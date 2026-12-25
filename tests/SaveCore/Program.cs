@@ -87,7 +87,7 @@ LedgerState<ActorChanges, string> actors = new(3,
     Entry(ulong.MaxValue, ActorOrigin.Made("brood-skitterer", "land", 41)) with { Protected = false, Where = Whereabouts.Nowhere("on a map") },
 ])
 {
-    Herds = [new HerdEntry("hipparion@-1,-1#0", 0, 0, [], null), new HerdEntry("mammoth@3,-7#1", 10, 11, [0, 1, 3, 4, 5, 6, 7, 8, 10], 5400.5)],
+    Herds = [new HerdEntry("hipparion@-1,-1#0", 0, 0, [], null), new HerdEntry("mammoth@3,-7#1", 10, 11, [0, 1, 3, 4, 5, 6, 7, 8, 10], 5400.5) { LastBorn = 5400.5 }],
 };
 bool SameActors(LedgerState<ActorChanges, string> left, LedgerState<ActorChanges, string> right) => left.Made == right.Made
     && left.Entries.Select(entry => entry with { Grudges = [] }).SequenceEqual(right.Entries.Select(entry => entry with { Grudges = [] }))
@@ -237,6 +237,7 @@ NoLedger(actors with { Entries = [everyone[0] with { WorkedOut = double.NaN }] }
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(-1) }] }, "nobody has less than no health");
 NoLedger(actors with { Herds = [mammoths, mammoths] }, "a herd is saved once");
 NoLedger(actors with { Herds = [mammoths with { Since = double.NaN }] }, "a herd's loss counts from a time on the clock");
+NoLedger(actors with { Herds = [mammoths with { LastBorn = -1 }] }, "a herd's last birth has a time on the clock");
 NoLedger(actors with { Herds = [mammoths with { Members = [0, 11] }] }, "a herd has no animal that was never born");
 NoLedger(actors with { Herds = [mammoths with { Members = [1, 1] }] }, "a herd has an animal once");
 NoLedger(actors with { Herds = [mammoths with { Born = 9 }] }, "a herd that began with ten has borne ten");

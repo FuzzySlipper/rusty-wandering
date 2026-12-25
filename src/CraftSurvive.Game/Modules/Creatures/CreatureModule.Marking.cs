@@ -107,7 +107,7 @@ internal sealed partial class CreatureModule
     {
         clouds.RemoveAll(cloud => step > cloud.Until);
         // A sifter gone mid-puff (asleep, killed, forgotten) bursts nothing; spores already in the air hang on.
-        foreach (int id in puffs.Keys.Where(id => !roster.TryGet(id, out Creature sifter) || !sifter.Awake || !hunters.ContainsKey(id)).ToArray()) puffs.Remove(id);
+        foreach (int id in puffs.Keys.Where(id => !TryGet(id, out Creature? sifter) || !sifter.Awake).ToArray()) puffs.Remove(id);
         if (here is null || player.Vitals.IsDown) return;
         foreach (SporeCloud cloud in clouds)
         {
@@ -134,16 +134,16 @@ internal sealed partial class CreatureModule
         }
 
         Vector2 at = new(playerFeet.X, playerFeet.Z);
-        foreach (Creature creature in roster.All)
+        foreach (Creature creature in about)
         {
-            if (!creature.Awake || SpaceOf(creature) != here || !hunters.TryGetValue(creature.Id, out Hunter? hunter)) continue;
-            if (MarkRules.Draws(hunter.Kind, Vector2.Distance(creature.Position, at), markDrawMetres)) drawnToMark.Add(creature.Id);
+            if (!creature.Awake || SpaceOf(creature) != here) continue;
+            if (MarkRules.Draws(creature.Hunter.Kind, Vector2.Distance(creature.Position, at), markDrawMetres)) drawnToMark.Add(creature.Id);
         }
 
-        drawnToMark.RemoveWhere(id => !hunters.ContainsKey(id) || !roster.TryGet(id, out Creature drawn) || !drawn.Awake);
+        drawnToMark.RemoveWhere(id => !TryGet(id, out Creature? drawn) || !drawn.Awake);
         foreach (int id in drawnToMark)
         {
-            if (!roster.TryGet(id, out Creature drawn)) continue;
+            if (!TryGet(id, out Creature? drawn)) continue;
             alerted.Add(id);
             drawn.LastSeen = playerFeet;
             if (drawn.Behavior.State == CreatureState.Resting && !(overrides.Count > 0 && (Frozen(drawn) || ForcedState(drawn) is not null)))
@@ -168,18 +168,17 @@ internal sealed partial class CreatureModule
     {
         Vector3 feet = player.WorldFeetPosition;
         Vector2 at = new(feet.X, feet.Z);
-        IEnumerable<string> sifters = hunters.Where(entry => entry.Value.Kind.Hunt!.Marks is not null).Select(entry =>
+        IEnumerable<string> sifters = about.Where(sifter => sifter.Hunter.Kind.Hunt!.Marks is not null).Select(sifter =>
         {
-            double metres = roster.TryGet(entry.Key, out Creature sifter) ? Vector2.Distance(sifter.Position, at) : double.NaN;
-            double? since = SincePuffed(entry.Value);
-            string state = roster.TryGet(entry.Key, out Creature s) ? s.Behavior.State.ToString() : "gone";
+            double metres = Vector2.Distance(sifter.Position, at);
+            double? since = SincePuffed(sifter.Hunter);
             return string.Create(CultureInfo.InvariantCulture,
-                $"{entry.Key} {(puffs.TryGetValue(entry.Key, out Puff? p) ? (p.Burst ? "puffed" : "puffing") : "-")} state={state} player={metres:F1}m display={entry.Value.ThreatSeconds:F2}s since={(since is double t ? t.ToString("F1", CultureInfo.InvariantCulture) + "s" : "never")}{(errands.TryGetValue(entry.Key, out Errand? errand) ? $" errand={errand.Why}" : "")}");
+                $"{sifter.Id} {(puffs.TryGetValue(sifter.Id, out Puff? p) ? (p.Burst ? "puffed" : "puffing") : "-")} state={sifter.Behavior.State} player={metres:F1}m display={sifter.Hunter.ThreatSeconds:F2}s since={(since is double t ? t.ToString("F1", CultureInfo.InvariantCulture) + "s" : "never")}{(errands.TryGetValue(sifter.Id, out Errand? errand) ? $" errand={errand.Why}" : "")}");
         });
         IEnumerable<string> hanging = clouds.Select(cloud => string.Create(CultureInfo.InvariantCulture,
             $"by {cloud.By} at {cloud.Feet.X:F1},{cloud.Feet.Y:F1},{cloud.Feet.Z:F1} {(cloud.Until - step) / HunterRules.StepsPerSecond:F1}s left player={Vector2.Distance(new Vector2(cloud.Feet.X, cloud.Feet.Z), at):F1}m"));
-        IEnumerable<string> drawn = drawnToMark.Select(id => roster.TryGet(id, out Creature creature)
-            ? string.Create(CultureInfo.InvariantCulture, $"{id} {(hunters.TryGetValue(id, out Hunter? h) ? h.Kind.Id : "?")} {creature.Behavior.State} {Vector2.Distance(creature.Position, at):F1}m")
+        IEnumerable<string> drawn = drawnToMark.Select(id => TryGet(id, out Creature? creature)
+            ? string.Create(CultureInfo.InvariantCulture, $"{id} {creature.Hunter.Kind.Id} {creature.Behavior.State} {Vector2.Distance(creature.Position, at):F1}m")
             : $"{id} gone");
         return string.Create(CultureInfo.InvariantCulture,
             $"player=[{player.Hazards.Spores.Readout()}] draws={markDrawMetres:F0}m clouds=[{string.Join("; ", hanging)}] puffs={puffsBurst} sifters=[{string.Join("; ", sifters)}] drawn=[{string.Join("; ", drawn)}] last=[{lastMark}]");

@@ -1,6 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
@@ -8,19 +11,21 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using Rusty.Engine.Entities;
+using RustyWorlds.Actors;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
 /// <summary>
-/// Creatures in the running product. Each update wakes the creatures whose ground is resident and
+/// The animals that hunt, in the running product. Each update wakes the creatures whose ground is resident and
 /// lets the rest lie dormant, reads the player and the Engine's perception, routes pursuers along
 /// the Engine's navigation, decides every awake creature's step through
-/// <see cref="CreatureSimulation"/>, applies blows to the player's vitals, lets the encounter
-/// director release creatures that wandered out of the encounter, and publishes the roster.
+/// <see cref="CreatureSimulation"/>, strikes the player, and sends home those the player has left far behind.
 ///
-/// The director owns membership, the roster mirrors it, and the presentation derives from the
-/// roster; world positions reach the Engine only through the <see cref="WorldFrame"/>.
+/// Each is an actor (#12608): who it is, whether it is here, how hurt it is and what killed it are the actors' to know
+/// (<see cref="GameActors"/>). A creature is the part of it that these rules move. World positions reach the Engine only
+/// through each creature's <see cref="CreatureSpace"/>.
 /// </summary>
 internal sealed partial class CreatureModule : IProductModule
 {
@@ -72,9 +77,14 @@ internal sealed partial class CreatureModule : IProductModule
     private readonly IEngineContext engine;
     private readonly TerrainWorld terrain;
     private readonly PlayerController player;
-    private readonly EncounterDirector director = new(EncounterPolicy.Default);
-    private readonly CreatureRoster roster = new();
-    private readonly CreaturePresentation presentation;
+    private readonly GameActors actors;
+
+    /// <summary>The creatures here, alive, in the order they came.</summary>
+    private readonly List<Creature> about = [];
+
+    /// <summary>How many may be about at once, and when one that was left behind goes home.</summary>
+    private static readonly EncounterPolicy Policy = EncounterPolicy.Default;
+
     /// <summary>The walking session as a space (#10876): the overworld and the caves under it.</summary>
     private readonly WalkingCreatureSpace walking;
 
@@ -105,20 +115,28 @@ internal sealed partial class CreatureModule : IProductModule
     private readonly Func<bool> isNight;
     private readonly Cues cues;
 
-    internal CreatureModule(IEngineContext engine, TerrainWorld terrain, PlayerController player, WorldFrame frame, WalkingCreatureSpace walking, Func<bool> isNight, Cues cues)
+    internal CreatureModule(IEngineContext engine, GameActors actors, TerrainWorld terrain, PlayerController player, WalkingCreatureSpace walking, Func<bool> isNight, Cues cues)
     {
         this.walking = walking ?? throw new ArgumentNullException(nameof(walking));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         this.isNight = isNight ?? throw new ArgumentNullException(nameof(isNight));
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.actors = actors ?? throw new ArgumentNullException(nameof(actors));
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         this.player = player ?? throw new ArgumentNullException(nameof(player));
-        presentation = new CreaturePresentation(engine, (creature, world) => SpaceOf(creature).ToLocal(world), StandingAt, creature => hunters.ContainsKey(creature.Id));
         capsule = CreatureBody.Capsule(engine.Spatial.DefaultCharacterControllerConfig());
         // A body's step carries session-local positions; when the space's origin moves, each is set down afresh from where it stands.
         walking.Rebased += () =>
         {
-            foreach (Creature creature in roster.All.Where(creature => creature.Space == walking)) creature.Body = null;
+            foreach (Creature creature in about.Where(creature => creature.Space == walking)) creature.Body = null;
+        };
+        actors.Died += (_, actor) =>
+        {
+            if (actor.TryGet(out Creature? creature)) Fell(creature);
+        };
+        actors.Left += (_, actor) =>
+        {
+            if (actor.TryGet(out Creature? creature)) Forget(creature, killed: false);
         };
     }
 
@@ -137,10 +155,11 @@ internal sealed partial class CreatureModule : IProductModule
     private Vector2 MoveBody(Creature creature, Vector2 waypoint, double travel, double seconds)
     {
         // A hostile animal stands to show its threat or bite, though its body still falls.
-        if (hunters.TryGetValue(creature.Id, out Hunter? hunter) && hunter.Holding) travel = 0;
+        Hunter hunter = creature.Hunter;
+        if (hunter.Holding) travel = 0;
         if (travel <= 0 && creature.Body is null) return creature.Position;
         if (!bodies.TryGetValue(creature.Kind, out CharacterControllerConfig config))
-            bodies[creature.Kind] = config = CreatureBody.Configure(hunter is null ? capsule : BodyOf(hunter.Kind), (float)creature.Kind.PursueSpeedMetresPerSecond);
+            bodies[creature.Kind] = config = CreatureBody.Configure(BodyOf(hunter.Kind), (float)creature.Kind.PursueSpeedMetresPerSecond);
         CreatureBodyState body = creature.Body ?? Placed(creature, config);
         CreatureSpace space = SpaceOf(creature);
         Vector3 toward = space.ToLocal(waypoint.X, 0, waypoint.Y);
@@ -173,16 +192,12 @@ internal sealed partial class CreatureModule : IProductModule
         return new CreatureBodyState(centre, CreatureBody.AtRest(centre));
     }
 
-    /// <summary>The space a separate space's creatures live in while the player is in it (#10876): a loaded dungeon's, from its owner.</summary>
-    internal Func<CreatureSpace?>? SeparateSpace { get; set; }
-
-    /// <summary>The space the player is in: the walking session, a separate space's, or none for a separate space that holds no creatures.</summary>
-    private CreatureSpace? PlayerSpace => player.InSeparateSpace ? SeparateSpace?.Invoke() : walking;
+    private CreatureSpace? PlayerSpace => actors.PlayerSpace;
 
     /// <summary>The space a creature lives in. Every creature the module places is given one.</summary>
     private CreatureSpace SpaceOf(Creature creature) => creature.Space as CreatureSpace ?? walking;
 
-    /// <summary>A space's navigation for player-sized bodies: what readouts, the ambush's plain creatures and diagnosis of a point use.</summary>
+    /// <summary>A space's navigation for player-sized bodies: what readouts and diagnosis of a point use.</summary>
     private CreatureNavigation NavigationIn(CreatureSpace space) => NavigationIn(space, capsule);
 
     /// <summary>A space's navigation for a body's capsule, made the first time a body of that size routes there.</summary>
@@ -222,8 +237,7 @@ internal sealed partial class CreatureModule : IProductModule
     /// <summary>The navigation a creature routes on: its own space's, for its own body (#10925).</summary>
     private CreatureNavigation NavigationOf(Creature creature) => NavigationIn(SpaceOf(creature), CapsuleOf(creature));
 
-    /// <summary>A creature's capsule: a hostile animal's kind's, or the plain creatures' player-sized one.</summary>
-    private CharacterControllerConfig CapsuleOf(Creature creature) => hunters.TryGetValue(creature.Id, out Hunter? hunter) ? BodyOf(hunter.Kind) : capsule;
+    private CharacterControllerConfig CapsuleOf(Creature creature) => BodyOf(creature.Hunter.Kind);
 
     /// <summary>The navigations of a space, every body size routed there so far.</summary>
     private IEnumerable<CreatureNavigation> NavigationsIn(CreatureSpace space) =>
@@ -232,14 +246,7 @@ internal sealed partial class CreatureModule : IProductModule
     /// <summary>Creatures of a space that has been let go go with it; so does the space's navigation.</summary>
     private void ReleaseGone()
     {
-        int[] gone = [.. roster.All.Where(creature => SpaceOf(creature).Gone).Select(creature => creature.Id)];
-        foreach (int id in gone)
-        {
-            ForgetHunter(id);
-            director.Remove(id);
-        }
-
-        released += roster.Release(gone);
+        SendHome([.. about.Where(creature => SpaceOf(creature).Gone)]);
         foreach ((CreatureSpace, float, float) key in navigations.Keys.Where(key => key.Space.Gone).ToArray()) navigations.Remove(key);
         foreach (CreatureSpace space in nextGrid.Keys.Where(space => space.Gone).ToArray()) nextGrid.Remove(space);
         ReleaseGonePolicies();
@@ -248,10 +255,8 @@ internal sealed partial class CreatureModule : IProductModule
     /// <summary>The navigation of the space the player is in (the walking session's when that space holds no creatures), for readouts.</summary>
     private CreatureNavigation NavigationHere => NavigationIn(PlayerSpace ?? walking);
 
-    internal CreatureRoster Roster => roster;
-
     /// <summary>The awake creatures within a distance of a world point: each one's id and where its feet stand (world metres).</summary>
-    internal IEnumerable<(int Id, Vector3 Feet)> AwakeWithin(Vector3 world, double metres) => roster.All
+    internal IEnumerable<(int Id, Vector3 Feet)> AwakeWithin(Vector3 world, double metres) => about
         .Where(creature => creature.Awake && CreatureSimulation.PlanarDistance(creature.Position, world) <= metres)
         .Select(creature => (creature.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y)));
 
@@ -268,16 +273,11 @@ internal sealed partial class CreatureModule : IProductModule
     /// </summary>
     internal IEnumerable<(int Key, Vector3 At)> BodyPointsWithin(Vector3 world, double metres)
     {
-        foreach (Creature creature in roster.All)
+        foreach (Creature creature in about)
         {
             if (!creature.Awake || CreatureSimulation.PlanarDistance(creature.Position, world) > metres) continue;
             float floor = StandingAt(creature);
-            if (!hunters.TryGetValue(creature.Id, out Hunter? hunter))
-            {
-                yield return (creature.Id * BodyPoints, new Vector3(creature.Position.X, floor + 1f, creature.Position.Y));
-                continue;
-            }
-
+            Hunter hunter = creature.Hunter;
             WildlifeMember member = hunter.Member;
             float middle = floor + member.Lift + ((float)hunter.Kind.Body.HeightMetres / 2f);
             // A creature's yaw 0 faces -z.
@@ -292,7 +292,7 @@ internal sealed partial class CreatureModule : IProductModule
     }
 
     /// <summary>How far the nearest awake hostile creature stands from a point, in metres, or infinity when none is awake.</summary>
-    internal double NearestAwakeHostileMetres(Vector3 world) => roster.All
+    internal double NearestAwakeHostileMetres(Vector3 world) => about
         .Where(creature => creature.Awake && creature.Kind.Tuning.Disposition == CreatureDisposition.Hostile)
         .Select(creature => CreatureSimulation.PlanarDistance(creature.Position, world))
         .DefaultIfEmpty(double.PositiveInfinity)
@@ -303,8 +303,8 @@ internal sealed partial class CreatureModule : IProductModule
         isNight() && creature.Kind.Tuning.Disposition == CreatureDisposition.Hostile ? NightSightFactor : 1d;
 
     /// <summary>Whether a creature is near enough to the player for its own sight to reach, as the behaviour rules judge it.</summary>
-    private bool InOwnSight(int id, Vector3 playerWorld) => roster.TryGet(id, out Creature creature)
-        && CreatureSimulation.PlanarDistance(creature.Position, playerWorld) <= creature.Kind.Tuning.SightRange * SightScale(creature);
+    private bool InOwnSight(Creature creature, Vector3 playerWorld) =>
+        CreatureSimulation.PlanarDistance(creature.Position, playerWorld) <= creature.Kind.Tuning.SightRange * SightScale(creature);
 
     /// <summary>
     /// The same, for this update: a pack animal called in by another comes from as far as the call carries, and a hunter drawn
@@ -313,16 +313,9 @@ internal sealed partial class CreatureModule : IProductModule
     private double SightScale(Creature creature, HashSet<int> alerted) =>
         alerted.Contains(creature.Id) && DrawnToMark(creature)
             ? Math.Max(SightScale(creature), DrawnSightMetres / creature.Kind.Tuning.SightRange)
-            : alerted.Contains(creature.Id) && hunters.TryGetValue(creature.Id, out Hunter? hunter) && packAlarms.ContainsKey(hunter.Record.Key)
-            ? Math.Max(SightScale(creature), hunter.Kind.Hunt!.Pack!.AlarmMetres / creature.Kind.Tuning.SightRange)
+            : alerted.Contains(creature.Id) && packAlarms.ContainsKey(creature.Hunter.Record.Key)
+            ? Math.Max(SightScale(creature), creature.Hunter.Kind.Hunt!.Pack!.AlarmMetres / creature.Kind.Tuning.SightRange)
             : SightScale(creature);
-
-    internal Rusty.Engine.Entities.EntityStore EntityStore => presentation.Entities;
-
-    internal IReadOnlyList<AppearanceFact> AppearanceFacts => presentation.Facts;
-
-    /// <summary>Called by the product root once it has published a snapshot of <see cref="AppearanceFacts"/>.</summary>
-    internal void AfterAppearanceSnapshot() => presentation.ReleaseRetired();
 
     public void Start()
     {
@@ -348,9 +341,13 @@ internal sealed partial class CreatureModule : IProductModule
         ReleaseGone();
         CreatureSpace? here = PlayerSpace;
         Vector3 playerWorld = player.WorldPosition;
-        foreach (Creature creature in roster.All)
+        foreach (Creature creature in about)
         {
-            creature.Awake = CreatureSpaceRules.Awake(creature.Space, Feet(creature));
+            bool awake = CreatureSpaceRules.Awake(creature.Space, Feet(creature));
+            if (awake == creature.Awake) continue;
+            creature.Awake = awake;
+            if (awake) actors.Roster.Wake(creature.Who);
+            else actors.Roster.Sleep(creature.Who);
         }
 
         DropGoneDrinkers();
@@ -364,25 +361,25 @@ internal sealed partial class CreatureModule : IProductModule
         // While the test aid hides the player (#10878) or the space is in passive combat-arena mode, nothing sees them.
         HashSet<int> seeing = here is null || step < unseenUntil || IsSpacePassive(here) ? [] : Sense(playerWorld, here);
         // A whole seal (#10961) hides those on its far side.
-        if (seals.Count > 0) seeing.RemoveWhere(id => roster.TryGet(id, out Creature seen) && SealedOff(seen, player.WorldFeetPosition));
+        if (seals.Count > 0) seeing.RemoveWhere(id => TryGet(id, out Creature? seen) && SealedOff(seen, player.WorldFeetPosition));
         // Fog foes sense by what they hear, not by sight (#10985), and only while the player is in the mist with them.
         fogClear.Clear();
-        if (here is not null && step >= unseenUntil && !IsSpacePassive(here) && hunters.Values.Any(hunter => hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
+        if (here is not null && step >= unseenUntil && !IsSpacePassive(here) && about.Exists(creature => creature.Hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
         // A pack hunts as one: what one sees they all come for, though a bite still needs its own sight. One still lying at
         // rest calls nothing (#10878): it must wake first, at its own wake range, which a draft shortens from downwind.
-        HashSet<int> alerted = IsSpacePassive(here) ? [] : HunterRules.Alerted(seeing, hunters, packAlarms, time.ElapsedSeconds,
-            id => InOwnSight(id, playerWorld) && roster.All.FirstOrDefault(creature => creature.Id == id)?.Behavior.State != CreatureState.Resting);
+        HashSet<int> alerted = IsSpacePassive(here) ? [] : HunterRules.Alerted(seeing, [.. about.Select(creature => (creature.Id, creature.Hunter))], packAlarms, time.ElapsedSeconds,
+            id => TryGet(id, out Creature? creature) && InOwnSight(creature, playerWorld) && creature.Behavior.State != CreatureState.Resting);
         // A player marked by a sifter's spores (#10971) draws the ruin hunters about them, seen or not.
         if (!IsSpacePassive(here)) DrawToMark(alerted, player.WorldFeetPosition, here);
         (lastSeeing, lastAlerted) = (seeing, alerted);
         Vector3 playerFeet = player.WorldFeetPosition;
-        foreach (Creature creature in roster.All.Where(creature => creature.Awake))
+        foreach (Creature creature in about.Where(creature => creature.Awake))
         {
             // Where it last saw the player is where it searches (#10876); a pack's call wakes one lying at rest.
             if (seeing.Contains(creature.Id)) creature.LastSeen = playerFeet;
             // One that sees the player itself is still woken by its pack (#10878): its own sight wakes it only within its
             // draft-shortened range, and a pack-mate that has woken calls them all.
-            if (creature.Behavior.State == CreatureState.Resting && hunters.TryGetValue(creature.Id, out Hunter? called) && packAlarms.ContainsKey(called.Record.Key)
+            if (creature.Behavior.State == CreatureState.Resting && packAlarms.ContainsKey(creature.Hunter.Record.Key)
                 && !(overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)))
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Alert };
@@ -400,24 +397,25 @@ internal sealed partial class CreatureModule : IProductModule
         // Wall runners (#10975) route over their space's surface grid, derived on the Engine's workers.
         TendSurfaceGrids(player.WorldFeetPosition, here);
         routing.Record(System.Diagnostics.Stopwatch.GetElapsedTime(routingStarted).TotalMilliseconds, (here is null ? 0 : NavigationsIn(here).Sum(navigation => navigation.Queries)) - queriesBefore,
-            roster.All.Count(creature => creature.Awake && creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking));
-        bool playerCanBeHit = !player.Vitals.IsDown && !player.Vitals.IsInvulnerable(step);
+            about.Count(creature => creature.Awake && creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking));
+        bool playerCanBeHit = player.Vitals.MayBeHurt;
         long bodiesStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         (bodiesStepped, bodiesRefused) = (0, 0);
-        foreach (Creature creature in roster.All)
+        foreach (Creature creature in about)
         {
             // A sleeping creature's body is set down afresh when it wakes, from wherever it was left.
             if (!creature.Awake) creature.Body = null;
         }
 
-        foreach (Creature creature in roster.All.Where(creature => creature.Awake))
+        foreach (Creature creature in about.Where(creature => creature.Awake))
         {
             // A creature a test aid froze (#10926) does nothing: no rules, no move, its clip held.
             if (overrides.Count > 0 && Frozen(creature)) continue;
             // A fixture (#10963) is rooted: its own rules, no move.
-            if (Rooted(creature, out Hunter fixture))
+            Hunter hunter = creature.Hunter;
+            if (Rooted(creature))
             {
-                TendFixture(creature, fixture, seeing, playerCanBeHit, time.ElapsedSeconds);
+                TendFixture(creature, hunter, seeing, playerCanBeHit, time.ElapsedSeconds);
                 playerCanBeHit = playerCanBeHit && !player.Vitals.IsDown;
                 continue;
             }
@@ -425,34 +423,28 @@ internal sealed partial class CreatureModule : IProductModule
             CreatureSense sense = new(alerted.Contains(creature.Id));
             // An animal showing its display does not bite until it has shown it (#10876).
             // Nor does one still hanging or falling from its ceiling (#10877).
-            bool displaying = hunters.TryGetValue(creature.Id, out Hunter? shown) && ((shown.ThreatSeconds > 0 && shown.Kind.Hunt!.Display is not null) || (shown.Member.Lift > 0 && !shown.Floats));
+            bool displaying = (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
             // A fog foe hunts what it hears, but bites only along a clear line (R10985-1): never through a wall.
-            bool clear = FogRules.ClearToBite(shown?.Floats == true, fogClear.Contains(creature.Id));
+            bool clear = FogRules.ClearToBite(hunter.Floats, fogClear.Contains(creature.Id));
             // A wall runner (#10975) moves as the Engine's surface crawler, and bites only from a floor or wall beside the player.
             bool crawls = Crawls(creature);
             if (CreatureSimulation.Step(creature, sense, playerWorld, playerCanBeHit && !displaying && clear && (!crawls || CrawlerBites(creature)), time, SightScale(creature, alerted),
-                CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody, WakeShare(shown, creature, playerWorld), ForcedState(creature) ?? ErrandState(creature)) is CreatureStrike strike)
+                CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody, WakeShare(hunter, creature, playerWorld), ForcedState(creature) ?? ErrandState(creature)) is CreatureStrike strike)
             {
                 // A tender (#10961) strikes no blow of its own.
-                if (hunters.TryGetValue(creature.Id, out Hunter? biting))
-                {
-                    if (!biting.Kind.Hunt!.Tends) HunterRules.Bite(biting, strike.Attack, ClipSeconds(biting, WildlifeClipRole.Bite));
-                    if (crawls) CrawlerBit(creature);
-                }
-                else ResolveStrike(strike);
+                if (!hunter.Kind.Hunt!.Tends) HunterRules.Bite(hunter, strike.Attack, ClipSeconds(hunter, WildlifeClipRole.Bite));
+                if (crawls) CrawlerBit(creature);
                 playerCanBeHit = !player.Vitals.IsDown;
             }
 
             Follow(creature);
-            if (hunters.TryGetValue(creature.Id, out Hunter? hunter))
-            {
-                Show(creature, hunter, playerWorld, playerCanBeHit, seeing.Contains(creature.Id) && FogRules.ClearToBite(hunter.Floats, fogClear.Contains(creature.Id)), time.ElapsedSeconds);
-                // An implement-carrier drinks the lantern in its display (#10966).
-                if (hunter.Kind.Hunt!.Drinks is not null)
-                    TendDrink(creature, hunter, creature.Space == here, seeing.Contains(creature.Id), CreatureSimulation.PlanarDistance(creature.Position, playerWorld));
-                if (overrides.Count > 0) HoldClip(creature, hunter);
-                playerCanBeHit = playerCanBeHit && !player.Vitals.IsDown;
-            }
+            Show(creature, hunter, playerWorld, playerCanBeHit, seeing.Contains(creature.Id) && FogRules.ClearToBite(hunter.Floats, fogClear.Contains(creature.Id)), time.ElapsedSeconds);
+            // An implement-carrier drinks the lantern in its display (#10966).
+            if (hunter.Kind.Hunt!.Drinks is not null)
+                TendDrink(creature, hunter, creature.Space == here, seeing.Contains(creature.Id), CreatureSimulation.PlanarDistance(creature.Position, playerWorld));
+            if (overrides.Count > 0) HoldClip(creature, hunter);
+            playerCanBeHit = playerCanBeHit && !player.Vitals.IsDown;
+            if (Vector2.DistanceSquared(creature.Position, creature.Stood) > GameActors.StandEveryMetres * GameActors.StandEveryMetres) Stand(creature);
         }
 
         routing.RecordBodies(System.Diagnostics.Stopwatch.GetElapsedTime(bodiesStarted).TotalMilliseconds, bodiesStepped, bodiesRefused);
@@ -462,16 +454,7 @@ internal sealed partial class CreatureModule : IProductModule
         lastLabelSpace = here;
         CheckCaveHomes(here);
 
-        // A creature in another space than the player's is kept while its space sleeps: it is not away from the encounter.
-        IReadOnlyList<int> leaving = director.Tick(
-            step,
-            id => roster.TryGet(id, out Creature creature)
-                ? creature.Space == here ? CreatureSimulation.PlanarDistance(creature.Position, playerWorld) : 0d
-                : double.MaxValue,
-            _ => true);
-        foreach (int id in leaving) ForgetHunter(id);
-        released += roster.Release(leaving);
-        presentation.Sync(roster);
+        LeaveBehind(here, playerWorld);
     }
 
     /// <summary>A hostile animal's threat, bite and flinch move on, and what it shows follows what it is doing.</summary>
@@ -488,7 +471,7 @@ internal sealed partial class CreatureModule : IProductModule
         if (closing is AttackProfile blow)
         {
             // A wall runner's bite (R10975-2) lands only if it still clings to a floor or wall beside the player.
-            if (playerCanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, seesPlayer) && CrawlerBiteLands(creature, hunter)) ResolveStrike(new CreatureStrike(creature.Id, blow));
+            if (playerCanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, seesPlayer) && CrawlerBiteLands(creature, hunter)) ResolveStrike(creature, new CreatureStrike(creature.Id, blow));
             else cues.Raise(Cue.Swing);
         }
 
@@ -528,7 +511,7 @@ internal sealed partial class CreatureModule : IProductModule
     }
 
     /// <summary>How far over its floor a creature's body is now: a hanging or falling hunter's lowest point (R10877-2), else nothing.</summary>
-    private float BodyOffFloor(Creature creature) => hunters.TryGetValue(creature.Id, out Hunter? hunter) ? HunterRules.BodyOffFloor(hunter) : 0f;
+    private static float BodyOffFloor(Creature creature) => HunterRules.BodyOffFloor(creature.Hunter);
 
     /// <summary>A hanging hunter's ceiling and lift for the readout (#10877); nothing for any other.</summary>
     /// <summary>
@@ -570,18 +553,18 @@ internal sealed partial class CreatureModule : IProductModule
     /// <summary>
     /// Navigation is published only around the player, and a hostile animal sees further than that. Out
     /// past it, in the empty country it keeps to, it comes straight on, its body stopping at what it meets,
-    /// until it is near enough to be routed. Any other creature waits.
+    /// until it is near enough to be routed.
     /// </summary>
-    private Vector2? BeyondNavigation(Creature creature, Vector2 playerGround) =>
-        hunters.ContainsKey(creature.Id) && Vector2.Distance(creature.Position, playerGround) > CreatureNavigation.ReachMetres ? playerGround : null;
+    private static Vector2? BeyondNavigation(Creature creature, Vector2 playerGround) =>
+        Vector2.Distance(creature.Position, playerGround) > CreatureNavigation.ReachMetres ? playerGround : null;
 
     /// <summary>
     /// A pack animal swings wide of the straight line while it has room, heading over open ground rather
     /// than along a path. Stopped by what it meets, it gives that up and is routed in like any other.
     /// </summary>
-    private bool Flanks(Creature creature, Hunter? hunter, Vector2 playerGround)
+    private static bool Flanks(Creature creature, Hunter hunter, Vector2 playerGround)
     {
-        if (hunter is null || hunter.FlankBlocked || hunter.Kind.Hunt!.Pack is not { } pack
+        if (hunter.FlankBlocked || hunter.Kind.Hunt!.Pack is not { } pack
             || HunterRules.Flank(creature.Position, playerGround, hunter.Side, pack) is not Vector2 aim) return false;
         bool stuck = CreatureSimulation.NotClosing(creature.Waypoint is null ? null : creature.RoutedFrom, creature.Position, aim,
             Vector2.Distance(creature.Position, playerGround), creature.Kind.HaltDistanceMetres, ProgressMetres);
@@ -604,12 +587,11 @@ internal sealed partial class CreatureModule : IProductModule
     /// (#10878, <see cref="HunterRules.Ring"/>), straight there over the little ground left. Stopped by what it meets, it
     /// gives that up and closes in like any other.
     /// </summary>
-    private bool Rings(Creature creature, Hunter? hunter, Vector2 playerGround)
+    private bool Rings(Creature creature, Hunter hunter, Vector2 playerGround)
     {
-        if (hunter is null || hunter.RingBlocked || hunter.Side == 0) return false;
+        if (hunter.RingBlocked || hunter.Side == 0) return false;
         WildlifePack? pack = hunter.Kind.Hunt!.Pack;
-        Creature? first = roster.All.FirstOrDefault(other => other.Awake && other.Space == creature.Space
-            && hunters.TryGetValue(other.Id, out Hunter? its) && its.Side == 0 && its.Record.Key == hunter.Record.Key);
+        Creature? first = about.Find(other => other.Awake && other.Space == creature.Space && other.Hunter.Side == 0 && other.Hunter.Record.Key == hunter.Record.Key);
         if (first is null || HunterRules.Ring(creature.Position, playerGround, first.Position, hunter.Side, pack, creature.Kind.HaltDistanceMetres) is not Vector2 place) return false;
         bool stuck = CreatureSimulation.NotClosing(creature.Waypoint is null ? null : creature.RoutedFrom, creature.Position, place,
             Vector2.Distance(creature.Position, place) + creature.Kind.HaltDistanceMetres, creature.Kind.HaltDistanceMetres, ProgressMetres);
@@ -628,8 +610,8 @@ internal sealed partial class CreatureModule : IProductModule
     }
 
     /// <summary>The share of its wake range a resting hunter wakes at for where the player stands against its home's draft (#10878).</summary>
-    private static double WakeShare(Hunter? hunter, Creature creature, Vector3 playerWorld) => hunter is null ? 1
-        : HunterRules.WakeShare(creature.Position, new Vector2(playerWorld.X, playerWorld.Z), hunter.Record.Upwind, hunter.Kind.Hunt!.Rest?.DownwindShare);
+    private static double WakeShare(Hunter hunter, Creature creature, Vector3 playerWorld) =>
+        HunterRules.WakeShare(creature.Position, new Vector2(playerWorld.X, playerWorld.Z), hunter.Record.Upwind, hunter.Kind.Hunt!.Rest?.DownwindShare);
 
     /// <summary>A hostile animal going this slowly turns to face the player, not the way it is drifting.</summary>
     private const float HunterTurnsAboveMetres = 0.3f;
@@ -642,12 +624,6 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>Wildlife, which places and draws hostile animals (#10615). The product root joins the two.</summary>
     internal WildlifeModule? Wildlife { get; set; }
-
-    /// <summary>Hostile animals by creature id, and the herd records of those awake, so one home holds one animal.</summary>
-    private readonly Dictionary<int, Hunter> hunters = [];
-
-    /// <summary>How many of each record's animals are on the ground: a pack is one record.</summary>
-    private readonly Dictionary<string, int> hunted = [];
 
     /// <summary>The packs that have been called to the player, and how long the call has left.</summary>
     private readonly Dictionary<string, double> packAlarms = [];
@@ -670,30 +646,26 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>The hostile animals to draw this update: only those on resident ground.</summary>
     internal IReadOnlyList<WildlifeHunter> HunterFacts() =>
-        [.. roster.All.Where(creature => creature.Awake && hunters.ContainsKey(creature.Id))
-            .Select(creature => new WildlifeHunter(hunters[creature.Id].Kind, hunters[creature.Id].Member, StandingAt(creature), SpaceOf(creature)))];
+        [.. about.Where(creature => creature.Awake)
+            .Select(creature => new WildlifeHunter(creature.Hunter.Kind, creature.Hunter.Member, StandingAt(creature), SpaceOf(creature)))];
 
     /// <summary>
-    /// A hostile animal's home has come near (#10615). It takes up its place once the ground there is
-    /// resident, and one home holds one animal for as long as it is awake.
+    /// A hostile animal's home has come near (#10615). Each that is left of it comes once the ground there is
+    /// resident, while there is room for one more; those that found no place come when there is one.
     /// </summary>
     internal void AdmitHunter(HerdRecord record, WildlifeKind kind, Vector2 point, int alive)
     {
-        int on = hunted.GetValueOrDefault(record.Key);
-        if (!started || on >= alive) return;
+        int on = about.Count(creature => creature.Hunter.Record.Key == record.Key);
+        if (!started || on >= alive || about.Count >= Policy.MaximumActive) return;
         if (record.Floor is float floor)
         {
             // A cave animal (#10876) takes up its home on its own floor in the walking session, under whatever ground lies over it.
-            // A pack whose places were not all on loaded floor when it woke takes up the rest as the floor loads (#10925): it
-            // used to stay one animal short for good.
             if (walking.IsResident(new Vector3(point.X, floor - 1f, point.Y))) PlaceCaveHunter(record, kind, new Vector3(point.X, floor, point.Y), alive - on, walking, first: on);
             return;
         }
 
-        if (on > 0) return;
-
         if (!walking.IsResident(Feet(point) - Vector3.UnitY)) return;
-        PlaceHunter(record, kind, point, 0, HunterHomeMetres, count: alive);
+        PlaceHunter(record, kind, point, HunterHomeMetres, alive - on, first: on);
     }
 
     /// <summary>A cave home names a point in the air over its floor; the floor is looked for from this far above it.</summary>
@@ -725,7 +697,7 @@ internal sealed partial class CreatureModule : IProductModule
         float spacing = (float)Math.Max(kind.SpacingMetres, 1d);
         long region = HunterRegionBase + ++hunterRegions;
         int order = first, placed = 0;
-        Vector2[] standing = first == 0 ? [] : [.. roster.All.Where(c => hunters.TryGetValue(c.Id, out Hunter? h) && h.Record.Key == record.Key).Select(c => c.Position)];
+        Vector2[] standing = first == 0 ? [] : [.. about.Where(c => c.Hunter.Record.Key == record.Key).Select(c => c.Position)];
         for (int ring = 0; ring <= CaveRings && placed < count; ring++)
         {
             int places = ring == 0 ? 1 : CaveRingPlaces * ring;
@@ -737,19 +709,15 @@ internal sealed partial class CreatureModule : IProductModule
                     : space.IsResident(new Vector3(point.X, homeFloor - 1f, point.Y)) ? space.FloorBelow(point.X, point.Y, homeFloor + CaveFloorReachMetres, CaveFloorLookAboveMetres) : null;
                 if (found is not float floor || Math.Abs(floor - homeFloor) > CaveFloorReachMetres) continue;
                 if (standing.Any(taken => Vector2.Distance(taken, point) < spacing / 2)) continue;
-                int id = nextId;
                 EncounterSite site = new(RegionKind.Dungeon, region, (long)Math.Floor(floor), long.MinValue, HasGround: true, ShoreIsReachable: true);
-                if (!director.TryActivate(new EncounterCandidate(id, site, CreatureTraits.Walker, TimeWindow: 0), step, out EncounterDecision refusal))
+                if (Refusal(site) is string reason)
                 {
                     spawnRefusals++;
-                    lastEvent = $"refused cave home {record.Key}: {refusal.Reason}";
+                    lastEvent = $"refused cave home {record.Key}: {reason}";
                     return;
                 }
 
-                nextId++;
-                Creature creature = new(id, KindOf(kind), point, space) { Feet = floor };
-                roster.Add(creature);
-                Admit(creature, kind, record, order++);
+                Come(record, kind, space, site, point, floor, order++);
                 placed++;
             }
         }
@@ -758,37 +726,116 @@ internal sealed partial class CreatureModule : IProductModule
         lastEvent = string.Create(CultureInfo.InvariantCulture, $"cave home {record.Key} took up {placed} of {count}{(first > 0 ? $" more ({first} already up)" : "")} at {home.X:F0},{home.Y:F0},{home.Z:F0} in {space.Name}");
     }
 
-    private void PlaceHunter(HerdRecord record, WildlifeKind kind, Vector2 around, int minimumMetres, int maximumMetres,
-        Func<Vector2, bool>? usable = null, List<(long X, long Z)>? placed = null, int count = 1)
+    /// <summary>Sets a home's animals down on the open ground, about a point.</summary>
+    /// <param name="first">How many of its animals are on the ground already: the rest keep their distance from those.</param>
+    private void PlaceHunter(HerdRecord record, WildlifeKind kind, Vector2 around, int withinMetres, int count, int first = 0)
     {
-        int order = 0;
+        int order = first;
         // A pack stands together, at its kind's own spacing.
         double separation = kind.Hunt!.Pack is null ? CreatureSpawnPlan.MinimumSeparationMetres : kind.SpacingMetres;
-        Place(count, HunterRegionBase + ++hunterRegions, _ => KindOf(kind), minimumMetres, maximumMetres, usable, placed, around, creature =>
-            Admit(creature, kind, record, order++), separation);
+        List<(long X, long Z)> standing = [.. about.Where(creature => creature.Hunter.Record.Key == record.Key)
+            .Select(creature => ((long)Math.Floor(creature.Position.X), (long)Math.Floor(creature.Position.Y)))];
+        Place(count, HunterRegionBase + ++hunterRegions, around, 0, withinMetres, separation, standing, usable: null,
+            (at, site) => Come(record, kind, walking, site, at, null, order++));
     }
 
-    private void Admit(Creature creature, WildlifeKind kind, HerdRecord record, int order)
+    /// <summary>Why no creature may come to a place now, in words; null when one may.</summary>
+    private string? Refusal(EncounterSite site)
     {
-        hunters[creature.Id] = new Hunter(kind, record, Wildlife!.WakeHunter(record, kind, creature.Position, [.. hunters.Values.Where(other => other.Record.Key == record.Key).Select(other => other.Member.Number)]), order);
+        EncounterDecision decision = EncounterRules.CanActivate(Policy, new EncounterCandidate(nextId, site, CreatureTraits.Walker, TimeWindow: 0),
+            currentTimeWindow: 0, about.Count, about.Count(creature => creature.Encounter.RegionId == site.RegionId));
+        return decision.Act ? null : decision.Reason;
+    }
+
+    /// <summary>
+    /// One of a home's living comes as the actor it is, as hurt as it was: the first by number that isn't about already. It wakes
+    /// with the creatures' next update, if its floor is loaded then.
+    /// </summary>
+    /// <param name="feet">The height it stands at, or null for the ground under it.</param>
+    /// <param name="order">Its place among those of its home that are about, which says how it goes round the player.</param>
+    private void Come(HerdRecord record, WildlifeKind kind, CreatureSpace space, EncounterSite site, Vector2 at, float? feet, int order)
+    {
+        ActorOrigin origin = Wildlife!.NextOf(record, [.. about.Where(creature => creature.Hunter.Record.Key == record.Key).Select(creature => creature.Hunter.Member.Number)]);
+        string place = actors.PlaceOf(space);
+        Vector3 standing = new(at.X, feet ?? space.GroundAt(at.X, at.Y), at.Y);
+        Actor actor = actors.Call(place, [new Placing(origin, new Spot(place, standing))])[0];
+        WildlifeMember member = actor.Get<WildlifeMember>();
+        member.Position = at;
         // A bearer whose home's pods split not long ago wakes with them still split (#10961).
-        if (kind.Hunt!.Brood is WildlifeBrood brood && podsSplit.ContainsKey(record.Key)) hunters[creature.Id].Member.WornLook = brood.SplitLook;
-        hunted[record.Key] = hunted.GetValueOrDefault(record.Key) + 1;
+        if (kind.Hunt!.Brood is WildlifeBrood brood && podsSplit.ContainsKey(record.Key)) member.WornLook = brood.SplitLook;
+        int id = nextId++;
+        Creature creature = new(id, KindOf(kind), at, space, GameActors.HealthOf(actor))
+        {
+            Who = actors.Ledger.Know(origin),
+            Hunter = new Hunter(kind, record, member, order),
+            Encounter = new ActiveEncounter(id, site.Region, site.RegionId, ActivatedAtTick: step, AwaySinceTick: -1),
+            Feet = feet,
+            Stood = at,
+        };
+        actor.Add(creature);
+        actor.Add(new Strikable(reach => Found(creature, reach)));
+        about.Add(creature);
+        actors.Roster.Sleep(creature.Who);
     }
 
-    /// <summary>One of a record's animals has left the ground.</summary>
-    private void Unhunted(HerdRecord record)
+    private bool TryGet(int id, [NotNullWhen(true)] out Creature? creature)
     {
-        int left = hunted[record.Key] - 1;
-        if (left > 0) hunted[record.Key] = left;
-        else hunted.Remove(record.Key);
+        creature = about.Find(one => one.Id == id);
+        return creature is not null;
     }
 
-    private void ForgetHunter(int id)
+    /// <summary>The actor stands where its creature has got to.</summary>
+    private void Stand(Creature creature)
     {
-        DrinkerGone(id, killed: false);
-        ForgetCrawler(id);
-        if (hunters.Remove(id, out Hunter? hunter)) Unhunted(hunter.Record);
+        creature.Stood = creature.Position;
+        actors.Roster.Walk(creature.Who, Feet(creature), creature.Hunter.Member.Yaw);
+    }
+
+    /// <summary>
+    /// Sends home whoever the player has been far from for a while. One in another space than the player's stays while its space
+    /// sleeps: nobody has left it behind.
+    /// </summary>
+    private void LeaveBehind(CreatureSpace? here, Vector3 playerWorld)
+    {
+        List<Creature> leaving = [];
+        foreach (Creature creature in about)
+        {
+            double metres = creature.Space == here ? CreatureSimulation.PlanarDistance(creature.Position, playerWorld) : 0d;
+            creature.Encounter = EncounterRules.MarkPresent(EncounterRules.MarkAway(creature.Encounter, step, metres, Policy), metres, Policy);
+            if (EncounterRules.ShouldDespawn(Policy, step, creature.Encounter, metres, regionResident: true).Act) leaving.Add(creature);
+        }
+
+        SendHome(leaving);
+    }
+
+    /// <summary>These go home, each as hurt as it is. Answers how many.</summary>
+    private int SendHome(IReadOnlyCollection<Creature> those)
+    {
+        actors.SendHome([.. those.Select(creature => creature.Who)]);
+        released += those.Count;
+        return those.Count;
+    }
+
+    /// <summary>
+    /// A creature has died, whatever killed it: it gives back what it took, lets go of what it held, and lies where it fell.
+    /// </summary>
+    private void Fell(Creature creature)
+    {
+        if (!Forget(creature, killed: true)) return;
+        Wildlife!.LayDown(creature.Who, creature.Hunter, StandingAt(creature), SpaceOf(creature));
+        ForgetFixture(creature.Hunter);
+        defeated++;
+        lastDefeated = creature;
+    }
+
+    /// <summary>A creature is about no more, dead or gone home. Answers whether it was until now.</summary>
+    private bool Forget(Creature creature, bool killed)
+    {
+        if (!about.Remove(creature)) return false;
+        DrinkerGone(creature.Id, killed);
+        ForgetCrawler(creature.Id);
+        wanderStates.Remove(creature.Id);
+        return true;
     }
 
     /// <summary>A hostile animal placed by hand, a distance east and south of the player, in no region's population.</summary>
@@ -810,7 +857,7 @@ internal sealed partial class CreatureModule : IProductModule
             return Readout();
         }
 
-        PlaceHunter(new HerdRecord($"{kind.Id}@near#{++hunterRegions}", kind.Id, point, count) { Passing = true }, kind, point, 0, HunterHomeMetres, count: count);
+        PlaceHunter(new HerdRecord($"{kind.Id}@near#{++hunterRegions}", kind.Id, point, count) { Passing = true }, kind, point, HunterHomeMetres, count);
         return Readout();
     }
 
@@ -818,10 +865,7 @@ internal sealed partial class CreatureModule : IProductModule
     {
         ambushWaiting = 0;
         ClearTenders();
-        foreach (int id in hunters.Keys.ToArray()) ForgetHunter(id);
-        roster.Clear();
-        director.Clear();
-        presentation.Clear();
+        SendHome([.. about]);
         defeated = 0;
         released = 0;
         spawnRefusals = 0;
@@ -835,14 +879,12 @@ internal sealed partial class CreatureModule : IProductModule
 
     public void Dispose()
     {
-        roster.Clear();
-        director.Clear();
-        presentation.Dispose();
+        about.Clear();
         started = false;
     }
 
     /// <summary>A creature's swing at the player, rolled and resolved against the player's defence.</summary>
-    private void ResolveStrike(CreatureStrike strike)
+    private void ResolveStrike(Creature striker, CreatureStrike strike)
     {
         int roll = KeyedDraws.AttackRoll(Seed, string.Create(CultureInfo.InvariantCulture, $"creature:{strike.CreatureId}:strike:{step}"));
         AttackOutcome outcome = CombatRules.Resolve(roll, strike.Attack, player.Sheet.Defence);
@@ -855,7 +897,7 @@ internal sealed partial class CreatureModule : IProductModule
             return;
         }
 
-        PlayerDefeatState after = player.Vitals.TakeHit(outcome.Damage, step);
+        PlayerDefeatState after = player.Vitals.TakeHit(outcome.Damage, striker.Kind.Name, striker.Who);
         lastEvent = string.Create(CultureInfo.InvariantCulture,
             $"creature {strike.CreatureId} hit the player for {outcome.Damage}{(outcome.Critical ? " (critical)" : string.Empty)}; health {after.Health}/{after.MaximumHealth}");
     }
@@ -866,7 +908,7 @@ internal sealed partial class CreatureModule : IProductModule
     internal string RouseAll()
     {
         int roused = 0;
-        foreach (Creature creature in roster.All.Where(creature => creature.Behavior.State is CreatureState.Resting or CreatureState.Idle or CreatureState.Searching))
+        foreach (Creature creature in about.Where(creature => creature.Behavior.State is CreatureState.Resting or CreatureState.Idle or CreatureState.Searching))
         {
             // A creature another test aid holds (#10926) keeps what it is held to.
             if (overrides.Count > 0 && (Frozen(creature) || ForcedState(creature) is not null)) continue;
@@ -913,8 +955,8 @@ internal sealed partial class CreatureModule : IProductModule
         }
 
         IEnumerable<Creature> asked = which == "all"
-            ? roster.All.Where(creature => creature.Awake && SpaceOf(creature) == here && creature.RouteOutcome is not ("Reached" or "none"))
-            : int.TryParse(which, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) ? roster.All.Where(creature => creature.Id == id) : [];
+            ? about.Where(creature => creature.Awake && SpaceOf(creature) == here && creature.RouteOutcome is not ("Reached" or "none"))
+            : int.TryParse(which, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) ? about.Where(creature => creature.Id == id) : [];
         foreach (Creature creature in asked)
         {
             Vector3 feet = Feet(creature);
@@ -956,8 +998,8 @@ internal sealed partial class CreatureModule : IProductModule
 
     internal string WeakenAll()
     {
-        foreach (Creature creature in roster.All) creature.Combat = creature.Combat with { Health = 1 };
-        return string.Create(CultureInfo.InvariantCulture, $"weakened {roster.All.Count()}");
+        foreach (Creature creature in about) actors.SetHealth(creature.Who, 1);
+        return string.Create(CultureInfo.InvariantCulture, $"weakened {about.Count}");
     }
 
     internal string Readout()
@@ -969,10 +1011,10 @@ internal sealed partial class CreatureModule : IProductModule
 
         Vector3 playerWorld = player.WorldPosition;
         PlayerDefeatState vitals = player.Vitals.State;
-        string rows = string.Join(" | ", roster.All.Select(creature => string.Create(CultureInfo.InvariantCulture,
-            $"id={creature.Id} kind={creature.Kind.Name} at={creature.Position.X:F2},{creature.Position.Y:F2} feet={StandingAt(creature):F2} awake={creature.Awake} route={creature.RouteOutcome} state={creature.Behavior.State} hp={creature.Combat.Health}/{creature.Combat.MaximumHealth} d={CreatureSimulation.PlanarDistance(creature.Position, playerWorld):F2}{(hunters.TryGetValue(creature.Id, out Hunter? shown) ? $" shows={shown.Member.Clip} display={shown.ThreatSeconds:F2}{HangReadout(shown)}{DraftReadout(shown, creature, playerWorld)}" : "")}")));
+        string rows = string.Join(" | ", about.Select(creature => string.Create(CultureInfo.InvariantCulture,
+            $"id={creature.Id} kind={creature.Kind.Name} at={creature.Position.X:F2},{creature.Position.Y:F2} feet={StandingAt(creature):F2} awake={creature.Awake} route={creature.RouteOutcome} state={creature.Behavior.State} hp={creature.HealthLeft}/{creature.MostHealth} d={CreatureSimulation.PlanarDistance(creature.Position, playerWorld):F2} shows={creature.Hunter.Member.Clip} display={creature.Hunter.ThreatSeconds:F2}{HangReadout(creature.Hunter)}{DraftReadout(creature.Hunter, creature, playerWorld)}")));
         return string.Create(CultureInfo.InvariantCulture,
-            $"step={step}; active={director.ActiveCount}; roster={roster.Count}; awake={roster.All.Count(creature => creature.Awake)}; shown={presentation.Shown}; released={released}; spawnRefusals={spawnRefusals}; unroutableHomes={unroutableHomes}; resitedHomes={resitedHomes}; settled={settled}; walkedToSupport={walkedToSupport}; goalsBeside={goalsMoved}; space={PlayerSpace?.Name ?? "none"} navigation=[{string.Join(" / ", NavigationsIn(PlayerSpace ?? walking).Select(navigation => navigation.Readout()))}]; ")
+            $"step={step}; active={about.Count}; roster={about.Count}; awake={about.Count(creature => creature.Awake)}; shown={about.Count(creature => creature.Awake)}; released={released}; spawnRefusals={spawnRefusals}; unroutableHomes={unroutableHomes}; resitedHomes={resitedHomes}; settled={settled}; walkedToSupport={walkedToSupport}; goalsBeside={goalsMoved}; space={PlayerSpace?.Name ?? "none"} navigation=[{string.Join(" / ", NavigationsIn(PlayerSpace ?? walking).Select(navigation => navigation.Readout()))}]; ")
             + string.Create(CultureInfo.InvariantCulture,
             $"defeated={defeated} items={player.Progress.ItemsCollected} experience={player.Progress.Experience} level={player.Progress.Level} ")
             + string.Create(CultureInfo.InvariantCulture,
@@ -987,7 +1029,7 @@ internal sealed partial class CreatureModule : IProductModule
         // The cost per grid (#10925): each body size's queries and publications.
         CreatureNavigation[] grids = [.. NavigationsIn(PlayerSpace ?? walking)];
         string readout = routing.Readout() + " | " + (grids.Length == 0 ? "no grids yet" : string.Join(" | ", grids.Select(navigation => navigation.QueryReadout())))
-            + $" | backingOff={roster.All.Count(creature => creature.Awake && step < creature.BackoffUntil)}";
+            + $" | backingOff={about.Count(creature => creature.Awake && step < creature.BackoffUntil)}";
         if (reset) foreach (CreatureNavigation navigation in grids) navigation.ResetQueries();
         if (reset) routing.Reset();
         return readout;
@@ -1028,10 +1070,10 @@ internal sealed partial class CreatureModule : IProductModule
     {
         // A searcher (#10876) is routed as a pursuer is, to where it last saw the player; routes are the player's space's.
         // A wall runner (#10975) runs its own surface paths.
-        Creature[] pursuers = [.. roster.All.Where(creature => creature.Awake && here is not null && creature.Space == here && !Crawls(creature)
+        Creature[] pursuers = [.. about.Where(creature => creature.Awake && here is not null && creature.Space == here && !Crawls(creature)
             && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking
                 || (creature.Behavior.State == CreatureState.Searching && creature.LastSeen is not null)))];
-        foreach (Creature idle in roster.All.Where(creature => !pursuers.Contains(creature)))
+        foreach (Creature idle in about.Where(creature => !pursuers.Contains(creature)))
         {
             idle.Waypoint = null;
         }
@@ -1055,7 +1097,8 @@ internal sealed partial class CreatureModule : IProductModule
                 Vector2 playerGround = searching ? new Vector2(goalFeet.X, goalFeet.Z) : hunted;
                 double halt = searching ? WaypointArrivalMetres : creature.Kind.HaltDistanceMetres;
                 // A hostile animal standing to show its threat or bite is not walking, so it is not stuck either.
-                if (hunters.TryGetValue(creature.Id, out Hunter? hunter) && hunter.Holding) continue;
+                Hunter hunter = creature.Hunter;
+                if (hunter.Holding) continue;
                 if (!searching && Flanks(creature, hunter, playerGround)) continue;
                 if (!searching && Rings(creature, hunter, playerGround)) continue;
                 if (step < creature.BackoffUntil)
@@ -1234,16 +1277,17 @@ internal sealed partial class CreatureModule : IProductModule
         if (ambushWaiting <= 0) return;
         Vector3 feet = player.WorldFeetPosition;
         if (!walking.IsResident(Feet(new Vector2(feet.X, feet.Z)) - Vector3.UnitY)) return;
-        WildlifeKind? hunter = Wildlife?.HunterKinds.FirstOrDefault();
+        if (Wildlife is null) return;
+        WildlifeKind hunter = Wildlife.HunterKinds.First();
         // The ambush's columns are tried on its hunter's own grid (#10925).
-        CreatureNavigation navigation = hunter is null ? NavigationIn(walking) : NavigationIn(walking, BodyOf(hunter));
+        CreatureNavigation navigation = NavigationIn(walking, BodyOf(hunter));
         try
         {
             Publish(navigation, feet);
             // A few columns per update, each with a small search; a column refused once is not tried again.
             int checks = 0;
-            int placed = Place(ambushWaiting, AmbushRegionBase + ambushes, _ => hunter is null ? CreatureKinds.Hostile : KindOf(hunter),
-                CreatureSpawnPlan.AmbushMinimumDistanceMetres, CreatureSpawnPlan.AmbushMaximumDistanceMetres,
+            int placed = Place(ambushWaiting, AmbushRegionBase + ambushes, new Vector2(feet.X, feet.Z),
+                CreatureSpawnPlan.AmbushMinimumDistanceMetres, CreatureSpawnPlan.AmbushMaximumDistanceMetres, CreatureSpawnPlan.MinimumSeparationMetres, ambushColumns,
                 column =>
                 {
                     if (ambushRefused.Contains(column) || !walking.IsResident(Feet(column) - Vector3.UnitY) || checks >= AmbushChecksPerUpdate) return false;
@@ -1251,11 +1295,8 @@ internal sealed partial class CreatureModule : IProductModule
                     bool routed = navigation.Step(Feet(column), feet, AmbushVisitedCells).Outcome == NavigationPathOutcome.Reached;
                     if (!routed) ambushRefused.Add(column);
                     return routed;
-                }, ambushColumns, null, hunter is null ? null : creature =>
-                {
-                    HerdRecord record = new($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, creature.Position, 1) { Passing = true };
-                    Admit(creature, hunter, record, 0);
-                });
+                },
+                (at, site) => Come(new HerdRecord($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, at, 1) { Passing = true }, hunter, walking, site, at, null, 0));
             ambushWaiting -= placed;
             ambushPlaced += placed;
         }
@@ -1288,18 +1329,16 @@ internal sealed partial class CreatureModule : IProductModule
     /// </summary>
     internal Func<double, double, bool>? Sanctuary { get; set; }
 
-    /// <param name="placed">Columns this placement has already filled, kept across updates by a pending
-    /// ambush (#9531): none is filled again, and new creatures keep their separation from all of them.</param>
-    private int Place(int count, long regionId, Func<int, CreatureKind> kindFor, int minimumMetres, int maximumMetres,
-        Func<Vector2, bool>? usable = null, List<(long X, long Z)>? placed = null, Vector2? around = null, Action<Creature>? joined = null,
-        double separationMetres = CreatureSpawnPlan.MinimumSeparationMetres)
+    /// <summary>Finds columns of the open ground for some creatures, and has one come to each. Answers how many did.</summary>
+    /// <param name="placed">Columns filled already, kept across updates by a pending ambush (#9531): none is filled again,
+    /// and new creatures keep their separation from all of them.</param>
+    private int Place(int count, long regionId, Vector2 around, int minimumMetres, int maximumMetres, double separationMetres,
+        List<(long X, long Z)> placed, Func<Vector2, bool>? usable, Action<Vector2, EncounterSite> comes)
     {
         TerrainEncounterFacts facts = new(terrain.Recipe);
-        Vector3 at = player.WorldPosition;
-        Vector2 origin = around ?? new Vector2(at.X, at.Z);
         List<(long X, long Z)> chosen = CreatureSpawnPlan.Choose(
-            CreatureSpawnPlan.Candidates((long)Math.Floor(origin.X), (long)Math.Floor(origin.Y), minimumMetres, maximumMetres),
-            placed ?? [], count, column =>
+            CreatureSpawnPlan.Candidates((long)Math.Floor(around.X), (long)Math.Floor(around.Y), minimumMetres, maximumMetres),
+            placed, count, column =>
             {
                 if (usable?.Invoke(new Vector2(column.X + CellCentre, column.Z + CellCentre)) == false
                     || Sanctuary?.Invoke(column.X + CellCentre, column.Z + CellCentre) == true
@@ -1308,18 +1347,14 @@ internal sealed partial class CreatureModule : IProductModule
                     return false;
                 }
 
-                int id = nextId;
-                if (!director.TryActivate(new EncounterCandidate(id, site, CreatureTraits.Walker, TimeWindow: 0), step, out EncounterDecision refusal))
+                if (Refusal(site) is string reason)
                 {
                     spawnRefusals++;
-                    lastEvent = $"refused ({column.X}, {column.Z}): {refusal.Reason}";
+                    lastEvent = $"refused ({column.X}, {column.Z}): {reason}";
                     return false;
                 }
 
-                nextId++;
-                Creature creature = new(id, kindFor(id), new Vector2(column.X + CellCentre, column.Z + CellCentre), walking);
-                roster.Add(creature);
-                joined?.Invoke(creature);
+                comes(new Vector2(column.X + CellCentre, column.Z + CellCentre), site);
                 return true;
             }, separationMetres);
         return chosen.Count;
@@ -1327,7 +1362,7 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>
     /// Asks the Engine which creatures can see the player - line of sight and occlusion only; the
-    /// sight range itself is the behaviour's planar rule - in one query for the whole roster.
+    /// sight range itself is the behaviour's planar rule - in one query for everyone about.
     /// A creature the Engine does not answer for senses nothing this update, and a refused query
     /// is reported rather than guessed around.
     /// </summary>
@@ -1337,12 +1372,12 @@ internal sealed partial class CreatureModule : IProductModule
         HashSet<int> senses = [];
         // A fog foe hunts by what it hears (#10985), but still looks: its sight is only the clear line a bite needs (R10985-1).
         bool Looks(Creature creature) => creature.Space == here && Senses(creature);
-        if (!roster.All.Any(Looks))
+        if (!about.Exists(Looks))
         {
             return senses;
         }
 
-        PerceptionObserver[] observers = roster.All.Where(Looks).Select(creature => new PerceptionObserver(
+        PerceptionObserver[] observers = about.Where(Looks).Select(creature => new PerceptionObserver(
             ProductIds.CreatureObserverBase + (ulong)creature.Id,
             CrawlerEye(creature) ?? here.ToLocal(creature.Position.X, StandingAt(creature) + EyeHeightMetres, creature.Position.Y),
             Vector3.UnitZ,

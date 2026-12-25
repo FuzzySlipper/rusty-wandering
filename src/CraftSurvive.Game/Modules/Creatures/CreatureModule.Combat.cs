@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
@@ -42,7 +43,7 @@ internal sealed partial class CreatureModule : IStrikable
         }
 
         // Immediately clear aggro/waypoints when switching mode so the transition feels crisp.
-        foreach (Creature creature in roster.All.Where(c => c.Space == space))
+        foreach (Creature creature in about.Where(c => c.Space == space))
         {
             creature.Waypoint = null;
             creature.Path = null;
@@ -50,12 +51,7 @@ internal sealed partial class CreatureModule : IStrikable
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Idle, SearchUntilTick = -1 };
                 creature.LastSeen = null;
-                if (hunters.TryGetValue(creature.Id, out Hunter? h))
-                {
-                    h.Blow = null;
-                    h.BiteSeconds = 0;
-                    h.ThreatSeconds = 0;
-                }
+                (creature.Hunter.Blow, creature.Hunter.BiteSeconds, creature.Hunter.ThreatSeconds) = (null, 0, 0);
             }
             else
             {
@@ -72,54 +68,38 @@ internal sealed partial class CreatureModule : IStrikable
 
     /// <summary>Number of living creatures currently in <paramref name="space"/>.</summary>
     internal int CountInSpace(CreatureSpace space) =>
-        roster.All.Count(c => c.Space == space);
+        about.Count(c => c.Space == space);
 
-    /// <summary>Removes all living creatures currently in <paramref name="space"/> (for combat arena respawn/clear buttons).</summary>
+    /// <summary>Sends all living creatures currently in <paramref name="space"/> home (for combat arena respawn/clear buttons).</summary>
     internal int ClearSpace(CreatureSpace space)
     {
         ArgumentNullException.ThrowIfNull(space);
-        int[] ids = [.. roster.All.Where(c => c.Space == space).Select(c => c.Id)];
-        foreach (int id in ids)
-        {
-            DrinkerGone(id, killed: false);
-            ForgetCrawler(id);
-            ForgetHunter(id);
-            director.Remove(id);
-            wanderStates.Remove(id);
-        }
-
-        int removed = roster.Release(ids);
-        presentation.Sync(roster);
-        return removed;
+        return SendHome([.. about.Where(c => c.Space == space)]);
     }
 
     /// <summary>What the player's last blow came to, for the readout.</summary>
     internal string LastStrike { get; set; } = "none";
 
     /// <summary>
-    /// The creatures awake in the player's space that a blow could find (#12607), and what else of theirs can be struck there:
-    /// the whole seals across doorways (#10961), and the wall of a shut bower the player is in (#10963).
+    /// How the player's blow finds a creature (#12607): awake, in the player's space. A shut bower that the player is in is
+    /// struck at its wall (#10963).
     /// </summary>
+    private StrikeTarget? Found(Creature creature, StrikeReach reach)
+    {
+        if (!started || !creature.Awake || creature.Space != PlayerSpace) return null;
+        if (BowerRound(creature, reach.Feet) is StrikeTarget wall) return wall;
+        (Vector3 chest, float lowest) = ChestOf(creature);
+        return new StrikeTarget(creature, chest, lowest, blow => TakeBlow(creature, chest, blow))
+        {
+            Radius = MathF.Max(LeastRadiusMetres, (float)creature.Hunter.Kind.Body.WidthMetres * RadiusShare),
+            Holds = player.Hazards.SeizedBy == creature.Id,
+        };
+    }
+
+    /// <summary>The whole seals across the doorways of the player's space (#10961), which a blow can cut.</summary>
     public void InReach(in StrikeReach reach, List<StrikeTarget> into)
     {
         if (!started || PlayerSpace is not CreatureSpace here) return;
-        foreach (Creature creature in roster.All)
-        {
-            if (!creature.Awake || creature.Space != here) continue;
-            if (BowerRound(creature, reach.Feet) is StrikeTarget wall)
-            {
-                into.Add(wall);
-                continue;
-            }
-
-            (Vector3 chest, float lowest) = ChestOf(creature);
-            into.Add(new StrikeTarget(creature, chest, lowest, blow => TakeBlow(creature, chest, blow))
-            {
-                Radius = hunters.TryGetValue(creature.Id, out Hunter? hunter) ? MathF.Max(LeastRadiusMetres, (float)hunter.Kind.Body.WidthMetres * RadiusShare) : BareRadiusMetres,
-                Holds = player.Hazards.SeizedBy == creature.Id,
-            });
-        }
-
         foreach (DoorSeal seal in seals)
         {
             if (!seal.Whole || seal.Space != here) continue;
@@ -135,9 +115,9 @@ internal sealed partial class CreatureModule : IStrikable
     /// </summary>
     private (Vector3 Chest, float Lowest) ChestOf(Creature creature)
     {
-        hunters.TryGetValue(creature.Id, out Hunter? hunter);
-        float height = hunter is null ? BareHeightMetres : MathF.Max(LeastHeightMetres, (float)hunter.Kind.Body.HeightMetres);
-        if (hunter?.Member.SurfaceFeet is Vector3 held)
+        Hunter hunter = creature.Hunter;
+        float height = MathF.Max(LeastHeightMetres, (float)hunter.Kind.Body.HeightMetres);
+        if (hunter.Member.SurfaceFeet is Vector3 held)
         {
             Vector3 up = Vector3.Transform(Vector3.UnitY, hunter.Member.SurfaceTurn);
             return (held + (up * (height * ChestShare)), MathF.Min(held.Y, held.Y + (up.Y * height)));
@@ -153,9 +133,6 @@ internal sealed partial class CreatureModule : IStrikable
     /// <summary>However small its body is, a creature is struck as one at least this tall and wide.</summary>
     private const float LeastHeightMetres = 1f, LeastRadiusMetres = 0.35f;
 
-    /// <summary>The body of a creature that no wildlife draws.</summary>
-    private const float BareHeightMetres = 1.6f, BareRadiusMetres = 0.45f;
-
     /// <summary>A struck creature flinches at least this long.</summary>
     private const double LeastHurtSeconds = 0.28;
 
@@ -167,64 +144,40 @@ internal sealed partial class CreatureModule : IStrikable
     /// <summary>The player's blow falls on a creature.</summary>
     private StrikeTaken TakeBlow(Creature target, Vector3 chest, PlayerBlow blow)
     {
-        hunters.TryGetValue(target.Id, out Hunter? hunter);
-        string name = $"{hunter?.Kind.Id ?? target.Kind.Name}#{target.Id}";
-        (CombatantState struck, AttackOutcome outcome) = EncounterResolutionRules.Strike(blow.Roll, blow.Attack, target.Combat, step);
+        Hunter hunter = target.Hunter;
+        string name = $"{hunter.Kind.Id}#{target.Id}";
+        AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, target.Kind.Defence);
         if (!outcome.Hit) return new StrikeTaken(false, false, $"missed #{target.Id}");
 
-        target.Combat = struck;
+        HarmDone done = actors.Harm.Hurt(target.Who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
+        cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
+        if (done.Died)
+            return new StrikeTaken(true, true, string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {outcome.Damage}{(actors.LastPay.Length > 0 ? $"; {actors.LastPay}" : "")}"));
+
         bool passive = IsSpacePassive(target.Space);
         // A blow wakes one at rest, and it knows where the player is (#10876); in an arena set to ignore the player it doesn't.
-        if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle && !struck.IsDown)
+        if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle)
         {
             target.Behavior = target.Behavior with { State = CreatureState.Alert };
             target.LastSeen = player.WorldFeetPosition;
         }
 
-        if (hunter is not null)
+        hunter.HurtSeconds = Math.Max(ClipSeconds(hunter, WildlifeClipRole.Hurt), LeastHurtSeconds);
+        if (!passive)
         {
-            hunter.HurtSeconds = Math.Max(ClipSeconds(hunter, WildlifeClipRole.Hurt), LeastHurtSeconds);
-            if (!passive && !struck.IsDown)
-            {
-                if (hunter.Kind.Hunt!.Tends) TenderStruck(target, hunter);
-                if (hunter.Kind.Hunt.Fixture is not null) FixtureStruck(target, hunter);
-                if (hunter.Kind.Hunt.Drinks is not null) DrinkerStruck(target, hunter);
-                if (hunter.Kind.Hunt.Crawls is not null) CrawlerStruck(target, hunter);
-            }
+            if (hunter.Kind.Hunt!.Tends) TenderStruck(target, hunter);
+            if (hunter.Kind.Hunt.Fixture is not null) FixtureStruck(target, hunter);
+            if (hunter.Kind.Hunt.Drinks is not null) DrinkerStruck(target, hunter);
+            if (hunter.Kind.Hunt.Crawls is not null) CrawlerStruck(target, hunter);
         }
 
         // It is pushed the way the weapon went, as far as the walls let it, unless it is rooted, hangs or climbs.
         Vector2 push = new(blow.Aim.X, blow.Aim.Z);
-        if (!struck.IsDown && blow.Weapon.KnockbackMetres > LeastPushMetres && push != Vector2.Zero && !Rooted(target, out _) && !OffFloor(target))
+        if (blow.Weapon.KnockbackMetres > LeastPushMetres && push != Vector2.Zero && !Rooted(target) && !OffFloor(target))
             target.Position = MoveBody(target, target.Position + (Vector2.Normalize(push) * blow.Weapon.KnockbackMetres), blow.Weapon.KnockbackMetres, PushSeconds);
 
-        cues.RaiseAt(struck.IsDown ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
-        if (!struck.IsDown)
-        {
-            return new StrikeTaken(true, false, string.Create(CultureInfo.InvariantCulture,
-                $"hit {name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({struck.Health}/{struck.MaximumHealth})"));
-        }
-
-        // A carrier killed (#10966) gives back the light it drank.
-        DrinkerGone(target.Id, killed: true);
-        ForgetCrawler(target.Id);
-        wanderStates.Remove(target.Id);
-        string pay = "";
-        if (hunters.Remove(target.Id, out Hunter? fallen))
-        {
-            Unhunted(fallen.Record);
-            pay = Wildlife!.HunterFell(fallen, StandingAt(target), SpaceOf(target), blow.Weapon.Id);
-        }
-
-        roster.Remove(target.Id);
-        director.Remove(target.Id);
-        presentation.Sync(roster);
-        // A fixture killed (#10963) lets go of the player, leaves no wall, and is forgotten.
-        if (fallen is not null) ForgetFixture(fallen);
-        else DropGoneFixtures();
-        defeated++;
-        lastDefeated = target;
-        return new StrikeTaken(true, true, string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {outcome.Damage}{(pay.Length > 0 ? $"; {pay}" : "")}"));
+        return new StrikeTaken(true, false, string.Create(CultureInfo.InvariantCulture,
+            $"hit {name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({target.HealthLeft}/{target.MostHealth})"));
     }
 
     /// <summary>Whether a creature hangs, falls, or holds a wall or ceiling, where no push along the floor moves it.</summary>
@@ -235,7 +188,7 @@ internal sealed partial class CreatureModule : IStrikable
     {
         if (spacePolicies.Count == 0 || elapsedSeconds <= 0d) return;
 
-        foreach (Creature creature in roster.All)
+        foreach (Creature creature in about)
         {
             if (!creature.Awake
                 || creature.Space is not CreatureSpace creatureSpace
@@ -244,7 +197,7 @@ internal sealed partial class CreatureModule : IStrikable
                 continue;
             if (policy.WanderMin is not Vector2 min || policy.WanderMax is not Vector2 max)
                 continue;
-            if (Rooted(creature, out _) || Crawls(creature))
+            if (Rooted(creature) || Crawls(creature))
                 continue;
 
             if (!wanderStates.TryGetValue(creature.Id, out WanderState? wander))

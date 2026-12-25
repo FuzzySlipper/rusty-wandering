@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
+using Rusty.Engine.Entities;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -12,10 +15,10 @@ internal readonly record struct StrikeResult(int Hits, int Kills, int Missed, st
 }
 
 /// <summary>
-/// The player's one blow (#12607): it asks everyone who keeps something that can be struck who is about, has
+/// The player's one blow (#12607): it asks everyone who is here how it finds them, and what else can be struck there, has
 /// <see cref="StrikeRules"/> choose, and draws a roll for each it falls on. What the blow does to them is theirs to say.
 /// </summary>
-internal sealed class PlayerStrike(PlayerController player, ulong seed, IReadOnlyList<IStrikable> about)
+internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActors actors, IStrikable things)
 {
     private readonly List<StrikeTarget> targets = [];
     private long rolls;
@@ -32,7 +35,12 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, IReadOnl
         Vector3 aim = player.AimForward;
         StrikeReach reach = new(player.WorldEyePosition, aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ, player.WorldFeetPosition);
         targets.Clear();
-        foreach (IStrikable some in about) some.InReach(reach, targets);
+        foreach (ActorId who in actors.Roster.Awake)
+        {
+            if (actors.Roster.TryGet(who, out Actor? actor) && actor.TryGet(out Strikable? one) && one.Find(reach) is StrikeTarget target) targets.Add(target);
+        }
+
+        things.InReach(reach, targets);
         AttackProfile attack = weapon.AttackFor(player.Sheet.Attributes, player.Sheet.Unarmed);
         int hits = 0, kills = 0, missed = 0;
         List<string> words = [];

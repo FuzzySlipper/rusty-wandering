@@ -94,7 +94,7 @@ internal static class CreatureSimulation
         ArgumentNullException.ThrowIfNull(creature);
         CreatureKind kind = creature.Kind;
         double distance = PlanarDistance(creature.Position, playerWorld);
-        PerceptionFacts facts = new(sense.PlayerVisible, distance, creature.Combat.Health);
+        PerceptionFacts facts = new(sense.PlayerVisible, distance, creature.HealthLeft);
         // A resting animal wakes nearer than its kind's range when the player comes from where it is not turned (#10878).
         BehaviorTuning tuning = kind.Tuning with { SightRange = kind.Tuning.SightRange * sightScale, WakeRange = kind.Tuning.WakeRange * wakeScale };
         creature.Behavior = CreatureBehaviorRules.Step(tuning, creature.Behavior, facts, time.Step);

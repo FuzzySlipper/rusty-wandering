@@ -13,10 +13,16 @@ internal readonly record struct PlayerBlow(int Roll, AttackProfile Attack, Weapo
 /// <summary>What a blow came to: whether it landed, whether it was the end of them, and both in words.</summary>
 internal readonly record struct StrikeTaken(bool Landed, bool Ended, string Words);
 
-/// <summary>Those the player can strike, as whoever keeps them has them now (#12607).</summary>
+/// <summary>
+/// The part of someone that says how the player's blow finds them where they are now (#12608), or that it can't. Whether the
+/// weapon gets to them is not decided here.
+/// </summary>
+internal sealed record Strikable(Func<StrikeReach, StrikeTarget?> Find);
+
+/// <summary>Things that are nobody and that the player can strike, as whoever keeps them has them now (#12607).</summary>
 internal interface IStrikable
 {
-    /// <summary>Adds whoever is about in the player's space. Whether the weapon gets to them is not decided here.</summary>
+    /// <summary>Adds those of the player's space. Whether the weapon gets to them is not decided here.</summary>
     void InReach(in StrikeReach reach, List<StrikeTarget> into);
 }
 

@@ -9,7 +9,7 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal static class DefeatRun
 {
-    private const string Always = "5F6173E94E084413";
+    private const string Always = "F773B9A32C22168E";
 
     /// <summary>What the live command takes, and how much hunger's time a march and a rest have.</summary>
     private const int Struck = 3;

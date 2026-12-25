@@ -103,7 +103,7 @@ internal sealed class SurvivalModule : IProductModule
 
         if (next.Lost > 0)
         {
-            player.Vitals.TakeHit(next.Lost, step.Step);
+            player.Vitals.TakeHit(next.Lost, next.Cause.ToString());
             lost += next.Lost;
             harm.RecordHit(next.Cause);
         }
@@ -228,7 +228,7 @@ internal sealed class SurvivalModule : IProductModule
         }
         if (step.Lost > 0)
         {
-            player.Vitals.TakeHit(step.Lost, 0);
+            player.Vitals.TakeHit(step.Lost, step.Cause.ToString());
             lost += step.Lost;
             harm.RecordHit(step.Cause);
         }

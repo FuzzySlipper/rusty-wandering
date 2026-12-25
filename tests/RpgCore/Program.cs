@@ -208,33 +208,12 @@ Check.That(CreatureBehaviorRules.Step(ambusher, lying, new PerceptionFacts(true,
 // stat changes this check too.
 CreatureKind hostileKind = CreatureKinds.Hostile;
 CharacterSheet sheet = CharacterSheet.Starting;
-CombatantState wolf2 = CombatantState.Fresh(hostileKind.MaximumHealth, hostileKind.Defence);
 AttackProfile swing = sheet.Unarmed;
-const long respawnDelay = 900;
-
-int strikes = 0;
-while (!wolf2.IsDown && strikes < 40)
-{
-    (wolf2, _) = EncounterResolutionRules.Strike(roll: 50, swing, wolf2, tick: strikes);
-    strikes++;
-}
-
-Check.That(wolf2.IsDown, $"the encounter never resolved: {strikes} strikes left {wolf2.Health} health");
-Check.That(strikes > 1, "an ordinary blow must not end a fight in one strike");
-Check.That(EncounterResolutionRules.Strike(roll: 100, swing, CombatantState.Fresh(hostileKind.MaximumHealth, hostileKind.Defence), tick: 0).Target.IsDown,
+AttackOutcome plain = CombatRules.Resolve(roll: 50, swing, hostileKind.Defence);
+Check.That(plain.Hit && plain.Damage < hostileKind.MaximumHealth, "an ordinary blow must not end a fight in one strike");
+Check.That(plain.Damage * 40 >= hostileKind.MaximumHealth, "and a fight must end within forty of them");
+Check.That(CombatRules.Resolve(roll: 100, swing, hostileKind.Defence).Damage >= hostileKind.MaximumHealth,
     "a critical blow against a weak creature may end it outright");
-Check.That(wolf2.Health == 0, "a downed creature must be at zero health");
-
-(CombatantState _, AttackOutcome afterDown) = EncounterResolutionRules.Strike(roll: 100, swing, wolf2, tick: 50);
-Check.That(!afterDown.Hit && afterDown.Result == AttackResult.TargetDown,
-    "a downed creature must not be struck again, so it cannot be farmed");
-
-long downTick = wolf2.DownAtTick;
-Check.That(downTick >= 0 && downTick < respawnDelay, "a downed creature must record when it fell");
-Check.That(EncounterResolutionRules.Respawn(downTick + respawnDelay - 1, wolf2, respawnDelay).IsDown,
-    "a creature must stay down until its delay elapses");
-CombatantState back = EncounterResolutionRules.Respawn(downTick + respawnDelay, wolf2, respawnDelay);
-Check.That(!back.IsDown && back.Health == back.MaximumHealth, "a respawned creature must return at full health");
 
 EncounterReward reward = EncounterResolutionRules.Reward(
     hostileKind.ExperienceAward,
@@ -273,34 +252,19 @@ Check.That(clawHit.Hit && clawHit.Damage == hostileKind.Attack.Power + (60 / Com
 AttackOutcome clawCritical = CombatRules.Resolve(CombatRules.CriticalRoll, hostileKind.Attack, player);
 Check.That(clawCritical.Critical && clawCritical.Damage == 2 * (hostileKind.Attack.Power + (CombatRules.CriticalRoll / CombatRules.RollDamageDivisor)),
     "a critical claw doubles its raw damage");
-PlayerDefeatState clawed = PlayerDefeatRules.Strike(PlayerDefeatState.Full(sheet.Derived.MaximumHealth), clawHit.Damage, tick: 1);
-Check.That(clawed.Health == sheet.Derived.MaximumHealth - clawHit.Damage, "a landed claw comes off the player's health");
 Check.That(hostileKind.ReachMetres == hostileKind.Tuning.AttackRange && hostileKind.HaltDistanceMetres < hostileKind.ReachMetres,
     "a creature strikes at the range its behaviour attacks at, and halts inside it");
 
-// Death is the other half of "win or die": lethal damage, a delay, then respawn.
+// Death is the other half of "win or die": down, a delay, then up again with half their health.
 PlayerDefeatState alivePlayer = PlayerDefeatState.Full(40);
 Check.That(PlayerDefeatRules.Outcome(alivePlayer, 0) == PlayerDefeatOutcome.Alive, "a healthy player is alive");
-PlayerDefeatState hurtPlayer = PlayerDefeatRules.Strike(alivePlayer, 15, tick: 10);
-Check.That(hurtPlayer.Health == 25 && hurtPlayer.Defeats == 0, "damage that does not kill must not count a defeat");
-PlayerDefeatState deadPlayer = PlayerDefeatRules.Strike(hurtPlayer, 999, tick: 100);
-Check.That(deadPlayer.Health == 0 && deadPlayer.Defeats == 1, "lethal damage must zero health and count one defeat");
+PlayerDefeatState deadPlayer = alivePlayer with { Health = 0, Defeats = 1, RespawnTick = PlayerDefeatRules.RespawnAt(100) };
 Check.That(PlayerDefeatRules.Outcome(deadPlayer, 100) == PlayerDefeatOutcome.Defeated, "a fresh defeat is not respawnable");
 Check.That(!PlayerDefeatRules.CanRespawn(deadPlayer, 299), "respawn must wait out its delay");
 Check.That(PlayerDefeatRules.CanRespawn(deadPlayer, 300), "respawn must be available once the delay has passed");
 Check.That(PlayerDefeatRules.Outcome(deadPlayer, 300) == PlayerDefeatOutcome.RespawnReady, "a matured defeat reports respawn ready");
-PlayerDefeatState risenPlayer = PlayerDefeatRules.Respawn(deadPlayer);
-Check.That(risenPlayer.Health == 20, "respawn must restore half of maximum health");
-Check.That(risenPlayer.Defeats == 1, "respawning must not erase the defeat count");
-Check.That(PlayerDefeatRules.Outcome(risenPlayer, 300) == PlayerDefeatOutcome.Alive, "a respawned player is alive again");
-
-Check.That(PlayerDefeatRules.Strike(deadPlayer, 4, tick: 150) == deadPlayer,
-    "a defeated player must absorb further damage without counting another defeat");
-Check.That(PlayerDefeatRules.Strike(deadPlayer, 4, tick: 150).RespawnTick == deadPlayer.RespawnTick,
-    "further damage must not move a defeated player's respawn schedule");
-PlayerDefeatState stillRisen = PlayerDefeatRules.Respawn(PlayerDefeatRules.Strike(deadPlayer, 4, tick: 299));
-Check.That(stillRisen.Health == 20 && stillRisen.Defeats == 1,
-    "a defeated player must still respawn on schedule at half health with one defeat counted");
+Check.Equal(20, PlayerDefeatRules.RespawnHealth(40), "respawn must restore half of maximum health");
+Check.Equal(1, PlayerDefeatRules.RespawnHealth(1), "and never none");
 
 Check.That(PlayerDefeatRules.IsInvulnerable(PlayerDefeatRules.GraceUntil(100), 150),
     "a respawned player must be safe inside the grace window");
@@ -525,14 +489,6 @@ foreach (double planar in new[] { CreatureKinds.Hostile.Tuning.SightRange - 0.5,
 double radius = CreatureSimulation.EngineSightRadius(CreatureKinds.Hostile.Tuning.SightRange, HeightSpan);
 Check.That(Math.Sqrt(Math.Pow(CreatureKinds.Hostile.Tuning.SightRange, 2) + Math.Pow(HeightSpan, 2)) <= radius + 1e-9,
     "the Engine's query radius must reach a target at the edge of planar sight at the greatest height difference");
-
-// The player's vitals own respawn and grace.
-PlayerVitals vitals = new(40);
-vitals.TakeHit(999, 100);
-Check.That(vitals.IsDown && !vitals.TryRespawn(100 + PlayerDefeatRules.RespawnDelayTicks - 1), "a defeated player waits out the delay");
-Check.That(vitals.TryRespawn(100 + PlayerDefeatRules.RespawnDelayTicks) && !vitals.IsDown, "the respawn must be granted on schedule");
-long risen = 100 + PlayerDefeatRules.RespawnDelayTicks;
-Check.That(vitals.TakeHit(5, risen + 1).Health == vitals.State.MaximumHealth / 2, "a risen player must be untouchable in grace");
 
 return Check.Finish("RpgCore");
 

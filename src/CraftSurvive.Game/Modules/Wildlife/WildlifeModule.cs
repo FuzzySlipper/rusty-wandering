@@ -32,13 +32,10 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 /// herd's animals are actors here, and one that sleeps lets them go home. Every number it behaves by
 /// comes from the kinds' content.
 /// </summary>
-internal sealed partial class WildlifeModule : IProductModule, IStrikable
+internal sealed partial class WildlifeModule : IProductModule
 {
     /// <summary>Herds wake and sleep this often (updates): the homes round the player are not walked every frame.</summary>
     private const int WakeEverySteps = 30;
-
-    /// <summary>An animal's actor follows it when it has gone this far: its place there says who is near, the animal's own where it is.</summary>
-    private const float StandEveryMetres = 0.5f;
 
     /// <summary>A body is aimed this far past where it should get to, so the Engine's step never brakes short of it.</summary>
     private const float AimPastMetres = 1f;
@@ -93,11 +90,11 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
 
     /// <summary>
     /// What stands for one animal here: which actor it is and its health, the body its steps carry and the height its feet
-    /// stand at. A hostile one lying dead has only its feet: the creature rules moved it.
+    /// stand at. Of a hostile one lying dead it has only who it is and its feet: the creature rules moved it.
     /// </summary>
     private sealed class MemberBody
     {
-        internal ActorId? Who { get; init; }
+        internal required ActorId Who { get; init; }
 
         internal Track? Health { get; init; }
 
@@ -126,6 +123,12 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
         {
             foreach (MemberBody body in bodies.Values) body.Body = null;
         };
+        actors.Died += (_, actor) =>
+        {
+            if (actor.TryGet(out WildlifeMember? animal)) Fell(animal);
+        };
+        // Whoever goes for good takes their body along.
+        actors.Left += (who, _) => ForgetFallen(body => bodies[body.Member].Who == who);
     }
 
     /// <summary>
@@ -172,7 +175,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
         }
 
         homes ??= new WildlifeHomes(catalog, Seed, BiomeAt, (x, z) => Sanctuary?.Invoke(x, z) == true, terrain.Recipe.Regions is null ? null : RiversIn);
-        actors.Wildlife = animals ??= new WildlifeActors(actors, catalog, Seed) { AnimalDied = Fell };
+        actors.Wildlife = animals ??= new WildlifeActors(actors, catalog, Seed);
         ambience ??= new CaveAmbience(Seed, AmbientFloor);
         started = true;
     }
@@ -205,7 +208,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
             if (!Homes.Caves.Contains(sites.Key))
             {
                 (IReadOnlyList<HerdRecord> held, bool fresh) = Homes.AddCave(sites.Key, CaveFauna.Homes(sites, Catalog, Seed));
-                if (fresh) foreach (HerdRecord home in held) Animals.MakeWhole(home);
+                if (fresh) foreach (HerdRecord home in held) Animals.Forget(home);
                 if (sites.Ruin is RuinSites ruin) caveRuins[sites.Key] = ruin.Readout();
                 ambientWaiting[sites.Key] = CaveFauna.Ambient(sites, Catalog, Seed);
                 lastEvent = $"cave {sites.Key} seeded";
@@ -465,30 +468,20 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     internal WildlifeRig RigOf(WildlifeKind kind) => Presentation.Meshes.RigOf(kind);
 
     /// <summary>
-    /// A hostile animal's body: wildlife draws its size and coat as it does any animal's. It is one of its herd's living, the
-    /// first by number that isn't about already.
+    /// The next of a hostile herd's living to come: the first by number that isn't about already.
     /// </summary>
     /// <param name="about">The numbers of those of its herd that the creature rules have already.</param>
-    internal WildlifeMember WakeHunter(HerdRecord record, WildlifeKind kind, Vector2 point, IReadOnlyCollection<int> about)
-    {
-        WildlifeMember member = WildlifeRules.Animal(kind, Catalog.Variety, Seed, record.Key, Animals.Numbers(record).First(number => !about.Contains(number)));
-        member.Position = point;
-        return member;
-    }
+    internal ActorOrigin NextOf(HerdRecord record, IReadOnlyCollection<int> about) =>
+        WildlifeActors.OriginOf(record, Animals.Numbers(record).First(number => !about.Contains(number)));
 
-    /// <summary>
-    /// The player has killed a hostile animal: it falls where it stood, and the actors count and pay for it as for any (#12607).
-    /// </summary>
+    /// <summary>A hostile animal has died: it lies where it fell, as a grazing one does.</summary>
     /// <param name="space">The space it fell in (#10876): it lies there, and falls as a ragdoll on that space's collision.</param>
-    /// <returns>What it paid, in words.</returns>
-    internal string HunterFell(Creatures.Hunter hunter, float feet, Creatures.CreatureSpace space, string weapon)
+    internal void LayDown(ActorId who, Creatures.Hunter hunter, float feet, Creatures.CreatureSpace space)
     {
         WildlifeMember member = hunter.Member;
         member.Velocity = Vector2.Zero;
-        bodies[member] = new MemberBody { Feet = feet };
+        bodies[member] = new MemberBody { Who = who, Feet = feet };
         fallen.Add(new WildlifeFallen(hunter.Kind, member, BlowOn(member)) { Space = space == walking ? null : space });
-        actors.Harm.Hurt(Animals.Know(hunter.Record, member.Number), Blow.Everything(weapon, actors.Player));
-        return actors.LastPay;
     }
 
     /// <summary>Wakes a herd's living animals: each comes as the actor it is, hurt as it was, and takes its place beside the leader.</summary>
@@ -499,21 +492,24 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
         float[] floors = [.. places.Select(place => near is float y
             ? terrain.GroundBelow(place.Position.X, place.Position.Y, y, SpawnFloorReachMetres) ?? y
             : GroundOf(place.Position.X, place.Position.Y))];
-        actors.Roster.Belong(GameActors.Land, places.Select((place, i) => new Placing(WildlifeActors.OriginOf(record, place.Number),
-            new Spot(GameActors.Land, new Vector3(place.Position.X, floors[i], place.Position.Y)))));
-        actors.Roster.Step(actors.Roster.Now);
+        Actor[] those = actors.Call(GameActors.Land, [.. places.Select((place, i) => new Placing(WildlifeActors.OriginOf(record, place.Number),
+            new Spot(GameActors.Land, new Vector3(place.Position.X, floors[i], place.Position.Y))))]);
         List<WildlifeMember> members = [];
         for (int i = 0; i < places.Count; i++)
         {
-            ActorId who = Animals.Know(record, places[i].Number);
-            if (!actors.Roster.TryGet(who, out Actor? actor)) throw new InvalidOperationException($"{record.Key}/{places[i].Number} was called and didn't come");
-            WildlifeMember member = actor.Get<WildlifeMember>();
+            WildlifeMember member = those[i].Get<WildlifeMember>();
             (member.Position, member.Slot) = (places[i].Position, places[i].Slot);
-            Stand(member, bodies[member] = new MemberBody { Who = who, Health = GameActors.HealthOf(actor), Feet = floors[i] });
+            Stand(member, bodies[member] = new MemberBody { Who = Animals.Know(record, places[i].Number), Health = GameActors.HealthOf(those[i]), Feet = floors[i] });
             members.Add(member);
         }
 
         WildlifeHerd herd = new(record, kind, members);
+        for (int i = 0; i < places.Count; i++)
+        {
+            WildlifeMember member = members[i];
+            those[i].Add(new Strikable(reach => Found(herd, member, reach)));
+        }
+
         awake.Add(herd);
         lastEvent = string.Create(CultureInfo.InvariantCulture, $"{record.Key} woke with {members.Count} at {point.X:F0},{point.Y:F0}");
         return herd;
@@ -523,7 +519,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     private void Stand(WildlifeMember member, MemberBody body)
     {
         body.Stood = member.Position;
-        if (body.Who is ActorId who) actors.Roster.Walk(who, new Vector3(member.Position.X, body.Feet, member.Position.Y), member.Yaw);
+        actors.Roster.Walk(body.Who, new Vector3(member.Position.X, body.Feet, member.Position.Y), member.Yaw);
     }
 
     /// <summary>
@@ -545,9 +541,8 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     /// <summary>A herd sleeps: its animals go home, as hurt as they are, and may be called again at once.</summary>
     private void Release(WildlifeHerd herd)
     {
-        foreach (WildlifeMember member in herd.Members)
-            if (bodies.Remove(member, out MemberBody? body) && body.Who is ActorId who) actors.Roster.Send(who, null);
-        actors.Roster.Step(actors.Roster.Now);
+        actors.SendHome([.. herd.Members.Select(member => bodies[member].Who)]);
+        foreach (WildlifeMember member in herd.Members) bodies.Remove(member);
         awake.Remove(herd);
     }
 
@@ -573,7 +568,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     /// <summary>Nothing is left of a dead animal.</summary>
     private void Forget(WildlifeMember member)
     {
-        if (bodies.Remove(member, out MemberBody? body) && body.Who is ActorId who) actors.Roster.ClearBody(who);
+        if (bodies.Remove(member, out MemberBody? body)) actors.Roster.ClearBody(body.Who);
     }
 
     /// <summary>
@@ -673,7 +668,7 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
                 state.Body = null;
             }
 
-            if (Vector2.DistanceSquared(member.Position, state.Stood) > StandEveryMetres * StandEveryMetres) Stand(member, state);
+            if (Vector2.DistanceSquared(member.Position, state.Stood) > GameActors.StandEveryMetres * GameActors.StandEveryMetres) Stand(member, state);
         }
     }
 
@@ -737,30 +732,24 @@ internal sealed partial class WildlifeModule : IProductModule, IStrikable
     }
 
     /// <summary>
-    /// The awake animals the player's blow could find (#12607), as their bodies stand: long ones are reached at whichever end
-    /// is near. One under water can't be.
+    /// How the player's blow finds an animal (#12607), as its body stands: a long one is reached at whichever end is near. One
+    /// under water can't be.
     /// </summary>
-    public void InReach(in StrikeReach reach, List<StrikeTarget> into)
+    private StrikeTarget? Found(WildlifeHerd herd, WildlifeMember member, StrikeReach reach)
     {
-        if (!started || !walking.Live) return;
-        foreach (WildlifeHerd herd in awake)
-        {
-            WildlifeBody body = herd.Kind.Body;
-            foreach (WildlifeMember member in herd.Members)
-            {
-                if (member.Under) continue;
-                float feet = FeetOf(member), size = member.Size * (member.Young ? herd.Kind.Young!.Scale : 1);
-                StrikeBox box = new(new Vector3(member.Position.X, feet, member.Position.Y), member.Yaw,
-                    new Vector3((float)body.WidthMetres, (float)body.HeightMetres, (float)body.LengthMetres) * size);
-                into.Add(new StrikeTarget(member, box.Met(reach.Eye, reach.Aim), feet, blow => Take(herd, member, blow)));
-            }
-        }
+        if (!started || !walking.Live || member.Under) return null;
+        WildlifeBody body = herd.Kind.Body;
+        float feet = FeetOf(member), size = member.Size * (member.Young ? herd.Kind.Young!.Scale : 1);
+        StrikeBox box = new(new Vector3(member.Position.X, feet, member.Position.Y), member.Yaw,
+            new Vector3((float)body.WidthMetres, (float)body.HeightMetres, (float)body.LengthMetres) * size);
+        return new StrikeTarget(member, box.Met(reach.Eye, reach.Aim), feet, blow => Take(herd, member, blow));
     }
 
     /// <summary>The player's blow falls on an animal. Landed or not, it presses the animal.</summary>
     private StrikeTaken Take(WildlifeHerd herd, WildlifeMember member, PlayerBlow blow)
     {
-        if (bodies[member].Who is not ActorId who || !actors.Roster.TryGet(who, out Actor? actor)) return new StrikeTaken(false, false, "nobody there");
+        ActorId who = bodies[member].Who;
+        if (!actors.Roster.TryGet(who, out Actor? actor)) return new StrikeTaken(false, false, "nobody there");
         // What the herd has got back by today it had before this blow.
         Animals.HerdOf(herd.Record);
         member.Struck = true;

@@ -98,13 +98,13 @@ internal sealed partial class CreatureModule
     internal string DrinksReadout()
     {
         Vector3 playerWorld = player.WorldPosition;
-        IEnumerable<string> carriers = hunters.Values.Where(hunter => hunter.Kind.Hunt!.Drinks is not null).Select(hunter =>
+        IEnumerable<string> carriers = about.Where(creature => creature.Hunter.Kind.Hunt!.Drinks is not null).Select(creature =>
         {
-            int id = hunters.First(entry => entry.Value == hunter).Key;
-            double metres = roster.TryGet(id, out Creature creature) ? CreatureSimulation.PlanarDistance(creature.Position, playerWorld) : double.NaN;
+            (int id, Hunter hunter) = (creature.Id, creature.Hunter);
+            double metres = CreatureSimulation.PlanarDistance(creature.Position, playerWorld);
             double? since = SinceDrank(hunter);
             return string.Create(CultureInfo.InvariantCulture,
-                $"{id} {(drinking.Contains(id) ? "raising" : "-")} state={(roster.TryGet(id, out Creature c) ? c.Behavior.State.ToString() : "gone")} player={metres:F1}m display={hunter.ThreatSeconds:F2}s since={(since is double s ? s.ToString("F1", CultureInfo.InvariantCulture) + "s" : "never")} glow={(hunter.Member.HeldGlow is float glow ? glow.ToString("F2", CultureInfo.InvariantCulture) : "clip")}");
+                $"{id} {(drinking.Contains(id) ? "raising" : "-")} state={creature.Behavior.State} player={metres:F1}m display={hunter.ThreatSeconds:F2}s since={(since is double s ? s.ToString("F1", CultureInfo.InvariantCulture) + "s" : "never")} glow={(hunter.Member.HeldGlow is float glow ? glow.ToString("F2", CultureInfo.InvariantCulture) : "clip")}");
         });
         return $"{Lantern?.Readout() ?? "no lantern"}; drinks whole={drinksWhole} failed={drinksFailed} cut={drinksCut}; carriers: [{string.Join("; ", carriers)}]";
     }
@@ -115,7 +115,7 @@ internal sealed partial class CreatureModule
         if (drinking.Count == 0) return;
         foreach (int id in drinking.ToArray())
         {
-            if (!hunters.ContainsKey(id) || !roster.TryGet(id, out Creature creature) || !creature.Awake) DrinkerGone(id, killed: false);
+            if (!TryGet(id, out Creature? creature) || !creature.Awake) DrinkerGone(id, killed: false);
         }
     }
 

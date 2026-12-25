@@ -1,21 +1,27 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Rpg;
+using Rusty.Engine.Mechanics;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
-/// <summary>One creature: where it is in the world, what it can take, and what it is doing.</summary>
-internal sealed class Creature
+/// <summary>
+/// One creature as its step moves it: where it is in the world, what it has left to lose, and what it is doing. Which animal
+/// it is, and which actor (#12608), is in Creature.Actor.cs.
+/// </summary>
+internal sealed partial class Creature
 {
-    internal Creature(int id, CreatureKind kind, Vector2 position, ICreatureGround? space = null)
+    /// <param name="health">Its actor's health; without one it has its kind's, for itself.</param>
+    internal Creature(int id, CreatureKind kind, Vector2 position, ICreatureGround? space = null, Track? health = null)
     {
         Id = id;
         Kind = kind;
         Position = position;
         Space = space ?? AnyGround.Instance;
-        Combat = CombatantState.Fresh(kind.MaximumHealth, kind.Defence);
+        Health = health ?? new Track(new Stat(kind.MaximumHealth));
         Behavior = CreatureBehaviorState.SpawnedFor(kind.Tuning);
     }
 
+    /// <summary>Its number among all that came this session: what its dice are named by, and what readouts and commands call it.</summary>
     internal int Id { get; }
 
     internal CreatureKind Kind { get; }
@@ -47,7 +53,11 @@ internal sealed class Creature
 
     private ulong bodySequence;
 
-    internal CombatantState Combat { get; set; }
+    internal Track Health { get; }
+
+    internal int HealthLeft => (int)Health.Current;
+
+    internal int MostHealth => (int)Health.MaximumValue;
 
     internal CreatureBehaviorState Behavior { get; set; }
 
@@ -85,49 +95,4 @@ internal sealed class Creature
 
     /// <summary>Where the player's feet were when it last saw them (#10876): where a search goes to look; null before.</summary>
     internal Vector3? LastSeen { get; set; }
-}
-
-/// <summary>
-/// The one table of creatures in the world. The encounter director decides membership; the roster
-/// mirrors it exactly, and everything else - appearances, entity rows - is derived from the roster
-/// each update rather than kept alongside it.
-/// </summary>
-internal sealed class CreatureRoster
-{
-    private readonly SortedDictionary<int, Creature> creatures = [];
-
-    internal int Count => creatures.Count;
-
-    /// <summary>Every creature, in id order.</summary>
-    internal IEnumerable<Creature> All => creatures.Values;
-
-    internal IEnumerable<int> Ids => creatures.Keys;
-
-    internal bool TryGet(int id, out Creature creature) => creatures.TryGetValue(id, out creature!);
-
-    internal void Add(Creature creature)
-    {
-        ArgumentNullException.ThrowIfNull(creature);
-        if (!creatures.TryAdd(creature.Id, creature))
-        {
-            throw new InvalidOperationException($"Creature {creature.Id} is already in the roster.");
-        }
-    }
-
-    internal bool Remove(int id) => creatures.Remove(id);
-
-    /// <summary>Removes every id the director released; returns how many were present.</summary>
-    internal int Release(IEnumerable<int> ids)
-    {
-        ArgumentNullException.ThrowIfNull(ids);
-        int removed = 0;
-        foreach (int id in ids)
-        {
-            removed += creatures.Remove(id) ? 1 : 0;
-        }
-
-        return removed;
-    }
-
-    internal void Clear() => creatures.Clear();
 }

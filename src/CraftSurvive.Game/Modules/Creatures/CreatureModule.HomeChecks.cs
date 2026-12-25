@@ -96,8 +96,8 @@ internal sealed partial class CreatureModule
                 home.Resite(new Vector2(support.X, support.Z), support.Y);
                 resitedHomes++;
                 // One of its animals resting on the old spot goes with it; any already about are routed from where they are.
-                foreach (Creature resting in roster.All.Where(c => c.Behavior.State == Rpg.CreatureState.Resting && hunters.TryGetValue(c.Id, out Hunter? h)
-                    && h.Record == home && Vector3.Distance(Feet(c), site) <= HomeSpotMetres))
+                foreach (Creature resting in about.Where(c => c.Behavior.State == Rpg.CreatureState.Resting && c.Hunter.Record == home
+                    && Vector3.Distance(Feet(c), site) <= HomeSpotMetres))
                 {
                     resting.Position = new Vector2(support.X, support.Z);
                     resting.Feet = support.Y;

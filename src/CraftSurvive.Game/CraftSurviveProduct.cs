@@ -172,10 +172,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         entityDebug.RegisterProjection(PlayerController.RuntimeComponent,
             static (in PlayerRuntimeComponent state) => FormattableString.Invariant(
                 $"position={state.X:F3},{state.Y:F3},{state.Z:F3};yaw={state.YawDegrees:F2};pitch={state.PitchDegrees:F2};grounded={state.Grounded};crouched={state.Crouched}"));
-        // Each creature's row in the Engine's entity inspection (#10926): its id, where it stands, its state and health.
-        entityDebug.RegisterProjection(CreaturePresentation.RuntimeComponent,
-            static (in CreatureRuntimeComponent state) => FormattableString.Invariant(
-                $"creature={state.Id};position={state.X:F2},{state.Y:F2},{state.Z:F2};state={(CraftSurvive.Game.Modules.Rpg.CreatureState)state.State};hp={state.Health}/{state.MaximumHealth}"));
         productDebug = new CraftDebugModule(() => Owner(player), () => Owner(combat).StrikeNearest(), () => Owner(terrain), context.Debugging);
     }
 
@@ -221,7 +217,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         Modules.Creatures.WalkingCreatureSpace walking = new(terrain, frame, () => !player.InSeparateSpace);
         // Everyone who can be hurt or lost (#12607): who is here, what has happened to them, and what a kill pays.
         actors = new Modules.Actors.GameActors(context.Engine, store, terrain.SaveIdentity, player, walking, () => conditions.Time);
-        creatures = new CreatureModule(context.Engine, terrain, player, frame, walking, () => conditions.IsNight, cues);
+        creatures = new CreatureModule(context.Engine, actors, terrain, player, walking, () => conditions.IsNight, cues);
         wildlife = new Modules.Wildlife.WildlifeModule(context.Engine, context.Content, actors, terrain, player, frame, walking, () => conditions.Time, cues);
         birds = new Modules.Birds.BirdModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
         parties = new Modules.Birds.PartyModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
@@ -281,7 +277,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             wildlife.ForgetCave(key);
         };
         // A loaded dungeon or active debug room is a separate space that creatures can live in (#10876, #10173).
-        creatures.SeparateSpace = () => player.ActiveDebugRoom?.CreatureSpace ?? dungeons.CreatureSpace;
+        actors.SeparateSpace = () => player.ActiveDebugRoom?.CreatureSpace ?? dungeons.CreatureSpace;
         // The mist-sump guideline (#10173): fade-ribbons target exposed mist line segments and gnaw them.
         guideline = new GuidelineModule(context.Engine, player, frame, cues, inAnyMist);
         player.GuidelineHud = () => guideline.HudSummary;
@@ -289,7 +285,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatures.GnawLine = guideline.ApplyGnaw;
         // First-person melee combat, headless Parahuman FPS arms, and interactive debug-room buttons.
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
-            new PlayerStrike(player, terrain.Recipe.Contract.Seed, [creatures, wildlife]), frame, cues);
+            new PlayerStrike(player, terrain.Recipe.Contract.Seed, actors, creatures), frame, cues);
         // Sync equipped gear bonuses (armour, guard, weather protection, main-hand weapon) across modules (#11804).
         inventory.EquipmentChanged += totals =>
         {
@@ -371,7 +367,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ApplyOptions();
         // Registering again replaces the earlier store (rusty-engine #9868): last write wins.
         entityDebug.RegisterStore("craft", player.EntityStore);
-        entityDebug.RegisterStore("creatures", creatures.EntityStore);
         entityDebug.RegisterStore("actors", actors.EntityStore);
         terrain.SetSchematicClutterHidden(observerCamera.Schematic);
         weather.SetDiagnosticOverride(simulationTime.WeatherOverrideChannels);
@@ -729,6 +724,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             HandleWorldActions(update);
             return ProductUpdateResult.None;
         }
+        // The player can be hurt whatever this update does: on the map and at rest nothing walks, and the weather still cuts (#12608).
+        player.Vitals.Step = ProductStep.From(update.Facts).Step;
         if (!OnTitle && MenuButtonPressed(update)) SetPaused(!paused);
         if (!OnTitle && !paused && !town.Open && !mapOpen && RadialButtonPressed(update)) RequestRadialOpen();
         // Options apply in every state, the title screen, pause menu and the map included; play's own actions wait below.
@@ -1142,7 +1139,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             snapshotFacts.Clear();
             snapshotParts.Clear();
             snapshotOwners.Clear();
-            Gather("creatures", () => creatures.AppearanceFacts);
             // Wildlife draws its herds in the walking session and hostile animals in whatever space they live in (#10876).
             Gather("wildlife", () => wildlife.AppearanceFacts);
             Gather("dungeons", () => dungeons.AppearanceFacts);
@@ -1173,7 +1169,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         wildlife.BeforeAppearanceSnapshot(drawn: sceneDrawn);
         engine.Graphics.PublishSnapshot(facts);
         mapView?.Profile.Mark("snapshot.publish");
-        creatures.AfterAppearanceSnapshot();
         wildlife.AfterAppearanceSnapshot(drawn: sceneDrawn);
         birds.AfterAppearanceSnapshot();
         parties.AfterAppearanceSnapshot();

@@ -25,9 +25,6 @@ internal sealed class WildlifeActors
         this.seed = seed;
     }
 
-    /// <summary>An animal has died, whatever killed it.</summary>
-    internal Action<WildlifeMember>? AnimalDied { get; set; }
-
     /// <summary>Whether a herd was only set down for now, by an ambush, a brood or a test, and is no part of the world.</summary>
     internal bool Passes(string herd) => passing.Contains(herd);
 
@@ -61,11 +58,10 @@ internal sealed class WildlifeActors
         return herd;
     }
 
-    /// <summary>Test aid (#10924): a herd gets back at once all that it has lost.</summary>
-    internal void MakeWhole(HerdRecord home)
+    /// <summary>Test aid (#10924): a herd is as if nobody had ever met it, as its cave is made anew.</summary>
+    internal void Forget(HerdRecord home)
     {
-        Herd herd = HerdOf(home);
-        while (herd.Lost > 0) herd.Bear(actors.Roster.Now);
+        actors.Roster.ForgetHerd(home.Key, "its cave is made anew");
         actors.Changed();
     }
 
@@ -80,10 +76,5 @@ internal sealed class WildlifeActors
         actor.Add(new Body(new BodySize(capsule.Radius, capsule.Height)));
         actor.Add(new Prey(kind.Defence, young is null ? kind.ExperienceAward : Math.Max(1, (int)(kind.ExperienceAward * young.YieldShare)), young?.Loot ?? kind.Loot));
         actor.Add(GameActors.Numbers(WildlifeRules.MostHealth(kind, animal.Young), kept?.Health));
-    }
-
-    internal void Died(Actor actor)
-    {
-        if (actor.TryGet(out WildlifeMember? animal)) AnimalDied?.Invoke(animal);
     }
 }
