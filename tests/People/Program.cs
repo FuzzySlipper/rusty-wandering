@@ -260,7 +260,9 @@ if (args is ["cost"])
     return 0;
 }
 
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "58B05826A7AF8A0F"), ("H-port-lee", 0, "058086941AE4FD03") })
+// H-port-lee updated for Engine 0.1.0-dev.8f59179b0910 crowd wall-clearance (#12652, #12681; #12726):
+// Paloma Herrera takes two extra 0.25 s steps rounding a corner to garden:1,0:4,3 and converges identically by step 501.
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "58B05826A7AF8A0F"), ("H-port-lee", 0, "52C3B3EB6CB60053") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
