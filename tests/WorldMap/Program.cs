@@ -12,6 +12,13 @@ if (args is ["residency-hold"])
     Check.Section("chunks held for a shared hand-over", ResidencyHoldChecks.Run);
     return Check.Finish("ResidencyHold");
 }
+if (args is ["check-seed19"])
+{
+    WorldMap seed19 = GreatRiverChecks.GoldenMap;
+    MapRegions.For(seed19).Capacity = 64;
+    Check.Section("town arrival points on seed 19 clear of trees, crowns, and saplings (#12661)", () => TownArrivalChecks.Seed19(seed19));
+    return Check.Finish("TownArrivalsSeed19");
+}
 if (args is ["check-all-seed19"])
 {
     WorldMap allMap = GreatRiverChecks.GoldenMap;

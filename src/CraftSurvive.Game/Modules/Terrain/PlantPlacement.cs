@@ -159,5 +159,13 @@ internal static class PlantPlacement
     private static double Part(ulong hash, Draw draw) =>
         TerrainRecipe.HashUnit(TerrainRecipe.CoordinateHash(hash, (long)draw, 0));
 
-    private enum Draw { X = 1, Z, Scale, Variant, Yaw }
+    /// <summary>The independent choices hashed from a record's own hash: where in its cell, which variant, its turn and size.</summary>
+    private enum Draw
+    {
+        X = 1,
+        Z,
+        Variant,
+        Yaw,
+        Scale,
+    }
 }

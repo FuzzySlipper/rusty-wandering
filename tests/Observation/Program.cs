@@ -647,73 +647,43 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
             "debug.start.launch rejects unknown preset with InvalidArguments");
         Check.That(menu.OnTitle, "unknown preset leaves StartupMenu on Title");
 
-        // 6. Optional arguments via single-spec command line (#12661): 1 arg (preset only) and partial 2..6 args.
-        Check.That(DebugCommandLine.TryTokenize($"debug.start.launch {StartupMenu.PortLeeWalkId}", out string[] oneArgTokens, out _)
-            && oneArgTokens.Length == 2, "preset-only command line tokenizes to the 2 tokens the generated catalog expects");
-        DebugCommandResult oneArg = debug.LaunchDebugStart(oneArgTokens[1]);
-        Check.That(oneArg.Succeeded, $"debug.start.launch accepts preset-only 1 arg ({oneArg.Message})");
-        Check.Equal("Port Lee", lastGotoTown, "preset-only port-lee-walk targets Port Lee");
-        Check.Equal(10.0, lastSetHour, "preset-only port-lee-walk keeps preset default hour 10.0");
-        Check.Equal(WeatherOverridePreset.Auto, time.WeatherPreset, "preset-only port-lee-walk keeps preset default weather");
-        Check.Equal(1d, time.Scale, "preset-only port-lee-walk keeps preset default 1x scale");
-        Check.That(!observer.Schematic, "preset-only port-lee-walk keeps schematic off");
-
-        // 2 args: preset + hour.
-        DebugCommandResult twoArgs = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 13.5");
-        Check.That(twoArgs.Succeeded, $"debug.start.launch accepts 2 args ({twoArgs.Message})");
-        Check.Equal(13.5, lastSetHour, "2-arg launch overrides hour while keeping other defaults");
-        Check.Equal(WeatherOverridePreset.Auto, time.WeatherPreset, "2-arg launch keeps default weather");
-
-        // 3 args: preset + hour + weather.
-        DebugCommandResult threeArgs = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 14 clear");
-        Check.That(threeArgs.Succeeded, $"debug.start.launch accepts 3 args ({threeArgs.Message})");
-        Check.Equal(14.0, lastSetHour, "3-arg launch applies hour");
-        Check.Equal(WeatherOverridePreset.Clear, time.WeatherPreset, "3-arg launch applies weather");
-        Check.Equal(1d, time.Scale, "3-arg launch keeps default scale");
-
-        // 4 args: preset + hour + weather + scale.
-        DebugCommandResult fourArgs = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 15 light-rain 12");
-        Check.That(fourArgs.Succeeded, $"debug.start.launch accepts 4 args ({fourArgs.Message})");
-        Check.Equal(12d, time.Scale, "4-arg launch applies scale");
-        Check.That(!observer.Schematic, "4-arg launch keeps schematic off");
-
-        // 5 args: preset + '-' default hour + weather + scale + schematic.
-        DebugCommandResult fiveArgs = debug.LaunchDebugStart($"{StartupMenu.PortLeeObserverId} - storm 20 on");
-        Check.That(fiveArgs.Succeeded, $"debug.start.launch accepts 5 args with '-' default placeholder ({fiveArgs.Message})");
-        Check.Equal(6.0, lastSetHour, "'-' placeholder keeps port-lee-observer default hour 6.0");
-        Check.Equal(WeatherOverridePreset.Storm, time.WeatherPreset, "5-arg launch applies storm weather");
-        Check.Equal(20d, time.Scale, "5-arg launch applies 20x scale");
-        Check.That(observer.Schematic, "5-arg launch enables schematic");
-        Check.That(overlays.IsEnabled("people.actors") && overlays.IsEnabled("people.anchors"), "5-arg launch keeps preset default overlays");
-
-        // 6 args via quoted command line: preset + all 5 overrides.
-        Check.That(DebugCommandLine.TryTokenize($"debug.start.launch \"{StartupMenu.PortLeeObserverId} 13 clear 1 off none\"", out string[] sixArgTokens, out _)
-            && sixArgTokens.Length == 2, "quoted 6-arg command line tokenizes to the 2 tokens the generated catalog expects");
-        DebugCommandResult sixArgs = debug.LaunchDebugStart(sixArgTokens[1]);
-        Check.That(sixArgs.Succeeded, $"debug.start.launch accepts all 6 args ({sixArgs.Message})");
+        // 6. Positional 6-argument command line (#12661 R12661-2): preserves full unquoted 6-arg dispatch and '-' defaults.
+        Check.That(DebugCommandLine.TryTokenize($"debug.start.launch {StartupMenu.PortLeeWalkId} 13 clear 1 off none", out string[] sixArgTokens, out _)
+            && sixArgTokens.Length == 7, "unquoted 6-arg debug.start.launch tokenizes to 7 tokens matching generated catalog dispatch");
+        DebugCommandResult sixArgs = debug.LaunchDebugStart(sixArgTokens[1], sixArgTokens[2], sixArgTokens[3], sixArgTokens[4], sixArgTokens[5], sixArgTokens[6]);
+        Check.That(sixArgs.Succeeded, $"debug.start.launch accepts all 6 unquoted positional args ({sixArgs.Message})");
+        Check.Equal("Port Lee", lastGotoTown, "6-arg port-lee-walk targets Port Lee");
         Check.Equal(13.0, lastSetHour, "6-arg launch applies hour");
         Check.Equal(WeatherOverridePreset.Clear, time.WeatherPreset, "6-arg launch applies weather");
         Check.Equal(1d, time.Scale, "6-arg launch applies scale");
         Check.That(!observer.Schematic, "6-arg launch applies schematic off");
         Check.Equal(0, overlays.EnabledCount, "6-arg launch with overlays=none clears overlays");
 
-        // Invalid specs return InvalidArguments with clear messages.
-        DebugCommandResult emptySpec = debug.LaunchDebugStart("   ");
-        Check.Equal(DebugCommandStatus.InvalidArguments, emptySpec.Status, "empty spec returns InvalidArguments");
-        Check.That(emptySpec.Message.Contains("Usage:", StringComparison.Ordinal), "empty spec returns usage guidance");
-        Check.Equal(DebugCommandStatus.InvalidArguments, debug.LaunchDebugStart("\"unterminated").Status,
-            "malformed quoted spec returns InvalidArguments");
-        DebugCommandResult tooMany = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 13 clear 1 off none extra");
-        Check.Equal(DebugCommandStatus.InvalidArguments, tooMany.Status, "more than 6 args returns InvalidArguments");
-        Check.That(tooMany.Message.Contains("at most 6", StringComparison.Ordinal), "too-many-args error states limit");
-        DebugCommandResult badHour = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} noon");
+        // '-' placeholder keeps preset defaults without needing empty quotes on the command line.
+        Check.That(DebugCommandLine.TryTokenize($"debug.start.launch {StartupMenu.PortLeeObserverId} - - - - -", out string[] dashTokens, out _)
+            && dashTokens.Length == 7, "unquoted 6-arg '-' default form tokenizes to 7 tokens");
+        DebugCommandResult dashDefaults = debug.LaunchDebugStart(dashTokens[1], dashTokens[2], dashTokens[3], dashTokens[4], dashTokens[5], dashTokens[6]);
+        Check.That(dashDefaults.Succeeded, $"debug.start.launch accepts '-' default placeholders ({dashDefaults.Message})");
+        Check.Equal(6.0, lastSetHour, "'-' placeholder keeps port-lee-observer default hour 6.0");
+        Check.Equal(WeatherOverridePreset.Auto, time.WeatherPreset, "'-' placeholder keeps default weather");
+        Check.Equal(15d, time.Scale, "'-' placeholder keeps default 15x scale");
+        Check.That(!observer.Schematic, "'-' placeholder keeps default schematic off");
+        Check.That(overlays.IsEnabled("people.actors") && overlays.IsEnabled("people.anchors"), "'-' placeholder keeps default overlays");
+
+        // C# optional-parameter defaults remain usable directly and ready when ProductGenerator adds optional-param dispatch.
+        DebugCommandResult defaultArgs = debug.LaunchDebugStart(StartupMenu.PortLeeWalkId);
+        Check.That(defaultArgs.Succeeded, $"LaunchDebugStart C# defaults work with preset only ({defaultArgs.Message})");
+        Check.Equal(10.0, lastSetHour, "preset-only port-lee-walk keeps default hour 10.0");
+
+        // Invalid override values return InvalidArguments with clear messages.
+        DebugCommandResult badHour = debug.LaunchDebugStart(StartupMenu.PortLeeWalkId, "noon", "-", "-", "-", "-");
         Check.Equal(DebugCommandStatus.InvalidArguments, badHour.Status, "non-numeric hour returns InvalidArguments");
         Check.That(badHour.Message.Contains("Invalid hour", StringComparison.Ordinal), "bad hour error names hour");
-        DebugCommandResult badWeather = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 12 hail");
+        DebugCommandResult badWeather = debug.LaunchDebugStart(StartupMenu.PortLeeWalkId, "12", "hail", "-", "-", "-");
         Check.Equal(DebugCommandStatus.InvalidArguments, badWeather.Status, "unknown weather returns InvalidArguments");
-        DebugCommandResult badScale = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 12 clear fast");
+        DebugCommandResult badScale = debug.LaunchDebugStart(StartupMenu.PortLeeWalkId, "12", "clear", "fast", "-", "-");
         Check.Equal(DebugCommandStatus.InvalidArguments, badScale.Status, "non-numeric scale returns InvalidArguments");
-        DebugCommandResult badSchematic = debug.LaunchDebugStart($"{StartupMenu.PortLeeWalkId} 12 clear 1 maybe");
+        DebugCommandResult badSchematic = debug.LaunchDebugStart(StartupMenu.PortLeeWalkId, "12", "clear", "1", "maybe", "-");
         Check.Equal(DebugCommandStatus.InvalidArguments, badSchematic.Status, "invalid schematic returns InvalidArguments");
         Check.That(badSchematic.Message.Contains("schematic on|off", StringComparison.Ordinal), "bad schematic error states expected tokens");
     });
