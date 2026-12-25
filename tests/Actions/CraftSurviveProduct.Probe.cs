@@ -6,6 +6,7 @@ using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 
@@ -28,6 +29,8 @@ public sealed partial class CraftSurviveProduct
     internal PlayerActionModule ProbeActions => actions;
 
     internal InventoryModule ProbeInventory => inventory;
+
+    internal SurvivalModule ProbeSurvival => survival;
 
     internal WanderingOptions ProbeOptions => options;
 

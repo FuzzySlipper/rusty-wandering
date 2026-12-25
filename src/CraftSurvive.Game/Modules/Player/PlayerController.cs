@@ -112,6 +112,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Reads whether the player's equipped weapon is currently readied for HUD/Command Radial display (#12728).</summary>
     internal Func<bool>? WeaponReadyReader { get; set; }
 
+    /// <summary>Reads whether the player currently holds the build tool (<c>BlacksmithHammer</c>) ready (#12729).</summary>
+    internal Func<bool>? BuildingToolHeldReader { get; set; }
+
     /// <summary>Colliders standing in the player's session that every step meets (#10961: menders' seals across doorways); none by default.</summary>
     internal Func<SpatialSession, IReadOnlyList<CharacterObstacle>>? Barriers { get; set; }
 
@@ -464,13 +467,16 @@ internal sealed partial class PlayerController : IDisposable
         cameraSampleTimeSeconds = step.Step * step.FixedDeltaSeconds;
         diagnostics.Capture(update.Input, updateCount);
         lastUpdatePositionBefore = playerLocal;
+        bool buildingHeld = BuildingToolHeldReader?.Invoke() == true;
+        Pieces?.SyncHeldBuildTool(buildingHeld && away is null);
         input.SetLiveSet(WanderingControls.LiveSetFor(
             menuOpen: false,
             inCombatLab: debugRoom?.Spec.Id == DebugRoomCatalog.CombatLabId,
             aiming: AimingThroughSights,
             climbing: climbHeld,
             aboard: aboard,
-            swimming: InWater));
+            swimming: InWater,
+            building: buildingHeld));
         // Real host-frame delta drives right-stick look so controller turning never freezes during zero-step
         // waiting frames (falls back to simulation step elapsed seconds in deterministic manual-step tests, #12728).
         double hostSeconds = update.Facts.HostElapsedSeconds;

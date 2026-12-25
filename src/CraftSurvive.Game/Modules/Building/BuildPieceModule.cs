@@ -58,9 +58,14 @@ internal sealed class BuildPieceModule : IProductModule
     private bool started;
     private PieceKind kind = PieceKind.Wall;
     private int materialIndex;
+    private bool debugModeOverride;
+    private bool heldBuildTool;
     private long placed, removed, refused;
     private string last = "none";
-    private readonly List<PlacedPiece> undoHistory = [];
+    private readonly List<PlacedPiece[]> undoHistory = [];
+
+    /// <summary>Structured outcome of unified piece placement shared by the build hammer key and words commands (#12729).</summary>
+    internal readonly record struct BuildPlaceResult(bool Succeeded, string Message, int PlacedCount);
 
     internal BuildPieceModule(IEngineContext engine, ProductContent content, ProductStore store, TerrainWorld terrain, WorldFrame frame, Cues cues)
     {
@@ -97,7 +102,7 @@ internal sealed class BuildPieceModule : IProductModule
         }
     }
 
-    /// <summary>Removes the most recently placed building piece that is still standing (#11783 R11783-16).</summary>
+    /// <summary>Removes the most recently placed building piece (or multi-piece run) that is still standing (#11783 R11783-16, #12729).</summary>
     internal bool TryUndoLast(out string message)
     {
         PruneUndoHistory();
@@ -107,27 +112,41 @@ internal sealed class BuildPieceModule : IProductModule
             return false;
         }
 
-        PlacedPiece gone = undoHistory[^1];
+        PlacedPiece[] group = undoHistory[^1];
         undoHistory.RemoveAt(undoHistory.Count - 1);
-        int index = IndexOfPiece(gone);
-        if (index < 0)
+        int removedCount = 0;
+        Vector3 lastCuePos = Vector3.Zero;
+        PieceKind kindName = group[0].Kind;
+        for (int g = group.Length - 1; g >= 0; g--)
+        {
+            int index = IndexOfPiece(group[g]);
+            if (index < 0) continue;
+            set.RemoveAt(index);
+            lastCuePos = Middle(group[g]);
+            removedCount++;
+        }
+
+        if (removedCount == 0)
         {
             message = Manipulation.BuildModule.NothingToUndoReason;
             return false;
         }
 
-        set.RemoveAt(index);
         supportDirty = true;
-        removed++;
-        last = $"undid {PieceCatalog.Name(gone.Kind)}";
-        cues.RaiseAt(Cue.Break, Middle(gone));
-        message = $"Removed the last {PieceCatalog.Name(gone.Kind)}.";
+        removed += removedCount;
+        last = removedCount == 1
+            ? $"undid {PieceCatalog.Name(kindName)}"
+            : $"undid {removedCount} {PieceCatalog.Name(kindName)} pieces";
+        cues.RaiseAt(Cue.Break, lastCuePos);
+        message = removedCount == 1
+            ? $"Removed the last {PieceCatalog.Name(kindName)}."
+            : $"Removed the last {removedCount} {PieceCatalog.Name(kindName)} pieces.";
         return true;
     }
 
     private void PruneUndoHistory()
     {
-        while (undoHistory.Count > 0 && IndexOfPiece(undoHistory[^1]) < 0)
+        while (undoHistory.Count > 0 && !undoHistory[^1].Any(p => IndexOfPiece(p) >= 0))
         {
             undoHistory.RemoveAt(undoHistory.Count - 1);
         }
@@ -144,19 +163,242 @@ internal sealed class BuildPieceModule : IProductModule
         return -1;
     }
 
-    /// <summary>The HUD's line when debug build mode is active; none out of building.</summary>
+    /// <summary>The HUD's line when building with the build hammer or debug build mode; empty when out of building (#12729).</summary>
     internal string HudLine => Mode switch
     {
+        BuildMode.Pieces when heldBuildTool && !debugModeOverride => $"{PieceCatalog.Name(kind)} in {PieceCatalog.Name(Material)}",
         BuildMode.Pieces => $"{PieceCatalog.Name(kind)} in {PieceCatalog.Name(Material)} (debug build mode)",
         BuildMode.Earthworks => "terrain brush (debug build mode)",
         _ => string.Empty,
     };
 
-    /// <summary>Sets the mode outright (assisted building and captures); the build key steps it.</summary>
+    /// <summary>Sets the mode outright (assisted building and debug commands); preserves debug override separately from held build hammer.</summary>
     internal void SetMode(BuildMode mode)
     {
+        debugModeOverride = mode != BuildMode.Off;
         Mode = mode;
         if (!BuildModes.ShowsGhost(mode)) presenter.Ghost = null;
+    }
+
+    /// <summary>
+    /// Synchronizes piece-building mode and ghost visibility with whether the player currently holds the build hammer
+    /// (<c>ItemCatalog.BlacksmithHammer</c>, #12729). Putting the hammer away ends building immediately unless a debug command overrode it.
+    /// </summary>
+    internal void SyncHeldBuildTool(bool holdingBuildTool)
+    {
+        heldBuildTool = holdingBuildTool;
+        if (debugModeOverride) return;
+        BuildMode target = holdingBuildTool ? BuildMode.Pieces : BuildMode.Off;
+        if (Mode == target) return;
+        Mode = target;
+        if (!BuildModes.ShowsGhost(Mode)) presenter.Ghost = null;
+    }
+
+    /// <summary>Steps the selected building piece kind (<c>KeyQ</c> / controller D-pad Down in <c>Building</c>, #12729).</summary>
+    internal string CyclePiece(int steps = 1)
+    {
+        int count = PieceCatalog.Kinds.Count;
+        kind = PieceCatalog.Kinds[(((int)kind + steps) % count + count) % count];
+        materialIndex = 0;
+        last = $"piece {PieceCatalog.Name(kind)} in {PieceCatalog.Name(Material)}";
+        return last;
+    }
+
+    /// <summary>Steps the selected building material (<c>KeyZ</c> / controller D-pad Right in <c>Building</c>, #12729).</summary>
+    internal string CycleMaterial(int steps = 1)
+    {
+        IReadOnlyList<PieceMaterial> materials = PieceCatalog.Materials(kind);
+        int count = materials.Count;
+        materialIndex = ((materialIndex + steps) % count + count) % count;
+        last = $"material {PieceCatalog.Name(Material)} for {PieceCatalog.Name(kind)}";
+        return last;
+    }
+
+    /// <summary>Parses a piece kind name from words commands (<c>wall</c>, <c>floor</c>, <c>doorway</c>, <c>window</c>, <c>post</c>, <c>beam</c>, <c>roof</c>, <c>stairs</c>).</summary>
+    internal static bool TryParseKind(string? text, out PieceKind parsed)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            switch (text.Trim().ToLowerInvariant())
+            {
+                case "wall": parsed = PieceKind.Wall; return true;
+                case "floor" or "plate": parsed = PieceKind.Floor; return true;
+                case "doorway" or "door": parsed = PieceKind.Doorway; return true;
+                case "window": parsed = PieceKind.Window; return true;
+                case "post" or "pillar": parsed = PieceKind.Post; return true;
+                case "beam": parsed = PieceKind.Beam; return true;
+                case "roof": parsed = PieceKind.Roof; return true;
+                case "stairs" or "stair": parsed = PieceKind.Stairs; return true;
+            }
+        }
+        parsed = default;
+        return false;
+    }
+
+    /// <summary>Parses a piece material name from words commands (accepting <c>stone</c>/<c>masonry</c>, <c>wood</c>/<c>planks</c>, <c>timber</c>, <c>shingles</c>).</summary>
+    internal static bool TryParseMaterial(string? text, out PieceMaterial parsed)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            switch (text.Trim().ToLowerInvariant())
+            {
+                case "planks" or "wood": parsed = PieceMaterial.Planks; return true;
+                case "timber": parsed = PieceMaterial.Timber; return true;
+                case "masonry" or "stone" or "brick" or "cobblestone": parsed = PieceMaterial.Masonry; return true;
+                case "shingles": parsed = PieceMaterial.Shingles; return true;
+            }
+        }
+        parsed = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Single unified placement path shared by the build hammer key (<c>Primary</c> / <c>RT</c>) and typed words
+    /// (<c>place</c>, <c>place wall</c>, <c>place stone wall</c>, <c>place 3x3 floor</c>, <c>place 4x2 wall</c>, #12729).
+    /// Applies identical reach, material compatibility, overlap, trap, and support checks in both paths.
+    /// </summary>
+    internal BuildPlaceResult TryPlaceFromView(
+        Vector3 eye,
+        Vector3 forward,
+        PieceKind? kindOverride = null,
+        PieceMaterial? materialOverride = null,
+        int width = 1,
+        int heightOrDepth = 1)
+    {
+        PieceKind targetKind = kindOverride ?? kind;
+        PieceMaterial targetMaterial = materialOverride ?? (kindOverride is null ? Material : PieceCatalog.Materials(targetKind)[0]);
+        IReadOnlyList<PieceMaterial> allowed = PieceCatalog.Materials(targetKind);
+        if (!allowed.Contains(targetMaterial))
+        {
+            string why = $"{PieceCatalog.Name(targetKind)} cannot be made of {PieceCatalog.Name(targetMaterial)}";
+            Refuse(why);
+            return new BuildPlaceResult(false, why, 0);
+        }
+
+        if (CandidateFor(targetKind, targetMaterial, eye, forward) is not { } candidate)
+        {
+            const string why = "nothing within reach to build on";
+            Refuse(why);
+            return new BuildPlaceResult(false, why, 0);
+        }
+
+        int w = Math.Max(1, width);
+        int h = Math.Max(1, heightOrDepth);
+        if (w == 1 && h == 1)
+        {
+            if (Verdict(candidate.Piece, eye) is string why)
+            {
+                string full = $"{PieceCatalog.Name(candidate.Piece.Kind)} {why}";
+                Refuse(full);
+                return new BuildPlaceResult(false, full, 0);
+            }
+
+            set.Add(candidate.Piece);
+            undoHistory.Add([candidate.Piece]);
+            placed++;
+            last = $"placed {PieceCatalog.Name(candidate.Piece.Kind)}";
+            Trample(candidate.Piece);
+            cues.RaiseAt(Cue.Place, Middle(candidate.Piece));
+            return new BuildPlaceResult(true, last, 1);
+        }
+
+        // Expand multi-piece run (e.g. `place 3x3 floor` or `place 4x2 wall`) from the exact same anchor & turn.
+        List<PlacedPiece> batch = BuildPieceBatch(candidate.Piece, w, h);
+        List<PlacedPiece> committed = new(batch.Count);
+        foreach (PlacedPiece piece in batch)
+        {
+            if (Verdict(piece, eye) is string why)
+            {
+                // Roll back partial batch so multi-piece placement is all-or-nothing.
+                for (int r = committed.Count - 1; r >= 0; r--)
+                {
+                    int idx = IndexOfPiece(committed[r]);
+                    if (idx >= 0) set.RemoveAt(idx);
+                }
+
+                string full = $"{PieceCatalog.Name(piece.Kind)} {why}";
+                Refuse(full);
+                return new BuildPlaceResult(false, full, 0);
+            }
+
+            set.Add(piece);
+            committed.Add(piece);
+        }
+
+        undoHistory.Add([.. committed]);
+        placed += committed.Count;
+        last = $"placed {w}x{h} {PieceCatalog.Name(targetKind)} in {PieceCatalog.Name(targetMaterial)} ({committed.Count} pieces)";
+        foreach (PlacedPiece piece in committed) Trample(piece);
+        cues.RaiseAt(Cue.Place, Middle(committed[0]));
+        return new BuildPlaceResult(true, last, committed.Count);
+    }
+
+    /// <summary>Removes the aimed piece or remnant using the build hammer's remove action (<c>Secondary</c> / <c>LT</c>, #12729).</summary>
+    internal BuildPlaceResult TryRemoveFromView(Vector3 eye, Vector3 forward)
+    {
+        Vector3 origin = frame.ToWorld(eye);
+        PieceHit? pieceHit = PieceGeometry.Cast(set.Pieces, origin, forward, Reach);
+        SpatialHit ground = terrain.CastView(eye, forward);
+        bool pieceFirst = pieceHit is PieceHit hit && (!ground.Present || hit.Distance <= ground.Distance);
+        PieceHit? remnantHit = CastRemnants(origin, forward);
+        bool remnantFirst = remnantHit is PieceHit r && (!ground.Present || r.Distance <= ground.Distance)
+            && (pieceHit is not PieceHit p || r.Distance < p.Distance);
+
+        if (remnantFirst)
+        {
+            PieceRemnant gone = remnants.RemoveAt(remnantHit!.Value.Index);
+            remnantVoxels.Redraw([gone.Bounds()]);
+            supportDirty = true;
+            removed++;
+            last = $"removed what was left of a {PieceCatalog.Name(gone.Piece.Kind)}";
+            cues.RaiseAt(Cue.Break, frame.ToLocal(remnantHit.Value.Point.X, remnantHit.Value.Point.Y, remnantHit.Value.Point.Z));
+            return new BuildPlaceResult(true, last, 1);
+        }
+
+        if (pieceFirst)
+        {
+            PlacedPiece gone = set.Pieces[pieceHit!.Value.Index];
+            set.RemoveAt(pieceHit.Value.Index);
+            supportDirty = true;
+            removed++;
+            last = $"removed {PieceCatalog.Name(gone.Kind)}";
+            cues.RaiseAt(Cue.Break, Middle(gone));
+            return new BuildPlaceResult(true, last, 1);
+        }
+
+        const string why = "no building piece within reach to remove";
+        Refuse(why);
+        return new BuildPlaceResult(false, why, 0);
+    }
+
+    private static List<PlacedPiece> BuildPieceBatch(PlacedPiece anchor, int width, int heightOrDepth)
+    {
+        Quaternion rot = anchor.Rotation;
+        Vector3 right = Vector3.Transform(Vector3.UnitX, rot);
+        Vector3 forward = Vector3.Transform(-Vector3.UnitZ, rot);
+        bool horizontalSpan = anchor.Kind is PieceKind.Floor or PieceKind.Roof;
+        float stepRight = anchor.Kind == PieceKind.Floor ? PieceCatalog.FloorSide : PieceCatalog.WallWidth;
+        float stepSecond = anchor.Kind switch
+        {
+            PieceKind.Floor => PieceCatalog.FloorSide,
+            PieceKind.Roof => PieceCatalog.RoofRun,
+            _ => PieceCatalog.WallHeight,
+        };
+
+        List<PlacedPiece> result = new(width * heightOrDepth);
+        for (int second = 0; second < heightOrDepth; second++)
+        {
+            for (int first = 0; first < width; first++)
+            {
+                Vector3 offset = (right * (first * stepRight))
+                    + (horizontalSpan ? forward * (second * stepSecond) : Vector3.UnitY * (second * stepSecond));
+                long gx = anchor.X + (long)MathF.Round(offset.X / PlacedPiece.GridMetres);
+                long gy = anchor.Y + (long)MathF.Round(offset.Y / PlacedPiece.GridMetres);
+                long gz = anchor.Z + (long)MathF.Round(offset.Z / PlacedPiece.GridMetres);
+                result.Add(anchor with { X = gx, Y = gy, Z = gz });
+            }
+        }
+        return result;
     }
 
     public void Start()
@@ -285,24 +527,7 @@ internal sealed class BuildPieceModule : IProductModule
             return true;
         }
 
-        if (Candidate(eye, forward) is not { } candidate)
-        {
-            Refuse("nothing within reach to build on");
-            return true;
-        }
-
-        if (Verdict(candidate.Piece, eye) is string why)
-        {
-            Refuse($"{PieceCatalog.Name(candidate.Piece.Kind)} {why}");
-            return true;
-        }
-
-        set.Add(candidate.Piece);
-        undoHistory.Add(candidate.Piece);
-        placed++;
-        last = $"placed {PieceCatalog.Name(candidate.Piece.Kind)}";
-        Trample(candidate.Piece);
-        cues.RaiseAt(Cue.Place, Middle(candidate.Piece));
+        BuildPlaceResult placedResult = TryPlaceFromView(eye, forward);
         return true;
     }
 
@@ -314,7 +539,7 @@ internal sealed class BuildPieceModule : IProductModule
         PieceOutcome outcome = remnants.InTheWay(piece) >= 0 ? PieceOutcome.Overlaps : set.Add(piece);
         if (outcome == PieceOutcome.Placed)
         {
-            undoHistory.Add(piece);
+            undoHistory.Add([piece]);
             placed++;
         }
         else refused++;
@@ -557,7 +782,10 @@ internal sealed class BuildPieceModule : IProductModule
         return frame.ToLocal(world.X, world.Y, world.Z);
     }
 
-    private (PlacedPiece Piece, float Distance)? Candidate(Vector3 eye, Vector3 forward)
+    private (PlacedPiece Piece, float Distance)? Candidate(Vector3 eye, Vector3 forward) =>
+        CandidateFor(kind, Material, eye, forward);
+
+    private (PlacedPiece Piece, float Distance)? CandidateFor(PieceKind targetKind, PieceMaterial targetMaterial, Vector3 eye, Vector3 forward)
     {
         Vector3 origin = frame.ToWorld(eye);
         PieceHit? pieceHit = PieceGeometry.Cast(set.Pieces, origin, forward, Reach);
@@ -569,21 +797,21 @@ internal sealed class BuildPieceModule : IProductModule
             && (pieceHit is not PieceHit nearer || broken.Distance < nearer.Distance))
         {
             // Aimed at what is left of a bitten piece: stand on its face (it offers no sockets).
-            return (PieceGeometry.Place(kind, Material, broken.Point, broken.Normal, facing), broken.Distance);
+            return (PieceGeometry.Place(targetKind, targetMaterial, broken.Point, broken.Normal, facing), broken.Distance);
         }
 
         if (pieceHit is PieceHit hit && (!ground.Present || hit.Distance <= ground.Distance))
         {
             // Aimed at a piece: attach at its nearest socket for the kind, else stand on the aimed face.
             PlacedPiece host = set.Pieces[hit.Index];
-            return (PieceGeometry.Snap(host, kind, Material, hit.Point, facing) ?? PieceGeometry.Place(kind, Material, hit.Point, hit.Normal, facing), hit.Distance);
+            return (PieceGeometry.Snap(host, targetKind, targetMaterial, hit.Point, facing) ?? PieceGeometry.Place(targetKind, targetMaterial, hit.Point, hit.Normal, facing), hit.Distance);
         }
 
         if (!ground.Present) return null;
         Vector3 point = frame.ToWorld(ground.Point);
         // The voxel cast reports the face it met but not always a normal; the face's axis serves.
         Vector3 normal = ground.Normal.LengthSquared() > 1e-6f ? Vector3.Normalize(ground.Normal) : FaceNormal(ground.Face);
-        return (PieceGeometry.Place(kind, Material, point, normal, facing), (float)ground.Distance);
+        return (PieceGeometry.Place(targetKind, targetMaterial, point, normal, facing), (float)ground.Distance);
     }
 
     private static Vector3 FaceNormal(SpatialFace face) => face switch

@@ -57,6 +57,15 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Raised whenever equipped gear changes (including start/restore/restart) so Combat, Armour, and Survival stay in sync (#11804).</summary>
     internal event Action<EquipmentTotals>? EquipmentChanged;
 
+    /// <summary>
+    /// Hotbar slots currently bound to non-item requests (formulas, actions, techniques, named shortcuts),
+    /// kept free by arriving pickups, crafts, loot, sled transfers, and auto-unequips unless no other slot is free (#12729).
+    /// </summary>
+    internal Func<IReadOnlySet<int>?>? ReservedHotbarSlots { get; set; }
+
+    /// <summary>Raised whenever pack/hotbar slot contents change so the shared hotbar stays in lockstep (#12729).</summary>
+    internal event Action? SlotsChanged;
+
     internal InventoryModule(Holdings holdings, ulong seed, PlayerController player,
         DiscoveryModule discovery, SurvivalModule survival, ProductUiPublisher ui, Cues cues)
     {
@@ -234,7 +243,7 @@ internal sealed class InventoryModule : IProductModule
                 return $"no slot for the {recipe.Output.Item.Id}";
             }
 
-            holdings.Add(edit, recipe.Output.Item, recipe.Output.Count);
+            holdings.Add(edit, recipe.Output.Item, recipe.Output.Count, ReservedHotbarSlots?.Invoke());
             return null;
         });
         if (failed is not null)
@@ -444,7 +453,8 @@ internal sealed class InventoryModule : IProductModule
             }
 
             ContainerAddition? added = null;
-            if (holdings.Change(edit => { added = holdings.Add(edit, worn, 1, avoidSlots); return null; }) is string failed)
+            IReadOnlySet<int>? keepFree = avoidSlots ?? ReservedHotbarSlots?.Invoke();
+            if (holdings.Change(edit => { added = holdings.Add(edit, worn, 1, keepFree); return null; }) is string failed)
             {
                 return Refuse($"unequip refused: {failed}");
             }
@@ -466,9 +476,10 @@ internal sealed class InventoryModule : IProductModule
     internal int Receive(CatalogItem item, int count)
     {
         int fits = 0;
+        IReadOnlySet<int>? keepFree = ReservedHotbarSlots?.Invoke();
         if (count <= 0 || holdings.Change(edit =>
             {
-                fits = (int)holdings.Add(edit, item, count, whenFull: WhenFull.MoveWhatFits).Added;
+                fits = (int)holdings.Add(edit, item, count, keepFree, whenFull: WhenFull.MoveWhatFits).Added;
                 return fits == 0 ? InventorySlots.NoFreeSlot : null;
             }) is not null)
         {
@@ -491,7 +502,7 @@ internal sealed class InventoryModule : IProductModule
         bool stow = op switch { "stow" => true, "take" => false, _ => throw new FormatException("Stow or take.") };
         int there = stow ? Count(item) : holdings.OnSled(item);
         int wanted = Math.Min(requestedCount ?? there, there);
-        int moved = stow ? holdings.Stow(item, wanted) : holdings.Unstow(item, wanted);
+        int moved = stow ? holdings.Stow(item, wanted) : holdings.Unstow(item, wanted, ReservedHotbarSlots?.Invoke());
         if (moved > 0)
         {
             if (!stow) last = $"took {moved} {item.Id}";
@@ -529,15 +540,17 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Takes items in as one edit; when they do not all fit, they are left behind together and counted.</summary>
     private void Take(IReadOnlyList<ItemCount> items, string outcome)
     {
+        IReadOnlySet<int>? keepFree = ReservedHotbarSlots?.Invoke();
         string? failed = !InventorySlots.HaveSpace(Held(), items) ? InventorySlots.NoFreeSlot : holdings.Change(edit =>
         {
-            foreach (ItemCount taken in items) holdings.Add(edit, taken.Item, taken.Count);
+            foreach (ItemCount taken in items) holdings.Add(edit, taken.Item, taken.Count, keepFree);
             return null;
         });
         if (failed is null)
         {
             last = outcome;
             RecordPassiveOutcome(outcome, "ok");
+            Publish();
             return;
         }
 
@@ -680,10 +693,11 @@ internal sealed class InventoryModule : IProductModule
         IReadOnlyList<SlotContents> held = Held();
         ulong currentLoad = holdings.PackLoad;
         string slotsText = string.Join(";", held.Select(contents => $"{contents.Slot}|{contents.Item.Id}|{contents.Item.Name}|{contents.Count}|{UseName(contents.Item.Use)}"));
+        bool slotsChanged = !string.Equals(dropRulesSource, slotsText, StringComparison.Ordinal);
 
         RefreshEquipmentSnapshots(held, slotsText, currentLoad);
 
-        if (!string.Equals(dropRulesSource, slotsText, StringComparison.Ordinal)
+        if (slotsChanged
             || dropRulesEquipmentRevision != holdings.WornRevision
             || dropRulesLoad != currentLoad)
         {
@@ -691,6 +705,7 @@ internal sealed class InventoryModule : IProductModule
             dropRulesEquipmentRevision = holdings.WornRevision;
             dropRulesLoad = currentLoad;
             dropRulesSnapshot = BuildSlotDropRules(held, currentLoad);
+            if (slotsChanged) SlotsChanged?.Invoke();
         }
 
         InventoryUiFacts facts = new(

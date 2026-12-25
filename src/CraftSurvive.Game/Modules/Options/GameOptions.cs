@@ -5,6 +5,17 @@ using Rusty.Engine.Options;
 
 namespace CraftSurvive.Game.Modules.Options;
 
+/// <summary>How pressing hotbar keys <c>1–9</c> acts on what sits in that slot (#12729).</summary>
+internal enum HotbarUseMode : byte
+{
+    /// <summary>Acts at once for consumables and actions, and puts held gear (weapons/tools) into your hand (Patch's default).</summary>
+    ByKind,
+    /// <summary>Always uses or equips immediately on key press.</summary>
+    ActAtOnce,
+    /// <summary>Selects the slot first; pressing Use slot (<c>R</c> / D-pad Up) uses or equips it.</summary>
+    ChooseFirst,
+}
+
 /// <summary>
 /// Wandering's options declared on the Engine's <see cref="PlayerOptions"/> (#12646):
 /// View distance, Ground cover, and Weather effects beside the Engine's built-in Field of view,
@@ -80,8 +91,22 @@ internal sealed class WanderingOptions : IDisposable
         Description = "How strongly the controller slows and steadies your aim near foes and things you can use. Set to 0% to turn it off completely.",
     };
 
+    /// <summary>Hotbar key activation behavior: By kind (default), Act at once, or Choose first (#12729).</summary>
+    internal static readonly ChoiceOption<HotbarUseMode> HotbarMode = new(
+        "hotbarMode",
+        "Hotbar keys",
+        HotbarUseMode.ByKind,
+        (HotbarUseMode.ByKind, "By kind"),
+        (HotbarUseMode.ActAtOnce, "Act at once"),
+        (HotbarUseMode.ChooseFirst, "Choose first"))
+    {
+        Tab = PlayerOption.GameTab,
+        Group = "Hotbar",
+        Description = "By kind acts at once for consumables and actions and readies held weapons or tools; Act at once always uses or equips; Choose first only selects until you press Use slot.",
+    };
+
     /// <summary>All product-owned options declared on <see cref="PlayerOptions"/>.</summary>
-    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, AimHelp];
+    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, AimHelp, HotbarMode];
 
     private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -89,6 +114,7 @@ internal sealed class WanderingOptions : IDisposable
         ["groundcover"] = "groundCover",
         ["weathereffects"] = "weatherEffects",
         ["aimhelp"] = "aimHelp",
+        ["hotbarmode"] = "hotbarMode",
         ["fieldofview"] = "fieldOfView",
         ["fov"] = "fieldOfView",
         ["uiscale"] = "interfaceSize",
@@ -132,6 +158,8 @@ internal sealed class WanderingOptions : IDisposable
     internal int AimHelpPercent => (int)MathF.Round(options.Get(AimHelp));
 
     internal float AimHelpStrength => Math.Clamp(options.Get(AimHelp) / 100f, 0f, 1f);
+
+    internal HotbarUseMode HotbarUse => options.Get(HotbarMode);
 
     internal double FieldOfViewDegrees =>
         options.Look.FieldOfViewDegrees > 0f ? options.Look.FieldOfViewDegrees : DefaultFieldOfViewDegrees;

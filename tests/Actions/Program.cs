@@ -26,6 +26,9 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step4-aim-assist-foes-and-world", () => Step4Runs.AimAssistFoesAndWorldTargets()),
     ("step4-action-completeness", () => Step4Runs.ActionCompletenessAudit()),
     ("step4-controller-combat-run", () => Step4Runs.ControllerCombatEncounterRun()),
+    ("step5-shared-hotbar-save-and-modes", () => Step5Runs.SharedHotbarSaveAndModes()),
+    ("step5-pickups-and-live-usability", () => Step5Runs.PickupsAndLiveUsability()),
+    ("step5-build-tool-and-words-parity", () => Step5Runs.BuildToolAndWordsParity()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

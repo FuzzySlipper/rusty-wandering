@@ -38,6 +38,10 @@ internal sealed class WanderingActionBindings
     internal Action? BeginStrike { get; init; }
     internal Action<Vector3?>? BeginPickaxeDig { get; init; }
     internal Action<bool>? SetHoldDig { get; init; }
+    internal Func<SpotPlacementRequest?, string?>? BuildPlace { get; init; }
+    internal Func<string?>? BuildRemove { get; init; }
+    internal Func<string?>? BuildCyclePiece { get; init; }
+    internal Func<string?>? BuildCycleMaterial { get; init; }
     internal Func<Vector3?, string?>? PlaceTorch { get; init; }
     internal Func<string?>? Undo { get; init; }
     internal Func<string?, string?>? UseFaced { get; init; }
@@ -49,6 +53,14 @@ internal sealed class WanderingActionBindings
     internal Action? OpenRadial { get; init; }
     internal Action<string>? OpenScreen { get; init; }
     internal Action? UseHotbar { get; init; }
+    internal Func<int, string?>? UseSlot { get; init; }
+    internal Func<int, string?>? WouldRefuseSlot { get; init; }
+    internal Func<string, string?>? UseItem { get; init; }
+    internal Func<string, string?>? WouldRefuseItem { get; init; }
+    internal Func<string, string?>? CastFormula { get; init; }
+    internal Func<string, string?>? WouldRefuseFormula { get; init; }
+    internal Func<string, string?>? UseTechnique { get; init; }
+    internal Func<string, string?>? WouldRefuseTechnique { get; init; }
     internal Func<int, bool>? SelectCombatWeapon { get; init; }
     internal Func<string?>? Rest { get; init; }
     internal Func<string?>? Talk { get; init; }
@@ -82,6 +94,7 @@ internal sealed class WanderingActions : IDisposable
     internal const string NothingForTorchRefusal = "Nothing within reach to place the torch on.";
     internal const string NothingToUndoRefusal = "Nothing to undo.";
     internal const string StillSwingingRefusal = "Still swinging.";
+    internal const string SizedHotbarBindRefusal = "Sized placement requests cannot be bound to the hotbar.";
 
     private const int MinDimension = 1;
     private const int MaxDimension = 8;
@@ -101,6 +114,11 @@ internal sealed class WanderingActions : IDisposable
     private readonly PlayerKey strikeKey = PlayerKey.Once(new Asked("strike"));
     private readonly PlayerKey digSwingKey = PlayerKey.Once(new Asked("dig-swing"));
     private readonly PlayerKey digHoldKey = PlayerKey.While(new Asked("dig-hold-begin"), new Asked("dig-hold-end"));
+    private readonly PlayerKey buildPlaceKey = PlayerKey.Once(new Asked("build-place"));
+    private readonly PlayerKey buildRemoveKey = PlayerKey.Once(new Asked("build-remove"));
+    private readonly PlayerKey buildCyclePieceKey = PlayerKey.Once(new Asked("build-cycle-piece"));
+    private readonly PlayerKey buildCycleMaterialKey = PlayerKey.Once(new Asked("build-cycle-material"));
+    private readonly PlayerKey undoKey = PlayerKey.Once(new Asked("undo"));
     private readonly PlayerKey aimKey = PlayerKey.While(new Asked("aim-start"), new Asked("aim-end"));
     private readonly PlayerKey climbKey = PlayerKey.Once(new Asked("climb"));
     private readonly PlayerKey readyWeaponKey = PlayerKey.Once(new Asked("ready-weapon"));
@@ -114,8 +132,11 @@ internal sealed class WanderingActions : IDisposable
     private readonly PlayerKey[] combatWeaponKeys;
 
     private bool primaryBeganAsDig;
+    private bool primaryBeganAsBuild;
+    private bool aimBeganAsBuildRemove;
     private bool aimSwitchActive;
     private string lastWordOutcome = string.Empty;
+    private SpotPlacementRequest? pendingPlaceRequest;
 
     internal WanderingActions(ISpatialService spatial, Func<SpatialSession> currentSession, WanderingActionBindings bindings)
     {
@@ -239,17 +260,68 @@ internal sealed class WanderingActions : IDisposable
             WhileHeld = true,
         });
 
-        // Building words actions: refuse cleanly without a build tool (Step 5 equips BlacksmithHammer).
-        catalog.Add(new WorldPlayerAction("place", "Place a building piece where you look", _ => { })
+        // Building actions: both build hammer Primary/RT (`build-place`) and typed words (`place`, `place-wall`, `place-floor`)
+        // route through the EXACT same BuildPlace handler with the same build-tool, reach, and material checks (#12729).
+        catalog.Add(new WorldPlayerAction("build-place", "Place the selected building piece with your build tool", _ =>
         {
-            On = ActsOn.AChoice,
-            Choices = () => ["wall", "floor", "torch", .. Directions],
+            lastWordOutcome = bindings.BuildPlace?.Invoke(null) ?? string.Empty;
+        })
+        {
             Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? new Refusal(RefusalKind.AgainstTheRules, "Choose what to place (wall, floor, or torch).")
+                ? null
                 : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
         });
 
-        catalog.Add(new WorldPlayerAction("place-wall", "Place a wall where you look", _ => { })
+        catalog.Add(new WorldPlayerAction("build-remove", "Remove the aimed building piece with your build tool", _ =>
+        {
+            lastWordOutcome = bindings.BuildRemove?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
+                ? null
+                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+        });
+
+        catalog.Add(new WorldPlayerAction("build-cycle-piece", "Cycle selected building piece", _ =>
+        {
+            lastWordOutcome = bindings.BuildCyclePiece?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
+                ? null
+                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+        });
+
+        catalog.Add(new WorldPlayerAction("build-cycle-material", "Cycle selected building material", _ =>
+        {
+            lastWordOutcome = bindings.BuildCycleMaterial?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
+                ? null
+                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+        });
+
+        catalog.Add(new WorldPlayerAction("place", "Place a building piece where you look", asked =>
+        {
+            SpotPlacementRequest req = pendingPlaceRequest ?? BuildPlacementFromAsked(asked, null);
+            pendingPlaceRequest = null;
+            lastWordOutcome = bindings.BuildPlace?.Invoke(req) ?? string.Empty;
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = () => ["wall", "floor", "doorway", "window", "post", "beam", "roof", "stairs", "torch", .. Directions],
+            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
+                ? null
+                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+        });
+
+        catalog.Add(new WorldPlayerAction("place-wall", "Place a wall where you look", asked =>
+        {
+            SpotPlacementRequest req = pendingPlaceRequest ?? BuildPlacementFromAsked(asked, "wall");
+            pendingPlaceRequest = null;
+            lastWordOutcome = bindings.BuildPlace?.Invoke(req) ?? string.Empty;
+        })
         {
             On = ActsOn.AChoice,
             Choices = () => [.. Materials, .. Directions],
@@ -259,7 +331,12 @@ internal sealed class WanderingActions : IDisposable
                 : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
         });
 
-        catalog.Add(new WorldPlayerAction("place-floor", "Place a floor where you look", _ => { })
+        catalog.Add(new WorldPlayerAction("place-floor", "Place a floor where you look", asked =>
+        {
+            SpotPlacementRequest req = pendingPlaceRequest ?? BuildPlacementFromAsked(asked, "floor");
+            pendingPlaceRequest = null;
+            lastWordOutcome = bindings.BuildPlace?.Invoke(req) ?? string.Empty;
+        })
         {
             On = ActsOn.AChoice,
             Choices = () => [.. Materials, .. Directions],
@@ -363,6 +440,61 @@ internal sealed class WanderingActions : IDisposable
             bindings.UseHotbar?.Invoke();
         }));
 
+        // Shared Hotbar item, pack-place, formula, and technique actions (#12729) so Hotbar.Look/Press/Use
+        // evaluate usability and execute through the exact same WanderingActions catalog.
+        catalog.Add(new WorldPlayerAction("use-slot", "Use or equip what sits in a pack or hotbar place", asked =>
+        {
+            int slot0 = Math.Max(0, (int)Math.Round(asked.Much ?? 1d) - 1);
+            lastWordOutcome = bindings.UseSlot?.Invoke(slot0) ?? string.Empty;
+        })
+        {
+            Much = new Amount("slot", 1, Inventory.InventorySlots.Count),
+            NeedsMuch = true,
+            Refuses = asked =>
+            {
+                int slot0 = Math.Max(0, (int)Math.Round(asked.Much ?? 1d) - 1);
+                return bindings.WouldRefuseSlot?.Invoke(slot0) is string why
+                    ? new Refusal(RefusalKind.AgainstTheRules, why)
+                    : null;
+            },
+        });
+
+        catalog.Add(new WorldPlayerAction("use-item", "Use or equip a named item you carry", asked =>
+        {
+            lastWordOutcome = bindings.UseItem?.Invoke(asked.To ?? string.Empty) ?? string.Empty;
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = static () => [.. Inventory.ItemCatalog.All.Select(i => i.Id)],
+            Refuses = asked => bindings.WouldRefuseItem?.Invoke(asked.To ?? string.Empty) is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
+
+        catalog.Add(new WorldPlayerAction("formula", "Cast a bound formula", asked =>
+        {
+            lastWordOutcome = bindings.CastFormula?.Invoke(asked.To ?? "composed") ?? string.Empty;
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = static () => ["composed", "spark", "ward", "flare", "mend", "frost", "gale"],
+            Refuses = asked => bindings.WouldRefuseFormula?.Invoke(asked.To ?? "composed") is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
+
+        catalog.Add(new WorldPlayerAction("technique", "Use a bound technique", asked =>
+        {
+            lastWordOutcome = bindings.UseTechnique?.Invoke(asked.To ?? string.Empty) ?? string.Empty;
+        })
+        {
+            On = ActsOn.AChoice,
+            Choices = static () => ["steady"],
+            Refuses = asked => bindings.WouldRefuseTechnique?.Invoke(asked.To ?? string.Empty) is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
+
         catalog.Add(new WorldPlayerAction("combat-weapon", "Switch Combat Lab weapon", asked =>
         {
             int slot = Math.Clamp((int)Math.Round(asked.Much ?? 1d), 1, WanderingControls.CombatLabWeaponSlots);
@@ -404,8 +536,13 @@ internal sealed class WanderingActions : IDisposable
         {
             if (ev.Edge == ActionEdge.Pressed)
             {
-                primaryBeganAsDig = bindings.HasPickaxeInHand?.Invoke() == true;
-                if (primaryBeganAsDig)
+                primaryBeganAsBuild = bindings.HasBuildToolInHand?.Invoke() == true;
+                primaryBeganAsDig = !primaryBeganAsBuild && bindings.HasPickaxeInHand?.Invoke() == true;
+                if (primaryBeganAsBuild)
+                {
+                    presses.Take(buildPlaceKey, ActionEdge.Pressed);
+                }
+                else if (primaryBeganAsDig)
                 {
                     presses.Take(digHoldKey, ActionEdge.Pressed);
                     presses.Take(digSwingKey, ActionEdge.Pressed);
@@ -417,7 +554,13 @@ internal sealed class WanderingActions : IDisposable
             }
             else
             {
-                if (primaryBeganAsDig)
+                if (primaryBeganAsBuild)
+                {
+                    presses.Take(buildPlaceKey, ev.Edge);
+                    if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
+                        primaryBeganAsBuild = false;
+                }
+                else if (primaryBeganAsDig)
                 {
                     presses.Take(digHoldKey, ev.Edge);
                     presses.Take(digSwingKey, ev.Edge);
@@ -434,6 +577,20 @@ internal sealed class WanderingActions : IDisposable
 
         if (ev.Action == WanderingControls.Aim)
         {
+            if (ev.Edge == ActionEdge.Pressed && bindings.HasBuildToolInHand?.Invoke() == true)
+            {
+                aimBeganAsBuildRemove = true;
+                presses.Take(buildRemoveKey, ActionEdge.Pressed);
+                return;
+            }
+            if (aimBeganAsBuildRemove)
+            {
+                presses.Take(buildRemoveKey, ev.Edge);
+                if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
+                    aimBeganAsBuildRemove = false;
+                return;
+            }
+
             if (bindings.IsAimSwitched?.Invoke() == true)
             {
                 if (ev.Edge == ActionEdge.Pressed)
@@ -452,6 +609,24 @@ internal sealed class WanderingActions : IDisposable
                 aimSwitchActive = false;
                 presses.Take(aimKey, ev.Edge);
             }
+            return;
+        }
+
+        if (ev.Action == WanderingControls.BuildCyclePiece)
+        {
+            presses.Take(buildCyclePieceKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.BuildCycleMaterial)
+        {
+            presses.Take(buildCycleMaterialKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.BuildUndo)
+        {
+            presses.Take(undoKey, ev.Edge);
             return;
         }
 
@@ -526,11 +701,49 @@ internal sealed class WanderingActions : IDisposable
     internal void Reset()
     {
         primaryBeganAsDig = false;
+        primaryBeganAsBuild = false;
+        aimBeganAsBuildRemove = false;
         aimSwitchActive = false;
+        pendingPlaceRequest = null;
         bindings.SetHoldDig?.Invoke(false);
         bindings.SetAiming?.Invoke(false);
         useKey.LetGo();
         presses.Forget();
+    }
+
+    /// <summary>
+    /// True when <paramref name="words"/> is a sized placement request (such as <c>place 3x3 floor</c> or
+    /// <c>place 4x2 wall</c>) that must be explicitly refused rather than silently flattened when binding to the hotbar (#12729).
+    /// </summary>
+    internal static bool IsSizedPlacementRequest(string? words)
+    {
+        if (string.IsNullOrWhiteSpace(words)) return false;
+        if (TryParsePlaceWords(words, out SpotPlacementRequest req) && (req.Width > 1 || req.HeightOrDepth > 1))
+            return true;
+        string[] tokens = words.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length >= 2 && tokens[0].ToLowerInvariant() is "place" or "place-wall" or "place-floor")
+        {
+            for (int i = 1; i < tokens.Length; i++)
+            {
+                if (TryParseDimensions(tokens[i].ToLowerInvariant(), out int w, out int h) && (w > 1 || h > 1))
+                    return true;
+                if (int.TryParse(tokens[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n > 1)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static SpotPlacementRequest BuildPlacementFromAsked(Asked asked, string? fixedKind)
+    {
+        string kind = fixedKind ?? (asked.To?.ToLowerInvariant() is "wall" or "floor" or "doorway" or "window" or "post" or "beam" or "roof" or "stairs"
+            ? asked.To.ToLowerInvariant()
+            : "wall");
+        string? material = asked.To is string to && Materials.Contains(to) ? to.ToLowerInvariant() : null;
+        string? direction = asked.To is string dir && DirectionSet.Contains(dir) ? dir.ToLowerInvariant() : null;
+        int w = asked.Much is double m && m >= MinDimension ? Math.Clamp((int)Math.Round(m), MinDimension, MaxDimension) : 1;
+        int h = kind == "floor" ? w : 1;
+        return new SpotPlacementRequest(kind, material, w, h, direction);
     }
 
     /// <summary>
@@ -560,7 +773,7 @@ internal sealed class WanderingActions : IDisposable
             if (PlaceFillers.Contains(token))
                 continue;
 
-            if (token is "wall" or "floor" or "plate" or "torch")
+            if (token is "wall" or "floor" or "plate" or "torch" or "doorway" or "window" or "post" or "beam" or "roof" or "stairs")
             {
                 if (kind is not null) return false;
                 kind = token == "plate" ? "floor" : token;
@@ -658,14 +871,17 @@ internal sealed class WanderingActions : IDisposable
         }
 
         Asked? asked;
+        pendingPlaceRequest = null;
         if (TryParsePlaceWords(trimmed, out SpotPlacementRequest parsedPlace))
         {
             LastPlacementRequest = parsedPlace;
+            pendingPlaceRequest = parsedPlace;
             asked = parsedPlace.Kind switch
             {
                 "torch" => new Asked("place-torch", To: parsedPlace.Direction),
                 "wall" => new Asked("place-wall", To: parsedPlace.Material ?? parsedPlace.Direction, Much: parsedPlace.Width),
-                _ => new Asked("place-floor", To: parsedPlace.Material ?? parsedPlace.Direction, Much: parsedPlace.Width),
+                "floor" => new Asked("place-floor", To: parsedPlace.Material ?? parsedPlace.Direction, Much: parsedPlace.Width),
+                _ => new Asked("place", To: parsedPlace.Kind),
             };
         }
         else
@@ -675,15 +891,24 @@ internal sealed class WanderingActions : IDisposable
 
         if (asked is not Asked parsed)
         {
+            pendingPlaceRequest = null;
             summary = $"Could not understand '{trimmed}'.";
             return new Refusal(RefusalKind.NoSuchCommand, summary);
         }
 
         Refusal? refusal = catalog.Ask(parsed);
+        pendingPlaceRequest = null;
         if (refusal is Refusal why)
         {
             summary = why.Why;
             return why;
+        }
+
+        if (lastWordOutcome.StartsWith("refused:", StringComparison.OrdinalIgnoreCase))
+        {
+            string cleanReason = lastWordOutcome["refused:".Length..].Trim();
+            summary = cleanReason;
+            return new Refusal(RefusalKind.AgainstTheRules, cleanReason);
         }
 
         summary = lastWordOutcome.Length > 0

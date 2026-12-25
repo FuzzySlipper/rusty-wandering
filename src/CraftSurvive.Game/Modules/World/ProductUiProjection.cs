@@ -675,11 +675,12 @@ internal static class ProductUiProjection
         {
             if (bound.TryGetValue(slot, out HotbarSlotBinding custom))
             {
-                // Keep Place Light availability in lockstep with live carried torches across sled transfers, drops, and pickups (#11785 R11785-17).
+                // Keep Place Light / Place Torch availability in lockstep with live carried torches across sled transfers, drops, and pickups (#11785 R11785-17, #12729).
                 bool usable = custom.Usable;
                 string refusal = custom.Refusal;
                 if (string.Equals(custom.Kind, "action", StringComparison.Ordinal)
-                    && string.Equals(custom.Id, "light", StringComparison.Ordinal))
+                    && (string.Equals(custom.Id, "light", StringComparison.Ordinal)
+                        || string.Equals(custom.Id, "place-torch", StringComparison.Ordinal)))
                 {
                     usable = carriesTorch;
                     refusal = carriesTorch ? string.Empty : "Carrying no torch";

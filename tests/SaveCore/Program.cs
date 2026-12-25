@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Water;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Discovery;
@@ -21,6 +22,8 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
+using RustyWorlds.Hotbars;
+using RustyWorlds.Playing;
 
 const ulong Seed = 0x5EED_CAFE_F00DUL;
 const int MaximumHealth = 20;
@@ -124,6 +127,22 @@ SavedForm[] forms =
     SavedForm.For(SaveManifest.PlayerInventory, new InventoryCodec(identity), carried, InventoryCodec.RecordBytes,
         (left, right) => left.Slots.SequenceEqual(right.Slots) && left.Worn.SequenceEqual(right.Worn) && left.Sled.SequenceEqual(right.Sled),
         seed => new InventoryCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.PlayerHotbar, new HotbarCodec(identity),
+        new HotbarState(
+        [
+            new Asked("formula", To: "composed"),
+            new Asked("use-item", To: "bandage"),
+            new Asked("use-slot", Much: 10),
+            null,
+            new Asked("rest"),
+            new Asked("technique", To: "steady"),
+            null,
+            null,
+            new Asked("place-torch"),
+        ], Chosen: 3),
+        HotbarCodec.RecordBytes,
+        (left, right) => left.Chosen == right.Chosen && left.Places.SequenceEqual(right.Places),
+        seed => new HotbarCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelHome, new HomeMarkerCodec(identity), homeMarker, HomeMarkerCodec.RecordBytes,
         (left, right) => left == right, seed => new HomeMarkerCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TravelSled, new SledCodec(identity), sledSave, SledCodec.RecordBytes,

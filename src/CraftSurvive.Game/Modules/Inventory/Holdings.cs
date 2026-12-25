@@ -100,7 +100,8 @@ internal sealed class Holdings
     internal int Stow(CatalogItem item, int count) => Move(pack, sled, item, count);
 
     /// <summary>Moves up to this many of an item from the sled to the pack; returns how many the pack could take.</summary>
-    internal int Unstow(CatalogItem item, int count) => Move(sled, pack, item, count);
+    internal int Unstow(CatalogItem item, int count, IReadOnlySet<int>? keepFree = null) =>
+        Move(sled, keepFree is null || keepFree.Count == 0 ? pack : new PackContainer(keepFree), item, count);
 
     /// <summary>Uses up one of an item on the sled, or returns false when it holds none.</summary>
     internal bool UseFromSled(CatalogItem item)

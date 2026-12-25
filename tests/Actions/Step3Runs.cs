@@ -262,13 +262,14 @@ internal static class Step3Runs
 
         // 2d. Screen shortcuts (Pack/Character/Fieldcraft/Journal) route keyboard, mouse button, AND controller button through
         // shared WanderingActions in live gameplay, updating on remap and stopping when cleared (#12646 R12646-7).
+        // Step 5 (#12729) assigns Button11/Button13 to Building-only controls, so Take mode cleanly tests claiming them.
         harness.Call(p =>
         {
             Check.That(p.ProbePlayer.InputState.Controls.TryBind("pack", "mouse-back", PlayerBindingClash.Refuse, out string mp),
                 $"bind Pack to mouse-back ({mp})");
-            Check.That(p.ProbePlayer.InputState.Controls.TryBind("pack", "button-11", PlayerBindingClash.Refuse, out string bp),
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("pack", "button-11", PlayerBindingClash.Take, out string bp),
                 $"bind Pack to button-11 ({bp})");
-            Check.That(p.ProbePlayer.InputState.Controls.TryBind("journal", "button-13", PlayerBindingClash.Refuse, out string bj),
+            Check.That(p.ProbePlayer.InputState.Controls.TryBind("journal", "button-13", PlayerBindingClash.Take, out string bj),
                 $"bind Journal to button-13 ({bj})");
         });
         harness.Update();

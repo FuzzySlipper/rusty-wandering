@@ -58,6 +58,10 @@ internal static class SaveManifest
     internal static SaveKey PlayerInventory { get; } =
         new("player/inventory", "player/inventory.backup", "Holdings", 0x5652_4E49, 4);
 
+    /// <summary>The player's saved hotbar bindings and chosen place (<see cref="RustyWorlds.Hotbars.HotbarState"/>, #12729).</summary>
+    internal static SaveKey PlayerHotbar { get; } =
+        new("player/hotbar", "player/hotbar.backup", "PlayerActionModule", 0x5242_5448, 1);
+
     /// <summary>Where the expedition calls home on the map.</summary>
     internal static SaveKey TravelHome { get; } =
         new("travel/home", "travel/home.backup", "HomeMarkerStore", 0x454D_4F48, 1);
@@ -95,6 +99,6 @@ internal static class SaveManifest
         new("towns/development", "towns/development.backup", "TownDevelopmentStore", 0x5645_4454, 1);
 
     internal static IReadOnlyList<SaveKey> All { get; } =
-        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
+        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerHotbar, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
             ChemistryScars, ActorLedger, TownDevelopment];
 }

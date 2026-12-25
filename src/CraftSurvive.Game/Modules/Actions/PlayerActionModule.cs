@@ -1,18 +1,22 @@
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Input;
+using RustyWorlds.Hotbars;
+using RustyWorlds.Playing;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Actions;
@@ -46,7 +50,13 @@ internal sealed class PlayerActionModule : IDisposable
     private readonly Cues cues;
     private readonly WorldFrame frame;
     private readonly CombatModule? combat;
+    private readonly ProductSaveSlot<HotbarState>? hotbarSaveSlot;
     private WanderingActions? unified;
+    private Hotbar? hotbar;
+    private HotbarUseMode hotbarMode = HotbarUseMode.ByKind;
+    private bool hotbarVisible = true;
+    private long hotbarLookEvaluations;
+    private bool hotbarDirty;
     private const int MaximumOutcomeLog = 6;
 
     private long applied;
@@ -56,11 +66,12 @@ internal sealed class PlayerActionModule : IDisposable
     private bool published;
     private bool lastPublishedCanUndo;
     private readonly List<UiOutcomeEntry> outcomes = [];
-    private readonly Dictionary<int, HotbarSlotBinding> hotbarBindings = [];
+    private readonly HashSet<int> explicitBoundSlots = [];
+    private readonly Dictionary<int, string> explicitActionIds = [];
 
     internal PlayerActionModule(PlayerController player, BlastModule blast, BuildModule build, InventoryModule inventory,
         SurvivalModule survival, WorldConditionsModule conditions, DungeonModule dungeons, ProductUiPublisher ui, Cues cues, WorldFrame frame,
-        CombatModule? combat = null)
+        CombatModule? combat = null, IEngineContext? engine = null, ProductStore? store = null, SaveIdentity? saveIdentity = null)
     {
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
@@ -73,6 +84,13 @@ internal sealed class PlayerActionModule : IDisposable
         this.build = build ?? throw new ArgumentNullException(nameof(build));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         this.combat = combat;
+        if (engine is not null && store is not null && saveIdentity is SaveIdentity id)
+        {
+            hotbarSaveSlot = new ProductSaveSlot<HotbarState>(engine, store, SaveManifest.PlayerHotbar, new HotbarCodec(id));
+        }
+
+        this.inventory.ReservedHotbarSlots = () => explicitBoundSlots.Count > 0 ? new HashSet<int>(explicitBoundSlots) : null;
+        this.inventory.SlotsChanged += OnInventorySlotsChanged;
 
         this.player.OnInputCleared += () => unified?.Reset();
         this.player.OnPreStepActionEdge = ev => Unified.HandleEdge(ev);
@@ -97,11 +115,34 @@ internal sealed class PlayerActionModule : IDisposable
     /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to open a player screen (pack/character/fieldcraft/journal) from shared <see cref="WanderingActions"/> (#12646 R12646-7).</summary>
     internal Action<string>? OpenScreen { get; set; }
 
+    /// <summary>Live hotbar activation mode (<c>ByKind</c> default, <c>ActAtOnce</c>, or <c>ChooseFirst</c>, #12729).</summary>
+    internal HotbarUseMode HotbarMode
+    {
+        get => hotbarMode;
+        set => hotbarMode = value;
+    }
+
+    /// <summary>Whether the hotbar HUD is currently visible on screen; <see cref="Hotbar.Look"/> only runs while true (#12729).</summary>
+    internal bool HotbarVisible
+    {
+        get => hotbarVisible;
+        set => hotbarVisible = value;
+    }
+
+    /// <summary>Diagnostic counter incremented each time <see cref="Hotbar.Look"/> evaluates a slot for visible HUD projection.</summary>
+    internal long HotbarLookEvaluations => hotbarLookEvaluations;
+
+    /// <summary>Shared <see cref="RustyWorlds.Hotbars.Hotbar"/> owning all 9 hotbar places, activation policy, and saved state (#12729).</summary>
+    internal Hotbar SharedHotbar => hotbar ??= CreateHotbar();
+
     /// <summary>Unified <see cref="WanderingActions"/> router for keys, buffered presses, UseKey, and words commands (#12727).</summary>
     internal WanderingActions Unified => unified ??= CreateUnified();
 
     public void Dispose()
     {
+        SaveHotbarNow();
+        inventory.SlotsChanged -= OnInventorySlotsChanged;
+        inventory.ReservedHotbarSlots = null;
         unified?.Dispose();
         unified = null;
     }
@@ -118,6 +159,10 @@ internal sealed class PlayerActionModule : IDisposable
         BeginStrike = () => combat?.BeginStrike(),
         BeginPickaxeDig = dir => combat?.BeginPickaxeDig(dir),
         SetHoldDig = held => combat?.SetHoldDig(held),
+        BuildPlace = PlaceBuildPieceUnified,
+        BuildRemove = RemoveBuildPieceUnified,
+        BuildCyclePiece = CycleBuildPieceUnified,
+        BuildCycleMaterial = CycleBuildMaterialUnified,
         PlaceTorch = PlaceTorchFromWords,
         Undo = () =>
         {
@@ -143,6 +188,14 @@ internal sealed class PlayerActionModule : IDisposable
         OpenRadial = () => OpenRadial?.Invoke(),
         OpenScreen = tab => OpenScreen?.Invoke(tab),
         UseHotbar = UseSelected,
+        UseSlot = ExecutePackOrHotbarSlot,
+        WouldRefuseSlot = WouldRefusePackOrHotbarSlot,
+        UseItem = ExecuteNamedItem,
+        WouldRefuseItem = WouldRefuseNamedItem,
+        CastFormula = ExecuteBoundFormula,
+        WouldRefuseFormula = WouldRefuseBoundFormula,
+        UseTechnique = ExecuteBoundTechnique,
+        WouldRefuseTechnique = WouldRefuseBoundTechnique,
         SelectCombatWeapon = slot => combat?.SelectCombatLabWeapon(slot) == true,
         Rest = () =>
         {
@@ -263,10 +316,19 @@ internal sealed class PlayerActionModule : IDisposable
     /// </summary>
     internal void Update(ProductUpdate update)
     {
+        EnsureHotbarReady();
         (int pick, int steps, bool hotbarUse) = player.HotbarRequests;
-        inventory.Select(pick, steps);
-
         bool acted = false;
+        if (pick >= 0)
+        {
+            acted |= PressHotbarSlot(pick);
+        }
+        if (steps != 0)
+        {
+            GoHotbar(steps);
+            acted = true;
+        }
+
         foreach (ActionEvent ev in player.InputState.Happened)
         {
             // Climb, Use, and Radial are dispatched via shared WanderingActions during PlayerController.Update
@@ -283,6 +345,12 @@ internal sealed class PlayerActionModule : IDisposable
                 acted = true;
 
             Unified.HandleEdge(ev);
+        }
+
+        if (hotbarDirty)
+        {
+            SaveHotbarNow();
+            acted = true;
         }
 
         Claimed(update, ClaimFilter.Play, acted || hotbarUse);
@@ -376,7 +444,17 @@ internal sealed class PlayerActionModule : IDisposable
         outcomeSequence = 0;
         last = "none";
         outcomes.Clear();
-        hotbarBindings.Clear();
+        explicitBoundSlots.Clear();
+        explicitActionIds.Clear();
+        if (hotbar is not null)
+        {
+            for (int place = 1; place <= InventorySlots.HotbarSlots; place++)
+            {
+                hotbar.Put(place, null);
+            }
+        }
+        SyncHotbarPackSlots();
+        SaveHotbarNow();
         lastPublishedCanUndo = false;
         // Publish cleared bindings, undo eligibility, and outcomes immediately on restart so HUD and radial stay in sync (#11785 R11785-13, #11783 R11783-15).
         ui.PublishActions(new ActionUiFacts(
@@ -467,7 +545,7 @@ internal sealed class PlayerActionModule : IDisposable
 
         if (action.Kind == PlayerActionKind.Select)
         {
-            inventory.Select(action.FromSlot, 0);
+            SelectHotbarSlot(action.FromSlot);
             Accept($"{name}: slot {inventory.Selected}");
             return;
         }
@@ -512,13 +590,13 @@ internal sealed class PlayerActionModule : IDisposable
             }
 
             long refusedBefore = inventory.Refused;
-            HashSet<int>? boundHotbarSlots = hotbarBindings.Count > 0 ? [.. hotbarBindings.Keys] : null;
+            HashSet<int>? boundHotbarSlots = explicitBoundSlots.Count > 0 ? new HashSet<int>(explicitBoundSlots) : null;
             string outcome = inventory.Unequip(equipSlot, action.Slot, out int placedSlot, boundHotbarSlots);
             bool wasRefused = inventory.Refused > refusedBefore;
             if (!wasRefused && placedSlot >= 0)
             {
                 // Placing an unequipped item into a bound hotbar slot clears the binding so the stowed item is immediately visible and selectable (#11804 R11804-4).
-                hotbarBindings.Remove(placedSlot);
+                ClearExplicitBinding(placedSlot);
             }
 
             Settle(name, outcome, wasRefused);
@@ -545,7 +623,7 @@ internal sealed class PlayerActionModule : IDisposable
             if (!wasRefused)
             {
                 // Moving an item into a hotbar slot replaces any formula/action binding on that slot (#11784 R11784-8).
-                hotbarBindings.Remove(action.ToSlot);
+                ClearExplicitBinding(action.ToSlot);
             }
             Settle(name, outcome, wasRefused);
             return;
@@ -646,22 +724,35 @@ internal sealed class PlayerActionModule : IDisposable
     }
 
     /// <summary>
-    /// Binds a typed non-item entry (<c>formula</c>, <c>action</c>, or <c>technique</c>) to a hotbar
-    /// slot, or clears it with <c>empty</c> (#11785). Bound slots activate through the normal hotbar Use path.
+    /// Binds a typed request (<c>formula</c>, <c>action</c>, <c>technique</c>, <c>item</c>, <c>slot</c>, or
+    /// <c>words</c>/<c>request</c>) to a shared <see cref="Hotbar"/> slot, or clears it with <c>empty</c> (#11785, #12729).
+    /// Sized placement requests (such as <c>place 3x3 floor</c>) are refused explicitly rather than flattened.
     /// </summary>
     internal void BindHotbar(int slot, string kind, string id)
     {
+        EnsureHotbarReady();
         if (slot < 0 || slot >= InventorySlots.HotbarSlots)
         {
             Refuse($"bind: hotbar slot {slot} is out of range");
             return;
         }
 
+        if (WanderingActions.IsSizedPlacementRequest(id))
+        {
+            Refuse($"bind: {WanderingActions.SizedHotbarBindRefusal}");
+            return;
+        }
+
+        int place = slot + 1;
         switch (kind)
         {
             case "empty":
-                hotbarBindings.Remove(slot);
-                Accept($"bind: cleared slot {slot + 1}");
+                explicitBoundSlots.Remove(slot);
+                explicitActionIds.Remove(slot);
+                SharedHotbar.Put(place, null);
+                SyncHotbarPackSlots();
+                SaveHotbarNow();
+                Accept($"bind: cleared slot {place}");
                 return;
 
             case "formula":
@@ -673,8 +764,8 @@ internal sealed class PlayerActionModule : IDisposable
 
                 if (string.Equals(id, "composed", StringComparison.Ordinal))
                 {
-                    hotbarBindings[slot] = new HotbarSlotBinding(slot, "formula", "composed", Casting.Composed.Label, "formula");
-                    Accept($"bind: {Casting.Composed.Label} bound to slot {slot + 1}");
+                    SetExplicitBinding(slot, new Asked("formula", To: "composed"));
+                    Accept($"bind: {Casting.Composed.Label} bound to slot {place}");
                     return;
                 }
 
@@ -685,28 +776,31 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
-                hotbarBindings[slot] = new HotbarSlotBinding(slot, "formula", formula.Id, formula.Label, "formula");
-                Accept($"bind: {formula.Label} bound to slot {slot + 1}");
+                SetExplicitBinding(slot, new Asked("formula", To: formula.Id));
+                Accept($"bind: {formula.Label} bound to slot {place}");
                 return;
 
             case "action":
-                string? actionLabel = id switch
+                (Asked? actionAsked, string? actionLabel) = id switch
                 {
-                    "rest" => "Rest",
-                    "enter" => "Enter Cave",
-                    "leave" => "Leave Cave",
-                    "undo" => "Undo Build",
-                    "light" => "Place Light",
-                    _ => null,
+                    "rest" => (new Asked("rest"), "Rest"),
+                    "enter" => (new Asked("enter"), "Enter Cave"),
+                    "leave" => (new Asked("leave"), "Leave Cave"),
+                    "undo" => (new Asked("undo"), "Undo Build"),
+                    "light" => (new Asked("place-torch"), "Place Light"),
+                    "place-torch" => (new Asked("place-torch"), "Place Torch"),
+                    "ready-weapon" => (new Asked("ready-weapon"), "Ready Weapon"),
+                    "cast" => (new Asked("cast"), "Cast Formula"),
+                    _ => ((Asked?)null, (string?)null),
                 };
-                if (actionLabel is null)
+                if (actionAsked is not Asked resolvedAction || actionLabel is null)
                 {
                     Refuse($"bind: unknown field action \"{id}\"");
                     return;
                 }
 
-                hotbarBindings[slot] = new HotbarSlotBinding(slot, "action", id, actionLabel, "action");
-                Accept($"bind: {actionLabel} bound to slot {slot + 1}");
+                SetExplicitBinding(slot, resolvedAction, uiActionId: id);
+                Accept($"bind: {actionLabel} bound to slot {place}");
                 return;
 
             case "technique":
@@ -721,8 +815,37 @@ internal sealed class PlayerActionModule : IDisposable
                     return;
                 }
 
-                hotbarBindings[slot] = new HotbarSlotBinding(slot, "technique", id, techniqueLabel, "technique");
-                Accept($"bind: {techniqueLabel} bound to slot {slot + 1}");
+                SetExplicitBinding(slot, new Asked("technique", To: id));
+                Accept($"bind: {techniqueLabel} bound to slot {place}");
+                return;
+
+            case "item":
+                if (!ItemCatalog.TryFind(id, out CatalogItem item))
+                {
+                    Refuse($"bind: unknown item \"{id}\"");
+                    return;
+                }
+
+                SetExplicitBinding(slot, new Asked("use-item", To: item.Id));
+                Accept($"bind: {item.Name} bound to slot {place}");
+                return;
+
+            case "slot":
+                if (!int.TryParse(id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int packSlot)
+                    || !InventorySlots.IsSlot(packSlot))
+                {
+                    Refuse($"bind: pack slot \"{id}\" is out of range");
+                    return;
+                }
+
+                SetExplicitBinding(slot, new Asked("use-slot", Much: packSlot + 1));
+                Accept($"bind: pack slot {packSlot + 1} bound to slot {place}");
+                return;
+
+            case "words":
+            case "request":
+                if (BindHotbarWords(slot, id))
+                    return;
                 return;
 
             default:
@@ -730,6 +853,270 @@ internal sealed class PlayerActionModule : IDisposable
                 return;
         }
     }
+
+    /// <summary>Binds a typed words request to a hotbar slot; explicitly refuses sized placement requests (#12729).</summary>
+    internal bool BindHotbarWords(int slot, string words)
+    {
+        EnsureHotbarReady();
+        if (slot < 0 || slot >= InventorySlots.HotbarSlots)
+        {
+            Refuse($"bind: hotbar slot {slot} is out of range");
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(words))
+        {
+            Refuse("bind: request cannot be empty");
+            return false;
+        }
+
+        if (WanderingActions.IsSizedPlacementRequest(words))
+        {
+            Refuse($"bind: {WanderingActions.SizedHotbarBindRefusal}");
+            return false;
+        }
+
+        if (Unified.Catalog.Read(words.Trim()) is not Asked parsed)
+        {
+            Refuse($"bind: unknown request \"{words.Trim()}\"");
+            return false;
+        }
+
+        SetExplicitBinding(slot, parsed);
+        Accept($"bind: {parsed} bound to slot {slot + 1}");
+        return true;
+    }
+
+    /// <summary>Saves the current explicit hotbar bindings and chosen slot via <see cref="SaveManifest.PlayerHotbar"/> (#12729).</summary>
+    internal bool SaveHotbarNow()
+    {
+        hotbarDirty = false;
+        if (hotbarSaveSlot is null || hotbar is null) return false;
+        Asked?[] savedPlaces = new Asked?[InventorySlots.HotbarSlots];
+        for (int s = 0; s < InventorySlots.HotbarSlots; s++)
+        {
+            savedPlaces[s] = explicitBoundSlots.Contains(s) ? hotbar[s + 1] : null;
+        }
+        return hotbarSaveSlot.Save(new HotbarState(savedPlaces, inventory.Selected + 1));
+    }
+
+    /// <summary>Reloads saved hotbar bindings from <see cref="SaveManifest.PlayerHotbar"/> (for save/load round-trip checks, #12729).</summary>
+    internal void RestoreHotbarNow()
+    {
+        hotbar = CreateHotbar();
+        PublishActionsSnapshot();
+    }
+
+    private void EnsureHotbarReady() => _ = SharedHotbar;
+
+    private Hotbar CreateHotbar()
+    {
+        explicitBoundSlots.Clear();
+        explicitActionIds.Clear();
+        HotbarState? restored = hotbarSaveSlot?.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: HotbarState saved }
+            ? saved
+            : null;
+        Hotbar bar = new(InventorySlots.HotbarSlots, ExecuteHotbarAsked, WouldRefuseHotbarAsked, restored)
+        {
+            GoesInHand = IsHeldGearRequest,
+            DoesAtOnce = (asked, lot) => hotbarMode switch
+            {
+                HotbarUseMode.ActAtOnce => true,
+                HotbarUseMode.ChooseFirst => false,
+                _ => !IsHeldGearRequest(asked, lot),
+            },
+        };
+
+        if (restored is not null)
+        {
+            for (int s = 0; s < Math.Min(InventorySlots.HotbarSlots, restored.Places.Count); s++)
+            {
+                if (restored.Places[s] is Asked bound)
+                {
+                    explicitBoundSlots.Add(s);
+                    if (string.Equals(bound.Do, "place-torch", StringComparison.OrdinalIgnoreCase))
+                        explicitActionIds[s] = "place-torch";
+                }
+            }
+
+            if (restored.Chosen is int chosen && chosen is >= 1 and <= InventorySlots.HotbarSlots)
+            {
+                inventory.Select(chosen - 1, 0);
+            }
+        }
+
+        hotbar = bar;
+        SyncHotbarPackSlots();
+        return bar;
+    }
+
+    private void SetExplicitBinding(int slot, Asked asked, string? uiActionId = null)
+    {
+        explicitBoundSlots.Add(slot);
+        if (uiActionId is not null) explicitActionIds[slot] = uiActionId;
+        else explicitActionIds.Remove(slot);
+        SharedHotbar.Put(slot + 1, asked);
+        SaveHotbarNow();
+    }
+
+    private void ClearExplicitBinding(int slot)
+    {
+        if (!InventorySlots.IsHotbar(slot)) return;
+        bool removed = explicitBoundSlots.Remove(slot);
+        explicitActionIds.Remove(slot);
+        if (removed)
+        {
+            SyncHotbarPackSlots();
+            SaveHotbarNow();
+        }
+    }
+
+    private void OnInventorySlotsChanged()
+    {
+        if (hotbar is null) return;
+        SyncHotbarPackSlots();
+    }
+
+    private void SyncHotbarPackSlots()
+    {
+        if (hotbar is null) return;
+        HashSet<int> occupiedHotbar = [];
+        foreach (SlotContents contents in inventory.Held())
+        {
+            if (InventorySlots.IsHotbar(contents.Slot))
+                occupiedHotbar.Add(contents.Slot);
+        }
+
+        bool clearedAnyExplicit = false;
+        for (int s = 0; s < InventorySlots.HotbarSlots; s++)
+        {
+            int place = s + 1;
+            if (explicitBoundSlots.Contains(s))
+            {
+                // If an item landed in a bound hotbar slot anyway (full pack or explicit drop), the item takes over so nothing ever hides behind a binding (#12729).
+                if (occupiedHotbar.Contains(s))
+                {
+                    explicitBoundSlots.Remove(s);
+                    explicitActionIds.Remove(s);
+                    hotbar.Put(place, new Asked("use-slot", Much: place));
+                    clearedAnyExplicit = true;
+                }
+            }
+            else
+            {
+                Asked? desired = occupiedHotbar.Contains(s) ? new Asked("use-slot", Much: place) : null;
+                if (!Equals(hotbar[place], desired))
+                {
+                    hotbar.Put(place, desired);
+                }
+            }
+        }
+
+        if (clearedAnyExplicit)
+        {
+            hotbarDirty = true;
+        }
+    }
+
+    private bool PressHotbarSlot(int slot0)
+    {
+        if (!InventorySlots.IsHotbar(slot0)) return false;
+        SyncHotbarPackSlots();
+        int place = slot0 + 1;
+        Asked? atPlace = SharedHotbar[place];
+        bool isHeldGear = atPlace is Asked heldReq && IsHeldGearRequest(heldReq, null);
+        bool acted = false;
+        long beforeTotal = applied + refused;
+
+        Refusal? refusal = SharedHotbar.Press(place);
+        inventory.Select(slot0, 0);
+        hotbarDirty = true;
+
+        // ByKind default: pressing a held weapon/tool puts it straight into the player's hand (#12729).
+        if (hotbarMode == HotbarUseMode.ByKind && isHeldGear && atPlace is Asked gearAsked)
+        {
+            ExecuteHotbarAsked(gearAsked);
+            acted = true;
+        }
+        else if (refusal is Refusal why && applied + refused == beforeTotal && atPlace is not null)
+        {
+            Refuse(why.Why);
+            acted = true;
+        }
+        else if (applied + refused > beforeTotal)
+        {
+            acted = true;
+        }
+
+        return acted;
+    }
+
+    private void GoHotbar(int steps)
+    {
+        SyncHotbarPackSlots();
+        EnsureHotbarChosenSynced();
+        SharedHotbar.Go(steps);
+        int next = (SharedHotbar.Chosen ?? 1) - 1;
+        inventory.Select(next, 0);
+        hotbarDirty = true;
+    }
+
+    private void SelectHotbarSlot(int slot0)
+    {
+        if (!InventorySlots.IsHotbar(slot0)) return;
+        SyncHotbarPackSlots();
+        inventory.Select(slot0, 0);
+        EnsureHotbarChosenSynced();
+        hotbarDirty = true;
+    }
+
+    private void EnsureHotbarChosenSynced()
+    {
+        int want = inventory.Selected + 1;
+        if (SharedHotbar.Chosen == want) return;
+        int current = SharedHotbar.Chosen ?? 1;
+        int delta = want - current;
+        if (SharedHotbar.Chosen is null)
+        {
+            SharedHotbar.Go(want);
+        }
+        else if (delta != 0)
+        {
+            SharedHotbar.Go(delta);
+        }
+    }
+
+    private bool IsHeldGearRequest(Asked asked, RustyWorlds.Handling.Lot? _)
+    {
+        CatalogItem? item = ResolveItemForAsked(asked);
+        return item?.Gear is { Slot: EquipmentSlot.MainHand or EquipmentSlot.OffHand };
+    }
+
+    private CatalogItem? ResolveItemForAsked(Asked asked)
+    {
+        if (string.Equals(asked.Do, "use-slot", StringComparison.OrdinalIgnoreCase))
+        {
+            int slot0 = Math.Max(0, (int)Math.Round(asked.Much ?? 1d) - 1);
+            return inventory.Held().FirstOrDefault(c => c.Slot == slot0) is { Count: > 0 } found ? found.Item : null;
+        }
+        if (string.Equals(asked.Do, "use-item", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(asked.To))
+        {
+            return ItemCatalog.TryFind(asked.To, out CatalogItem item) ? item : null;
+        }
+        return null;
+    }
+
+    private void ExecuteHotbarAsked(Asked asked)
+    {
+        long before = applied + refused;
+        Refusal? refusal = Unified.Catalog.Ask(asked);
+        if (refusal is Refusal why && applied + refused == before)
+        {
+            Refuse(why.Why);
+        }
+    }
+
+    private Refusal? WouldRefuseHotbarAsked(Asked asked) => Unified.Catalog.WouldRefuse(asked);
 
     private IReadOnlyList<HotbarBindOption> SnapshotBindableEntries()
     {
@@ -747,158 +1134,406 @@ internal sealed class PlayerActionModule : IDisposable
         options.Add(new HotbarBindOption("action", "enter", "Action: Enter Cave"));
         options.Add(new HotbarBindOption("action", "leave", "Action: Leave Cave"));
         options.Add(new HotbarBindOption("action", "undo", "Action: Undo Build"));
+        options.Add(new HotbarBindOption("action", "ready-weapon", "Action: Ready Weapon"));
         options.Add(new HotbarBindOption("technique", "steady", "Technique: Steady Footing"));
         return options;
     }
 
     private IReadOnlyList<HotbarSlotBinding> SnapshotHotbarBindings()
     {
-        if (hotbarBindings.Count == 0) return [];
-        List<HotbarSlotBinding> list = new(hotbarBindings.Count);
-        foreach (HotbarSlotBinding binding in hotbarBindings.Values.OrderBy(b => b.Slot))
+        EnsureHotbarReady();
+        SyncHotbarPackSlots();
+        if (!hotbarVisible)
         {
-            if (binding.Kind == "formula")
+            // While the hotbar is hidden, never run Hotbar.Look per-slot refusal checks (#12729).
+            return [];
+        }
+
+        List<HotbarSlotBinding> list = new(InventorySlots.HotbarSlots);
+        IReadOnlyList<SlotContents> held = inventory.Held();
+        for (int slot = 0; slot < InventorySlots.HotbarSlots; slot++)
+        {
+            HotbarPlace looked = SharedHotbar.Look(slot + 1);
+            hotbarLookEvaluations++;
+            if (looked.Asks is not Asked asked) continue;
+
+            bool usable = looked.WhyNot is null;
+            string refusal = looked.WhyNot?.Why ?? string.Empty;
+
+            if (!explicitBoundSlots.Contains(slot))
             {
-                bool ready = Casting is not null;
-                string label = binding.Id == "composed" && Casting is not null ? Casting.Composed.Label : binding.Label;
-                list.Add(binding with { Label = label, Usable = ready, Refusal = ready ? string.Empty : "Casting is not ready" });
+                SlotContents? contents = held.FirstOrDefault(c => c.Slot == slot) is { Count: > 0 } occupied ? occupied : null;
+                if (contents is not SlotContents itemSlot) continue;
+                list.Add(new HotbarSlotBinding(
+                    slot,
+                    "item",
+                    itemSlot.Item.Id,
+                    itemSlot.Item.Name,
+                    UseLabel(itemSlot.Item.Use),
+                    itemSlot.Count,
+                    usable,
+                    refusal));
+                continue;
             }
-            else if (binding.Kind == "action")
-            {
-                (bool usable, string why) = binding.Id switch
-                {
-                    "light" => inventory.Count(ItemCatalog.Torch) > 0 ? (true, string.Empty) : (false, "Carrying no torch"),
-                    _ => (true, string.Empty),
-                };
-                list.Add(binding with { Usable = usable, Refusal = why });
-            }
-            else
-            {
-                list.Add(binding);
-            }
+
+            list.Add(DescribeExplicitBinding(slot, asked, held, usable, refusal));
         }
 
         return list;
     }
 
-    /// <summary>
-    /// Uses what the selected hotbar slot holds: a bound formula/action/technique activates directly;
-    /// otherwise food is eaten and a bandage applied from that slot, and a torch is placed as a light.
-    /// </summary>
-    private void UseSelected() => UseSlot(inventory.Selected);
+    private HotbarSlotBinding DescribeExplicitBinding(int slot, Asked asked, IReadOnlyList<SlotContents> held, bool usable, string refusal)
+    {
+        if (string.Equals(asked.Do, "formula", StringComparison.OrdinalIgnoreCase))
+        {
+            string id = asked.To ?? "composed";
+            string label = id == "composed" && Casting is not null
+                ? Casting.Composed.Label
+                : Casting?.Formulas.FirstOrDefault(f => string.Equals(f.Id, id, StringComparison.Ordinal))?.Label ?? id;
+            return new HotbarSlotBinding(slot, "formula", id, label, "formula", 0, usable, refusal);
+        }
+
+        if (string.Equals(asked.Do, "technique", StringComparison.OrdinalIgnoreCase))
+        {
+            string id = asked.To ?? "steady";
+            string label = id == "steady" ? "Steady Footing" : id;
+            return new HotbarSlotBinding(slot, "technique", id, label, "technique", 0, usable, refusal);
+        }
+
+        if (string.Equals(asked.Do, "use-item", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(asked.To)
+            && ItemCatalog.TryFind(asked.To, out CatalogItem namedItem))
+        {
+            int count = inventory.Count(namedItem);
+            return new HotbarSlotBinding(slot, "item", namedItem.Id, namedItem.Name, UseLabel(namedItem.Use), count, usable, refusal);
+        }
+
+        if (string.Equals(asked.Do, "use-slot", StringComparison.OrdinalIgnoreCase))
+        {
+            int targetSlot = Math.Max(0, (int)Math.Round(asked.Much ?? 1d) - 1);
+            if (held.FirstOrDefault(c => c.Slot == targetSlot) is { Count: > 0 } found)
+            {
+                return new HotbarSlotBinding(slot, "item", found.Item.Id, found.Item.Name, UseLabel(found.Item.Use), found.Count, usable, refusal);
+            }
+            return new HotbarSlotBinding(slot, "action", $"slot-{targetSlot + 1}", $"Pack {targetSlot + 1}", "action", 0, false, "Slot is empty");
+        }
+
+        string actionId = explicitActionIds.TryGetValue(slot, out string? savedId) ? savedId : asked.Do;
+        string actionLabel = actionId switch
+        {
+            "rest" => "Rest",
+            "enter" => "Enter Cave",
+            "leave" => "Leave Cave",
+            "undo" => "Undo Build",
+            "light" => "Place Light",
+            "place-torch" => "Place Torch",
+            "ready-weapon" => "Ready Weapon",
+            "cast" => "Cast Formula",
+            _ => actionId,
+        };
+        return new HotbarSlotBinding(slot, "action", actionId, actionLabel, "action", 0, usable, refusal);
+    }
+
+    private static string UseLabel(ItemUse use) => use switch
+    {
+        ItemUse.Food => "food",
+        ItemUse.Healing => "healing",
+        ItemUse.Light => "light",
+        ItemUse.Equipment => "equipment",
+        _ => "material",
+    };
+
+    /// <summary>Uses what the selected hotbar slot holds through shared <see cref="RustyWorlds.Hotbars.Hotbar"/>.</summary>
+    private void UseSelected()
+    {
+        EnsureHotbarReady();
+        SyncHotbarPackSlots();
+        EnsureHotbarChosenSynced();
+        if (SharedHotbar[inventory.Selected + 1] is null)
+        {
+            Refuse("use: the selected slot is empty");
+            return;
+        }
+        long before = applied + refused;
+        if (SharedHotbar.Use() is Refusal refusal && applied + refused == before)
+        {
+            Refuse(refusal.Why);
+        }
+    }
 
     private void UseSlot(int slot)
     {
-        if (hotbarBindings.TryGetValue(slot, out HotbarSlotBinding bound))
+        EnsureHotbarReady();
+        SyncHotbarPackSlots();
+        if (!InventorySlots.IsHotbar(slot))
         {
-            ActivateBinding(bound);
+            ExecutePackOrHotbarSlot(slot);
             return;
         }
 
         if (slot != inventory.Selected)
         {
             inventory.Select(slot, 0);
+            EnsureHotbarChosenSynced();
         }
 
-        if (inventory.SelectedContents is not SlotContents held)
+        if (SharedHotbar[slot + 1] is not Asked asked)
         {
             Refuse("use: the selected slot is empty");
             return;
         }
 
-        switch (held.Item.Use)
+        ExecuteHotbarAsked(asked);
+    }
+
+    private string ExecutePackOrHotbarSlot(int slot)
+    {
+        if (inventory.Held().FirstOrDefault(c => c.Slot == slot) is not { Count: > 0 } held)
+        {
+            Refuse("use: the selected slot is empty");
+            return "the selected slot is empty";
+        }
+
+        return ExecuteCarriedItem(held.Item, held.Slot);
+    }
+
+    private string? WouldRefusePackOrHotbarSlot(int slot)
+    {
+        if (inventory.Held().FirstOrDefault(c => c.Slot == slot) is not { Count: > 0 } held)
+            return "Selected slot is empty";
+        return WouldRefuseCarriedItem(held.Item, carryingItem: true);
+    }
+
+    private string ExecuteNamedItem(string itemId)
+    {
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item))
+        {
+            Refuse($"use: \"{itemId}\" is not an item");
+            return $"\"{itemId}\" is not an item";
+        }
+
+        // If the named item is already equipped in MainHand/OffHand, ready it cleanly!
+        if (item.Gear is GearProfile gear && inventory.Equipped().Any(e => e.Slot == gear.Slot && e.Item == item))
+        {
+            if (gear.Slot == EquipmentSlot.MainHand && combat is not null && !combat.WeaponReady)
+            {
+                combat.ToggleWeaponReady();
+            }
+            Accept($"use: readied {item.Name}");
+            return $"readied {item.Name}";
+        }
+
+        // Pick highest spend-rank slot holding this item (pack before hotbar) for consumables, or first slot for gear.
+        SlotContents? found = inventory.Held()
+            .Where(c => c.Item == item && c.Count > 0)
+            .OrderBy(c => InventorySlots.SpendRank(c.Slot))
+            .FirstOrDefault();
+        if (found is not { Count: > 0 } carried)
+        {
+            Refuse($"use: carrying no {item.Id}");
+            return $"carrying no {item.Id}";
+        }
+
+        return ExecuteCarriedItem(item, carried.Slot);
+    }
+
+    private string? WouldRefuseNamedItem(string itemId)
+    {
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item))
+            return $"Unknown item \"{itemId}\"";
+        bool equipped = item.Gear is GearProfile gear && inventory.Equipped().Any(e => e.Slot == gear.Slot && e.Item == item);
+        bool carried = equipped || inventory.Count(item) > 0;
+        return WouldRefuseCarriedItem(item, carried);
+    }
+
+    private string ExecuteCarriedItem(CatalogItem item, int fromSlot)
+    {
+        if (item.Gear is GearProfile gear)
+        {
+            long refusedBefore = inventory.Refused;
+            string outcome = inventory.Equip(fromSlot, gear.Slot);
+            Settle("equip", outcome, inventory.Refused > refusedBefore);
+            return outcome;
+        }
+
+        switch (item.Use)
         {
             case ItemUse.Food or ItemUse.Healing:
                 long refusedBefore = inventory.Refused;
-                Settle("use", inventory.Use(held.Item.Id, held.Slot), inventory.Refused > refusedBefore);
-                return;
+                string outcome = inventory.Use(item.Id, fromSlot);
+                Settle("use", outcome, inventory.Refused > refusedBefore);
+                return outcome;
             case ItemUse.Light:
                 TerrainPick aim = player.Aim();
                 if (aim.Outcome != TerrainPickOutcome.Picked)
                 {
                     Refuse("use: nothing within reach to place the torch on");
-                    return;
+                    return "nothing within reach to place the torch on";
                 }
 
                 long builtBefore = Built;
-                PlaceLight(aim.Adjacent, held.Slot);
+                PlaceLight(aim.Adjacent, fromSlot);
                 if (Built > builtBefore)
                 {
-                    Accept($"use: placed a torch at {aim.Adjacent.X},{aim.Adjacent.Y},{aim.Adjacent.Z}");
+                    string placed = $"use: placed a torch at {aim.Adjacent.X},{aim.Adjacent.Y},{aim.Adjacent.Z}";
+                    Accept(placed);
                     cues.RaiseAt(Cue.Place, frame.ToLocal(aim.Adjacent.X + CellCentre, aim.Adjacent.Y + CellCentre, aim.Adjacent.Z + CellCentre));
-                    return;
+                    return placed;
                 }
 
                 Refuse(build.Feedback.Message);
-                return;
+                return build.Feedback.Message;
             default:
-                Refuse($"use: {held.Item.Name.ToLowerInvariant()} is for crafting, not using");
-                return;
+                string why = $"use: {item.Name.ToLowerInvariant()} is for crafting, not using";
+                Refuse(why);
+                return why;
         }
     }
 
-    private void ActivateBinding(HotbarSlotBinding binding)
+    private string? WouldRefuseCarriedItem(CatalogItem item, bool carryingItem)
     {
-        if (binding.Kind == "formula")
+        if (!carryingItem)
+            return $"Carrying no {item.Name.ToLowerInvariant()}";
+        if (item.Gear is not null)
+            return null;
+        return item.Use switch
         {
-            if (Casting is null)
-            {
-                Refuse("formula: casting is not ready");
-                return;
-            }
+            ItemUse.Healing when player.Vitals.State.Health >= player.Vitals.MaximumHealth => "already at full health",
+            ItemUse.Food or ItemUse.Healing or ItemUse.Light => null,
+            _ => $"{item.Name} is for crafting, not using",
+        };
+    }
 
-            string outcome = binding.Id == "composed" ? Casting.Cast() : Casting.CastFormula(binding.Id);
-            if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"formula: {outcome}");
-            else Accept($"formula: {outcome}");
-            return;
+    private string ExecuteBoundFormula(string id)
+    {
+        if (Casting is null)
+        {
+            Refuse("formula: casting is not ready");
+            return "casting is not ready";
         }
 
-        if (binding.Kind == "action")
+        string outcome = id == "composed" ? Casting.Cast() : Casting.CastFormula(id);
+        if (outcome.StartsWith("refused", StringComparison.Ordinal)) Refuse($"formula: {outcome}");
+        else Accept($"formula: {outcome}");
+        return outcome;
+    }
+
+    private string? WouldRefuseBoundFormula(string id)
+    {
+        if (Casting is null) return "Casting is not ready";
+        if (id != "composed" && !Casting.Formulas.Any(f => string.Equals(f.Id, id, StringComparison.Ordinal)))
+            return $"Unknown formula \"{id}\"";
+        return null;
+    }
+
+    private string ExecuteBoundTechnique(string id)
+    {
+        if (string.Equals(id, "steady", StringComparison.Ordinal))
         {
-            switch (binding.Id)
-            {
-                case "rest":
-                case "enter":
-                case "leave":
-                case "undo":
-                    AskShared(binding.Id);
-                    return;
-                case "light":
-                    if (inventory.Count(ItemCatalog.Torch) <= 0)
-                    {
-                        Refuse("light: carrying no torch");
-                        return;
-                    }
+            (bool ok, string msg) = player.SteadyFooting();
+            if (ok) Accept(msg);
+            else Refuse(msg);
+            return msg;
+        }
+        string why = $"use: unknown technique \"{id}\"";
+        Refuse(why);
+        return why;
+    }
 
-                    TerrainPick aim = player.Aim();
-                    if (aim.Outcome != TerrainPickOutcome.Picked)
-                    {
-                        Refuse("light: nothing within reach to aim at");
-                        return;
-                    }
+    private static string? WouldRefuseBoundTechnique(string id) =>
+        string.Equals(id, "steady", StringComparison.Ordinal) ? null : $"Unknown technique \"{id}\"";
 
-                    long builtBefore = Built;
-                    PlaceLight(aim.Adjacent);
-                    if (Built > builtBefore) Accept(build.Feedback.Message, Cue.Place);
-                    else Refuse(build.Feedback.Message);
-                    return;
-            }
+    /// <summary>
+    /// Unified building placement handler called identically by the build hammer key (<c>Primary</c> / <c>RT</c>)
+    /// and typed words (<c>place wall</c>, <c>place stone wall</c>, <c>place 3x3 floor</c>, <c>place 4x2 wall</c>, #12729).
+    /// </summary>
+    private string PlaceBuildPieceUnified(SpotPlacementRequest? request)
+    {
+        if (player.Pieces is not BuildPieceModule pieces || player.InSeparateSpace)
+        {
+            const string why = "refused: cannot build pieces here";
+            Refuse(why);
+            return why;
         }
 
-        if (binding.Kind == "technique")
+        PieceKind? kindOverride = null;
+        PieceMaterial? materialOverride = null;
+        int width = 1;
+        int heightOrDepth = 1;
+        Vector3 forward = player.AimForward;
+
+        if (request is SpotPlacementRequest req)
         {
-            if (string.Equals(binding.Id, "steady", StringComparison.Ordinal))
+            if (BuildPieceModule.TryParseKind(req.Kind, out PieceKind parsedKind))
+                kindOverride = parsedKind;
+            if (!string.IsNullOrEmpty(req.Material))
             {
-                (bool ok, string msg) = player.SteadyFooting();
-                if (ok) Accept(msg);
-                else Refuse(msg);
-                return;
+                if (!BuildPieceModule.TryParseMaterial(req.Material, out PieceMaterial parsedMat))
+                {
+                    string why = $"refused: unknown building material \"{req.Material}\"";
+                    Refuse(why);
+                    return why;
+                }
+                materialOverride = parsedMat;
             }
-            Refuse($"use: unknown technique \"{binding.Id}\"");
-            return;
+            width = req.Width;
+            heightOrDepth = req.HeightOrDepth;
+            if (!string.IsNullOrEmpty(req.Direction))
+                forward = player.ResolveDirection(req.Direction);
         }
 
-        Refuse($"use: unsupported binding \"{binding.Kind}\"");
+        BuildPieceModule.BuildPlaceResult result = pieces.TryPlaceFromView(
+            player.LocalEyePosition,
+            forward,
+            kindOverride,
+            materialOverride,
+            width,
+            heightOrDepth);
+        if (result.Succeeded)
+        {
+            Accept(result.Message);
+            return result.Message;
+        }
+
+        string refusedMsg = $"refused: {result.Message}";
+        Refuse(result.Message);
+        return refusedMsg;
+    }
+
+    private string RemoveBuildPieceUnified()
+    {
+        if (player.Pieces is not BuildPieceModule pieces || player.InSeparateSpace)
+        {
+            const string why = "refused: cannot remove pieces here";
+            Refuse(why);
+            return why;
+        }
+
+        BuildPieceModule.BuildPlaceResult result = pieces.TryRemoveFromView(player.LocalEyePosition, player.AimForward);
+        if (result.Succeeded)
+        {
+            Accept(result.Message);
+            return result.Message;
+        }
+
+        string refusedMsg = $"refused: {result.Message}";
+        Refuse(result.Message);
+        return refusedMsg;
+    }
+
+    private string CycleBuildPieceUnified()
+    {
+        if (player.Pieces is not BuildPieceModule pieces) return string.Empty;
+        string msg = pieces.CyclePiece(1);
+        Accept(msg);
+        return msg;
+    }
+
+    private string CycleBuildMaterialUnified()
+    {
+        if (player.Pieces is not BuildPieceModule pieces) return string.Empty;
+        string msg = pieces.CycleMaterial(1);
+        Accept(msg);
+        return msg;
     }
 
     private bool CanUndoBuild => (player.Pieces?.CanUndo ?? false) || build.CanUndo;

@@ -344,7 +344,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             + System.Diagnostics.Stopwatch.GetElapsedTime(0, EngineClock.Ticks - savesAtBegin).TotalMilliseconds;
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
-        actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat);
+        actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat, context.Engine, store, terrain.SaveIdentity);
         feedback = new FeedbackModule(cues, new SoundPlayer(context.Engine), new BurstEmitter(context.Engine, () => terrain.AtlasSprite),
             () => new Surroundings(player.InSeparateSpace, player.HeadSubmerged, WorldClock.Daylight(conditions.Time.DayFraction)),
             player.LocalAhead);
@@ -404,6 +404,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.OpenRadial = RequestRadialOpen;
         actions.OpenScreen = RequestScreenOpen;
         player.WeaponReadyReader = () => combat.WeaponReady;
+        player.BuildingToolHeldReader = () => combat.HasBuildToolInHand;
         player.GatherAimCandidates = GatherAimCandidates;
         player.OnPauseRequested = () => SetPaused(true);
         worldBuilt = true;
@@ -509,6 +510,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.FieldOfViewDegrees = options.FieldOfViewDegrees;
         player.ApplyLookOptions(look);
         player.AimAssist.Strength = options.AimHelpStrength;
+        actions.HotbarMode = options.HotbarUse;
         combat.SetCameraMotion(options.CameraMotion);
         terrain.ViewDistanceChunks = viewDistance;
         terrain.GroundCoverMetres = options.GroundCoverMetres;
@@ -846,6 +848,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.UpdateOptions(update);
         if (HandleTownActions(update)) return ProductUpdateResult.None;
         if (HandleWorldActions(update)) return ProductUpdateResult.None;
+        // Keep shared Hotbar.Look visibility flag synced so usability checks only run while hotbar UI is visible (#12729).
+        actions.HotbarVisible = !OnTitle && !mapOpen && !town.Open;
         if (OnTitle)
         {
             player.SetMenuContext(true);

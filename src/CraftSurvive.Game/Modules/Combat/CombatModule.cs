@@ -81,8 +81,10 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Whether the player currently holds a pickaxe in hand (<see cref="WeaponCatalog.PickaxeId"/>).</summary>
     internal bool HasPickaxeInHand => string.Equals(swing.Equipped.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether the player currently holds a build tool (Step 5 adds BlacksmithHammer building).</summary>
-    internal bool HasBuildToolInHand => false;
+    /// <summary>Whether the player currently holds a build tool in hand (<see cref="WeaponCatalog.BlacksmithHammerId"/> readied, #12729).</summary>
+    internal bool HasBuildToolInHand =>
+        string.Equals(swing.Equipped.Id, WeaponCatalog.BlacksmithHammerId, StringComparison.OrdinalIgnoreCase)
+        && heldView.WeaponReady;
 
     /// <summary>Whether holding primary is actively continuing pickaxe dig swings (<see cref="RustyWorlds.Pressing.PlayerKey.While"/>).</summary>
     internal bool IsHoldingDig => holdDigging;
@@ -183,7 +185,11 @@ internal sealed class CombatModule : IProductModule
         if (swing.Busy)
             swing.Reset();
         if (swing.Select(targetId))
+        {
             heldView.SetWeapon(targetId);
+            if (!string.Equals(targetId, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+                heldView.SetWeaponReady(true);
+        }
     }
 
     /// <summary>HUD status line published on the product projection.</summary>

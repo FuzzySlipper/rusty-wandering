@@ -122,7 +122,7 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
             "select" => new(PlayerActionKind.Select, Size(root, "slot", 0, InventorySlots.HotbarSlots - 1)),
             "bind" => new(PlayerActionKind.Bind, Size(root, "slot", 0, InventorySlots.HotbarSlots - 1),
                 Name: Named(root, "kind"),
-                Other: root.TryGetProperty("id", out _) ? NamedOptional(root, "id") : string.Empty),
+                Other: root.TryGetProperty("id", out _) ? BindIdOptional(root, "id") : string.Empty),
             "drop" => new(PlayerActionKind.Drop, Size(root, "slot", 0, InventorySlots.Count - 1),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),
             "equip" => new(PlayerActionKind.Equip, Size(root, "slot", 0, InventorySlots.Count - 1),
@@ -181,6 +181,24 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
             && text.All(c => char.IsAsciiLetterLower(c) || c == '-' || c == '_')
             ? text
             : throw new FormatException($"A UI action of this kind needs a short lower-case \"{name}\".");
+    }
+
+    /// <summary>An optional hotbar bind target allowing lower-case identifiers, digits, hyphens, underscores, and spaces (e.g. pack slot "9", action "place-torch", or words request, #12729).</summary>
+    private static string BindIdOptional(JsonElement root, string name)
+    {
+        const int MaximumBindIdLength = 64;
+        if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            return string.Empty;
+        if (value.ValueKind != JsonValueKind.String)
+            throw new FormatException($"\"{name}\" must be a string.");
+        string text = value.GetString() ?? string.Empty;
+        if (text.Length == 0) return string.Empty;
+        if (text.Length > MaximumBindIdLength
+            || !text.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-' || c == '_' || c == ' '))
+        {
+            throw new FormatException($"\"{name}\" must be a short lower-case binding identifier.");
+        }
+        return text;
     }
 
     /// <summary>A short lower-case identifier that may be omitted or empty (e.g. when unbinding a hotbar slot).</summary>

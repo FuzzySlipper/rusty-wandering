@@ -191,6 +191,8 @@ internal sealed class ProductHarness : IDisposable
 
     internal void Call(Action<CraftSurviveProduct> action) => host.Call(_ => action(Product));
 
+    internal T Call<T>(Func<CraftSurviveProduct, T> action) => host.Call(_ => action(Product));
+
     internal void Update(params ProductInputEvent[] events)
     {
         host.Call(_ =>

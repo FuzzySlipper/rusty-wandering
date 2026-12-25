@@ -359,6 +359,9 @@ internal static class Step4Runs
             ["climb"] = "climb",
             ["ready-weapon"] = "ready-weapon",
             ["cast"] = "cast",
+            ["build-cycle-piece"] = "build-cycle-piece",
+            ["build-cycle-material"] = "build-cycle-material",
+            ["build-undo"] = "undo",
             ["hotbar-use"] = "hotbar-use",
             ["radial"] = "radial",
             ["pack"] = "screen",
@@ -449,7 +452,7 @@ internal static class Step4Runs
                 $"Control '{action.Name}' has a shared catalog word command or sits on the documented locomotion/UI exception list (#12728)");
         }
 
-        // 3. Audit EVERY action in WanderingActions.Catalog (catches catalog-only actions like rest/talk/enter/leave/place-torch/undo, #12728 R12728-2).
+        // 3. Audit EVERY action in WanderingActions.Catalog (catches catalog-only actions like rest/talk/enter/leave/place-torch/undo, #12728 R12728-2, #12729).
         // Explicit, documented catalog exceptions:
         // - Internal PlayerKey.While / buffer helper pairs owned by another public catalog action (`dig` / `aim-start`).
         HashSet<string> internalHelperCatalogActions = new(StringComparer.Ordinal)
@@ -459,13 +462,6 @@ internal static class Step4Runs
             "dig-hold-end",
             "aim-end",
         };
-        // - Deferred to Step 5 (#12729 BlacksmithHammer build tool): words verbs parse and refuse without a build tool today.
-        HashSet<string> deferredStep5CatalogActions = new(StringComparer.Ordinal)
-        {
-            "place",
-            "place-wall",
-            "place-floor",
-        };
         // - Debug-room only Combat Lab quick weapon rack (`Digit1..Digit4`; controller uses Combat Lab Switch Weapon button).
         HashSet<string> debugOnlyCatalogActions = new(StringComparer.Ordinal)
         {
@@ -473,17 +469,24 @@ internal static class Step4Runs
         };
 
         // Anti-rot check: every documented catalog exception must actually exist in WanderingActions.Catalog.
-        foreach (string name in internalHelperCatalogActions.Concat(deferredStep5CatalogActions).Concat(debugOnlyCatalogActions))
+        foreach (string name in internalHelperCatalogActions.Concat(debugOnlyCatalogActions))
         {
             Check.That(catalogByName.ContainsKey(name),
                 $"Documented catalog exception '{name}' still exists in WanderingActions.Catalog (anti-rot, R12728-2)");
         }
 
-        // Direct gameplay control lookup by catalog word name (including dig -> Primary when holding Pickaxe, talk/enter/leave -> Use).
+        // Direct gameplay control lookup by catalog word name (including dig/build-place/place* -> Primary, build-remove -> Aim, talk/enter/leave -> Use, hotbar actions -> HotbarUse).
         Dictionary<string, InputAction> directControlForCatalogAction = new(StringComparer.Ordinal)
         {
             ["strike"] = WanderingControls.Primary,
             ["dig"] = WanderingControls.Primary,
+            ["build-place"] = WanderingControls.Primary,
+            ["place"] = WanderingControls.Primary,
+            ["place-wall"] = WanderingControls.Primary,
+            ["place-floor"] = WanderingControls.Primary,
+            ["build-remove"] = WanderingControls.Aim,
+            ["build-cycle-piece"] = WanderingControls.BuildCyclePiece,
+            ["build-cycle-material"] = WanderingControls.BuildCycleMaterial,
             ["aim-start"] = WanderingControls.Aim,
             ["use"] = WanderingControls.Use,
             ["climb"] = WanderingControls.Climb,
@@ -491,6 +494,10 @@ internal static class Step4Runs
             ["cast"] = WanderingControls.Cast,
             ["radial"] = WanderingControls.Radial,
             ["hotbar-use"] = WanderingControls.HotbarUse,
+            ["use-slot"] = WanderingControls.HotbarUse,
+            ["use-item"] = WanderingControls.HotbarUse,
+            ["formula"] = WanderingControls.HotbarUse,
+            ["technique"] = WanderingControls.HotbarUse,
             ["talk"] = WanderingControls.Use,
             ["enter"] = WanderingControls.Use,
             ["leave"] = WanderingControls.Use,
@@ -500,7 +507,6 @@ internal static class Step4Runs
         foreach (string catalogName in catalogByName.Keys)
         {
             if (internalHelperCatalogActions.Contains(catalogName)
-                || deferredStep5CatalogActions.Contains(catalogName)
                 || debugOnlyCatalogActions.Contains(catalogName))
             {
                 continue;

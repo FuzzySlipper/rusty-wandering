@@ -214,24 +214,22 @@ internal static class HotbarAndPackRuns
         Check.Equal(0, session.Inventory.Count(ItemCatalog.Bandage), "all 3 bandages accounted for");
 
         // 4. Food (meat +12, ration +40) restores satiety from hungry state.
+        // Step 5 (#12729): Under Patch's settled ByKind default, pressing a hotbar digit on a consumable acts at once!
         stage.Call(_ => session.Survival.Set(30d, SurvivalRules.MaximumBreathSeconds));
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released)); // slot 1 = meat
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released)); // slot 1 = meat (acts at once)
         rec.Line(step++, "eat-meat", null, Snapshot());
         Check.That(Math.Abs(session.Survival.State.Satiety - 42d) < 0.01d && session.Inventory.Count(ItemCatalog.Meat) == 1,
             "eating meat restores +12 satiety and consumes 1 meat");
 
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released)); // slot 2 = ration
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released)); // slot 2 = ration (acts at once)
         rec.Line(step++, "eat-ration", null, Snapshot());
         Check.That(Math.Abs(session.Survival.State.Satiety - 82d) < 0.01d && session.Inventory.Count(ItemCatalog.Ration) == 1,
             "eating ration restores +40 satiety and consumes 1 ration");
 
         // 5. Torch placement: refused & kept when aiming at sky (no surface), placed & spent when aiming at ground (#8603).
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit4, InputEdge.Released)); // slot 3 = torch
         stage.Call(_ => session.Player.LookTo(0d, 1.35d)); // Looking straight up at the sky
         session.StepPlay(); // Update AimForward
-        session.StepPlay(InputEvents.Key(KeyboardControl.KeyR, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyR, InputEdge.Released));
+        session.StepPlay(InputEvents.Key(KeyboardControl.Digit4, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit4, InputEdge.Released)); // slot 3 = torch (acts at once -> refused)
         rec.Line(step++, "torch-no-surface-refused", null, Snapshot());
         Check.Equal(2, session.Inventory.Count(ItemCatalog.Torch), "torch kept when no surface is aimed (#8603)");
         Check.Equal(0L, session.Build.EntitiesPlaced, "no light entity placed when aiming at sky");
@@ -262,8 +260,8 @@ internal static class HotbarAndPackRuns
         Check.That(session.Actions.Readout().Contains("selected slot is empty", StringComparison.Ordinal),
             "empty hotbar slot refuses cleanly");
 
-        // Step 2 (#12727): updated from 98B1E7B24947E065 -> E2B0A41EDFDDF5B3 because a new game's starting
-        // pack now carries Pickaxe (slot 9) and BlacksmithHammer (slot 10) in pack slots.
-        rec.End("E2B0A41EDFDDF5B3");
+        // Step 2 (#12727): 98B1E7B24947E065 -> E2B0A41EDFDDF5B3 (starting pack Pickaxe + BlacksmithHammer).
+        // Step 5 (#12729): E2B0A41EDFDDF5B3 -> F9D54D9A52A90B14 (Patch's settled shared Hotbar ByKind/DoesAtOnce default: Digit1..4 act at once on consumables).
+        rec.End("F9D54D9A52A90B14");
     }
 }

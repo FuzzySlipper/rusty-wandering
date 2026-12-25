@@ -16,17 +16,18 @@ internal static class WanderingControls
     internal const string Climbing = "climbing";
     internal const string Boat = "boat";
     internal const string Aiming = "aiming";
+    internal const string Building = "building";
     internal const string CombatLab = "combat-lab";
     internal const string MenuOpen = "menu-open";
 
     /// <summary>Every live play context set (excluding menus).</summary>
-    internal static readonly string[] PlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, CombatLab];
+    internal static readonly string[] PlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, Building, CombatLab];
 
     /// <summary>Play sets where Digit1..Digit4 select hotbar slots rather than CombatLab weapons.</summary>
-    internal static readonly string[] NonCombatLabPlaySets = [Afoot, Swimming, Climbing, Boat, Aiming];
+    internal static readonly string[] NonCombatLabPlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, Building];
 
     /// <summary>All declared context sets including menus.</summary>
-    internal static readonly string[] AllSets = [Afoot, Swimming, Climbing, Boat, Aiming, CombatLab, MenuOpen];
+    internal static readonly string[] AllSets = [Afoot, Swimming, Climbing, Boat, Aiming, Building, CombatLab, MenuOpen];
 
     internal const int HotbarSlotCount = 9;
     internal const int CombatLabWeaponSlots = 4;
@@ -65,12 +66,22 @@ internal static class WanderingControls
     internal static readonly InputAction Use = new("use", "Use", KeyboardControl.KeyE, ControllerButton.Button2)
     { Group = "World", Sets = PlaySets };
 
-    // Combat & tools
-    internal static readonly InputAction Primary = new("primary", "Strike / Dig", PointerButton.Primary, ControllerButton.Button7)
+    // Combat & tools (Primary / Secondary follow held item: strike, pickaxe dig, firearm aim, or build hammer place/remove)
+    internal static readonly InputAction Primary = new("primary", "Strike / Dig / Place", PointerButton.Primary, ControllerButton.Button7)
     { SecondKey = KeyboardControl.KeyJ, Group = "Combat", Sets = PlaySets };
 
-    internal static readonly InputAction Aim = new("aim", "Aim", PointerButton.Secondary, ControllerButton.Button6)
+    internal static readonly InputAction Aim = new("aim", "Aim / Remove piece", PointerButton.Secondary, ControllerButton.Button6)
     { Group = "Combat", Sets = PlaySets, Switching = PlayerActionSwitching.Hold };
+
+    // Building context set (active ONLY while holding BlacksmithHammer; zero clash with general play controls, #12729)
+    internal static readonly InputAction BuildCyclePiece = new("build-cycle-piece", "Cycle build piece", KeyboardControl.KeyQ, ControllerButton.Button13)
+    { Group = "Building", Sets = [Building] };
+
+    internal static readonly InputAction BuildCycleMaterial = new("build-cycle-material", "Cycle build material", KeyboardControl.KeyZ, ControllerButton.Button15)
+    { Group = "Building", Sets = [Building] };
+
+    internal static readonly InputAction BuildUndo = new("build-undo", "Undo build", KeyboardControl.Backspace, ControllerButton.Button11)
+    { Group = "Building", Sets = [Building] };
 
     /// <summary>Ready or put away the equipped weapon (#11308: moved from KeyX to KeyV to resolve KeyX clash).</summary>
     internal static readonly InputAction ReadyWeapon = new("ready-weapon", "Ready / Put away weapon", KeyboardControl.KeyV)
@@ -140,6 +151,7 @@ internal static class WanderingControls
         Jump, Crouch, Sprint, Climb, Impulse,
         Use,
         Primary, Aim, ReadyWeapon, Cast,
+        BuildCyclePiece, BuildCycleMaterial, BuildUndo,
         .. HotbarSlots,
         .. CombatLabWeapons,
         HotbarPrev, HotbarNext, HotbarUse,
@@ -164,9 +176,11 @@ internal static class WanderingControls
         bool aiming,
         bool climbing,
         bool aboard,
-        bool swimming) =>
+        bool swimming,
+        bool building = false) =>
         menuOpen ? MenuOpen
         : inCombatLab ? CombatLab
+        : building ? Building
         : aiming ? Aiming
         : climbing ? Climbing
         : aboard ? Boat
