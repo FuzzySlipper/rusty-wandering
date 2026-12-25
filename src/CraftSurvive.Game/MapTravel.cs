@@ -174,6 +174,12 @@ public sealed partial class CraftSurviveProduct
                 if (pendingEvent is not null) throw new FormatException("Answer the event first.");
                 if (!party.Begin()) throw new FormatException("Plan a route first.");
                 encounter.Settled();
+                if (StillAfterPlayer)
+                {
+                    worldMessage = $"{SlipAway()} {party.Last}";
+                    return;
+                }
+
                 break;
             case "pause":
                 party.Pause();

@@ -226,10 +226,16 @@ public sealed partial class CraftSurviveProduct
         if (encounter.Now.Hunters > 0) creatures.Ambush(encounter.Now.Hunters);
     }
 
+    /// <summary>
+    /// Whether anything of the journey's fight is still after the player, or on its way to them: searching counts, the dead and
+    /// those who have given up do not (#12752). It stands still while the map is open, as the creatures do.
+    /// </summary>
+    private bool StillAfterPlayer => encounter.Now.Hunters > 0;
+
     /// <summary>The journey's fight goes on while any of its creatures is after the player.</summary>
     private void FollowFight()
     {
-        if (encounter.Now.Hunters == 0) return;
+        if (!StillAfterPlayer) return;
         encounter.Set(TravelEncounter.None with { Hunters = creatures.AmbushLeft });
     }
 
@@ -272,8 +278,7 @@ public sealed partial class CraftSurviveProduct
         switch (choice)
         {
             case TravelEvents.Evade:
-                LoseHours(TravelEvents.EvadeHours);
-                worldMessage = FormattableString.Invariant($"Slipped away, losing {TravelEvents.EvadeHours:F0} hours.");
+                worldMessage = SlipAway();
                 break;
             case TravelEvents.Divert when discoveredPlace is { } place:
                 PlanTravel(place.Position, place.Name);
@@ -309,6 +314,23 @@ public sealed partial class CraftSurviveProduct
         // Answered events let the journey carry on. Without a route the party waits where it stopped.
         if (party.Begin()) encounter.Settled();
     }
+
+    /// <summary>
+    /// The party gets away from an encounter, for the same hours whether that is its answer or it sets out while something is
+    /// still after the player (#12752). Returns what to say of it.
+    /// </summary>
+    private string SlipAway()
+    {
+        encounter.Over();
+        creatures.SlipFromAmbush();
+        LoseHours(TravelEvents.EvadeHours);
+        return FormattableString.Invariant($"Slipped away, losing {TravelEvents.EvadeHours:F0} hours.");
+    }
+
+    /// <summary>What setting out costs just now and why, for the journey panel, or empty: the player reads it before they do.</summary>
+    private string TravelWarning() => StillAfterPlayer
+        ? FormattableString.Invariant($"Something is still after you. Setting out now means slipping away from it, which costs {TravelEvents.EvadeHours:F0} hours.")
+        : "";
 
     /// <summary>Hours spent without progress: the clock, food and fatigue all pay for them.</summary>
     private void LoseHours(double hours)

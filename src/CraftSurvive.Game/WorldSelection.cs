@@ -440,7 +440,7 @@ public sealed partial class CraftSurviveProduct
         lastPlaceSamplePos = from;
         ui.PublishMap(new(mapOpen, map.Configuration.Seed.ToString(CultureInfo.InvariantCulture), map.Configuration.Size,
             sites, worldMessage, worlds.Current.Generation, TravelStatus(), TravelPhase, TravelSupplies(), TravelEventFacts(), travelSpeed,
-            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName, Preparing: worlds.Preparing));
+            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName, Preparing: worlds.Preparing, Warning: TravelWarning()));
     }
 
     private const float LivePlaceResampleMetres = 8f;

@@ -1308,6 +1308,14 @@ internal sealed partial class CreatureModule : IProductModule
     /// <summary>How many creatures of an ambush are still to come or still after the player (#12752).</summary>
     internal int AmbushLeft => ambushWaiting + ambushers.Count;
 
+    /// <summary>The player has slipped away from an ambush (#12752): who was to come stays away, and who was after them is left behind.</summary>
+    internal void SlipFromAmbush()
+    {
+        ambushWaiting = 0;
+        SendHome(ambushers);
+        ambushers.Clear();
+    }
+
     /// <summary>Lets go of the ambushers who are dead, have given up or were left behind.</summary>
     private void FollowAmbushers(Vector3 playerWorld)
     {

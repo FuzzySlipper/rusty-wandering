@@ -92,6 +92,10 @@ export function mountWorld(
   const journeyStatus = doc.createElement('p');
   const journeySupplies = doc.createElement('p');
   journeySupplies.className = 'wy-muted';
+  const journeyWarning = doc.createElement('p');
+  journeyWarning.className = 'wy-status-line';
+  journeyWarning.setAttribute('role', 'status');
+  journeyWarning.hidden = true;
   const travelButtons: Record<string, HTMLButtonElement> = {};
   const journeyRow = doc.createElement('div');
   journeyRow.className = 'wy-world-actions';
@@ -125,7 +129,7 @@ export function mountWorld(
     speedButtons.push(control);
     speedRow.append(control);
   }
-  journey.append(journeyStatus, journeySupplies, journeyRow, speedRow);
+  journey.append(journeyStatus, journeySupplies, journeyWarning, journeyRow, speedRow);
 
   // Travel event card: top-layer paper <dialog> so navigation traps focus cleanly until answered.
   const eventDialog = doc.createElement('dialog');
@@ -187,6 +191,9 @@ export function mountWorld(
     const phase = text(values, 'worldTravelPhase') ?? 'idle';
     journeyStatus.textContent = text(values, 'worldTravel') ?? '';
     journeySupplies.textContent = text(values, 'worldTravelSupplies') ?? '';
+    const warning = text(values, 'worldTravelWarning') ?? '';
+    if (journeyWarning.textContent !== warning) journeyWarning.textContent = warning;
+    journeyWarning.hidden = warning === '';
 
     const eventSource = visible ? (text(values, 'worldTravelEvent') ?? '') : '';
     const hadEvent = eventDialog.open;

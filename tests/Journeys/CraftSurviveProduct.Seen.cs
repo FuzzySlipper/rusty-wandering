@@ -20,6 +20,9 @@ public sealed partial class CraftSurviveProduct
     /// <summary>What the map says to the player.</summary>
     internal string SeenMessage => worldMessage;
 
+    /// <summary>What the journey panel says setting out costs, empty where it costs nothing.</summary>
+    internal string SeenWarning => TravelWarning();
+
     /// <summary>The kind of event the journey waits on, as the map shows it, or nothing.</summary>
     internal string SeenEvent => TravelEventFacts().Split('|')[0];
 
@@ -99,6 +102,9 @@ public sealed partial class CraftSurviveProduct
                 if (Math.Abs(x) + Math.Abs(z) > Near && canoe.Floats(boat.WaterAt(x, z))) return new(x, z);
         throw new InvalidOperationException("The world has no water for a canoe.");
     }
+
+    /// <summary>Nothing sees the player for a while, wherever they stand.</summary>
+    internal void Hide(double seconds) => creatures.Unseen(seconds);
 
     /// <summary>The player falls.</summary>
     internal void Fall() => player.Vitals.TakeHit(player.Vitals.State.Health, "a test");

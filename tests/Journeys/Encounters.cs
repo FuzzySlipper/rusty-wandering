@@ -24,6 +24,9 @@ internal static class Encounters
 
     private const string Asked = "encounter", Fight = $"\"choice\":\"{TravelEvents.Fight}\"", Evade = $"\"choice\":\"{TravelEvents.Evade}\"";
 
+    /// <summary>The hours of the world that a button or two take by themselves.</summary>
+    private const double AtOnceHours = 0.1;
+
     /// <summary>A creature near enough to bite.</summary>
     private const float BesideMetres = 5;
 
@@ -34,6 +37,10 @@ internal static class Encounters
         ("fight and set out at once", FoughtAndSetOut),
         ("fight, then slip away", ThoughtBetter),
         ("slip away", SlippedAway),
+        ("set out from the fight", SetOutFromTheFight),
+        ("set out once it has given up", SetOutOnceGivenUp),
+        ("set out after the fight", SetOutAfterTheFight),
+        ("set out from a fight begun again", SetOutFromAFightBegunAgain),
         ("leave the map", LeftTheMap),
         ("close the game unanswered", ClosedUnanswered),
         ("close the game before the stop is ready", ClosedBeforeTheStop),
@@ -91,7 +98,7 @@ internal static class Encounters
         MeetFarFromReadyGround(trip);
         double before = trip.Game.SeenHours;
         trip.PressAll(("event", Fight), ("event", Evade));
-        Check.That(trip.Game.SeenMap && trip.Game.SeenHours - before > TravelEvents.EvadeHours - 0.1, $"the party slips away: {How(trip)}");
+        Check.That(trip.Game.SeenMap && trip.Game.SeenHours - before > TravelEvents.EvadeHours - AtOnceHours, $"the party slips away: {How(trip)}");
         Check.That(trip.Wait(20, until: () => trip.Game.SeenParty.Does == "Arrived"), $"and arrives: {How(trip)}");
         NobodyComes(trip);
     }
@@ -104,9 +111,78 @@ internal static class Encounters
         double before = trip.Game.SeenHours;
         trip.Press("event", Evade);
         double hours = trip.Game.SeenHours - before;
-        Check.That(Math.Abs(hours - TravelEvents.EvadeHours) < 0.1, $"it takes {TravelEvents.EvadeHours} hours: {hours:F2}");
+        Check.That(Math.Abs(hours - TravelEvents.EvadeHours) < AtOnceHours, $"it takes {TravelEvents.EvadeHours} hours: {hours:F2}");
         Check.That(trip.Wait(20, until: () => trip.Game.SeenParty.Does == "Arrived"), $"the party arrives: {How(trip)}");
         NobodyComes(trip);
+    }
+
+    /// <summary>
+    /// With something still after the player the map says what setting out costs, and it costs what slipping away does. Looking at
+    /// the map costs nothing, and who has slipped away has done so for good.
+    /// </summary>
+    private static void SetOutFromTheFight()
+    {
+        using Expedition trip = new();
+        FightOnTheWay(trip);
+        double before = trip.Game.SeenHours;
+        trip.Press("open");
+        Warned(trip);
+        trip.Press("close");
+        trip.Press("open");
+        Warned(trip);
+        double looked = trip.Game.SeenHours - before;
+        Check.That(looked < AtOnceHours, $"looking at the map costs nothing: {looked:F2} h");
+        SetOutAgain(trip, TravelEvents.EvadeHours);
+        Check.That(trip.Game.SeenMessage.StartsWith("Slipped away, losing 2 hours.", StringComparison.Ordinal), $"and the map says so: {trip.Game.SeenMessage}");
+        trip.Press("pause");
+        SetOutAgain(trip, 0);
+        trip.Press("pause");
+        NobodyComes(trip);
+    }
+
+    /// <summary>One that has lost the player and searches for them is still after them. Once it has given up, setting out is free.</summary>
+    private static void SetOutOnceGivenUp()
+    {
+        using Expedition trip = new();
+        FightOnTheWay(trip);
+        trip.Ask(game => { game.Hide(120); return true; });
+        Check.That(trip.Wait(30, until: () => trip.Game.SeenCreatures.Any(one => one.Does == "Searching")), $"it searches: {How(trip)}");
+        trip.Wait(1);
+        Check.That(trip.Game.SeenCreatures.Any(one => one.Does == "Searching"), $"and goes on searching: {How(trip)}");
+        trip.Press("open");
+        Warned(trip);
+        trip.Press("close");
+        Check.That(trip.Wait(90, until: () => !trip.Game.SeenCreatures.Any(one => one.Does == "Searching")), $"it gives up: {How(trip)}");
+        trip.Wait(0.5);
+        Check.Equal(1, trip.Game.SeenCreatures.Count, $"and is still about: {How(trip)}");
+        trip.Press("open");
+        SetOutAgain(trip, 0);
+    }
+
+    private static void SetOutAfterTheFight()
+    {
+        using Expedition trip = new();
+        FightOnTheWay(trip);
+        Win(trip);
+        trip.Press("open");
+        SetOutAgain(trip, 0);
+    }
+
+    /// <summary>A game closed in the fight goes on with it, and with what it costs to leave it.</summary>
+    private static void SetOutFromAFightBegunAgain()
+    {
+        using Expedition trip = new();
+        FightOnTheWay(trip);
+        Begin(trip);
+        trip.Press("open");
+        Warned(trip);
+        trip.Ask(game => game.Plan(Beyond.X, Beyond.Y));
+        SetOutAgain(trip, TravelEvents.EvadeHours);
+        trip.Press("pause");
+        Begin(trip);
+        trip.Press("open");
+        trip.Ask(game => game.Plan(Beyond.X, Beyond.Y));
+        SetOutAgain(trip, 0);
     }
 
     /// <summary>With the map shut the question waits, and it is asked once.</summary>
@@ -188,7 +264,7 @@ internal static class Encounters
             trip.Press("event", $"\"choice\":\"{answer}\"");
             Check.That(Vector2.Distance(trip.PlayerAt, stop) > 100, $"{answer}: the answer comes before the stop is ready");
             double hours = trip.Game.SeenHours - before;
-            Check.That(Math.Abs(hours - (answer == TravelEvents.Evade ? TravelEvents.EvadeHours : 0)) < 0.1, $"{answer}: it costs its hours: {hours:F2}");
+            Check.That(Math.Abs(hours - (answer == TravelEvents.Evade ? TravelEvents.EvadeHours : 0)) < AtOnceHours, $"{answer}: it costs its hours: {hours:F2}");
             Check.Equal(answer == TravelEvents.Push ? TravelEvents.HazardDamage : 0, whole - trip.Game.SeenHealth, $"{answer}: and its health");
             Check.That(answer == TravelEvents.Evade || trip.Game.SeenMessage.StartsWith("Ran it", StringComparison.Ordinal), $"{answer}: {trip.Game.SeenMessage}");
             Begin(trip);
@@ -214,7 +290,7 @@ internal static class Encounters
         trip.Press("event", Evade);
         Check.That(Vector2.Distance(trip.PlayerAt, stop) > 100, "the answer comes before the stop is ready");
         double hours = trip.Game.SeenHours - before;
-        Check.That(Math.Abs(hours - TravelEvents.EvadeHours) < 0.1, $"it takes {TravelEvents.EvadeHours} hours: {hours:F2}");
+        Check.That(Math.Abs(hours - TravelEvents.EvadeHours) < AtOnceHours, $"it takes {TravelEvents.EvadeHours} hours: {hours:F2}");
         Begin(trip);
         Check.That(trip.Wait(60, until: () => Vector2.Distance(trip.PlayerAt, stop) < 1, asPlayed: true), $"the player still comes to the stop: {trip.PlayerAt}");
         trip.Press("open");
@@ -304,6 +380,32 @@ internal static class Encounters
         Check.That(trip.Wait(20, until: () => Vector2.Distance(trip.Game.SeenParty.At, Field) < 60), $"the party is on its way: {trip.Game.SeenParty}");
         trip.Ask(game => game.ForceTravelEvent(Asked));
         Check.Equal(Asked, trip.Game.SeenEvent, "something hostile closes in");
+    }
+
+    /// <summary>A fight with a good part of the journey still ahead.</summary>
+    private static void FightOnTheWay(Expedition trip)
+    {
+        MeetOnTheWay(trip, Beyond);
+        Check.Equal("", trip.Game.SeenWarning, "nothing is after the player before the answer");
+        trip.Press("event", Fight);
+        Come(trip);
+    }
+
+    /// <summary>The map says what setting out costs before the button is pressed, and why.</summary>
+    private static void Warned(Expedition trip) => Check.That(
+        trip.Game.SeenWarning.Contains("still after you", StringComparison.Ordinal) && trip.Game.SeenWarning.Contains("costs 2 hours", StringComparison.Ordinal),
+        $"the map says what setting out costs: \"{trip.Game.SeenWarning}\"");
+
+    /// <summary>The journey goes on, for so many hours.</summary>
+    private static void SetOutAgain(Expedition trip, double cost)
+    {
+        Check.Equal(cost == 0, trip.Game.SeenWarning.Length == 0, $"the map warns of what it costs, and of nothing else: \"{trip.Game.SeenWarning}\"");
+        double before = trip.Game.SeenHours;
+        trip.Press("go");
+        double hours = trip.Game.SeenHours - before;
+        Check.Equal("Travelling", trip.Game.SeenParty.Does, trip.Game.SeenMessage);
+        Check.That(Math.Abs(hours - cost) < AtOnceHours, $"setting out takes {cost} hours: {hours:F2}");
+        Check.Equal("", trip.Game.SeenWarning, "and nothing is after the player any more");
     }
 
     private static void Arrive(Expedition trip)
