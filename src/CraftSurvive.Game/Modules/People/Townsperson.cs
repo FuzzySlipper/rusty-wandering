@@ -53,6 +53,7 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
     internal Vector3[] Waypoints { get; set; } = [];
     internal int WaypointIndex { get; set; }
     internal long RoutePublishRevision { get; set; } = -1;
+    internal long FacingPublishRevision { get; set; } = -1;
     internal double ProgressTimer { get; set; }
     internal Vector2 ProgressOrigin { get; set; }
     internal int ConsecutiveFailures { get; set; }

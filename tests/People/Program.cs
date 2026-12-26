@@ -263,9 +263,9 @@ if (args is ["cost"])
     return 0;
 }
 
-// H-port-lee updated for Engine 0.1.0-dev.8f59179b0910 crowd wall-clearance (#12652, #12681; #12726):
-// Paloma Herrera takes two extra 0.25 s steps rounding a corner to garden:1,0:4,3 and converges identically by step 501.
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "58B05826A7AF8A0F"), ("H-port-lee", 0, "52C3B3EB6CB60053") })
+// H-village and H-port-lee updated for #12804: anchored townspeople no longer turn to face an approaching player
+// within 3.5 m, and standing anchors facing a close wall or corner turn cleanly to the open side.
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "2653ABFF5E28A61E"), ("H-port-lee", 0, "08DCD3D817A5A4BB") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -3669,6 +3669,264 @@ Check.Section("Held NB3-painted sand3d GLBs admit cleanly via OpenAnimatedMeshFr
             "child prop ObjectIds stay inside ProductIds.PeopleHeldPropBase range");
         engine.Graphics.PublishSnapshot(facts);
         presence.AfterAppearanceSnapshot(drawn: true);
+    });
+});
+
+Check.Section("Anchored townspeople ignore player approach, snap-face only on talk, and turn back smoothly (#12804)", () =>
+{
+    static float AngleDiff(float a, float b)
+    {
+        float d = (b - a + MathF.PI) % (MathF.PI * 2f);
+        if (d < 0f) d += MathF.PI * 2f;
+        return MathF.Abs(d - MathF.PI);
+    }
+
+    static float YawToward(Vector3 from, Vector3 to)
+    {
+        float raw = MathF.Atan2(to.X - from.X, to.Z - from.Z);
+        float twoPi = MathF.PI * 2f;
+        float wrapped = raw % twoPi;
+        return wrapped < 0f ? wrapped + twoPi : wrapped;
+    }
+
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, nav, Flat, actors.Folk);
+
+        WorldTime midday = new(Day: 1, DayFraction: 10.0 / 24.0);
+        sim.Update(site, _ => roster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+        ActiveTownPersonSnapshot target = sim.VisiblePeople().First(p => p.State == TownPersonState.Anchored && p.TargetAnchor.Kind != TownAnchorKind.Counter);
+        float anchorYaw = target.TargetAnchor.YawRadians;
+        Check.That(nav.IsFacingClear(target.WorldPos, anchorYaw), $"initial anchor yaw for {target.Person.FullName} at {target.TargetAnchor.Id} must be clear");
+
+        // 1. Walk past and circle completely around the anchored resident at 1.5 m (inside old 3.5 m greet radius).
+        //    Their yaw must stay within their small idle-glance band (±0.45 rad) of TargetAnchor.YawRadians and never track the player.
+        const float CircleRadius = 1.5f;
+        const float MaxIdleGlanceRad = 0.46f;
+        WorldTime clock = midday;
+        for (int stepAngle = 0; stepAngle < 8; stepAngle++)
+        {
+            float theta = stepAngle * (MathF.PI / 4f);
+            Vector3 nearPlayer = target.WorldPos + new Vector3(MathF.Sin(theta) * CircleRadius, 0f, MathF.Cos(theta) * CircleRadius);
+            for (int tick = 0; tick < 8; tick++)
+            {
+                clock = WorldClock.Advance(clock, 0.25);
+                sim.Update(site, _ => roster, clock, EnvironmentChannels.Clear, nearPlayer, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+                ActiveTownPersonSnapshot now = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+                Check.That(now.State == TownPersonState.Anchored, "resident remains anchored while player walks around them");
+                Check.That(AngleDiff(now.YawRadians, now.TargetAnchor.YawRadians) <= MaxIdleGlanceRad,
+                    $"circling player at angle {stepAngle * 45}deg must not turn anchored resident (diff={AngleDiff(now.YawRadians, now.TargetAnchor.YawRadians):F3} rad)");
+            }
+        }
+
+        // 2. Stand directly behind the resident (opposite their anchor facing) and begin talking WITHOUT advancing simulation
+        //    (simulating the conversation holding/pausing the world). They must snap to face the player immediately,
+        //    and PeoplePresence must publish the snapped facing on that same frame.
+        ActiveTownPersonSnapshot beforeTalk = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+        float behindYaw = beforeTalk.TargetAnchor.YawRadians + MathF.PI;
+        Vector3 behindPlayer = beforeTalk.WorldPos + new Vector3(MathF.Sin(behindYaw) * 2.0f, 0f, MathF.Cos(behindYaw) * 2.0f);
+        float expectedTalkYaw = YawToward(beforeTalk.WorldPos, behindPlayer);
+        Check.That(AngleDiff(beforeTalk.YawRadians, expectedTalkYaw) > 2.0f, "player stands behind resident before talk starts");
+
+        Check.That(sim.BeginTalk(target.Person.Id, behindPlayer), "BeginTalk succeeds for active anchored resident");
+        ActiveTownPersonSnapshot snapped = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+        Check.That(AngleDiff(snapped.YawRadians, expectedTalkYaw) < 0.01f,
+            $"BeginTalk must snap resident to face player immediately while world is held (got {snapped.YawRadians:F3}, expected {expectedTalkYaw:F3})");
+
+        using (PeoplePresence presence = new(engine, w => w - origin, archetypes: people.Archetypes, animations: people.Animations, includeGarments: false, deferredBodies: false))
+        {
+            presence.Sync(site.Key, sim.VisiblePeople(), behindPlayer);
+            AppearanceFact[] facts = presence.Facts(visible: true);
+            Quaternion expectedRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, expectedTalkYaw);
+            Check.That(facts.Any(f => !f.HasParentObject && MathF.Abs(Quaternion.Dot(f.Transform.Rotation, expectedRot)) > 0.999f),
+                "PeoplePresence publishes the snapped facing immediately without waiting for simulation ticks");
+        }
+
+        // While talking, simulation steps keep them facing the player cleanly.
+        clock = WorldClock.Advance(clock, 0.25);
+        sim.Update(site, _ => roster, clock, EnvironmentChannels.Clear, behindPlayer, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        ActiveTownPersonSnapshot whileTalking = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+        Check.That(AngleDiff(whileTalking.YawRadians, expectedTalkYaw) < 0.01f, "resident keeps facing player during conversation");
+
+        // 3. End conversation with player STILL standing right behind them (2.0 m): must NOT snap back immediately,
+        //    and must turn smoothly back toward TargetAnchor.YawRadians at the usual anchored turning speed.
+        sim.EndTalk();
+        ActiveTownPersonSnapshot rightAfterEnd = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+        Check.That(AngleDiff(rightAfterEnd.YawRadians, expectedTalkYaw) < 0.01f, "EndTalk must not snap resident back abruptly");
+
+        float prevDiffToAnchor = AngleDiff(rightAfterEnd.YawRadians, rightAfterEnd.TargetAnchor.YawRadians);
+        clock = WorldClock.Advance(clock, 0.25);
+        sim.Update(site, _ => roster, clock, EnvironmentChannels.Clear, behindPlayer, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        ActiveTownPersonSnapshot oneStepAfterEnd = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+        float diffAfterOneStep = AngleDiff(oneStepAfterEnd.YawRadians, oneStepAfterEnd.TargetAnchor.YawRadians);
+        float stepTurned = prevDiffToAnchor - diffAfterOneStep;
+        Check.That(stepTurned > 0.2f && stepTurned <= (4.5f * 0.5f * 0.25f) + 0.01f,
+            $"one step after EndTalk turns smoothly at usual speed (turned {stepTurned:F3} rad, remaining {diffAfterOneStep:F3} rad)");
+        Check.That(diffAfterOneStep > 1.0f, "resident is still mid-turn after a single 0.25s step");
+
+        for (int tick = 0; tick < 12; tick++)
+        {
+            clock = WorldClock.Advance(clock, 0.25);
+            sim.Update(site, _ => roster, clock, EnvironmentChannels.Clear, behindPlayer, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        }
+
+        ActiveTownPersonSnapshot settledBack = sim.VisiblePeople().First(p => p.Person.Id == target.Person.Id);
+        Check.That(AngleDiff(settledBack.YawRadians, settledBack.TargetAnchor.YawRadians) <= MaxIdleGlanceRad,
+            $"resident converges smoothly back to anchor direction even with player still 2m away (diff={AngleDiff(settledBack.YawRadians, settledBack.TargetAnchor.YawRadians):F3} rad)");
+    });
+});
+
+Check.Section("Standing anchors avoid close walls and corners and stay clear across real towns (#12804)", () =>
+{
+    static float AngleDiff(float a, float b)
+    {
+        float d = (b - a + MathF.PI) % (MathF.PI * 2f);
+        if (d < 0f) d += MathF.PI * 2f;
+        return MathF.Abs(d - MathF.PI);
+    }
+
+    // 1. Direct wall & corner tests on synthetic collision solids + TownPeopleSim wall-in-front check.
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite villageSite = TownSite.For(village, towns, Flat)!;
+    TownRoster villageRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, "valley:Cedar Run", culture, people);
+    Vector3 villageOrigin = new((float)villageSite.Frame.X, 0f, (float)villageSite.Frame.Z);
+    Vector3 villageArrival = new((float)villageSite.Arrival.X, (float)PadHeight, (float)villageSite.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        // Pick an open test spot at the arrival point and verify open/wall/corner cases with ResolveOpenFacing.
+        SpatialSession openSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, openSession, villageSite, towns, content, villageOrigin);
+        TownPeopleNavigation openNav = new(engine, openSession, w => w - villageOrigin, l => l + villageOrigin, Flat);
+        TownAnchorSet villageAnchors = TownAnchors.Build(villageSite, towns);
+        openNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1);
+
+        // Open space keeps intended yaw unchanged.
+        float openPreferred = 0.7f;
+        if (openNav.IsFacingClear(villageArrival, openPreferred))
+        {
+            float kept = openNav.ResolveOpenFacing(villageArrival, openPreferred);
+            Check.That(AngleDiff(kept, openPreferred) < 1e-4f, "open space preserves preferred anchor yaw unchanged");
+        }
+
+        // Solid wall 1.0 m directly in front of villageArrival along preferred yaw -> turned away from wall to open side.
+        float wallYaw = 0f; // +Z
+        Vector3 wallCenter = villageArrival + new Vector3(0f, 1.5f, 1.0f);
+        TownSolid frontWall = new(TownCollision.Box, (wallCenter.X, wallCenter.Y, wallCenter.Z), Quaternion.Identity, new Vector3(5f, 3f, 0.4f));
+        SpatialSession wallSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, wallSession, villageSite, towns, content, villageOrigin, [frontWall]);
+        TownPeopleNavigation wallNav = new(engine, wallSession, w => w - villageOrigin, l => l + villageOrigin, Flat);
+        wallNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 2);
+
+        Check.That(!wallNav.IsFacingClear(villageArrival, wallYaw), "wall 1.0 m ahead blocks preferred yaw");
+        float awayFromWall = wallNav.ResolveOpenFacing(villageArrival, wallYaw);
+        Check.That(AngleDiff(awayFromWall, wallYaw) > 0.5f, "blocked yaw turns away from wall");
+        Check.That(wallNav.IsFacingClear(villageArrival, awayFromWall), "resolved facing turns cleanly to open side");
+
+        // Inside 90-degree corner (+Z and +X walls 1.0 m away) with preferred yaw pointing into the corner (45 deg):
+        // must turn cleanly to the open side away from both walls.
+        Vector3 wallZCenter = villageArrival + new Vector3(0f, 1.5f, 1.0f);
+        Vector3 wallXCenter = villageArrival + new Vector3(1.0f, 1.5f, 0f);
+        TownSolid[] cornerWalls =
+        [
+            new(TownCollision.Box, (wallZCenter.X, wallZCenter.Y, wallZCenter.Z), Quaternion.Identity, new Vector3(5f, 3f, 0.4f)),
+            new(TownCollision.Box, (wallXCenter.X, wallXCenter.Y, wallXCenter.Z), Quaternion.Identity, new Vector3(0.4f, 3f, 5f)),
+        ];
+        SpatialSession cornerSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, cornerSession, villageSite, towns, content, villageOrigin, cornerWalls);
+        TownPeopleNavigation cornerNav = new(engine, cornerSession, w => w - villageOrigin, l => l + villageOrigin, Flat);
+        cornerNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 3);
+
+        float intoCornerYaw = MathF.PI / 4f; // (+X, +Z) directly into the inside corner
+        Check.That(!cornerNav.IsFacingClear(villageArrival, intoCornerYaw), "inside corner blocks corner-facing yaw");
+        float outOfCorner = cornerNav.ResolveOpenFacing(villageArrival, intoCornerYaw);
+        Check.That(cornerNav.IsFacingClear(villageArrival, outOfCorner), "resolved corner facing points out into open space");
+
+        // TownPeopleSim end-to-end: place a solid wall 1.0 m in front of a resident's standing spot along their original anchor yaw,
+        // and verify TownPeopleSim turns their TargetAnchor.YawRadians and YawRadians away from the wall.
+        TownActors baseActors = new();
+        TownPeopleSim baseSim = new(towns, people, openNav, Flat, baseActors.Folk);
+        WorldTime midday = new(Day: 1, DayFraction: 10.0 / 24.0);
+        baseSim.Update(villageSite, _ => villageRoster, midday, EnvironmentChannels.Clear, villageArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        ActiveTownPersonSnapshot probe = baseSim.VisiblePeople().First(p => p.State == TownPersonState.Anchored && p.TargetAnchor.Kind != TownAnchorKind.Counter);
+        Vector3 probeForward = new(MathF.Sin(probe.TargetAnchor.YawRadians), 0f, MathF.Cos(probe.TargetAnchor.YawRadians));
+        Vector3 blockingWallPos = probe.WorldPos + (probeForward * 1.0f) + new Vector3(0f, 1.5f, 0f);
+        Quaternion blockingWallTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, probe.TargetAnchor.YawRadians);
+        TownSolid residentWall = new(TownCollision.Box, (blockingWallPos.X, blockingWallPos.Y, blockingWallPos.Z), blockingWallTurn, new Vector3(4f, 3f, 0.4f));
+
+        SpatialSession simWallSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, simWallSession, villageSite, towns, content, villageOrigin, [residentWall]);
+        TownPeopleNavigation simWallNav = new(engine, simWallSession, w => w - villageOrigin, l => l + villageOrigin, Flat);
+        TownActors simWallActors = new();
+        TownPeopleSim simWall = new(towns, people, simWallNav, Flat, simWallActors.Folk);
+        simWall.Update(villageSite, _ => villageRoster, midday, EnvironmentChannels.Clear, villageArrival, collisionRevision: 4, deltaSeconds: 0.1, enforceRange: false);
+        ActiveTownPersonSnapshot turned = simWall.VisiblePeople().First(p => p.Person.Id == probe.Person.Id);
+        Check.That(simWallNav.IsFacingClear(turned.WorldPos, turned.TargetAnchor.YawRadians),
+            $"TownPeopleSim must turn {turned.Person.FullName}'s TargetAnchor.YawRadians away from a wall placed 1m ahead");
+        Check.That(AngleDiff(turned.YawRadians, turned.TargetAnchor.YawRadians) < 0.01f,
+            "placed resident initially faces their open TargetAnchor.YawRadians");
+
+        // 2. Audit real towns across all 6 settlement kinds at midday and evening: zero anchored non-counter
+        //    townspeople may stand facing a close wall or corner.
+        Settlement[] auditSettlements =
+        [
+            Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false),
+            Seated("Stonebridge", SettlementKind.Town, -122_780, 110_810, farmed: true),
+            Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true),
+            Seated("Clover Hill", SettlementKind.Hamlet, -75_000, 62_000, farmed: true),
+            Seated("Long Acre", SettlementKind.Farmstead, -72_000, 60_000, farmed: true),
+            Seated("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, farmed: false, inland: true),
+        ];
+
+        int totalChecked = 0;
+        int totalTurnedFromWall = 0;
+        foreach (Settlement settlement in auditSettlements)
+        {
+            TownSite townSite = TownSite.For(settlement, towns, Flat)!;
+            TownRoster townRoster = TownPopulation.Resolve(TestWorldSeed, townSite, towns, $"valley:{settlement.Name}", culture, people);
+            TownAnchorSet rawAnchors = TownAnchors.Build(townSite, towns);
+            Dictionary<string, float> rawYawById = rawAnchors.All.GroupBy(a => a.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().YawRadians, StringComparer.Ordinal);
+            Vector3 origin = new((float)townSite.Frame.X, 0f, (float)townSite.Frame.Z);
+            Vector3 arrival = new((float)townSite.Arrival.X, (float)PadHeight, (float)townSite.Arrival.Z);
+
+            SpatialSession townSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, townSession, townSite, towns, content, origin);
+            TownPeopleNavigation townNav = new(engine, townSession, w => w - origin, l => l + origin, Flat);
+            TownActors townActors = new();
+            TownPeopleSim townSim = new(towns, people, townNav, Flat, townActors.Folk);
+
+            foreach (double hour in new[] { 10.0, 17.0 })
+            {
+                WorldTime t = new(Day: 2, DayFraction: hour / 24.0);
+                townSim.Update(townSite, _ => townRoster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+                foreach (ActiveTownPersonSnapshot snap in townSim.VisiblePeople())
+                {
+                    if (snap.State != TownPersonState.Anchored || snap.TargetAnchor.Kind == TownAnchorKind.Counter) continue;
+                    totalChecked++;
+                    if (rawYawById.TryGetValue(snap.TargetAnchor.Id, out float rawYaw) && AngleDiff(rawYaw, snap.TargetAnchor.YawRadians) > 0.01f)
+                        totalTurnedFromWall++;
+                    Check.That(townNav.IsFacingClear(snap.WorldPos, snap.TargetAnchor.YawRadians),
+                        $"{settlement.Name}@{hour:F0}h: {snap.Person.FullName} at {snap.TargetAnchor.Id} ({snap.TargetAnchor.Kind}) must not face a close wall/corner (center={townNav.RayClearance(snap.WorldPos, snap.TargetAnchor.YawRadians):F2}m)");
+                }
+            }
+        }
+
+        Check.That(totalChecked >= 60, $"expected to audit at least 60 anchored townspeople across all 6 settlement kinds (audited {totalChecked})");
+        Check.That(totalTurnedFromWall > 0, "real-town audit confirms wall/corner-facing anchors were caught and turned to the open side");
     });
 });
 

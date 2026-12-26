@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Terrain;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.People;
@@ -65,6 +66,17 @@ internal sealed class TownPeopleNavigation
     internal const double WaterCloseDepthMetres = 0.5;
     private const double WaterUnderBedMetres = 1.0;
     private const double ResidencyRepublishDebounceSeconds = 1.5;
+
+    // Standing wall/corner clearance probe (#12804): two chest/eye heights clear waist-high counters/crates/fences
+    // while catching building walls, door plugs, terrace retaining walls, palisades, and terrain cliffs.
+    internal const float FacingProbeMaxDistanceMetres = 4.0f;
+    internal const float FacingMinFrontClearanceMetres = 2.0f;
+    internal const float FacingMinCornerClearanceMetres = 1.35f;
+    private const float FacingLowerProbeHeightMetres = 1.15f;
+    private const float FacingUpperProbeHeightMetres = 1.50f;
+    private const int FacingCandidateSteps = 16;
+    internal const float FacingCornerFanRadians = (MathF.PI * 2f) / FacingCandidateSteps;
+    private const float FacingScoreTieToleranceMetres = 0.15f;
 
     private readonly IEngineContext engine;
     private readonly Func<SpatialSession> getSession;
@@ -483,6 +495,125 @@ internal sealed class TownPeopleNavigation
 
         found.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         return [.. found.Select(item => item.World)];
+    }
+
+    /// <summary>
+    /// Measures unobstructed horizontal clearance (m) along <paramref name="yawRadians"/> from <paramref name="standWorldPos"/>
+    /// against the Engine collision session at chest and eye height (#12804).
+    /// </summary>
+    internal float RayClearance(Vector3 standWorldPos, float yawRadians, float maxDistance = FacingProbeMaxDistanceMetres)
+    {
+        if (!published) return maxDistance;
+
+        Vector3 baseLocal = toLocal(standWorldPos);
+        Vector3 dir = new(MathF.Sin(yawRadians), 0f, MathF.Cos(yawRadians));
+        SpatialQueryFilter filter = new(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll);
+
+        float best = maxDistance;
+        SpatialHit lower = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            Session,
+            baseLocal + new Vector3(0f, FacingLowerProbeHeightMetres, 0f),
+            dir,
+            maxDistance,
+            filter,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        if (lower.Present)
+            best = MathF.Min(best, MathF.Max(0f, (float)lower.Distance));
+
+        SpatialHit upper = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            Session,
+            baseLocal + new Vector3(0f, FacingUpperProbeHeightMetres, 0f),
+            dir,
+            maxDistance,
+            filter,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        if (upper.Present)
+            best = MathF.Min(best, MathF.Max(0f, (float)upper.Distance));
+
+        return best;
+    }
+
+    /// <summary>
+    /// Returns whether standing at <paramref name="standWorldPos"/> facing <paramref name="yawRadians"/> has open room
+    /// straight ahead and across the corner fan (±22.5°) without running into a close wall or corner (#12804).
+    /// </summary>
+    internal bool IsFacingClear(Vector3 standWorldPos, float yawRadians)
+    {
+        if (!published || !CoversWorld(standWorldPos)) return true;
+        float center = RayClearance(standWorldPos, yawRadians);
+        if (center < FacingMinFrontClearanceMetres) return false;
+        float right = RayClearance(standWorldPos, yawRadians + FacingCornerFanRadians);
+        if (right < FacingMinCornerClearanceMetres) return false;
+        float left = RayClearance(standWorldPos, yawRadians - FacingCornerFanRadians);
+        return left >= FacingMinCornerClearanceMetres;
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="preferredYawRadians"/> when it faces open space; if a wall or corner lies close in front,
+    /// deterministically turns to the most open side (#12804).
+    /// </summary>
+    internal float ResolveOpenFacing(Vector3 standWorldPos, float preferredYawRadians)
+    {
+        float preferred = NormalizeYaw(preferredYawRadians);
+        if (!published || !CoversWorld(standWorldPos))
+            return preferred;
+
+        Span<float> clears = stackalloc float[FacingCandidateSteps];
+        clears[0] = RayClearance(standWorldPos, preferred);
+        clears[1] = RayClearance(standWorldPos, preferred + FacingCornerFanRadians);
+        clears[FacingCandidateSteps - 1] = RayClearance(standWorldPos, preferred - FacingCornerFanRadians);
+
+        if (clears[0] >= FacingMinFrontClearanceMetres
+            && MathF.Min(clears[1], clears[FacingCandidateSteps - 1]) >= FacingMinCornerClearanceMetres)
+        {
+            return preferred;
+        }
+
+        for (int k = 2; k < FacingCandidateSteps - 1; k++)
+            clears[k] = RayClearance(standWorldPos, preferred + (k * FacingCornerFanRadians));
+
+        int bestIndex = 0;
+        float bestMinFan = -1f;
+        float bestMean = -1f;
+        float bestAngleDist = float.PositiveInfinity;
+
+        for (int k = 0; k < FacingCandidateSteps; k++)
+        {
+            float center = clears[k];
+            float right = clears[(k + 1) % FacingCandidateSteps];
+            float left = clears[(k + FacingCandidateSteps - 1) % FacingCandidateSteps];
+            float minFan = MathF.Min(center, MathF.Min(left, right));
+            float mean = (center * 0.5f) + ((left + right) * 0.25f);
+            int stepDist = Math.Min(k, FacingCandidateSteps - k);
+            float angleDist = stepDist * FacingCornerFanRadians;
+
+            bool betterMin = minFan > bestMinFan + FacingScoreTieToleranceMetres;
+            bool tiedMin = MathF.Abs(minFan - bestMinFan) <= FacingScoreTieToleranceMetres;
+            bool betterMean = tiedMin && mean > bestMean + FacingScoreTieToleranceMetres;
+            bool tiedMean = tiedMin && MathF.Abs(mean - bestMean) <= FacingScoreTieToleranceMetres;
+            bool closerAngle = tiedMean && angleDist < bestAngleDist - 1e-4f;
+
+            if (betterMin || betterMean || closerAngle)
+            {
+                bestIndex = k;
+                bestMinFan = minFan;
+                bestMean = mean;
+                bestAngleDist = angleDist;
+            }
+        }
+
+        return NormalizeYaw(preferred + (bestIndex * FacingCornerFanRadians));
+    }
+
+    private static float NormalizeYaw(float radians)
+    {
+        float twoPi = MathF.PI * 2f;
+        float wrapped = radians % twoPi;
+        return wrapped < 0f ? wrapped + twoPi : wrapped;
     }
 
     /// <summary>

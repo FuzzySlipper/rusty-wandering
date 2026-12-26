@@ -133,6 +133,21 @@ public sealed partial class CraftSurviveProduct
         peoplePortrait.Show(peoplePresence, keeper, town.IsTalking, player.ViewCamera);
     }
 
+    /// <summary>Keeps <see cref="TownPeopleSim"/> in sync with who the player is talking to (#12804).</summary>
+    private void SyncTownTalkTarget()
+    {
+        if (townPeople is null) return;
+        if (town.Open && town.Selected is PlacedService selected && town.Site is TownSite site && !player.InSeparateSpace
+            && ResolveServiceKeeper(site, selected.Service) is PersonRecord keeper)
+        {
+            townPeople.BeginTalk(keeper.Id, player.WorldFeetPosition);
+        }
+        else
+        {
+            townPeople.EndTalk();
+        }
+    }
+
     /// <summary>Steps active-town human walking and schedule transitions on the walking update (#11640, #11641, #11642).</summary>
     private void UpdateTownPeople(double deltaSeconds)
     {
@@ -144,6 +159,7 @@ public sealed partial class CraftSurviveProduct
     private void StepTownPeopleSim(double deltaSeconds)
     {
         if (townPeople is null || trailFolk is null) return;
+        SyncTownTalkTarget();
         TownSite? active = player.InSeparateSpace ? null : townPresence?.Site;
         object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
         IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
@@ -167,14 +183,17 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Synchronizes <see cref="PeoplePresence"/> and 3D portraits once per rendered frame (#11641, #11666).</summary>
     private void SyncTownPeoplePresence()
     {
-        if (townPeople is null || trailFolk is null) return;
-        IReadOnlyList<ActiveTownPersonSnapshot> townVisible = townPeople.VisiblePeople();
-        IReadOnlyList<ActiveTownPersonSnapshot> trailVisible = trailFolk.People();
-        IReadOnlyList<ActiveTownPersonSnapshot> combined = trailVisible.Count == 0
-            ? townVisible
-            : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
-        string? presenceKey = townPeople.ActiveSite?.Key ?? (combined.Count > 0 ? TrailPresenceKey : null);
-        peoplePresence?.Sync(presenceKey, combined, player.WorldFeetPosition);
+        if (townPeople is not null && trailFolk is not null)
+        {
+            IReadOnlyList<ActiveTownPersonSnapshot> townVisible = townPeople.VisiblePeople();
+            IReadOnlyList<ActiveTownPersonSnapshot> trailVisible = trailFolk.People();
+            IReadOnlyList<ActiveTownPersonSnapshot> combined = trailVisible.Count == 0
+                ? townVisible
+                : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
+            string? presenceKey = townPeople.ActiveSite?.Key ?? (combined.Count > 0 ? TrailPresenceKey : null);
+            peoplePresence?.Sync(presenceKey, combined, player.WorldFeetPosition);
+        }
+
         SyncPeoplePortrait();
     }
 

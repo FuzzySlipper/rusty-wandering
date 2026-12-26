@@ -98,7 +98,6 @@ internal sealed class TownPeopleSim
     private const float FallbackAnchorRingRadiusMetres = 0.80f;
     private const float PlayerYieldRadiusMetres = 1.35f;
     private const float MaxYieldPushSpeed = 0.65f;
-    private const float PlayerGreetRadiusMetres = 3.5f;
     private const double StuckCheckSeconds = 3.5;
     private const float MinProgressMetres = 0.35f;
     private const int MaxRouteFailures = 2;
@@ -124,6 +123,7 @@ internal sealed class TownPeopleSim
     private bool reconciled;
     private bool stirred;
     private double nowSeconds;
+    private PersonId? talkingTo;
 
     internal TownPeopleSim(
         TownContent townContent,
@@ -152,6 +152,7 @@ internal sealed class TownPeopleSim
     internal int RoutesDispatched { get; private set; }
     internal int RoutesCompleted { get; private set; }
     internal int StuckRecoveries { get; private set; }
+    internal PersonId? TalkingTo => talkingTo;
 
     /// <summary>Snapshot of every currently visible (outdoors) resident for rendering or inspection.</summary>
     internal IReadOnlyList<ActiveTownPersonSnapshot> VisiblePeople()
@@ -236,6 +237,27 @@ internal sealed class TownPeopleSim
         stirred = true;
     }
 
+    /// <summary>
+    /// Begins a conversation with <paramref name="personId"/>, snapping them to face <paramref name="playerWorldPos"/>
+    /// immediately — including while the conversation holds the world (#12804).
+    /// </summary>
+    internal bool BeginTalk(PersonId personId, Vector3 playerWorldPos)
+    {
+        talkingTo = personId;
+        Townsperson? live = people.Find(one => one.Person.Id == personId);
+        if (live is null || live.State is TownPersonState.IndoorsOffStage or TownPersonState.Down or TownPersonState.Rising)
+            return false;
+
+        if (TryYawToward(live.WorldPos, playerWorldPos, out float towardPlayer))
+            live.YawRadians = towardPlayer;
+        live.IdleLookOffset = 0f;
+        live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
+        return true;
+    }
+
+    /// <summary>Ends any active conversation so the resident turns smoothly back toward their place at the usual speed (#12804).</summary>
+    internal void EndTalk() => talkingTo = null;
+
     /// <summary>Everyone goes home, and the Engine's town navigation grid is cleared.</summary>
     internal void Release()
     {
@@ -248,6 +270,7 @@ internal sealed class TownPeopleSim
         visitorsDay = long.MinValue;
         lastObservedMinute = long.MinValue;
         reconciled = false;
+        talkingTo = null;
         shelterClock.Reset();
         navigation.Clear();
     }
@@ -486,11 +509,14 @@ internal sealed class TownPeopleSim
         }
 
         Vector3 anchorPos = ResolvePersonalAnchorPosition(live.Person, act.Anchor, isOccupied);
+        float openYaw = ResolveStandingYaw(act.Anchor, anchorPos);
+        live.TargetAnchor = openYaw == act.Anchor.YawRadians ? act.Anchor : act.Anchor with { YawRadians = openYaw };
         live.State = TownPersonState.Anchored;
         live.OccupiedDoorAnchor = null;
         live.WorldPos = anchorPos;
         live.GoalWorldPos = anchorPos;
-        live.YawRadians = act.Anchor.YawRadians;
+        live.YawRadians = openYaw;
+        live.FacingPublishRevision = navigation.PublishRevision;
         live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
     }
 
@@ -624,18 +650,28 @@ internal sealed class TownPeopleSim
         {
             Townsperson live = people[i];
             if (live.StepBody(dt)) continue;
+            if (talkingTo == live.Person.Id && live.State is TownPersonState.Anchored or TownPersonState.Walking)
+            {
+                live.Stride = MathF.Max(0f, live.Stride - (dt / EaseSeconds));
+                if (TryYawToward(live.WorldPos, playerWorldPos, out float towardPlayer))
+                    live.YawRadians = towardPlayer;
+                live.WorldPos = Grounded(live.WorldPos.X, live.WorldPos.Z);
+                continue;
+            }
+
             switch (live.State)
             {
                 case TownPersonState.Walking:
                     StepWalking(live, i, playerWorldPos, dt);
                     break;
                 case TownPersonState.Anchored:
-                    StepAnchored(live, playerWorldPos, dt);
+                    StepAnchored(live, dt);
                     break;
                 case TownPersonState.Rising:
                     // On their feet again, and their day says at once where they go.
                     live.State = TownPersonState.Anchored;
                     live.GoalWorldPos = live.WorldPos;
+                    live.FacingPublishRevision = -1;
                     stirred = true;
                     break;
             }
@@ -778,39 +814,45 @@ internal sealed class TownPeopleSim
             live.State = TownPersonState.Anchored;
             live.OccupiedDoorAnchor = null;
             live.WorldPos = Grounded(live.GoalWorldPos.X, live.GoalWorldPos.Z);
-            live.YawRadians = live.TargetAnchor.YawRadians;
+            float openYaw = ResolveStandingYaw(live.TargetAnchor, live.WorldPos);
+            if (openYaw != live.TargetAnchor.YawRadians)
+                live.TargetAnchor = live.TargetAnchor with { YawRadians = openYaw };
+            live.YawRadians = openYaw;
+            live.FacingPublishRevision = navigation.PublishRevision;
             live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
         }
     }
 
-    private void StepAnchored(Townsperson live, Vector3 playerWorldPos, float dt)
+    private void StepAnchored(Townsperson live, float dt)
     {
         live.Stride = MathF.Max(0f, live.Stride - (dt / EaseSeconds));
 
-        // Gentle city-murmur facing: glance politely toward nearby player, else shift idle look periodically.
-        float distToPlayer = HorizontalDistance(live.WorldPos, playerWorldPos);
-        float desiredYaw;
-        if (distToPlayer <= PlayerGreetRadiusMetres && distToPlayer > 0.1f)
+        if (live.FacingPublishRevision != navigation.PublishRevision)
         {
-            desiredYaw = YawOf(new Vector2(playerWorldPos.X - live.WorldPos.X, playerWorldPos.Z - live.WorldPos.Z));
-        }
-        else
-        {
-            live.IdleLookTimer -= dt;
-            if (live.IdleLookTimer <= 0)
-            {
-                live.IdlePhase++;
-                live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
-                double u = TownPopulation.Unit($"idle-look|{live.Person.Id.Value}|{live.IdlePhase}");
-                live.IdleLookOffset = (float)((u - 0.5) * 0.9);
-            }
-
-            desiredYaw = NormalizeRadians(live.TargetAnchor.YawRadians + live.IdleLookOffset);
+            float openYaw = ResolveStandingYaw(live.TargetAnchor, live.WorldPos);
+            if (openYaw != live.TargetAnchor.YawRadians)
+                live.TargetAnchor = live.TargetAnchor with { YawRadians = openYaw };
+            live.FacingPublishRevision = navigation.PublishRevision;
         }
 
+        live.IdleLookTimer -= dt;
+        if (live.IdleLookTimer <= 0)
+        {
+            live.IdlePhase++;
+            live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
+            double u = TownPopulation.Unit($"idle-look|{live.Person.Id.Value}|{live.IdlePhase}");
+            live.IdleLookOffset = (float)((u - 0.5) * 0.9);
+        }
+
+        float desiredYaw = NormalizeRadians(live.TargetAnchor.YawRadians + live.IdleLookOffset);
         live.YawRadians = TurnToward(live.YawRadians, desiredYaw, TurnRadiansPerSecond * 0.5f * dt);
         live.WorldPos = Grounded(live.WorldPos.X, live.WorldPos.Z);
     }
+
+    private float ResolveStandingYaw(TownAnchor anchor, Vector3 standWorldPos) =>
+        anchor.Kind == TownAnchorKind.Counter
+            ? anchor.YawRadians
+            : navigation.ResolveOpenFacing(standWorldPos, anchor.YawRadians);
 
     private Vector2 ComputeSeparationOffset(int selfIndex, Vector3 selfPos, Vector3 playerWorldPos, float dt)
     {
@@ -936,6 +978,19 @@ internal sealed class TownPeopleSim
         Vector2.Distance(new Vector2(a.X, a.Z), new Vector2(b.X, b.Z));
 
     private static float YawOf(Vector2 xz) => NormalizeRadians(MathF.Atan2(xz.X, xz.Y));
+
+    private static bool TryYawToward(Vector3 from, Vector3 to, out float yaw)
+    {
+        Vector2 delta = new(to.X - from.X, to.Z - from.Z);
+        if (delta.LengthSquared() <= 1e-4f)
+        {
+            yaw = 0f;
+            return false;
+        }
+
+        yaw = YawOf(delta);
+        return true;
+    }
 
     private static float NormalizeRadians(float radians)
     {

@@ -895,7 +895,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             player.SetMenuContext(true);
             player.ClearInput();
             town.Advance(update.Facts.HostElapsedSeconds);
-            SyncPeoplePortrait();
+            SyncTownTalkTarget();
+            SyncTownPeoplePresence();
             townPresence?.Advance(update.Facts.HostElapsedSeconds);
             creatureStyle.Advance(update.Facts.HostElapsedSeconds);
             terrain.AdvanceSea(talk.ElapsedSeconds, weather.Hours, sky.Look.Wind, sky.Look.Flow, player.WorldPosition);

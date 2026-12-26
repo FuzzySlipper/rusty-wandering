@@ -217,11 +217,12 @@ public sealed partial class CraftSurviveProduct
     /// <summary>Talks to the keeper the traveller faces, for the use key; false when there is none.</summary>
     private bool TalkInTown() => worldBuilt && !player.InSeparateSpace && town.Talk() && OpenedTownTalk();
 
-    /// <summary>A conversation opened: walking waits, and held keys are let go.</summary>
+    /// <summary>A conversation opened: walking waits, held keys are let go, and the keeper turns to face the traveller at once (#12804).</summary>
     private bool OpenedTownTalk()
     {
         player.ClearInput();
-        SyncPeoplePortrait();
+        SyncTownTalkTarget();
+        SyncTownPeoplePresence();
         PublishAppearanceSnapshot();
         return true;
     }
