@@ -31,6 +31,8 @@ public sealed partial class CraftSurviveProduct
     private readonly StartupMenu startupMenu = new();
     private DebugStartPlan? pendingDebugStart;
     private bool paused;
+    private bool pauseHandledThisUpdate;
+    private bool lastPublishedMenuPassing;
     private long radialOpenSequence;
     private long screenOpenSequence;
     private string screenOpenTarget = string.Empty;
@@ -50,6 +52,39 @@ public sealed partial class CraftSurviveProduct
         }
         town.ClearInput();
         PublishMenu();
+    }
+
+    /// <summary>
+    /// Unified pause/resume decision (#12787, #12826 R12826-1): if a pack deed is actively passing time
+    /// in pause, halts time passing via <see cref="RustyWorlds.Time.PlayTime.Stop"/> and stays paused;
+    /// otherwise resumes play (unless <paramref name="stopOnly"/> was requested while the UI still saw a
+    /// passing deed). Runs at most once per update so simultaneous UI claims and raw key/button edges
+    /// never double-step from passing → stopped → resumed.
+    /// </summary>
+    private void StopOrResumeFromPause(bool stopOnly = false)
+    {
+        if (!paused || pauseHandledThisUpdate) return;
+        pauseHandledThisUpdate = true;
+        if (worldBuilt && actions.PlayTime.Stop())
+        {
+            engine.GameplayTime.SetRate(0);
+            PublishMenu();
+            return;
+        }
+        if (stopOnly)
+        {
+            SyncMenuPassingProjection();
+            return;
+        }
+        SetPaused(false);
+    }
+
+    private bool CurrentMenuPassing => worldBuilt && paused && actions.PackUses.PassingInPause;
+
+    private void SyncMenuPassingProjection()
+    {
+        if (CurrentMenuPassing != lastPublishedMenuPassing)
+            PublishMenu();
     }
 
     /// <summary>Leaves the startup title screen and enters live play (#11669).</summary>
@@ -94,17 +129,22 @@ public sealed partial class CraftSurviveProduct
         PublishMenu();
     }
 
-    private void PublishMenu() => ui.PublishMenu(new GameMenuUiFacts(
-        Paused: paused,
-        QuitAvailable: QuitAvailable,
-        OnTitle: startupMenu.OnTitle,
-        HasWorld: worldBuilt,
-        DebugStartsJson: startupMenu.DescribePresetsJson(),
-        OverlayLayersJson: debugOverlays.DescribeJson(),
-        ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : "",
-        RadialOpenSequence: radialOpenSequence,
-        ScreenOpenSequence: screenOpenSequence,
-        ScreenOpenTarget: screenOpenTarget));
+    private void PublishMenu()
+    {
+        lastPublishedMenuPassing = CurrentMenuPassing;
+        ui.PublishMenu(new GameMenuUiFacts(
+            Paused: paused,
+            QuitAvailable: QuitAvailable,
+            OnTitle: startupMenu.OnTitle,
+            HasWorld: worldBuilt,
+            DebugStartsJson: startupMenu.DescribePresetsJson(),
+            OverlayLayersJson: debugOverlays.DescribeJson(),
+            ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : "",
+            RadialOpenSequence: radialOpenSequence,
+            ScreenOpenSequence: screenOpenSequence,
+            ScreenOpenTarget: screenOpenTarget,
+            PassingInPause: lastPublishedMenuPassing));
+    }
 
     /// <summary>Requests the UI Command Radial when the player presses Y or Select in locked gameplay (#11783).</summary>
     private void RequestRadialOpen()

@@ -58,6 +58,7 @@ internal static class ProductUiProjection
         if (menu is GameMenuUiFacts paused)
         {
             AddNumber("menuPaused", paused.Paused ? 1 : 0);
+            AddNumber("menuPassing", paused.PassingInPause ? 1 : 0);
             AddNumber("menuQuit", paused.QuitAvailable ? 1 : 0);
             AddNumber("menuTitle", paused.OnTitle ? 1 : 0);
             AddNumber("menuHasWorld", paused.HasWorld ? 1 : 0);

@@ -64,7 +64,8 @@ public sealed partial class CraftSurviveProduct
                         SetPaused(true);
                         break;
                     case MenuResumeAction:
-                        SetPaused(false);
+                        bool stopOnly = root.TryGetProperty("stopOnly", out JsonElement stopEl) && stopEl.ValueKind == JsonValueKind.True;
+                        StopOrResumeFromPause(stopOnly);
                         break;
                     case MenuPlayAction:
                         EnterPlay();

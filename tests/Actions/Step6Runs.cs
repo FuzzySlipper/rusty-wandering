@@ -282,31 +282,53 @@ internal static class Step6Runs
                 Check.That(session1.Product.ProbePaused && !session1.Product.ProbeActions.PlayTime.Goes && !session1.Product.ProbeActions.PackUses.IsBusy,
                     "after 1.5 s ration finishes in pause, PlayTime.Goes returns to false (paused again, #12787)");
 
-                // 2. Now start a Bandage (2.0 s) while paused, let 0.75 s pass, then press Pause (Start) mid-deed ->
-                //    PlayTime.Stop() halts passing time and stays paused with ~1.25 s remaining!
+                // 2. Now start a Bandage (2.0 s) while paused -> menuPassing projection flips 0 -> 1!
+                //    Let 0.75 s pass, then test the UI claim path (menu-resume + simultaneous Escape/Start, R12826-1):
+                //    1st press halts passing time via PlayTime.Stop(), stays paused (menuPaused=1, menuPassing=0);
+                //    a late stopOnly claim on the next frame CANNOT undo the stop;
+                //    2nd plain menu-resume unpauses into live play with ~1.25 s remaining!
+                int ReadMenuFlag(ProductHarness h, string key)
+                {
+                    using JsonDocument doc = JsonDocument.Parse(h.LatestProjectionJson());
+                    return doc.RootElement.TryGetProperty(key, out JsonElement el) ? el.GetInt32() : -1;
+                }
+
+                Check.Equal(0, ReadMenuFlag(session1, "menuPassing"), "menuPassing=0 while idle in pause (R12826-1)");
                 int hpBefore = session1.Product.ProbePlayer.Vitals.State.Health;
                 session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
                 Check.That(session1.Product.ProbePlayer.Vitals.State.Health > hpBefore, "paused bandage heals at once (#11784, #12787)");
                 Check.That(session1.Product.ProbeActions.PlayTime.Goes, "paused bandage lets play time pass directly (#12787)");
+                Check.Equal(1, ReadMenuFlag(session1, "menuPassing"), "menuPassing=1 published while paused bandage passes time (R12826-1)");
 
                 for (int i = 0; i < 45; i++) session1.Update(); // ~0.75 s passes -> ~1.25 s left
                 float owedBeforeStop = session1.Product.ProbeActions.PackUses.OwedSeconds;
                 Check.That(owedBeforeStop is > 1.15f and < 1.35f, $"~1.25 s remains after 0.75 s in pause (got {owedBeforeStop:F3} s)");
 
-                // Press Start once while passing -> PlayTime.Stop() stops time from passing and STAYS paused (#12787)!
-                session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+                // 1st press via UI menu-resume claim arriving TOGETHER with raw Escape + Start in the same update ->
+                // StopOrResumeFromPause runs ONCE, stops passing time, stays paused, and publishes menuPassing=0 (R12826-1)!
+                session1.Update(
+                    InputEvents.WorldAction("""{"action":"menu-resume"}"""),
+                    InputEvents.Key(KeyboardControl.Escape, InputEdge.Pressed),
+                    InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
                 Check.That(session1.Product.ProbePaused && !session1.Product.ProbeActions.PlayTime.Goes,
-                    "pressing Pause while a deed is passing stops time passing and stays paused (#12787)");
+                    "UI menu-resume + raw Escape/Start while passing stops time passing and stays paused (R12826-1)");
+                Check.Equal(1, ReadMenuFlag(session1, "menuPaused"), "projection keeps menuPaused=1 after stopping passing deed (R12826-1)");
+                Check.Equal(0, ReadMenuFlag(session1, "menuPassing"), "projection flips menuPassing=0 after PlayTime.Stop() (R12826-1)");
+
+                // Late stopOnly claim arriving on the next frame (cross-frame race if raw Start arrived first) MUST stay paused!
+                session1.Update(InputEvents.WorldAction("""{"action":"menu-resume","stopOnly":true}"""));
+                Check.That(session1.Product.ProbePaused && !session1.Product.ProbeActions.PlayTime.Goes,
+                    "late stopOnly menu-resume claim never undoes PlayTime.Stop() (R12826-1)");
 
                 // Idle paused frames after Stop() must NOT drain remaining owed time!
                 for (int i = 0; i < 30; i++) session1.Update();
                 Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - owedBeforeStop) < 0.02f,
                     "stopped owed time does not drain while paused (#12787)");
 
-                // Press Start a second time -> unpauses into live play with ~1.25 s still busy!
-                session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+                // 2nd plain UI menu-resume claim -> unpauses into live play with ~1.25 s still busy (R12826-1)!
+                session1.Update(InputEvents.WorldAction("""{"action":"menu-resume"}"""));
                 Check.That(!session1.Product.ProbePaused && session1.Product.ProbeActions.PackUses.IsBusy,
-                    "second Pause press unpauses into live play with remaining hold-up still busy (#12787)");
+                    "second UI menu-resume unpauses into live play with remaining hold-up still busy (#12787, R12826-1)");
 
                 // Anti-pause-chaining in combat: immediate strike AND immediate bandage are both refused!
                 int bandagesAfterResume = session1.Product.ProbeInventory.Count(ItemCatalog.Bandage);

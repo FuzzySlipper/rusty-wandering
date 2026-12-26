@@ -260,6 +260,7 @@ export function mountScreens(
 
   let activeTab: ScreenTab | null = null;
   let paused = false;
+  let passingInPause = false;
   let suspended = false;
   let latest: Values | null = null;
   let packSubView: 'pack' | 'sled' = 'pack';
@@ -1055,6 +1056,12 @@ export function mountScreens(
   const closeAll = (resumeIfPaused = true): void => {
     const wasPaused = paused;
     if (activeTab === null && !wasPaused) return;
+    // #12787 / #12826 R12826-1: while a paused pack deed is actively passing time, the first
+    // Escape/Start/Back press stops time from passing and keeps the Player Menu open until a second press resumes.
+    if (wasPaused && resumeIfPaused && passingInPause) {
+      worldClaim({ action: 'menu-resume', stopOnly: true });
+      return;
+    }
     activeTab = null;
     inspectedSlot = null;
     inspectedEquipSlot = null;
@@ -1075,6 +1082,7 @@ export function mountScreens(
     onPackOpenChange?.(activeTab === 'pack');
     if (latest !== null) {
       const nowPaused = number(latest, 'menuPaused') === 1;
+      passingInPause = nowPaused && number(latest, 'menuPassing') === 1;
       const onTitle = number(latest, 'menuTitle') === 1;
       const onWorldMap = number(latest, 'worldMapOpen') === 1;
       sysQuitBtn.hidden = number(latest, 'menuQuit') !== 1;

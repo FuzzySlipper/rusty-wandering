@@ -580,11 +580,32 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.equal(screens.dialog.dataset.size, 'narrow');
       assert.equal(env.shell.classList.contains('is-fullscreen-dialog'), false, 'Leaving full-screen tab clears fullscreen HUD mask');
 
-      // Controller Back (button-1) closes unified dialog and claims menu-resume
+      // R12826-1: While paused with a pack deed actively passing time (menuPassing=1), pressing Escape or Start
+      // stops time passing (stopOnly: true) and keeps the Pack dialog OPEN; once menuPassing=0, a second press closes & resumes!
+      screens.open('pack');
+      ports.pushProjection({ ...baseState, menuPaused: 1, menuPassing: 1 });
+      ports.claims.length = 0;
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), true, 'first Escape while menuPassing=1 keeps paused Pack dialog open (R12826-1)');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true', 'Pack tab stays active while frozen');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'menu-resume', stopOnly: true }, 'first Escape while passing emits stopOnly menu-resume claim (R12826-1)');
+
+      // Start (button-9 / screens.close() from main.ts) while menuPassing=1 also freezes without closing
+      ports.claims.length = 0;
+      screens.close();
+      assert.equal(screens.isOpen(), true, 'Start while menuPassing=1 keeps paused Pack dialog open (R12826-1)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'menu-resume', stopOnly: true }, 'Start while passing emits stopOnly menu-resume claim (R12826-1)');
+
+      // Product publishes menuPassing=0 (frozen in pause) -> Pack stays open, and next Back/Escape closes and resumes!
+      ports.pushProjection({ ...baseState, menuPaused: 1, menuPassing: 0 });
+      assert.equal(screens.isOpen(), true, 'Pack stays open after PlayTime.Stop publishes menuPassing=0');
+      ports.claims.length = 0;
+
+      // Controller Back (button-1) closes unified dialog and claims plain menu-resume
       ports.emitControllerButton('button-1');
-      assert.equal(screens.isOpen(), false, 'controller B closes unified dialog');
-      assert.ok(ports.claims.some((c) => c.data.action === 'menu-resume'), 'closing paused Player Menu claims menu-resume');
-      ports.pushProjection({ ...baseState, menuPaused: 0 });
+      assert.equal(screens.isOpen(), false, 'controller B closes unified dialog once menuPassing=0');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'menu-resume' }, 'closing paused Player Menu once stopped claims plain menu-resume');
+      ports.pushProjection({ ...baseState, menuPaused: 0, menuPassing: 0 });
       ports.claims.length = 0;
 
       // 2. Pack Split-half driven by C# slotDropRules (R11784-5): invalid drop refused without ending placement; valid drop emits move

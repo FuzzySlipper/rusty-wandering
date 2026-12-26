@@ -466,6 +466,7 @@ internal sealed class ActionSession : IDisposable
 internal static class InputEvents
 {
     private static readonly byte[] ActionContractUtf8 = Encoding.UTF8.GetBytes(PlayerAction.Contract);
+    private static readonly byte[] WorldActionContractUtf8 = Encoding.UTF8.GetBytes("craftsurvive.world.action.v1");
 
     internal static ProductInputEvent Key(KeyboardControl key, InputEdge edge) => new(
         InputEventKind.Key, edge, InputDevice.Keyboard, InputChannel.Key,
@@ -515,6 +516,15 @@ internal static class InputEvents
         ValueKind = InputValueKind.ProductPayload,
         Provenance = InputProvenance.Physical,
         PayloadContract = ActionContractUtf8,
+        PayloadData = Encoding.UTF8.GetBytes(jsonPayload),
+    };
+
+    internal static ProductInputEvent WorldAction(string jsonPayload) => default(ProductInputEvent) with
+    {
+        Device = InputDevice.Runtime,
+        ValueKind = InputValueKind.ProductPayload,
+        Provenance = InputProvenance.Physical,
+        PayloadContract = WorldActionContractUtf8,
         PayloadData = Encoding.UTF8.GetBytes(jsonPayload),
     };
 

@@ -814,6 +814,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     public ProductUpdateResult Update(ProductUpdate update)
     {
         RequireState(ProductLifecycleState.Running, nameof(Update));
+        pauseHandledThisUpdate = false;
         if (HasMusicCatalogReload(update.ContentChanges))
             music.Reload(context.Content);
         if (worldBuilt && options.Revision != appliedOptionsRevision)
@@ -874,10 +875,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             mapView?.ClearInput();
             if (unpauseRequested)
             {
-                // #12787: pressing Pause while a pack deed is passing time stops time from passing and keeps the game paused.
-                bool passed = actions.PlayTime.Stop();
-                if (!passed) SetPaused(false);
-                else engine.GameplayTime.SetRate(0);
+                // #12787 / #12826 R12826-1: unified stop-or-resume decision (stops passing time and stays paused if active).
+                StopOrResumeFromPause();
                 return ProductUpdateResult.None;
             }
             if (observerCamera.Active)
@@ -896,6 +895,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     engine.GameplayTime.SetRate(1);
                 else if (!actions.PlayTime.Goes && running)
                     engine.GameplayTime.SetRate(0);
+                SyncMenuPassingProjection();
             }
 
             if (!hadPassingStep)
@@ -921,6 +921,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
             if (!actions.PlayTime.Goes)
                 engine.GameplayTime.SetRate(0);
+            SyncMenuPassingProjection();
             return ProductUpdateResult.None;
         }
         if (town.Open)
