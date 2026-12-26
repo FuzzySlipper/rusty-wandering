@@ -24,9 +24,8 @@ DOM companion, runs every managed lane (with `--managed`), and makes the one aut
 it serves the product on llvmpipe alone, checks it keeps updating with a matching generator
 fingerprint, and walks the player a short way on input with the client below. Every step of that
 walk draws a software-rendered frame, so the check walks 12 steps at a 1 m bar and the longer
-default is for a machine with a GPU. The engine-pair workflow runs the same check on its proposed
-pin, committed locally, before it pushes that commit; `--propose` tries a pair the same way by hand,
-without committing the pin. Both workflows take the machine's lanes lock
+default is for a machine with a GPU. Passing `--propose` tries a candidate Engine pair the same way by hand,
+without committing the pin. `verify` takes the machine's lanes lock
 (`~/build/wandering-lanes.lock`, the agent account's) around the check, so a heavy lane a session
 runs there under `flock -o` on the same lock and a CI check never run side by side.
 

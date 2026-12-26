@@ -59,13 +59,13 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   (the package RustyWorlds.Land, read with its `docs/land.md`). They need no
   Engine, so they may move alone. A newer release can make another map from the
   same seed: move the pin only with the map and terrain fingerprints checked.
-- **`main` is frozen at `before-worlds` until Patch lifts the freeze.** The
-  `engine-pair` workflow (`.github/workflows/engine-pair.yml`) is disabled, so
-  the Engine pin does not move by itself. On the `worlds` branch, the pin moves
-  only together with Rusty Dagger and Rusty Worlds — do not advance
-  `<RustyEnginePackageVersion>` independently. When a coordinated move lands,
-  pull with `--rebase` and run `rusty install` before building or starting
-  `rusty dev`.
+- The Engine pin moves only together with Rusty Dagger and Rusty Worlds,
+  coupled to a Rusty Worlds release — do not advance
+  `<RustyEnginePackageVersion>` independently. The standalone `engine-pair`
+  workflow has been removed so the Engine pin never moves by itself. When a
+  coordinated move lands, pull with `--rebase` and run `rusty install` before
+  building or starting `rusty dev`. The `before-worlds` tag remains as the
+  pre-Worlds historical anchor.
 - During coordinated Engine/product moves across Rusty Dagger, Rusty Worlds and
   Rusty Wandering, once the three projects move to a new Engine revision,
   update the declared revision together; if its exact pair has not been staged
@@ -124,16 +124,16 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
 
 ## Work and evidence
 
-- **Commit, push to `worlds`, and submit for review continuously.** `main` is
-  frozen at `before-worlds` until Patch lifts the freeze; push all work to
-  `worlds` and never to `main`. Every turn or phase that lands code should end
-  with a clean working tree: commit verified changes, `git pull --rebase`
-  (running `rusty install` if a coordinated Engine pair move landed), push to
-  `worlds` with no approval gate, and call Den `submit_task_for_review` with
-  `ref: "worlds"` (and `required_checks: []` when no milestone `verify` run was
-  dispatched) so the automated review pipeline picks it up without waiting on
-  Patch. This is a solo repository; err toward landing work and revising in
-  follow-up commits rather than holding dirty changes locally.
+- **Commit, push to `main`, and submit for review continuously.** Ordinary
+  work pushes directly to `main`; larger multi-step switches (such as time,
+  places, screens, or fighting) use a short branch and land on `main` once
+  playable. Every turn or phase that lands code should end with a clean working
+  tree: commit verified changes, `git pull --rebase` (running `rusty install`
+  if a coordinated Engine pair move landed), push to `main` with no approval
+  gate, and call Den `submit_task_for_review` with `ref: "main"` so the
+  automated review pipeline picks it up without waiting on Patch. This is a
+  solo repository; err toward landing work and revising in follow-up commits
+  rather than holding dirty changes locally.
 - Add capabilities as coherent Engine service families informed by real
   downstream needs. The SDK surface is not a claim that every Engine source API
   is available in C#.
@@ -145,10 +145,10 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   `rusty build --project ... --aot` (the SDK's `VerifyRustyEngineAot`) only when a
   task explicitly requires fidelity/release evidence.
 - CI is `scripts/check-product.sh --managed` (the `verify` workflow, on the
-  self-hosted runners of den-k8 and den-m5). `verify` watches only `main`, so
-  pushes to `worlds` do not start hosted checks automatically; run the full
-  check by hand at milestones (`gh workflow run verify.yml --ref worlds` or
-  `scripts/check-product.sh --managed` locally).
+  self-hosted runners of den-k8 and den-m5), which runs automatically on every
+  push to `main` (and can also be dispatched on a short branch via
+  `gh workflow run verify.yml --ref <branch>` or run locally with
+  `scripts/check-product.sh --managed`).
 - Keep proof proportionate to the stage. Runs of an hour or more (repeated
   live walks, long captures or sweeps) are for closing a major milestone, not
   for work in progress. If a run keeps failing at the same place, stop
