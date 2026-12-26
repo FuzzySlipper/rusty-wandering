@@ -203,7 +203,7 @@ internal sealed class ProductHarness : IDisposable
     {
         host.Call(_ =>
         {
-            uint admitted = Product.ProbePaused ? 0U : 1U;
+            uint admitted = (Product.ProbePaused && !Product.ProbeActions.PlayTime.Goes) ? 0U : 1U;
             ProductUpdate update = new(new ProductUpdateFacts(
                 ProductLifecycleState.Running,
                 1,

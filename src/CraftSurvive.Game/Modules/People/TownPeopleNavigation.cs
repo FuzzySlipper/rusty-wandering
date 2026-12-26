@@ -1735,13 +1735,57 @@ internal sealed class TownPeopleNavigation
     private NavigationStepResult QueryStep(Vector3 startWorld, Vector3 goalWorld)
     {
         Queries++;
-        return engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+        Vector3 startLocal = toLocal(startWorld);
+        Vector3 goalLocal = toLocal(goalWorld);
+        NavigationStepResult result = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
             Session,
-            toLocal(startWorld),
-            toLocal(goalWorld),
+            startLocal,
+            goalLocal,
             QueryStepMetres,
             MaximumVisitedCells,
             gridId));
+
+        // On stepped terraces, porches, or elevated decks where groundAt differs from the real collision support
+        // StandingY by more than FeetSnapMetres (#12826 / #12798), retry once with the column's exact StandingY.
+        if (result.Outcome is NavigationPathOutcome.StartNotWalkable or NavigationPathOutcome.StartBlocked
+            or NavigationPathOutcome.GoalNotWalkable or NavigationPathOutcome.GoalBlocked)
+        {
+            Vector3 adjustedStart = TrySnapLocalToSupportY(startLocal);
+            Vector3 adjustedGoal = TrySnapLocalToSupportY(goalLocal);
+            if (adjustedStart != startLocal || adjustedGoal != goalLocal)
+            {
+                result = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+                    Session,
+                    adjustedStart,
+                    adjustedGoal,
+                    QueryStepMetres,
+                    MaximumVisitedCells,
+                    gridId));
+            }
+        }
+
+        return result;
+    }
+
+    private Vector3 TrySnapLocalToSupportY(Vector3 localPos)
+    {
+        long cx = (long)Math.Floor(localPos.X / CellSizeMetres);
+        long cz = (long)Math.Floor(localPos.Z / CellSizeMetres);
+        CachedSupport[] supports = GetColumnSupports(cx, cz);
+        double bestDiff = AnchorLevelSlackMetres;
+        double? bestY = null;
+        for (int i = 0; i < supports.Length; i++)
+        {
+            if (appliedWaterClosed.Contains(supports[i].Cell)) continue;
+            double diff = Math.Abs(supports[i].StandingY - localPos.Y);
+            if (diff <= bestDiff)
+            {
+                bestDiff = diff;
+                bestY = supports[i].StandingY;
+            }
+        }
+
+        return bestY is double y ? new Vector3(localPos.X, (float)y, localPos.Z) : localPos;
     }
 
     private void StartWaterScan(long waterRevision)

@@ -403,7 +403,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.Casting = casting;
         actions.OpenRadial = RequestRadialOpen;
         actions.OpenScreen = RequestScreenOpen;
-        actions.IsWorldHeld = () => paused || OnTitle || town.Open || mapOpen || simulationTime.Paused;
+        actions.IsPaused = () => paused;
+        actions.IsHardHeld = () => OnTitle || town.Open || mapOpen || simulationTime.Paused;
         player.WeaponReadyReader = () => combat.WeaponReady;
         player.BuildingToolHeldReader = () => combat.HasBuildToolInHand;
         player.GatherAimCandidates = GatherAimCandidates;
@@ -822,9 +823,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (worldBuilt) feedback.SceneGain(town.OutdoorGain);
         bool watching = engine.CameraView.ReadSurface().Watching;
         watched = watching;
-        // The clock runs while someone watches and the game is not held under the pause menu or startup title screen (#9916, #11669).
+        // The clock runs while someone watches and the game is not held under the pause menu or startup title screen (#9916, #11669),
+        // or while a pack deed begun in pause is letting its hold-up time pass directly (#12787).
         // While the first world is still preparing (!worldBuilt), keep running so AdmitPreparedWorld() completes promptly.
-        bool heldByMenu = paused || (worldBuilt && OnTitle);
+        bool passingInPause = worldBuilt && paused && !OnTitle && !town.Open && !mapOpen && !simulationTime.Paused && actions.PlayTime.Goes;
+        bool heldByMenu = (paused && !passingInPause) || (worldBuilt && OnTitle);
         bool running = watching && !heldByMenu;
         if (!update.Facts.GameplayTimeSelected || (update.Facts.GameplayRate > 0) != running)
             engine.GameplayTime.SetRate(running ? 1 : 0);
@@ -871,7 +874,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             mapView?.ClearInput();
             if (unpauseRequested)
             {
-                SetPaused(false);
+                // #12787: pressing Pause while a pack deed is passing time stops time from passing and keeps the game paused.
+                bool passed = actions.PlayTime.Stop();
+                if (!passed) SetPaused(false);
+                else engine.GameplayTime.SetRate(0);
                 return ProductUpdateResult.None;
             }
             if (observerCamera.Active)
@@ -880,12 +886,42 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 debugOverlays.Publish(CurrentOverlayContext());
             }
 
-            if (update.Facts.AdmittedStepCount == 0)
+            // Unified Player Menu tabs (Pack & Gear, Fieldcraft) remain actionable while paused (#11784 R11784-22);
+            // a pack deed (eating/bandaging) lets its hold-up time pass directly via PlayTime (#12787).
+            bool hadPassingStep = update.Facts.AdmittedStepCount > 0 && actions.PlayTime.Goes;
+            if (!town.Open && !mapOpen)
             {
-                // Unified Player Menu tabs (Pack & Gear, Fieldcraft) remain actionable while paused without advancing simulation (#11784 R11784-22).
-                if (!town.Open && !mapOpen) actions.UpdatePausedMenu(update);
+                actions.UpdatePausedMenu(update);
+                if (actions.PlayTime.Goes && !running && watching)
+                    engine.GameplayTime.SetRate(1);
+                else if (!actions.PlayTime.Goes && running)
+                    engine.GameplayTime.SetRate(0);
+            }
+
+            if (!hadPassingStep)
+            {
                 return ProductUpdateResult.None;
             }
+
+            // Advance world simulation for the admitted step while a paused pack deed passes time (#12787),
+            // keeping player locomotion/camera input cleared behind the menu.
+            ProductStep pausedStep = ProductStep.From(update.Facts);
+            store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+            player.HoldResidency();
+            simulationDriver?.AdvanceFrame(pausedStep);
+            if (!simulationTime.Paused)
+            {
+                foreach (IProductModule module in interactionModules)
+                    RunTimedModule(module, pausedStep);
+            }
+            foreach (IProductModule module in presentationModules)
+                RunTimedModule(module, pausedStep);
+            terrain.Update(pausedStep);
+            SyncTownPeoplePresence();
+            PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
+            if (!actions.PlayTime.Goes)
+                engine.GameplayTime.SetRate(0);
+            return ProductUpdateResult.None;
         }
         if (town.Open)
         {

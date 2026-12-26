@@ -229,9 +229,12 @@ internal static class Step6Runs
         string saveFolder = Directory.CreateTempSubdirectory("step6-packuse-save-").FullName;
         try
         {
-            // Session 1: use Bandage (2.0 s) + Ration (1.5 s) from the paused Pack & Gear menu (#11784),
-            // verify 3.5 s total owed time blocks combat pause-chaining on resume, play 1.0 s (~2.5 s left),
-            // and save cleanly to disk (#12730, msg 55868).
+            // Session 1 (#12787 / #12730):
+            // - Eating or bandaging from a paused pack screen works at once and lets its hold-up time pass directly
+            //   via PlayTime (alsoByHand: false), returning to paused automatically once done.
+            // - Attempting a second pack use before the first finishes is refused (NotReady) — no pause-chaining!
+            // - Pressing Pause while a deed is passing time calls PlayTime.Stop(), stops time passing, stays paused,
+            //   and keeps the remaining owed time; unpausing enforces it and saving persists it across reload (#12730 msg 55868).
             using (ProductHarness session1 = new(saveFolder))
             {
                 // Verify fresh/legacy save without player/pack-use-hold starts with 0 owed time.
@@ -247,59 +250,83 @@ internal static class Step6Runs
                 });
                 session1.Update();
 
-                // Pause via Start (Button9) -> world stands still!
+                // Pause via Start (Button9) -> world stands still under "the pause" (PlayTime.Paused=true, Goes=false).
                 session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
-                Check.That(session1.Product.ProbePaused && session1.Product.ProbeActions.PackUses.StandsStill,
-                    "pausing sets PackUses.StandsStill=true via PlayTime (#12730)");
+                Check.That(session1.Product.ProbePaused
+                    && session1.Product.ProbeActions.PlayTime.HeldBy == "the pause"
+                    && session1.Product.ProbeActions.PlayTime.HeldFast is null
+                    && !session1.Product.ProbeActions.PlayTime.Goes,
+                    "pausing holds the world via PlayTime ('the pause', HeldFast=null, Goes=false, #12787)");
 
-                int hpBefore = session1.Product.ProbePlayer.Vitals.State.Health;
+                // 1. Complete a full Ration (1.5 s) while paused -> passes time directly and re-pauses automatically!
                 double satBefore = session1.Product.ProbeSurvival.State.Satiety;
                 long noticesBefore = session1.Product.ProbeActions.PackUses.PostUseCount;
-
-                // Use Bandage (2.0 s) then Ration (1.5 s) while paused -> both apply at once and owe 3.5 s total!
-                session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
-                Check.That(session1.Product.ProbePlayer.Vitals.State.Health > hpBefore, "paused bandage heals at once (#11784)");
-                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - WanderingPackUses.BandageKeepSeconds) < 0.01f,
-                    $"paused bandage owes 2.0 s (got {session1.Product.ProbeActions.PackUses.OwedSeconds:F3} s)");
-
                 session1.Update(InputEvents.UiAction("""{"action":"use","item":"ration"}"""));
-                Check.That(session1.Product.ProbeSurvival.State.Satiety > satBefore + 35d, "paused ration restores satiety at once (#11784)");
-                Check.Equal(noticesBefore + 2, session1.Product.ProbeActions.PackUses.PostUseCount,
-                    "both paused pack uses fire post-use notifications");
-                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - (WanderingPackUses.BandageKeepSeconds + WanderingPackUses.EatKeepSeconds)) < 0.01f,
-                    $"paused bandage + ration stack to 3.5 s owed time (got {session1.Product.ProbeActions.PackUses.OwedSeconds:F3} s, #12730)");
+                Check.That(session1.Product.ProbeSurvival.State.Satiety > satBefore + 35d,
+                    "paused ration restores satiety at once (#11784, #12787)");
+                Check.Equal(noticesBefore + 1, session1.Product.ProbeActions.PackUses.PostUseCount,
+                    "paused ration fires post-use notification");
+                Check.That(session1.Product.ProbeActions.PlayTime.Goes && session1.Product.ProbeActions.PackUses.PassingInPause,
+                    "paused ration lets play time pass directly via PlayTime.Begins (#12787)");
+                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - WanderingPackUses.EatKeepSeconds) < 0.05f,
+                    $"paused ration starts 1.5 s hold-up (got {session1.Product.ProbeActions.PackUses.OwedSeconds:F3} s)");
 
-                // Idle paused frames must NOT drain owed time!
-                for (int i = 0; i < 60; i++) session1.Update();
-                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - 3.5f) < 0.01f,
-                    "owed hold-up time never drains while game remains paused (#12730)");
+                // While ration is passing time in pause, a second pack use (Bandage) is REFUSED (NotReady)!
+                int bandagesWhileBusy = session1.Product.ProbeInventory.Count(ItemCatalog.Bandage);
+                session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
+                Check.Equal(bandagesWhileBusy, session1.Product.ProbeInventory.Count(ItemCatalog.Bandage),
+                    "cannot chain a bandage while paused ration hold-up is still passing (#12787)");
 
-                // Unpause via Start -> live play resumes and IMMEDIATELY enforces the 3.5 s owed hold-up!
+                // Advance 95 updates (~1.58 s) while still paused -> ration completes and world returns to standing still!
+                for (int i = 0; i < 95; i++) session1.Update();
+                Check.That(session1.Product.ProbePaused && !session1.Product.ProbeActions.PlayTime.Goes && !session1.Product.ProbeActions.PackUses.IsBusy,
+                    "after 1.5 s ration finishes in pause, PlayTime.Goes returns to false (paused again, #12787)");
+
+                // 2. Now start a Bandage (2.0 s) while paused, let 0.75 s pass, then press Pause (Start) mid-deed ->
+                //    PlayTime.Stop() halts passing time and stays paused with ~1.25 s remaining!
+                int hpBefore = session1.Product.ProbePlayer.Vitals.State.Health;
+                session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
+                Check.That(session1.Product.ProbePlayer.Vitals.State.Health > hpBefore, "paused bandage heals at once (#11784, #12787)");
+                Check.That(session1.Product.ProbeActions.PlayTime.Goes, "paused bandage lets play time pass directly (#12787)");
+
+                for (int i = 0; i < 45; i++) session1.Update(); // ~0.75 s passes -> ~1.25 s left
+                float owedBeforeStop = session1.Product.ProbeActions.PackUses.OwedSeconds;
+                Check.That(owedBeforeStop is > 1.15f and < 1.35f, $"~1.25 s remains after 0.75 s in pause (got {owedBeforeStop:F3} s)");
+
+                // Press Start once while passing -> PlayTime.Stop() stops time from passing and STAYS paused (#12787)!
                 session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
-                Check.That(!session1.Product.ProbePaused && !session1.Product.ProbeActions.PackUses.StandsStill, "unpaused into live play");
-                Check.That(session1.Product.ProbeActions.PackUses.IsBusy, "owed hold-up is immediately busy upon closing paused pack (#12730)");
+                Check.That(session1.Product.ProbePaused && !session1.Product.ProbeActions.PlayTime.Goes,
+                    "pressing Pause while a deed is passing stops time passing and stays paused (#12787)");
+
+                // Idle paused frames after Stop() must NOT drain remaining owed time!
+                for (int i = 0; i < 30; i++) session1.Update();
+                Check.That(MathF.Abs(session1.Product.ProbeActions.PackUses.OwedSeconds - owedBeforeStop) < 0.02f,
+                    "stopped owed time does not drain while paused (#12787)");
+
+                // Press Start a second time -> unpauses into live play with ~1.25 s still busy!
+                session1.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+                Check.That(!session1.Product.ProbePaused && session1.Product.ProbeActions.PackUses.IsBusy,
+                    "second Pause press unpauses into live play with remaining hold-up still busy (#12787)");
 
                 // Anti-pause-chaining in combat: immediate strike AND immediate bandage are both refused!
                 int bandagesAfterResume = session1.Product.ProbeInventory.Count(ItemCatalog.Bandage);
                 session1.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
-                Check.That(!session1.Product.ProbeCombat.Swing.Busy, "cannot strike immediately after paused pack use (prevents pause-chaining, #12730)");
+                Check.That(!session1.Product.ProbeCombat.Swing.Busy, "cannot strike while remaining hold-up is busy (#12730)");
                 session1.Update(InputEvents.UiAction("""{"action":"use","item":"bandage"}"""));
                 Check.Equal(bandagesAfterResume, session1.Product.ProbeInventory.Count(ItemCatalog.Bandage),
-                    "cannot chain another bandage immediately in live play while owed time remains (#12730)");
+                    "cannot chain another bandage in live play while remaining hold-up is busy (#12730)");
 
-                // Play 60 live frames (1.0 s) so ~2.5 s of owed hold-up remains, then Dispose saves it to disk!
-                for (int i = 0; i < 60; i++) session1.Update();
                 float owedBeforeSave = session1.Product.ProbeActions.PackUses.OwedSeconds;
-                Check.That(owedBeforeSave is > 2.3f and < 2.65f,
-                    $"~2.5 s owed remains after 1.0 s live play before save (got {owedBeforeSave:F3} s)");
+                Check.That(owedBeforeSave is > 1.05f and < 1.30f,
+                    $"~1.2 s owed remains before save (got {owedBeforeSave:F3} s)");
             }
 
             // Session 2: brand-new CraftSurviveProduct loaded from the exact same persistence folder!
             using (ProductHarness session2 = new(saveFolder))
             {
                 float restoredOwed = session2.Product.ProbeActions.PackUses.OwedSeconds;
-                Check.That(session2.Product.ProbeActions.PackUses.IsBusy && restoredOwed is > 2.3f and < 2.65f,
-                    $"reloaded save restores remaining owed hold-up time (~2.5 s, got {restoredOwed:F3} s, #12730 msg 55868)");
+                Check.That(session2.Product.ProbeActions.PackUses.IsBusy && restoredOwed is > 1.05f and < 1.30f,
+                    $"reloaded save restores remaining owed hold-up time (~1.2 s, got {restoredOwed:F3} s, #12730 msg 55868)");
 
                 // Attempting to strike or eat/bandage immediately after reload is STILL blocked!
                 session2.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
@@ -312,8 +339,8 @@ internal static class Step6Runs
                 Check.Equal(bandagesOnReload, session2.Product.ProbeInventory.Count(ItemCatalog.Bandage),
                     "reloaded owed hold-up still blocks pack use until remaining time elapses (#12730)");
 
-                // Step remaining ~2.6 s (160 frames) -> owed time finishes draining and clears cleanly!
-                for (int i = 0; i < 160; i++) session2.Update();
+                // Step remaining ~1.3 s (85 frames) -> owed time finishes draining and clears cleanly!
+                for (int i = 0; i < 85; i++) session2.Update();
                 Check.That(!session2.Product.ProbeActions.PackUses.IsBusy && session2.Product.ProbeActions.PackUses.OwedSeconds <= 0f,
                     "reloaded owed hold-up finishes draining in live play (#12730)");
 

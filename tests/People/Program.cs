@@ -263,9 +263,10 @@ if (args is ["cost"])
     return 0;
 }
 
-// H-village and H-port-lee updated for #12696: staggered live schedule transitions (2 route plans/update) and
-// cached expanding-ring support lookups preserve all doors/anchors/routes while shifting departure by a few ticks.
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "9618248D4447152C"), ("H-port-lee", 0, "043AB30AC6EE1C66") })
+// H-village and H-port-lee updated for #12696 and #12826 (Engine 0.1.0-dev.03ed50e07f3a #12770/#12798 collision-nav
+// doorway admission & TownPeopleNavigation StandingY fallback: 9618248D4447152C -> 0AC2CBC2A5EFD05D,
+// 043AB30AC6EE1C66 -> 8CD1F6B94B78BCE2; cleaner doorway exits with 0 stuck recoveries and 0 astray residents).
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "0AC2CBC2A5EFD05D"), ("H-port-lee", 0, "8CD1F6B94B78BCE2") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {

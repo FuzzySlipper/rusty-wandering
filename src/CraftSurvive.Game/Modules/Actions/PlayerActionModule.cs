@@ -124,10 +124,16 @@ internal sealed class PlayerActionModule : IDisposable
     /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to open a player screen (pack/character/fieldcraft/journal) from shared <see cref="WanderingActions"/> (#12646 R12646-7).</summary>
     internal Action<string>? OpenScreen { get; set; }
 
-    /// <summary>Predicate wired by <see cref="CraftSurviveProduct"/> returning true while play time is held (paused, title, town, map, or frozen simulation, #12730).</summary>
-    internal Func<bool>? IsWorldHeld { get; set; }
+    /// <summary>Predicate wired by <see cref="CraftSurviveProduct"/> returning true while the pause menu is active (pack uses pass time directly, #12787).</summary>
+    internal Func<bool>? IsPaused { get; set; }
 
-    /// <summary>Wandering's <see cref="RustyWorlds.Handling.PackUses"/> owner for timed eating, bandaging, torch placement, and paused owed hold-up (#12730).</summary>
+    /// <summary>Predicate wired by <see cref="CraftSurviveProduct"/> returning true under a hard hold (title, town conversation, world map, or frozen diagnostic time, #12787).</summary>
+    internal Func<bool>? IsHardHeld { get; set; }
+
+    /// <summary>Shared <see cref="RustyWorlds.Time.PlayTime"/> governing pack-use time passing in pause (#12787).</summary>
+    internal RustyWorlds.Time.PlayTime PlayTime => PackUses.PlayTime;
+
+    /// <summary>Wandering's <see cref="RustyWorlds.Handling.PackUses"/> owner for timed eating, bandaging, torch placement, and paused-pack time passing (#12730, #12787).</summary>
     internal WanderingPackUses PackUses => packUses ??= CreatePackUses();
 
     /// <summary>Live hotbar activation mode (<c>ByKind</c> default, <c>ActAtOnce</c>, or <c>ChooseFirst</c>, #12729).</summary>
@@ -175,7 +181,8 @@ internal sealed class PlayerActionModule : IDisposable
             player,
             inventory,
             survival,
-            () => pausedMenuActive || (IsWorldHeld?.Invoke() ?? false),
+            () => pausedMenuActive || (IsPaused?.Invoke() ?? false),
+            () => IsHardHeld?.Invoke() ?? false,
             dir => player.Aim(TerrainConstants.EditReach, dir).Outcome == TerrainPickOutcome.Picked,
             PlaceTorchEntityAtAim);
 
@@ -344,7 +351,7 @@ internal sealed class PlayerActionModule : IDisposable
         },
         WouldRefuseLeaveCave = () => dungeons.WouldRefuseLeave(),
         ResolveDirection = word => player.ResolveDirection(word),
-    });
+    }, PackUses.PlayTime);
 
     /// <summary>Executes a typed spot-action line (<c>dig</c>, <c>place wall</c>, <c>place torch</c>, <c>undo</c>, etc.) through <see cref="Unified"/>.</summary>
     internal string ExecuteWords(string line)
@@ -517,6 +524,11 @@ internal sealed class PlayerActionModule : IDisposable
         pausedMenuActive = true;
         try
         {
+            if (update.Facts.AdmittedStepCount > 0 && PackUses.PlayTime.Goes)
+            {
+                float elapsedSeconds = (float)(update.Facts.AdmittedStepCount * update.Facts.FixedDeltaSeconds);
+                PackUses.Step(elapsedSeconds);
+            }
             Claimed(update, ClaimFilter.PausedMenu, false);
         }
         finally

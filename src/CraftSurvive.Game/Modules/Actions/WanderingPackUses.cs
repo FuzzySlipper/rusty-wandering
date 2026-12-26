@@ -72,7 +72,8 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
     private readonly PlayerController player;
     private readonly InventoryModule inventory;
     private readonly SurvivalModule survival;
-    private readonly Func<bool> isWorldHeld;
+    private readonly Func<bool> isPaused;
+    private readonly Func<bool> isHardHeld;
     private readonly Func<Vector3?, bool> hasTorchSurface;
     private readonly Func<Vector3?, (bool Placed, string Outcome)> placeTorchAtAim;
 
@@ -100,7 +101,8 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
         PlayerController player,
         InventoryModule inventory,
         SurvivalModule survival,
-        Func<bool> isWorldHeld,
+        Func<bool> isPaused,
+        Func<bool> isHardHeld,
         Func<Vector3?, bool> hasTorchSurface,
         Func<Vector3?, (bool Placed, string Outcome)> placeTorchAtAim)
     {
@@ -109,7 +111,8 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         this.survival = survival ?? throw new ArgumentNullException(nameof(survival));
-        this.isWorldHeld = isWorldHeld ?? throw new ArgumentNullException(nameof(isWorldHeld));
+        this.isPaused = isPaused ?? throw new ArgumentNullException(nameof(isPaused));
+        this.isHardHeld = isHardHeld ?? throw new ArgumentNullException(nameof(isHardHeld));
         this.hasTorchSurface = hasTorchSurface ?? throw new ArgumentNullException(nameof(hasTorchSurface));
         this.placeTorchAtAim = placeTorchAtAim ?? throw new ArgumentNullException(nameof(placeTorchAtAim));
 
@@ -136,7 +139,10 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
         }
 
         playTime = new PlayTime();
-        playTime.Holds("world-held", () => this.isWorldHeld());
+        // #12787 (RustyWorlds 0.1.33-dev+): split pause (alsoByHand: false, lets pack uses run and pass their
+        // hold-up time directly) from hard holds (title, town conversation, world map, diagnostic time freeze).
+        playTime.Holds("the pause", () => this.isPaused(), alsoByHand: false);
+        playTime.Holds("world-held", () => this.isHardHeld(), alsoByHand: true);
         playTime.Takes(Verb.AtIt, () => uses is not null && uses.Busy(playerActor));
 
         BindSession(this.currentSession(), carriedOwed: 0f);
@@ -148,14 +154,20 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
     /// <summary>Underlying shared <see cref="RustyWorlds.Handling.PackUses"/> instance.</summary>
     internal PackUses UnderlyingPackUses => packUses;
 
+    /// <summary>Underlying shared <see cref="RustyWorlds.Time.PlayTime"/> instance (#12787).</summary>
+    internal PlayTime PlayTime => playTime;
+
     /// <summary>True while the player is held up by a pack use or still owes recovery time in live play.</summary>
     internal bool IsBusy => uses.Busy(playerActor);
 
     /// <summary>Remaining owed hold-up seconds in play (<see cref="Uses.Owed"/>).</summary>
     internal float OwedSeconds => uses.Owed(playerActor);
 
-    /// <summary>True when <see cref="PlayTime"/> holds the world still (paused menu, title, town, map, or paused simulation).</summary>
-    internal bool StandsStill => playTime.HeldBy is not null;
+    /// <summary>True when <see cref="PlayTime"/> holds the world still (nothing is currently advancing play time).</summary>
+    internal bool StandsStill => !playTime.Goes;
+
+    /// <summary>True when a pack use started in pause is actively letting play time pass until it completes (#12787).</summary>
+    internal bool PassingInPause => playTime.PassesFor is not null;
 
     /// <summary>Human-readable refusal reason while <see cref="IsBusy"/> is true.</summary>
     internal string BusyReason => string.Create(CultureInfo.InvariantCulture,
@@ -180,15 +192,16 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
         actorStore.Dispose();
     }
 
-    /// <summary>Advances owed hold-up time while live play is running (never while <see cref="StandsStill"/>).</summary>
+    /// <summary>Advances underway/owed hold-up time whenever <see cref="PlayTime.Goes"/> is true (live play OR a pack deed passing time in pause, #12787).</summary>
     internal void Step(float elapsedSeconds)
     {
-        if (elapsedSeconds <= 0f || StandsStill)
+        if (elapsedSeconds <= 0f || !playTime.Goes)
             return;
 
         EnsureLiveSession();
         float before = uses.Owed(playerActor);
         uses.Step(elapsedSeconds);
+        playTime.Passed(elapsedSeconds);
         float after = uses.Owed(playerActor);
         if (before > 0f && after <= 0f)
         {
@@ -275,6 +288,12 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
             if (refusal is Refusal why)
             {
                 return new PackUseResult(false, why.Why, why);
+            }
+
+            if (uses.Busy(playerActor))
+            {
+                // Tell PlayTime so a deed begun while paused lets its hold-up time pass directly (#12787).
+                playTime.Begins(Verb.AtIt);
             }
 
             string outcome = lastToldOutcome ?? FormatDefaultOutcome(verb, item, count);
@@ -367,7 +386,7 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
                 break;
 
             case ItemUse.Light:
-                string? torchWhy = isWorldHeld()
+                string? torchWhy = (isPaused() || isHardHeld())
                     ? ResumeToPlaceTorchRefusal
                     : requested > 1UL
                         ? "One is enough."
@@ -400,7 +419,7 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
 
         if (verb == PlaceTorchVerb && item.Use == ItemUse.Light)
         {
-            if (isWorldHeld())
+            if (isPaused() || isHardHeld())
                 return ResumeToPlaceTorchRefusal;
             (bool placed, string outcome) = placeTorchAtAim(pendingTorchDirection);
             if (!placed)

@@ -11,7 +11,9 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        ("drift-runner", 4, "3814C66FCE23D781"),
+        // #12826 (Engine 0.1.0-dev.03ed50e07f3a / #12770 #12798): 3814C66FCE23D781 -> E4099AF3AA8DA713
+        // (0.03 m doorway-approach step shift at step 1559 as pack pursues through the doorway).
+        ("drift-runner", 4, "E4099AF3AA8DA713"),
         ("draft-hound", 3, "30BDE00398EFE561"),
         ("seep-rat", 5, "C2D95957DE4B6BF2"),
         ("stilt-pack", 4, "19E4976881A4D673"),

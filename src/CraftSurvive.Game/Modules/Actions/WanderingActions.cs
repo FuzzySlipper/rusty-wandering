@@ -5,6 +5,7 @@ using Rusty.Engine.Input;
 using RustyWorlds.Between;
 using RustyWorlds.Playing;
 using RustyWorlds.Pressing;
+using RustyWorlds.Time;
 using RustyWorlds.Walking;
 using WorldActions = RustyWorlds.Playing.Actions;
 using WorldPlayerAction = RustyWorlds.Playing.PlayerAction;
@@ -152,7 +153,7 @@ internal sealed class WanderingActions : IDisposable
     private string lastWordOutcome = string.Empty;
     private SpotPlacementRequest? pendingPlaceRequest;
 
-    internal WanderingActions(ISpatialService spatial, Func<SpatialSession> currentSession, WanderingActionBindings bindings)
+    internal WanderingActions(ISpatialService spatial, Func<SpatialSession> currentSession, WanderingActionBindings bindings, PlayTime? playTime = null)
     {
         ArgumentNullException.ThrowIfNull(spatial);
         ArgumentNullException.ThrowIfNull(currentSession);
@@ -161,6 +162,7 @@ internal sealed class WanderingActions : IDisposable
         catalog = new WorldActions(sight, static _ => { })
         {
             Held = () => this.bindings.IsHeld?.Invoke(),
+            Time = playTime,
         };
 
         RegisterActions();
