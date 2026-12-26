@@ -87,7 +87,9 @@ internal sealed class WeatherMapBridge : IDisposable
     private Vector3 shownFogColor = DefaultGroundFogColor;
     private double frontsHours = double.NegativeInfinity;
     private Vector2 frontsAt;
+    private double handedRange;
     private int frontsRevision = -1;
+    private WeatherTrack[] liveTracks = [];
     private int handedTracks;
     private double fairHours = double.NegativeInfinity;
     private Vector2 fairAt;
@@ -242,6 +244,27 @@ internal sealed class WeatherMapBridge : IDisposable
             unique.TryAdd(front.Key, front);
         }
 
+        WeatherTrack[] tracks = new WeatherTrack[unique.Count];
+        int index = 0;
+        foreach (WeatherFront front in unique.Values)
+        {
+            tracks[index++] = ToTrack(front);
+        }
+
+        return tracks;
+    }
+
+    /// <summary>Builds tracks for all fronts covering (<paramref name="x"/>, <paramref name="z"/>) at <paramref name="hours"/>.</summary>
+    internal static WeatherTrack[] BuildTracksAt(WeatherField field, double x, double z, double hours)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        Dictionary<FrontKey, WeatherFront> unique = [];
+        foreach (WeatherFront front in field.Alive(x, z, hours, 0d))
+        {
+            unique.TryAdd(front.Key, front);
+        }
+
+        if (unique.Count == 0) return [];
         WeatherTrack[] tracks = new WeatherTrack[unique.Count];
         int index = 0;
         foreach (WeatherFront front in unique.Values)
@@ -421,6 +444,9 @@ internal sealed class WeatherMapBridge : IDisposable
     /// <summary>
     /// Hill-modulated precipitation share at (<paramref name="x"/>, <paramref name="z"/>, <paramref name="hours"/>) for
     /// cells covered by the near weather map, falling back cleanly to 1.0 (unmodified fronts) for distant cells (Q3).
+    /// When <paramref name="hours"/> lies outside the live 16-hour lookback window (e.g. during <see cref="SnowCover"/>
+    /// multi-day settlement or catch-up), temporarily hands the bounded historical fronts covering that spot and hour so
+    /// storm gusts and wind directions match live queries exactly (#12358 R12358-2).
     /// </summary>
     internal double RainShareAt(double x, double z, double hours)
     {
@@ -428,7 +454,9 @@ internal sealed class WeatherMapBridge : IDisposable
         if (Math.Abs(x - askedAt.X) > NearMapReachMetres || Math.Abs(z - askedAt.Y) > NearMapReachMetres)
             return 1d;
         if (!service.Read().LandReady) return 1d;
-        return ClampShare(service.Ask(x, z, hours).RainShare);
+        if (CoversFrontWindow(x, z, hours))
+            return ClampShare(service.Ask(x, z, hours).RainShare);
+        return AskHistoricalRainShare(x, z, hours);
     }
 
     /// <summary>Queries the Engine's weather at an arbitrary world point and hour (for towns or diagnostics).</summary>
@@ -472,13 +500,40 @@ internal sealed class WeatherMapBridge : IDisposable
             return false;
         }
 
-        WeatherTrack[] tracks = BuildTracks(field, x, z, hours, TrackRangeFor(map, field));
+        double range = TrackRangeFor(map, field);
+        WeatherTrack[] tracks = BuildTracks(field, x, z, hours, range);
         service.SetFronts(tracks);
+        liveTracks = tracks;
+        handedRange = range;
         handedTracks = tracks.Length;
         frontsHours = hours;
         frontsAt = here;
         frontsRevision = field.Revision;
         return true;
+    }
+
+    private bool CoversFrontWindow(double x, double z, double hours) =>
+        !double.IsNegativeInfinity(frontsHours)
+        && frontsRevision == field.Revision
+        && hours >= frontsHours - LookbackHours
+        && hours <= frontsHours + LookaheadHours
+        && Vector2.Distance(new((float)x, (float)z), frontsAt) <= handedRange;
+
+    private double AskHistoricalRainShare(double x, double z, double hours)
+    {
+        WeatherTrack[] historical = BuildTracksAt(field, x, z, hours);
+        if (historical.Length == 0)
+            return ClampShare(service.Ask(x, z, hours).RainShare);
+
+        service.SetFronts(historical);
+        try
+        {
+            return ClampShare(service.Ask(x, z, hours).RainShare);
+        }
+        finally
+        {
+            service.SetFronts(liveTracks);
+        }
     }
 
     private bool SyncFair(double x, double z, double hours, bool force)

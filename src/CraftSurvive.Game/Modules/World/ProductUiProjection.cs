@@ -235,6 +235,7 @@ internal static class ProductUiProjection
             AddText("worldTravelEvent", geography.Event);
             AddText("worldTravelWarning", geography.Warning);
             AddNumber("worldPreparing", geography.Preparing ? 1 : 0);
+            AddNumber("worldWeatherPreparing", geography.WeatherPreparing ? 1 : 0);
             AddNumber("worldTravelSpeed", geography.TravelSpeed);
         }
 

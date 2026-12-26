@@ -72,6 +72,7 @@ internal readonly record struct WeatherLook(
     internal WeatherLook Toward(WeatherLook target, float share)
     {
         share = Math.Clamp(share, 0, 1);
+        if (share >= 1f) return target;
         bool sameFall = Fall == target.Fall || Fall == WeatherFall.None || FallDensity < FallSwitchBelow;
         WeatherFall fall = sameFall ? target.Fall : Fall;
         // What falls thins away twice as fast as the sky clears, so one fall gives way to the next promptly.

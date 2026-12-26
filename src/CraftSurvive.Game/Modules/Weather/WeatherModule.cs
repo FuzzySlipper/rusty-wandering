@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
+using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -50,8 +51,8 @@ internal sealed class WeatherModule : IProductModule
     /// <summary>How much of the outdoor ground's puddles stand frozen (0..1), for footing (#11275).</summary>
     internal float FrozenPuddleShare => ice;
 
-    /// <summary>Whether the air over the player is freezing (#10068), as the snow cover last read it: rain falls as snow, and the wet freezes.</summary>
-    internal Func<bool> Freezing { get; set; } = static () => false;
+    /// <summary>Whether the air at the player's current spot and clock hour is freezing (evaluated directly from <see cref="SnowCover.AirAt"/> so jumps snap immediately, #12358 R12358-3).</summary>
+    internal bool IsFreezing => frozen;
 
     private readonly Func<WorldTime> clock;
     private readonly Func<double> clockHoursPerSecond;
@@ -242,7 +243,8 @@ internal sealed class WeatherModule : IProductModule
             target = target with { Fall = diag.Cold >= 0.80d ? WeatherFall.Snow : WeatherFall.Rain, FallDensity = (float)diag.Precipitation };
         }
 
-        frozen = Freezing();
+        // Evaluate air temperature directly at the destination spot and hour before snapping look/ice (#12358 R12358-3).
+        frozen = SnowCover.AirAt(Field, at.X, at.Z, hours, sample) <= Seasons.Freezing;
         if (frozen && target.Fall == WeatherFall.Rain) target = target with { Fall = WeatherFall.Snow };
         double passed = double.IsNaN(lookedHours) ? double.PositiveInfinity : Math.Max(0, hours - lookedHours);
         float share = (float)(1 - Math.Exp(-passed / LookEaseHours));

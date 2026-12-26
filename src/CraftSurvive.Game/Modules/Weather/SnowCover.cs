@@ -83,8 +83,26 @@ internal sealed class SnowCover
     internal static (int X, int Z) CellOf(double x, double z) => ((int)Math.Floor(x / CellMetres), (int)Math.Floor(z / CellMetres));
 
     /// <summary>The air at a place and time: its climate, the season and the fronts' cold (0 polar, 1 tropical; freezing at <see cref="Seasons.Freezing"/>).</summary>
-    internal double Air(double x, double z, double hours, EnvironmentSample sample) =>
+    internal static double AirAt(WeatherField field, double x, double z, double hours, EnvironmentSample sample) =>
         field.Ground(x, z).Sample.Temperature + Seasons.Offset(hours) - (FrontChill * sample.Channels.Cold);
+
+    /// <summary>The air at a place and time: its climate, the season and the fronts' cold (0 polar, 1 tropical; freezing at <see cref="Seasons.Freezing"/>).</summary>
+    internal double Air(double x, double z, double hours, EnvironmentSample sample) =>
+        AirAt(field, x, z, hours, sample);
+
+    private static bool HasSnowfall(EnvironmentSample sample, double air)
+    {
+        foreach (FrontPresence presence in sample.Fronts)
+        {
+            if (presence.Front.Kind.Channels.Precipitation * presence.Cover > 0
+                && (presence.Front.Kind.Fall == WeatherFall.Snow || (presence.Front.Kind.Fall == WeatherFall.Rain && air <= Seasons.Freezing)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>How much snow falls at a place, 0..1 of full precipitation: a snow front's, or any front's once the air freezes, modulated by <paramref name="rainShare"/>.</summary>
     internal static double Snowfall(EnvironmentSample sample, double air, double rainShare = 1)
@@ -236,7 +254,7 @@ internal sealed class SnowCover
             double dt = Math.Min(most, hours - cell.Hours), mid = cell.Hours + (dt / 2);
             EnvironmentSample sample = field.Sample(x, z, mid);
             double air = Air(x, z, mid, sample);
-            double share = rainShareAt?.Invoke(x, z, mid) ?? 1;
+            double share = HasSnowfall(sample, air) && rainShareAt is not null ? rainShareAt(x, z, mid) : 1;
             double falling = Snowfall(sample, air, share) * DepthPerHour * dt;
             double laid = Math.Min(falling, Math.Max(0, MostDepth - cell.Depth));
             double warmth = Math.Max(0, air - Seasons.Freezing);

@@ -118,6 +118,8 @@ public sealed partial class CraftSurviveProduct
         }
 
         if (!changed) return;
+        bool wasWaitingWeather = awaitingWeatherReveal;
+        awaitingWeatherReveal = false;
         if (worldBuilt)
         {
             player.SetMenuContext(true);
@@ -127,6 +129,7 @@ public sealed partial class CraftSurviveProduct
         town.Back();
         town.ClearInput();
         PublishMenu();
+        if (wasWaitingWeather) PublishWorld();
     }
 
     private void PublishMenu()

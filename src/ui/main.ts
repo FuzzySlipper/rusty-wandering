@@ -175,7 +175,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
 
   const disposeOverlay = mountOverlay(playHud, context.projection);
   const hotbar = mountHotbar(playHud, context.intents, context.projection);
-  const loading = mountLoading(shell, context.projection);
+  const loading = mountLoading(shell, context.projection, () => sync());
   const world = mountWorld(shell, playHud, context.ui, context.intents, context.projection, () => sync());
   const screens = mountScreens(shell, context.intents, context.projection, {
     onOpenWorldMap: () => world.open(),

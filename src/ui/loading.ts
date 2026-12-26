@@ -12,7 +12,11 @@ export interface LoadingScreen {
  * Top-layer modal loading screen (`<dialog>`). Blocks all input while the product loads
  * (dungeon entry, world generation) and renders progress via the shared `.wy-bar` primitive.
  */
-export function mountLoading(host: HTMLElement, projection: RustyApplicationUiProjectionView | undefined): LoadingScreen {
+export function mountLoading(
+  host: HTMLElement,
+  projection: RustyApplicationUiProjectionView | undefined,
+  onStateChange?: () => void,
+): LoadingScreen {
   const doc = host.ownerDocument;
   const dialog = doc.createElement('dialog');
   dialog.className = 'wy-loading-dialog wy-frame';
@@ -36,10 +40,13 @@ export function mountLoading(host: HTMLElement, projection: RustyApplicationUiPr
   host.append(dialog);
 
   const show = (values: ReturnType<typeof projectionValues>): void => {
+    const wasOpen = dialog.open;
     const dungeonLoading = values !== null && text(values, 'dungeonState') === 'loading';
     const worldPreparing = values !== null && number(values, 'worldPreparing') === 1;
-    const loading = dungeonLoading || worldPreparing;
+    const weatherPreparing = values !== null && number(values, 'worldWeatherPreparing') === 1;
+    const loading = dungeonLoading || worldPreparing || weatherPreparing;
     if (dungeonLoading) {
+      delete dialog.dataset.cover;
       const pct = Math.max(0, Math.min(100, Math.round((number(values, 'dungeonProgress') ?? 0) * 100)));
       caption.textContent = text(values, 'dungeonPrompt') || 'Descending';
       bar.style.width = `${pct}%`;
@@ -48,15 +55,26 @@ export function mountLoading(host: HTMLElement, projection: RustyApplicationUiPr
       if (!dialog.open) dialog.showModal();
     } else if (worldPreparing) {
       // Block input on top layer while a confirmed replacement or initial world generates (#11784 R11784-20).
+      delete dialog.dataset.cover;
       caption.textContent = text(values, 'worldMessage') || 'Generating a new world…';
       bar.style.width = '100%';
       track.removeAttribute('aria-valuenow');
       track.setAttribute('aria-valuetext', 'Generating');
       if (!dialog.open) dialog.showModal();
+    } else if (weatherPreparing) {
+      // Keep the transition opaquely covered while the destination camera builds the arrival weather map (#12358 R12358-1).
+      dialog.dataset.cover = 'opaque';
+      caption.textContent = 'Arriving…';
+      bar.style.width = '100%';
+      track.removeAttribute('aria-valuenow');
+      track.setAttribute('aria-valuetext', 'Arriving');
+      if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
+      delete dialog.dataset.cover;
       dialog.close();
     }
     openLayer('loading', loading);
+    if (dialog.open !== wasOpen) onStateChange?.();
   };
 
   if (projection !== undefined) show(projectionValues(projection.current()));

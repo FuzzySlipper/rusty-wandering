@@ -289,7 +289,8 @@ internal readonly record struct ChemistryUiFacts(string Trigrams, string Hexagra
 
 internal readonly record struct WorldMapUiFacts(bool Open, string Seed, int Size, string Sites, string Message, long Generation,
     string Travel, string TravelPhase, string Supplies, string Event, int TravelSpeed,
-    bool HasWaypoint = false, double WaypointX = 0, double WaypointZ = 0, string CurrentPlace = "", bool Preparing = false, string Warning = "");
+    bool HasWaypoint = false, double WaypointX = 0, double WaypointZ = 0, string CurrentPlace = "", bool Preparing = false, string Warning = "",
+    bool WeatherPreparing = false);
 
 /// <summary>
 /// The product's one UI stream. Owners push their facts - the player its pose and vitals, discovery

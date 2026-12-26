@@ -245,6 +245,7 @@ public sealed partial class CraftSurviveProduct
 
     private void OpenMap()
     {
+        awaitingWeatherReveal = false;
         player.ClearInput();
         observerCamera.ClearInput();
         sky.Submerged(false);
@@ -266,11 +267,20 @@ public sealed partial class CraftSurviveProduct
         sky.Map(false);
         sky.Underground(dungeons.State == DungeonState.Inside, conditions.Time);
         sky.Submerged(player.HeadSubmerged);
+        // Keep the transition covered while the destination camera drives Engine weather map generation (#12358 R12358-1).
+        awaitingWeatherReveal = !player.InSeparateSpace && !player.HeadSubmerged
+            && !sky.IsUnderground && weather.DiagnosticOverride is null;
+        weatherRevealWaitSeconds = 0d;
         // Rebuild the near weather map for the post-travel clock and position before the first-person view opens (#12358).
         weather.PrepareForJump();
+        if (!weather.Bridge.Shown || weather.Bridge.ReadStatus().Drawn)
+        {
+            awaitingWeatherReveal = false;
+        }
         if (observerCamera.Active) observerCamera.ActivateIfRunning();
         else player.ActivateCamera();
         PublishAppearanceSnapshot();
+        PublishWorld();
     }
 
     /// <summary>Open the map or close it, as the World button and Explore here do (craft.world.view, #9841).</summary>
@@ -333,6 +343,7 @@ public sealed partial class CraftSurviveProduct
         CreateWorld();
         StartWorld();
         mapOpen = false;
+        awaitingWeatherReveal = false;
         worldMessage = "";
         PublishWorld();
     }
@@ -344,6 +355,7 @@ public sealed partial class CraftSurviveProduct
         if (!worlds.Commit(prepared)) throw new FormatException("The world changed elsewhere; restart before creating another.");
         ui.ResetWorld();
         mapOpen = false;
+        awaitingWeatherReveal = false;
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         mapView?.Dispose();
         mapView = null;
@@ -444,7 +456,8 @@ public sealed partial class CraftSurviveProduct
         lastPlaceSamplePos = from;
         ui.PublishMap(new(mapOpen, map.Configuration.Seed.ToString(CultureInfo.InvariantCulture), map.Configuration.Size,
             sites, worldMessage, worlds.Current.Generation, TravelStatus(), TravelPhase, TravelSupplies(), TravelEventFacts(), travelSpeed,
-            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName, Preparing: worlds.Preparing, Warning: TravelWarning()));
+            HasWaypoint: wp.HasValue, WaypointX: wp?.X ?? 0, WaypointZ: wp?.Y ?? 0, CurrentPlace: placeName, Preparing: worlds.Preparing, Warning: TravelWarning(),
+            WeatherPreparing: awaitingWeatherReveal));
     }
 
     private const float LivePlaceResampleMetres = 8f;

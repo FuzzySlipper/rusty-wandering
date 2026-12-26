@@ -1805,6 +1805,10 @@
   display: none;
 }
 
+.wy-hud dialog.wy-loading-dialog[data-cover="opaque"] {
+  --wy-modal-scrim: var(--surface-chrome-solid);
+}
+
 .wy-loading-caption {
   margin: 0;
   font-family: var(--font-title);

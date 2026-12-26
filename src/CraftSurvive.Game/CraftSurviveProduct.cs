@@ -44,6 +44,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private MapSurfaceStyle mapStyle = MapSurfaceStyle.Painted;
     private MapSurfaceStyle? requestedMapStyle;
     private bool mapOpen;
+    /// <summary>Maximum wall-clock seconds to hold the map-close cover waiting for the destination weather map before revealing anyway.</summary>
+    private const double WeatherRevealTimeoutSeconds = 3d;
+    /// <summary>True after closing the map while the destination camera drives the Engine weather worker to draw the new map (#12358 R12358-1).</summary>
+    private bool awaitingWeatherReveal;
+    private double weatherRevealWaitSeconds;
 
     /// <summary>
     /// Whether the world's owners exist. A fresh store boots before its first world has been
@@ -206,7 +211,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition));
         conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui);
         weather = new WeatherModule(context.Engine, worlds.Current.Map, sky, () => conditions.Time,
-            () => OnTitle || paused || mapOpen || town.Open || simulationTime.Paused ? 0d : (24d / WorldClock.DaySeconds) * simulationTime.Scale,
+            () => OnTitle || paused || mapOpen || awaitingWeatherReveal || town.Open || simulationTime.Paused ? 0d : (24d / WorldClock.DaySeconds) * simulationTime.Scale,
             () => player.WorldPosition,
             () => !player.InSeparateSpace && !player.HeadSubmerged,
             () => terrain.CoveredAbove(frame.ToLocal(player.WorldEyePosition), ShelterReachMetres),
@@ -222,7 +227,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 sky.Snow(SnowModule.CoverOf(depth));
             },
             weather.SnowRainShareAt);
-        weather.Freezing = () => snow.Air <= Modules.Water.Seasons.Freezing;
         riverStage = new Modules.Water.RiverStageModule(worlds.Current.Map, () => weather.Hours, terrain.RefreshWater,
             new Modules.Water.RiverStageStore(context.Engine, store, terrain.SaveIdentity));
         terrain.Water.Stages = riverStage;
@@ -411,7 +415,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.OpenRadial = RequestRadialOpen;
         actions.OpenScreen = RequestScreenOpen;
         actions.IsPaused = () => paused;
-        actions.IsHardHeld = () => OnTitle || town.Open || mapOpen || simulationTime.Paused;
+        actions.IsHardHeld = () => OnTitle || town.Open || mapOpen || awaitingWeatherReveal || simulationTime.Paused;
         player.WeaponReadyReader = () => combat.WeaponReady;
         player.BuildingToolHeldReader = () => combat.HasBuildToolInHand;
         player.GatherAimCandidates = GatherAimCandidates;
@@ -862,7 +866,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (HandleTownActions(update)) return ProductUpdateResult.None;
         if (HandleWorldActions(update)) return ProductUpdateResult.None;
         // Keep shared Hotbar.Look visibility flag synced so usability checks only run while hotbar UI is visible (#12729).
-        actions.HotbarVisible = !OnTitle && !mapOpen && !town.Open;
+        actions.HotbarVisible = !OnTitle && !mapOpen && !awaitingWeatherReveal && !town.Open;
         if (OnTitle)
         {
             player.SetMenuContext(true);
@@ -984,6 +988,29 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             AdvanceMapView();
             mapView?.Profile.End();
             return ProductUpdateResult.None;
+        }
+        if (awaitingWeatherReveal)
+        {
+            weatherRevealWaitSeconds += update.Facts.HostElapsedSeconds;
+            bool mapReady = !weather.Bridge.Shown
+                || weather.Bridge.ReadStatus().Drawn
+                || weatherRevealWaitSeconds >= WeatherRevealTimeoutSeconds;
+            if (mapReady)
+            {
+                awaitingWeatherReveal = false;
+                PublishWorld();
+            }
+            else
+            {
+                player.SetMenuContext(true);
+                player.ClearInput();
+                observerCamera.ClearInput();
+                player.HoldResidency();
+                // Destination camera stays active while covered so Engine settle() finishes and applies the new weather map (#12358 R12358-1).
+                weather.RefreshForClock();
+                PublishAppearanceSnapshot();
+                return ProductUpdateResult.None;
+            }
         }
         ProductStep step = ProductStep.From(update.Facts);
         walkingUpdates.Begin();

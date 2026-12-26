@@ -17,6 +17,12 @@ public sealed partial class CraftSurviveProduct
 
     internal bool SeenMap => mapOpen;
 
+    /// <summary>True while closing the map keeps the view covered until the Engine draws the destination weather map (#12358 R12358-1).</summary>
+    internal bool SeenWeatherPreparing => awaitingWeatherReveal;
+
+    /// <summary>Whether the Engine weather map is currently drawn in the scene (#12358 R12358-1).</summary>
+    internal bool SeenWeatherMapDrawn => weather.Bridge.ReadStatus().Drawn;
+
     /// <summary>What the map says to the player.</summary>
     internal string SeenMessage => worldMessage;
 
@@ -70,6 +76,9 @@ public sealed partial class CraftSurviveProduct
 
     /// <summary>Summons a distant glass storm at a world point so HorizonWeather draws its glowing backdrop cloud body (#12358).</summary>
     internal void SummonHorizonStorm(double x, double z) => weather.Field.Summon(WeatherKinds.GlassStorm, x, z, weather.Hours);
+
+    /// <summary>Summons a rain front at a world point at the current clock hour (#12358 R12358-1).</summary>
+    internal void SummonRainFrontAt(double x, double z) => weather.Field.Summon(WeatherKinds.RainFront, x, z, weather.Hours);
 
     /// <summary>The player kills whoever is about.</summary>
     internal void KillAll()

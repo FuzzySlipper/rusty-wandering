@@ -30,6 +30,8 @@ internal sealed class Expedition : IDisposable
 
     private static readonly Lazy<IReadOnlyDictionary<string, ReadOnlyMemory<byte>>> Content = new(Read);
 
+    internal static IReadOnlyDictionary<string, ReadOnlyMemory<byte>> LoadContent() => Content.Value;
+
     private static readonly Lazy<WorldMap> World = new(() => WorldMapGenerator.Generate(new TerrainConfiguration(Seed, WorldMetres)));
 
     private readonly string folder = Directory.CreateTempSubdirectory("journeys-lane-").FullName;

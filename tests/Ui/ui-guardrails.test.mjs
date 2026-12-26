@@ -764,7 +764,11 @@ test('Set home confirmation omits raw world coordinates from player chrome (#117
 test('Confirmed New Expedition blocks old world via loading modal while worldPreparing is active (#11784 R11784-20)', () => {
   const loadingSrc = readFileSync(join(uiRoot, 'loading.ts'), 'utf8');
   const worldSrc = readFileSync(join(uiRoot, 'world.ts'), 'utf8');
+  const layoutCss = readFileSync(join(uiRoot, 'layout.css'), 'utf8');
   assert.match(loadingSrc, /number\(values, 'worldPreparing'\) === 1/, 'loading dialog activates on worldPreparing === 1');
+  assert.match(loadingSrc, /number\(values, 'worldWeatherPreparing'\) === 1/, 'loading dialog activates opaque cover on worldWeatherPreparing === 1 (#12358 R12358-1)');
+  assert.match(loadingSrc, /dialog\.dataset\.cover = 'opaque'/, 'weather arrival sets opaque cover attribute on loading dialog');
+  assert.match(layoutCss, /\.wy-loading-dialog\[data-cover="opaque"\][^}]*--wy-modal-scrim:\s*var\(--surface-chrome-solid\)/, 'opaque cover uses solid chrome scrim without ::backdrop');
   assert.match(worldSrc, /closeBtn\.disabled = !hasWorld \|\| preparing/, 'World Map disables Explore here while preparing');
 });
 

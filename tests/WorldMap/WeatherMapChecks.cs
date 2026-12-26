@@ -239,11 +239,87 @@ internal static class WeatherMapChecks
                 jumpBridge.SetValleyFog(0f, 6_000, 0, dawnHour, 0d);
                 Check.That(jumpBridge.ValleyFogStrength == 0f && jumpBridge.CurrentAir.Fog == 0f,
                     "bridge.SetValleyFog(0) disables dawn valley fog cleanly");
+
+                // 6. R12358-2: New snow cells settling 3 days after a snowstorm over a ridge get the exact same
+                //    RainShare (with the storm's cross-ridge gust & direction) and snow depth as live tracking.
+                VerifyHistoricalSnowCatchUpOverRidge(engine);
             });
         }
         finally
         {
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
+    }
+
+    private static void VerifyHistoricalSnowCatchUpOverRidge(IEngineContext engine)
+    {
+        // Cold ridge world with north-south crest along x = 0. A snowstorm blows east (+X) across the ridge
+        // at hour 60, then ends long before the party arrives at hour 140 (> 2 days later, outside the 16 h window).
+        WorldMap coldRidgeMap = CreateRidgeMap(baseTemperature: 0.08);
+        WeatherField snowField = new(Seed, WindEast, 200_000, 1_800,
+            (_, _) => new MapSample(80, 0.08, 0.05, 0.1, 0), [WeatherKinds.Snowstorm]);
+        double stormMid = 60d;
+        WeatherFront oldSnow = snowField.Summon(WeatherKinds.Snowstorm, 0, 0, stormMid);
+        double arrivalHour = oldSnow.EndHours + 60d; // 2.5 days after the storm ended (> 16 h live lookback).
+        Check.That(arrivalHour - oldSnow.EndHours > WeatherMapBridge.LookbackHours * 3d,
+            "old snowstorm ended well outside the 16 h live lookback window");
+
+        using WeatherMapBridge snowBridge = new(engine.Weather, snowField, coldRidgeMap, () => null);
+        snowBridge.Start(0, 0, arrivalHour, 0d, show: true, WeatherMapBridge.DefaultGroundFogColor);
+        // Install the tall north-south ridge land and a fair wind blowing north (parallel to the ridge) so
+        // the storm's eastbound 11 m/s gust changes RainShare dramatically vs fair wind alone.
+        engine.Weather.SetLand(CreateTallRidgeLand());
+        engine.Weather.SetFair(WeatherFair.Mild with { Wind = new Vector2(0f, -3f), Temperature = -8f, ValleyFog = 0f });
+
+        // Reference query with the old storm front explicitly present in SetFronts.
+        WeatherTrack[] explicitOld = WeatherMapBridge.BuildTracksAt(snowField, -2_600, 0, stormMid);
+        Check.That(explicitOld.Length == 1, "BuildTracksAt finds the historical snowstorm at stormMid");
+        engine.Weather.SetFronts(explicitOld);
+        float expectedWindward = engine.Weather.Ask(-2_600, 0, stormMid).RainShare;
+        float expectedLeeward = engine.Weather.Ask(3_600, 0, stormMid).RainShare;
+
+        // Without the old storm in SetFronts (only fair wind parallel to ridge), RainShare would lose the ridge effect.
+        engine.Weather.SetFronts([]);
+        float fairOnlyWindward = engine.Weather.Ask(-2_600, 0, stormMid).RainShare;
+        Check.That(MathF.Abs(expectedWindward - fairOnlyWindward) > 0.25f,
+            $"cross-ridge storm gust shifts windward RainShare strongly vs parallel fair wind ({expectedWindward:F2} vs {fairOnlyWindward:F2})");
+
+        // Now prepare the bridge at arrivalHour (live 16 h tracks do NOT include oldSnow) and query RainShareAt at stormMid.
+        snowBridge.PrepareAfterJump(0, 0, arrivalHour, 0d, show: true, WeatherMapBridge.DefaultGroundFogColor);
+        engine.Weather.SetFair(WeatherFair.Mild with { Wind = new Vector2(0f, -3f), Temperature = -8f, ValleyFog = 0f });
+        WeatherTrack[] liveAtArrival = WeatherMapBridge.BuildTracks(snowField, 0, 0, arrivalHour, WeatherMapBridge.TrackRangeFor(coldRidgeMap, snowField));
+        Check.That(!liveAtArrival.Any(t => Math.Abs(t.BornHours - oldSnow.BirthHours) < 1e-6),
+            "live 16 h track batch at arrivalHour excludes the 2.5-day-old snowstorm");
+
+        double catchUpWindward = snowBridge.RainShareAt(-2_600, 0, stormMid);
+        double catchUpLeeward = snowBridge.RainShareAt(3_600, 0, stormMid);
+        Check.That(Math.Abs(catchUpWindward - expectedWindward) < 1e-4,
+            $"historical RainShareAt on windward slope matches explicit storm query ({catchUpWindward:F3} vs {expectedWindward:F3})");
+        Check.That(Math.Abs(catchUpLeeward - expectedLeeward) < 1e-4,
+            $"historical RainShareAt on leeward slope matches explicit storm query ({catchUpLeeward:F3} vs {expectedLeeward:F3})");
+
+        // Live tracks must be restored cleanly after the historical query (live Ask at arrivalHour still sees no storm).
+        WeatherAir liveNow = engine.Weather.Ask(-2_600, 0, arrivalHour);
+        Check.That(liveNow.Rain == 0f, "live front batch stays restored after historical SnowCover query");
+
+        // End-to-end SnowCover settlement 2.5 days later matches a SnowCover queried with the explicit storm front present.
+        SnowCover catchUpCover = new(snowField, snowBridge.RainShareAt);
+        double settledWindward = catchUpCover.DepthAt(-2_600, 0, arrivalHour);
+        double settledLeeward = catchUpCover.DepthAt(3_600, 0, arrivalHour);
+
+        SnowCover referenceCover = new(snowField, (x, z, h) =>
+        {
+            engine.Weather.SetFronts(WeatherMapBridge.BuildTracksAt(snowField, x, z, h));
+            return Math.Clamp(engine.Weather.Ask(x, z, h).RainShare, WeatherMapBridge.MinimumRainShare, WeatherMapBridge.MaximumRainShare);
+        });
+        double refWindward = referenceCover.DepthAt(-2_600, 0, arrivalHour);
+        double refLeeward = referenceCover.DepthAt(3_600, 0, arrivalHour);
+
+        Console.WriteLine(FormattableString.Invariant(
+            $"historical snow settle (h={arrivalHour:F0}): windward={settledWindward:F4}m (ref {refWindward:F4}m), leeward={settledLeeward:F4}m (ref {refLeeward:F4}m)"));
+        Check.That(settledWindward > settledLeeward * 1.4d,
+            $"settled snow depth is deeper on windward slope than behind ridge ({settledWindward:F4}m vs {settledLeeward:F4}m)");
+        Check.That(Math.Abs(settledWindward - refWindward) < 1e-6 && Math.Abs(settledLeeward - refLeeward) < 1e-6,
+            "new-cell snow catch-up matches explicit historical-front reference bit-for-bit");
     }
 }
