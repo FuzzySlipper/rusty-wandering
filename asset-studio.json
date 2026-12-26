@@ -521,6 +521,17 @@
       "uiModule": "plugin/inspector.mjs",
       "slots": ["inspector"],
       "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "web-play",
+      "label": "Play in Browser",
+      "tabLabel": "Play",
+      "icon": "🌐",
+      "group": "Playtest",
+      "preset": "rusty-web",
+      "pinToTopBar": true,
+      "slots": ["tab"],
+      "config": {}
     }
   ]
 }
