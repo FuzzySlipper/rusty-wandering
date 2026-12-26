@@ -263,9 +263,9 @@ if (args is ["cost"])
     return 0;
 }
 
-// H-village and H-port-lee updated for #12804: anchored townspeople no longer turn to face an approaching player
-// within 3.5 m, and standing anchors facing a close wall or corner turn cleanly to the open side.
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "2653ABFF5E28A61E"), ("H-port-lee", 0, "08DCD3D817A5A4BB") })
+// H-village and H-port-lee updated for #12696: staggered live schedule transitions (2 route plans/update) and
+// cached expanding-ring support lookups preserve all doors/anchors/routes while shifting departure by a few ticks.
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "9618248D4447152C"), ("H-port-lee", 0, "043AB30AC6EE1C66") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -3928,6 +3928,191 @@ Check.Section("Standing anchors avoid close walls and corners and stay clear acr
         Check.That(totalChecked >= 60, $"expected to audit at least 60 anchored townspeople across all 6 settlement kinds (audited {totalChecked})");
         Check.That(totalTurnedFromWall > 0, "real-town audit confirms wall/corner-facing anchors were caught and turned to the open side");
     });
+});
+
+Check.Section("TownPeopleNavigation decouples water updates, keeps town box stable, caches column supports, and staggers route plans (#12696)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite villageSite = TownSite.For(village, towns, Flat)!;
+    TownAnchorSet villageAnchors = TownAnchors.Build(villageSite, towns);
+    Vector3 villageOrigin = new((float)villageSite.Frame.X, 0f, (float)villageSite.Frame.Z);
+    Vector3 villageArrival = new((float)villageSite.Arrival.X, (float)PadHeight, (float)villageSite.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, villageSite, towns, content, villageOrigin);
+
+        // 1. WaterRevision decoupling & incremental water scan:
+        //    - Bumping waterRevision with no closed-cell change does NOT rebuild collision nav, re-pick hub,
+        //      re-explain cached columns, or re-apply traversal overlays.
+        //    - Raising water over a street strip closes those cells via ReplaceNavigationTraversal without rebuilding collision nav.
+        bool floodStrip = false;
+        double floodCenterX = villageArrival.X + 4.0;
+        double floodCenterZ = villageArrival.Z;
+        TownPeopleNavigation waterNav = new(
+            engine,
+            session,
+            w => w - villageOrigin,
+            l => l + villageOrigin,
+            Flat,
+            waterAt: (wx, wz) =>
+            {
+                if (floodStrip && Math.Abs(wx - floodCenterX) <= 2.5 && Math.Abs(wz - floodCenterZ) <= 2.5)
+                    return (PadHeight + 1.2, 1.2, false);
+                return null;
+            },
+            incrementalWater: true);
+
+        Check.That(waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 1),
+            "initial publish runs cleanly");
+        int initialSlices = 0;
+        while (waterNav.WaterScanPending && initialSlices < 200)
+        {
+            waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 1);
+            initialSlices++;
+        }
+
+        Check.That(!waterNav.WaterScanPending, "incremental water scan finishes cleanly");
+        Check.That(initialSlices > 0, $"incremental water scan runs across multiple budgeted slices (took {initialSlices} slices)");
+        Check.Equal(0, waterNav.ClosedWaterCells, "dry town closes zero water cells");
+
+        // Warm anchor cache and measure baseline counters.
+        TownAnchor sampleAnchor = villageAnchors.ByKind(TownAnchorKind.StreetStroll).First();
+        Vector3 cachedAnchorPos = waterNav.ResolveWalkableAnchor(sampleAnchor);
+        int replacesBefore = waterNav.CollisionReplaces;
+        int hubsBefore = waterNav.HubPicks;
+        int traversalBefore = waterNav.TraversalApplies;
+
+        // WaterRevision bump with unchanged closed set: 0 collision replaces, 0 hub picks, 0 traversal applies.
+        Check.That(!waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 2),
+            "waterRevision bump does not trigger solid collision nav rebuild");
+        int drySlices = 0;
+        while (waterNav.WaterScanPending && drySlices < 200)
+        {
+            waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 2);
+            drySlices++;
+        }
+
+        Check.That(!waterNav.WaterScanPending, "second water scan completes");
+        Check.Equal(replacesBefore, waterNav.CollisionReplaces, "water-only refresh never calls ReplaceCollisionNavigation");
+        Check.Equal(hubsBefore, waterNav.HubPicks, "water-only refresh keeps street hub");
+        Check.Equal(traversalBefore, waterNav.TraversalApplies, "unchanged closed water set skips ReplaceNavigationTraversal");
+        Check.Equal(cachedAnchorPos, waterNav.ResolveWalkableAnchor(sampleAnchor), "water-only refresh preserves cached anchors");
+
+        // Now flood a strip and bump waterRevision -> closes flooded cells without solid collision rebuild.
+        floodStrip = true;
+        waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 3);
+        int floodSlices = 0;
+        while (waterNav.WaterScanPending && floodSlices < 200)
+        {
+            waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 3);
+            floodSlices++;
+        }
+
+        Check.That(!waterNav.WaterScanPending, "flooded water scan completes");
+        Check.Equal(replacesBefore, waterNav.CollisionReplaces, "flooding water still does not rebuild solid collision nav");
+        Check.That(waterNav.ClosedWaterCells > 0, $"flooded strip closes walkable water cells (closed={waterNav.ClosedWaterCells})");
+        Check.Equal(traversalBefore + 1, waterNav.TraversalApplies, "changed water set calls ReplaceNavigationTraversal once");
+
+        // A third bump with the exact same flooded strip reuses cached column supports and skips ReplaceNavigationTraversal.
+        int explainsAfterFlood = waterNav.ColumnExplains;
+        int traversalAfterFlood = waterNav.TraversalApplies;
+        waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 4);
+        for (int s = 0; s < 200 && waterNav.WaterScanPending; s++)
+            waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 4);
+        Check.Equal(explainsAfterFlood, waterNav.ColumnExplains, "subsequent water refresh reuses cached wet-column supports");
+        Check.Equal(traversalAfterFlood, waterNav.TraversalApplies, "unchanged flooded set skips redundant ReplaceNavigationTraversal");
+
+        // 2. Vertical focusWorld.Y shifts and in-town horizontal moves must NOT re-derive the town's navigation box.
+        long revBeforeMove = waterNav.PublishRevision;
+        Check.That(!waterNav.EnsurePublished(villageAnchors, villageArrival + new Vector3(0f, 3.5f, 0f), collisionRevision: 1, waterRevision: 4),
+            "shifting focusWorld.Y does not trigger town nav box rebuild");
+        Check.That(!waterNav.EnsurePublished(villageAnchors, villageArrival + new Vector3(30f, -2.0f, 20f), collisionRevision: 1, waterRevision: 4),
+            "walking >24m inside a whole-town nav box does not trigger nav rebuild");
+        Check.Equal(revBeforeMove, waterNav.PublishRevision, "PublishRevision stays unchanged across in-town focus moves");
+        Check.Equal(replacesBefore, waterNav.CollisionReplaces, "CollisionReplaces stays unchanged across in-town focus moves");
+
+        // 3. Expanding-ring support lookup + column cache avoids 169-column sweeps.
+        TownAnchor strollAnchor = villageAnchors.ByKind(TownAnchorKind.StreetStroll).Last();
+        Vector3 strollRaw = new((float)strollAnchor.WorldPos.X, (float)PadHeight, (float)strollAnchor.WorldPos.Z);
+        int explainsBeforeLookup = waterNav.ColumnExplains;
+        Vector3? snappedStroll = waterNav.NearestSupport(strollRaw, ringCells: 6);
+        int explainsUsed = waterNav.ColumnExplains - explainsBeforeLookup;
+        Check.That(snappedStroll is not null, "NearestSupport finds street-connected support");
+        Check.That(explainsUsed <= 9, $"expanding-ring lookup on walkable street checks at most ring 0-1 (<=9 columns, used {explainsUsed})");
+        int explainsBeforeRepeat = waterNav.ColumnExplains;
+        Check.Equal(snappedStroll, waterNav.NearestSupport(strollRaw, ringCells: 6), "repeated NearestSupport returns identical spot");
+        Check.Equal(explainsBeforeRepeat, waterNav.ColumnExplains, "repeated NearestSupport hits column cache with 0 ExplainCollisionNavigationColumn calls");
+
+        // 4. Staggered schedule transitions on Port Lee (43 people): bounded per-update route budget prevents simultaneous bursts
+        //    while every resident still finishes their route with 0 stuck recoveries.
+        Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+        TownSite portSite = TownSite.For(port, towns, Flat)!;
+        TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+        Vector3 portOrigin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
+        Vector3 portArrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
+
+        SpatialSession portSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, portSession, portSite, towns, content, portOrigin);
+        TownPeopleNavigation portNav = new(engine, portSession, w => w - portOrigin, l => l + portOrigin, Flat);
+        TownActors portActors = new();
+        TownPeopleSim portSim = new(towns, people, portNav, Flat, portActors.Folk);
+
+        // Reconcile at 16:59 clear, then cross 17:00 where many residents switch errands at once.
+        WorldTime beforeFive = new(Day: 1, DayFraction: (16 * 60 + 59) / 1440.0);
+        portSim.Update(portSite, _ => portRoster, beforeFive, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        int dispatchedBefore = portSim.RoutesDispatched;
+
+        WorldTime atFive = new(Day: 1, DayFraction: (17 * 60) / 1440.0);
+        portSim.Update(portSite, _ => portRoster, atFive, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        int dispatchedInFirstTick = portSim.RoutesDispatched - dispatchedBefore;
+        Check.That(dispatchedInFirstTick <= TownPeopleSim.DefaultMaxRoutePlansPerUpdate,
+            $"single update dispatches at most {TownPeopleSim.DefaultMaxRoutePlansPerUpdate} routes (dispatched {dispatchedInFirstTick})");
+
+        // Drain staggered schedule and walk everyone to their destinations.
+        WorldTime clock = atFive;
+        for (int tick = 0; tick < 240; tick++)
+        {
+            clock = WorldClock.Advance(clock, 0.25);
+            portSim.Update(portSite, _ => portRoster, clock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        }
+
+        Check.Equal(0, portSim.PendingScheduleCount, "staggered schedule drains cleanly over subsequent updates");
+        Check.That(portSim.RoutesDispatched > TownPeopleSim.DefaultMaxRoutePlansPerUpdate,
+            $"multiple Port Lee residents dispatched routes across staggered updates (total={portSim.RoutesDispatched})");
+        Check.Equal(0, portSim.StuckRecoveries, "staggered Port Lee transitions complete with 0 stuck recoveries");
+    });
+
+    // 5. Deferred navigation publication installs cleanly across Engine update turns without hanging or self-cancelling.
+    TownPeopleNavigation? deferredNav = null;
+    host.Call(engine =>
+    {
+        SpatialSession deferredSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, deferredSession, villageSite, towns, content, villageOrigin);
+        deferredNav = new TownPeopleNavigation(engine, deferredSession, w => w - villageOrigin, l => l + villageOrigin, Flat, gridId: TownPeopleNavigation.TownPeopleGridId + 1, deferredPublish: true);
+        deferredNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1);
+    });
+    for (int poll = 0; poll < 200 && !deferredNav!.Published; poll++)
+    {
+        Thread.Sleep(5);
+        host.Call(_ => deferredNav!.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1));
+    }
+
+    Check.That(deferredNav!.Published && deferredNav.LastWalkableCells > 100,
+        $"deferred navigation build installs cleanly (published={deferredNav.Published}, walkable={deferredNav.LastWalkableCells})");
+
+    long revAfterFirstDeferred = deferredNav.PublishRevision;
+    host.Call(_ => deferredNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 2));
+    for (int poll = 0; poll < 200 && deferredNav.PublishRevision == revAfterFirstDeferred; poll++)
+    {
+        Thread.Sleep(5);
+        host.Call(_ => deferredNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 2));
+    }
+
+    Check.Equal(revAfterFirstDeferred + 1, deferredNav.PublishRevision,
+        "second deferred collision revision installs cleanly without self-cancelling");
 });
 
 return Check.Finish("People");

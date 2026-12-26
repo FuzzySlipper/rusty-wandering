@@ -102,12 +102,16 @@ internal sealed class TownPeopleSim
     private const float MinProgressMetres = 0.35f;
     private const int MaxRouteFailures = 2;
     private const double MaxStepSeconds = 0.25;
+    internal const int DefaultMaxRoutePlansPerUpdate = 2;
+    private const int NavWorkBudgetPerRoutePlan = 12;
+    private const int MaxFacingChecksPerUpdate = 1;
 
     private readonly TownContent townContent;
     private readonly PeopleCatalog peopleCatalog;
     private readonly TownPeopleNavigation navigation;
     private readonly Func<double, double, double> groundAt;
     private readonly TownFolk folk;
+    private readonly int maxRoutePlansPerUpdate;
     private readonly PeopleWeatherShelterClock shelterClock = new();
     private readonly List<Townsperson> people = [];
 
@@ -124,19 +128,23 @@ internal sealed class TownPeopleSim
     private bool stirred;
     private double nowSeconds;
     private PersonId? talkingTo;
+    private ScheduledActivity[]? pendingSchedule;
+    private int pendingScheduleCursor;
 
     internal TownPeopleSim(
         TownContent townContent,
         PeopleCatalog peopleCatalog,
         TownPeopleNavigation navigation,
         Func<double, double, double> groundAt,
-        TownFolk folk)
+        TownFolk folk,
+        int maxRoutePlansPerUpdate = DefaultMaxRoutePlansPerUpdate)
     {
         this.townContent = townContent ?? throw new ArgumentNullException(nameof(townContent));
         this.peopleCatalog = peopleCatalog ?? throw new ArgumentNullException(nameof(peopleCatalog));
         this.navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
         this.groundAt = groundAt ?? throw new ArgumentNullException(nameof(groundAt));
         this.folk = folk ?? throw new ArgumentNullException(nameof(folk));
+        this.maxRoutePlansPerUpdate = Math.Max(1, maxRoutePlansPerUpdate);
     }
 
     internal TownSite? ActiveSite => activeSite;
@@ -153,6 +161,7 @@ internal sealed class TownPeopleSim
     internal int RoutesCompleted { get; private set; }
     internal int StuckRecoveries { get; private set; }
     internal PersonId? TalkingTo => talkingTo;
+    internal int PendingScheduleCount => pendingSchedule is null ? 0 : Math.Max(0, people.Count - pendingScheduleCursor);
 
     /// <summary>Snapshot of every currently visible (outdoors) resident for rendering or inspection.</summary>
     internal IReadOnlyList<ActiveTownPersonSnapshot> VisiblePeople()
@@ -271,6 +280,8 @@ internal sealed class TownPeopleSim
         lastObservedMinute = long.MinValue;
         reconciled = false;
         talkingTo = null;
+        pendingSchedule = null;
+        pendingScheduleCursor = 0;
         shelterClock.Reset();
         navigation.Clear();
     }
@@ -291,7 +302,8 @@ internal sealed class TownPeopleSim
         IReadOnlyList<ResolvedNotable>? notables = null,
         long residencyRevision = 0,
         int pendingResidencyAdmissions = 0,
-        TrailFolk? trail = null)
+        TrailFolk? trail = null,
+        long waterRevision = 0)
     {
         ArgumentNullException.ThrowIfNull(resolveRoster);
 
@@ -312,12 +324,16 @@ internal sealed class TownPeopleSim
             ? playerWorldPos
             : new Vector3((float)site.Arrival.X, (float)groundAt(site.Arrival.X, site.Arrival.Z), (float)site.Arrival.Z);
 
+        int applies0 = navigation.TraversalApplies;
+        long pubRev0 = navigation.PublishRevision;
+
         navigation.EnsurePublished(
             activeAnchors!,
             navFocus,
             collisionRevision,
             residencyRevision: residencyRevision,
-            pendingResidencyAdmissions: pendingResidencyAdmissions);
+            pendingResidencyAdmissions: pendingResidencyAdmissions,
+            waterRevision: waterRevision);
 
         nowSeconds = time.Seconds;
         long nowMinute = PeopleWeatherShelterClock.TotalMinutes(time);
@@ -327,6 +343,8 @@ internal sealed class TownPeopleSim
 
         if (timeJumped)
         {
+            pendingSchedule = null;
+            pendingScheduleCursor = 0;
             shelterClock.Reset();
             PeopleShelterElapsed settled = shelterClock.Observe(weather, time);
             ReconcileAnalytical(time, weather, settled);
@@ -344,14 +362,20 @@ internal sealed class TownPeopleSim
         if (nowMinute != lastObservedMinute || rainNow != lastRainFlag || severeNow != lastSevereFlag || stirred)
         {
             stirred = false;
-            ApplyLiveScheduleTransitions(time, weather, elapsed);
+            QueueLiveScheduleTransitions(time, weather, elapsed);
             lastObservedMinute = nowMinute;
             lastRainFlag = rainNow;
             lastSevereFlag = severeNow;
         }
 
+        bool navDidHeavyWork = navigation.TraversalApplies != applies0 || navigation.PublishRevision != pubRev0;
+        int routeBudget = navDidHeavyWork ? 0 : maxRoutePlansPerUpdate;
+        int navWorkBudget = navDidHeavyWork ? 0 : maxRoutePlansPerUpdate * NavWorkBudgetPerRoutePlan;
+        int facingBudget = navDidHeavyWork ? 0 : MaxFacingChecksPerUpdate;
+        DrainPendingScheduleTransitions(time, ref routeBudget, ref navWorkBudget);
+
         if (dt > 0.0)
-            StepPeople(playerWorldPos, (float)dt);
+            StepPeople(playerWorldPos, (float)dt, ref routeBudget, ref navWorkBudget, ref facingBudget);
         FollowPeople();
     }
 
@@ -420,6 +444,12 @@ internal sealed class TownPeopleSim
         Townsperson[] are = [.. were, .. Come([.. visitors.Where(visitor => Array.TrueForAll(were, one => one.Person.Id != visitor.Id))], trail)];
         people.AddRange(visitors.Select(visitor => are.First(one => one.Person.Id == visitor.Id)));
         activeRoster = visitors.Count == 0 ? baseRoster : baseRoster with { People = [.. people.Select(one => one.Person)] };
+        if (pendingSchedule is not null)
+        {
+            pendingSchedule = null;
+            pendingScheduleCursor = 0;
+            stirred = true;
+        }
     }
 
     /// <summary>These come to their doors, where their day finds them, or on foot from the trail.</summary>
@@ -509,41 +539,108 @@ internal sealed class TownPeopleSim
         }
 
         Vector3 anchorPos = ResolvePersonalAnchorPosition(live.Person, act.Anchor, isOccupied);
-        float openYaw = ResolveStandingYaw(act.Anchor, anchorPos);
-        live.TargetAnchor = openYaw == act.Anchor.YawRadians ? act.Anchor : act.Anchor with { YawRadians = openYaw };
         live.State = TownPersonState.Anchored;
         live.OccupiedDoorAnchor = null;
         live.WorldPos = anchorPos;
         live.GoalWorldPos = anchorPos;
-        live.YawRadians = openYaw;
-        live.FacingPublishRevision = navigation.PublishRevision;
+        live.SnappedToNav = navigation.Published;
+        if (act.Anchor.Kind == TownAnchorKind.Counter)
+        {
+            live.YawRadians = act.Anchor.YawRadians;
+            live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+        }
+        else if (navigation.TryGetCachedOpenFacing(anchorPos, act.Anchor.YawRadians, out float cachedYaw))
+        {
+            live.TargetAnchor = cachedYaw == act.Anchor.YawRadians ? act.Anchor : act.Anchor with { YawRadians = cachedYaw };
+            live.YawRadians = cachedYaw;
+            live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+        }
+        else if (navigation.DeferredPublishEnabled)
+        {
+            live.YawRadians = act.Anchor.YawRadians;
+            live.FacingPublishRevision = -1;
+        }
+        else
+        {
+            float openYaw = ResolveStandingYaw(act.Anchor, anchorPos);
+            live.TargetAnchor = openYaw == act.Anchor.YawRadians ? act.Anchor : act.Anchor with { YawRadians = openYaw };
+            live.YawRadians = openYaw;
+            live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+        }
+
         live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
     }
 
-    private void ApplyLiveScheduleTransitions(WorldTime time, EnvironmentChannels weather, PeopleShelterElapsed elapsed)
+    private void QueueLiveScheduleTransitions(WorldTime time, EnvironmentChannels weather, PeopleShelterElapsed elapsed)
     {
         IReadOnlyList<ScheduledActivity> activities = PeopleSchedulePolicy.EvaluateTown(
             activeRoster!, activeAnchors!, peopleCatalog, time, weather, elapsed);
+        pendingSchedule = [.. activities];
+        pendingScheduleCursor = 0;
 
-        for (int i = 0; i < people.Count; i++)
+        // Update immediate fate/fear activity labels right away even if the resident's route dispatches on a subsequent update (#12612, #12696).
+        for (int i = 0; i < people.Count && i < pendingSchedule.Length; i++)
         {
             Townsperson live = people[i];
             if (live.State is TownPersonState.Down or TownPersonState.Rising) continue;
+            bool afraidNow = nowSeconds < live.AfraidUntil;
+            bool fearExpired = !afraidNow && live.Reason.StartsWith("afraid", StringComparison.Ordinal);
+            if ((afraidNow && (live.State != TownPersonState.IndoorsOffStage || live.Arrives))
+                || fearExpired
+                || live.KeepsToTheHouse)
+            {
+                ScheduledActivity immediate = Now(live, pendingSchedule[i], time);
+                live.Activity = immediate.Activity;
+                live.Reason = immediate.Reason;
+            }
+        }
+    }
+
+    private void DrainPendingScheduleTransitions(WorldTime time, ref int routeBudget, ref int navWorkBudget)
+    {
+        if (pendingSchedule is null || !navigation.Published) return;
+
+        while (pendingScheduleCursor < people.Count && pendingScheduleCursor < pendingSchedule.Length)
+        {
+            int i = pendingScheduleCursor;
+            Townsperson live = people[i];
+            if (live.State is TownPersonState.Down or TownPersonState.Rising)
+            {
+                pendingScheduleCursor++;
+                continue;
+            }
+
             // Whoever has run in from fear stays there until it is over, even if their day has them somewhere else by now.
-            if (live.State == TownPersonState.IndoorsOffStage && !live.Arrives && nowSeconds < live.AfraidUntil) continue;
-            ScheduledActivity next = Now(live, activities[i], time);
+            if (live.State == TownPersonState.IndoorsOffStage && !live.Arrives && nowSeconds < live.AfraidUntil)
+            {
+                pendingScheduleCursor++;
+                continue;
+            }
+
+            ScheduledActivity next = Now(live, pendingSchedule[i], time);
 
             if (live.Arrives)
             {
-                Place(live, next, candidate => IsSpotClaimedByOther(i, candidate));
+                if (routeBudget <= 0 || navWorkBudget <= 0) break;
+                if (next.Presence != PersonPresenceMode.IndoorsOffStage)
+                {
+                    if (!TryResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate), ref navWorkBudget, out Vector3 arrivedPos))
+                        break;
+                    routeBudget--;
+                    PlaceAt(live, next, arrivedPos);
+                }
+                else
+                {
+                    routeBudget--;
+                    Place(live, next, candidate => IsSpotClaimedByOther(i, candidate));
+                }
+
+                pendingScheduleCursor++;
                 continue;
             }
 
             if (next.Presence == PersonPresenceMode.IndoorsOffStage)
             {
-                live.Activity = next.Activity;
-                live.Reason = next.Reason;
-
                 if (live.State == TownPersonState.IndoorsOffStage)
                 {
                     // Stay off-stage only when already inside the SAME building doorway; when transitioning between
@@ -552,67 +649,173 @@ internal sealed class TownPeopleSim
                     TownAnchor occupied = live.OccupiedDoorAnchor ?? live.DoorAnchor;
                     if (string.Equals(occupied.Id, next.DoorAnchor.Id, StringComparison.Ordinal))
                     {
+                        live.Activity = next.Activity;
+                        live.Reason = next.Reason;
                         live.OccupiedDoorAnchor = occupied;
                         live.DoorAnchor = occupied;
                         live.TargetAnchor = occupied;
+                        pendingScheduleCursor++;
                         continue;
                     }
 
-                    Vector3 emergePos = navigation.ResolveWalkableAnchor(occupied);
+                    if (routeBudget <= 0 || navWorkBudget <= 0) break;
+                    if (!navigation.TryResolveWalkableAnchor(occupied, ref navWorkBudget, out Vector3 emergePos)) break;
+                    if (!navigation.TryResolveWalkableAnchor(next.DoorAnchor, ref navWorkBudget, out Vector3 nextDoorPos)) break;
+                    if (!TryPlanOrImmediateRoute(emergePos, nextDoorPos, ref navWorkBudget, out TownNavRoute route, out bool immediate)) break;
+                    routeBudget--;
+                    live.Activity = next.Activity;
+                    live.Reason = next.Reason;
                     live.WorldPos = emergePos;
                     live.YawRadians = occupied.YawRadians;
                     live.OccupiedDoorAnchor = null;
                     live.DoorAnchor = next.DoorAnchor;
                     live.TargetAnchor = next.DoorAnchor;
-                    DispatchRoute(live, navigation.ResolveWalkableAnchor(next.DoorAnchor), enteringIndoors: true);
+                    ApplyDispatchedRoute(live, nextDoorPos, enteringIndoors: true, route, immediate);
+                    pendingScheduleCursor++;
                     continue;
                 }
 
                 // Walk to the target doorway and enter indoors upon arrival.
-                live.DoorAnchor = next.DoorAnchor;
                 bool alreadyHeadingToDoor = live.State == TownPersonState.Walking
                     && live.EnteringIndoors
                     && string.Equals(live.TargetAnchor.Id, next.DoorAnchor.Id, StringComparison.Ordinal);
                 if (!alreadyHeadingToDoor)
                 {
+                    if (routeBudget <= 0 || navWorkBudget <= 0) break;
+                    if (!navigation.TryResolveWalkableAnchor(next.DoorAnchor, ref navWorkBudget, out Vector3 doorPos)) break;
+                    if (!TryPlanOrImmediateRoute(live.WorldPos, doorPos, ref navWorkBudget, out TownNavRoute route, out bool immediate)) break;
+                    routeBudget--;
+                    live.Activity = next.Activity;
+                    live.Reason = next.Reason;
+                    live.DoorAnchor = next.DoorAnchor;
                     live.TargetAnchor = next.DoorAnchor;
-                    DispatchRoute(live, navigation.ResolveWalkableAnchor(next.DoorAnchor), enteringIndoors: true);
+                    ApplyDispatchedRoute(live, doorPos, enteringIndoors: true, route, immediate);
+                }
+                else
+                {
+                    live.Activity = next.Activity;
+                    live.Reason = next.Reason;
+                    live.DoorAnchor = next.DoorAnchor;
                 }
 
+                pendingScheduleCursor++;
                 continue;
             }
 
             // Target is Outdoors.
-            live.Activity = next.Activity;
-            live.Reason = next.Reason;
-
             if (live.State == TownPersonState.IndoorsOffStage)
             {
+                if (routeBudget <= 0 || navWorkBudget <= 0) break;
                 // Emerge from the doorway the resident actually occupied (e.g. InnDoor after rain shelter), NOT
                 // next.DoorAnchor (which is always HomeDoor for outdoor activities) (#11640 review R11640-1).
                 TownAnchor occupied = live.OccupiedDoorAnchor ?? live.DoorAnchor;
-                Vector3 emergePos = navigation.ResolveWalkableAnchor(occupied);
+                if (!navigation.TryResolveWalkableAnchor(occupied, ref navWorkBudget, out Vector3 emergePos)) break;
+                if (!TryResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate), ref navWorkBudget, out Vector3 outdoorGoal)) break;
+                if (!TryPlanOrImmediateRoute(emergePos, outdoorGoal, ref navWorkBudget, out TownNavRoute route, out bool immediate)) break;
+                routeBudget--;
+                live.Activity = next.Activity;
+                live.Reason = next.Reason;
                 live.WorldPos = emergePos;
                 live.YawRadians = occupied.YawRadians;
                 live.OccupiedDoorAnchor = null;
                 live.DoorAnchor = next.DoorAnchor;
                 live.TargetAnchor = next.Anchor;
-                DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate)), enteringIndoors: false);
+                ApplyDispatchedRoute(live, outdoorGoal, enteringIndoors: false, route, immediate);
+                pendingScheduleCursor++;
                 continue;
             }
 
-            live.DoorAnchor = next.DoorAnchor;
             bool targetChanged = live.EnteringIndoors
                 || !string.Equals(live.TargetAnchor.Id, next.Anchor.Id, StringComparison.Ordinal);
             if (targetChanged)
             {
+                if (routeBudget <= 0 || navWorkBudget <= 0) break;
+                if (!TryResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate), ref navWorkBudget, out Vector3 nextGoal)) break;
+                if (!TryPlanOrImmediateRoute(live.WorldPos, nextGoal, ref navWorkBudget, out TownNavRoute route, out bool immediate)) break;
+                routeBudget--;
+                live.Activity = next.Activity;
+                live.Reason = next.Reason;
+                live.DoorAnchor = next.DoorAnchor;
                 live.TargetAnchor = next.Anchor;
-                DispatchRoute(live, ResolvePersonalAnchorPosition(live.Person, next.Anchor, candidate => IsSpotClaimedByOther(i, candidate)), enteringIndoors: false);
+                ApplyDispatchedRoute(live, nextGoal, enteringIndoors: false, route, immediate);
             }
+            else
+            {
+                live.Activity = next.Activity;
+                live.Reason = next.Reason;
+                live.DoorAnchor = next.DoorAnchor;
+            }
+
+            pendingScheduleCursor++;
         }
+
+        if (pendingScheduleCursor >= people.Count || pendingScheduleCursor >= pendingSchedule.Length)
+            pendingSchedule = null;
     }
 
-    private void DispatchRoute(Townsperson live, Vector3 goalWorld, bool enteringIndoors)
+    private void PlaceAt(Townsperson live, ScheduledActivity act, Vector3 anchorPos)
+    {
+        live.Arrives = false;
+        live.Activity = act.Activity;
+        live.Reason = act.Reason;
+        live.TargetAnchor = act.Anchor;
+        live.DoorAnchor = act.DoorAnchor;
+        live.EnteringIndoors = false;
+        live.Waypoints = [];
+        live.WaypointIndex = 0;
+        live.Stride = 0f;
+        live.Fallen = 0f;
+        live.Flinch = 0f;
+        live.ConsecutiveFailures = 0;
+        live.ProgressTimer = 0;
+
+        live.State = TownPersonState.Anchored;
+        live.OccupiedDoorAnchor = null;
+        live.WorldPos = anchorPos;
+        live.GoalWorldPos = anchorPos;
+        live.SnappedToNav = navigation.Published;
+        if (act.Anchor.Kind == TownAnchorKind.Counter)
+        {
+            live.YawRadians = act.Anchor.YawRadians;
+            live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+        }
+        else if (navigation.TryGetCachedOpenFacing(anchorPos, act.Anchor.YawRadians, out float cachedYaw))
+        {
+            live.TargetAnchor = cachedYaw == act.Anchor.YawRadians ? act.Anchor : act.Anchor with { YawRadians = cachedYaw };
+            live.YawRadians = cachedYaw;
+            live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+        }
+        else if (navigation.DeferredPublishEnabled)
+        {
+            live.YawRadians = act.Anchor.YawRadians;
+            live.FacingPublishRevision = -1;
+        }
+        else
+        {
+            float openYaw = ResolveStandingYaw(act.Anchor, anchorPos);
+            live.TargetAnchor = openYaw == act.Anchor.YawRadians ? act.Anchor : act.Anchor with { YawRadians = openYaw };
+            live.YawRadians = openYaw;
+            live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+        }
+
+        live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
+    }
+
+    private bool TryPlanOrImmediateRoute(Vector3 fromWorld, Vector3 goalWorld, ref int navWorkBudget, out TownNavRoute route, out bool immediate)
+    {
+        float dist = Vector2.Distance(new(fromWorld.X, fromWorld.Z), new(goalWorld.X, goalWorld.Z));
+        if (dist <= GoalArrivalMetres)
+        {
+            route = default;
+            immediate = true;
+            return true;
+        }
+
+        immediate = false;
+        return navigation.TryPlanRoute(fromWorld, goalWorld, ref navWorkBudget, out route);
+    }
+
+    private void ApplyDispatchedRoute(Townsperson live, Vector3 goalWorld, bool enteringIndoors, TownNavRoute route, bool immediate)
     {
         live.GoalWorldPos = goalWorld;
         live.EnteringIndoors = enteringIndoors;
@@ -620,20 +823,19 @@ internal sealed class TownPeopleSim
         live.ProgressOrigin = new Vector2(live.WorldPos.X, live.WorldPos.Z);
         live.ConsecutiveFailures = 0;
 
-        float dist = Vector2.Distance(new(live.WorldPos.X, live.WorldPos.Z), new(goalWorld.X, goalWorld.Z));
-        if (dist <= GoalArrivalMetres)
+        if (immediate)
         {
             CompleteRoute(live);
             return;
         }
 
-        TownNavRoute route = navigation.PlanRoute(live.WorldPos, goalWorld);
         RoutesDispatched++;
         if (route.Outcome == NavigationPathOutcome.Reached && route.Waypoints.Length > 0)
         {
             live.Waypoints = route.Waypoints;
             live.WaypointIndex = 0;
-            live.RoutePublishRevision = navigation.PublishRevision;
+            live.RoutePublishRevision = navigation.GraphRevision;
+            live.RouteSolidRevision = navigation.SolidGraphRevision;
             live.State = TownPersonState.Walking;
             return;
         }
@@ -644,7 +846,7 @@ internal sealed class TownPeopleSim
         SettleAtGoal(live);
     }
 
-    private void StepPeople(Vector3 playerWorldPos, float dt)
+    private void StepPeople(Vector3 playerWorldPos, float dt, ref int routeBudget, ref int navWorkBudget, ref int facingBudget)
     {
         for (int i = 0; i < people.Count; i++)
         {
@@ -662,10 +864,10 @@ internal sealed class TownPeopleSim
             switch (live.State)
             {
                 case TownPersonState.Walking:
-                    StepWalking(live, i, playerWorldPos, dt);
+                    StepWalking(live, i, playerWorldPos, dt, ref routeBudget, ref navWorkBudget);
                     break;
                 case TownPersonState.Anchored:
-                    StepAnchored(live, dt);
+                    StepAnchored(live, i, dt, ref routeBudget, ref navWorkBudget, ref facingBudget);
                     break;
                 case TownPersonState.Rising:
                     // On their feet again, and their day says at once where they go.
@@ -678,22 +880,44 @@ internal sealed class TownPeopleSim
         }
     }
 
-    private void StepWalking(Townsperson live, int selfIndex, Vector3 playerWorldPos, float dt)
+    private void StepWalking(Townsperson live, int selfIndex, Vector3 playerWorldPos, float dt, ref int routeBudget, ref int navWorkBudget)
     {
-        // Re-plan if navigation was republished (e.g. player placed a wall or town block swapped).
-        if (live.RoutePublishRevision != navigation.PublishRevision)
+        // Re-plan if the navigable graph actually changed: always on solid changes, and on water-only changes only when
+        // the resident's remaining waypoints actually touch a closed water cell, budgeted per update (#12696).
+        if (live.RoutePublishRevision != navigation.GraphRevision)
         {
-            TownNavRoute refreshed = navigation.PlanRoute(live.WorldPos, live.GoalWorldPos);
-            if (refreshed.Outcome == NavigationPathOutcome.Reached && refreshed.Waypoints.Length > 0)
+            bool solidChanged = live.RouteSolidRevision != navigation.SolidGraphRevision;
+            bool waterBlocksPath = !solidChanged && navigation.IntersectsClosedWater(live.Waypoints, live.WaypointIndex);
+            if (!solidChanged && !waterBlocksPath)
             {
-                live.Waypoints = refreshed.Waypoints;
-                live.WaypointIndex = 0;
-                live.RoutePublishRevision = navigation.PublishRevision;
+                live.RoutePublishRevision = navigation.GraphRevision;
             }
-            else
+            else if (routeBudget > 0 && navWorkBudget > 0)
             {
-                HandleBlockedWalker(live);
-                return;
+                if (navigation.TryPlanRoute(live.WorldPos, live.GoalWorldPos, ref navWorkBudget, out TownNavRoute refreshed))
+                {
+                    routeBudget--;
+                    if (refreshed.Outcome == NavigationPathOutcome.Reached && refreshed.Waypoints.Length > 0)
+                    {
+                        live.Waypoints = refreshed.Waypoints;
+                        live.WaypointIndex = 0;
+                        live.RoutePublishRevision = navigation.GraphRevision;
+                        live.RouteSolidRevision = navigation.SolidGraphRevision;
+                        live.ConsecutiveFailures = 0;
+                    }
+                    else
+                    {
+                        // Avoid running a second PlanRoute for the same walker on the same update (#12696): retry on the next tick.
+                        live.ConsecutiveFailures++;
+                        if (live.ConsecutiveFailures >= MaxRouteFailures)
+                        {
+                            StuckRecoveries++;
+                            SettleAtGoal(live);
+                        }
+
+                        return;
+                    }
+                }
             }
         }
 
@@ -753,37 +977,56 @@ internal sealed class TownPeopleSim
             return;
         }
 
-        // Stuck watchdog: if horizontal progress stalls over StuckCheckSeconds, re-plan via Engine navigation or settle cleanly.
+        // Stuck watchdog: if horizontal progress stalls over StuckCheckSeconds, re-plan via Engine navigation within routeBudget or settle cleanly.
         live.ProgressTimer += dt;
         if (live.ProgressTimer >= StuckCheckSeconds)
         {
             float moved = Vector2.Distance(new(live.WorldPos.X, live.WorldPos.Z), live.ProgressOrigin);
-            live.ProgressTimer = 0;
-            live.ProgressOrigin = new Vector2(live.WorldPos.X, live.WorldPos.Z);
-            if (moved < MinProgressMetres)
-                HandleBlockedWalker(live);
+            if (moved >= MinProgressMetres)
+            {
+                live.ProgressTimer = 0;
+                live.ProgressOrigin = new Vector2(live.WorldPos.X, live.WorldPos.Z);
+                live.ConsecutiveFailures = 0;
+            }
+            else if (routeBudget > 0 && navWorkBudget > 0)
+            {
+                if (TryHandleBlockedWalker(live, ref navWorkBudget))
+                {
+                    routeBudget--;
+                    live.ProgressTimer = 0;
+                    live.ProgressOrigin = new Vector2(live.WorldPos.X, live.WorldPos.Z);
+                }
+            }
         }
     }
 
-    private void HandleBlockedWalker(Townsperson live)
+    private bool TryHandleBlockedWalker(Townsperson live, ref int navWorkBudget)
     {
-        live.ConsecutiveFailures++;
-        if (live.ConsecutiveFailures < MaxRouteFailures)
+        if (live.ConsecutiveFailures + 1 < MaxRouteFailures)
         {
-            Vector3 start = navigation.NearestSupport(live.WorldPos) ?? live.WorldPos;
-            TownNavRoute retry = navigation.PlanRoute(start, live.GoalWorldPos);
+            if (!navigation.TryPlanRoute(live.WorldPos, live.GoalWorldPos, ref navWorkBudget, out TownNavRoute retry))
+                return false;
+
+            live.ConsecutiveFailures++;
             if (retry.Outcome == NavigationPathOutcome.Reached && retry.Waypoints.Length > 0)
             {
-                live.WorldPos = start;
+                if (HorizontalDistance(live.WorldPos, retry.Waypoints[0]) <= 2.5f)
+                    live.WorldPos = retry.Waypoints[0];
                 live.Waypoints = retry.Waypoints;
                 live.WaypointIndex = 0;
-                live.RoutePublishRevision = navigation.PublishRevision;
-                return;
+                live.RoutePublishRevision = navigation.GraphRevision;
+                live.RouteSolidRevision = navigation.SolidGraphRevision;
+                return true;
             }
+        }
+        else
+        {
+            live.ConsecutiveFailures++;
         }
 
         StuckRecoveries++;
         SettleAtGoal(live);
+        return true;
     }
 
     private void CompleteRoute(Townsperson live)
@@ -814,25 +1057,66 @@ internal sealed class TownPeopleSim
             live.State = TownPersonState.Anchored;
             live.OccupiedDoorAnchor = null;
             live.WorldPos = Grounded(live.GoalWorldPos.X, live.GoalWorldPos.Z);
-            float openYaw = ResolveStandingYaw(live.TargetAnchor, live.WorldPos);
-            if (openYaw != live.TargetAnchor.YawRadians)
-                live.TargetAnchor = live.TargetAnchor with { YawRadians = openYaw };
-            live.YawRadians = openYaw;
-            live.FacingPublishRevision = navigation.PublishRevision;
+            live.SnappedToNav = navigation.Published;
+            if (live.TargetAnchor.Kind == TownAnchorKind.Counter)
+            {
+                live.YawRadians = live.TargetAnchor.YawRadians;
+                live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+            }
+            else if (navigation.TryGetCachedOpenFacing(live.WorldPos, live.TargetAnchor.YawRadians, out float cachedYaw))
+            {
+                if (cachedYaw != live.TargetAnchor.YawRadians)
+                    live.TargetAnchor = live.TargetAnchor with { YawRadians = cachedYaw };
+                live.YawRadians = cachedYaw;
+                live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+            }
+            else if (navigation.DeferredPublishEnabled)
+            {
+                // In live play, defer uncached wall-facing raycasts to StepAnchored's per-frame budget (#12696).
+                live.FacingPublishRevision = -1;
+            }
+            else
+            {
+                float openYaw = ResolveStandingYaw(live.TargetAnchor, live.WorldPos);
+                if (openYaw != live.TargetAnchor.YawRadians)
+                    live.TargetAnchor = live.TargetAnchor with { YawRadians = openYaw };
+                live.YawRadians = openYaw;
+                live.FacingPublishRevision = navigation.Published ? navigation.SolidGraphRevision : -1;
+            }
+
             live.IdleLookTimer = NextIdlePauseSeconds(live.Person.Id, live.IdlePhase);
         }
     }
 
-    private void StepAnchored(Townsperson live, float dt)
+    private void StepAnchored(Townsperson live, int selfIndex, float dt, ref int routeBudget, ref int navWorkBudget, ref int facingBudget)
     {
         live.Stride = MathF.Max(0f, live.Stride - (dt / EaseSeconds));
 
-        if (live.FacingPublishRevision != navigation.PublishRevision)
+        if (!live.SnappedToNav && navigation.Published && routeBudget > 0 && navWorkBudget > 0)
         {
-            float openYaw = ResolveStandingYaw(live.TargetAnchor, live.WorldPos);
-            if (openYaw != live.TargetAnchor.YawRadians)
-                live.TargetAnchor = live.TargetAnchor with { YawRadians = openYaw };
-            live.FacingPublishRevision = navigation.PublishRevision;
+            if (TryResolvePersonalAnchorPosition(live.Person, live.TargetAnchor, candidate => IsSpotClaimedByOther(selfIndex, candidate), ref navWorkBudget, out Vector3 snapped))
+            {
+                routeBudget--;
+                live.WorldPos = snapped;
+                live.GoalWorldPos = snapped;
+                live.SnappedToNav = true;
+                live.FacingPublishRevision = -1;
+            }
+        }
+
+        if (navigation.Published && live.FacingPublishRevision != navigation.SolidGraphRevision && facingBudget > 0)
+        {
+            if (live.TargetAnchor.Kind == TownAnchorKind.Counter)
+            {
+                live.FacingPublishRevision = navigation.SolidGraphRevision;
+            }
+            else if (navigation.TryResolveOpenFacing(live.WorldPos, live.TargetAnchor.YawRadians, ref navWorkBudget, out float openYaw))
+            {
+                facingBudget--;
+                if (openYaw != live.TargetAnchor.YawRadians)
+                    live.TargetAnchor = live.TargetAnchor with { YawRadians = openYaw };
+                live.FacingPublishRevision = navigation.SolidGraphRevision;
+            }
         }
 
         live.IdleLookTimer -= dt;
@@ -884,11 +1168,30 @@ internal sealed class TownPeopleSim
 
     private Vector3 ResolvePersonalAnchorPosition(PersonRecord person, TownAnchor anchor, Func<Vector3, bool> isOccupied)
     {
-        Vector3 basePos = navigation.ResolveWalkableAnchor(anchor);
+        int unlimited = int.MaxValue;
+        TryResolvePersonalAnchorPosition(person, anchor, isOccupied, ref unlimited, out Vector3 resolved);
+        return resolved;
+    }
+
+    private bool TryResolvePersonalAnchorPosition(
+        PersonRecord person,
+        TownAnchor anchor,
+        Func<Vector3, bool> isOccupied,
+        ref int navWorkBudget,
+        out Vector3 resolved)
+    {
+        if (!navigation.TryResolveWalkableAnchor(anchor, ref navWorkBudget, out Vector3 basePos))
+        {
+            resolved = default;
+            return false;
+        }
 
         // Counter keepers stay pinned behind their authored counter box (separated from street walkability).
         if (anchor.Kind == TownAnchorKind.Counter)
-            return basePos;
+        {
+            resolved = basePos;
+            return true;
+        }
 
         // Open communal spots (market, street, quay, garden) fan out slightly per person even when alone.
         Vector3 preferred = basePos;
@@ -898,16 +1201,36 @@ internal sealed class TownPeopleSim
             double radius = 0.25 + (TownPopulation.Unit($"spot-rad|{person.Id.Value}|{anchor.Id}") * 0.55);
             Vector3 candidate = Grounded(basePos.X + (float)(Math.Cos(angle) * radius), basePos.Z + (float)(Math.Sin(angle) * radius));
             if (navigation.CoversWorld(candidate))
-                preferred = navigation.NearestSupport(candidate, ringCells: 1) ?? basePos;
+            {
+                if (!navigation.TryNearestSupport(candidate, ringCells: 1, ref navWorkBudget, out Vector3? nearby))
+                {
+                    resolved = default;
+                    return false;
+                }
+
+                preferred = nearby ?? basePos;
+            }
         }
 
         if (!isOccupied(preferred))
-            return preferred;
+        {
+            resolved = preferred;
+            return true;
+        }
 
         // Co-located WorkPost, Shrine, HomeDoor, or crowded communal anchors fan out onto the nearest unoccupied
         // Engine-certified, street-connected support cell so two residents never collapse onto one 1 m cell centre (#11707).
-        if (navigation.FindNearestFreeSupport(basePos, PersonalAnchorFreeRingCells, isOccupied, person.Id.Value) is Vector3 freeCell)
-            return freeCell;
+        if (!navigation.TryFindNearestFreeSupport(basePos, PersonalAnchorFreeRingCells, isOccupied, person.Id.Value, ref navWorkBudget, out Vector3? freeCell))
+        {
+            resolved = default;
+            return false;
+        }
+
+        if (freeCell is Vector3 free)
+        {
+            resolved = free;
+            return true;
+        }
 
         // Fallback when ground chunks have not finished streaming or all nearby cells are claimed: deterministic ring offset.
         double startAngle = TownPopulation.Unit($"spot-fallback|{person.Id.Value}") * Math.PI * 2.0;
@@ -918,10 +1241,14 @@ internal sealed class TownPeopleSim
                 basePos.X + (float)(Math.Cos(theta) * FallbackAnchorRingRadiusMetres),
                 basePos.Z + (float)(Math.Sin(theta) * FallbackAnchorRingRadiusMetres));
             if (!isOccupied(offset))
-                return offset;
+            {
+                resolved = offset;
+                return true;
+            }
         }
 
-        return preferred;
+        resolved = preferred;
+        return true;
     }
 
     private bool IsSpotClaimedByOther(int selfIndex, Vector3 candidate)

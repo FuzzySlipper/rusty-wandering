@@ -72,10 +72,12 @@ public sealed partial class CraftSurviveProduct
             {
                 Modules.Water.WaterSample sample = terrain.Water.Sample(wx, wz);
                 return sample.Wet ? (sample.Top, sample.Depth, sample.Ice) : null;
-            });
+            },
+            deferredPublish: true,
+            incrementalWater: true);
         TownFolk folk = new(actors.Ledger, () => actors.Roster, GameActors.Land);
         actors.Folk = folk;
-        TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk);
+        TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk, maxRoutePlansPerUpdate: 1);
         townPeople = people;
         TrailFolk trail = new(
             folk,
@@ -159,9 +161,10 @@ public sealed partial class CraftSurviveProduct
     private void StepTownPeopleSim(double deltaSeconds)
     {
         if (townPeople is null || trailFolk is null) return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         SyncTownTalkTarget();
         TownSite? active = player.InSeparateSpace ? null : townPresence?.Site;
-        object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin, terrain.WaterRevision);
+        object collisionRevision = (terrain.EditRevision, terrain.StaticCollisionRevision, frame.Origin);
         IReadOnlyList<ResolvedNotable> notables = ResolveWorldNotables();
         ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
         townPeople.Update(
@@ -175,9 +178,12 @@ public sealed partial class CraftSurviveProduct
             notables: notables,
             residencyRevision: terrain.ResidencyRevision,
             pendingResidencyAdmissions: terrain.PendingResidencyAdmissions,
-            trail: trailFolk);
+            trail: trailFolk,
+            waterRevision: terrain.WaterRevision);
         if (player.InSeparateSpace) trailFolk.Release();
         else trailFolk.Update(notables, worldSeed, conditions.Time, player.WorldFeetPosition, deltaSeconds);
+        if (System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= SlowModuleMs)
+            walkingUpdates.Mark("TownPeopleSim");
     }
 
     /// <summary>Synchronizes <see cref="PeoplePresence"/> and 3D portraits once per rendered frame (#11641, #11666).</summary>

@@ -61,11 +61,25 @@ internal sealed class TownPeopleNavigation
 
     private const int AnchorSearchRingCells = 6;
     private const uint AnchorConnectMaxVisited = 16_384U;
+    private const int LocalReverseCheckHops = 6;
+    private const uint LocalReverseMaxVisited = 4_096U;
+    private const uint TransitiveReversePerHopVisited = 48U;
+    private const float DisconnectedGoalLocalRangeMetres = 12f;
+    private const int WaterInvalidationRadiusCells = 8;
+    internal const int ExplainColumnWorkCost = 1;
+    internal const int HubCheckWorkCost = 12;
+    internal const int RoutePlanWorkCost = 12;
+    internal const int FacingCheckWorkCost = 12;
     private const double AnchorLevelSlackMetres = 1.8;
     /// <summary>People don't walk through water this deep, in a town or on the way into one.</summary>
     internal const double WaterCloseDepthMetres = 0.5;
     private const double WaterUnderBedMetres = 1.0;
     private const double ResidencyRepublishDebounceSeconds = 1.5;
+    // Incremental water scan budgets (#12696): keeps water-level refreshes well under frame budget on 23,400-column Port Lee.
+    private const int WaterColumnsPerUpdate = 32;
+    private const int MaxWaterExplainsPerUpdate = 2;
+    private const int MaxHubSamples = 5;
+    private const float FacingSkipUpperRayThresholdMetres = 0.5f;
 
     // Standing wall/corner clearance probe (#12804): two chest/eye heights clear waist-high counters/crates/fences
     // while catching building walls, door plugs, terrace retaining walls, palisades, and terrain cliffs.
@@ -78,6 +92,9 @@ internal sealed class TownPeopleNavigation
     internal const float FacingCornerFanRadians = (MathF.PI * 2f) / FacingCandidateSteps;
     private const float FacingScoreTieToleranceMetres = 0.15f;
 
+    private readonly record struct CachedSupport(PlanarNavCell Cell, double StandingY, Vector3 WorldPos);
+    private readonly record struct CachedAnchor(Vector3 WorldPos, PlanarNavCell? Cell, bool ConnectedToHub = true);
+
     private readonly IEngineContext engine;
     private readonly Func<SpatialSession> getSession;
     private readonly Func<Vector3, Vector3> toLocal;
@@ -85,8 +102,16 @@ internal sealed class TownPeopleNavigation
     private readonly Func<double, double, double> groundAt;
     private readonly Func<long, long, (double Top, double Depth, bool Ice)?>? waterAt;
     private readonly ulong gridId;
+    private readonly bool deferredPublish;
+    private readonly bool incrementalWater;
     private readonly CollisionNavigationConfig baseConfig;
-    private readonly Dictionary<string, Vector3> anchorCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedAnchor> anchorCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<(long Cx, long Cz), CachedSupport[]> columnSupportCache = [];
+    private readonly Dictionary<PlanarNavCell, bool> hubConnectedCache = [];
+    private readonly Dictionary<(long Qx, long Qz, int YawBucket), float> openFacingCache = [];
+    private readonly HashSet<PlanarNavCell> appliedWaterClosed = [];
+    private readonly HashSet<(long Cx, long Cz)> appliedWaterClosedColumns = [];
+    private readonly HashSet<PlanarNavCell> pendingWaterClosed = [];
 
     private string? publishedTownKey;
     private object? publishedCollisionRevision;
@@ -100,9 +125,30 @@ internal sealed class TownPeopleNavigation
     private Vector3 publishedMinimumLocal;
     private Vector3 publishedMaximumLocal;
     private Vector3 publishedCenterWorld;
-    private Vector3? streetHubWorld;
+    private bool publishedCoversWholeTown;
+    private (Vector3 WorldPos, PlanarNavCell? Cell)? streetHub;
     private bool published;
     private CollisionNavigationReplaceReceipt lastReceipt;
+    private ulong installedNavigationRevision;
+    private ulong installedProjectionHash;
+
+    // Deferred ReplaceCollisionNavigation tracking (#12696).
+    private bool deferredPending;
+    private string? deferredTownKey;
+    private object? deferredCollisionRevision;
+    private long deferredResidencyRevision;
+    private Vector3 deferredBoxMin;
+    private Vector3 deferredBoxMax;
+    private Vector3 deferredFocusWorld;
+    private bool deferredCoversWholeTown;
+    private TownAnchorSet? deferredAnchors;
+
+    // Incremental row-sliced water traversal scan state (#12696).
+    private bool waterInitialized;
+    private bool waterScanActive;
+    private long requestedWaterRevision = long.MinValue;
+    private long waterMinX, waterMaxX, waterMinZ, waterMaxZ;
+    private long waterScanX, waterScanZ;
 
     internal TownPeopleNavigation(
         IEngineContext engine,
@@ -111,8 +157,10 @@ internal sealed class TownPeopleNavigation
         Func<Vector3, Vector3> toWorld,
         Func<double, double, double> groundAt,
         Func<long, long, (double Top, double Depth, bool Ice)?>? waterAt = null,
-        ulong gridId = TownPeopleGridId)
-        : this(engine, () => session ?? throw new ArgumentNullException(nameof(session)), toLocal, toWorld, groundAt, waterAt, gridId)
+        ulong gridId = TownPeopleGridId,
+        bool deferredPublish = false,
+        bool incrementalWater = false)
+        : this(engine, () => session ?? throw new ArgumentNullException(nameof(session)), toLocal, toWorld, groundAt, waterAt, gridId, deferredPublish, incrementalWater)
     {
         ArgumentNullException.ThrowIfNull(session);
     }
@@ -124,7 +172,9 @@ internal sealed class TownPeopleNavigation
         Func<Vector3, Vector3> toWorld,
         Func<double, double, double> groundAt,
         Func<long, long, (double Top, double Depth, bool Ice)?>? waterAt = null,
-        ulong gridId = TownPeopleGridId)
+        ulong gridId = TownPeopleGridId,
+        bool deferredPublish = false,
+        bool incrementalWater = false)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.getSession = getSession ?? throw new ArgumentNullException(nameof(getSession));
@@ -133,25 +183,37 @@ internal sealed class TownPeopleNavigation
         this.groundAt = groundAt ?? throw new ArgumentNullException(nameof(groundAt));
         this.waterAt = waterAt;
         this.gridId = gridId;
+        this.deferredPublish = deferredPublish;
+        this.incrementalWater = incrementalWater;
         baseConfig = BuildConfig(engine.Spatial, gridId);
     }
 
     private SpatialSession Session => getSession();
 
     internal bool Published => published;
+    internal bool DeferredPublishEnabled => deferredPublish;
     internal long PublishRevision { get; private set; }
+    internal long GraphRevision { get; private set; }
+    internal long SolidGraphRevision { get; private set; }
     internal ulong LastWalkableCells => lastReceipt.WalkableCellCount;
     internal double LastPublishMilliseconds { get; private set; }
     internal long Queries { get; private set; }
     internal long FailedQueries { get; private set; }
     internal string? LastFailure { get; private set; }
     internal int ClosedWaterCells { get; private set; }
+    internal int CollisionReplaces { get; private set; }
+    internal int HubPicks { get; private set; }
+    internal int ColumnExplains { get; private set; }
+    internal int TraversalApplies { get; private set; }
+    internal bool WaterScanPending => waterScanActive;
+    internal bool DeferredPublishPending => deferredPending;
 
     /// <summary>
-    /// Ensures Engine collision navigation is published for the active town when the town, collision revision, focus,
-    /// or streamed terrain chunk residency shifts (#11707). Residency-only changes are debounced while chunks are still
-    /// streaming (<paramref name="pendingResidencyAdmissions"/> &gt; 0) and republished immediately once streaming settles.
-    /// Returns true if a new publication ran.
+    /// Ensures Engine collision navigation is published for the active town when the town, solid collision revision,
+    /// focus (only for oversized towns), or streamed terrain chunk residency shifts (#11707, #12696).
+    /// Water-level moves (<paramref name="waterRevision"/>) are decoupled from solid rebuilds and scanned incrementally,
+    /// calling <see cref="ISpatialService.ReplaceNavigationTraversal"/> only when the closed cell set changes.
+    /// Returns true if a new solid/residency publication installed during this call.
     /// </summary>
     internal bool EnsurePublished(
         TownAnchorSet anchors,
@@ -159,7 +221,8 @@ internal sealed class TownPeopleNavigation
         object collisionRevision,
         bool force = false,
         long residencyRevision = 0,
-        int pendingResidencyAdmissions = 0)
+        int pendingResidencyAdmissions = 0,
+        long waterRevision = 0)
     {
         ArgumentNullException.ThrowIfNull(anchors);
 
@@ -169,29 +232,200 @@ internal sealed class TownPeopleNavigation
         latestResidencyRevision = residencyRevision;
         latestPendingResidencyAdmissions = Math.Max(0, pendingResidencyAdmissions);
 
-        // A focus outside the box is no reason: the box is the town's, and a player who is still on the way there stays outside it.
-        bool hardChange = force
-            || !published
-            || !string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal)
-            || !Equals(publishedCollisionRevision, collisionRevision)
-            || Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) > RepublishMoveMetres;
+        bool newlyInstalled = PollDeferredPublish(waterRevision);
 
-        if (!hardChange)
+        bool townChanged = !string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal);
+        bool collisionChanged = !Equals(publishedCollisionRevision, collisionRevision);
+        bool focusMoved = published
+            && !publishedCoversWholeTown
+            && Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) > RepublishMoveMetres;
+
+        bool hardChange;
+        if (deferredPending)
         {
-            if (residencyRevision == publishedResidencyRevision)
-                return false;
+            // Only supersede an in-flight deferred derivation when the target town or solid collision changed since it was queued.
+            hardChange = !string.Equals(deferredTownKey, anchors.SettlementKey, StringComparison.Ordinal)
+                || !Equals(deferredCollisionRevision, collisionRevision);
+        }
+        else
+        {
+            hardChange = force
+                || !published
+                || townChanged
+                || collisionChanged
+                || focusMoved;
+        }
 
-            if (pendingResidencyAdmissions > 0
-                && lastPublishTimestamp != 0
-                && Stopwatch.GetElapsedTime(lastPublishTimestamp).TotalSeconds < ResidencyRepublishDebounceSeconds)
+        bool needsResidencyRepublish = false;
+        if (!hardChange && !deferredPending && published)
+        {
+            if (residencyRevision != publishedResidencyRevision)
             {
-                return false;
+                bool debounced = pendingResidencyAdmissions > 0
+                    && lastPublishTimestamp != 0
+                    && Stopwatch.GetElapsedTime(lastPublishTimestamp).TotalSeconds < ResidencyRepublishDebounceSeconds;
+                needsResidencyRepublish = !debounced;
             }
         }
 
-        // Compute world AABB across all town anchors (and fallback arrival), clamped around focusWorld to stay within Engine cell budgets.
-        float minX = float.PositiveInfinity, minY = float.PositiveInfinity, minZ = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity, maxZ = float.NegativeInfinity;
+        if (hardChange || needsResidencyRepublish)
+        {
+            (Vector3 boxMin, Vector3 boxMax, bool coversWholeTown) = ComputeTownBox(anchors, focusWorld);
+            uint spanX = (uint)Math.Max(1, (int)MathF.Ceiling((boxMax.X - boxMin.X) / (float)CellSizeMetres));
+            uint spanZ = (uint)Math.Max(1, (int)MathF.Ceiling((boxMax.Z - boxMin.Z) / (float)CellSizeMetres));
+            uint maxCells = Math.Clamp(checked(spanX * spanZ), MinimumMaximumCells, AbsoluteMaximumCells);
+            CollisionNavigationConfig config = baseConfig with { MaximumCells = maxCells };
+
+            long started = Stopwatch.GetTimestamp();
+            if (deferredPublish)
+            {
+                CollisionNavigationReplaceReceipt receipt = engine.Spatial.ReplaceCollisionNavigation(
+                    new CollisionNavigationReplaceRequest(Session, boxMin, boxMax, config, Deferred: true));
+                CollisionReplaces++;
+                LastPublishMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (receipt.Pending)
+                {
+                    deferredPending = true;
+                    deferredTownKey = anchors.SettlementKey;
+                    deferredCollisionRevision = collisionRevision;
+                    deferredResidencyRevision = residencyRevision;
+                    deferredBoxMin = boxMin;
+                    deferredBoxMax = boxMax;
+                    deferredFocusWorld = focusWorld;
+                    deferredCoversWholeTown = coversWholeTown;
+                    deferredAnchors = anchors;
+                }
+                else
+                {
+                    deferredPending = false;
+                    OnNavigationInstalled(receipt, anchors, boxMin, boxMax, focusWorld, coversWholeTown, collisionRevision, residencyRevision, waterRevision);
+                    newlyInstalled = true;
+                }
+            }
+            else
+            {
+                CollisionNavigationReplaceReceipt receipt = engine.Spatial.ReplaceCollisionNavigation(
+                    new CollisionNavigationReplaceRequest(Session, boxMin, boxMax, config));
+                CollisionReplaces++;
+                deferredPending = false;
+                OnNavigationInstalled(receipt, anchors, boxMin, boxMax, focusWorld, coversWholeTown, collisionRevision, residencyRevision, waterRevision);
+                LastPublishMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                newlyInstalled = true;
+            }
+        }
+
+        // Advance water traversal independently of solid collision rebuilds (#12696).
+        if (published && waterAt is not null)
+        {
+            if (!waterInitialized || waterRevision != requestedWaterRevision)
+                StartWaterScan(waterRevision);
+            if (waterScanActive)
+                AdvanceWaterScan(incrementalWater ? WaterColumnsPerUpdate : int.MaxValue, incrementalWater ? MaxWaterExplainsPerUpdate : int.MaxValue);
+        }
+
+        return newlyInstalled;
+    }
+
+    private bool PollDeferredPublish(long waterRevision)
+    {
+        if (!deferredPending) return false;
+        CollisionNavigationReadout readout = engine.Spatial.ReadCollisionNavigation(
+            new CollisionNavigationReadRequest(Session, gridId));
+        if (readout.Pending) return false;
+
+        deferredPending = false;
+        if (readout.Refused || readout.Installed.NavigationRevision == 0 || deferredAnchors is null || deferredCollisionRevision is null)
+            return false;
+
+        if (readout.Installed.NavigationRevision == installedNavigationRevision && published)
+            return false;
+
+        long started = Stopwatch.GetTimestamp();
+        OnNavigationInstalled(
+            readout.Installed,
+            deferredAnchors,
+            deferredBoxMin,
+            deferredBoxMax,
+            deferredFocusWorld,
+            deferredCoversWholeTown,
+            deferredCollisionRevision,
+            deferredResidencyRevision,
+            waterRevision);
+        LastPublishMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        return true;
+    }
+
+    private void OnNavigationInstalled(
+        CollisionNavigationReplaceReceipt receipt,
+        TownAnchorSet anchors,
+        Vector3 boxMin,
+        Vector3 boxMax,
+        Vector3 focusWorld,
+        bool coversWholeTown,
+        object collisionRevision,
+        long residencyRevision,
+        long waterRevision)
+    {
+        bool hadPublished = published;
+        bool sameTown = hadPublished && string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal);
+        bool sameBox = hadPublished && boxMin == publishedMinimumLocal && boxMax == publishedMaximumLocal;
+        bool projectionChanged = !hadPublished || !sameTown || !sameBox || receipt.ProjectionHash != installedProjectionHash;
+
+        lastReceipt = receipt;
+        installedNavigationRevision = receipt.NavigationRevision;
+        installedProjectionHash = receipt.ProjectionHash;
+        publishedMinimumLocal = boxMin;
+        publishedMaximumLocal = boxMax;
+        publishedCenterWorld = focusWorld;
+        publishedCoversWholeTown = coversWholeTown;
+        publishedTownKey = anchors.SettlementKey;
+        publishedCollisionRevision = collisionRevision;
+        publishedResidencyRevision = residencyRevision;
+        lastPublishTimestamp = Stopwatch.GetTimestamp();
+        published = true;
+        PublishRevision++;
+
+        if (projectionChanged)
+        {
+            columnSupportCache.Clear();
+            hubConnectedCache.Clear();
+            openFacingCache.Clear();
+            anchorCache.Clear();
+            appliedWaterClosed.Clear();
+            appliedWaterClosedColumns.Clear();
+            pendingWaterClosed.Clear();
+            ClosedWaterCells = 0;
+            waterInitialized = false;
+            waterScanActive = false;
+            requestedWaterRevision = long.MinValue;
+            GraphRevision++;
+            SolidGraphRevision++;
+
+            // When water is synchronous, apply it before picking the street hub so wet cells are already closed.
+            if (waterAt is not null && !incrementalWater)
+            {
+                StartWaterScan(waterRevision);
+                AdvanceWaterScan(int.MaxValue, int.MaxValue);
+            }
+
+            streetHub = PickOrKeepStreetHub(anchors, canReuseExisting: sameTown && sameBox);
+            if (streetHub is (_, PlanarNavCell hubCell))
+                hubConnectedCache[hubCell] = true;
+        }
+        else if (appliedWaterClosed.Count > 0)
+        {
+            // ReplaceCollisionNavigation clears traversal overlays on the replaced grid even when 0 columns changed:
+            // re-install the cached closed water cells directly in O(closed) without re-scanning waterAt.
+            ReapplyCachedWaterOverlay();
+        }
+    }
+
+    private (Vector3 BoxMin, Vector3 BoxMax, bool CoversWholeTown) ComputeTownBox(TownAnchorSet anchors, Vector3 focusWorld)
+    {
+        // Compute world AABB from the town's own anchors (including FallbackArrival) so vertical box bounds never churn with focusWorld.Y (#12696).
+        float minX = (float)anchors.FallbackArrival.WorldPos.X, maxX = minX;
+        float minY = (float)anchors.FallbackArrival.WorldPos.Y, maxY = minY;
+        float minZ = (float)anchors.FallbackArrival.WorldPos.Z, maxZ = minZ;
         foreach (TownAnchor anchor in anchors.All)
         {
             float ax = (float)anchor.WorldPos.X, ay = (float)anchor.WorldPos.Y, az = (float)anchor.WorldPos.Z;
@@ -215,7 +449,9 @@ internal sealed class TownPeopleNavigation
         float townMinX = minX - BoxHorizontalMarginMetres, townMaxX = maxX + BoxHorizontalMarginMetres;
         float townMinZ = minZ - BoxHorizontalMarginMetres, townMaxZ = maxZ + BoxHorizontalMarginMetres;
         float maxSpan = MaxBoxHalfExtentMetres * 2f;
-        if (townMaxX - townMinX <= maxSpan)
+        bool fitsX = townMaxX - townMinX <= maxSpan;
+        bool fitsZ = townMaxZ - townMinZ <= maxSpan;
+        if (fitsX)
         {
             minX = MathF.Floor(townMinX);
             maxX = MathF.Ceiling(townMaxX);
@@ -226,7 +462,7 @@ internal sealed class TownPeopleNavigation
             maxX = MathF.Ceiling(MathF.Min(townMaxX, focusWorld.X + MaxBoxHalfExtentMetres));
         }
 
-        if (townMaxZ - townMinZ <= maxSpan)
+        if (fitsZ)
         {
             minZ = MathF.Floor(townMinZ);
             maxZ = MathF.Ceiling(townMaxZ);
@@ -240,57 +476,51 @@ internal sealed class TownPeopleNavigation
         if (maxX <= minX) (minX, maxX) = (MathF.Floor(focusWorld.X - 32f), MathF.Ceiling(focusWorld.X + 32f));
         if (maxZ <= minZ) (minZ, maxZ) = (MathF.Floor(focusWorld.Z - 32f), MathF.Ceiling(focusWorld.Z + 32f));
 
-        float minWorldY = MathF.Floor(MathF.Min(minY, focusWorld.Y) - BoxBelowMetres);
-        float maxWorldY = MathF.Ceiling(MathF.Max(maxY, focusWorld.Y) + BoxAboveMetres);
+        float minWorldY = MathF.Floor(minY - BoxBelowMetres);
+        float maxWorldY = MathF.Ceiling(maxY + BoxAboveMetres);
 
         Vector3 localMin = toLocal(new Vector3(minX, minWorldY, minZ));
         Vector3 localMax = toLocal(new Vector3(maxX, maxWorldY, maxZ));
         Vector3 boxMin = new(MathF.Floor(MathF.Min(localMin.X, localMax.X)), MathF.Floor(MathF.Min(localMin.Y, localMax.Y)), MathF.Floor(MathF.Min(localMin.Z, localMax.Z)));
         Vector3 boxMax = new(MathF.Ceiling(MathF.Max(localMin.X, localMax.X)), MathF.Ceiling(MathF.Max(localMin.Y, localMax.Y)), MathF.Ceiling(MathF.Max(localMin.Z, localMax.Z)));
-
-        uint spanX = (uint)Math.Max(1, (int)MathF.Ceiling((boxMax.X - boxMin.X) / (float)CellSizeMetres));
-        uint spanZ = (uint)Math.Max(1, (int)MathF.Ceiling((boxMax.Z - boxMin.Z) / (float)CellSizeMetres));
-        uint maxCells = Math.Clamp(checked(spanX * spanZ), MinimumMaximumCells, AbsoluteMaximumCells);
-
-        CollisionNavigationConfig config = baseConfig with { MaximumCells = maxCells };
-        long started = Stopwatch.GetTimestamp();
-        lastReceipt = engine.Spatial.ReplaceCollisionNavigation(new CollisionNavigationReplaceRequest(Session, boxMin, boxMax, config));
-        ApplyWaterOverlay(boxMin, boxMax);
-        LastPublishMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-
-        publishedMinimumLocal = boxMin;
-        publishedMaximumLocal = boxMax;
-        publishedCenterWorld = focusWorld;
-        publishedTownKey = anchors.SettlementKey;
-        publishedCollisionRevision = collisionRevision;
-        publishedResidencyRevision = residencyRevision;
-        lastPublishTimestamp = Stopwatch.GetTimestamp();
-        published = true;
-        PublishRevision++;
-        anchorCache.Clear();
-        streetHubWorld = PickStreetHub(anchors);
-        return true;
+        return (boxMin, boxMax, fitsX && fitsZ);
     }
 
     /// <summary>Clears the town navigation grid from the Engine session when leaving town or resetting the world.</summary>
     internal void Clear()
     {
-        if (published)
+        if (published || deferredPending)
         {
             engine.Spatial.ClearNavigation(new NavigationClearRequest(Session, gridId));
         }
 
         published = false;
+        deferredPending = false;
+        deferredAnchors = null;
+        deferredTownKey = null;
+        deferredCollisionRevision = null;
+        installedNavigationRevision = 0;
+        installedProjectionHash = 0;
         publishedTownKey = null;
         publishedCollisionRevision = null;
         publishedResidencyRevision = 0;
+        publishedCoversWholeTown = false;
         latestResidencyRevision = 0;
         latestPendingResidencyAdmissions = 0;
         lastPublishTimestamp = 0;
         lastAnchors = null;
         lastCollisionRevision = null;
-        streetHubWorld = null;
+        streetHub = null;
         anchorCache.Clear();
+        columnSupportCache.Clear();
+        hubConnectedCache.Clear();
+        openFacingCache.Clear();
+        appliedWaterClosed.Clear();
+        appliedWaterClosedColumns.Clear();
+        pendingWaterClosed.Clear();
+        waterInitialized = false;
+        waterScanActive = false;
+        requestedWaterRevision = long.MinValue;
         ClosedWaterCells = 0;
     }
 
@@ -310,32 +540,82 @@ internal sealed class TownPeopleNavigation
     /// </summary>
     internal Vector3 ResolveWalkableAnchor(TownAnchor anchor)
     {
-        ArgumentNullException.ThrowIfNull(anchor);
-        if (anchorCache.TryGetValue(anchor.Id, out Vector3 cached))
-            return cached;
-
-        Vector3 raw = new((float)anchor.WorldPos.X, (float)groundAt(anchor.WorldPos.X, anchor.WorldPos.Z), (float)anchor.WorldPos.Z);
-        Vector3 resolved;
-        if (anchor.Kind == TownAnchorKind.Counter || !CoversWorld(raw))
-        {
-            // Counter keepers stand behind their authored counter box (intentionally separated from street walkability).
-            resolved = raw;
-        }
-        else
-        {
-            resolved = NearestConnectedSupport(raw, AnchorSearchRingCells)
-                ?? FirstSupport(raw, AnchorSearchRingCells)
-                ?? raw;
-        }
-
-        anchorCache[anchor.Id] = resolved;
+        int unlimited = int.MaxValue;
+        TryResolveWalkableAnchor(anchor, ref unlimited, out Vector3 resolved);
         return resolved;
     }
 
-    private Vector3? FirstSupport(Vector3 worldPos, int ringCells)
+    /// <summary>
+    /// Budgeted variant of <see cref="ResolveWalkableAnchor"/> (#12696): deducts uncached column explains and hub-connectivity
+    /// checks from <paramref name="workBudget"/>. Returns false if the frame budget runs out mid-search; all partial column
+    /// and connectivity results stay cached so the next update resumes in O(1) without repeating work.
+    /// </summary>
+    internal bool TryResolveWalkableAnchor(TownAnchor anchor, ref int workBudget, out Vector3 worldPos)
     {
-        List<Vector3> supports = CollectSupports(worldPos, ringCells);
-        return supports.Count > 0 ? supports[0] : null;
+        ArgumentNullException.ThrowIfNull(anchor);
+        if (anchorCache.TryGetValue(anchor.Id, out CachedAnchor cached))
+        {
+            worldPos = cached.WorldPos;
+            return true;
+        }
+
+        Vector3 raw = new((float)anchor.WorldPos.X, (float)groundAt(anchor.WorldPos.X, anchor.WorldPos.Z), (float)anchor.WorldPos.Z);
+        if (anchor.Kind == TownAnchorKind.Counter || !CoversWorld(raw))
+        {
+            // Counter keepers stand behind their authored counter box (intentionally separated from street walkability).
+            // Don't cache raw fallback before navigation is published so anchors snap cleanly once deferred nav installs.
+            if (anchor.Kind == TownAnchorKind.Counter)
+                anchorCache[anchor.Id] = new CachedAnchor(raw, null);
+            worldPos = raw;
+            return true;
+        }
+
+        if (!TryNearestConnectedSupportCell(raw, AnchorSearchRingCells, ref workBudget, out CachedAnchor? connected))
+        {
+            worldPos = raw;
+            return false;
+        }
+
+        CachedAnchor resolved;
+        if (connected is CachedAnchor ok)
+        {
+            resolved = ok;
+        }
+        else if (FirstSupportCell(raw, AnchorSearchRingCells) is CachedAnchor fallback)
+        {
+            resolved = fallback with { ConnectedToHub = false };
+            if (fallback.Cell is PlanarNavCell fallbackCell)
+                hubConnectedCache[fallbackCell] = false;
+        }
+        else
+        {
+            resolved = new CachedAnchor(raw, null, ConnectedToHub: false);
+        }
+
+        anchorCache[anchor.Id] = resolved;
+        worldPos = resolved.WorldPos;
+        return true;
+    }
+
+    private CachedAnchor? FirstSupportCell(Vector3 worldPos, int ringCells)
+    {
+        if (!CoversWorld(worldPos)) return null;
+        Vector3 local = toLocal(worldPos);
+        long cx = (long)Math.Floor(local.X / CellSizeMetres);
+        long cz = (long)Math.Floor(local.Z / CellSizeMetres);
+        List<(double Distance, CachedSupport Support)> ringFound = [];
+
+        for (int ring = 0; ring <= ringCells; ring++)
+        {
+            ringFound.Clear();
+            CollectSupportsOnRing(cx, cz, local, ring, ringFound);
+            if (ringFound.Count == 0) continue;
+            ringFound.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+            CachedSupport best = ringFound[0].Support;
+            return new CachedAnchor(best.WorldPos, best.Cell);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -344,7 +624,20 @@ internal sealed class TownPeopleNavigation
     /// Returns null if no connected support cell exists in that ring.
     /// </summary>
     internal Vector3? NearestSupport(Vector3 worldPos, int ringCells = AnchorSearchRingCells) =>
-        NearestConnectedSupport(worldPos, ringCells);
+        NearestConnectedSupportCell(worldPos, ringCells)?.WorldPos;
+
+    /// <summary>Budgeted variant of <see cref="NearestSupport"/> (#12696).</summary>
+    internal bool TryNearestSupport(Vector3 worldPos, int ringCells, ref int workBudget, out Vector3? resolved)
+    {
+        if (!TryNearestConnectedSupportCell(worldPos, ringCells, ref workBudget, out CachedAnchor? found))
+        {
+            resolved = null;
+            return false;
+        }
+
+        resolved = found?.WorldPos;
+        return true;
+    }
 
     /// <summary>
     /// Returns the nearest Engine-certified, street-connected walkable support cell centre within <paramref name="ringCells"/>
@@ -357,74 +650,386 @@ internal sealed class TownPeopleNavigation
         Func<Vector3, bool> isOccupied,
         ulong seedKey)
     {
+        int unlimited = int.MaxValue;
+        TryFindNearestFreeSupport(worldPos, ringCells, isOccupied, seedKey, ref unlimited, out Vector3? found);
+        return found;
+    }
+
+    /// <summary>Budgeted variant of <see cref="FindNearestFreeSupport"/> (#12696).</summary>
+    internal bool TryFindNearestFreeSupport(
+        Vector3 worldPos,
+        int ringCells,
+        Func<Vector3, bool> isOccupied,
+        ulong seedKey,
+        ref int workBudget,
+        out Vector3? found)
+    {
         ArgumentNullException.ThrowIfNull(isOccupied);
-        List<Vector3> candidates = CollectSupports(worldPos, ringCells);
-        if (candidates.Count == 0) return null;
-
-        // Preserve distance ordering while breaking near-equal distance rings deterministically per resident.
-        candidates.Sort((a, b) =>
+        if (!CoversWorld(worldPos))
         {
-            float da = Vector2.Distance(new(a.X, a.Z), new(worldPos.X, worldPos.Z));
-            float db = Vector2.Distance(new(b.X, b.Z), new(worldPos.X, worldPos.Z));
-            int band = MathF.Round(da * 4f).CompareTo(MathF.Round(db * 4f));
-            if (band != 0) return band;
-            double ua = TownPopulation.Unit($"free-cell|{seedKey}|{(long)MathF.Floor(a.X)},{(long)MathF.Floor(a.Z)}");
-            double ub = TownPopulation.Unit($"free-cell|{seedKey}|{(long)MathF.Floor(b.X)},{(long)MathF.Floor(b.Z)}");
-            return ua.CompareTo(ub);
-        });
-
-        foreach (Vector3 candidate in candidates)
-        {
-            if (isOccupied(candidate)) continue;
-            if (IsConnectedToHub(candidate))
-                return candidate;
-        }
-
-        return null;
-    }
-
-    private bool IsConnectedToHub(Vector3 candidate)
-    {
-        if (streetHubWorld is not Vector3 hub) return true;
-        if (Vector2.Distance(new(candidate.X, candidate.Z), new(hub.X, hub.Z)) <= 1.2f)
+            found = null;
             return true;
-        // Require bidirectional reachability with the open street hub so one-way drops (porches/crates/ledges)
-        // are never chosen as destinations residents cannot climb back up to.
-        NavigationStepResult toHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-            Session, toLocal(candidate), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
-        if (toHub.Outcome != NavigationPathOutcome.Reached) return false;
-        NavigationStepResult fromHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-            Session, toLocal(hub), toLocal(candidate), QueryStepMetres, AnchorConnectMaxVisited, gridId));
-        return fromHub.Outcome == NavigationPathOutcome.Reached;
-    }
-
-    private Vector3? NearestConnectedSupport(Vector3 worldPos, int ringCells)
-    {
-        List<Vector3> candidates = CollectSupports(worldPos, ringCells);
-        if (candidates.Count == 0) return null;
-        if (streetHubWorld is not Vector3) return candidates[0];
-
-        foreach (Vector3 candidate in candidates)
-        {
-            if (IsConnectedToHub(candidate))
-                return candidate;
         }
 
-        return null;
+        Vector3 local = toLocal(worldPos);
+        long cx = (long)Math.Floor(local.X / CellSizeMetres);
+        long cz = (long)Math.Floor(local.Z / CellSizeMetres);
+        List<(double Distance, CachedSupport Support)> ringFound = [];
+
+        for (int ring = 0; ring <= ringCells; ring++)
+        {
+            ringFound.Clear();
+            if (!TryCollectSupportsOnRing(cx, cz, local, ring, ringFound, ref workBudget))
+            {
+                found = null;
+                return false;
+            }
+
+            if (ringFound.Count == 0) continue;
+
+            // Preserve distance ordering while breaking near-equal distance rings deterministically per resident.
+            ringFound.Sort((a, b) =>
+            {
+                float da = Vector2.Distance(new(a.Support.WorldPos.X, a.Support.WorldPos.Z), new(worldPos.X, worldPos.Z));
+                float db = Vector2.Distance(new(b.Support.WorldPos.X, b.Support.WorldPos.Z), new(worldPos.X, worldPos.Z));
+                int band = MathF.Round(da * 4f).CompareTo(MathF.Round(db * 4f));
+                if (band != 0) return band;
+                double ua = TownPopulation.Unit($"free-cell|{seedKey}|{(long)MathF.Floor(a.Support.WorldPos.X)},{(long)MathF.Floor(a.Support.WorldPos.Z)}");
+                double ub = TownPopulation.Unit($"free-cell|{seedKey}|{(long)MathF.Floor(b.Support.WorldPos.X)},{(long)MathF.Floor(b.Support.WorldPos.Z)}");
+                return ua.CompareTo(ub);
+            });
+
+            foreach ((_, CachedSupport support) in ringFound)
+            {
+                if (isOccupied(support.WorldPos)) continue;
+                if (!TryIsConnectedToHub(support.Cell, support.WorldPos, ref workBudget, out bool connected))
+                {
+                    found = null;
+                    return false;
+                }
+
+                if (connected)
+                {
+                    found = support.WorldPos;
+                    return true;
+                }
+            }
+        }
+
+        found = null;
+        return true;
     }
 
-    private Vector3? PickStreetHub(TownAnchorSet anchors)
+    private bool TryIsConnectedToHub(PlanarNavCell cell, Vector3 candidate, ref int workBudget, out bool connected)
     {
-        // Collect spread-out street candidates (arrival + evenly sampled StreetStroll anchors) and choose the one
-        // with the largest bidirectionally-connected peer set so an isolated corner cell is never picked as the hub.
-        List<Vector3> candidates = [];
+        if (appliedWaterClosed.Contains(cell))
+        {
+            connected = false;
+            return true;
+        }
+
+        if (hubConnectedCache.TryGetValue(cell, out bool known))
+        {
+            connected = known;
+            return true;
+        }
+
+        if (streetHub is not (Vector3 hub, _))
+        {
+            connected = true;
+            return true;
+        }
+
+        if (Vector2.Distance(new(candidate.X, candidate.Z), new(hub.X, hub.Z)) <= 1.2f)
+        {
+            hubConnectedCache[cell] = true;
+            connected = true;
+            return true;
+        }
+
+        if (workBudget <= 0)
+        {
+            connected = false;
+            return false;
+        }
+
+        if (workBudget != int.MaxValue)
+            workBudget -= HubCheckWorkCost;
+
+        connected = IsConnectedToHubUncached(cell, candidate, hub);
+        return true;
+    }
+
+    private bool IsConnectedToHubUncached(PlanarNavCell cell, Vector3 candidate, Vector3 hub)
+    {
+        // Require bidirectional reachability with the open street hub so one-way drops (porches/crates/ledges)
+        // are never chosen as destinations residents cannot climb back up to (#11707, #12696).
+        // 1. Forward search candidate -> hub (enclosed interior pockets exhaust in <0.1 ms).
+        Vector3 candidateLocal = toLocal(candidate);
+        Vector3 hubLocal = toLocal(hub);
+        NavigationStepResult toHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+            Session, candidateLocal, hubLocal, QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        if (toHub.Outcome != NavigationPathOutcome.Reached)
+        {
+            hubConnectedCache[cell] = false;
+            return false;
+        }
+
+        ReadOnlySpan<PlanarNavCell> toPath = toHub.Path.Span;
+        if (toPath.Length <= 1)
+        {
+            hubConnectedCache[cell] = true;
+            return true;
+        }
+
+        // 2. Fast local reverse check from a few steps down the path back to candidate: rejects one-way porch/crate/ledge drops
+        // in ~0.5-4 ms instead of exhausting a 16,384-cell full-town reverse search (#12696).
+        int localIdx = Math.Min(LocalReverseCheckHops, toPath.Length - 1);
+        if (!CanReachFromCell(toPath[localIdx], candidateLocal, LocalReverseMaxVisited))
+        {
+            hubConnectedCache[cell] = false;
+            return false;
+        }
+
+        // 3. Transitivity shortcut: if any cell along toPath is already certified bidirectionally connected to hub,
+        // proving that cell reaches candidate proves hub <-> candidate without crossing the whole town (#12696).
+        int knownIdx = -1;
+        for (int i = 1; i < toPath.Length; i++)
+        {
+            if (hubConnectedCache.TryGetValue(toPath[i], out bool ok) && ok)
+            {
+                knownIdx = i;
+                break;
+            }
+        }
+
+        if (knownIdx >= 0)
+        {
+            bool connectedViaKnown;
+            if (knownIdx <= localIdx)
+            {
+                // hub -> toPath[knownIdx] -> toPath[localIdx] (along toPath) -> candidate (localBack).
+                connectedViaKnown = true;
+            }
+            else
+            {
+                uint budget = Math.Min(AnchorConnectMaxVisited, checked((uint)knownIdx * TransitiveReversePerHopVisited + LocalReverseMaxVisited));
+                connectedViaKnown = CanReachFromCell(toPath[knownIdx], candidateLocal, budget);
+            }
+
+            hubConnectedCache[cell] = connectedViaKnown;
+            if (connectedViaKnown)
+            {
+                for (int i = 0; i <= knownIdx; i++)
+                    hubConnectedCache[toPath[i]] = true;
+            }
+
+            return connectedViaKnown;
+        }
+
+        // 4. First branch in a fresh town: run full reverse check hub -> candidate and warm the cache with both paths.
+        NavigationStepResult fromHub = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+            Session, hubLocal, candidateLocal, QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        bool connected = fromHub.Outcome == NavigationPathOutcome.Reached;
+        hubConnectedCache[cell] = connected;
+        if (connected)
+        {
+            for (int i = 0; i < toPath.Length; i++)
+                hubConnectedCache[toPath[i]] = true;
+            ReadOnlySpan<PlanarNavCell> fromPath = fromHub.Path.Span;
+            for (int i = 0; i < fromPath.Length; i++)
+                hubConnectedCache[fromPath[i]] = true;
+        }
+
+        return connected;
+    }
+
+    private bool CanReachFromCell(PlanarNavCell fromCell, Vector3 targetLocal, uint maxVisited)
+    {
+        Vector3 startLocal = CellToLocalCenter(fromCell, out bool exactStandingY);
+        NavigationWaypointReadout check = engine.Spatial.EvaluateNavigationWaypoint(new NavigationStepRequest(
+            Session, startLocal, targetLocal, QueryStepMetres, maxVisited, gridId));
+        if (check.Outcome == NavigationPathOutcome.Reached)
+            return true;
+
+        // On elevated decks/bridges/porches where StandingY differs from groundAt, query the column's exact StandingY once.
+        if (!exactStandingY && check.Outcome is NavigationPathOutcome.StartNotWalkable or NavigationPathOutcome.StartBlocked)
+        {
+            CachedSupport[] supports = GetColumnSupports(fromCell.X, fromCell.Z);
+            for (int i = 0; i < supports.Length; i++)
+            {
+                if (supports[i].Cell.Equals(fromCell))
+                {
+                    Vector3 exactLocal = new((float)((fromCell.X + 0.5) * CellSizeMetres), (float)supports[i].StandingY, (float)((fromCell.Z + 0.5) * CellSizeMetres));
+                    return engine.Spatial.EvaluateNavigationWaypoint(new NavigationStepRequest(
+                        Session, exactLocal, targetLocal, QueryStepMetres, maxVisited, gridId)).Outcome == NavigationPathOutcome.Reached;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private Vector3 CellToLocalCenter(PlanarNavCell cell, out bool exactStandingY)
+    {
+        if (columnSupportCache.TryGetValue((cell.X, cell.Z), out CachedSupport[]? supports))
+        {
+            for (int i = 0; i < supports.Length; i++)
+            {
+                if (supports[i].Cell.Equals(cell))
+                {
+                    exactStandingY = true;
+                    return new Vector3((float)((cell.X + 0.5) * CellSizeMetres), (float)supports[i].StandingY, (float)((cell.Z + 0.5) * CellSizeMetres));
+                }
+            }
+        }
+
+        exactStandingY = false;
+        Vector3 xzLocal = new((float)((cell.X + 0.5) * CellSizeMetres), 0f, (float)((cell.Z + 0.5) * CellSizeMetres));
+        Vector3 world = toWorld(xzLocal);
+        float groundedLocalY = toLocal(new Vector3(world.X, (float)groundAt(world.X, world.Z), world.Z)).Y;
+        return new Vector3(xzLocal.X, groundedLocalY, xzLocal.Z);
+    }
+
+    /// <summary>Returns whether any remaining waypoint in <paramref name="waypoints"/> passes through a closed water cell (#12696).</summary>
+    internal bool IntersectsClosedWater(Vector3[] waypoints, int startIndex)
+    {
+        if (appliedWaterClosedColumns.Count == 0 || waypoints.Length == 0)
+            return false;
+
+        int first = Math.Max(0, startIndex);
+        for (int i = first; i < waypoints.Length; i++)
+        {
+            Vector3 local = toLocal(waypoints[i]);
+            long cx = (long)Math.Floor(local.X / CellSizeMetres);
+            long cz = (long)Math.Floor(local.Z / CellSizeMetres);
+            if (!appliedWaterClosedColumns.Contains((cx, cz)))
+                continue;
+            if (!columnSupportCache.TryGetValue((cx, cz), out CachedSupport[]? supports))
+                return true;
+            for (int s = 0; s < supports.Length; s++)
+            {
+                if (appliedWaterClosed.Contains(supports[s].Cell)
+                    && Math.Abs(supports[s].StandingY - local.Y) <= AnchorLevelSlackMetres)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsBidirectionallyConnected(Vector3 a, Vector3 b)
+    {
+        NavigationWaypointReadout to = engine.Spatial.EvaluateNavigationWaypoint(new NavigationStepRequest(
+            Session, toLocal(a), toLocal(b), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        if (to.Outcome != NavigationPathOutcome.Reached) return false;
+        NavigationWaypointReadout back = engine.Spatial.EvaluateNavigationWaypoint(new NavigationStepRequest(
+            Session, toLocal(b), toLocal(a), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        return back.Outcome == NavigationPathOutcome.Reached;
+    }
+
+    private CachedAnchor? NearestConnectedSupportCell(Vector3 worldPos, int ringCells)
+    {
+        int unlimited = int.MaxValue;
+        TryNearestConnectedSupportCell(worldPos, ringCells, ref unlimited, out CachedAnchor? found);
+        return found;
+    }
+
+    private bool TryNearestConnectedSupportCell(Vector3 worldPos, int ringCells, ref int workBudget, out CachedAnchor? found)
+    {
+        if (!CoversWorld(worldPos))
+        {
+            found = null;
+            return true;
+        }
+
+        Vector3 local = toLocal(worldPos);
+        long cx = (long)Math.Floor(local.X / CellSizeMetres);
+        long cz = (long)Math.Floor(local.Z / CellSizeMetres);
+        List<(double Distance, CachedSupport Support)> ringFound = [];
+
+        // Search ring by ring so already-walkable spots check 1 column instead of 169 (#12696).
+        for (int ring = 0; ring <= ringCells; ring++)
+        {
+            ringFound.Clear();
+            if (!TryCollectSupportsOnRing(cx, cz, local, ring, ringFound, ref workBudget))
+            {
+                found = null;
+                return false;
+            }
+
+            if (ringFound.Count == 0) continue;
+            ringFound.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+
+            if (streetHub is null)
+            {
+                CachedSupport first = ringFound[0].Support;
+                found = new CachedAnchor(first.WorldPos, first.Cell);
+                return true;
+            }
+
+            foreach ((_, CachedSupport support) in ringFound)
+            {
+                if (!TryIsConnectedToHub(support.Cell, support.WorldPos, ref workBudget, out bool connected))
+                {
+                    found = null;
+                    return false;
+                }
+
+                if (connected)
+                {
+                    found = new CachedAnchor(support.WorldPos, support.Cell);
+                    return true;
+                }
+            }
+        }
+
+        found = null;
+        return true;
+    }
+
+    private (Vector3 WorldPos, PlanarNavCell? Cell)? PickOrKeepStreetHub(TownAnchorSet anchors, bool canReuseExisting)
+    {
+        // Keep the existing hub when the town and box are unchanged and it still sits on open street connected to peers (#12696).
+        if (canReuseExisting && streetHub is { WorldPos: Vector3 existingPos, Cell: var existingCell } && CoversWorld(existingPos))
+        {
+            CachedAnchor? verified = FirstSupportCell(existingPos, ringCells: 0);
+            if (verified is CachedAnchor ok && (existingCell is null || !appliedWaterClosed.Contains(existingCell.Value)))
+            {
+                IReadOnlyList<TownAnchor> strolls = anchors.ByKind(TownAnchorKind.StreetStroll);
+                int checkedPeers = 0, reachedPeers = 0;
+                int stride = Math.Max(1, strolls.Count / 3);
+                for (int i = 0; i < strolls.Count && checkedPeers < 2; i += stride)
+                {
+                    Vector3 raw = new((float)strolls[i].WorldPos.X, (float)groundAt(strolls[i].WorldPos.X, strolls[i].WorldPos.Z), (float)strolls[i].WorldPos.Z);
+                    if (FirstSupportCell(raw, ringCells: 1) is not CachedAnchor peer) continue;
+                    if (Vector2.Distance(new(peer.WorldPos.X, peer.WorldPos.Z), new(ok.WorldPos.X, ok.WorldPos.Z)) <= 2.0f) continue;
+                    checkedPeers++;
+                    if (IsBidirectionallyConnected(ok.WorldPos, peer.WorldPos))
+                        reachedPeers++;
+                }
+
+                if (checkedPeers == 0 || reachedPeers > 0)
+                    return (ok.WorldPos, ok.Cell);
+            }
+        }
+
+        return PickStreetHub(anchors);
+    }
+
+    private (Vector3 WorldPos, PlanarNavCell? Cell)? PickStreetHub(TownAnchorSet anchors)
+    {
+        HubPicks++;
+        // Collect spread-out street candidates (arrival + evenly sampled StreetStroll anchors) and group them by
+        // bidirectional reachability equivalence classes so an all-connected town runs O(N) waypoint checks instead of O(N^2) (#12696).
+        List<CachedAnchor> candidates = [];
         void AddCandidate(TownAnchor anchor, int ring)
         {
             Vector3 raw = new((float)anchor.WorldPos.X, (float)groundAt(anchor.WorldPos.X, anchor.WorldPos.Z), (float)anchor.WorldPos.Z);
-            List<Vector3> supports = CollectSupports(raw, ring);
-            if (supports.Count == 0) return;
-            Vector3 support = supports[0];
-            if (candidates.All(existing => Vector2.Distance(new(existing.X, existing.Z), new(support.X, support.Z)) > 2.0f))
+            if (FirstSupportCell(raw, ring) is not CachedAnchor support) return;
+            if (candidates.All(existing => Vector2.Distance(new(existing.WorldPos.X, existing.WorldPos.Z), new(support.WorldPos.X, support.WorldPos.Z)) > 2.0f))
                 candidates.Add(support);
         }
 
@@ -432,69 +1037,168 @@ internal sealed class TownPeopleNavigation
         IReadOnlyList<TownAnchor> strolls = anchors.ByKind(TownAnchorKind.StreetStroll);
         if (strolls.Count > 0)
         {
-            const int MaxHubSamples = 8;
             int step = Math.Max(1, strolls.Count / MaxHubSamples);
             for (int i = 0; i < strolls.Count && candidates.Count < MaxHubSamples + 1; i += step)
                 AddCandidate(strolls[i], ring: 1);
         }
 
         if (candidates.Count <= 1)
-            return candidates.Count == 1 ? candidates[0] : null;
+            return candidates.Count == 1 ? (candidates[0].WorldPos, candidates[0].Cell) : null;
 
-        Vector3 best = candidates[0];
-        int bestReach = -1;
-        for (int i = 0; i < candidates.Count; i++)
+        List<(CachedAnchor Rep, List<PlanarNavCell> PathCells, int Count)> components = [(candidates[0], [], 1)];
+        for (int i = 1; i < candidates.Count; i++)
         {
-            Vector3 hub = candidates[i];
-            int reach = 0;
-            for (int j = 0; j < candidates.Count; j++)
+            CachedAnchor candidate = candidates[i];
+            bool joined = false;
+            for (int c = 0; c < components.Count; c++)
             {
-                if (i == j) continue;
-                Vector3 other = candidates[j];
-                NavigationStepResult to = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                    Session, toLocal(hub), toLocal(other), QueryStepMetres, AnchorConnectMaxVisited, gridId));
-                if (to.Outcome != NavigationPathOutcome.Reached) continue;
-                NavigationStepResult back = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                    Session, toLocal(other), toLocal(hub), QueryStepMetres, AnchorConnectMaxVisited, gridId));
-                if (back.Outcome == NavigationPathOutcome.Reached) reach++;
+                if (TryConnectBidirectionalPaths(components[c].Rep.WorldPos, candidate.WorldPos, components[c].PathCells))
+                {
+                    components[c] = (components[c].Rep, components[c].PathCells, components[c].Count + 1);
+                    joined = true;
+                    break;
+                }
             }
 
-            if (reach > bestReach)
-            {
-                bestReach = reach;
-                best = hub;
-            }
+            if (!joined)
+                components.Add((candidate, [], 1));
         }
 
-        return best;
+        int bestIdx = 0;
+        for (int c = 1; c < components.Count; c++)
+        {
+            if (components[c].Count > components[bestIdx].Count)
+                bestIdx = c;
+        }
+
+        CachedAnchor best = components[bestIdx].Rep;
+        if (best.Cell is PlanarNavCell bestCell)
+            hubConnectedCache[bestCell] = true;
+        List<PlanarNavCell> backbone = components[bestIdx].PathCells;
+        for (int i = 0; i < backbone.Count; i++)
+            hubConnectedCache[backbone[i]] = true;
+
+        return (best.WorldPos, best.Cell);
     }
 
-    private List<Vector3> CollectSupports(Vector3 worldPos, int ringCells)
+    private bool TryConnectBidirectionalPaths(Vector3 a, Vector3 b, List<PlanarNavCell> pathCells)
     {
-        if (!CoversWorld(worldPos)) return [];
-        Vector3 local = toLocal(worldPos);
-        long cx = (long)Math.Floor(local.X / CellSizeMetres);
-        long cz = (long)Math.Floor(local.Z / CellSizeMetres);
-        List<(double Distance, Vector3 World)> found = [];
+        NavigationStepResult to = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+            Session, toLocal(a), toLocal(b), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        if (to.Outcome != NavigationPathOutcome.Reached) return false;
+        NavigationStepResult back = engine.Spatial.EvaluateNavigationStep(new NavigationStepRequest(
+            Session, toLocal(b), toLocal(a), QueryStepMetres, AnchorConnectMaxVisited, gridId));
+        if (back.Outcome != NavigationPathOutcome.Reached) return false;
 
-        for (long dz = -ringCells; dz <= ringCells; dz++)
-        for (long dx = -ringCells; dx <= ringCells; dx++)
+        ReadOnlySpan<PlanarNavCell> toSpan = to.Path.Span;
+        for (int i = 0; i < toSpan.Length; i++) pathCells.Add(toSpan[i]);
+        ReadOnlySpan<PlanarNavCell> backSpan = back.Path.Span;
+        for (int i = 0; i < backSpan.Length; i++) pathCells.Add(backSpan[i]);
+        return true;
+    }
+
+    private CachedSupport[] GetColumnSupports(long cx, long cz)
+    {
+        if (columnSupportCache.TryGetValue((cx, cz), out CachedSupport[]? cached))
+            return cached;
+
+        ColumnExplains++;
+        CollisionNavigationColumnResult column = engine.Spatial.ExplainCollisionNavigationColumn(
+            new CollisionNavigationColumnRequest(Session, cx, cz, gridId));
+        ReadOnlySpan<CollisionNavigationSample> samples = column.Samples.Span;
+        if (samples.Length == 0)
         {
-            CollisionNavigationColumnResult column = engine.Spatial.ExplainCollisionNavigationColumn(
-                new CollisionNavigationColumnRequest(Session, cx + dx, cz + dz, gridId));
-            foreach (CollisionNavigationSample sample in column.Samples.Span)
-            {
-                if (sample.Outcome != CollisionNavigationSampleOutcome.Support) continue;
-                if (Math.Abs(sample.StandingY - local.Y) > AnchorLevelSlackMetres) continue;
-                Vector3 candidateLocal = new((float)((cx + dx + 0.5) * CellSizeMetres), (float)sample.StandingY, (float)((cz + dz + 0.5) * CellSizeMetres));
-                double dist = Vector3.Distance(candidateLocal, local);
-                Vector3 world = toWorld(candidateLocal);
-                found.Add((dist, new Vector3(world.X, (float)groundAt(world.X, world.Z), world.Z)));
-            }
+            columnSupportCache[(cx, cz)] = [];
+            return [];
         }
 
-        found.Sort((a, b) => a.Distance.CompareTo(b.Distance));
-        return [.. found.Select(item => item.World)];
+        List<CachedSupport>? found = null;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            CollisionNavigationSample sample = samples[i];
+            if (sample.Outcome != CollisionNavigationSampleOutcome.Support) continue;
+            bool duplicate = false;
+            if (found is not null)
+            {
+                for (int j = 0; j < found.Count; j++)
+                {
+                    if (found[j].Cell.Equals(sample.Cell))
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+            }
+
+            if (duplicate) continue;
+            Vector3 candidateLocal = new((float)((cx + 0.5) * CellSizeMetres), (float)sample.StandingY, (float)((cz + 0.5) * CellSizeMetres));
+            Vector3 world = toWorld(candidateLocal);
+            Vector3 grounded = new(world.X, (float)groundAt(world.X, world.Z), world.Z);
+            (found ??= []).Add(new CachedSupport(sample.Cell, sample.StandingY, grounded));
+        }
+
+        CachedSupport[] result = found is null ? [] : [.. found];
+        columnSupportCache[(cx, cz)] = result;
+        return result;
+    }
+
+    private void CollectSupportsOnRing(
+        long centerX,
+        long centerZ,
+        Vector3 queryLocal,
+        int ring,
+        List<(double Distance, CachedSupport Support)> target)
+    {
+        int unlimited = int.MaxValue;
+        TryCollectSupportsOnRing(centerX, centerZ, queryLocal, ring, target, ref unlimited);
+    }
+
+    private bool TryCollectSupportsOnRing(
+        long centerX,
+        long centerZ,
+        Vector3 queryLocal,
+        int ring,
+        List<(double Distance, CachedSupport Support)> target,
+        ref int workBudget)
+    {
+        bool VisitColumn(long cx, long cz, ref int budget)
+        {
+            if (!columnSupportCache.ContainsKey((cx, cz)))
+            {
+                if (budget <= 0) return false;
+                if (budget != int.MaxValue) budget -= ExplainColumnWorkCost;
+            }
+
+            CachedSupport[] supports = GetColumnSupports(cx, cz);
+            for (int i = 0; i < supports.Length; i++)
+            {
+                CachedSupport support = supports[i];
+                if (appliedWaterClosed.Contains(support.Cell)) continue;
+                if (Math.Abs(support.StandingY - queryLocal.Y) > AnchorLevelSlackMetres) continue;
+                Vector3 candidateLocal = new((float)((cx + 0.5) * CellSizeMetres), (float)support.StandingY, (float)((cz + 0.5) * CellSizeMetres));
+                double dist = Vector3.Distance(candidateLocal, queryLocal);
+                target.Add((dist, support));
+            }
+
+            return true;
+        }
+
+        if (ring == 0)
+            return VisitColumn(centerX, centerZ, ref workBudget);
+
+        for (long dx = -ring; dx <= ring; dx++)
+        {
+            if (!VisitColumn(centerX + dx, centerZ - ring, ref workBudget)) return false;
+            if (!VisitColumn(centerX + dx, centerZ + ring, ref workBudget)) return false;
+        }
+
+        for (long dz = -ring + 1; dz <= ring - 1; dz++)
+        {
+            if (!VisitColumn(centerX - ring, centerZ + dz, ref workBudget)) return false;
+            if (!VisitColumn(centerX + ring, centerZ + dz, ref workBudget)) return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -521,6 +1225,9 @@ internal sealed class TownPeopleNavigation
             ReadOnlyMemory<SpatialEntityCollider>.Empty));
         if (lower.Present)
             best = MathF.Min(best, MathF.Max(0f, (float)lower.Distance));
+
+        if (best <= FacingSkipUpperRayThresholdMetres)
+            return best;
 
         SpatialHit upper = engine.Spatial.CastRay(new SpatialRaycastRequest(
             Session,
@@ -554,13 +1261,50 @@ internal sealed class TownPeopleNavigation
 
     /// <summary>
     /// Keeps <paramref name="preferredYawRadians"/> when it faces open space; if a wall or corner lies close in front,
-    /// deterministically turns to the most open side (#12804).
+    /// deterministically turns to the most open side (#12804). Cached per solid publication (#12696).
     /// </summary>
     internal float ResolveOpenFacing(Vector3 standWorldPos, float preferredYawRadians)
     {
+        int unlimited = int.MaxValue;
+        TryResolveOpenFacing(standWorldPos, preferredYawRadians, ref unlimited, out float yaw);
+        return yaw;
+    }
+
+    /// <summary>Returns a cached open-facing yaw for <paramref name="standWorldPos"/> without casting rays (#12696).</summary>
+    internal bool TryGetCachedOpenFacing(Vector3 standWorldPos, float preferredYawRadians, out float openYaw)
+    {
         float preferred = NormalizeYaw(preferredYawRadians);
         if (!published || !CoversWorld(standWorldPos))
-            return preferred;
+        {
+            openYaw = preferred;
+            return true;
+        }
+
+        return openFacingCache.TryGetValue(FacingCacheKey(standWorldPos, preferred), out openYaw);
+    }
+
+    /// <summary>Budgeted variant of <see cref="ResolveOpenFacing"/> (#12696): cache hits cost 0, misses deduct <see cref="FacingCheckWorkCost"/>.</summary>
+    internal bool TryResolveOpenFacing(Vector3 standWorldPos, float preferredYawRadians, ref int workBudget, out float openYaw)
+    {
+        float preferred = NormalizeYaw(preferredYawRadians);
+        if (!published || !CoversWorld(standWorldPos))
+        {
+            openYaw = preferred;
+            return true;
+        }
+
+        (long Qx, long Qz, int YawBucket) key = FacingCacheKey(standWorldPos, preferred);
+        if (openFacingCache.TryGetValue(key, out openYaw))
+            return true;
+
+        if (workBudget <= 0)
+        {
+            openYaw = preferred;
+            return false;
+        }
+
+        if (workBudget != int.MaxValue)
+            workBudget -= FacingCheckWorkCost;
 
         Span<float> clears = stackalloc float[FacingCandidateSteps];
         clears[0] = RayClearance(standWorldPos, preferred);
@@ -570,7 +1314,9 @@ internal sealed class TownPeopleNavigation
         if (clears[0] >= FacingMinFrontClearanceMetres
             && MathF.Min(clears[1], clears[FacingCandidateSteps - 1]) >= FacingMinCornerClearanceMetres)
         {
-            return preferred;
+            openYaw = preferred;
+            openFacingCache[key] = openYaw;
+            return true;
         }
 
         for (int k = 2; k < FacingCandidateSteps - 1; k++)
@@ -606,7 +1352,15 @@ internal sealed class TownPeopleNavigation
             }
         }
 
-        return NormalizeYaw(preferred + (bestIndex * FacingCornerFanRadians));
+        openYaw = NormalizeYaw(preferred + (bestIndex * FacingCornerFanRadians));
+        openFacingCache[key] = openYaw;
+        return true;
+    }
+
+    private (long Qx, long Qz, int YawBucket) FacingCacheKey(Vector3 standWorldPos, float normalizedPreferred)
+    {
+        Vector3 local = toLocal(standWorldPos);
+        return ((long)Math.Round(local.X * 2.0), (long)Math.Round(local.Z * 2.0), (int)Math.Round(normalizedPreferred * 100f));
     }
 
     private static float NormalizeYaw(float radians)
@@ -620,68 +1374,138 @@ internal sealed class TownPeopleNavigation
     /// Whether somebody can walk from right where they stand to the open streets, and so to every door that is on them (#12613).
     /// Unlike <see cref="PlanRoute"/> it looks no further for a start, so it can be asked again and again while the answer is no.
     /// </summary>
-    internal bool IsOnTheStreets(Vector3 fromWorld) => streetHubWorld is Vector3 hub
-        && CollectSupports(fromWorld, 1) is [Vector3 stands, ..] && QueryStep(stands, hub).Outcome == NavigationPathOutcome.Reached;
+    internal bool IsOnTheStreets(Vector3 fromWorld) => streetHub is (Vector3 hub, _)
+        && FirstSupportCell(fromWorld, ringCells: 1) is CachedAnchor stands
+        && engine.Spatial.EvaluateNavigationWaypoint(new NavigationStepRequest(
+            Session, toLocal(stands.WorldPos), toLocal(hub), QueryStepMetres, MaximumVisitedCells, gridId)).Outcome == NavigationPathOutcome.Reached;
 
     /// <summary>
     /// Queries Engine navigation for a walkable path from <paramref name="fromWorld"/> to <paramref name="toWorld"/>.
-    /// If either endpoint sits slightly off a walkable cell (e.g. a porch post or counter edge), snaps both endpoints to
-    /// their nearest street-connected support cells before retrying once.
+    /// Ensures both endpoints sit on street-connected walkable support cells before running A*.
     /// </summary>
     internal TownNavRoute PlanRoute(Vector3 fromWorld, Vector3 toWorld)
     {
+        int unlimited = int.MaxValue;
+        TryPlanRoute(fromWorld, toWorld, ref unlimited, out TownNavRoute route);
+        return route;
+    }
+
+    /// <summary>
+    /// Budgeted variant of <see cref="PlanRoute"/> (#12696): ensures both endpoints sit on hub-connected walkable support
+    /// cells within <paramref name="workBudget"/> before running A*, so failed snaps or disconnected pockets never spike a frame.
+    /// Returns false if <paramref name="workBudget"/> runs out mid-snap; partial column/connectivity caches stay warm for the next update.
+    /// </summary>
+    internal bool TryPlanRoute(Vector3 fromWorld, Vector3 toWorld, ref int workBudget, out TownNavRoute route)
+    {
         if (!published)
-            return new TownNavRoute(NavigationPathOutcome.StartNotWalkable, []);
+        {
+            route = new TownNavRoute(NavigationPathOutcome.StartNotWalkable, []);
+            return true;
+        }
 
         Vector3 start = fromWorld;
         Vector3 goal = toWorld;
-        NavigationStepResult result = QueryStep(start, goal);
 
-        if (result.Outcome != NavigationPathOutcome.Reached)
+        if (!TryEnsureEndpointConnected(fromWorld, ref workBudget, out Vector3 snappedStart, out bool startConnected))
         {
-            Vector3 snappedStart = NearestConnectedSupport(start, AnchorSearchRingCells) ?? start;
-            Vector3 snappedGoal = NearestConnectedSupport(goal, AnchorSearchRingCells) ?? goal;
-            if (snappedStart != start || snappedGoal != goal)
-            {
-                start = snappedStart;
-                goal = snappedGoal;
-                result = QueryStep(start, goal);
-            }
+            route = default;
+            return false;
         }
 
-        // If newly streamed terrain chunks committed during the residency debounce window, republish immediately and retry once (#11707).
+        if (!TryEnsureEndpointConnected(toWorld, ref workBudget, out Vector3 snappedGoal, out bool goalConnected))
+        {
+            route = default;
+            return false;
+        }
+
+        start = snappedStart;
+        goal = snappedGoal;
+
+        // If either endpoint has no hub-connected cell within AnchorSearchRingCells and they are far apart (and no newer
+        // terrain chunks are waiting to be republished), skip a futile 16,384-cell flood-fill (#12696).
+        if ((!startConnected || !goalConnected)
+            && latestResidencyRevision == publishedResidencyRevision
+            && Vector2.Distance(new(start.X, start.Z), new(goal.X, goal.Z)) > DisconnectedGoalLocalRangeMetres)
+        {
+            Queries++;
+            FailedQueries++;
+            LastFailure = string.Create(CultureInfo.InvariantCulture,
+                $"NoPath(cached) ({start.X:F1},{start.Y:F1},{start.Z:F1})->({goal.X:F1},{goal.Y:F1},{goal.Z:F1})");
+            route = new TownNavRoute(NavigationPathOutcome.NoPath, []);
+            return true;
+        }
+
+        if (workBudget <= 0)
+        {
+            route = default;
+            return false;
+        }
+
+        if (workBudget != int.MaxValue)
+            workBudget -= RoutePlanWorkCost;
+
+        NavigationStepResult result = QueryStep(start, goal);
+
+        // If newly streamed terrain chunks committed during the residency debounce window, republish and retry (#11707).
+        // When deferredPublish is enabled, queue the deferred rebuild without blocking the main thread (#12696).
         if (result.Outcome != NavigationPathOutcome.Reached
             && latestResidencyRevision != publishedResidencyRevision
             && lastAnchors is not null
             && lastCollisionRevision is not null)
         {
-            EnsurePublished(
-                lastAnchors,
-                lastFocusWorld,
-                lastCollisionRevision,
-                force: true,
-                residencyRevision: latestResidencyRevision,
-                pendingResidencyAdmissions: latestPendingResidencyAdmissions);
-            start = NearestConnectedSupport(fromWorld, AnchorSearchRingCells) ?? fromWorld;
-            goal = NearestConnectedSupport(toWorld, AnchorSearchRingCells) ?? toWorld;
-            result = QueryStep(start, goal);
+            if (deferredPublish)
+            {
+                if (!deferredPending)
+                {
+                    EnsurePublished(
+                        lastAnchors,
+                        lastFocusWorld,
+                        lastCollisionRevision,
+                        force: true,
+                        residencyRevision: latestResidencyRevision,
+                        pendingResidencyAdmissions: latestPendingResidencyAdmissions,
+                        waterRevision: requestedWaterRevision == long.MinValue ? 0 : requestedWaterRevision);
+                }
+            }
+            else
+            {
+                EnsurePublished(
+                    lastAnchors,
+                    lastFocusWorld,
+                    lastCollisionRevision,
+                    force: true,
+                    residencyRevision: latestResidencyRevision,
+                    pendingResidencyAdmissions: latestPendingResidencyAdmissions,
+                    waterRevision: requestedWaterRevision == long.MinValue ? 0 : requestedWaterRevision);
+                start = NearestConnectedSupportCell(fromWorld, AnchorSearchRingCells)?.WorldPos ?? fromWorld;
+                goal = NearestConnectedSupportCell(toWorld, AnchorSearchRingCells)?.WorldPos ?? toWorld;
+                result = QueryStep(start, goal);
+            }
         }
 
         if (result.Outcome != NavigationPathOutcome.Reached)
         {
             FailedQueries++;
             LastFailure = string.Create(CultureInfo.InvariantCulture,
-                $"{result.Outcome} ({start.X:F1},{start.Y:F1},{start.Z:F1})->({goal.X:F1},{goal.Y:F1},{goal.Z:F1}) visited={result.Visited} hub={(streetHubWorld is Vector3 h ? $"{h.X:F1},{h.Z:F1}" : "none")}");
-            return new TownNavRoute(result.Outcome, []);
+                $"{result.Outcome} ({start.X:F1},{start.Y:F1},{start.Z:F1})->({goal.X:F1},{goal.Y:F1},{goal.Z:F1}) visited={result.Visited} hub={(streetHub is (Vector3 h, _) ? $"{h.X:F1},{h.Z:F1}" : "none")}");
+            route = new TownNavRoute(result.Outcome, []);
+            return true;
         }
 
         ReadOnlySpan<PlanarNavCell> cells = result.Path.Span;
         if (cells.Length == 0)
-            return new TownNavRoute(NavigationPathOutcome.Reached, [goal]);
+        {
+            route = new TownNavRoute(NavigationPathOutcome.Reached, [goal]);
+            return true;
+        }
 
+        // Every cell along a path between two hub-connected endpoints is itself bidirectionally connected to streetHub (#12696).
+        bool warmHubCache = startConnected && goalConnected && streetHub is not null;
         Vector3[] waypoints = new Vector3[cells.Length];
         for (int i = 0; i < cells.Length; i++)
         {
+            if (warmHubCache)
+                hubConnectedCache[cells[i]] = true;
             Vector3 localCell = new(
                 (float)((cells[i].X + 0.5) * CellSizeMetres),
                 (float)(cells[i].Y * CellSizeMetres),
@@ -692,7 +1516,56 @@ internal sealed class TownPeopleNavigation
 
         // Preserve exact snapped goal as the final waypoint so residents settle cleanly at their anchor.
         waypoints[^1] = new Vector3(goal.X, (float)groundAt(goal.X, goal.Z), goal.Z);
-        return new TownNavRoute(NavigationPathOutcome.Reached, waypoints);
+        route = new TownNavRoute(NavigationPathOutcome.Reached, waypoints);
+        return true;
+    }
+
+    private bool TryEnsureEndpointConnected(Vector3 worldPos, ref int workBudget, out Vector3 snappedWorldPos, out bool connectedToHub)
+    {
+        if (!CoversWorld(worldPos))
+        {
+            snappedWorldPos = worldPos;
+            connectedToHub = false;
+            return true;
+        }
+
+        // Fast path: already standing on a cached, non-flooded, hub-connected support cell -> preserve exact sub-cell coords at 0 cost.
+        Vector3 local = toLocal(worldPos);
+        long cx = (long)Math.Floor(local.X / CellSizeMetres);
+        long cz = (long)Math.Floor(local.Z / CellSizeMetres);
+        if (columnSupportCache.TryGetValue((cx, cz), out CachedSupport[]? supports))
+        {
+            for (int i = 0; i < supports.Length; i++)
+            {
+                CachedSupport s = supports[i];
+                if (appliedWaterClosed.Contains(s.Cell)) continue;
+                if (Math.Abs(s.StandingY - local.Y) > AnchorLevelSlackMetres) continue;
+                if (streetHub is null || (hubConnectedCache.TryGetValue(s.Cell, out bool known) && known))
+                {
+                    snappedWorldPos = worldPos;
+                    connectedToHub = true;
+                    return true;
+                }
+            }
+        }
+
+        if (!TryNearestConnectedSupportCell(worldPos, AnchorSearchRingCells, ref workBudget, out CachedAnchor? found))
+        {
+            snappedWorldPos = worldPos;
+            connectedToHub = false;
+            return false;
+        }
+
+        if (found is CachedAnchor ok)
+        {
+            snappedWorldPos = ok.WorldPos;
+            connectedToHub = true;
+            return true;
+        }
+
+        snappedWorldPos = worldPos;
+        connectedToHub = false;
+        return true;
     }
 
     internal string Readout()
@@ -814,44 +1687,207 @@ internal sealed class TownPeopleNavigation
             gridId));
     }
 
-    private void ApplyWaterOverlay(Vector3 boxMinLocal, Vector3 boxMaxLocal)
+    private void StartWaterScan(long waterRevision)
     {
-        ClosedWaterCells = 0;
-        if (waterAt is null) return;
+        requestedWaterRevision = waterRevision;
+        waterInitialized = true;
+        waterMinX = (long)MathF.Floor(publishedMinimumLocal.X / (float)CellSizeMetres);
+        waterMaxX = (long)MathF.Ceiling(publishedMaximumLocal.X / (float)CellSizeMetres);
+        waterMinZ = (long)MathF.Floor(publishedMinimumLocal.Z / (float)CellSizeMetres);
+        waterMaxZ = (long)MathF.Ceiling(publishedMaximumLocal.Z / (float)CellSizeMetres);
+        waterScanX = waterMinX;
+        waterScanZ = waterMinZ;
+        pendingWaterClosed.Clear();
+        waterScanActive = waterAt is not null && waterMinX < waterMaxX && waterMinZ < waterMaxZ;
+    }
 
-        long minX = (long)MathF.Floor(boxMinLocal.X / (float)CellSizeMetres);
-        long maxX = (long)MathF.Ceiling(boxMaxLocal.X / (float)CellSizeMetres);
-        long minZ = (long)MathF.Floor(boxMinLocal.Z / (float)CellSizeMetres);
-        long maxZ = (long)MathF.Ceiling(boxMaxLocal.Z / (float)CellSizeMetres);
+    private void AdvanceWaterScan(int maxColumns, int maxNewExplains)
+    {
+        if (!waterScanActive || waterAt is null) return;
 
-        List<NavigationTraversalCell> closed = [];
-        for (long cz = minZ; cz < maxZ; cz++)
-        for (long cx = minX; cx < maxX; cx++)
+        int scanned = 0;
+        int newExplains = 0;
+        while (waterScanZ < waterMaxZ && scanned < maxColumns && newExplains < maxNewExplains)
         {
+            long cx = waterScanX;
+            long cz = waterScanZ;
+            waterScanX++;
+            if (waterScanX >= waterMaxX)
+            {
+                waterScanX = waterMinX;
+                waterScanZ++;
+            }
+
+            scanned++;
             Vector3 world = toWorld(new Vector3((float)((cx + 0.5) * CellSizeMetres), 0f, (float)((cz + 0.5) * CellSizeMetres)));
-            if (waterAt((long)Math.Floor(world.X), (long)Math.Floor(world.Z)) is not (double top, double depth, bool ice)) continue;
-            if (ice || depth < WaterCloseDepthMetres) continue;
+            if (waterAt((long)Math.Floor(world.X), (long)Math.Floor(world.Z)) is not (double top, double depth, bool ice))
+                continue;
+            if (ice || depth < WaterCloseDepthMetres)
+                continue;
 
             float localWaterTop = toLocal(new Vector3(world.X, (float)top, world.Z)).Y;
-            CollisionNavigationColumnResult column = engine.Spatial.ExplainCollisionNavigationColumn(
-                new CollisionNavigationColumnRequest(Session, cx, cz, gridId));
-            HashSet<PlanarNavCell> seen = [];
-            foreach (CollisionNavigationSample sample in column.Samples.Span)
+            if (!columnSupportCache.ContainsKey((cx, cz)))
+                newExplains++;
+            CachedSupport[] supports = GetColumnSupports(cx, cz);
+            for (int i = 0; i < supports.Length; i++)
             {
-                if (sample.Outcome != CollisionNavigationSampleOutcome.Support || !seen.Add(sample.Cell)) continue;
+                CachedSupport sample = supports[i];
                 if (sample.StandingY < localWaterTop - depth - WaterUnderBedMetres) continue;
                 if (localWaterTop - sample.StandingY >= WaterCloseDepthMetres)
-                    closed.Add(new NavigationTraversalCell(sample.Cell, Allowed: false, TraversalCost: 1));
+                    pendingWaterClosed.Add(sample.Cell);
             }
         }
 
+        if (waterScanZ < waterMaxZ) return;
+
+        waterScanActive = false;
+        if (pendingWaterClosed.SetEquals(appliedWaterClosed))
+            return;
+
+        ApplyWaterClosedSet(pendingWaterClosed);
+    }
+
+    private void ApplyWaterClosedSet(HashSet<PlanarNavCell> nextClosed)
+    {
         try
         {
-            if (closed.Count == 0)
+            if (nextClosed.Count == 0)
+            {
                 engine.Spatial.ClearNavigationTraversal(new NavigationTraversalClearRequest(Session, gridId));
+            }
             else
-                engine.Spatial.ReplaceNavigationTraversal(new NavigationTraversalReplaceRequest(Session, closed.ToArray(), gridId));
-            ClosedWaterCells = closed.Count;
+            {
+                NavigationTraversalCell[] cells = new NavigationTraversalCell[nextClosed.Count];
+                int idx = 0;
+                foreach (PlanarNavCell cell in nextClosed)
+                    cells[idx++] = new NavigationTraversalCell(cell, Allowed: false, TraversalCost: 1);
+                engine.Spatial.ReplaceNavigationTraversal(new NavigationTraversalReplaceRequest(Session, cells, gridId));
+            }
+
+            List<PlanarNavCell> newlyClosed = [];
+            bool anyNewlyOpened = false;
+            foreach (PlanarNavCell cell in nextClosed)
+            {
+                if (!appliedWaterClosed.Contains(cell))
+                    newlyClosed.Add(cell);
+            }
+
+            foreach (PlanarNavCell cell in appliedWaterClosed)
+            {
+                if (!nextClosed.Contains(cell))
+                {
+                    anyNewlyOpened = true;
+                    break;
+                }
+            }
+
+            appliedWaterClosed.Clear();
+            appliedWaterClosedColumns.Clear();
+            foreach (PlanarNavCell cell in nextClosed)
+            {
+                appliedWaterClosed.Add(cell);
+                appliedWaterClosedColumns.Add((cell.X, cell.Z));
+            }
+
+            ClosedWaterCells = appliedWaterClosed.Count;
+            TraversalApplies++;
+            GraphRevision++;
+
+            // Selectively invalidate hubConnectedCache near changed water cells instead of discarding the entire dry town (#12696).
+            InvalidateHubCacheForWaterDelta(newlyClosed, anyNewlyOpened);
+
+            List<string>? invalidatedAnchors = null;
+            foreach (KeyValuePair<string, CachedAnchor> kv in anchorCache)
+            {
+                bool flooded = kv.Value.Cell is PlanarNavCell cell && appliedWaterClosed.Contains(cell);
+                bool mightReopen = anyNewlyOpened && !kv.Value.ConnectedToHub;
+                if (flooded || mightReopen)
+                    (invalidatedAnchors ??= []).Add(kv.Key);
+            }
+
+            if (invalidatedAnchors is not null)
+            {
+                for (int i = 0; i < invalidatedAnchors.Count; i++)
+                    anchorCache.Remove(invalidatedAnchors[i]);
+            }
+
+            if (streetHub is (_, PlanarNavCell hubCell) && appliedWaterClosed.Contains(hubCell) && lastAnchors is not null)
+                streetHub = PickStreetHub(lastAnchors);
+        }
+        catch (EngineCallException)
+        {
+            ClosedWaterCells = 0;
+        }
+    }
+
+    private void InvalidateHubCacheForWaterDelta(List<PlanarNavCell> newlyClosed, bool anyNewlyOpened)
+    {
+        if (hubConnectedCache.Count == 0) return;
+        if (newlyClosed.Count == 0 && !anyNewlyOpened) return;
+
+        long minX = long.MaxValue, maxX = long.MinValue, minZ = long.MaxValue, maxZ = long.MinValue;
+        for (int i = 0; i < newlyClosed.Count; i++)
+        {
+            PlanarNavCell c = newlyClosed[i];
+            if (c.X < minX) minX = c.X;
+            if (c.X > maxX) maxX = c.X;
+            if (c.Z < minZ) minZ = c.Z;
+            if (c.Z > maxZ) maxZ = c.Z;
+        }
+
+        List<PlanarNavCell>? toRemove = null;
+        foreach (KeyValuePair<PlanarNavCell, bool> kv in hubConnectedCache)
+        {
+            if (anyNewlyOpened && !kv.Value)
+            {
+                (toRemove ??= []).Add(kv.Key);
+                continue;
+            }
+
+            if (newlyClosed.Count == 0) continue;
+            PlanarNavCell key = kv.Key;
+            if (appliedWaterClosed.Contains(key))
+            {
+                (toRemove ??= []).Add(key);
+                continue;
+            }
+
+            if (key.X < minX - WaterInvalidationRadiusCells || key.X > maxX + WaterInvalidationRadiusCells
+                || key.Z < minZ - WaterInvalidationRadiusCells || key.Z > maxZ + WaterInvalidationRadiusCells)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < newlyClosed.Count; i++)
+            {
+                PlanarNavCell c = newlyClosed[i];
+                if (Math.Abs(key.X - c.X) <= WaterInvalidationRadiusCells && Math.Abs(key.Z - c.Z) <= WaterInvalidationRadiusCells)
+                {
+                    (toRemove ??= []).Add(key);
+                    break;
+                }
+            }
+        }
+
+        if (toRemove is not null)
+        {
+            for (int i = 0; i < toRemove.Count; i++)
+                hubConnectedCache.Remove(toRemove[i]);
+        }
+    }
+
+    private void ReapplyCachedWaterOverlay()
+    {
+        if (appliedWaterClosed.Count == 0) return;
+        try
+        {
+            NavigationTraversalCell[] cells = new NavigationTraversalCell[appliedWaterClosed.Count];
+            int idx = 0;
+            foreach (PlanarNavCell cell in appliedWaterClosed)
+                cells[idx++] = new NavigationTraversalCell(cell, Allowed: false, TraversalCost: 1);
+            engine.Spatial.ReplaceNavigationTraversal(new NavigationTraversalReplaceRequest(Session, cells, gridId));
+            ClosedWaterCells = appliedWaterClosed.Count;
+            TraversalApplies++;
         }
         catch (EngineCallException)
         {
