@@ -294,6 +294,37 @@ try
         int Filled(bool gearOnly) => game.Pack.Held().Where(held => !gearOnly || held.Item.Gear is not null).ToArray() is { Length: > 0 } slots
             ? slots[Draw(slots.Length)].Slot : Draw(InventorySlots.Count);
     });
+
+    Check.Section("discard and move refuse cleanly when a slot's item changed (#12779)", () =>
+    {
+        using TestGame game = new(Path.Combine(root, "slot-identity"), saves: false);
+        ClearStartingPack(game);
+        game.Play(() => game.Pack.Grant(ItemCatalog.Ration.Id, 5));   // slot 0
+        game.Play(() => game.Pack.Grant(ItemCatalog.Bandage.Id, 2));  // slot 1
+        game.Play(() => game.Pack.Move(0, 1, 0, ItemCatalog.Ration.Id)); // swap: slot 0 = bandage, slot 1 = ration
+
+        // Stale discard naming ration at slot 0 must refuse and leave bandage untouched.
+        long refusedBefore = game.Pack.Refused;
+        string dropOutcome = game.Play(() => game.Pack.Drop(0, 5, ItemCatalog.Ration.Id));
+        Check.Equal(InventoryModule.DiscardSlotChangedRefusal, dropOutcome, "stale drop returns clear refusal");
+        Check.Equal(refusedBefore + 1, game.Pack.Refused, "stale drop increments Refused");
+        Check.Equal(2, game.Pack.Count(ItemCatalog.Bandage), "bandage in slot 0 stays untouched");
+
+        // Stale move naming ration at slot 0 -> slot 5 must refuse and leave both slots untouched.
+        refusedBefore = game.Pack.Refused;
+        string moveOutcome = game.Play(() => game.Pack.Move(0, 5, 0, ItemCatalog.Ration.Id));
+        Check.Equal(InventoryModule.MoveSlotChangedRefusal, moveOutcome, "stale move returns clear refusal");
+        Check.Equal(refusedBefore + 1, game.Pack.Refused, "stale move increments Refused");
+        Check.That(game.Pack.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Bandage && s.Count == 2),
+            "bandage remains in slot 0 after refused move");
+        Check.That(!game.Pack.Held().Any(s => s.Slot == 5), "slot 5 remains empty after refused move");
+
+        // Shrunk same-item stack discards only what remains in that slot.
+        game.Play(() => game.Pack.Drop(1, 3, ItemCatalog.Ration.Id)); // 5 -> 2
+        string shrunkOutcome = game.Play(() => game.Pack.Drop(1, 5, ItemCatalog.Ration.Id));
+        Check.Equal("discarded 2 ration", shrunkOutcome, "shrunk stack discards remaining 2 rations cleanly");
+        Check.Equal(0, game.Pack.Count(ItemCatalog.Ration), "slot 1 emptied after shrunk discard");
+    });
 }
 finally
 {

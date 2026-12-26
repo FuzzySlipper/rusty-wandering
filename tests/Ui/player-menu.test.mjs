@@ -555,7 +555,7 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.ok(pausedAssignBtn, 'Assign Hotbar is available while paused');
       pausedAssignBtn.click();
       const pausedMove = ports.claims.find((c) => c.data.action === 'move');
-      assert.deepEqual(pausedMove?.data, { action: 'move', from: 9, to: 3 }, 'Assign Hotbar emits move intent while paused');
+      assert.deepEqual(pausedMove?.data, { action: 'move', from: 9, to: 3, item: 'bandage' }, 'Assign Hotbar emits move intent naming item while paused');
       ports.claims.length = 0;
 
       // Bound non-item hotbar slots (formula/action/technique) disable Activate while paused so world actions stay gated (#11784 R11784-23)
@@ -611,9 +611,9 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.equal(ports.claims.length, 0, 'refused split target emits no move intent');
       assert.equal(slotBtn(2).classList.contains('is-drop-valid'), true, 'placement stays active after invalid target');
 
-      // Clicking valid slot 2 completes the split move with exact count=2
+      // Clicking valid slot 2 completes the split move with exact count=2 and expected item id
       slotBtn(2).click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 0, to: 2, count: 2 });
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 0, to: 2, count: 2, item: 'torch' });
       ports.claims.length = 0;
 
       // 3. Action Bar: Assign Hotbar skips occupied slots 0/1 and formula-bound slot 2 -> picks slot 3
@@ -621,7 +621,7 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       const assignBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Assign Hotbar');
       assert.ok(assignBtn, 'Assign Hotbar action appears for pack slot 9');
       assignBtn.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 9, to: 3 });
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 9, to: 3, item: 'bandage' });
       ports.claims.length = 0;
 
       // Equipment sockets, C# slotDropRules.equipSlot pick-up-and-place, Action Bar Equip & Unequip (#11804)
@@ -694,8 +694,45 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.equal(confirm.open(), true);
       const acceptDiscard = confirm.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard'));
       acceptDiscard.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'drop', slot: 9, count: 3 });
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'drop', slot: 9, count: 3, item: 'bandage' });
       ports.claims.length = 0;
+
+      // Stale discard protection (#12779): if slot 9 changes from Bandage to Ration while the confirmation
+      // dialog is open, confirming must still emit the originally confirmed item id ('bandage') so C# refuses it cleanly.
+      slotBtn(9).click();
+      const staleDiscardBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard all'));
+      staleDiscardBtn.click();
+      assert.equal(confirm.open(), true, 'Stale-slot discard opens confirmation modal');
+      ports.pushProjection({
+        ...baseState,
+        packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|ration|Ration|5|food;10|coat|Oilskin Greatcoat|1|equipment',
+      });
+      const acceptStaleDiscard = confirm.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard'));
+      acceptStaleDiscard.click();
+      assert.deepEqual(
+        ports.claims.at(-1)?.data,
+        { action: 'drop', slot: 9, count: 3, item: 'bandage' },
+        'confirming discard after slot mutation sends the originally confirmed item id (#12779)',
+      );
+      ports.claims.length = 0;
+      ports.pushProjection(baseState);
+
+      // Stale move protection (#12779): picking up Bandage in slot 9, mutating slot 9 to Ration in flight,
+      // and placing onto slot 3 still names the originally held item id ('bandage') so C# refuses it cleanly.
+      slotBtn(9).click();
+      screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move').click();
+      ports.pushProjection({
+        ...baseState,
+        packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|ration|Ration|5|food;10|coat|Oilskin Greatcoat|1|equipment',
+      });
+      slotBtn(3).click();
+      assert.deepEqual(
+        ports.claims.at(-1)?.data,
+        { action: 'move', from: 9, to: 3, item: 'bandage' },
+        'completing move after slot mutation sends the originally picked-up item id (#12779)',
+      );
+      ports.claims.length = 0;
+      ports.pushProjection(baseState);
 
       // 4. Two-pane Sled Cargo partial transfer + refusal quantity persistence
       const sledTab = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Sled Cargo'));

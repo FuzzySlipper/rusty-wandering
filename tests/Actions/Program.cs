@@ -33,6 +33,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step6-full-satiety-and-one-at-a-time", () => Step6Runs.FullSatietyOneAtATimeAndLastItemNotice(stage.Value)),
     ("step6-paused-owed-time-and-save-persistence", () => Step6Runs.PausedOwedTimeAndSavePersistence()),
     ("step6-actions-md-fault-audit", () => Step6Runs.ActionsMdFaultAudit()),
+    ("pack-discard-and-move-safety", () => PackSafetyRuns.DiscardAndMoveItemIdentity(stage.Value)),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

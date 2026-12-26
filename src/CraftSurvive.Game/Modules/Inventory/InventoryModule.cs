@@ -22,6 +22,12 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>A changed inventory is saved within a second.</summary>
     internal const long SaveDelaySteps = 60;
 
+    /// <summary>Player-facing refusal when a discard targets a slot whose item changed since the prompt opened (#12779).</summary>
+    internal const string DiscardSlotChangedRefusal = "That slot changed — nothing was discarded.";
+
+    /// <summary>Player-facing refusal when a move targets a slot whose item changed since the drag or action began (#12779).</summary>
+    internal const string MoveSlotChangedRefusal = "That slot changed — nothing was moved.";
+
     private readonly Holdings holdings;
     private readonly PlayerController player;
     private readonly DiscoveryModule discovery;
@@ -207,10 +213,27 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>
     /// Moves a stack, or <paramref name="count"/> of it (zero for all), from one slot to another, as
     /// the player drags it: into an empty slot, onto the same kind, or swapping with another kind.
+    /// When <paramref name="expectedItemId"/> is given, refuses without touching either slot if
+    /// <paramref name="from"/> is now empty or holds a different item (#12779).
     /// </summary>
-    internal string Move(int from, int to, int count)
+    internal string Move(int from, int to, int count, string? expectedItemId = null)
     {
-        SlotPlan plan = InventorySlots.PlanMove(Held(), from, to, count);
+        if (!InventorySlots.IsSlot(from) || !InventorySlots.IsSlot(to))
+        {
+            return Refuse($"move refused: there is no slot {(InventorySlots.IsSlot(from) ? to : from)}");
+        }
+
+        IReadOnlyList<SlotContents> held = Held();
+        if (!string.IsNullOrEmpty(expectedItemId))
+        {
+            SlotContents? source = held.FirstOrDefault(contents => contents.Slot == from) is { Count: > 0 } found ? found : null;
+            if (source is not SlotContents moving || !string.Equals(moving.Item.Id, expectedItemId, StringComparison.Ordinal))
+            {
+                return Refuse(MoveSlotChangedRefusal);
+            }
+        }
+
+        SlotPlan plan = InventorySlots.PlanMove(held, from, to, count);
         if (plan.Refusal is string why)
         {
             return Refuse($"move refused: {why}");
@@ -348,18 +371,28 @@ internal sealed class InventoryModule : IProductModule
         return true;
     }
 
-    /// <summary>Permanently discards <paramref name="count"/> (or the whole stack when 0) from <paramref name="slot"/> (#11784).</summary>
-    internal string Drop(int slot, int count = 0)
+    /// <summary>
+    /// Permanently discards <paramref name="count"/> (or the whole stack when 0) from <paramref name="slot"/> (#11784).
+    /// When <paramref name="expectedItemId"/> is given, refuses without touching the slot if it is now empty or holds
+    /// a different item (#12779).
+    /// </summary>
+    internal string Drop(int slot, int count = 0, string? expectedItemId = null)
     {
         if (!InventorySlots.IsSlot(slot))
         {
             return Refuse($"discard refused: there is no slot {slot}");
         }
 
+        bool checksItem = !string.IsNullOrEmpty(expectedItemId);
         SlotContents? found = Held().FirstOrDefault(contents => contents.Slot == slot) is { Count: > 0 } occupied ? occupied : null;
         if (found is not SlotContents dropping)
         {
-            return Refuse($"discard refused: slot {slot} is empty");
+            return Refuse(checksItem ? DiscardSlotChangedRefusal : $"discard refused: slot {slot} is empty");
+        }
+
+        if (checksItem && !string.Equals(dropping.Item.Id, expectedItemId, StringComparison.Ordinal))
+        {
+            return Refuse(DiscardSlotChangedRefusal);
         }
 
         int amount = count <= 0 ? dropping.Count : Math.Min(count, dropping.Count);

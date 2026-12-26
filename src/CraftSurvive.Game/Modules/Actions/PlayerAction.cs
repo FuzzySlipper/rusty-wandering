@@ -57,8 +57,9 @@ internal static class PlayerActions
 /// <summary>
 /// One request from the player-facing UI, decoded from the product payload it arrives in. A blast
 /// breaks the aimed block; everything else is placed on the aimed block's open face. A floor or wall
-/// carries the <see cref="BuildPalette"/> block it is built from. A move names the slots it drags a
-/// stack between and how many (zero for all); a use may name the slot it takes from.
+/// carries the <see cref="BuildPalette"/> block it is built from. A move or drop names the slots
+/// it acts on, how many (zero for all), and optionally the expected item ID in <c>Name</c>
+/// (#12779); a use may name the slot it takes from.
 /// </summary>
 internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 0, int Size2 = 0, BlockId Material = BlockId.Air, string Name = "", int Count = 0,
     string Other = "")
@@ -124,6 +125,7 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
                 Name: Named(root, "kind"),
                 Other: root.TryGetProperty("id", out _) ? BindIdOptional(root, "id") : string.Empty),
             "drop" => new(PlayerActionKind.Drop, Size(root, "slot", 0, InventorySlots.Count - 1),
+                Name: NamedOptional(root, "item"),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),
             "equip" => new(PlayerActionKind.Equip, Size(root, "slot", 0, InventorySlots.Count - 1),
                 Name: root.TryGetProperty("target", out _) ? NamedOptional(root, "target") : string.Empty),
@@ -133,6 +135,7 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
             "talk" => new(PlayerActionKind.Talk),
             "ready-weapon" => new(PlayerActionKind.ReadyWeapon),
             "move" => new(PlayerActionKind.Move, Size(root, "from", 0, InventorySlots.Count - 1), Size(root, "to", 0, InventorySlots.Count - 1),
+                Name: NamedOptional(root, "item"),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),
             "rest" => new(PlayerActionKind.Rest),
             "enter" => new(PlayerActionKind.Enter),

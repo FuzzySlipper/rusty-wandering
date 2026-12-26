@@ -343,7 +343,9 @@ export function mountScreens(
         }
         const to = Number(target.dataset.slot);
         if (to !== source.item.slot) {
-          claim(source.count > 0 ? { action: 'move', from: source.item.slot, to, count: source.count } : { action: 'move', from: source.item.slot, to });
+          claim(source.count > 0
+            ? { action: 'move', from: source.item.slot, to, count: source.count, item: source.item.id }
+            : { action: 'move', from: source.item.slot, to, item: source.item.id });
         }
         inspectedEquipSlot = null;
         inspectedSlot = to;
@@ -369,6 +371,7 @@ export function mountScreens(
         } else if (target.dataset.slot !== undefined) {
           const to = Number(target.dataset.slot);
           if (to === source.item.slot) showRefusal('Choose a different slot to place the stack.');
+          else if (latest !== null && slotItems(latest).get(source.item.slot)?.id !== source.item.id) showRefusal('That slot changed — nothing was moved.');
           else showRefusal('A split stack can only go into an empty slot or onto the same item.');
         }
       } else if (target.dataset.slot !== undefined) {
@@ -671,17 +674,19 @@ export function mountScreens(
       assignBtn.addEventListener('click', () => {
         // Prefer a hotbar slot free of both items and typed bindings; fall back to selected slot (C# clears any prior binding on move).
         const targetSlot = pickAssignHotbarSlot(hotbarCount, held, hotbarEntries, latest !== null ? selectedSlot(latest) : 0);
-        claim({ action: 'move', from: item.slot, to: targetSlot });
+        claim({ action: 'move', from: item.slot, to: targetSlot, item: item.id });
         inspectedSlot = targetSlot;
       });
       actions.append(assignBtn);
     }
 
     const requestDiscard = (amount: number): void => {
+      const slot = item.slot;
+      const itemId = item.id;
       const count = Math.max(1, Math.min(amount, item.count));
       const all = count >= item.count;
       const runDiscard = (): void => {
-        claim({ action: 'drop', slot: item.slot, count });
+        claim({ action: 'drop', slot, count, item: itemId });
         if (all) inspectedSlot = null;
       };
       if (confirm) {
@@ -1010,7 +1015,7 @@ export function mountScreens(
       const heldDrag = drag.held();
       const dragSig = heldDrag === null ? ''
         : heldDrag.kind === 'equip' ? `equip:${heldDrag.slot.slotId}:${heldDrag.slot.itemId}`
-        : `pack:${heldDrag.item.slot}:${heldDrag.count}`;
+        : `pack:${heldDrag.item.slot}:${heldDrag.item.id}:${heldDrag.count}`;
       return [
         packSubView,
         packFilter,

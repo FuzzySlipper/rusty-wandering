@@ -39,12 +39,16 @@ internal static class ActionChecks
         Check.Equal(12, Parse("""{"action":"use","item":"meat","slot":12}""").Slot, "a use may name the slot it takes from");
         Check.Equal(-1, Parse("""{"action":"use","item":"meat"}""").Slot, "a use that names no slot takes from any");
         Check.Equal(new PlayerAction(PlayerActionKind.Move, 3, 20, Count: 5), Parse("""{"action":"move","from":3,"to":20,"count":5}"""), "a move names its slots and count");
+        Check.Equal(new PlayerAction(PlayerActionKind.Move, 3, 20, Name: "bandage", Count: 5), Parse("""{"action":"move","from":3,"to":20,"count":5,"item":"bandage"}"""), "a move may name the expected item");
+        Check.Equal(new PlayerAction(PlayerActionKind.Move, 3, 20, Name: "dragoon_shoulder_stock", Count: 0), Parse("""{"action":"move","from":3,"to":20,"item":"dragoon_shoulder_stock"}"""), "a move accepts underscore gear item ids");
         Check.Equal(0, Parse("""{"action":"move","from":3,"to":20}""").Count, "a move that names no count takes the whole stack");
         Check.Equal(new PlayerAction(PlayerActionKind.Select, 4), Parse("""{"action":"select","slot":4}"""), "a selection names its hotbar slot");
         Check.Equal(new PlayerAction(PlayerActionKind.Use, 3, Name: ""), Parse("""{"action":"use","slot":2}"""), "a slot-only use activates a mixed hotbar slot");
         Check.Equal(new PlayerAction(PlayerActionKind.Bind, 1, Name: "formula", Other: "torch"), Parse("""{"action":"bind","slot":1,"kind":"formula","id":"torch"}"""), "a bind assigns a formula to a hotbar slot");
         Check.Equal(new PlayerAction(PlayerActionKind.Bind, 1, Name: "empty", Other: ""), Parse("""{"action":"bind","slot":1,"kind":"empty"}"""), "a bind with kind empty clears a hotbar slot");
         Check.Equal(new PlayerAction(PlayerActionKind.Drop, 5, Count: 2), Parse("""{"action":"drop","slot":5,"count":2}"""), "a drop names its slot and optional count");
+        Check.Equal(new PlayerAction(PlayerActionKind.Drop, 5, Name: "ration", Count: 2), Parse("""{"action":"drop","slot":5,"count":2,"item":"ration"}"""), "a drop may name the expected item");
+        Check.Equal(new PlayerAction(PlayerActionKind.Drop, 5, Name: "felling_axe", Count: 0), Parse("""{"action":"drop","slot":5,"item":"felling_axe"}"""), "a drop accepts underscore gear item ids");
         Check.Equal(new PlayerAction(PlayerActionKind.Drop, 5, Count: 0), Parse("""{"action":"drop","slot":5}"""), "a drop without count drops the full stack");
         Check.Equal(new PlayerAction(PlayerActionKind.Equip, 2), Parse("""{"action":"equip","slot":2}"""), "an equip names its slot");
 
@@ -59,6 +63,10 @@ internal static class ActionChecks
             $$"""{"action":"move","from":0,"to":{{InventorySlots.Count}}}""",
             """{"action":"move","from":0,"to":1,"count":100}""",
             """{"action":"move","from":-1,"to":1}""",
+            """{"action":"move","from":0,"to":1,"item":"Ration"}""",
+            """{"action":"move","from":0,"to":1,"item":42}""",
+            """{"action":"drop","slot":5,"item":"meat; drop table"}""",
+            """{"action":"drop","slot":5,"item":7}""",
             $$"""{"action":"select","slot":{{InventorySlots.HotbarSlots}}}""",
             """{"action":"select"}""",
             """{"action":"detonate"}""",

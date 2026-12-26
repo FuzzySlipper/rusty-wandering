@@ -507,10 +507,13 @@ test('pickAssignHotbarSlot skips formula/action-bound hotbar slots and falls bac
   assert.equal(pickAssignHotbarSlot(3, held, fullEntries, 1), 1);
 });
 
-test('Discard action requires explicit confirmation and never silently deletes stacks (#11784 R11784-10)', () => {
+test('Discard action requires explicit confirmation and names expected item on drop and move (#11784 R11784-10, #12779)', () => {
   const src = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
   assert.match(src, /confirm\.ask\(\{[\s\S]*Permanently discard/, 'discard must ask explicit confirmation naming permanence and quantity');
   assert.doesNotMatch(src, /claim\(\{\s*action:\s*'drop',\s*slot:\s*item\.slot,\s*count:\s*0\s*\}\)/, 'must not silently drop whole stack with count 0');
+  assert.match(src, /action:\s*'drop'[^}]*item:\s*itemId/, 'drop claim must name the expected item id captured when the prompt opened');
+  assert.match(src, /action:\s*'move'[^}]*item:\s*source\.item\.id/, 'drag/hold move claim must name the expected item id');
+  assert.match(src, /action:\s*'move'[^}]*item:\s*item\.id/, 'Assign Hotbar move claim must name the expected item id');
 });
 
 test('Pack and Hotbar emit data-icon hooks and shell wires applySkin (#11782 R11782-5)', () => {

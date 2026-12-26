@@ -728,7 +728,7 @@ internal sealed class PlayerActionModule : IDisposable
         if (action.Kind == PlayerActionKind.Drop)
         {
             long refusedBefore = inventory.Refused;
-            Settle(name, inventory.Drop(action.FromSlot, action.Count), inventory.Refused > refusedBefore);
+            Settle(name, inventory.Drop(action.FromSlot, action.Count, action.Name), inventory.Refused > refusedBefore);
             return;
         }
 
@@ -787,7 +787,7 @@ internal sealed class PlayerActionModule : IDisposable
         if (action.Kind == PlayerActionKind.Move)
         {
             long refusedBefore = inventory.Refused;
-            string outcome = inventory.Move(action.FromSlot, action.ToSlot, action.Count);
+            string outcome = inventory.Move(action.FromSlot, action.ToSlot, action.Count, action.Name);
             bool wasRefused = inventory.Refused > refusedBefore;
             if (!wasRefused)
             {
@@ -1134,7 +1134,7 @@ internal sealed class PlayerActionModule : IDisposable
         }
 
         long refusedBefore = inventory.Refused;
-        string outcome = inventory.Move(slot, freeSlot, 0);
+        string outcome = inventory.Move(slot, freeSlot, 0, existing.Item.Id);
         if (inventory.Refused > refusedBefore)
         {
             refusal = $"bind: could not vacate slot {slot + 1} ({outcome})";
