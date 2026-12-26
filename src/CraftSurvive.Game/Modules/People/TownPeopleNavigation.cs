@@ -76,8 +76,8 @@ internal sealed class TownPeopleNavigation
     private const double WaterUnderBedMetres = 1.0;
     private const double ResidencyRepublishDebounceSeconds = 1.5;
     // Incremental water scan budgets (#12696): keeps water-level refreshes well under frame budget on 23,400-column Port Lee.
-    private const int WaterColumnsPerUpdate = 32;
-    private const int MaxWaterExplainsPerUpdate = 2;
+    private const int WaterColumnsPerUpdate = 64;
+    private const int MaxWaterExplainsPerUpdate = 8;
     private const int MaxHubSamples = 5;
     private const float FacingSkipUpperRayThresholdMetres = 0.5f;
 
@@ -127,7 +127,9 @@ internal sealed class TownPeopleNavigation
     private Vector3 publishedCenterWorld;
     private bool publishedCoversWholeTown;
     private (Vector3 WorldPos, PlanarNavCell? Cell)? streetHub;
-    private bool published;
+    private bool gridInstalled;
+    private bool waterReady;
+    private bool pendingHubPick;
     private CollisionNavigationReplaceReceipt lastReceipt;
     private ulong installedNavigationRevision;
     private ulong installedProjectionHash;
@@ -190,7 +192,7 @@ internal sealed class TownPeopleNavigation
 
     private SpatialSession Session => getSession();
 
-    internal bool Published => published;
+    internal bool Published => gridInstalled && waterReady;
     internal bool DeferredPublishEnabled => deferredPublish;
     internal long PublishRevision { get; private set; }
     internal long GraphRevision { get; private set; }
@@ -236,7 +238,7 @@ internal sealed class TownPeopleNavigation
 
         bool townChanged = !string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal);
         bool collisionChanged = !Equals(publishedCollisionRevision, collisionRevision);
-        bool focusMoved = published
+        bool focusMoved = gridInstalled
             && !publishedCoversWholeTown
             && Vector2.Distance(new(publishedCenterWorld.X, publishedCenterWorld.Z), new(focusWorld.X, focusWorld.Z)) > RepublishMoveMetres;
 
@@ -250,14 +252,14 @@ internal sealed class TownPeopleNavigation
         else
         {
             hardChange = force
-                || !published
+                || !gridInstalled
                 || townChanged
                 || collisionChanged
                 || focusMoved;
         }
 
         bool needsResidencyRepublish = false;
-        if (!hardChange && !deferredPending && published)
+        if (!hardChange && !deferredPending && gridInstalled)
         {
             if (residencyRevision != publishedResidencyRevision)
             {
@@ -314,8 +316,19 @@ internal sealed class TownPeopleNavigation
             }
         }
 
+        // Complete deferred dry street-hub selection one frame after the initial water closure pass finishes (#12696 R12696-1).
+        if (gridInstalled && pendingHubPick)
+        {
+            pendingHubPick = false;
+            streetHub = PickStreetHub(anchors);
+            if (streetHub is (_, PlanarNavCell hubCell))
+                hubConnectedCache[hubCell] = true;
+            waterReady = true;
+            return true;
+        }
+
         // Advance water traversal independently of solid collision rebuilds (#12696).
-        if (published && waterAt is not null)
+        if (gridInstalled && waterAt is not null)
         {
             if (!waterInitialized || waterRevision != requestedWaterRevision)
                 StartWaterScan(waterRevision);
@@ -337,7 +350,7 @@ internal sealed class TownPeopleNavigation
         if (readout.Refused || readout.Installed.NavigationRevision == 0 || deferredAnchors is null || deferredCollisionRevision is null)
             return false;
 
-        if (readout.Installed.NavigationRevision == installedNavigationRevision && published)
+        if (readout.Installed.NavigationRevision == installedNavigationRevision && gridInstalled)
             return false;
 
         long started = Stopwatch.GetTimestamp();
@@ -366,10 +379,10 @@ internal sealed class TownPeopleNavigation
         long residencyRevision,
         long waterRevision)
     {
-        bool hadPublished = published;
-        bool sameTown = hadPublished && string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal);
-        bool sameBox = hadPublished && boxMin == publishedMinimumLocal && boxMax == publishedMaximumLocal;
-        bool projectionChanged = !hadPublished || !sameTown || !sameBox || receipt.ProjectionHash != installedProjectionHash;
+        bool hadGrid = gridInstalled;
+        bool sameTown = hadGrid && string.Equals(publishedTownKey, anchors.SettlementKey, StringComparison.Ordinal);
+        bool sameBox = hadGrid && boxMin == publishedMinimumLocal && boxMax == publishedMaximumLocal;
+        bool projectionChanged = !hadGrid || !sameTown || !sameBox || receipt.ProjectionHash != installedProjectionHash;
 
         lastReceipt = receipt;
         installedNavigationRevision = receipt.NavigationRevision;
@@ -382,7 +395,7 @@ internal sealed class TownPeopleNavigation
         publishedCollisionRevision = collisionRevision;
         publishedResidencyRevision = residencyRevision;
         lastPublishTimestamp = Stopwatch.GetTimestamp();
-        published = true;
+        gridInstalled = true;
         PublishRevision++;
 
         if (projectionChanged)
@@ -397,20 +410,36 @@ internal sealed class TownPeopleNavigation
             ClosedWaterCells = 0;
             waterInitialized = false;
             waterScanActive = false;
+            pendingHubPick = false;
+            streetHub = null;
             requestedWaterRevision = long.MinValue;
             GraphRevision++;
             SolidGraphRevision++;
 
-            // When water is synchronous, apply it before picking the street hub so wet cells are already closed.
-            if (waterAt is not null && !incrementalWater)
+            if (waterAt is null)
             {
+                waterReady = true;
+                streetHub = PickOrKeepStreetHub(anchors, canReuseExisting: sameTown && sameBox);
+                if (streetHub is (_, PlanarNavCell hubCell))
+                    hubConnectedCache[hubCell] = true;
+            }
+            else if (!incrementalWater)
+            {
+                // Synchronous water mode: close deep water before picking the street hub so wet cells are never reachable.
                 StartWaterScan(waterRevision);
                 AdvanceWaterScan(int.MaxValue, int.MaxValue);
+                waterReady = true;
+                streetHub = PickOrKeepStreetHub(anchors, canReuseExisting: sameTown && sameBox);
+                if (streetHub is (_, PlanarNavCell hubCell))
+                    hubConnectedCache[hubCell] = true;
             }
-
-            streetHub = PickOrKeepStreetHub(anchors, canReuseExisting: sameTown && sameBox);
-            if (streetHub is (_, PlanarNavCell hubCell))
-                hubConnectedCache[hubCell] = true;
+            else
+            {
+                // Incremental water mode (#12696 R12696-1): keep Published false until the water scan closes wet cells
+                // and a dry street hub is selected so no placement, snap, or route can cross water during the pending scan.
+                waterReady = false;
+                StartWaterScan(waterRevision);
+            }
         }
         else if (appliedWaterClosed.Count > 0)
         {
@@ -489,12 +518,14 @@ internal sealed class TownPeopleNavigation
     /// <summary>Clears the town navigation grid from the Engine session when leaving town or resetting the world.</summary>
     internal void Clear()
     {
-        if (published || deferredPending)
+        if (gridInstalled || deferredPending)
         {
             engine.Spatial.ClearNavigation(new NavigationClearRequest(Session, gridId));
         }
 
-        published = false;
+        gridInstalled = false;
+        waterReady = false;
+        pendingHubPick = false;
         deferredPending = false;
         deferredAnchors = null;
         deferredTownKey = null;
@@ -526,11 +557,20 @@ internal sealed class TownPeopleNavigation
 
     internal bool CoversWorld(Vector3 worldPos)
     {
-        if (!published) return false;
+        if (!Published) return false;
         Vector3 local = toLocal(worldPos);
         return local.X >= publishedMinimumLocal.X && local.X <= publishedMaximumLocal.X
             && local.Y >= publishedMinimumLocal.Y && local.Y <= publishedMaximumLocal.Y
             && local.Z >= publishedMinimumLocal.Z && local.Z <= publishedMaximumLocal.Z;
+    }
+
+    /// <summary>Returns whether <paramref name="worldPos"/> lies in unfrozen water at least <see cref="WaterCloseDepthMetres"/> deep (#12696 R12696-1).</summary>
+    internal bool IsWaterClosedAt(Vector3 worldPos)
+    {
+        if (waterAt is null) return false;
+        if (waterAt((long)Math.Floor(worldPos.X), (long)Math.Floor(worldPos.Z)) is not (double top, double depth, bool ice))
+            return false;
+        return !ice && depth >= WaterCloseDepthMetres && (top - worldPos.Y) >= WaterCloseDepthMetres;
     }
 
     /// <summary>
@@ -597,9 +637,18 @@ internal sealed class TownPeopleNavigation
         return true;
     }
 
+    private bool CoversInstalledGrid(Vector3 worldPos)
+    {
+        if (!gridInstalled) return false;
+        Vector3 local = toLocal(worldPos);
+        return local.X >= publishedMinimumLocal.X && local.X <= publishedMaximumLocal.X
+            && local.Y >= publishedMinimumLocal.Y && local.Y <= publishedMaximumLocal.Y
+            && local.Z >= publishedMinimumLocal.Z && local.Z <= publishedMaximumLocal.Z;
+    }
+
     private CachedAnchor? FirstSupportCell(Vector3 worldPos, int ringCells)
     {
-        if (!CoversWorld(worldPos)) return null;
+        if (!CoversInstalledGrid(worldPos)) return null;
         Vector3 local = toLocal(worldPos);
         long cx = (long)Math.Floor(local.X / CellSizeMetres);
         long cz = (long)Math.Floor(local.Z / CellSizeMetres);
@@ -891,20 +940,19 @@ internal sealed class TownPeopleNavigation
         return new Vector3(xzLocal.X, groundedLocalY, xzLocal.Z);
     }
 
-    /// <summary>Returns whether any remaining waypoint in <paramref name="waypoints"/> passes through a closed water cell (#12696).</summary>
-    internal bool IntersectsClosedWater(Vector3[] waypoints, int startIndex)
+    /// <summary>Returns whether any remaining waypoint or goal passes through a closed water cell (#12696).</summary>
+    internal bool IntersectsClosedWater(Vector3[] waypoints, int startIndex, Vector3 goalWorldPos)
     {
-        if (appliedWaterClosedColumns.Count == 0 || waypoints.Length == 0)
+        if (appliedWaterClosedColumns.Count == 0)
             return false;
 
-        int first = Math.Max(0, startIndex);
-        for (int i = first; i < waypoints.Length; i++)
+        bool IsPointClosed(Vector3 point)
         {
-            Vector3 local = toLocal(waypoints[i]);
+            Vector3 local = toLocal(point);
             long cx = (long)Math.Floor(local.X / CellSizeMetres);
             long cz = (long)Math.Floor(local.Z / CellSizeMetres);
             if (!appliedWaterClosedColumns.Contains((cx, cz)))
-                continue;
+                return false;
             if (!columnSupportCache.TryGetValue((cx, cz), out CachedSupport[]? supports))
                 return true;
             for (int s = 0; s < supports.Length; s++)
@@ -915,9 +963,18 @@ internal sealed class TownPeopleNavigation
                     return true;
                 }
             }
+
+            return false;
         }
 
-        return false;
+        int first = Math.Max(0, startIndex);
+        for (int i = first; i < waypoints.Length; i++)
+        {
+            if (IsPointClosed(waypoints[i]))
+                return true;
+        }
+
+        return IsPointClosed(goalWorldPos);
     }
 
     private bool IsBidirectionallyConnected(Vector3 a, Vector3 b)
@@ -993,7 +1050,7 @@ internal sealed class TownPeopleNavigation
     private (Vector3 WorldPos, PlanarNavCell? Cell)? PickOrKeepStreetHub(TownAnchorSet anchors, bool canReuseExisting)
     {
         // Keep the existing hub when the town and box are unchanged and it still sits on open street connected to peers (#12696).
-        if (canReuseExisting && streetHub is { WorldPos: Vector3 existingPos, Cell: var existingCell } && CoversWorld(existingPos))
+        if (canReuseExisting && streetHub is { WorldPos: Vector3 existingPos, Cell: var existingCell } && CoversInstalledGrid(existingPos))
         {
             CachedAnchor? verified = FirstSupportCell(existingPos, ringCells: 0);
             if (verified is CachedAnchor ok && (existingCell is null || !appliedWaterClosed.Contains(existingCell.Value)))
@@ -1207,7 +1264,7 @@ internal sealed class TownPeopleNavigation
     /// </summary>
     internal float RayClearance(Vector3 standWorldPos, float yawRadians, float maxDistance = FacingProbeMaxDistanceMetres)
     {
-        if (!published) return maxDistance;
+        if (!gridInstalled) return maxDistance;
 
         Vector3 baseLocal = toLocal(standWorldPos);
         Vector3 dir = new(MathF.Sin(yawRadians), 0f, MathF.Cos(yawRadians));
@@ -1250,7 +1307,7 @@ internal sealed class TownPeopleNavigation
     /// </summary>
     internal bool IsFacingClear(Vector3 standWorldPos, float yawRadians)
     {
-        if (!published || !CoversWorld(standWorldPos)) return true;
+        if (!Published || !CoversWorld(standWorldPos)) return true;
         float center = RayClearance(standWorldPos, yawRadians);
         if (center < FacingMinFrontClearanceMetres) return false;
         float right = RayClearance(standWorldPos, yawRadians + FacingCornerFanRadians);
@@ -1274,7 +1331,7 @@ internal sealed class TownPeopleNavigation
     internal bool TryGetCachedOpenFacing(Vector3 standWorldPos, float preferredYawRadians, out float openYaw)
     {
         float preferred = NormalizeYaw(preferredYawRadians);
-        if (!published || !CoversWorld(standWorldPos))
+        if (!Published || !CoversWorld(standWorldPos))
         {
             openYaw = preferred;
             return true;
@@ -1287,7 +1344,7 @@ internal sealed class TownPeopleNavigation
     internal bool TryResolveOpenFacing(Vector3 standWorldPos, float preferredYawRadians, ref int workBudget, out float openYaw)
     {
         float preferred = NormalizeYaw(preferredYawRadians);
-        if (!published || !CoversWorld(standWorldPos))
+        if (!Published || !CoversWorld(standWorldPos))
         {
             openYaw = preferred;
             return true;
@@ -1397,7 +1454,7 @@ internal sealed class TownPeopleNavigation
     /// </summary>
     internal bool TryPlanRoute(Vector3 fromWorld, Vector3 toWorld, ref int workBudget, out TownNavRoute route)
     {
-        if (!published)
+        if (!Published)
         {
             route = new TownNavRoute(NavigationPathOutcome.StartNotWalkable, []);
             return true;
@@ -1571,7 +1628,7 @@ internal sealed class TownPeopleNavigation
     internal string Readout()
     {
         string summary = string.Create(CultureInfo.InvariantCulture,
-            $"grid={gridId} published={published} rev={PublishRevision} walkable={LastWalkableCells} " +
+            $"grid={gridId} published={Published} rev={PublishRevision} walkable={LastWalkableCells} " +
             $"publishMs={LastPublishMilliseconds:F1} queries={Queries} failed={FailedQueries} waterClosed={ClosedWaterCells}");
         return FailedQueries > 0 && !string.IsNullOrEmpty(LastFailure)
             ? $"{summary} lastFailure=({LastFailure})"
@@ -1587,7 +1644,7 @@ internal sealed class TownPeopleNavigation
     /// </summary>
     internal TownNavOverlaySnapshot SampleNavOverlay(Vector3 focusWorld, int radiusCells)
     {
-        if (!published || radiusCells < 0) return TownNavOverlaySnapshot.Empty;
+        if (!Published || radiusCells < 0) return TownNavOverlaySnapshot.Empty;
 
         Vector3 focusLocal = toLocal(focusWorld);
         long centerX = (long)MathF.Floor(focusLocal.X / (float)CellSizeMetres);
@@ -1741,10 +1798,16 @@ internal sealed class TownPeopleNavigation
         if (waterScanZ < waterMaxZ) return;
 
         waterScanActive = false;
-        if (pendingWaterClosed.SetEquals(appliedWaterClosed))
-            return;
+        if (!pendingWaterClosed.SetEquals(appliedWaterClosed))
+            ApplyWaterClosedSet(pendingWaterClosed);
 
-        ApplyWaterClosedSet(pendingWaterClosed);
+        if (!waterReady)
+        {
+            if (incrementalWater)
+                pendingHubPick = true;
+            else
+                waterReady = true;
+        }
     }
 
     private void ApplyWaterClosedSet(HashSet<PlanarNavCell> nextClosed)

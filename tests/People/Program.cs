@@ -3966,15 +3966,17 @@ Check.Section("TownPeopleNavigation decouples water updates, keeps town box stab
             incrementalWater: true);
 
         Check.That(waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 1),
-            "initial publish runs cleanly");
+            "initial publish installs collision grid cleanly");
+        Check.That(!waterNav.Published && waterNav.WaterScanPending,
+            "incremental water mode keeps Published false until the initial water scan finishes (#12696 R12696-1)");
         int initialSlices = 0;
-        while (waterNav.WaterScanPending && initialSlices < 200)
+        while ((waterNav.WaterScanPending || !waterNav.Published) && initialSlices < 400)
         {
             waterNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 1);
             initialSlices++;
         }
 
-        Check.That(!waterNav.WaterScanPending, "incremental water scan finishes cleanly");
+        Check.That(!waterNav.WaterScanPending && waterNav.Published, "incremental water scan finishes cleanly and publishes nav");
         Check.That(initialSlices > 0, $"incremental water scan runs across multiple budgeted slices (took {initialSlices} slices)");
         Check.Equal(0, waterNav.ClosedWaterCells, "dry town closes zero water cells");
 
@@ -4083,6 +4085,219 @@ Check.Section("TownPeopleNavigation decouples water updates, keeps town box stab
         Check.That(portSim.RoutesDispatched > TownPeopleSim.DefaultMaxRoutePlansPerUpdate,
             $"multiple Port Lee residents dispatched routes across staggered updates (total={portSim.RoutesDispatched})");
         Check.Equal(0, portSim.StuckRecoveries, "staggered Port Lee transitions complete with 0 stuck recoveries");
+
+        // 6. Initially flooded street strip during pending incremental scan (initial publish AND after solid rebuild) (#12696 R12696-1):
+        //    No placement, snap, or route may cross the flooded strip before the scan closes it.
+        SpatialSession stripSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, stripSession, villageSite, towns, content, villageOrigin);
+        TownRoster villageRoster = TownPopulation.Resolve(TestWorldSeed, villageSite, towns, "valley:Cedar Run", culture, people);
+        Vector3 drySouth = villageArrival;
+        Vector3 dryNorth = new(villageArrival.X, (float)PadHeight, villageArrival.Z - 14f);
+        double stripCenterX = villageArrival.X;
+        double stripCenterZ = villageArrival.Z - 7.0;
+        bool InInitialStrip(double wx, double wz) => Math.Abs(wx - stripCenterX) <= 4.5 && Math.Abs(wz - stripCenterZ) <= 2.0;
+        TownPeopleNavigation stripNav = new(
+            engine,
+            stripSession,
+            w => w - villageOrigin,
+            l => l + villageOrigin,
+            Flat,
+            waterAt: (wx, wz) => InInitialStrip(wx, wz) ? (PadHeight + 1.2, 1.2, false) : null,
+            incrementalWater: true);
+        TownActors stripActors = new();
+        TownPeopleSim stripSim = new(towns, people, stripNav, Flat, stripActors.Folk, maxRoutePlansPerUpdate: 1);
+
+        WorldTime stripTime = new(Day: 1, DayFraction: 10.0 / 24.0);
+        stripSim.Update(villageSite, _ => villageRoster, stripTime, EnvironmentChannels.Clear, villageArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false, waterRevision: 1);
+        Check.That(stripNav.WaterScanPending && !stripNav.Published,
+            "initial publish with flooded strip keeps Published false during pending incremental scan (#12696 R12696-1)");
+        Check.That(stripNav.PlanRoute(drySouth, dryNorth).Outcome != NavigationPathOutcome.Reached,
+            "PlanRoute refuses to route across an unclosed initially flooded strip during pending scan");
+        Check.Equal(0, stripSim.RoutesDispatched, "sim dispatches zero routes while initial water scan is pending");
+        Check.That(stripSim.VisiblePeople().All(p => !stripNav.IsWaterClosedAt(p.WorldPos)),
+            "no visible resident spawns standing inside the initially flooded strip during pending scan");
+
+        for (int s = 0; s < 400 && !stripNav.Published; s++)
+            stripNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 1, waterRevision: 1);
+        Check.That(stripNav.Published && stripNav.ClosedWaterCells > 0,
+            $"initial flooded strip scan completes and closes water cells (closed={stripNav.ClosedWaterCells})");
+        TownNavRoute dryDetour = stripNav.PlanRoute(drySouth, dryNorth);
+        Check.Equal(NavigationPathOutcome.Reached, dryDetour.Outcome, "dry route detours cleanly around the initially flooded strip");
+        Check.That(dryDetour.Waypoints.All(wp => !stripNav.IsWaterClosedAt(wp)),
+            "detour around initially flooded strip places zero waypoints in water");
+
+        // Trigger a solid collision rebuild (add a solid post so ProjectionHash changes) and verify the strip stays water-safe during the post-rebuild scan.
+        {
+            List<StaticMeshAsset> assets = [];
+            List<Vector3> verts = [];
+            List<Triangle> tris = [];
+            List<StaticMeshInstance> insts = [];
+            TownCollision rebuildCol = new(content);
+            double groundHalf = Math.Max(48.0, villageSite.Settlement.Ground.ReachMetres + 32.0);
+            rebuildCol.Add(
+                [
+                    new TownSolid(TownCollision.Box, (villageSite.Frame.X, PadHeight - 1.0, villageSite.Frame.Z), Quaternion.Identity, new Vector3((float)(groundHalf * 2.0), 2f, (float)(groundHalf * 2.0))),
+                    new TownSolid(TownCollision.Box, (villageArrival.X + 18.0, PadHeight + 1.5, villageArrival.Z - 2.0), Quaternion.Identity, new Vector3(2f, 3f, 2f)),
+                ],
+                assets, verts, tris, insts);
+            for (int i = 0; i < insts.Count; i++)
+                insts[i] = insts[i] with { Transform = insts[i].Transform with { Translation = insts[i].Transform.Translation - villageOrigin } };
+            engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(stripSession, assets.ToArray(), verts.ToArray(), tris.ToArray(), insts.ToArray()));
+        }
+
+        stripNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 2, waterRevision: 1);
+        Check.That(stripNav.WaterScanPending && !stripNav.Published,
+            "solid rebuild resets Published to false until the post-rebuild water scan closes the flooded strip (#12696 R12696-1)");
+        Check.That(stripNav.PlanRoute(drySouth, dryNorth).Outcome != NavigationPathOutcome.Reached,
+            "PlanRoute refuses to cross the flooded strip while post-rebuild water scan is pending");
+        for (int s = 0; s < 400 && !stripNav.Published; s++)
+            stripNav.EnsurePublished(villageAnchors, villageArrival, collisionRevision: 2, waterRevision: 1);
+        Check.That(stripNav.Published && stripNav.ClosedWaterCells > 0,
+            $"post-rebuild water scan completes and closes strip again (closed={stripNav.ClosedWaterCells})");
+        TownNavRoute postRebuildRoute = stripNav.PlanRoute(drySouth, dryNorth);
+        Check.Equal(NavigationPathOutcome.Reached, postRebuildRoute.Outcome, "post-rebuild dry route still reaches cleanly");
+        Check.That(postRebuildRoute.Waypoints.All(wp => !stripNav.IsWaterClosedAt(wp)),
+            "post-rebuild route places zero waypoints in water");
+
+        // 7. Invalidated walkers hold safely in place when replan budget is exhausted, while unaffected walkers keep moving (#12696 R12696-2).
+        SpatialSession holdSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, holdSession, portSite, towns, content, portOrigin);
+        (double MinX, double MaxX, double MinZ, double MaxZ)? dynamicFlood = null;
+        TownPeopleNavigation holdNav = new(
+            engine,
+            holdSession,
+            w => w - portOrigin,
+            l => l + portOrigin,
+            Flat,
+            waterAt: (wx, wz) => dynamicFlood is { } f && wx >= f.MinX && wx <= f.MaxX && wz >= f.MinZ && wz <= f.MaxZ
+                ? (PadHeight + 1.2, 1.2, false)
+                : null,
+            incrementalWater: true);
+        TownActors holdActors = new();
+        TownPeopleSim holdSim = new(towns, people, holdNav, Flat, holdActors.Folk, maxRoutePlansPerUpdate: 1);
+
+        WorldTime holdClock = new(Day: 1, DayFraction: (16 * 60 + 59) / 1440.0);
+        holdSim.Update(portSite, _ => portRoster, holdClock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false, waterRevision: 1);
+        int initialHoldSlices = 0;
+        for (int s = 0; s < 500 && !holdNav.Published; s++)
+        {
+            holdSim.Update(portSite, _ => portRoster, holdClock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.01, enforceRange: false, waterRevision: 1);
+            if (holdNav.WaterScanPending) initialHoldSlices++;
+        }
+        Check.That(holdNav.Published, "Port Lee nav publishes cleanly for walker hold check");
+
+        // Cross 17:00 so multiple residents start walking at full stride on distinct routes (staggered at maxRoutePlansPerUpdate=1).
+        holdClock = new(Day: 1, DayFraction: (17 * 60) / 1440.0);
+        for (int s = 0; s < 160; s++)
+        {
+            holdClock = WorldClock.Advance(holdClock, 0.05);
+            holdSim.Update(portSite, _ => portRoster, holdClock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false, waterRevision: 1);
+            if (holdSim.WalkingCount >= 4 && holdSim.AllPeople().Count(p => p.State == TownPersonState.Walking && p.Stride >= 0.8f) >= 4)
+                break;
+        }
+
+        IReadOnlyList<ActiveWalkRouteSnapshot> routes = holdSim.ActiveWalkRoutes();
+        ActiveWalkRouteSnapshot? affectedRoute = null;
+        ActiveWalkRouteSnapshot? unaffectedRoute = null;
+        foreach (ActiveWalkRouteSnapshot cand in routes)
+        {
+            ActiveTownPersonSnapshot candSnap = holdSim.AllPeople().First(p => p.Person.Id == cand.Person.Id);
+            if (candSnap.Stride < 0.8f || cand.RemainingWaypoints.Length < 6) continue;
+            long candX = (long)Math.Floor(cand.WorldPos.X), candZ = (long)Math.Floor(cand.WorldPos.Z);
+            // Pick a waypoint just ahead of cand so cand sits strictly outside it when the flood lands.
+            Vector3? floodCell = null;
+            for (int w = 0; w < Math.Min(4, cand.RemainingWaypoints.Length - 2); w++)
+            {
+                Vector3 wp = cand.RemainingWaypoints[w];
+                long wx = (long)Math.Floor(wp.X), wz = (long)Math.Floor(wp.Z);
+                if (wx == candX && wz == candZ) continue;
+                float dist = Vector2.Distance(new(cand.WorldPos.X, cand.WorldPos.Z), new(wp.X, wp.Z));
+                if (dist >= 1.2f && dist <= 3.5f)
+                {
+                    floodCell = wp;
+                    break;
+                }
+            }
+
+            if (floodCell is not Vector3 fc) continue;
+            long fx = (long)Math.Floor(fc.X), fz = (long)Math.Floor(fc.Z);
+            ActiveWalkRouteSnapshot? dryPeer = routes.Cast<ActiveWalkRouteSnapshot?>().FirstOrDefault(other =>
+                other is { } o
+                && o.Person.Id != cand.Person.Id
+                && o.RemainingWaypoints.Length >= 5
+                && holdSim.AllPeople().First(p => p.Person.Id == o.Person.Id).Stride >= 0.8f
+                && Vector2.Distance(new(o.WorldPos.X, o.WorldPos.Z), new(fc.X, fc.Z)) > 3f
+                && o.RemainingWaypoints.All(owp => Math.Abs(Math.Floor(owp.X) - fx) > 1 || Math.Abs(Math.Floor(owp.Z) - fz) > 1));
+            if (dryPeer is { } peer)
+            {
+                affectedRoute = cand;
+                unaffectedRoute = peer;
+                dynamicFlood = (fx, fx, fz, fz);
+                break;
+            }
+        }
+
+        Check.That(affectedRoute is not null && unaffectedRoute is not null && dynamicFlood is not null,
+            $"found an active walker with a dry peer to verify flood-hold under exhausted budget (walking={holdSim.WalkingCount}, routes={routes.Count})");
+        PersonId affectedId = affectedRoute!.Value.Person.Id;
+        PersonId unaffectedId = unaffectedRoute!.Value.Person.Id;
+
+        // Advance the incremental water scan up to just before its final slice with dt=0 (holding walker positions),
+        // then step with dt=0.05 so the flood-apply update (where replan budgets are 0) runs real movement for unaffected walkers.
+        int travBeforeHold = holdNav.TraversalApplies;
+        int preSlices = Math.Max(0, initialHoldSlices - 3);
+        for (int pre = 0; pre < preSlices; pre++)
+        {
+            holdSim.Update(portSite, _ => portRoster, holdClock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.0, enforceRange: false, waterRevision: 2);
+            if (!holdNav.WaterScanPending) break;
+        }
+
+        Check.Equal(travBeforeHold, holdNav.TraversalApplies, "water scan is still pending right before the final movement slices");
+
+        bool observedFloodApplyTick = false;
+        Vector3 affectedPosBefore = default, unaffectedPosBefore = default;
+        for (int s = 0; s < 100; s++)
+        {
+            ActiveTownPersonSnapshot affSnap = holdSim.AllPeople().First(p => p.Person.Id == affectedId);
+            ActiveTownPersonSnapshot drySnap = holdSim.AllPeople().First(p => p.Person.Id == unaffectedId);
+            affectedPosBefore = affSnap.WorldPos;
+            unaffectedPosBefore = drySnap.WorldPos;
+
+            double stepDt = 0.05;
+            holdClock = WorldClock.Advance(holdClock, stepDt);
+            holdSim.Update(portSite, _ => portRoster, holdClock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: stepDt, enforceRange: false, waterRevision: 2);
+            if (holdNav.TraversalApplies > travBeforeHold)
+            {
+                observedFloodApplyTick = true;
+                break;
+            }
+        }
+
+        Check.That(observedFloodApplyTick, "incremental flood scan applied ReplaceNavigationTraversal on a live movement update");
+        ActiveTownPersonSnapshot affectedAtFlood = holdSim.AllPeople().First(p => p.Person.Id == affectedId);
+        ActiveTownPersonSnapshot unaffectedAtFlood = holdSim.AllPeople().First(p => p.Person.Id == unaffectedId);
+        float affectedMovedAtFlood = Vector2.Distance(new(affectedAtFlood.WorldPos.X, affectedAtFlood.WorldPos.Z), new(affectedPosBefore.X, affectedPosBefore.Z));
+        float unaffectedMovedAtFlood = Vector2.Distance(new(unaffectedAtFlood.WorldPos.X, unaffectedAtFlood.WorldPos.Z), new(unaffectedPosBefore.X, unaffectedPosBefore.Z));
+        Check.That(affectedAtFlood.State == TownPersonState.Walking && affectedMovedAtFlood < 1e-4f && !holdNav.IsWaterClosedAt(affectedAtFlood.WorldPos),
+            $"affected walker holds dry in place on exhausted-budget flood update (state={affectedAtFlood.State}, moved={affectedMovedAtFlood:F4})");
+        Check.That(unaffectedAtFlood.State == TownPersonState.Walking && unaffectedMovedAtFlood > 0.01f,
+            $"unaffected walker continues moving normally on the flood update (state={unaffectedAtFlood.State}, moved={unaffectedMovedAtFlood:F4})");
+
+        // On subsequent updates once budget returns, the affected walker replans a dry detour and resumes walking without entering the flood cell.
+        Vector3 affectedPosAfterHold = affectedAtFlood.WorldPos;
+        bool everEnteredFlood = false;
+        for (int s = 0; s < 40; s++)
+        {
+            holdClock = WorldClock.Advance(holdClock, 0.1);
+            holdSim.Update(portSite, _ => portRoster, holdClock, EnvironmentChannels.Clear, portArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false, waterRevision: 2);
+            ActiveTownPersonSnapshot now = holdSim.AllPeople().First(p => p.Person.Id == affectedId);
+            if (holdNav.IsWaterClosedAt(now.WorldPos)) everEnteredFlood = true;
+        }
+
+        ActiveTownPersonSnapshot affectedResumed = holdSim.AllPeople().First(p => p.Person.Id == affectedId);
+        float affectedResumedDist = Vector2.Distance(new(affectedResumed.WorldPos.X, affectedResumed.WorldPos.Z), new(affectedPosAfterHold.X, affectedPosAfterHold.Z));
+        Check.That(!everEnteredFlood, "affected walker never enters the flooded cell during or after replanning");
+        Check.That(affectedResumedDist > 0.5f, $"affected walker resumes moving cleanly after replanning (moved={affectedResumedDist:F2}m)");
     });
 
     // 5. Deferred navigation publication installs cleanly across Engine update turns without hanging or self-cancelling.

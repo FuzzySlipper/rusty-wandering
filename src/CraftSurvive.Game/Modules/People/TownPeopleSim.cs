@@ -126,6 +126,7 @@ internal sealed class TownPeopleSim
     private bool lastSevereFlag;
     private bool reconciled;
     private bool stirred;
+    private bool wasNavPublished;
     private double nowSeconds;
     private PersonId? talkingTo;
     private ScheduledActivity[]? pendingSchedule;
@@ -279,6 +280,7 @@ internal sealed class TownPeopleSim
         visitorsDay = long.MinValue;
         lastObservedMinute = long.MinValue;
         reconciled = false;
+        wasNavPublished = false;
         talkingTo = null;
         pendingSchedule = null;
         pendingScheduleCursor = 0;
@@ -327,13 +329,18 @@ internal sealed class TownPeopleSim
         int applies0 = navigation.TraversalApplies;
         long pubRev0 = navigation.PublishRevision;
 
-        navigation.EnsurePublished(
+        bool navInstalledThisTick = navigation.EnsurePublished(
             activeAnchors!,
             navFocus,
             collisionRevision,
             residencyRevision: residencyRevision,
             pendingResidencyAdmissions: pendingResidencyAdmissions,
             waterRevision: waterRevision);
+
+        bool navPublishedNow = navigation.Published;
+        if (navPublishedNow && !wasNavPublished)
+            stirred = true;
+        wasNavPublished = navPublishedNow;
 
         nowSeconds = time.Seconds;
         long nowMinute = PeopleWeatherShelterClock.TotalMinutes(time);
@@ -368,10 +375,12 @@ internal sealed class TownPeopleSim
             lastSevereFlag = severeNow;
         }
 
-        bool navDidHeavyWork = navigation.TraversalApplies != applies0 || navigation.PublishRevision != pubRev0;
+        bool navDidHeavyWork = navInstalledThisTick || navigation.TraversalApplies != applies0 || navigation.PublishRevision != pubRev0;
         int routeBudget = navDidHeavyWork ? 0 : maxRoutePlansPerUpdate;
         int navWorkBudget = navDidHeavyWork ? 0 : maxRoutePlansPerUpdate * NavWorkBudgetPerRoutePlan;
         int facingBudget = navDidHeavyWork ? 0 : MaxFacingChecksPerUpdate;
+        // Prioritize active walkers invalidated by floods/walls ahead of new schedule dispatches (#12696 R12696-2).
+        ReplanInvalidatedWalkers(ref routeBudget, ref navWorkBudget);
         DrainPendingScheduleTransitions(time, ref routeBudget, ref navWorkBudget);
 
         if (dt > 0.0)
@@ -539,6 +548,17 @@ internal sealed class TownPeopleSim
         }
 
         Vector3 anchorPos = ResolvePersonalAnchorPosition(live.Person, act.Anchor, isOccupied);
+        // Before incremental water closures finish, never spawn a resident standing in deep water (#12696 R12696-1).
+        if (!navigation.Published && navigation.IsWaterClosedAt(anchorPos))
+        {
+            live.State = TownPersonState.IndoorsOffStage;
+            live.OccupiedDoorAnchor = act.DoorAnchor;
+            live.WorldPos = Grounded((float)act.DoorAnchor.WorldPos.X, (float)act.DoorAnchor.WorldPos.Z);
+            live.YawRadians = act.DoorAnchor.YawRadians;
+            live.SnappedToNav = false;
+            return;
+        }
+
         live.State = TownPersonState.Anchored;
         live.OccupiedDoorAnchor = null;
         live.WorldPos = anchorPos;
@@ -880,43 +900,93 @@ internal sealed class TownPeopleSim
         }
     }
 
+    private void ReplanInvalidatedWalkers(ref int routeBudget, ref int navWorkBudget)
+    {
+        if (!navigation.Published) return;
+
+        for (int i = 0; i < people.Count; i++)
+        {
+            Townsperson live = people[i];
+            if (live.State != TownPersonState.Walking || live.RoutePublishRevision == navigation.GraphRevision)
+                continue;
+
+            bool solidChanged = live.RouteSolidRevision != navigation.SolidGraphRevision;
+            bool waterBlocksPath = !solidChanged && navigation.IntersectsClosedWater(live.Waypoints, live.WaypointIndex, live.GoalWorldPos);
+            if (!solidChanged && !waterBlocksPath)
+            {
+                live.RoutePublishRevision = navigation.GraphRevision;
+                continue;
+            }
+
+            if (routeBudget <= 0 || navWorkBudget <= 0)
+                continue;
+
+            TryReplanInvalidatedWalker(live, ref routeBudget, ref navWorkBudget);
+        }
+    }
+
+    private void TryReplanInvalidatedWalker(Townsperson live, ref int routeBudget, ref int navWorkBudget)
+    {
+        if (!navigation.TryPlanRoute(live.WorldPos, live.GoalWorldPos, ref navWorkBudget, out TownNavRoute refreshed))
+            return;
+
+        routeBudget--;
+        if (refreshed.Outcome == NavigationPathOutcome.Reached && refreshed.Waypoints.Length > 0)
+        {
+            live.Waypoints = refreshed.Waypoints;
+            live.WaypointIndex = 0;
+            live.RoutePublishRevision = navigation.GraphRevision;
+            live.RouteSolidRevision = navigation.SolidGraphRevision;
+            live.ConsecutiveFailures = 0;
+            return;
+        }
+
+        // Avoid running a second PlanRoute for the same walker on the same update (#12696): retry on the next tick.
+        live.ConsecutiveFailures++;
+        if (live.ConsecutiveFailures >= MaxRouteFailures)
+        {
+            StuckRecoveries++;
+            SettleAtGoal(live);
+        }
+    }
+
+    private void HoldWalker(Townsperson live, float dt)
+    {
+        live.Stride = MathF.Max(0f, live.Stride - (dt / EaseSeconds));
+        live.WorldPos = Grounded(live.WorldPos.X, live.WorldPos.Z);
+    }
+
     private void StepWalking(Townsperson live, int selfIndex, Vector3 playerWorldPos, float dt, ref int routeBudget, ref int navWorkBudget)
     {
+        // Hold walkers safely while navigation is rebuilding or waiting on initial water closure (#12696 R12696-1/R12696-2).
+        if (!navigation.Published)
+        {
+            HoldWalker(live, dt);
+            return;
+        }
+
         // Re-plan if the navigable graph actually changed: always on solid changes, and on water-only changes only when
         // the resident's remaining waypoints actually touch a closed water cell, budgeted per update (#12696).
+        // If replanning cannot complete on this update, hold the affected walker in place so they never step into water or stale walls (#12696 R12696-2).
         if (live.RoutePublishRevision != navigation.GraphRevision)
         {
             bool solidChanged = live.RouteSolidRevision != navigation.SolidGraphRevision;
-            bool waterBlocksPath = !solidChanged && navigation.IntersectsClosedWater(live.Waypoints, live.WaypointIndex);
+            bool waterBlocksPath = !solidChanged && navigation.IntersectsClosedWater(live.Waypoints, live.WaypointIndex, live.GoalWorldPos);
             if (!solidChanged && !waterBlocksPath)
             {
                 live.RoutePublishRevision = navigation.GraphRevision;
             }
-            else if (routeBudget > 0 && navWorkBudget > 0)
+            else
             {
-                if (navigation.TryPlanRoute(live.WorldPos, live.GoalWorldPos, ref navWorkBudget, out TownNavRoute refreshed))
-                {
-                    routeBudget--;
-                    if (refreshed.Outcome == NavigationPathOutcome.Reached && refreshed.Waypoints.Length > 0)
-                    {
-                        live.Waypoints = refreshed.Waypoints;
-                        live.WaypointIndex = 0;
-                        live.RoutePublishRevision = navigation.GraphRevision;
-                        live.RouteSolidRevision = navigation.SolidGraphRevision;
-                        live.ConsecutiveFailures = 0;
-                    }
-                    else
-                    {
-                        // Avoid running a second PlanRoute for the same walker on the same update (#12696): retry on the next tick.
-                        live.ConsecutiveFailures++;
-                        if (live.ConsecutiveFailures >= MaxRouteFailures)
-                        {
-                            StuckRecoveries++;
-                            SettleAtGoal(live);
-                        }
+                if (routeBudget > 0 && navWorkBudget > 0)
+                    TryReplanInvalidatedWalker(live, ref routeBudget, ref navWorkBudget);
 
-                        return;
-                    }
+                if (live.State != TownPersonState.Walking)
+                    return;
+                if (live.RoutePublishRevision != navigation.GraphRevision)
+                {
+                    HoldWalker(live, dt);
+                    return;
                 }
             }
         }
@@ -1056,7 +1126,12 @@ internal sealed class TownPeopleSim
         {
             live.State = TownPersonState.Anchored;
             live.OccupiedDoorAnchor = null;
-            live.WorldPos = Grounded(live.GoalWorldPos.X, live.GoalWorldPos.Z);
+            // If an unreachable goal became flooded, settle dry where the resident stands rather than snapping into water (#12696 R12696-2).
+            Vector3 settlePos = navigation.IsWaterClosedAt(live.GoalWorldPos)
+                ? Grounded(live.WorldPos.X, live.WorldPos.Z)
+                : Grounded(live.GoalWorldPos.X, live.GoalWorldPos.Z);
+            live.WorldPos = settlePos;
+            live.GoalWorldPos = settlePos;
             live.SnappedToNav = navigation.Published;
             if (live.TargetAnchor.Kind == TownAnchorKind.Counter)
             {
