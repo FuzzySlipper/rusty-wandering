@@ -34,6 +34,12 @@ public sealed class WeatherDebugModule : IDebugCommandModule
     [DebugCommand("craft.weather.clear", Description = "Lifts every summoned front; the world's own weather stays.")]
     public string Clear() => weather.ClearSummoned();
 
+    [DebugCommand("craft.weather.map", Description = "Reads the Engine weather map status: land readiness, drawn hour, worker times, handed tracks, valley fog and local rain share.")]
+    public string Map() => weather.Bridge.StatusReadout();
+
+    [DebugCommand("craft.weather.ask", Description = "Asks the Engine weather map for the hill-shaped weather at world coordinates (x, z) at the current hour.")]
+    public string Ask(double x, double z) => weather.AskReadout(x, z);
+
     [DebugCommand("craft.snow.readout", Description = "Reads the snow where the player stands (#10068): its depth, frost, the air against freezing, what falls, and the kept cells.")]
     public string Snow() => snowSource().Readout();
 

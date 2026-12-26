@@ -68,8 +68,8 @@ public sealed partial class CraftSurviveProduct
         home.Set(homeAt);
     }
 
-    /// <summary>Summons a rain front at a world point so HorizonWeather draws its backdrop cloud body.</summary>
-    internal void SummonHorizonRain(double x, double z) => weather.Field.Summon(WeatherKinds.RainFront, x, z, weather.Hours);
+    /// <summary>Summons a distant glass storm at a world point so HorizonWeather draws its glowing backdrop cloud body (#12358).</summary>
+    internal void SummonHorizonStorm(double x, double z) => weather.Field.Summon(WeatherKinds.GlassStorm, x, z, weather.Hours);
 
     /// <summary>The player kills whoever is about.</summary>
     internal void KillAll()

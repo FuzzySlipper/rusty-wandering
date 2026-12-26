@@ -168,6 +168,59 @@ internal sealed class WeatherField
         }
     }
 
+    /// <summary>
+    /// Every front active at any point in [<paramref name="fromHours"/>, <paramref name="toHours"/>]
+    /// whose path comes within <paramref name="aroundMetres"/> (plus its own radius) of (<paramref name="x"/>, <paramref name="z"/>).
+    /// Pure C# query used to feed track histories (including the 16-hour lookback) to downstream consumers without coupling this field to the Engine.
+    /// </summary>
+    internal IEnumerable<WeatherFront> AliveBetween(double x, double z, double fromHours, double toHours, double aroundMetres)
+    {
+        if (toHours < fromHours) yield break;
+        for (int kindIndex = 0; kindIndex < Kinds.Count; kindIndex++)
+        {
+            WeatherKind kind = Kinds[kindIndex];
+            double cell = kind.SpawnCellMetres * Scale.Lengths;
+            double reach = kind.ReachMetres(Scale) + aroundMetres;
+            long lowX = (long)Math.Floor((x - reach) / cell), highX = (long)Math.Floor((x + reach) / cell);
+            long lowZ = (long)Math.Floor((z - reach) / cell), highZ = (long)Math.Floor((z + reach) / cell);
+            long firstSlot = (long)Math.Floor((fromHours - kind.LifeHours) / kind.SlotHours);
+            long lastSlot = (long)Math.Floor(toHours / kind.SlotHours);
+            for (long slot = firstSlot; slot <= lastSlot; slot++)
+            {
+                for (long cellX = lowX; cellX <= highX; cellX++)
+                {
+                    for (long cellZ = lowZ; cellZ <= highZ; cellZ++)
+                    {
+                        if (Front(new FrontKey(kindIndex, cellX, cellZ, slot)) is not WeatherFront front) continue;
+                        if (ReachesDuring(front, x, z, fromHours, toHours, aroundMetres)) yield return front;
+                    }
+                }
+            }
+        }
+
+        foreach (WeatherFront front in summoned)
+        {
+            if (ReachesDuring(front, x, z, fromHours, toHours, aroundMetres)) yield return front;
+        }
+    }
+
+    private static bool ReachesDuring(WeatherFront front, double x, double z, double fromHours, double toHours, double aroundMetres)
+    {
+        if (front.EndHours < fromHours || front.BirthHours > toHours) return false;
+        double start = Math.Max(front.BirthHours, fromHours);
+        double end = Math.Min(front.EndHours, toHours);
+        double reachOf = front.RadiusMetres + aroundMetres;
+        double reachSq = reachOf * reachOf;
+        for (double hour = start; ; hour += 1)
+        {
+            double sample = Math.Min(hour, end);
+            Vector2 centre = front.Centre(sample);
+            double dx = centre.X - x, dz = centre.Y - z;
+            if ((dx * dx) + (dz * dz) <= reachSq) return true;
+            if (sample >= end) return false;
+        }
+    }
+
     /// <summary>The front born at a lattice place, or null if none was: a seeded draw, then the kind's climate there.</summary>
     internal WeatherFront? Front(FrontKey key)
     {

@@ -372,50 +372,43 @@ internal sealed class DayNightSky : IDisposable
     private const float MurkFog = 8f, RainFog = 3f, CloudFog = 0.5f;
     private const float CloudAirShare = 0.6f, MurkAirShare = 0.8f, NightAir = 0.15f;
     private const float MurkFogFalloffMetres = 120f;
-    /// <summary>The cloud layer: coverage from fair to full with the cloud channel, drifting with the flow faster as the wind rises.</summary>
+    /// <summary>The cloud layer's appearance for the Engine's weather map (#12358): scale, drift, thickness, wisps and twilight colour.</summary>
     private const float CloudCoverageFloor = 0.25f, CloudCoverageSpan = 0.7f, CloudAppearsAbove = 0.02f;
     /// <summary>
     /// How fast the layer drifts (m/s): slow in still air, and a gale adds the rest. Kept well under real
     /// winds aloft, which read as racing across a game sky watched from the ground.
     /// </summary>
     private const float CloudDriftMetresPerSecond = 2.5f, WindDriftMetresPerSecond = 8f;
-    private const float CloudAltitudeMetres = 1500f, CloudScaleMetres = 600f, CloudDarkening = 0.4f;
-    /// <summary>Murk covers the sky like cloud, this much of it, tinted by the air at this brightness.</summary>
+    private const float CloudAltitudeMetres = 1500f, CloudScaleMetres = 1200f, CloudThicknessMetres = 1200f, CloudWisps = 0.4f, CloudDarkening = 0.4f;
+    /// <summary>Murk covers the sky like cloud, this much of it, tinted by the air at this brightness (fallback when the weather map is off).</summary>
     private const float MurkCloud = 1f, MurkCloudBrightness = 1.6f;
+    /// <summary>Standing-water puddle strength passed beside the Engine weather map's per-pixel wetness (#12358).</summary>
+    private const float WeatherMapPuddles = 0.45f;
     /// <summary>A clear sky: no cloud layer and no clouds pass.</summary>
     private static readonly CloudsRequest NoClouds = new(0f, Vector2.Zero, CloudAltitudeMetres, CloudScaleMetres, Vector3.One);
 
     /// <summary>The cloud layer's height: the base of every front's cloud, where its curtain on the horizon meets it (#9780).</summary>
     internal const float CloudBaseMetres = CloudAltitudeMetres;
 
-    private IReadOnlyList<CloudRegionRequest> wantedRegions = [];
-    private readonly HashSet<uint> placedRegions = [];
+    private bool weatherMapActive;
 
-    /// <summary>
-    /// The fronts' clouds (#9780): each a cloud region where it stands, so a storm on the horizon is
-    /// cloud in the sky's own layer, and the one overhead is the same cloud. They are replaced as the
-    /// fronts move, and lifted underground.
-    /// </summary>
-    internal void CloudRegions(IReadOnlyList<CloudRegionRequest> regions)
+    /// <summary>Whether the view is underground or on the map screen.</summary>
+    internal bool IsUnderground => underground;
+
+    internal bool IsOnMap => onMap;
+
+    private static readonly Vector3 DefaultOpenFogColor = new(0.52f, 0.58f, 0.64f);
+
+    /// <summary>Linear horizon fog colour passed as fallback ground-fog colour to the Engine weather map (#12358).</summary>
+    internal Vector3 OpenFogColor { get; private set; } = DefaultOpenFogColor;
+
+    /// <summary>Switches sky clouds and wetness between the Engine weather map (#12358) and local fallback (diagnostic overrides).</summary>
+    internal void SetWeatherMapActive(bool active)
     {
-        if (disposed) return;
-        wantedRegions = regions ?? throw new ArgumentNullException(nameof(regions));
-        PlaceRegions();
-    }
-
-    private void PlaceRegions()
-    {
-        IReadOnlyList<CloudRegionRequest> wanted = underground || onMap ? [] : wantedRegions;
-        HashSet<uint> keep = [];
-        foreach (CloudRegionRequest region in wanted)
-        {
-            engine.CameraView.SetCloudRegion(region);
-            keep.Add(region.Id);
-        }
-
-        foreach (uint stale in placedRegions.Where(id => !keep.Contains(id)).ToList()) engine.CameraView.RemoveCloudRegion(new(stale));
-        placedRegions.Clear();
-        placedRegions.UnionWith(keep);
+        if (disposed || active == weatherMapActive) return;
+        weatherMapActive = active;
+        ShowWetness();
+        Clouds(underground || onMap ? WeatherLook.Clear(weather.Flow) : weather);
     }
     /// <summary>
     /// What falls (rusty-engine #9742), by kind at full density: how many drops, how they fall (down,
@@ -448,7 +441,11 @@ internal sealed class DayNightSky : IDisposable
     /// glossy blotches whose reflections swam as the camera orbited.
     /// </summary>
     private void ShowWetness() =>
-        engine.CameraView.SetWetness(underground || onMap ? new WetnessRequest(0f, 0f) : new WetnessRequest(wetGround.Wetness, wetGround.Puddles, wetGround.Frozen));
+        engine.CameraView.SetWetness(underground || onMap
+            ? new WetnessRequest(0f, 0f)
+            : weatherMapActive
+                ? new WetnessRequest(0f, WeatherMapPuddles, wetGround.Frozen)
+                : new WetnessRequest(wetGround.Wetness, wetGround.Puddles, wetGround.Frozen));
 
     private (float Wetness, float Puddles, float Frozen) wetGround;
 
@@ -651,7 +648,6 @@ internal sealed class DayNightSky : IDisposable
         skyShadowAround = null;
         ShowWetness();
         ShowSnow();
-        PlaceRegions();
         Veil();
         Weathered();
         if (!below)
@@ -818,7 +814,6 @@ internal sealed class DayNightSky : IDisposable
         skyShadowAround = null;
         ShowWetness();
         ShowSnow();
-        PlaceRegions();
         Weathered();
         if (!open) return;
         engine.CameraView.SetSkyBackgroundBlend(new SkyBackgroundBlendRequest(panoramas[SkyPanorama.Day], panoramas[SkyPanorama.Night], 0f));
@@ -897,22 +892,39 @@ internal sealed class DayNightSky : IDisposable
     }
 
     /// <summary>
-    /// The cloud layer for the weather: its cover, drift and tint. A low sun warms it, less under a
-    /// heavy overcast that no light gets beneath.
+    /// The cloud layer for the weather: when the Engine's weather map is active (#12358), coverage, kind,
+    /// heights, darkness and rain shafts come from the map and this layer provides scale, drift, wisps and
+    /// twilight tint. Fallback coverage is used only when the map is inactive or a capture holds cloud cover.
     /// </summary>
     private void Clouds(WeatherLook w)
     {
+        if (underground || onMap)
+        {
+            engine.CameraView.SetClouds(NoClouds);
+            return;
+        }
+
         Vector2 flow = w.Flow.LengthSquared() > 0 ? w.Flow : Vector2.Normalize(WindDirection);
-        // The background is never fogged, so murk (fog, blown sand) veils the sky through the cloud layer, tinted by the air.
+        Vector2 drift = flow * (CloudDriftMetresPerSecond + (WindDriftMetresPerSecond * w.Wind));
+        if (weatherMapActive && heldCloud is null)
+        {
+            float glow = cloudGlow * (1f - (float)Smooth(w.Cloud, OvercastFrom, OvercastTo));
+            Vector3 tint = Vector3.Lerp(Vector3.One, cloudColour, glow);
+            if (w.Air != Vector3.Zero && w.Murk > 0f) tint = Vector3.Lerp(tint, w.Air * MurkCloudBrightness, w.Murk * 0.5f);
+            engine.CameraView.SetClouds(new CloudsRequest(0f, drift, CloudAltitudeMetres, CloudScaleMetres, tint,
+                CloudThicknessMetres, CloudKind.Cumulus, CloudTwilightDegrees) { Wisps = CloudWisps });
+            return;
+        }
+
+        // Fallback when the weather map is inactive (diagnostic overrides or held twilight captures).
         float cover = Math.Max(w.Cloud, MurkCloud * w.Murk);
-        Vector3 tint = Vector3.One * (1f - (CloudDarkening * w.Cloud));
-        float glow = underground || onMap ? 0f : cloudGlow * (1f - (float)Smooth(cover, OvercastFrom, OvercastTo));
-        tint *= Vector3.Lerp(Vector3.One, cloudColour, glow);
-        if (w.Air != Vector3.Zero) tint = Vector3.Lerp(tint, w.Air * MurkCloudBrightness, w.Murk);
+        Vector3 fallbackTint = Vector3.One * (1f - (CloudDarkening * w.Cloud));
+        float fallbackGlow = cloudGlow * (1f - (float)Smooth(cover, OvercastFrom, OvercastTo));
+        fallbackTint *= Vector3.Lerp(Vector3.One, cloudColour, fallbackGlow);
+        if (w.Air != Vector3.Zero) fallbackTint = Vector3.Lerp(fallbackTint, w.Air * MurkCloudBrightness, w.Murk);
         if (heldCloud is float held) cover = held;
-        // A clear layer still carries the tint: the fronts' cloud regions take it.
         engine.CameraView.SetClouds(new CloudsRequest(cover > CloudAppearsAbove ? Math.Min(1f, CloudCoverageFloor + (CloudCoverageSpan * cover)) : 0f,
-            flow * (CloudDriftMetresPerSecond + (WindDriftMetresPerSecond * w.Wind)), CloudAltitudeMetres, CloudScaleMetres, tint, 0f, CloudKind.Cumulus, CloudTwilightDegrees));
+            drift, CloudAltitudeMetres, CloudScaleMetres, fallbackTint, 0f, CloudKind.Cumulus, CloudTwilightDegrees));
     }
 
     /// <summary>A cloud cover held for captures instead of the weather's, or null.</summary>
@@ -1031,8 +1043,6 @@ internal sealed class DayNightSky : IDisposable
         engine.CameraView.SetFog(new(FogMode.Off, default, 0f, 0f, 0f));
         engine.CameraView.SetWind(new(WindDirection, 0f, 0f));
         engine.CameraView.SetClouds(NoClouds);
-        foreach (uint region in placedRegions) engine.CameraView.RemoveCloudRegion(new(region));
-        placedRegions.Clear();
         Falling = NoPrecipitation;
         engine.CameraView.SetPrecipitation(Falling);
         engine.CameraView.SetWetness(new WetnessRequest(0f, 0f));
@@ -1173,11 +1183,14 @@ internal sealed class DayNightSky : IDisposable
         // The far ground fades into the horizon of the sky behind it, blended as the sky is.
         Vector3 horizon = Vector3.Lerp(Panoramas[blend.From].Horizon, Panoramas[blend.To].Horizon, blend.Amount);
         // The weather's air greys the horizon toward the fronts' colour, darker by night, and thickens the fog.
+        // When the Engine weather map is active (#12358), fog banks and dawn valley fog are drawn as 3D ground fog
+        // by the map, so scene distance fog thickens only for sandstorm/glass haze and local rain sight closing.
         float airShare = Math.Min(1f, (CloudAirShare * w.Cloud) + (MurkAirShare * w.Murk));
         if (w.Air != Vector3.Zero) horizon = Vector3.Lerp(horizon, w.Air * (NightAir + ((1f - NightAir) * (float)daylight)), airShare);
-        float weatherThickening = 1f + (MurkFog * w.Murk) + (RainFog * w.Precipitation) + (CloudFog * w.Cloud);
+        float weatherThickening = 1f + (MurkFog * w.Murk) + (RainFog * w.Precipitation) + (weatherMapActive ? 0f : CloudFog * w.Cloud);
         float sky = Math.Clamp(open, 0f, 1f);
         horizon = Vector3.Lerp(new Vector3(UndergroundFog.R, UndergroundFog.G, UndergroundFog.B), horizon, sky);
+        OpenFogColor = horizon;
         Color fogColour = new(horizon.X, horizon.Y, horizon.Z, 1f);
         // The Engine refuses exponential fog of zero density, so a tuned-away horizon fog is fog off (#10015).
         engine.CameraView.SetFog(!horizonShown

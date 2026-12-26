@@ -76,6 +76,21 @@ internal sealed class WanderingOptions : IDisposable
         Description = "How much rain, snow, dust and glass falls on screen, and how strongly the glass storm ripples the view. Weather still acts on the game.",
     };
 
+    /// <summary>Strength of visual dawn fog in valleys after clear, still nights (0% = off, zero gameplay penalties, #12358).</summary>
+    internal static readonly RangeOption ValleyFog = new(
+        "valleyFog",
+        "Dawn valley fog",
+        minimum: 0f,
+        maximum: 100f,
+        step: 5f,
+        start: 100f)
+    {
+        Unit = "%",
+        Tab = PlayerOption.GameTab,
+        Group = "World",
+        Description = "How thick dawn fog grows in valleys after clear, still nights. Visual only, with no effect on travel or events. Set to 0% to turn it off.",
+    };
+
     /// <summary>Controller aim help strength for foes and world targets (0% = off, #12728).</summary>
     internal static readonly RangeOption AimHelp = new(
         "aimHelp",
@@ -106,13 +121,15 @@ internal sealed class WanderingOptions : IDisposable
     };
 
     /// <summary>All product-owned options declared on <see cref="PlayerOptions"/>.</summary>
-    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, AimHelp, HotbarMode];
+    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, ValleyFog, AimHelp, HotbarMode];
 
     private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["viewdistance"] = "viewDistance",
         ["groundcover"] = "groundCover",
         ["weathereffects"] = "weatherEffects",
+        ["valleyfog"] = "valleyFog",
+        ["dawnvalleyfog"] = "valleyFog",
         ["aimhelp"] = "aimHelp",
         ["hotbarmode"] = "hotbarMode",
         ["fieldofview"] = "fieldOfView",
@@ -154,6 +171,10 @@ internal sealed class WanderingOptions : IDisposable
     internal int GroundCoverMetres => (int)MathF.Round(options.Get(GroundCover));
 
     internal int WeatherEffectsPercent => (int)MathF.Round(options.Get(WeatherEffects));
+
+    internal int ValleyFogPercent => (int)MathF.Round(options.Get(ValleyFog));
+
+    internal float ValleyFogStrength => Math.Clamp(options.Get(ValleyFog) / 100f, 0f, 1f);
 
     internal int AimHelpPercent => (int)MathF.Round(options.Get(AimHelp));
 

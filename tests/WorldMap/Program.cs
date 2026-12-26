@@ -7,6 +7,11 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine.Testing;
 
+if (args is ["weather-map"])
+{
+    Check.Section("weather map hand-over and ridge rain-shadow (#12358)", WeatherMapChecks.Run);
+    return Check.Finish("WeatherMap");
+}
 if (args is ["residency-hold"])
 {
     Check.Section("chunks held for a shared hand-over", ResidencyHoldChecks.Run);
@@ -227,6 +232,7 @@ Check.Section("map palette", PaletteChecks.Run);
 Check.Section("erosion filter", ErosionFilterChecks.Run);
 Check.Section("erosion filter shelters the passes", () => ErosionFilterChecks.PassesAreSheltered(continent12345!));
 Check.Section("weather", WeatherChecks.Synthetic);
+Check.Section("weather map hand-over and ridge rain-shadow (#12358)", WeatherMapChecks.Run);
 Check.Section("weather over the player", WeatherChecks.HereFollowsTheClock);
 Check.Section("weather on a route", WeatherChecks.RouteForecastKeepsTheMarchPace);
 Check.Section("weather arrivals", WeatherChecks.EachFrontArrivesOnce);

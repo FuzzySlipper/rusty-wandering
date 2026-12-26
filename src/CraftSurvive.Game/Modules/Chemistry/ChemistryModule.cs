@@ -633,7 +633,7 @@ internal sealed class ChemistryModule : IProductModule
     /// </summary>
     private void Ambient(Vector3 player)
     {
-        EnvironmentChannels channels = weather.Field.Sample(player.X, player.Z, weather.Hours).Channels;
+        EnvironmentChannels channels = weather.LocalChannels;
         ChemistryAmbient ambient = ChemistryAmbient.From(channels.Cold, channels.Wind, channels.Precipitation, weather.Field.Flow(player.X, player.Z),
             snowCover(), settings.Ambient);
         if (applied is ChemistryAmbient last && !ambient.Differs(last))

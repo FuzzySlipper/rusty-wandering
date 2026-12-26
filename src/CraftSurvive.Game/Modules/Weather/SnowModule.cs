@@ -35,6 +35,7 @@ internal sealed class SnowModule : IProductModule
 
     private readonly ProductSaveSlot<IReadOnlyList<SnowCell>>? slot;
     private readonly WeatherField field;
+    private readonly Func<double, double, double, double>? rainShareAt;
     private readonly Func<double> hours;
     private readonly Func<Vector3> playerWorld;
     private readonly Action<double> depthChanged;
@@ -43,12 +44,15 @@ internal sealed class SnowModule : IProductModule
 
     /// <param name="depthChanged">Told the depth where the party stands, in metres, whenever it has moved.</param>
     /// <param name="here">The weather over the player now, as the weather owner keeps it (sampled again only as the clock or the player moves).</param>
+    /// <param name="rainShareAt">Optional hill-modulated precipitation share from the Engine weather map (#12358).</param>
     internal SnowModule(IEngineContext? engine, ProductStore? store, SaveIdentity identity, WeatherField field, Func<double> hours,
-        Func<Vector3> playerWorld, Func<EnvironmentSample> here, Action<double> depthChanged)
+        Func<Vector3> playerWorld, Func<EnvironmentSample> here, Action<double> depthChanged,
+        Func<double, double, double, double>? rainShareAt = null)
     {
         this.here = here ?? throw new ArgumentNullException(nameof(here));
         this.field = field ?? throw new ArgumentNullException(nameof(field));
-        Cover = new SnowCover(field);
+        this.rainShareAt = rainShareAt;
+        Cover = new SnowCover(field, rainShareAt);
         this.hours = hours ?? throw new ArgumentNullException(nameof(hours));
         this.playerWorld = playerWorld ?? throw new ArgumentNullException(nameof(playerWorld));
         this.depthChanged = depthChanged ?? throw new ArgumentNullException(nameof(depthChanged));
@@ -119,7 +123,7 @@ internal sealed class SnowModule : IProductModule
         EnvironmentSample sample = here();
         double air = Cover.Air(at.X, at.Z, now, sample);
         Air = air;
-        Falling = SnowCover.Snowfall(sample, air);
+        Falling = SnowCover.Snowfall(sample, air, rainShareAt?.Invoke(at.X, at.Z, now) ?? 1);
         bool freezing = air <= Water.Seasons.Freezing && Falling <= 0;
         double target = freezing ? 1 : 0;
         if (double.IsNaN(frostHours)) Frost = target;
@@ -157,8 +161,9 @@ internal sealed class SnowModule : IProductModule
         double now = hours();
         EnvironmentSample sample = field.Sample(at.X, at.Z, now);
         double air = Cover.Air(at.X, at.Z, now, sample);
+        double share = rainShareAt?.Invoke(at.X, at.Z, now) ?? 1;
         return string.Create(CultureInfo.InvariantCulture,
-            $"snow depth={Depth:F3}m frost={Frost:F2} frozen={frozenShare:F2} fresh={Fresh:F2} shown={Shown:F3}m fallen={Cover.FallenAt(at.X, at.Z, now):F3}m air={air:F3} freezing={Water.Seasons.Freezing:F2} season={Water.Seasons.At(now)} falling={SnowCover.Snowfall(sample, air):F2} ")
+            $"snow depth={Depth:F3}m frost={Frost:F2} frozen={frozenShare:F2} fresh={Fresh:F2} shown={Shown:F3}m fallen={Cover.FallenAt(at.X, at.Z, now):F3}m air={air:F3} freezing={Water.Seasons.Freezing:F2} season={Water.Seasons.At(now)} falling={SnowCover.Snowfall(sample, air, share):F2} ")
             + string.Create(CultureInfo.InvariantCulture,
             $"followMs={lastFollowMs:F3} worstFollowMs={worstFollowMs:F2} tellMs={lastTellMs:F2} worstTellMs={worstTellMs:F2} cells={Cover.Count} settled={Cover.Settled} steps={Cover.Stepped} stepMs={Cover.StepMs:F3} saved={savedHours:F1} restore={slot?.RestoreOutcome ?? "none"} saves={slot?.Saves ?? 0} failure={slot?.LastFailure ?? "none"}");
     }

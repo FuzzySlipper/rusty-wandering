@@ -15,16 +15,34 @@ internal readonly record struct WeatherLook(
     internal static WeatherLook Clear(Vector2 flow) => new(0, 0, 0, 0, 0, 0, Vector3.Zero, WeatherFall.None, 0, flow);
 
     /// <summary>The look of a sample: its channels, the cover-weighted colour of its fronts' air, and the strongest front's fall.</summary>
-    internal static WeatherLook From(EnvironmentSample sample, Vector2 flow)
+    internal static WeatherLook From(EnvironmentSample sample, Vector2 flow) =>
+        From(sample, sample.Channels, flow, engineDrawsFog: false);
+
+    /// <summary>
+    /// The look of a sample using hill-modulated <paramref name="localChannels"/> for rain/snow (#12358).
+    /// When <paramref name="engineDrawsFog"/> is true, fog banks are drawn by the Engine's 3D ground fog
+    /// rather than thickened into uniform scene distance fog, while sandstorm and glass-storm air haze stays intact.
+    /// </summary>
+    internal static WeatherLook From(EnvironmentSample sample, EnvironmentChannels localChannels, Vector2 flow, bool engineDrawsFog = false)
     {
         ArgumentNullException.ThrowIfNull(sample);
-        EnvironmentChannels c = sample.Channels;
+        EnvironmentChannels c = localChannels;
         Vector3 air = Vector3.Zero;
         float weight = 0;
+        double hazeMurk = engineDrawsFog ? 0d : c.Murk;
         foreach (FrontPresence over in sample.Fronts)
         {
-            air += over.Front.Kind.Air * (float)over.Cover;
-            weight += (float)over.Cover;
+            bool fogBank = engineDrawsFog && over.Front.Kind.Fall == WeatherFall.None;
+            if (!fogBank)
+            {
+                air += over.Front.Kind.Air * (float)over.Cover;
+                weight += (float)over.Cover;
+                if (engineDrawsFog)
+                {
+                    double contrib = Math.Clamp(over.Front.Kind.Channels.Murk * over.Cover, 0d, 1d);
+                    hazeMurk = 1d - ((1d - hazeMurk) * (1d - contrib));
+                }
+            }
         }
 
         WeatherFall fall = WeatherFall.None;
@@ -33,12 +51,17 @@ internal readonly record struct WeatherLook(
         {
             if (over.Front.Kind.Fall == WeatherFall.None) continue;
             fall = over.Front.Kind.Fall;
-            // Rain, snow and glitter fall as thickly as the precipitation; dust blows as thickly as the murk.
-            density = (float)(fall == WeatherFall.Dust ? c.Murk : c.Precipitation);
+            // Rain and snow fall at the hill-modulated local precipitation; glass stays on fronts; dust blows as thickly as front murk.
+            density = fall switch
+            {
+                WeatherFall.Dust => (float)sample.Channels.Murk,
+                WeatherFall.Glitter => (float)sample.Channels.Precipitation,
+                _ => (float)c.Precipitation,
+            };
             break;
         }
 
-        return new((float)c.Cloud, (float)c.Precipitation, (float)c.Murk, (float)c.Wind, (float)c.Cold, (float)c.Arcane,
+        return new((float)c.Cloud, (float)c.Precipitation, (float)hazeMurk, (float)c.Wind, (float)c.Cold, (float)c.Arcane,
             weight > 0 ? air / weight : Vector3.Zero, fall, density, flow);
     }
 

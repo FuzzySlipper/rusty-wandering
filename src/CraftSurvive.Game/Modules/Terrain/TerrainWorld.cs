@@ -313,6 +313,9 @@ internal sealed class TerrainWorld : IDisposable
 
     internal SpatialSession Session => session ?? throw new InvalidOperationException("Terrain spatial session is unavailable.");
 
+    /// <summary>The walking spatial session once <see cref="Start"/> has opened it, or null before then.</summary>
+    internal SpatialSession? ActiveSession => session;
+
     /// <summary>Darkens the overworld's surface vertices by the solid voxels around them (#9506 exploration).</summary>
     internal VoxelSceneReadout ConfigureVertexOcclusion(float strength)
     {

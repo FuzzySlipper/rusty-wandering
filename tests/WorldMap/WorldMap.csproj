@@ -54,6 +54,7 @@
     <Compile Include="$(ProductModules)Weather/WeatherKinds.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherFront.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherField.cs" LinkBase="Product" />
+    <Compile Include="$(ProductModules)Weather/WeatherMapBridge.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/WeatherHere.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/SnowCover.cs" LinkBase="Product" />
     <Compile Include="$(ProductModules)Weather/SnowCell.cs" LinkBase="Product" />

@@ -4,14 +4,17 @@ using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Weather;
 
 /// <summary>
-/// The owner of the world's weather (#9738, Den <c>design/weather-and-environment</c>): the field for
-/// this world, and the weather over the player, refreshed as the clock runs and the player moves.
-/// Map travel and presentation ask the field directly for other places and times. It saves nothing:
-/// the field follows from the seed, the map and the clock.
+/// The owner of the world's weather (#9738, #12358, Den <c>design/weather-and-environment</c>): the pure
+/// deterministic <see cref="WeatherField"/> for this world, paired with <see cref="WeatherMapBridge"/>
+/// handing front tracks (including the last 16 game hours) and coarse land heights to the Engine's weather map.
+/// Map travel, forecasts, arrivals, lake wind, river stage, and glass-storm harm stay on <see cref="Field"/>;
+/// local wetting, slippery ground, rain on fires, townspeople indoors, and visual sky/rain/fog/wet ground
+/// follow <c>engine.Weather</c> at the local spot.
 /// </summary>
 internal sealed class WeatherModule : IProductModule
 {
@@ -24,14 +27,10 @@ internal sealed class WeatherModule : IProductModule
 
     /// <summary>The look eases toward the weather's with this time constant, in game hours: conditions blend in over game minutes.</summary>
     private const double LookEaseHours = 0.25;
-    /// <summary>The ground wets as fast as the look eases, and dries over a couple of game hours once the rain stops.</summary>
-    private const double DryingHours = 2;
-    /// <summary>Puddles gather once the ground is this wet, and are as deep as it is wetter.</summary>
+    /// <summary>Puddles gather once diagnostic fallback wetness passes this threshold.</summary>
     private const float PuddlesAbove = 0.5f;
-    private float groundWetness;
     /// <summary>
-    /// Frozen ground (#10068): the wet stands still - nothing dries and no rain wets - and the puddles stand as ice; the
-    /// ground's own darkening is this share of its wetness, as ice is paler than wet earth.
+    /// Frozen ground (#10068): the wet stands still and puddles stand as ice; diagnostic fallback ground darkening is this share.
     /// </summary>
     private const float FrozenWetShare = 0.35f;
     /// <summary>
@@ -43,8 +42,10 @@ internal sealed class WeatherModule : IProductModule
     /// <summary>How much of the puddles is ice, 0 to 1.</summary>
     private float ice;
 
-    /// <summary>How wet the outdoor ground currently is (0 dry to 1 soaked), for footing and HUD (#11275).</summary>
-    internal float GroundWetness => groundWetness;
+    /// <summary>How wet the outdoor ground currently is at the player's spot (0 dry to 1 soaked), read from the Engine's weather map (#12358).</summary>
+    internal float GroundWetness => diagnosticOverride is EnvironmentChannels ov
+        ? Math.Clamp((float)ov.Precipitation, 0f, 1f)
+        : Math.Clamp(Bridge.CurrentAir.Wet, 0f, 1f);
 
     /// <summary>How much of the outdoor ground's puddles stand frozen (0..1), for footing (#11275).</summary>
     internal float FrozenPuddleShare => ice;
@@ -53,23 +54,31 @@ internal sealed class WeatherModule : IProductModule
     internal Func<bool> Freezing { get; set; } = static () => false;
 
     private readonly Func<WorldTime> clock;
+    private readonly Func<double> clockHoursPerSecond;
     private readonly Func<Vector3> playerWorld;
     private readonly Func<bool> inTheOpen;
     private readonly Func<bool> covered;
     private readonly DayNightSky sky;
     private readonly WeatherHere here;
+    /// <summary>A move farther than this between updates is a teleport or travel arrival: snap sky look and rebuild the near map immediately.</summary>
+    private const float TeleportSnapMetres = 200f;
     private EnvironmentChannels? diagnosticOverride;
     private double lookedHours = double.NaN;
+    private Vector2 presentedAt = new(float.NaN, float.NaN);
 
     /// <param name="inTheOpen">Whether the player is under the open sky: not in a dungeon, not under water.</param>
     /// <param name="covered">Whether something solid stands over the player's head: a roof, an overhang.</param>
-    internal WeatherModule(WorldMap map, DayNightSky sky, Func<WorldTime> clock, Func<Vector3> playerWorld,
-        Func<bool> inTheOpen, Func<bool> covered)
+    /// <param name="clockHoursPerSecond">Live game hours per presentation second (0 while paused/on map/in dialogue).</param>
+    internal WeatherModule(IEngineContext engine, WorldMap map, DayNightSky sky, Func<WorldTime> clock, Func<double> clockHoursPerSecond,
+        Func<Vector3> playerWorld, Func<bool> inTheOpen, Func<bool> covered, Func<SpatialSession?> walkingSession)
     {
+        ArgumentNullException.ThrowIfNull(engine);
         this.covered = covered ?? throw new ArgumentNullException(nameof(covered));
         Field = WeatherField.For(map ?? throw new ArgumentNullException(nameof(map)));
+        Bridge = new WeatherMapBridge(engine.Weather, Field, map, walkingSession ?? throw new ArgumentNullException(nameof(walkingSession)));
         this.sky = sky ?? throw new ArgumentNullException(nameof(sky));
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        this.clockHoursPerSecond = clockHoursPerSecond ?? throw new ArgumentNullException(nameof(clockHoursPerSecond));
         this.playerWorld = playerWorld ?? throw new ArgumentNullException(nameof(playerWorld));
         this.inTheOpen = inTheOpen ?? throw new ArgumentNullException(nameof(inTheOpen));
         here = new WeatherHere(Field, () => Hours, () =>
@@ -81,10 +90,37 @@ internal sealed class WeatherModule : IProductModule
 
     internal WeatherField Field { get; }
 
-    /// <summary>The weather over the player now: diagnostic channel override if active (#11666), else sampled from the live field.</summary>
+    internal WeatherMapBridge Bridge { get; }
+
+    /// <summary>The weather front sample over the player now: diagnostic channel override if active (#11666), else sampled from the pure field.</summary>
     internal EnvironmentSample Here => diagnosticOverride is EnvironmentChannels ov
         ? new EnvironmentSample(ov, EnvironmentEffects.Neutral, [])
         : here.Current;
+
+    /// <summary>Hill-modulated precipitation share at the player's current spot from <c>engine.Weather</c> (1.0 under diagnostic override).</summary>
+    internal double LocalRainShare => diagnosticOverride is not null
+        ? 1d
+        : double.IsFinite(Bridge.CurrentAir.RainShare)
+            ? Math.Clamp(Bridge.CurrentAir.RainShare, WeatherMapBridge.MinimumRainShare, WeatherMapBridge.MaximumRainShare)
+            : 1d;
+
+    /// <summary>
+    /// Channels at the player's spot with rain/snow precipitation modulated by the Engine's weather map (#12358).
+    /// Used by local gameplay rules that feel hills (rain on fires, townspeople indoors, falling precipitation).
+    /// </summary>
+    internal EnvironmentChannels LocalChannels => diagnosticOverride is EnvironmentChannels ov
+        ? ov
+        : WeatherMapBridge.ApplyHills(Here, LocalRainShare);
+
+    /// <summary>Hill-modulated channels at a specific world spot (e.g. an active town's centre for indoor sheltering, #12358).</summary>
+    internal EnvironmentChannels LocalChannelsAt(double x, double z) => diagnosticOverride is EnvironmentChannels ov
+        ? ov
+        : WeatherMapBridge.ApplyHills(Field.Sample(x, z, Hours), Bridge.RainShareAt(x, z, Hours));
+
+    /// <summary>Hill-modulated precipitation share for <see cref="SnowCover"/> cells on the near weather map (falling back to 1.0 beyond it, #12358).</summary>
+    internal double SnowRainShareAt(double x, double z, double hours) => diagnosticOverride is not null
+        ? 1d
+        : Bridge.RainShareAt(x, z, hours);
 
     internal EnvironmentChannels? DiagnosticOverride => diagnosticOverride;
 
@@ -96,12 +132,34 @@ internal sealed class WeatherModule : IProductModule
         Present();
     }
 
-    /// <summary>Re-evaluates sky and wetness presentation after a fast-forward sub-step advances <see cref="WorldClock"/> (#11666).</summary>
+    /// <summary>Updates the visual dawn valley fog strength (0 off .. 1 full, zero gameplay penalties, #12358).</summary>
+    internal void SetValleyFog(float strength)
+    {
+        Vector3 at = playerWorld();
+        Bridge.SetValleyFog(strength, at.X, at.Z, Hours, clockHoursPerSecond());
+    }
+
+    /// <summary>Re-evaluates sky and weather map after a fast-forward sub-step advances <see cref="WorldClock"/> (#11666).</summary>
     internal void RefreshForClock() => Present();
 
     /// <summary>
-    /// What the weather over the player does to them (#9741): its wetting, chill and harm, and whether
-    /// they are sheltered - under a roof or an overhang, or out of the open altogether (a dungeon).
+    /// Rebuilds the Engine's near weather map immediately after a clock jump (resting, map travel, waiting out a storm,
+    /// loading a save, or setting the hour) before the view opens again (#12358).
+    /// </summary>
+    internal void PrepareForJump()
+    {
+        double hours = Hours;
+        Vector3 at = playerWorld();
+        bool show = inTheOpen() && !sky.IsUnderground && !sky.IsOnMap && diagnosticOverride is null;
+        Bridge.PrepareAfterJump(at.X, at.Z, hours, clockHoursPerSecond(), show, sky.OpenFogColor);
+        lookedHours = double.NaN;
+        here.Fresh();
+        Present();
+    }
+
+    /// <summary>
+    /// What the weather over the player does to them (#9741, #12358): hill-modulated rain/snow wetting,
+    /// front-driven chill and glass-storm harm, and whether they are sheltered.
     /// </summary>
     internal WeatherExposure Exposure { get; private set; } = WeatherExposure.None;
 
@@ -112,6 +170,11 @@ internal sealed class WeatherModule : IProductModule
 
     public void Start()
     {
+        double hours = Hours;
+        Vector3 at = playerWorld();
+        bool show = inTheOpen() && !sky.IsUnderground && !sky.IsOnMap && diagnosticOverride is null;
+        Bridge.Start(at.X, at.Z, hours, clockHoursPerSecond(), show, sky.OpenFogColor);
+        lookedHours = double.NaN;
         here.Fresh();
         Present();
     }
@@ -123,47 +186,73 @@ internal sealed class WeatherModule : IProductModule
 
     public void Restart()
     {
-        lookedHours = double.NaN;
-        here.Fresh();
-        Present();
+        PrepareForJump();
     }
 
     public void Dispose()
     {
+        sky.SetWeatherMapActive(false);
+        Bridge.Dispose();
     }
 
     /// <summary>
-    /// The sky and what falls ease toward the weather over the player (#9740): a step of the way each
-    /// update by the game time passed, so a front blends in over game minutes and a long rest or a
-    /// journey arrives at the weather as it is.
+    /// Synchronizes the Engine's terrain-shaped weather map and eases local sky/lighting/precipitation cues
+    /// toward the weather over the player (#9740, #12358).
     /// </summary>
     private void Present()
     {
         bool open = inTheOpen();
-        EnvironmentEffects effects = Here.Effects;
+        double hours = Hours;
+        Vector3 at = playerWorld();
+        Vector2 hereAt = new(at.X, at.Z);
+        bool showMap = open && !sky.IsUnderground && !sky.IsOnMap && diagnosticOverride is null;
+        bool teleported = !float.IsNaN(presentedAt.X) && Vector2.Distance(hereAt, presentedAt) >= TeleportSnapMetres;
+        if (teleported)
+        {
+            Bridge.PrepareAfterJump(at.X, at.Z, hours, clockHoursPerSecond(), showMap, sky.OpenFogColor);
+            lookedHours = double.NaN;
+            here.Fresh();
+        }
+        else
+        {
+            Bridge.Sync(at.X, at.Z, hours, clockHoursPerSecond(), showMap, sky.OpenFogColor);
+        }
+        presentedAt = hereAt;
+        sky.SetWeatherMapActive(Bridge.Shown);
+
+        EnvironmentSample sample = Here;
+        EnvironmentEffects effects = diagnosticOverride is not null
+            ? EnvironmentEffects.Neutral
+            : WeatherMapBridge.ApplyHillsEffects(sample, LocalRainShare);
         // Shelter is the cover overhead, whatever the sky: a wet player under a roof dries as one under
         // cover after the rain has passed, not as one in the open.
         Exposure = new WeatherExposure(effects.Wetting, effects.Chill, effects.Harm, !open || covered());
-        double hours = Hours;
-        Vector3 at = playerWorld();
-        WeatherLook target = WeatherLook.From(Here, Field.Flow(at.X, at.Z));
-        if (diagnosticOverride is EnvironmentChannels ov && ov.Precipitation > 0d)
-            target = target with { Fall = ov.Cold >= 0.80d ? WeatherFall.Snow : WeatherFall.Rain, FallDensity = (float)ov.Precipitation };
+
+        EnvironmentChannels localChannels = diagnosticOverride is EnvironmentChannels ov
+            ? ov
+            : WeatherMapBridge.ApplyHills(sample, LocalRainShare);
+        WeatherLook target = WeatherLook.From(sample, localChannels, Field.Flow(at.X, at.Z), engineDrawsFog: Bridge.Shown);
+        if (Bridge.Shown)
+        {
+            // Keep lighting/grading/sun-shafts aligned with the Engine's hill-shaped cloud cover overhead.
+            target = target with { Cloud = Math.Clamp(Bridge.CurrentAir.Cover, 0f, 1f) };
+        }
+        else if (diagnosticOverride is EnvironmentChannels diag && diag.Precipitation > 0d)
+        {
+            target = target with { Fall = diag.Cold >= 0.80d ? WeatherFall.Snow : WeatherFall.Rain, FallDensity = (float)diag.Precipitation };
+        }
+
         frozen = Freezing();
         if (frozen && target.Fall == WeatherFall.Rain) target = target with { Fall = WeatherFall.Snow };
         double passed = double.IsNaN(lookedHours) ? double.PositiveInfinity : Math.Max(0, hours - lookedHours);
         float share = (float)(1 - Math.Exp(-passed / LookEaseHours));
         sky.Weather(sky.Look.Toward(target, share));
-        // The ground wets in rain and dries slowly after it (rusty-engine #9744 draws it).
-        float raining = target.Fall == WeatherFall.Rain ? target.FallDensity : 0f;
-        float dryShare = (float)(1 - Math.Exp(-passed / DryingHours));
-        // Frozen ground neither dries nor wets: the water stands as ice until it thaws.
-        if (!frozen)
-            groundWetness = raining >= groundWetness ? groundWetness + ((raining - groundWetness) * share) : groundWetness + ((raining - groundWetness) * dryShare);
+
         float iceShare = (float)(1 - Math.Exp(-passed / (frozen ? FreezeHours : ThawHours)));
         ice += ((frozen ? 1f : 0f) - ice) * iceShare;
-        float puddles = Math.Max(0f, (groundWetness - PuddlesAbove) / (1f - PuddlesAbove));
-        sky.Wetness(groundWetness * (1f + ((FrozenWetShare - 1f) * ice)), puddles, ice);
+        float wet = GroundWetness;
+        float puddles = Math.Max(0f, (wet - PuddlesAbove) / (1f - PuddlesAbove));
+        sky.Wetness(wet * (1f + ((FrozenWetShare - 1f) * ice)), puddles, ice);
         lookedHours = hours;
     }
 
@@ -174,16 +263,28 @@ internal sealed class WeatherModule : IProductModule
         EnvironmentSample now = diagnosticOverride is EnvironmentChannels ov
             ? new EnvironmentSample(ov, EnvironmentEffects.Neutral, [])
             : here.Fresh();
-        EnvironmentChannels c = now.Channels;
-        EnvironmentEffects e = now.Effects;
+        EnvironmentChannels c = diagnosticOverride is EnvironmentChannels diag ? diag : WeatherMapBridge.ApplyHills(now, LocalRainShare);
+        EnvironmentEffects e = diagnosticOverride is not null ? EnvironmentEffects.Neutral : WeatherMapBridge.ApplyHillsEffects(now, LocalRainShare);
+        WeatherAir air = Bridge.CurrentAir;
         return string.Create(CultureInfo.InvariantCulture,
             $"weather={now.Describe()} hours={Hours:F2} at={at.X:F0},{at.Z:F0} flow={Heading(Field.Flow(at.X, at.Z))} ")
             + string.Create(CultureInfo.InvariantCulture,
-            $"precipitation={c.Precipitation:F2} cloud={c.Cloud:F2} wind={c.Wind:F2} cold={c.Cold:F2} murk={c.Murk:F2} arcane={c.Arcane:F2} ")
+            $"precipitation={c.Precipitation:F2} rainShare={LocalRainShare:F2} mapRain={air.Rain:F2}mm/h cloud={c.Cloud:F2} wind={c.Wind:F2} cold={c.Cold:F2} murk={c.Murk:F2} arcane={c.Arcane:F2} ")
             + string.Create(CultureInfo.InvariantCulture,
             $"travelCost={e.TravelCost:F2} supplyUse={e.SupplyUse:F2} eventRisk={e.EventRisk:F2} wetting={e.Wetting:F2}/h chill={e.Chill:F2}/h harm={e.Harm:F2}/h sight={e.Sight:F2} ")
             + $"sheltered={Exposure.Sheltered} fronts={now.Fronts.Count} remembered={Field.Remembered} scale={Field.Scale.Lengths:F2} "
-            + string.Create(CultureInfo.InvariantCulture, $"look=cloud:{sky.Look.Cloud:F2},murk:{sky.Look.Murk:F2},fall:{sky.Look.Fall}@{sky.Look.FallDensity:F2} wetGround={groundWetness:F2} frozen={frozen} ice={ice:F2} falling={sky.Falling.Drops} underWater={sky.ViewSubmerged}");
+            + string.Create(CultureInfo.InvariantCulture, $"look=cloud:{sky.Look.Cloud:F2},murk:{sky.Look.Murk:F2},fall:{sky.Look.Fall}@{sky.Look.FallDensity:F2} wetGround={GroundWetness:F2} frozen={frozen} ice={ice:F2} falling={sky.Falling.Drops} underWater={sky.ViewSubmerged} mapDrawn={Bridge.Shown} valleyFog={Bridge.ValleyFogStrength:F2}");
+    }
+
+    internal string AskReadout(double x, double z)
+    {
+        double hours = Hours;
+        WeatherAir air = Bridge.AskAt(x, z, hours);
+        EnvironmentSample sample = Field.Sample(x, z, hours);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"ask at={x:F0},{z:F0} hours={hours:F2} front={sample.Describe()} frontPrecip={sample.Channels.Precipitation:F2} ")
+            + string.Create(CultureInfo.InvariantCulture,
+            $"rain={air.Rain:F2}mm/h rainShare={air.RainShare:F2} snow={air.Snow:F2} cover={air.Cover:F2} base={air.Base:F0}m top={air.Top:F0}m fog={air.Fog:F4} fogTop={air.FogTop:F0}m wind={air.Wind.X:F1},{air.Wind.Y:F1} temp={air.Temperature:F1}C wet={air.Wet:F2}");
     }
 
     /// <summary>The fronts within reach of the player: where, which way they go, how strong, and when they would arrive.</summary>
@@ -229,14 +330,14 @@ internal sealed class WeatherModule : IProductModule
         Vector3 at = playerWorld();
         Vector2 back = Field.Flow(at.X, at.Z) * (float)(upwindKilometres * MetresPerKilometre);
         WeatherFront front = Field.Summon(kind, at.X - back.X, at.Z - back.Y, Hours);
-        here.Fresh();
+        PrepareForJump();
         return string.Create(CultureInfo.InvariantCulture, $"summoned {kind.Name} {upwindKilometres:F1}km upwind, radius {front.RadiusMetres / MetresPerKilometre:F1}km; {Readout()}");
     }
 
     internal string ClearSummoned()
     {
         int cleared = Field.ClearSummoned();
-        here.Fresh();
+        PrepareForJump();
         return $"cleared {cleared} summoned front(s); {Readout()}";
     }
 

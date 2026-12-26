@@ -48,6 +48,9 @@ internal sealed class WorldConditionsModule : IProductModule
 
     internal bool IsNight => WorldClock.IsNight(state.DayFraction);
 
+    /// <summary>Raised whenever the clock is explicitly jumped (rest, waiting out a storm, set-hour, day-pass) rather than ticked normally (#12358).</summary>
+    internal event Action? ClockJumped;
+
     public void Start()
     {
         if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: WorldConditionsState saved })
@@ -98,6 +101,7 @@ internal sealed class WorldConditionsModule : IProductModule
         WorldTime time = WorldClock.Advance(state.Time, seconds);
         state = state with { Day = time.Day, DayFraction = time.DayFraction };
         Show(force: true);
+        if (seconds > 0d) ClockJumped?.Invoke();
         if (save) slot.Save(state);
     }
 
@@ -111,6 +115,7 @@ internal sealed class WorldConditionsModule : IProductModule
 
         state = state with { DayFraction = hour / 24d };
         Show(force: true);
+        ClockJumped?.Invoke();
         slot.Save(state);
         return Readout();
     }

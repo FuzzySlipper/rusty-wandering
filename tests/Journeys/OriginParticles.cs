@@ -67,13 +67,13 @@ internal static class OriginParticles
             }
 
             // Set midnight, place home past the far-field reach so its window lights live in the backdrop,
-            // and summon a distant rain front so HorizonWeather builds its backdrop cloud body.
+            // and summon a distant glass storm so HorizonWeather builds its glowing backdrop cloud body.
             created.Clear();
             updated.Clear();
             host.Call(_ =>
             {
                 game.SetNightAndHome(0d, new Vector2(-1900f, 0f));
-                game.SummonHorizonRain(20_000d, 0d);
+                game.SummonHorizonStorm(20_000d, 0d);
             });
             for (int i = 0; i < 600; i++)
             {

@@ -205,15 +205,23 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         BindBounds();
         sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition));
         conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui);
-        weather = new WeatherModule(worlds.Current.Map, sky, () => conditions.Time, () => player.WorldPosition,
+        weather = new WeatherModule(context.Engine, worlds.Current.Map, sky, () => conditions.Time,
+            () => OnTitle || paused || mapOpen || town.Open || simulationTime.Paused ? 0d : (24d / WorldClock.DaySeconds) * simulationTime.Scale,
+            () => player.WorldPosition,
             () => !player.InSeparateSpace && !player.HeadSubmerged,
-            () => terrain.CoveredAbove(frame.ToLocal(player.WorldEyePosition), ShelterReachMetres));
+            () => terrain.CoveredAbove(frame.ToLocal(player.WorldEyePosition), ShelterReachMetres),
+            () => terrain.ActiveSession);
+        conditions.ClockJumped += () =>
+        {
+            if (!mapOpen) weather.PrepareForJump();
+        };
         snow = new SnowModule(context.Engine, store, terrain.SaveIdentity, weather.Field, () => weather.Hours, () => player.WorldPosition,
             () => weather.Here, depth =>
             {
                 terrain.SetSnow((float)depth);
                 sky.Snow(SnowModule.CoverOf(depth));
-            });
+            },
+            weather.SnowRainShareAt);
         weather.Freezing = () => snow.Air <= Modules.Water.Seasons.Freezing;
         riverStage = new Modules.Water.RiverStageModule(worlds.Current.Map, () => weather.Hours, terrain.RefreshWater,
             new Modules.Water.RiverStageStore(context.Engine, store, terrain.SaveIdentity));
@@ -367,8 +375,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => player.ViewCamera, () => !player.InSeparateSpace && terrain.Caves.Below < TerrainWorld.FarReachesHiddenBelow,
             () => terrain.ViewDistanceChunks * (double)FarField.ChunkMetres, sky.Horizon, () => terrain.Caves.HoldsSurface)
         {
-            Weather = new HorizonWeather(context.Engine, worlds.Current.Map, weather.Field, () => weather.Hours, () => player.WorldPosition,
-                world => { System.Numerics.Vector3 local = frame.ToLocal(world.X, 0, world.Y); return new System.Numerics.Vector2(local.X, local.Z); }, sky.CloudRegions)
+            Weather = new HorizonWeather(context.Engine, worlds.Current.Map, weather.Field, () => weather.Hours, () => player.WorldPosition)
             {
                 Daylight = () => double.IsNaN(sky.Daylight) ? 1 : sky.Daylight,
             },
@@ -518,6 +525,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain.GroundCoverMetres = options.GroundCoverMetres;
         player.FarDistance = Math.Max(PlayerConstants.CameraFarDistance, FarField.FarthestMetres(viewDistance));
         sky.Options(options.WeatherEffectsPercent / 100f, (float)viewDistance / FarField.DefaultRadiusChunks);
+        weather.SetValleyFog(options.ValleyFogStrength);
         if (lifecycle == ProductLifecycleState.Running)
             player.RefreshPublishedState();
     }
@@ -1453,7 +1461,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             IsNight: isNight,
             Raining: look.Fall == WeatherFall.Rain,
             Snowing: look.Fall == WeatherFall.Snow,
-            Precipitation: sample.Channels.Precipitation,
+            Precipitation: weather.LocalChannels.Precipitation,
             SiteSeed: siteSeed);
     }
 

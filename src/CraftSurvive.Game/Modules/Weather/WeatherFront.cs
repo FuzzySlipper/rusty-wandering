@@ -16,7 +16,7 @@ internal sealed class WeatherFront
     /// <summary>A front grows over this share of its life and fades over the last <see cref="FadingShare"/>.</summary>
     private const double GrowingShare = 0.2, FadingShare = 0.3;
     /// <summary>Full strength inside this share of the radius, falling smoothly to nothing at the edge.</summary>
-    private const double CoreShare = 0.6;
+    internal const double CoreShare = 0.6;
 
     private readonly double[] trackX, trackZ, sustain;
 

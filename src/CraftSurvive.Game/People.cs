@@ -171,7 +171,7 @@ public sealed partial class CraftSurviveProduct
             active,
             ResolvePeople,
             conditions.Time,
-            weather.Here.Channels,
+            active is not null ? weather.LocalChannelsAt(active.Frame.X, active.Frame.Z) : weather.LocalChannels,
             player.WorldFeetPosition,
             collisionRevision,
             deltaSeconds,

@@ -251,6 +251,7 @@ public sealed partial class CraftSurviveProduct
         sky.Underground(false, WorldConditionsState.Fresh.Time);
         sky.Map(true);
         mapOpen = true;
+        weather.RefreshForClock();
         // The party and the sled's hitch are settled first, so the map draws the places as they now stand.
         SyncPartyToPlayer();
         AskAgain();
@@ -265,6 +266,8 @@ public sealed partial class CraftSurviveProduct
         sky.Map(false);
         sky.Underground(dungeons.State == DungeonState.Inside, conditions.Time);
         sky.Submerged(player.HeadSubmerged);
+        // Rebuild the near weather map for the post-travel clock and position before the first-person view opens (#12358).
+        weather.PrepareForJump();
         if (observerCamera.Active) observerCamera.ActivateIfRunning();
         else player.ActivateCamera();
         PublishAppearanceSnapshot();

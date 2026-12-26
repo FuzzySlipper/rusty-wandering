@@ -45,10 +45,19 @@ internal sealed class SnowCover
     private const double HoursPerDay = 24;
 
     private readonly WeatherField field;
+    private readonly Func<double, double, double, double>? rainShareAt;
     private readonly Dictionary<(int X, int Z), Cell> cells = [];
     private long settled, stepped, steppedTicks;
 
-    internal SnowCover(WeatherField field) => this.field = field ?? throw new ArgumentNullException(nameof(field));
+    /// <param name="rainShareAt">
+    /// Optional hill-modulated precipitation share (<c>x, z, hours -&gt; share</c>) from the Engine's near weather map (#12358).
+    /// Null (or distant cells beyond the near map) falls back cleanly to 1.0 (unmodified fronts).
+    /// </param>
+    internal SnowCover(WeatherField field, Func<double, double, double, double>? rainShareAt = null)
+    {
+        this.field = field ?? throw new ArgumentNullException(nameof(field));
+        this.rainShareAt = rainShareAt;
+    }
 
     private sealed class Cell(double depth, double hours, double touched)
     {
@@ -77,14 +86,15 @@ internal sealed class SnowCover
     internal double Air(double x, double z, double hours, EnvironmentSample sample) =>
         field.Ground(x, z).Sample.Temperature + Seasons.Offset(hours) - (FrontChill * sample.Channels.Cold);
 
-    /// <summary>How much snow falls at a place, 0..1 of full precipitation: a snow front's, or any front's once the air freezes.</summary>
-    internal static double Snowfall(EnvironmentSample sample, double air)
+    /// <summary>How much snow falls at a place, 0..1 of full precipitation: a snow front's, or any front's once the air freezes, modulated by <paramref name="rainShare"/>.</summary>
+    internal static double Snowfall(EnvironmentSample sample, double air, double rainShare = 1)
     {
+        double share = double.IsFinite(rainShare) ? Math.Max(0, rainShare) : 1;
         double falling = 0;
         foreach (FrontPresence presence in sample.Fronts)
         {
             if (presence.Front.Kind.Fall == WeatherFall.Snow || (presence.Front.Kind.Fall == WeatherFall.Rain && air <= Seasons.Freezing))
-                falling += presence.Front.Kind.Channels.Precipitation * presence.Cover;
+                falling += presence.Front.Kind.Channels.Precipitation * presence.Cover * share;
         }
 
         return Math.Clamp(falling, 0, 1);
@@ -226,7 +236,8 @@ internal sealed class SnowCover
             double dt = Math.Min(most, hours - cell.Hours), mid = cell.Hours + (dt / 2);
             EnvironmentSample sample = field.Sample(x, z, mid);
             double air = Air(x, z, mid, sample);
-            double falling = Snowfall(sample, air) * DepthPerHour * dt;
+            double share = rainShareAt?.Invoke(x, z, mid) ?? 1;
+            double falling = Snowfall(sample, air, share) * DepthPerHour * dt;
             double laid = Math.Min(falling, Math.Max(0, MostDepth - cell.Depth));
             double warmth = Math.Max(0, air - Seasons.Freezing);
             double sun = air > Seasons.Freezing - SunMeltBelow ? SunMeltPerHour * WorldClock.Daylight(Fraction(mid)) * (1 - sample.Channels.Cloud) : 0;
