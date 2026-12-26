@@ -2,10 +2,10 @@
   <PropertyGroup>
     <!-- The one Engine SDK/runtime pair pin. `rusty install` installs it;
          only `rusty update` changes it. -->
-    <RustyEnginePackageVersion>0.1.0-dev.8f59179b0910</RustyEnginePackageVersion>
+    <RustyEnginePackageVersion>0.1.0-dev.937f7a62fb64</RustyEnginePackageVersion>
     <!-- The Rusty Worlds release, built for exactly that Engine: the three lines move together, copied from its release page. -->
-    <WorldsVersion>0.1.26-dev</WorldsVersion>
-    <WorldsSha256>b0d9f488e26b2c964f58288153a03daa9adae5856208924a697668d95ffc2df2</WorldsSha256>
+    <WorldsVersion>0.1.31-dev</WorldsVersion>
+    <WorldsSha256>ae4132a2b3592ceae87c84bfba3611451926e1db825c2f78867ae1bfa549d639</WorldsSha256>
     <!-- The land is from a newer release than the rest: it needs no Engine. These two lines move together too, copied from its page. -->
     <WorldsLandVersion>0.1.30-dev</WorldsLandVersion>
     <WorldsLandSha256>b9d0d75769c9cc4f62631fbdf4fbf9f915d8f7d03a41442e3277e1f955b4308d</WorldsLandSha256>
