@@ -1,0 +1,49 @@
+{
+  "title": "Wandering Years · MetaHuman tailoring study",
+  "characters": {
+    "botanist": {
+      "source": "authoring/assets/characters/wy_botanist_f/parahuman.json",
+      "armRaiseDegrees": 17.5,
+      "finish": [
+        "Seat the bun 21 mm forward and 4 mm higher.",
+        "Blend the skirt and lining weights across both legs below the hips and preserve the draped pose. Cull covered leg triangles inside the skirt between 176 and 846 mm above the soles.",
+        "Shorten the Studio walk for a long skirt. Scale leg raise, knee bend, ankle bend and pelvis height by 0.66, elbow bend and arm direction by 0.82 and arm raise by 0.76 plus 6.6 degrees."
+      ]
+    },
+    "drover": {
+      "source": "authoring/assets/characters/wy_drover_m/parahuman.json",
+      "armRaiseDegrees": 18.5,
+      "finish": [
+        "Use the belt for fitting and omit it under the closed waistcoat. Draw in the flared corners of the waistcoat and lining at the hips."
+      ]
+    },
+    "factor": {
+      "source": "authoring/assets/characters/wy_factor_m/parahuman.json",
+      "armRaiseDegrees": 20,
+      "finish": [
+        "Leave the slouch hat off for the portrait. Tuck the shirt and lining into the trousers at the belt."
+      ]
+    }
+  },
+  "tools": {
+    "rusty-parahuman": "437b82a",
+    "asset-studio": "2a112e7 plus local Studio work on hair, shoulders and cloth",
+    "drape": "nedo-web-sim 0.7.0",
+    "paint": "Parahuman Brushwork, 2048 skin and 1024 base cloth"
+  },
+  "files": {
+    "mpfb.glb": "Rust Medium export of the source with the Wandering overlay and townsfolk clip skeleton.",
+    "identity.character.json": "MetaHuman Face Study snapshot selected by eye from the character concept. Slot A supplies both MetaHuman versions.",
+    "refit.recipe.json": "Rust Medium recipe for the existing wardrobe. Load rusty-parahuman data with content/game/people/parahuman/overlay and then refit-overlay. The face uses the fitted skin atlas.",
+    "refit.glb": "Rust assembly with the fitted MetaHuman body and the original garment textures, tints and catalog attachments.",
+    "atelier.outfit.json": "Input to the Studio fitting study with identity.character.json. The solve field records the NeDO settings. Apply the drape before cutting linings and tailored pieces and running the painter.",
+    "settled.json.gz": "The drape field holds the bind-space NeDO result for this body and cut.",
+    "atelier.glb": "Finished Studio study mesh with brushwork and motion. The full-detail fit, drape, painted materials and finishing edits are baked here. The ordinary outfit exporter alone does not apply all these steps.",
+    "Wandering-Years.html": "Self-contained comparison viewer. The two Rust exports use the same townsfolk poses. The new outfits use Studio poses and skinned cloth."
+  },
+  "atelier": {
+    "stance": "Studio standing-idle at 0.15 seconds with 8 degrees arm direction and 4 degrees leg spread and ankle tilt. Use a separate convex collision hull per shoe during draping.",
+    "paint": "Use recipe skin tones and eye colors. Project painted irises and sclera onto the fitted eyeballs. Omit modeled brows over painted brows.",
+    "assets": "The viewer, images, settled drapes, fitted overlay and GLBs are working assets restored by authoring/tools/assets-sync.sh pull."
+  }
+}

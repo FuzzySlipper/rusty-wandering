@@ -1,0 +1,111 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.top": "shirt",
+    "outfit.neckline": "standing",
+    "outfit.neckDepth": 0.012,
+    "outfit.neckWidth": 0.004,
+    "outfit.hemLength": -0.135,
+    "outfit.sleeveLength": 1.1,
+    "outfit.hemFlare": 0.02,
+    "outfit.bottom": "trousers",
+    "outfit.armor": "none",
+    "outfit.belt": "cinched",
+    "outfit.cloak": "coat",
+    "outfit.shoes": "tall-boots",
+    "outfit.topColor": "#cebfa2",
+    "outfit.bottomColor": "#997c50",
+    "outfit.shoeColor": "#372822",
+    "outfit.accentColor": "#37271d",
+    "outfit.bootHeight": 1.02,
+    "outfit.bootCuffHeight": 0.08,
+    "outfit.bootFlare": 0.06,
+    "outfit.fit": 0.63,
+    "outfit.fullness": 0.42,
+    "style.skinTone": "#b98261",
+    "style.eyeColor": "#536052",
+    "style.hairStyle": "side-parted",
+    "style.hairColor": "#514638",
+    "style.facialHair": "none",
+    "outfit.buttons": "brass",
+    "outfit.lapels": "notched",
+    "outfit.facing": "velvet",
+    "outfit.cuffs": "turned",
+    "outfit.breast": "double",
+    "outfit.pockets": "flaps",
+    "outfit.clothThickness": 2,
+    "outfit.outerThickness": 9,
+    "outfit.cloakColor": "#3f4025",
+    "outfit.trouserLegs": "tucked",
+    "style.hairRecede": 0.32,
+    "style.hairVolume": 0.48
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 214,
+    "dials": {
+      "contrast": 1.04,
+      "form": 0.81,
+      "breaks": 1.12,
+      "flush": 0.8,
+      "freckles": 0.2,
+      "age": 1.05,
+      "brows": 0.85,
+      "stubble": 0.5,
+      "folds": 1.1,
+      "wear": 0.23,
+      "dirt": 0.13
+    },
+    "garments": {
+      "coat": {
+        "print": {
+          "motif": "tweed",
+          "size": 27,
+          "color": "#515032",
+          "second": "#353621"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "front",
+              "lapel",
+              "pocket"
+            ],
+            "width": 12,
+            "inset": 0,
+            "color": "#2e311d",
+            "second": "#ac8551"
+          },
+          {
+            "motif": "lines",
+            "edges": [
+              "cuff"
+            ],
+            "width": 21,
+            "inset": 8,
+            "color": "#362d23",
+            "second": "#c29757"
+          }
+        ]
+      },
+      "bottom": {
+        "print": {
+          "motif": "pinstripe",
+          "size": 23,
+          "color": "#806339",
+          "second": "#967942"
+        }
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "wool",
+    "looseness": 0.52,
+    "layerClearanceMm": 8
+  }
+}
