@@ -159,7 +159,7 @@ internal sealed class ChemistryCasting : IProductModule
             }
         }
 
-        last = chemistry.Cast(new FormulaTool(formula, chemistry.Pack), target);
+        last = chemistry.CastFormula(formula, target);
         Publish();
         return last;
     }

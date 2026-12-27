@@ -76,6 +76,9 @@ internal sealed class CastWatch
     /// <summary>The caster adds each operation it lands here, before the step (<see cref="Caster.Advance"/>).</summary>
     internal List<CastOperation> Landed { get; } = [];
 
+    /// <summary>Whether any cast region, front, or pending visual is still being watched.</summary>
+    internal bool Watching => regions.Count > 0 || fronts.Count > 0 || landings.Count > 0 || sparks.Count > 0 || marked;
+
     /// <summary>Notes what landed before this step and what its discharges and fronts reached.</summary>
     internal void Stepped(ChemistryField field, double now)
     {

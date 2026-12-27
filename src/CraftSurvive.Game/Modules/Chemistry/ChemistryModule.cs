@@ -16,25 +16,64 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 namespace CraftSurvive.Game.Modules.Chemistry;
 
 /// <summary>
-/// The fast, local layer of the world's elements around the player (#10293): heat, moisture, smoke and fuel in
-/// 1 m cells, stepped by the rusty-chemistry kernel. It owns only its field. It reads the terrain, the water and
-/// the weather (as ambient), writes burnt ground back through the terrain's own edits within a budget, and shows
-/// burning cells as fires. Casts (#10529) land on it through its caster, on field time, and its quantity overlay draws
-/// one quantity at a time. Nothing of the field is saved: what lasts is what it wrote into the terrain.
+/// Owns world fire simulation on the Engine's <c>engine.Fire</c> service (#12405) and retains the <c>rusty-chemistry</c>
+/// kernel lazily for Bagua hexagram casting (#10529) and its non-fire quantities (<c>charge</c>, <c>gust</c>, <c>bind</c>,
+/// <c>moisture</c>, <c>heat</c>, <c>smoke</c>) alone.
+/// <list type="bullet">
+/// <item>Grass, trees (<see cref="BlockId.TreeCore"/>), timber houses (<see cref="BlockId.Log"/>, <see cref="BlockId.Planks"/>)
+/// and glass windows (<see cref="BlockId.Glass"/>) burn on <c>engine.Fire</c> with weather wind, rain, and snow damping;</item>
+/// <item>Burnt changes write back to <see cref="TerrainWorld"/> under the overlay edit-budget reserve via
+/// <see cref="FireWriteBack"/> and heal over days through <see cref="BurnScars"/> (save format unchanged);</item>
+/// <item>Visuals run on GPU <see cref="FirePresentation"/> plus lightweight projected char/ember decals (<see cref="GrassFireLook"/>);</item>
+/// <item>The <c>rusty-chemistry</c> kernel runs zero fire rules and loads/steps only while Bagua casts or an overlay are active.</item>
+/// </list>
 /// </summary>
 internal sealed class ChemistryModule : IProductModule
 {
     private const int CellsPerChunk = ChemistryField.ChunkSize * ChemistryField.ChunkSize * ChemistryField.ChunkSize;
+    private const int ChunkShift = 4;
+    private const int TileSide = 16;
+    private const int TileColumns = TileSide * TileSide;
 
-    /// <summary>The shipped formula the ignite command casts: a lit torch held to the ground.</summary>
-    private const string IgniteFormula = "torch";
-
-    /// <summary>Burnt cells waiting for a write; beyond this the oldest are dropped, and their scar is not kept.</summary>
+    /// <summary>Burnt cells waiting for a terrain write; beyond this the oldest are dropped.</summary>
     private const int MostWaiting = 4096;
 
-    /// <summary>Chunk columns whose surface band is kept; past this the kept bands are forgotten and read again.</summary>
+    /// <summary>Chunk columns whose surface band is cached for the lazy casting field.</summary>
     private const int MostBands = 1024;
 
+    /// <summary>Height range scanned above/below recipe surface when igniting a world column (catches grass, trees, and houses).</summary>
+    private const int IgniteSearchAbove = 16;
+    private const int IgniteSearchBelow = 4;
+
+    /// <summary>Torch and initial flare parameters for <see cref="IgniteAt"/>.</summary>
+    private const float IgniteTorchWatts = 35_000f;
+    private const double IgniteTorchSeconds = 5.0;
+    private const float IgniteFlareJoules = 45_000f;
+    private static readonly Vector3 IgniteFlareHalf = new(0.6f, 0.6f, 0.6f);
+
+    /// <summary>Most non-resident open-ground tiles sampled from the recipe per update, keeping updates spike-free.</summary>
+    private const int MaxRecipeTilesPerUpdate = 2;
+
+    /// <summary>Water depth (mm) splashed on active open-air burning spots when fresh snow cover suddenly arrives.</summary>
+    private const float SnowArrivalWetMm = 1.2f;
+    private static readonly Vector3 SnowWetHalf = new(1.0f, 1.0f, 1.0f);
+
+    // Bridge scaling from Bagua/Formula casts into engine.Fire.
+    private const float CastHeatWattsPerRate = 8f;
+    private const float CastTorchMinWatts = 15_000f;
+    private const float CastTorchMaxWatts = 50_000f;
+    private const double CastTorchMinSeconds = 1.5;
+    private const double CastTorchMaxSeconds = 8.0;
+    private const float CastFlareJoules = 90_000f;
+    private const float CastLightningJoules = 120_000f;
+    private const float CastWetMinMm = 1.5f;
+    private const float CastWetMaxMm = 4.0f;
+
+    /// <summary>Running mean retention for update cost readouts.</summary>
+    private const double StepCostKept = 0.9;
+    private const double WorstUpdateKept = 0.995;
+
+    private readonly IEngineContext engine;
     private readonly TerrainWorld terrain;
     private readonly WeatherModule weather;
     private readonly WorldFrame frame;
@@ -51,10 +90,41 @@ internal sealed class ChemistryModule : IProductModule
     private readonly QuantityOverlay overlay;
     private readonly CastWatch watch;
     private readonly CastLook castLook;
-    private readonly int burntMaterial, heatQuantity, smokeQuantity, moistureQuantity;
-    private float playerGroundMoisture;
+    private readonly int moistureQuantity;
 
-    /// <summary>Cached chemistry moisture (0..1) of the ground cell beneath the player's stance-aware feet, sampled safely between worker steps (#11275).</summary>
+    // Engine fire state.
+    private Fire? engineFire;
+    private SpatialSession? fireSession;
+    private FirePace firePace = FirePace.Wandering;
+    private WorldFireWeather? appliedFireWeather;
+    private Vector3? windOverride;
+    private readonly List<ActiveTorch> activeTorches = [];
+    private ulong nextTorchId = 1;
+    private double fireTimeSeconds;
+    private double sinceFireWeather;
+    private readonly float[] tileHeights = new float[TileColumns];
+    private readonly uint[] tileSlots = new uint[TileColumns];
+    private readonly uint[] tileCovers = new uint[TileColumns];
+    private readonly Queue<(VoxelAddress Cell, FireWriteBackRule Rule)> waiting = [];
+
+    // Lazy Bagua casting field state (zero fire simulation; active only during casts or quantity overlay).
+    private readonly ushort[] chunkMaterials = new ushort[CellsPerChunk], chunkBlocks = new ushort[CellsPerChunk];
+    private readonly Dictionary<(int X, int Z), SurfaceBand> bands = [];
+    private readonly StepHandoff<CastStepResult> handoff = new();
+    private ChemistryField field;
+    private ChemistryAmbient? appliedCastAmbient;
+    private bool castingActive;
+    private bool inline;
+    private double owed, sinceCastAmbient, sinceWrite, castStepMilliseconds;
+    private float playerGroundMoisture;
+    private long written, dropped, refused;
+    private string lastRefusal = "none";
+    private (long Step, Dictionary<Cell, float[]> Kept)? changesFrom;
+    private double updateMilliseconds, worstUpdateMilliseconds;
+    private readonly List<string> lastLoads = [];
+    private Deferral loadDeferral;
+
+    /// <summary>Cached chemistry moisture (0..1) of the ground cell beneath the player's stance-aware feet (#11275).</summary>
     internal float PlayerGroundMoisture => playerGroundMoisture;
 
     /// <summary>Maps stance-aware player feet to the chemistry ground cell beneath them (#11275).</summary>
@@ -63,36 +133,32 @@ internal sealed class ChemistryModule : IProductModule
         (long x, long y, long z) = PlayerFooting.UnderfootCell(feet);
         return new Cell((int)x, (int)y, (int)z);
     }
-    private readonly ushort[] chunkMaterials = new ushort[CellsPerChunk], chunkBlocks = new ushort[CellsPerChunk];
 
-    /// <summary>A chemistry chunk is a terrain chunk: 16 cells, so a cell's chunk is its coordinate shifted by four.</summary>
-    private const int ChunkShift = 4;
-    private readonly Queue<(Cell Cell, WriteBackSetting Rule)> waiting = [];
-    private readonly Dictionary<(int X, int Z), SurfaceBand> bands = [];
-    private ChemistryField field;
-    private ChemistryAmbient? applied;
-    private HashSet<(int X, int Z)> burningColumns = [];
-    private readonly StepHandoff<StepResult> handoff = new();
-    private bool inline;
-
-    /// <summary>For comparison (#10384): whether the update waits for its own steps, as the field stepped before the worker.</summary>
-    internal string SetInline(bool on)
+    private enum UpdatePart
     {
-        inline = on;
-        return $"chemistry steps {(on ? "on the update (inline)" : "on the worker")}";
+        Fire,
+        Take,
+        Follow,
+        Write,
+        Reload,
+        Look,
+        Overlay,
     }
-    private double owed, sinceAmbient, sinceWrite, stepMilliseconds;
-    private long written, dropped, refused;
-    private string lastRefusal = "none";
-    private (long Step, Dictionary<Cell, float[]> Kept)? changesFrom;
+
+    private readonly double[] worstPart = new double[Enum.GetValues<UpdatePart>().Length];
+    private readonly double[] lastPart = new double[Enum.GetValues<UpdatePart>().Length];
+
+    private readonly record struct ActiveTorch(ulong Id, Vector3 WorldPosition, double ExpiresAt);
+
+    private sealed record CastStepResult(CastSeen Seen, double Milliseconds);
 
     /// <param name="snowCover">The snow cover's share of the ground where the player stands, 0..1.</param>
-    /// <param name="fogVolumes">Tells the sky the fire's smoke stands in the open world as fog volumes, or no longer does.</param>
+    /// <param name="fogVolumes">Tells the sky whether outdoor fog volumes stand in the open world.</param>
     /// <param name="store">Where the scars' ledger is saved.</param>
     internal ChemistryModule(IEngineContext engine, ProductContent content, ProductStore store, TerrainWorld terrain, WeatherModule weather,
         WorldFrame frame, Func<Vector3> playerWorld, Func<Vector3> playerFeet, Func<bool> away, Func<double> snowCover, Action<bool> fogVolumes)
     {
-        ArgumentNullException.ThrowIfNull(engine);
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         this.weather = weather ?? throw new ArgumentNullException(nameof(weather));
@@ -105,12 +171,7 @@ internal sealed class ChemistryModule : IProductModule
         pack = ChemistryPack.Read(content.ReadText(settings.PackPath));
         blocks = new BlockChemistry(settings, pack);
         scars = new BurnScars(engine, store, terrain.SaveIdentity, terrain, settings.Scars);
-        // Once a burnt cell is written as the scar block, the block shows its char; the look keeps a decal only where it is not.
-        look = new GrassFireLook(engine, frame, fogVolumes, settings.Fires.Slots, settings.Fires.ClusterCells,
-            cell => terrain.MaterialAt(Address(cell)) == (ushort)scars.Block);
-        burntMaterial = pack.Material(settings.Fires.Burnt);
-        heatQuantity = pack.Quantity("heat");
-        smokeQuantity = pack.Quantity("smoke");
+        look = new GrassFireLook(engine, frame, fogVolumes, cell => terrain.MaterialAt(cell) == (ushort)scars.Block);
         moistureQuantity = pack.Quantity("moisture");
         Formulas = Formula.ReadList(content.ReadText(settings.Casting.FormulasPath), pack, settings.Casting.FormulasPath);
         foreach (OverlaySetting shown in settings.Overlays)
@@ -127,7 +188,7 @@ internal sealed class ChemistryModule : IProductModule
         terrain.Edited += Reload;
     }
 
-    /// <summary>The field's pack, which casts name their quantities in.</summary>
+    /// <summary>The casting field's pack, which Bagua casts name their quantities in.</summary>
     internal ChemistryPack Pack => pack;
 
     internal ChemistrySettings Settings => settings;
@@ -141,181 +202,27 @@ internal sealed class ChemistryModule : IProductModule
     /// <summary>The overlay's objects, for the product's appearance snapshot.</summary>
     internal IEnumerable<AppearanceFact> OverlayFacts => overlay.Facts;
 
+    /// <summary>Active still-air fire spread pace preset (<see cref="FirePace.Default"/> vs <see cref="FirePace.Wandering"/>).</summary>
+    internal FirePace Pace => firePace;
+
     /// <summary>Releases what the overlay replaced, once a snapshot without it is published.</summary>
     internal void AfterAppearanceSnapshot() => overlay.AfterAppearanceSnapshot();
 
+    /// <summary>Where the last update's time went (#10907), its parts of half a millisecond or more.</summary>
+    internal string LastTiming => string.Join(" ", Enum.GetValues<UpdatePart>().Where(part => lastPart[(int)part] >= 0.5d)
+        .Select(part => string.Create(CultureInfo.InvariantCulture, $"{part}={lastPart[(int)part]:F1}"))
+        .Concat(lastLoads.Count > 0 ? [$"loads[{string.Join(",", lastLoads)}]"] : []));
+
     public void Start() => scars.Start();
 
-    /// <remarks>
-    /// The field steps off the update (#10384): an update hands the steps its time owes to a worker, which steps the field
-    /// and reads its fire, and a later update takes what it left - the material changes and the burning cells - and shows
-    /// them. Only the update's elapsed time decides how many steps run; the worker is no loop of its own. While a step
-    /// runs nothing else touches the field: this update leaves it alone, and anything else that must (a terrain edit, a
-    /// debug read) waits for the step first.
-    /// </remarks>
     public void Update(ProductStep step)
     {
         long began = Stopwatch.GetTimestamp();
         UpdateOnThread(step);
         double milliseconds = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
-        updateMilliseconds = (updateMilliseconds * StepCostKept) + (milliseconds * (1 - StepCostKept));
+        updateMilliseconds = (updateMilliseconds * StepCostKept) + (milliseconds * (1d - StepCostKept));
         worstUpdateMilliseconds = Math.Max(worstUpdateMilliseconds * WorstUpdateKept, milliseconds);
     }
-
-    /// <summary>The update's worst cost decays by this share an update, so the readout shows the recent worst.</summary>
-    private const double WorstUpdateKept = 0.995;
-
-    private double updateMilliseconds, worstUpdateMilliseconds;
-
-    /// <summary>The update's parts whose recent worst the readout shows, to tell where a slow update went.</summary>
-    private enum UpdatePart
-    {
-        Take,
-        Follow,
-        Write,
-        Reload,
-        Look,
-        Overlay,
-    }
-
-    private readonly double[] worstPart = new double[Enum.GetValues<UpdatePart>().Length];
-
-    private readonly double[] lastPart = new double[Enum.GetValues<UpdatePart>().Length];
-
-    private void Part(UpdatePart part, ref long mark)
-    {
-        long now = Stopwatch.GetTimestamp();
-        lastPart[(int)part] = Stopwatch.GetElapsedTime(mark, now).TotalMilliseconds;
-        worstPart[(int)part] = Math.Max(worstPart[(int)part] * WorstUpdateKept, lastPart[(int)part]);
-        mark = now;
-    }
-
-    /// <summary>Where the last update's time went (#10907), its parts of half a millisecond or more.</summary>
-    internal string LastTiming => string.Join(" ", Enum.GetValues<UpdatePart>().Where(part => lastPart[(int)part] >= 0.5d)
-        .Select(part => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{part}={lastPart[(int)part]:F1}")).Concat(lastLoads.Count > 0 ? [$"loads[{string.Join(",", lastLoads)}]"] : []));
-
-    private void UpdateOnThread(ProductStep step)
-    {
-        Array.Clear(lastPart);
-        if (away())
-        {
-            // A dungeon or study is its own space: the field waits, and its fire is not drawn there.
-            // The field waits; a step finished meanwhile is kept for the update back, its burnt cells not lost (R10384-2).
-            Idle();
-            playerGroundMoisture = 0f;
-            look.Hide();
-            overlay.Hide();
-            castLook.Hide();
-            return;
-        }
-
-        long looking = Stopwatch.GetTimestamp();
-        look.Tick(step.ElapsedSeconds);
-        castLook.Tick(step.ElapsedSeconds);
-
-        Vector3 player = playerWorld();
-        scars.Update(step.ElapsedSeconds, weather.Hours, player);
-        Part(UpdatePart.Look, ref looking);
-        owed += step.ElapsedSeconds;
-        sinceAmbient += step.ElapsedSeconds;
-        sinceWrite += step.ElapsedSeconds;
-        if (handoff.Running)
-        {
-            return;
-        }
-
-        long mark = Stopwatch.GetTimestamp();
-        Take(player);
-        Part(UpdatePart.Take, ref mark);
-        Follow(player);
-        Part(UpdatePart.Follow, ref mark);
-        if (applied is null || sinceAmbient >= settings.Ambient.RefreshSeconds)
-        {
-            sinceAmbient = 0;
-            Ambient(player);
-        }
-
-        if (sinceWrite >= settings.Budget.WriteSeconds)
-        {
-            sinceWrite = 0;
-            Write();
-        }
-
-        Part(UpdatePart.Write, ref mark);
-        // No step runs here, so the overlay and player footing sensor may read the field safely.
-        Cell underFeet = GroundCellUnderFeet(playerFeet());
-        playerGroundMoisture = field.IsLoaded(underFeet) ? field.Quantity(underFeet, moistureQuantity) : 0f;
-        overlay.Refresh(field);
-        Part(UpdatePart.Overlay, ref mark);
-
-        // Time beyond the steps one hand-off may run is dropped, not owed.
-        int steps = Math.Min((int)(owed / settings.Field.StepSeconds), settings.Field.StepsPerUpdate);
-        owed = Math.Min(owed - (steps * settings.Field.StepSeconds), settings.Field.StepSeconds);
-        if (steps > 0)
-        {
-            ChemistryField stepping = field;
-            handoff.Start(() => Run(stepping, steps));
-            if (inline)
-            {
-                // The comparison (#10384): the update waits for its steps and shows them at once, as before the worker.
-                handoff.Wait();
-                Take(player);
-            }
-        }
-    }
-
-    /// <summary>The worker's part: the casts falling due and the steps, then the fire as they left it. It touches nothing but the field and its casts.</summary>
-    private StepResult Run(ChemistryField stepping, int steps)
-    {
-        List<MaterialChange> changes = [];
-        long began = Stopwatch.GetTimestamp();
-        for (int index = 0; index < steps; index++)
-        {
-            // Casts land on field time, before the step they fall due in.
-            caster.Advance(stepping, settings.Field.StepSeconds, watch.Landed);
-            stepping.Step();
-            changes.AddRange(stepping.MaterialChanges);
-            watch.Stepped(stepping, caster.Now);
-        }
-
-        CastSeen seen = watch.Take(stepping, caster.Now);
-        double milliseconds = Stopwatch.GetElapsedTime(began).TotalMilliseconds / steps;
-        return new StepResult(changes, FireScan.Read(stepping, blocks.Burning, heatQuantity, smokeQuantity), stepping.Drift, seen, milliseconds);
-    }
-
-    /// <summary>Takes a finished step's result: its burnt cells to the look and the write-back, its fire to the look.</summary>
-    private void Take(Vector3 player)
-    {
-        if (!handoff.TryTake(out StepResult result))
-        {
-            return;
-        }
-
-        stepMilliseconds = (stepMilliseconds * StepCostKept) + (result.Milliseconds * (1 - StepCostKept));
-        look.Burnt(result.Changes, burntMaterial, player);
-        foreach ((Cell Cell, WriteBackSetting Rule) entry in WriteBack.Wanted(result.Changes, blocks))
-        {
-            waiting.Enqueue(entry);
-            if (waiting.Count > MostWaiting)
-            {
-                waiting.Dequeue();
-                dropped++;
-            }
-        }
-
-        burningColumns = FieldWindow.BurningColumns(result.Burning);
-        look.Show(result.Burning, result.Drift, player);
-        castLook.Show(result.Seen);
-    }
-
-    /// <summary>Waits for a running step, so the field can be touched; its result is taken by the next update.</summary>
-    private void Idle() => handoff.Wait();
-
-    /// <summary>What a worker's steps left: the identity changes, the burning cells, the drift, what casts did, and the mean step's cost.</summary>
-    private sealed record StepResult(List<MaterialChange> Changes, List<BurningCell> Burning, Vector3 Drift, CastSeen Seen, double Milliseconds);
-
-    /// <summary>The step cost readout is a running mean keeping this share of the last.</summary>
-    private const double StepCostKept = 0.9;
 
     public void Restart()
     {
@@ -323,12 +230,13 @@ internal sealed class ChemistryModule : IProductModule
         caster.Clear();
         watch.Clear();
         field = NewField();
-        applied = null;
+        appliedCastAmbient = null;
+        castingActive = false;
         owed = 0;
         waiting.Clear();
         bands.Clear();
-        burningColumns = [];
         playerGroundMoisture = 0f;
+        DisposeEngineFire();
         look.Hide();
         castLook.Hide();
     }
@@ -337,40 +245,162 @@ internal sealed class ChemistryModule : IProductModule
     {
         Idle();
         terrain.Edited -= Reload;
+        DisposeEngineFire();
         look.Dispose();
         castLook.Dispose();
         overlay.Dispose();
         scars.Flush();
     }
 
-    /// <summary>Casts the torch formula at a world column's surface; the fire, if any, is the field's.</summary>
+    /// <summary>Resets <c>engine.Fire</c> cleanly on the current session (clears dampness, active fires, and decals for controlled tests).</summary>
+    internal string ResetFire()
+    {
+        DisposeEngineFire();
+        waiting.Clear();
+        bool ready = EnsureFire();
+        return ready
+            ? $"engine.Fire reset (pace={firePace.ToString().ToLowerInvariant()})"
+            : "refused: walking terrain session is not ready";
+    }
+
+    /// <summary>Switches still-air fire pace between Engine <see cref="FireMatters"/> defaults and Wandering-tuned <c>Skin</c>/<c>Creeps</c>.</summary>
+    internal string SetPace(string name)
+    {
+        FirePace? parsed = name.ToLowerInvariant() switch
+        {
+            "default" => FirePace.Default,
+            "wandering" => FirePace.Wandering,
+            _ => null,
+        };
+        if (parsed is null)
+        {
+            return $"refused: unknown fire pace '{name}'; expected default or wandering (currently {firePace.ToString().ToLowerInvariant()})";
+        }
+
+        firePace = parsed.Value;
+        if (engineFire is not null)
+        {
+            engine.Fire.SetMatters(engineFire, WorldFireMatters.For(firePace));
+        }
+
+        return $"fire pace={firePace.ToString().ToLowerInvariant()}";
+    }
+
+    /// <summary>Sets a diagnostic wind override in m/s for <c>engine.Fire</c>, or clears it with <c>auto</c>.</summary>
+    internal string SetWindOverride(Vector3? wind)
+    {
+        windOverride = wind;
+        appliedFireWeather = null;
+        if (engineFire is not null)
+        {
+            SyncFireWeather(playerWorld(), force: true);
+        }
+
+        return wind is Vector3 v
+            ? string.Create(CultureInfo.InvariantCulture, $"fire wind override=({v.X:0.00},{v.Z:0.00}) m/s")
+            : "fire wind=weather";
+    }
+
+    /// <summary>Comparison toggle for the lazy Bagua casting field's worker hand-off.</summary>
+    internal string SetInline(bool on)
+    {
+        inline = on;
+        return $"casting field steps {(on ? "on the update (inline)" : "on the worker")}";
+    }
+
+    /// <summary>Lights the top surface at world column (x, z) on <c>engine.Fire</c> with a timed torch and initial flare.</summary>
     internal string IgniteAt(double x, double z)
     {
+        if (!EnsureFire())
+        {
+            return "refused: walking terrain session is not ready";
+        }
+
         long cellX = (long)Math.Floor(x), cellZ = (long)Math.Floor(z);
-        Cell top = new((int)cellX, (int)terrain.Recipe.SurfaceAt(cellX, cellZ), (int)cellZ);
-        Formula torch = Formulas.First(formula => formula.Id == IgniteFormula);
-        return Cast(new FormulaTool(torch, pack), new CastTarget(top, top.Offset(0, 1, 0)));
+        long topY = TopSolidY(cellX, cellZ);
+        BlockId topBlock = (BlockId)terrain.MaterialAt(new VoxelAddress(cellX, topY, cellZ));
+        Vector3 torchWorld = new((float)(cellX + 0.5), (float)(topY + 1.15), (float)(cellZ + 0.5));
+        HoldTorch(torchWorld, IgniteTorchWatts, IgniteTorchSeconds);
+        engine.Fire.Flare(engineFire!, frame.ToLocal(torchWorld), IgniteFlareHalf, IgniteFlareJoules);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"lit {topBlock} at {cellX},{topY},{cellZ} on engine.Fire ({IgniteTorchWatts:0} W for {IgniteTorchSeconds:0.#}s, pace={firePace.ToString().ToLowerInvariant()})");
+    }
+
+    /// <summary>Fills a box around world coordinates (x, y, z) with flames on <c>engine.Fire</c>.</summary>
+    internal string FlareAt(double x, double y, double z, float radius, float joules)
+    {
+        if (!EnsureFire())
+        {
+            return "refused: walking terrain session is not ready";
+        }
+
+        float clampedRadius = Math.Clamp(radius, 0.5f, 8f);
+        float clampedJoules = Math.Clamp(joules, 1_000f, 5_000_000f);
+        Vector3 local = frame.ToLocal(x, y, z);
+        engine.Fire.Flare(engineFire!, local, new Vector3(clampedRadius), clampedJoules);
+        return string.Create(CultureInfo.InvariantCulture, $"flare at {x:0.#},{y:0.#},{z:0.#} r={clampedRadius:0.#} {clampedJoules:0} J");
+    }
+
+    /// <summary>Splashes water (mm) over a box around world coordinates (x, y, z) on <c>engine.Fire</c>.</summary>
+    internal string WetAt(double x, double y, double z, float radius, float waterMm)
+    {
+        if (!EnsureFire())
+        {
+            return "refused: walking terrain session is not ready";
+        }
+
+        float clampedRadius = Math.Clamp(radius, 0.5f, 12f);
+        float clampedWater = Math.Clamp(waterMm, 0.1f, 20f);
+        Vector3 local = frame.ToLocal(x, y, z);
+        engine.Fire.Wet(engineFire!, local, new Vector3(clampedRadius), clampedWater);
+        return string.Create(CultureInfo.InvariantCulture, $"wet at {x:0.#},{y:0.#},{z:0.#} r={clampedRadius:0.#} {clampedWater:0.##} mm");
+    }
+
+    /// <summary>Samples <c>engine.Fire</c> at a world position (burning, skin warmth, flame watts, radiant glare).</summary>
+    internal FireSample SampleFire(Vector3 worldPos) =>
+        engineFire is not null ? engine.Fire.Sample(engineFire, frame.ToLocal(worldPos)) : default;
+
+    internal string SampleReadout(double x, double y, double z)
+    {
+        if (engineFire is null)
+        {
+            return "engine.Fire not active";
+        }
+
+        FireSample sample = SampleFire(new Vector3((float)x, (float)y, (float)z));
+        return string.Create(CultureInfo.InvariantCulture,
+            $"burning={sample.Burning} warmth={sample.Warmth:0.0}K flames={sample.Flames:0.0}W/m2 glare={sample.Glare:0.0}W/m2");
     }
 
     /// <summary>
-    /// Casts at a target (#10529): its operations land on field time, the first before the next step its delay reaches.
-    /// A target outside the field around the player is refused.
+    /// Casts a compiled Bagua/shipped formula (#10529): runs on the lazy <c>rusty-chemistry</c> casting field for non-fire
+    /// quantities and overlays, and bridges heat, lightning charge, and moisture effects directly into <c>engine.Fire</c>.
     /// </summary>
+    internal string CastFormula(Formula formula, CastTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(formula);
+        string summary = Cast(new FormulaTool(formula, pack), target);
+        BridgeFormulaToFire(formula, target);
+        return summary;
+    }
+
+    /// <summary>Casts at a target on the lazy Bagua casting field, loading the target chunk on demand if needed.</summary>
     internal string Cast(ICastTool tool, CastTarget target)
     {
         ArgumentNullException.ThrowIfNull(tool);
         Idle();
-        Cell hit = target.Hit;
-        if (!field.IsLoaded(hit))
+        castingActive = true;
+        EnsureCastingChunkLoaded(target.Hit);
+        if (!field.IsLoaded(target.Hit))
         {
-            return string.Create(CultureInfo.InvariantCulture, $"refused: {hit.X},{hit.Y},{hit.Z} is outside the field around the player");
+            return string.Create(CultureInfo.InvariantCulture, $"refused: {target.Hit.X},{target.Hit.Y},{target.Hit.Z} is outside the field around the player");
         }
 
         CastPlan plan = caster.Cast(field, tool, target, CastFeel.Plain);
         return $"{tool.Label} {plan.Summary}";
     }
 
-    /// <summary>Shows one quantity in the overlay, by its id, or nothing for "none".</summary>
+    /// <summary>Shows one quantity in the Bagua casting overlay, by its id, or nothing for "none".</summary>
     internal string ShowOverlay(string quantity)
     {
         if (quantity == "none")
@@ -385,48 +415,57 @@ internal sealed class ChemistryModule : IProductModule
             return $"refused: no overlay for '{quantity}'; overlays: none, {string.Join(", ", settings.Overlays.Select(entry => entry.Quantity))}";
         }
 
+        castingActive = true;
         overlay.Show(shown, pack.Quantity(quantity));
         return $"overlay {shown.Label.ToLowerInvariant()}";
     }
 
-    /// <summary>A cell's material, sky exposure and quantities.</summary>
+    /// <summary>A cell's material, sky exposure and casting quantities, plus <c>engine.Fire</c> sample.</summary>
     internal string CellReadout(long x, long y, long z)
     {
         Idle();
+        string firePart = engineFire is not null
+            ? $" fire=[{SampleReadout(x + 0.5, y + 0.5, z + 0.5)}]"
+            : "";
         Cell cell = new((int)x, (int)y, (int)z);
         if (!field.IsLoaded(cell))
         {
-            return "outside the field";
+            BlockId block = (BlockId)terrain.MaterialAt(new VoxelAddress(x, y, z));
+            return $"block={block} castingField=idle{firePart}";
         }
 
         IEnumerable<string> quantities = pack.Quantities.Select((quantity, index) =>
             string.Create(CultureInfo.InvariantCulture, $"{quantity.Id}={field.Quantity(cell, index):0.###}"));
-        return $"{pack.Materials[field.MaterialAt(cell)].Id} open={field.IsOpen(cell)} {string.Join(" ", quantities)}";
+        return $"{pack.Materials[field.MaterialAt(cell)].Id} open={field.IsOpen(cell)} {string.Join(" ", quantities)}{firePart}";
     }
 
-    /// <summary>Each loaded chunk: its first cell, whether it is awake, and its commonest materials.</summary>
     internal string ChunksReadout()
     {
         Idle();
-        return ChunksReadoutNow();
+        if (field.ChunkCount == 0)
+        {
+            FireReadout fire = engineFire is not null ? engine.Fire.Read(engineFire) : default;
+            return string.Create(CultureInfo.InvariantCulture, $"castingField=idle engineFire chunks={fire.Chunks} awake={fire.Awake}");
+        }
+
+        return string.Join(" | ", field.LoadedChunks().Select(origin =>
+        {
+            field.ReadChunkMaterials(origin, chunkMaterials);
+            IEnumerable<string> commonest = chunkMaterials.GroupBy(material => material).OrderByDescending(group => group.Count()).Take(3)
+                .Select(group => $"{pack.Materials[group.Key].Id}:{group.Count()}");
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{origin.X},{origin.Y},{origin.Z} {(field.IsActive(origin) ? "awake" : "asleep")} {string.Join(",", commonest)}");
+        }));
     }
 
-    private string ChunksReadoutNow() => string.Join(" | ", field.LoadedChunks().Select(origin =>
-    {
-        field.ReadChunkMaterials(origin, chunkMaterials);
-        IEnumerable<string> commonest = chunkMaterials.GroupBy(material => material).OrderByDescending(group => group.Count()).Take(3)
-            .Select(group => $"{pack.Materials[group.Key].Id}:{group.Count()}");
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{origin.X},{origin.Y},{origin.Z} {(field.IsActive(origin) ? "awake" : "asleep")} {string.Join(",", commonest)}");
-    }));
-
-    /// <summary>
-    /// For diagnosing sleep: the first call keeps every loaded chunk's quantities; the next reports, for each chunk
-    /// awake now, the largest change of each quantity since then, the cell it was in, and the steps between.
-    /// </summary>
     internal string ChangesReadout()
     {
         Idle();
+        if (field.ChunkCount == 0)
+        {
+            return "castingField=idle (no Bagua casts or overlay active)";
+        }
+
         if (changesFrom is not (long fromStep, Dictionary<Cell, float[]> kept))
         {
             changesFrom = (field.StepIndex, field.LoadedChunks().ToDictionary(origin => origin, Snapshot));
@@ -467,64 +506,467 @@ internal sealed class ChemistryModule : IProductModule
         return string.Join(" | ", lines);
     }
 
-    private float[] Snapshot(Cell origin)
-    {
-        float[] values = new float[pack.Quantities.Length * CellsPerChunk];
-        for (int quantity = 0; quantity < pack.Quantities.Length; quantity++)
-        {
-            field.ReadChunk(origin, quantity, values.AsSpan(quantity * CellsPerChunk, CellsPerChunk));
-        }
-
-        return values;
-    }
-
     internal string Readout()
     {
         Idle();
-        return ReadoutNow();
+        FireReadout fire = engineFire is not null ? engine.Fire.Read(engineFire) : default;
+        return string.Create(CultureInfo.InvariantCulture,
+            $"fire burning={fire.Burning} mw={fire.Watts / 1e6:0.00} caught={fire.Caught} burnt={fire.Burnt} steam={fire.Steam:0.0}g fireStepUs={fire.StepMicroseconds} fireLoad={fire.Load:P1} fireChunks={fire.Chunks} fireAwake={fire.Awake} atRest={fire.AtRest} pace={firePace.ToString().ToLowerInvariant()} ") +
+            string.Create(CultureInfo.InvariantCulture,
+            $"updateMs={updateMilliseconds:0.00} updateWorst={worstUpdateMilliseconds:0.00} worstFire={worstPart[(int)UpdatePart.Fire]:0.00} worstLook={worstPart[(int)UpdatePart.Look]:0.00} worstWrite={worstPart[(int)UpdatePart.Write]:0.00} ") +
+            look.Readout() + " " + castLook.Readout() + " " +
+            string.Create(CultureInfo.InvariantCulture,
+            $"written={written} waiting={waiting.Count} dropped={dropped} refused={refused} overlay={terrain.OverlayEntries}/{TerrainConstants.MaximumOverlayEntries} ") +
+            string.Create(CultureInfo.InvariantCulture,
+            $"keepFree={settings.Budget.KeepFreeEntries} writable={WriteBack.Allowed(terrain.OverlayEntries, TerrainConstants.MaximumOverlayEntries, settings.Budget)} lastRefusal={lastRefusal} ") +
+            string.Create(CultureInfo.InvariantCulture,
+            $"casting={(castingActive ? "active" : "idle")} castingChunks={field.ChunkCount} castingActive={field.ActiveChunkCount} castingStepMs={castStepMilliseconds:0.00} pending={caster.Pending} shown={overlay.Shown?.Quantity ?? "none"} shownMeshes={overlay.Drawn.Meshes} shownCubes={overlay.Drawn.Cubes} ") +
+            scars.Readout();
     }
-
-    private string ReadoutNow() => string.Create(CultureInfo.InvariantCulture,
-        $"chemistry chunks={field.ChunkCount} active={field.ActiveChunkCount} step={field.StepIndex} stepMs={stepMilliseconds:0.00} updateMs={updateMilliseconds:0.00} updateWorst={worstUpdateMilliseconds:0.00} ") +
-        string.Create(CultureInfo.InvariantCulture,
-        $"worstTake={worstPart[(int)UpdatePart.Take]:0.00} worstFollow={worstPart[(int)UpdatePart.Follow]:0.00} worstWrite={worstPart[(int)UpdatePart.Write]:0.00} worstReload={worstPart[(int)UpdatePart.Reload]:0.00} fires={look.Squares} ") +
-        look.Readout() + " " + castLook.Readout() + " " +
-        string.Create(CultureInfo.InvariantCulture,
-        $"written={written} waiting={waiting.Count} dropped={dropped} refused={refused} overlay={terrain.OverlayEntries}/{TerrainConstants.MaximumOverlayEntries} ") +
-        string.Create(CultureInfo.InvariantCulture,
-        $"keepFree={settings.Budget.KeepFreeEntries} writable={WriteBack.Allowed(terrain.OverlayEntries, TerrainConstants.MaximumOverlayEntries, settings.Budget)} lastRefusal={lastRefusal} ") +
-        string.Create(CultureInfo.InvariantCulture,
-        $"casting={caster.Pending} shown={overlay.Shown?.Quantity ?? "none"} shownMeshes={overlay.Drawn.Meshes} shownCubes={overlay.Drawn.Cubes} ") +
-        scars.Readout();
 
     internal string AmbientReadout()
     {
         Idle();
-        return AmbientReadoutNow();
+        if (appliedFireWeather is not WorldFireWeather fw)
+        {
+            return "not read yet";
+        }
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"wind=({fw.Wind.X:0.00},{fw.Wind.Z:0.00})m/s rain={fw.RainMmPerHour:0.0}mm/h snow={fw.SnowCover:0.00} effectiveRain={fw.EffectiveRainMmPerHour:0.0}mm/h pace={firePace.ToString().ToLowerInvariant()}");
     }
 
-    private string AmbientReadoutNow() => applied is ChemistryAmbient ambient
-        ? string.Create(CultureInfo.InvariantCulture,
-            $"heat={ambient.Heat:0.0} drift=({ambient.Drift.X:0.00},{ambient.Drift.Z:0.00}) rain={ambient.Rain:0.00} rainModulator={field.Modulator("rain"):0.00} snow={ambient.Snow:0.00} snowModulator={field.Modulator("snow"):0.00}")
-        : "not read yet";
+    private void UpdateOnThread(ProductStep step)
+    {
+        Array.Clear(lastPart);
+        lastLoads.Clear();
+        if (away())
+        {
+            Idle();
+            playerGroundMoisture = 0f;
+            look.Hide();
+            overlay.Hide();
+            castLook.Hide();
+            return;
+        }
+
+        Vector3 player = playerWorld();
+        fireTimeSeconds += step.ElapsedSeconds;
+        sinceFireWeather += step.ElapsedSeconds;
+        sinceWrite += step.ElapsedSeconds;
+
+        // 1. Engine fire: bind session, answer OpenGround tiles, sync weather/snow, expire torches, read changes.
+        long mark = Stopwatch.GetTimestamp();
+        if (EnsureFire())
+        {
+            FeedWantedGround();
+            if (appliedFireWeather is null || sinceFireWeather >= settings.Ambient.RefreshSeconds)
+            {
+                sinceFireWeather = 0;
+                SyncFireWeather(player, force: false);
+            }
+
+            ExpireTorches();
+            ReadOnlyMemory<FireChange> changes = engine.Fire.ReadChanges(engineFire!);
+            if (!changes.IsEmpty)
+            {
+                look.Observe(changes, player);
+                foreach ((VoxelAddress Cell, FireWriteBackRule Rule) entry in FireWriteBack.Wanted(changes))
+                {
+                    waiting.Enqueue(entry);
+                    if (waiting.Count > MostWaiting)
+                    {
+                        waiting.Dequeue();
+                        dropped++;
+                    }
+                }
+            }
+        }
+        Part(UpdatePart.Fire, ref mark);
+
+        // 2. Presentation (GPU FirePresentation + decals + scars + cast flares).
+        look.Tick(step.ElapsedSeconds);
+        castLook.Tick(step.ElapsedSeconds);
+        scars.Update(step.ElapsedSeconds, weather.Hours, player);
+        Part(UpdatePart.Look, ref mark);
+
+        // 3. Budgeted terrain write-back from engine.Fire changes.
+        if (sinceWrite >= settings.Budget.WriteSeconds)
+        {
+            sinceWrite = 0;
+            Write();
+        }
+        Part(UpdatePart.Write, ref mark);
+
+        // 4. Lazy Bagua casting field (0 work when no cast or quantity overlay is active).
+        if (!castingActive && overlay.Shown is null)
+        {
+            playerGroundMoisture = 0f;
+            return;
+        }
+
+        UpdateCastingField(step, player);
+    }
+
+    private void UpdateCastingField(ProductStep step, Vector3 player)
+    {
+        owed += step.ElapsedSeconds;
+        sinceCastAmbient += step.ElapsedSeconds;
+        if (handoff.Running)
+        {
+            return;
+        }
+
+        long mark = Stopwatch.GetTimestamp();
+        TakeCastResult();
+        Part(UpdatePart.Take, ref mark);
+
+        // Automatically release the casting field once casts finish, watched marks clear, and no overlay is shown.
+        if (overlay.Shown is null && caster.Pending == 0 && !watch.Watching && field.ActiveChunkCount == 0)
+        {
+            foreach (Cell chunk in field.LoadedChunks().ToList())
+            {
+                field.UnloadChunk(chunk);
+            }
+
+            castingActive = false;
+            playerGroundMoisture = 0f;
+            owed = 0;
+            return;
+        }
+
+        FollowCastingWindow(player);
+        Part(UpdatePart.Follow, ref mark);
+        if (appliedCastAmbient is null || sinceCastAmbient >= settings.Ambient.RefreshSeconds)
+        {
+            sinceCastAmbient = 0;
+            SyncCastAmbient(player);
+        }
+
+        Cell underFeet = GroundCellUnderFeet(playerFeet());
+        playerGroundMoisture = field.IsLoaded(underFeet) ? field.Quantity(underFeet, moistureQuantity) : 0f;
+        overlay.Refresh(field);
+        Part(UpdatePart.Overlay, ref mark);
+
+        int steps = Math.Min((int)(owed / settings.Field.StepSeconds), settings.Field.StepsPerUpdate);
+        owed = Math.Min(owed - (steps * settings.Field.StepSeconds), settings.Field.StepSeconds);
+        if (steps > 0)
+        {
+            ChemistryField stepping = field;
+            handoff.Start(() => RunCastSteps(stepping, steps));
+            if (inline)
+            {
+                handoff.Wait();
+                TakeCastResult();
+            }
+        }
+    }
+
+    private bool EnsureFire()
+    {
+        SpatialSession? active = terrain.ActiveSession;
+        if (active is null)
+        {
+            return false;
+        }
+
+        if (engineFire is not null && ReferenceEquals(fireSession, active))
+        {
+            look.Bind(engineFire, active);
+            return true;
+        }
+
+        DisposeEngineFire();
+        fireSession = active;
+        engineFire = engine.Fire.Create(new FireCreateRequest(active) with
+        {
+            Seed = terrain.Recipe.Configuration.Seed,
+            OpenGround = true,
+        });
+        engine.Fire.SetMatters(engineFire, WorldFireMatters.For(firePace));
+        appliedFireWeather = null;
+        look.Bind(engineFire, active);
+        SyncFireWeather(playerWorld(), force: true);
+        return true;
+    }
+
+    private void DisposeEngineFire()
+    {
+        activeTorches.Clear();
+        appliedFireWeather = null;
+        fireSession = null;
+        if (engineFire is not null)
+        {
+            look.Hide();
+            engineFire.Dispose();
+            engineFire = null;
+        }
+    }
+
+    /// <summary>
+    /// Answers <c>engine.Fire.ReadWanted</c> for open-ground tiles. Inside resident voxel chunks, <c>engine.Fire</c> reads
+    /// <see cref="TerrainWorld"/>'s solid voxels directly, so resident tiles hand back a sub-surface placeholder in microseconds
+    /// without per-column recipe sampling; tiles outside resident chunks supply real recipe heights, water beds, and grass cover.
+    /// </summary>
+    private void FeedWantedGround()
+    {
+        ReadOnlyMemory<FireTile> wanted = engine.Fire.ReadWanted(engineFire!);
+        if (wanted.IsEmpty)
+        {
+            return;
+        }
+
+        bool snowBlanketed = snowCover() >= WorldFireWeather.SnowBareCoverThreshold;
+        long originY = frame.Origin.Y;
+        int recipeSampled = 0;
+        foreach (FireTile tile in wanted.Span)
+        {
+            long baseX = (long)tile.X * TileSide;
+            long baseZ = (long)tile.Z * TileSide;
+            SurfaceBand band = Band(tile.X, tile.Z);
+            if (terrain.IsResident(new VoxelAddress(baseX + (TileSide / 2), band.Low, baseZ + (TileSide / 2))))
+            {
+                // Resident voxel chunks already supply every ground, tree, and house voxel directly in session.
+                float below = (float)(band.Low - 4L - originY);
+                Array.Fill(tileHeights, below);
+                engine.Fire.SetGround(new FireGroundRequest(engineFire!, tile, tileHeights, ResidentTileSlot, ReadOnlyMemory<uint>.Empty));
+                continue;
+            }
+
+            if (recipeSampled >= MaxRecipeTilesPerUpdate)
+            {
+                continue;
+            }
+
+            recipeSampled++;
+            for (int j = 0; j < TileSide; j++)
+            {
+                long worldZ = baseZ + j;
+                for (int i = 0; i < TileSide; i++)
+                {
+                    long worldX = baseX + i;
+                    int index = (j * TileSide) + i;
+                    long surfaceY = terrain.Recipe.SurfaceAt(worldX, worldZ);
+                    tileHeights[index] = (float)(surfaceY + 1L - originY);
+                    Water.WaterSample water = terrain.Water.Sample(worldX, worldZ);
+                    if (water.Wet && !water.Ice && surfaceY < water.Top)
+                    {
+                        tileSlots[index] = (uint)BlockId.Sand;
+                        tileCovers[index] = FireConvenience.Bare;
+                        continue;
+                    }
+
+                    BlockId surfaceBlock = (BlockId)terrain.MaterialAt(new VoxelAddress(worldX, surfaceY, worldZ));
+                    tileSlots[index] = (uint)BlockId.Dirt;
+                    tileCovers[index] = !snowBlanketed && WorldFireMatters.IsFlammableCover(surfaceBlock)
+                        ? (uint)surfaceBlock
+                        : FireConvenience.Bare;
+                }
+            }
+
+            engine.Fire.SetGround(new FireGroundRequest(engineFire!, tile, tileHeights, tileSlots, tileCovers));
+        }
+    }
+
+    private static readonly uint[] ResidentTileSlot = [(uint)BlockId.Dirt];
+
+    private void SyncFireWeather(Vector3 player, bool force)
+    {
+        if (engineFire is null)
+        {
+            return;
+        }
+
+        EnvironmentChannels channels = weather.LocalChannels;
+        WorldFireWeather next = WorldFireWeather.From(channels.Wind, channels.Precipitation, weather.Field.Flow(player.X, player.Z),
+            snowCover(), windOverride);
+        if (!force && appliedFireWeather is WorldFireWeather last && !next.Differs(last))
+        {
+            return;
+        }
+
+        float previousSnow = appliedFireWeather?.SnowCover ?? 0f;
+        engine.Fire.SetWeather(engineFire, next.Wind, next.EffectiveRainMmPerHour);
+        appliedFireWeather = next;
+
+        // If snow cover just arrived over an active open fire (e.g. storm accumulation or craft.snow.lay), wet open-sky spots so snow damps it promptly.
+        if (previousSnow < WorldFireWeather.SnowDampThreshold && next.SnowCover >= WorldFireWeather.SnowDampThreshold)
+        {
+            ReadOnlySpan<FireSpot> spots = engine.Fire.ReadBurning(engineFire).Span;
+            int step = Math.Max(1, spots.Length / 16);
+            for (int index = 0; index < spots.Length; index += step)
+            {
+                Vector3 localPos = spots[index].Position;
+                Vector3 worldPos = frame.ToWorld(localPos);
+                if (!HasSolidRoofAbove((long)Math.Floor(worldPos.X), (long)Math.Floor(worldPos.Y), (long)Math.Floor(worldPos.Z)))
+                {
+                    engine.Fire.Wet(engineFire, localPos, SnowWetHalf, SnowArrivalWetMm * next.SnowCover);
+                }
+            }
+        }
+    }
+
+    private bool HasSolidRoofAbove(long x, long y, long z)
+    {
+        for (long up = 1; up <= 10; up++)
+        {
+            ushort slot = terrain.MaterialAt(new VoxelAddress(x, y + up, z));
+            if (slot != (ushort)BlockId.Air && slot != (ushort)BlockId.TreeCore && slot != (ushort)BlockId.Water)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void HoldTorch(Vector3 worldPosition, float watts, double durationSeconds)
+    {
+        if (engineFire is null)
+        {
+            return;
+        }
+
+        ulong id = nextTorchId++;
+        engine.Fire.SetTorch(engineFire, id, frame.ToLocal(worldPosition), watts);
+        activeTorches.Add(new ActiveTorch(id, worldPosition, fireTimeSeconds + durationSeconds));
+    }
+
+    private void ExpireTorches()
+    {
+        if (engineFire is null || activeTorches.Count == 0)
+        {
+            return;
+        }
+
+        for (int index = activeTorches.Count - 1; index >= 0; index--)
+        {
+            if (fireTimeSeconds >= activeTorches[index].ExpiresAt)
+            {
+                engine.Fire.RemoveTorch(engineFire, activeTorches[index].Id);
+                activeTorches.RemoveAt(index);
+            }
+        }
+    }
+
+    private void BridgeFormulaToFire(Formula formula, CastTarget target)
+    {
+        if (!EnsureFire())
+        {
+            return;
+        }
+
+        foreach (FormulaStep step in formula.Steps)
+        {
+            Cell cell = step.Anchor == FormulaStep.Above ? target.Above : target.Hit;
+            Vector3 worldCentre = new(cell.X + 0.5f, cell.Y + 0.5f, cell.Z + 0.5f);
+            if (step.Emit is { } emit)
+            {
+                if (emit.Quantity == "heat" && emit.Rate > 0f)
+                {
+                    float watts = Math.Clamp(emit.Rate * CastHeatWattsPerRate, CastTorchMinWatts, CastTorchMaxWatts);
+                    double seconds = Math.Clamp(emit.Seconds, CastTorchMinSeconds, CastTorchMaxSeconds);
+                    Vector3 torchWorld = new(cell.X + 0.5f, cell.Y + 1.15f, cell.Z + 0.5f);
+                    HoldTorch(torchWorld, watts, seconds);
+                    engine.Fire.Flare(engineFire!, frame.ToLocal(torchWorld),
+                        new Vector3(Math.Clamp(emit.Radius * 0.5f, 0.5f, 2.5f)), IgniteFlareJoules);
+                }
+                else if ((emit.Quantity == "moisture" && emit.Rate > 0f) || (emit.Quantity == "heat" && emit.Rate < 0f))
+                {
+                    float r = Math.Clamp(emit.Radius, 1.5f, 5f);
+                    float mm = Math.Clamp(MathF.Abs(emit.Rate) * 1.5f, CastWetMinMm, CastWetMaxMm);
+                    engine.Fire.Wet(engineFire!, frame.ToLocal(worldCentre), new Vector3(r, 1.5f, r), mm);
+                }
+            }
+            else if (step.Discharge is { } discharge && discharge.Quantity == "charge")
+            {
+                Vector3 strikeWorld = worldCentre + (Vector3.UnitY * 0.5f);
+                engine.Fire.Flare(engineFire!, frame.ToLocal(strikeWorld), new Vector3(1.5f, 1.5f, 1.5f), CastLightningJoules);
+                HoldTorch(strikeWorld, IgniteTorchWatts, CastTorchMinSeconds);
+            }
+            else if (step.Front is { } front && front.Quantity == "heat" && front.Amplitude > 0f)
+            {
+                float r = Math.Clamp(front.MaxDistance * 0.2f, 1f, 3f);
+                engine.Fire.Flare(engineFire!, frame.ToLocal(worldCentre + (Vector3.UnitY * 0.5f)), new Vector3(r, 1.2f, r), CastFlareJoules);
+            }
+        }
+    }
+
+    private long TopSolidY(long cellX, long cellZ)
+    {
+        long surface = terrain.Recipe.SurfaceAt(cellX, cellZ);
+        for (long y = surface + IgniteSearchAbove; y >= surface - IgniteSearchBelow; y--)
+        {
+            ushort slot = terrain.MaterialAt(new VoxelAddress(cellX, y, cellZ));
+            if (slot != (ushort)BlockId.Air && slot != (ushort)BlockId.Water)
+            {
+                return y;
+            }
+        }
+
+        return surface;
+    }
+
+    private CastStepResult RunCastSteps(ChemistryField stepping, int steps)
+    {
+        long began = Stopwatch.GetTimestamp();
+        for (int index = 0; index < steps; index++)
+        {
+            caster.Advance(stepping, settings.Field.StepSeconds, watch.Landed);
+            stepping.Step();
+            watch.Stepped(stepping, caster.Now);
+        }
+
+        CastSeen seen = watch.Take(stepping, caster.Now);
+        double milliseconds = Stopwatch.GetElapsedTime(began).TotalMilliseconds / steps;
+        return new CastStepResult(seen, milliseconds);
+    }
+
+    private void TakeCastResult()
+    {
+        if (!handoff.TryTake(out CastStepResult result))
+        {
+            return;
+        }
+
+        castStepMilliseconds = (castStepMilliseconds * StepCostKept) + (result.Milliseconds * (1d - StepCostKept));
+        castLook.Show(result.Seen);
+    }
+
+    private void Idle() => handoff.Wait();
+
+    private void Part(UpdatePart part, ref long mark)
+    {
+        long now = Stopwatch.GetTimestamp();
+        lastPart[(int)part] = Stopwatch.GetElapsedTime(mark, now).TotalMilliseconds;
+        worstPart[(int)part] = Math.Max(worstPart[(int)part] * WorstUpdateKept, lastPart[(int)part]);
+        mark = now;
+    }
 
     private ChemistryField NewField() => new(pack, new ChemistryFieldSettings(pack.Materials[blocks.Air].Id, settings.Field.StepSeconds,
         terrain.Recipe.Configuration.Seed));
 
-    /// <summary>The last update's chunk loads and their time (#10907), for a slow update's breakdown.</summary>
-    private readonly List<string> lastLoads = [];
-    private Deferral loadDeferral;
-
-    /// <summary>
-    /// Loads the chunks around the player, and beside a fire out to the burning reach, a few at a time; lets go of
-    /// those left behind.
-    /// </summary>
-    private void Follow(Vector3 player)
+    private void EnsureCastingChunkLoaded(Cell hit)
     {
-        lastLoads.Clear();
+        const int Size = ChemistryField.ChunkSize;
+        Cell origin = new((hit.X >> ChunkShift) * Size, (hit.Y >> ChunkShift) * Size, (hit.Z >> ChunkShift) * Size);
+        if (!field.IsLoaded(origin))
+        {
+            LoadCastingChunk(origin, allowCellFallback: true);
+        }
+
+        // Also ensure the chunk directly above is loaded so "above" casts and rising smoke/gusts work immediately.
+        Cell above = origin.Offset(0, Size, 0);
+        if (!field.IsLoaded(above))
+        {
+            LoadCastingChunk(above, allowCellFallback: true);
+        }
+    }
+
+    private void FollowCastingWindow(Vector3 player)
+    {
         (int columnX, int columnZ) = FieldWindow.ColumnOf(player);
-        List<Cell> wanted = FieldWindow.Around(columnX, columnZ, settings.Field.ReachChunks, settings.Field.BurningReachChunks, burningColumns,
-            Band);
+        List<Cell> wanted = FieldWindow.Around(columnX, columnZ, settings.Field.ReachChunks, Band);
         HashSet<Cell> keep = [.. wanted];
         foreach (Cell chunk in field.LoadedChunks().ToList())
         {
@@ -534,7 +976,6 @@ internal sealed class ChemistryModule : IProductModule
             }
         }
 
-        // A chunk's load waits for a light update (#10907): a few milliseconds of reading and converting its cells.
         int loads = loadDeferral.Runs() ? 0 : settings.Field.LoadsPerUpdate;
         foreach (Cell chunk in wanted)
         {
@@ -546,18 +987,14 @@ internal sealed class ChemistryModule : IProductModule
             if (!field.IsLoaded(chunk))
             {
                 long loading = Stopwatch.GetTimestamp();
-                bool? whole = Load(chunk);
-                lastLoads.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                bool? whole = LoadCastingChunk(chunk, allowCellFallback: false);
+                lastLoads.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{(whole switch { true => "whole", false => "cells", null => "pending" })}={Stopwatch.GetElapsedTime(loading).TotalMilliseconds:F1}"));
                 loads++;
             }
         }
     }
 
-    /// <summary>
-    /// A chunk column's surface band, from the recipe's surface (edits do not move it): read once per column and
-    /// kept, since every update asks for the window's.
-    /// </summary>
     private SurfaceBand Band(int columnX, int columnZ)
     {
         if (bands.TryGetValue((columnX, columnZ), out SurfaceBand band))
@@ -570,24 +1007,17 @@ internal sealed class ChemistryModule : IProductModule
             bands.Clear();
         }
 
-        // From the column's samples the terrain kept when it generated the column (#10907), not the map sampled again.
         (long low, long high) = terrain.SurfaceBand(columnX, columnZ);
         return bands[(columnX, columnZ)] = new SurfaceBand(low, high);
     }
 
-    /// <summary>
-    /// Loads one chunk from the world: each cell's block as its material, open air under water as water. The blocks come
-    /// from the terrain's own chunk when it holds one (a chemistry chunk is a terrain chunk), else cell by cell; a
-    /// column's water is read only if it has open air to fill (#10407).
-    /// </summary>
-    private bool? Load(Cell origin)
+    private bool? LoadCastingChunk(Cell origin, bool allowCellFallback)
     {
         const int Size = ChemistryField.ChunkSize;
         bool whole = terrain.TryReadChunkMaterials(
             new TerrainChunkAddress(origin.X >> ChunkShift, origin.Y >> ChunkShift, origin.Z >> ChunkShift), chunkBlocks, out bool pending);
-        if (pending)
+        if (pending && !allowCellFallback)
         {
-            // A worker is generating the chunk (#10907): it is loaded on a later update, not read here a cell at a time.
             return null;
         }
 
@@ -627,16 +1057,12 @@ internal sealed class ChemistryModule : IProductModule
         return whole;
     }
 
-    /// <summary>
-    /// The weather and the lying snow over the player as the field's ambient, applied only when it has moved enough
-    /// to matter. The snow's modulator wets open ground, already loaded or not, for as long as the cover lies.
-    /// </summary>
-    private void Ambient(Vector3 player)
+    private void SyncCastAmbient(Vector3 player)
     {
         EnvironmentChannels channels = weather.LocalChannels;
         ChemistryAmbient ambient = ChemistryAmbient.From(channels.Cold, channels.Wind, channels.Precipitation, weather.Field.Flow(player.X, player.Z),
             snowCover(), settings.Ambient);
-        if (applied is ChemistryAmbient last && !ambient.Differs(last))
+        if (appliedCastAmbient is ChemistryAmbient last && !ambient.Differs(last))
         {
             return;
         }
@@ -645,10 +1071,10 @@ internal sealed class ChemistryModule : IProductModule
         field.Drift = ambient.Drift;
         field.SetModulator("rain", ambient.Rain);
         field.SetModulator("snow", ambient.Snow);
-        applied = ambient;
+        appliedCastAmbient = ambient;
     }
 
-    /// <summary>Writes waiting burnt cells into the terrain, a batch at a time, within the overlay reserve.</summary>
+    /// <summary>Writes waiting burnt cells from <c>engine.Fire</c> into <see cref="TerrainWorld"/> within the overlay reserve.</summary>
     private void Write()
     {
         int allowed = WriteBack.Allowed(terrain.OverlayEntries, TerrainConstants.MaximumOverlayEntries, settings.Budget);
@@ -657,23 +1083,22 @@ internal sealed class ChemistryModule : IProductModule
             return;
         }
 
-        // Only the cells the write dealt with leave the queue: a cell and the ground beneath it share the allowance, so a
-        // batch may take fewer cells than it looked at (R10296-1).
-        Dictionary<BlockId, List<Cell>> chosen = WriteBack.Choose(waiting.Take(allowed), cell => terrain.MaterialAt(Address(cell)), allowed, out int consumed);
+        Dictionary<BlockId, List<VoxelAddress>> chosen = FireWriteBack.Choose(waiting.Take(allowed), terrain.MaterialAt, allowed, out int consumed);
         for (int index = 0; index < consumed; index++)
         {
             waiting.Dequeue();
         }
 
-        foreach ((BlockId block, List<Cell> cells) in chosen)
+        foreach ((BlockId block, List<VoxelAddress> cells) in chosen)
         {
-            TerrainWorldEditResult result = terrain.TryEditCells([.. cells.Select(Address)], TerrainEditKind.Set, (ushort)block);
+            TerrainEditKind kind = block == BlockId.Air ? TerrainEditKind.Clear : TerrainEditKind.Set;
+            TerrainWorldEditResult result = terrain.TryEditCells(cells, kind, (ushort)block);
             if (result is TerrainWorldEditApplied)
             {
                 written += cells.Count;
                 if (block == scars.Block)
                 {
-                    scars.Burnt(cells.Select(Address), weather.Hours);
+                    scars.Burnt(cells, weather.Hours);
                 }
             }
             else
@@ -684,17 +1109,15 @@ internal sealed class ChemistryModule : IProductModule
         }
     }
 
-    /// <summary>Reloads edited cells the field holds, so a cell the player or a fire changed reads as its new block.</summary>
     private void Reload(IReadOnlyList<TerrainVoxelEdit> edits)
     {
+        if (!castingActive && field.ChunkCount == 0)
+        {
+            return;
+        }
+
         Idle();
         long mark = Stopwatch.GetTimestamp();
-        ReloadCells(edits);
-        Part(UpdatePart.Reload, ref mark);
-    }
-
-    private void ReloadCells(IReadOnlyList<TerrainVoxelEdit> edits)
-    {
         foreach (TerrainVoxelEdit edit in edits)
         {
             Cell cell = new((int)edit.Address.X, (int)edit.Address.Y, (int)edit.Address.Z);
@@ -707,7 +1130,18 @@ internal sealed class ChemistryModule : IProductModule
             field.Load(cell, blocks.CellMaterial(edit.Material, edit.Address.Y, water.Wet && !water.Ice ? water.Top : null));
             field.MarkOpenColumn(cell.X, cell.Z);
         }
+
+        Part(UpdatePart.Reload, ref mark);
     }
 
-    private static VoxelAddress Address(Cell cell) => new(cell.X, cell.Y, cell.Z);
+    private float[] Snapshot(Cell origin)
+    {
+        float[] values = new float[pack.Quantities.Length * CellsPerChunk];
+        for (int quantity = 0; quantity < pack.Quantities.Length; quantity++)
+        {
+            field.ReadChunk(origin, quantity, values.AsSpan(quantity * CellsPerChunk, CellsPerChunk));
+        }
+
+        return values;
+    }
 }

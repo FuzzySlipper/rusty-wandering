@@ -1,8 +1,9 @@
+using System.Numerics;
 using Rusty.Engine.Debugging;
 
 namespace CraftSurvive.Game.Modules.Chemistry;
 
-/// <summary>Live-debug adapter over the chemistry field around the player (#10293): read it, light it, read a cell, and cast on it (#10529).</summary>
+/// <summary>Live-debug adapter over <c>engine.Fire</c> (#12405) and the lazy Bagua casting field (#10529).</summary>
 public sealed class ChemistryDebugModule : IDebugCommandModule
 {
     private readonly Func<ChemistryModule> chemistrySource;
@@ -16,32 +17,53 @@ public sealed class ChemistryDebugModule : IDebugCommandModule
         castingSource = casting ?? throw new ArgumentNullException(nameof(casting));
     }
 
-    [DebugCommand("craft.chem.readout", Description = "Reads the chemistry field (#10293): chunks loaded and active, step cost, fires shown, and burnt ground written, waiting and refused against the terrain overlay's reserve.")]
+    [DebugCommand("craft.chem.readout", Description = "Reads engine.Fire (#12405) and lazy Bagua casting state: burning count, MW, worker cost, write-back budget, and burn scars.")]
     public string Readout() => chemistrySource().Readout();
 
-    [DebugCommand("craft.chem.chunks", Description = "Lists the field's loaded chunks: each one's first cell, whether it is awake (stepped) or asleep, and its commonest materials.")]
+    [DebugCommand("craft.chem.chunks", Description = "Lists loaded chunks in the lazy Bagua casting field (or reports engine.Fire chunk counts when casting is idle).")]
     public string Chunks() => chemistrySource().ChunksReadout();
 
-    [DebugCommand("craft.chem.changes", Description = "Diagnoses sleep: the first call keeps the field's quantities; the next lists, for each awake chunk, each quantity's largest change since then and where.")]
+    [DebugCommand("craft.chem.changes", Description = "Diagnoses sleep in the lazy Bagua casting field: compares loaded chunk quantities between two calls.")]
     public string Changes() => chemistrySource().ChangesReadout();
 
-    [DebugCommand("craft.chem.inline", Description = "Comparison (#10384): 1 has the update wait for the field's steps, as before the worker; 0 (the default) steps on the worker.")]
+    [DebugCommand("craft.chem.inline", Description = "Comparison (#10384): 1 steps the lazy Bagua casting field inline on the update; 0 (the default) steps on its worker.")]
     public string Inline(int on) => chemistrySource().SetInline(on != 0);
 
-    [DebugCommand("craft.chem.weather", Description = "Reads the ambient the field took from the weather: air heat, the wind's drift in cells a second, rain, and the lying snow's cover.")]
+    [DebugCommand("craft.chem.weather", Description = "Reads the wind (m/s), rain (mm/h), snow cover, and effective wetting handed to engine.Fire.")]
     public string Weather() => chemistrySource().AmbientReadout();
 
-    [DebugCommand("craft.chem.ignite", Description = "Assisted: heats the ground at the surface of world column x z, as a torch would. Whether it catches is the field's.")]
+    [DebugCommand("craft.chem.pace", Description = "Switches engine.Fire still-air spread pace between Engine FireMatters defaults (default) and Wandering-tuned Skin/Creeps (wandering) (#12405).")]
+    public string Pace(string pace) => chemistrySource().SetPace(pace);
+
+    [DebugCommand("craft.chem.reset", Description = "Assisted: resets engine.Fire on the current session (clears dampness, active fires, and decals).")]
+    public string Reset() => chemistrySource().ResetFire();
+
+    [DebugCommand("craft.chem.wind", Description = "Diagnostic wind override in m/s for engine.Fire: craft.chem.wind <x> <z>.")]
+    public string Wind(float x, float z) => chemistrySource().SetWindOverride(new Vector3(x, 0f, z));
+
+    [DebugCommand("craft.chem.wind.auto", Description = "Clears any diagnostic wind override so engine.Fire follows WeatherModule again.")]
+    public string WindAuto() => chemistrySource().SetWindOverride(null);
+
+    [DebugCommand("craft.chem.ignite", Description = "Assisted: holds a torch and flare on the top surface of world column x z on engine.Fire.")]
     public string Ignite(double x, double z) => chemistrySource().IgniteAt(x, z);
 
-    [DebugCommand("craft.chem.ignite.near", Description = "Assisted: heats the ground at the surface this many metres east and south of the player.")]
+    [DebugCommand("craft.chem.ignite.near", Description = "Assisted: lights the surface this many metres east and south of the player on engine.Fire.")]
     public string IgniteNear(double east, double south)
     {
         (double x, double z) = playerColumn();
         return chemistrySource().IgniteAt(x + east, z + south);
     }
 
-    [DebugCommand("craft.chem.cell", Description = "Reads a world cell in the field: its material, whether it is open to the sky, and every quantity.")]
+    [DebugCommand("craft.chem.flare", Description = "Assisted: calls engine.Fire.Flare at world x y z with radius (m) and joules.")]
+    public string Flare(double x, double y, double z, float radius, float joules) => chemistrySource().FlareAt(x, y, z, radius, joules);
+
+    [DebugCommand("craft.chem.wet", Description = "Assisted: splashes water (mm) over a box around world x y z with radius (m) on engine.Fire.")]
+    public string Wet(double x, double y, double z, float radius, float waterMm) => chemistrySource().WetAt(x, y, z, radius, waterMm);
+
+    [DebugCommand("craft.chem.sample", Description = "Samples engine.Fire at world x y z: burning, skin warmth (K), flame (W), and radiant glare (W/m2).")]
+    public string Sample(double x, double y, double z) => chemistrySource().SampleReadout(x, y, z);
+
+    [DebugCommand("craft.chem.cell", Description = "Reads a world cell: engine.Fire sample plus lazy Bagua casting field quantities if loaded.")]
     public string Cell(long x, long y, long z) => chemistrySource().CellReadout(x, y, z);
 
     [DebugCommand("craft.chem.compose", Description = "The magic compiler (#10529): composes a hexagram, outer (upper) trigram over inner (lower), and says what it compiles to: craft.chem.compose heaven fire.")]
