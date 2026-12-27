@@ -12,9 +12,10 @@ namespace CraftSurvive.Game.Modules.Weather;
 /// <see cref="WeatherField"/> keeps front scheduling, forecasting and salts pure C# and ready to share in
 /// <c>Rusty.Worlds</c> (#12841).
 /// <para>
-/// Hills modulate rain and snow only; sandstorms and glass storms hand the Engine only their cloud and wind
-/// contribution (<c>Rain = 0, Fog = 0</c>) so blown sand, glass visuals, and cutting glass wounds remain on
-/// <see cref="WeatherField"/> fronts.
+/// Hills modulate rain and snow only; sandstorms hand the Engine only their cloud and wind contribution
+/// (<c>Rain = 0, Fog = 0</c>), and arcane glass storms stay off <c>engine.Weather</c> altogether (#12379) so
+/// their volumetric <see cref="CloudKind.Cumulonimbus"/> storm towers and inner glow stand unburied on the sky
+/// while cutting glass wounds remain on <see cref="WeatherField"/> fronts.
 /// </para>
 /// </summary>
 internal sealed class WeatherMapBridge : IDisposable
@@ -241,6 +242,7 @@ internal sealed class WeatherMapBridge : IDisposable
         Dictionary<FrontKey, WeatherFront> unique = [];
         foreach (WeatherFront front in field.AliveBetween(x, z, hours - LookbackHours, hours + LookaheadHours, range))
         {
+            if (front.Kind.Arcane) continue;
             unique.TryAdd(front.Key, front);
         }
 
@@ -261,6 +263,7 @@ internal sealed class WeatherMapBridge : IDisposable
         Dictionary<FrontKey, WeatherFront> unique = [];
         foreach (WeatherFront front in field.Alive(x, z, hours, 0d))
         {
+            if (front.Kind.Arcane) continue;
             unique.TryAdd(front.Key, front);
         }
 

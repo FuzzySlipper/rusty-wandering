@@ -245,8 +245,8 @@ internal sealed class DayNightSky : IDisposable
     /// toward pink once it has gone under (the colour turns between these elevations, as sines). A
     /// muted evening keeps a share of it, and heavy cloud mutes it (no light gets under an overcast).
     /// </summary>
-    private static readonly Vector3 GoldenCloudColour = new(1.3f, 1f, 0.72f);
-    private static readonly Vector3 TwilightCloudColour = new(1.35f, 0.82f, 0.85f);
+    private static readonly Vector3 GoldenCloudColour = new(1.12f, 0.94f, 0.72f);
+    private static readonly Vector3 TwilightCloudColour = new(1.15f, 0.80f, 0.84f);
     private const double CloudsPinkFrom = 0.08d, CloudsPinkTo = -0.02d;
     private const float MutedTwilight = 0.5f;
 
@@ -271,6 +271,7 @@ internal sealed class DayNightSky : IDisposable
 
     private readonly IEngineContext engine;
     private readonly Func<Vector3> observer;
+    private readonly Func<SpatialSession?>? session;
     private readonly Dictionary<SkyPanorama, RenderResource> panoramas = [];
 
     /// <summary>
@@ -372,14 +373,28 @@ internal sealed class DayNightSky : IDisposable
     private const float MurkFog = 8f, RainFog = 3f, CloudFog = 0.5f;
     private const float CloudAirShare = 0.6f, MurkAirShare = 0.8f, NightAir = 0.15f;
     private const float MurkFogFalloffMetres = 120f;
-    /// <summary>The cloud layer's appearance for the Engine's weather map (#12358): scale, drift, thickness, wisps and twilight colour.</summary>
-    private const float CloudCoverageFloor = 0.25f, CloudCoverageSpan = 0.7f, CloudAppearsAbove = 0.02f;
+    /// <summary>The cloud layer's appearance for the Engine's weather map (#12358, #12379): scale, drift, thickness, edge sharpness, detail erosion, wisps and twilight colour.</summary>
+    private const float CloudCoverageFloor = 0.15f, CloudCoverageSpan = 0.80f, CloudAppearsAbove = 0.02f;
+    /// <summary>
+    /// Minimum layer coverage sent while the Engine weather map is active (#12379, rusty-engine #12858):
+    /// matches <see cref="WeatherFair.Mild"/> so frame-0 sky uniforms carry valid altitude, scale, colour
+    /// and erosion before the first weather map lands, and is overridden once the weather map draws.
+    /// </summary>
+    private const float WeatherMapCoverageFloor = 0.30f;
     /// <summary>
     /// How fast the layer drifts (m/s): slow in still air, and a gale adds the rest. Kept well under real
     /// winds aloft, which read as racing across a game sky watched from the ground.
     /// </summary>
     private const float CloudDriftMetresPerSecond = 2.5f, WindDriftMetresPerSecond = 8f;
-    private const float CloudAltitudeMetres = 1500f, CloudScaleMetres = 1200f, CloudThicknessMetres = 1200f, CloudWisps = 0.4f, CloudDarkening = 0.4f;
+    private const float CloudAltitudeMetres = 1500f, CloudScaleMetres = 950f, CloudThicknessMetres = 1100f;
+    private const float CloudEdgeSharpness = 3.2f, CloudDetailErosion = 0.6f, CloudWisps = 0.38f, CloudDarkening = 0.4f;
+    /// <summary>Glass storm volumetric <see cref="CloudKind.Cumulonimbus"/> tower parameters (#12379): 10.5 km shelf+towers+anvil with prismatic rose inner glow.</summary>
+    internal const float GlassStormThicknessMetres = 10_500f;
+    internal const float GlassStormMinRadiusMetres = 4_500f, GlassStormMaxRadiusMetres = 9_500f;
+    internal const float GlassStormDarkness = 0.65f;
+    internal const int MaxGlassStormRegions = 16;
+    internal static readonly Vector3 GlassStormGlow = new(2.4f, 0.45f, 2.1f);
+    private const float GlassStormGlowBase = 0.60f, GlassStormGlowSpan = 0.40f;
     /// <summary>Murk covers the sky like cloud, this much of it, tinted by the air at this brightness (fallback when the weather map is off).</summary>
     private const float MurkCloud = 1f, MurkCloudBrightness = 1.6f;
     /// <summary>Standing-water puddle strength passed beside the Engine weather map's per-pixel wetness (#12358).</summary>
@@ -391,6 +406,16 @@ internal sealed class DayNightSky : IDisposable
     internal const float CloudBaseMetres = CloudAltitudeMetres;
 
     private bool weatherMapActive;
+    private readonly Dictionary<uint, CloudRegionRequest> activeCloudRegions = [];
+    private List<GlassStormCloud> glassStorms = [];
+
+    /// <summary>Last cloud layer request sent to the Engine, for diagnostics and tests (#12379).</summary>
+    internal CloudsRequest LastCloudsRequest { get; private set; } = NoClouds;
+
+    /// <summary>Active volumetric storm <see cref="CloudRegionRequest"/>s currently placed with the Engine (#12379).</summary>
+    internal IReadOnlyDictionary<uint, CloudRegionRequest> ActiveCloudRegions => activeCloudRegions;
+
+    private OptionalSpatialSession ActiveSession => session?.Invoke() is SpatialSession active ? (OptionalSpatialSession)active : default;
 
     /// <summary>Whether the view is underground or on the map screen.</summary>
     internal bool IsUnderground => underground;
@@ -546,10 +571,12 @@ internal sealed class DayNightSky : IDisposable
     internal void Sway(double seconds) => swaySeconds += Math.Max(0, seconds);
 
     /// <param name="observer">The eyes' position in the Engine's local frame: the sky's occlusion square follows them.</param>
-    internal DayNightSky(IEngineContext engine, Func<Vector3> observer)
+    /// <param name="session">Optional walking spatial session so clouds and storm regions stay world-anchored across origin rebases (#12379).</param>
+    internal DayNightSky(IEngineContext engine, Func<Vector3> observer, Func<SpatialSession?>? session = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.observer = observer ?? throw new ArgumentNullException(nameof(observer));
+        this.session = session;
         foreach ((SkyPanorama key, (string path, _)) in Panoramas) panoramas[key] = Panorama(path);
         RenderResourceInfo catalogue = engine.Graphics.OpenResource(new RenderResourceRequest(StarCatalogueContentPath, TextureFilter.Linear, TextureWrap.Clamp));
         if (catalogue.Kind != RenderResourceKind.StarCatalogue)
@@ -650,6 +677,7 @@ internal sealed class DayNightSky : IDisposable
         ShowSnow();
         Veil();
         Weathered();
+        SyncCloudRegions();
         if (!below)
         {
             Show(time);
@@ -815,6 +843,7 @@ internal sealed class DayNightSky : IDisposable
         ShowWetness();
         ShowSnow();
         Weathered();
+        SyncCloudRegions();
         if (!open) return;
         engine.CameraView.SetSkyBackgroundBlend(new SkyBackgroundBlendRequest(panoramas[SkyPanorama.Day], panoramas[SkyPanorama.Night], 0f));
         engine.CameraView.SetFog(new(FogMode.Off, default, 0f, 0f, 0f));
@@ -892,18 +921,22 @@ internal sealed class DayNightSky : IDisposable
     }
 
     /// <summary>
-    /// The cloud layer for the weather: when the Engine's weather map is active (#12358), coverage, kind,
-    /// heights, darkness and rain shafts come from the map and this layer provides scale, drift, wisps and
-    /// twilight tint. Fallback coverage is used only when the map is inactive or a capture holds cloud cover.
+    /// The cloud layer for the weather: when the Engine's weather map is active (#12358, #12379), coverage, kind,
+    /// heights, darkness and rain shafts come from the map and this layer provides scale, drift, thickness,
+    /// volumetric shape tuning, high ice wisps, twilight tint and the walking session. A fair-weather coverage
+    /// floor keeps frame-0 sky uniforms populated before the first weather map arrives (rusty-engine #12858).
+    /// Fallback coverage is used only when the map is inactive or a capture holds cloud cover.
     /// </summary>
     private void Clouds(WeatherLook w)
     {
         if (underground || onMap)
         {
+            LastCloudsRequest = NoClouds;
             engine.CameraView.SetClouds(NoClouds);
             return;
         }
 
+        OptionalSpatialSession walkingSession = ActiveSession;
         Vector2 flow = w.Flow.LengthSquared() > 0 ? w.Flow : Vector2.Normalize(WindDirection);
         Vector2 drift = flow * (CloudDriftMetresPerSecond + (WindDriftMetresPerSecond * w.Wind));
         if (weatherMapActive && heldCloud is null)
@@ -911,8 +944,17 @@ internal sealed class DayNightSky : IDisposable
             float glow = cloudGlow * (1f - (float)Smooth(w.Cloud, OvercastFrom, OvercastTo));
             Vector3 tint = Vector3.Lerp(Vector3.One, cloudColour, glow);
             if (w.Air != Vector3.Zero && w.Murk > 0f) tint = Vector3.Lerp(tint, w.Air * MurkCloudBrightness, w.Murk * 0.5f);
-            engine.CameraView.SetClouds(new CloudsRequest(0f, drift, CloudAltitudeMetres, CloudScaleMetres, tint,
-                CloudThicknessMetres, CloudKind.Cumulus, CloudTwilightDegrees) { Wisps = CloudWisps });
+            float coverage = Math.Clamp(Math.Max(w.Cloud, WeatherMapCoverageFloor), 0f, 1f);
+            CloudsRequest request = new(coverage, drift, CloudAltitudeMetres, CloudScaleMetres, tint,
+                CloudThicknessMetres, CloudKind.Cumulus, CloudTwilightDegrees)
+            {
+                EdgeSharpness = CloudEdgeSharpness,
+                DetailErosion = CloudDetailErosion,
+                Wisps = CloudWisps,
+                Session = walkingSession,
+            };
+            LastCloudsRequest = request;
+            engine.CameraView.SetClouds(request);
             return;
         }
 
@@ -922,9 +964,89 @@ internal sealed class DayNightSky : IDisposable
         float fallbackGlow = cloudGlow * (1f - (float)Smooth(cover, OvercastFrom, OvercastTo));
         fallbackTint *= Vector3.Lerp(Vector3.One, cloudColour, fallbackGlow);
         if (w.Air != Vector3.Zero) fallbackTint = Vector3.Lerp(fallbackTint, w.Air * MurkCloudBrightness, w.Murk);
-        if (heldCloud is float held) cover = held;
-        engine.CameraView.SetClouds(new CloudsRequest(cover > CloudAppearsAbove ? Math.Min(1f, CloudCoverageFloor + (CloudCoverageSpan * cover)) : 0f,
-            drift, CloudAltitudeMetres, CloudScaleMetres, fallbackTint, 0f, CloudKind.Cumulus, CloudTwilightDegrees));
+        float fallbackCoverage = heldCloud is float held
+            ? (held > CloudAppearsAbove ? Math.Clamp(held, 0f, 1f) : 0f)
+            : (cover > CloudAppearsAbove ? Math.Min(1f, CloudCoverageFloor + (CloudCoverageSpan * cover)) : 0f);
+        CloudsRequest fallback = new(fallbackCoverage, drift, CloudAltitudeMetres, CloudScaleMetres, fallbackTint,
+            CloudThicknessMetres, CloudKind.Cumulus, CloudTwilightDegrees)
+        {
+            EdgeSharpness = CloudEdgeSharpness,
+            DetailErosion = CloudDetailErosion,
+            Wisps = CloudWisps,
+            Session = walkingSession,
+        };
+        LastCloudsRequest = fallback;
+        engine.CameraView.SetClouds(fallback);
+    }
+
+    /// <summary>
+    /// Updates the active arcane glass storm volumetric <see cref="CloudKind.Cumulonimbus"/> regions (#12379).
+    /// Each storm keeps a deterministic id so its volumetric towers and anvil hold their shape as it drifts;
+    /// all regions are removed immediately while underground, on the world map, or when a storm leaves range.
+    /// </summary>
+    internal void SetGlassStorms(IReadOnlyList<GlassStormCloud> storms)
+    {
+        ArgumentNullException.ThrowIfNull(storms);
+        if (disposed) return;
+        glassStorms = storms.Count <= MaxGlassStormRegions
+            ? [.. storms]
+            : [.. storms.Take(MaxGlassStormRegions)];
+        SyncCloudRegions();
+    }
+
+    private void SyncCloudRegions()
+    {
+        if (disposed) return;
+        if (underground || onMap || glassStorms.Count == 0)
+        {
+            ClearActiveCloudRegions();
+            return;
+        }
+
+        OptionalSpatialSession walkingSession = ActiveSession;
+        Dictionary<uint, CloudRegionRequest> desired = new(glassStorms.Count);
+        foreach (GlassStormCloud storm in glassStorms)
+        {
+            float strength = Math.Clamp(storm.Strength, 0f, 1f);
+            float glowScale = GlassStormGlowBase + (GlassStormGlowSpan * strength);
+            desired[storm.Id] = new CloudRegionRequest(
+                storm.Id,
+                storm.LocalCenter,
+                Math.Max(1f, storm.RadiusMetres),
+                Math.Clamp(storm.Coverage, 0f, 1f),
+                GlassStormDarkness,
+                storm.DriftMetresPerSecond,
+                CloudKind.Cumulonimbus,
+                GlassStormThicknessMetres)
+            {
+                Rain = 0f,
+                Glow = GlassStormGlow * glowScale,
+                Session = walkingSession,
+            };
+        }
+
+        foreach (uint existingId in activeCloudRegions.Keys.Where(id => !desired.ContainsKey(id)).ToList())
+        {
+            engine.CameraView.RemoveCloudRegion(new(existingId));
+            activeCloudRegions.Remove(existingId);
+        }
+
+        foreach ((uint id, CloudRegionRequest request) in desired)
+        {
+            if (activeCloudRegions.TryGetValue(id, out CloudRegionRequest current) && current == request) continue;
+            engine.CameraView.SetCloudRegion(request);
+            activeCloudRegions[id] = request;
+        }
+    }
+
+    private void ClearActiveCloudRegions()
+    {
+        if (activeCloudRegions.Count == 0) return;
+        foreach (uint id in activeCloudRegions.Keys.ToList())
+        {
+            engine.CameraView.RemoveCloudRegion(new(id));
+        }
+        activeCloudRegions.Clear();
     }
 
     /// <summary>A cloud cover held for captures instead of the weather's, or null.</summary>
@@ -1042,6 +1164,9 @@ internal sealed class DayNightSky : IDisposable
         engine.CameraView.SetSunShafts(new SunShaftsRequest(0f, 0f));
         engine.CameraView.SetFog(new(FogMode.Off, default, 0f, 0f, 0f));
         engine.CameraView.SetWind(new(WindDirection, 0f, 0f));
+        ClearActiveCloudRegions();
+        glassStorms.Clear();
+        LastCloudsRequest = NoClouds;
         engine.CameraView.SetClouds(NoClouds);
         Falling = NoPrecipitation;
         engine.CameraView.SetPrecipitation(Falling);
@@ -1337,3 +1462,12 @@ internal sealed class DayNightSky : IDisposable
         return resource.Handle;
     }
 }
+
+/// <summary>One visible arcane glass storm front handed to <see cref="DayNightSky"/> for a volumetric <see cref="CloudKind.Cumulonimbus"/> region (#12379).</summary>
+internal readonly record struct GlassStormCloud(
+    uint Id,
+    Vector2 LocalCenter,
+    float RadiusMetres,
+    float Coverage,
+    Vector2 DriftMetresPerSecond,
+    float Strength);

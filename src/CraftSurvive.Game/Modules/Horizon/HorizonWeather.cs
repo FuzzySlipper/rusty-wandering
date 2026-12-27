@@ -10,10 +10,13 @@ using WeatherFront = CraftSurvive.Game.Modules.Weather.WeatherFront;
 namespace CraftSurvive.Game.Modules.Horizon;
 
 /// <summary>
-/// Special weather fronts on the horizon (#9751, H2 #9780, #12358): sandstorms and the arcane glass storm.
+/// Special weather fronts on the horizon (#9751, H2 #9780, #12358, #12379): sandstorms and the arcane glass storm.
 /// Rain clouds, snow clouds, rain curtains and fog banks out to 160 km are drawn by the Engine's weather map
-/// (<see cref="WeatherMapBridge"/>); hills leave sandstorms and glass storms alone (Q6), so Wandering keeps
-/// their blown-sand dust wall and prismatic rose glass curtain + glowing cloud body in the backdrop.
+/// (<see cref="WeatherMapBridge"/>); hills leave sandstorms and glass storms alone (Q6).
+/// Blown-sand dust walls always draw in the backdrop; glass storms publish volumetric <see cref="CloudKind.Cumulonimbus"/>
+/// storm regions with inner glow via <see cref="GlassStormRegions"/>, and gate their backdrop rose curtain and
+/// particle cloud body off while the renderer's volumetric clouds are active (<see cref="VolumetricCloudsActive"/>),
+/// keeping the backdrop fallback under flat clouds or software adapters.
 /// </summary>
 internal sealed class HorizonWeather : IDisposable
 {
@@ -66,11 +69,33 @@ internal sealed class HorizonWeather : IDisposable
     private readonly Func<Vector3> playerWorld;
     /// <summary>The sky's daylight (0 night to 1 day): particles take no light, so a body is dimmed by it.</summary>
     internal Func<double> Daylight { get; set; } = () => 1;
+    /// <summary>Converts world coordinates to the walking session's local frame for <see cref="CloudRegionRequest.Center"/> (#12379).</summary>
+    internal Func<Vector3, Vector3> ToLocal { get; set; } = static world => world;
+    /// <summary>Live game hours per presentation second (0 while paused/held), for glass storm cloud region drift (#12379).</summary>
+    internal Func<double> HoursPerSecond { get; set; } = static () => 0d;
+    /// <summary>Sink receiving visible arcane glass storm volumetric <see cref="CloudKind.Cumulonimbus"/> specs (#12379).</summary>
+    internal Action<IReadOnlyList<Sky.GlassStormCloud>>? GlassStormRegions { get; set; }
+
+    /// <summary>Minimum and span of volumetric <see cref="CloudRegionRequest.Coverage"/> for a glass storm front (#12379).</summary>
+    private const float GlassRegionCoverageBase = 0.65f, GlassRegionCoverageSpan = 0.30f;
+    private const double DriftRateEpsilon = 1e-6d;
+    private const ulong FnvOffsetBasis = 14695981039346656037UL;
+    private const ulong FnvPrime = 1099511628211UL;
+    private const uint StableIdModulus = 0x7FFF_FFFFu;
+
+    /// <summary>
+    /// Whether the renderer is actually drawing volumetric clouds right now (<c>Low</c> or <c>High</c> on a real GPU;
+    /// software adapters refuse volumetric clouds and report <see cref="VolumetricCloudsQuality.Off"/> in <c>Effective</c>).
+    /// </summary>
+    internal bool VolumetricCloudsActive =>
+        engine.RendererSettings.Read().Effective.VolumetricClouds != VolumetricCloudsQuality.Off;
+
     /// <summary>The least a body is lit, by night; the glass storm keeps its own glow.</summary>
     private const float NightBody = 0.12f, NightArcaneBody = 0.25f;
     private readonly Dictionary<(string Kind, int Step, int Fade), (MeshResource Mesh, Appearance Look)> curtains = [];
     private readonly Dictionary<string, Material> materials = [];
     private readonly List<(WeatherFront Front, double Strength)> outside = [];
+    private readonly List<(WeatherFront Front, double Strength)> activeGlass = [];
     private double listedHours = double.NegativeInfinity;
     private Vector2 listedAt;
     private int listedRevision = -1;
@@ -82,7 +107,8 @@ internal sealed class HorizonWeather : IDisposable
     private Vector2 listingAt;
     /// <summary>Moves on each time the fronts are listed again: the cloud bodies follow only then.</summary>
     private int listVersion, bodiesVersion = -1;
-    private bool bodiesShown;
+    private bool bodiesShown, bodiesVolumetric;
+    private double publishedGlassRate = double.NaN;
 
     internal HorizonWeather(IEngineContext engine, WorldMap map, WeatherField field, Func<double> hours, Func<Vector3> playerWorld)
     {
@@ -103,10 +129,13 @@ internal sealed class HorizonWeather : IDisposable
         if (!shown)
         {
             StopListing();
-            if (outside.Count > 0)
+            if (outside.Count > 0 || activeGlass.Count > 0)
             {
                 outside.Clear();
+                activeGlass.Clear();
                 listedHours = double.NegativeInfinity;
+                publishedGlassRate = double.NaN;
+                GlassStormRegions?.Invoke([]);
             }
 
             return;
@@ -114,7 +143,15 @@ internal sealed class HorizonWeather : IDisposable
 
         if (listing is null)
         {
-            if (!stale) return;
+            if (!stale)
+            {
+                double rateNow = HoursPerSecond();
+                if (activeGlass.Count > 0 && (double.IsNaN(publishedGlassRate) || Math.Abs(rateNow - publishedGlassRate) > DriftRateEpsilon))
+                {
+                    PublishGlassStorms(now, rateNow);
+                }
+                return;
+            }
             listedHours = now;
             listedAt = here;
             listedRevision = field.Revision;
@@ -150,14 +187,70 @@ internal sealed class HorizonWeather : IDisposable
 
         StopListing();
         outside.Clear();
+        activeGlass.Clear();
         List<(WeatherFront Front, double Strength, double Distance)> near = [.. listingNear];
         near.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         foreach ((WeatherFront front, double strength, double distance) in near)
         {
             if (distance >= front.RadiusMetres * OutsideShare) outside.Add((front, strength));
+            if (front.Kind.Arcane) activeGlass.Add((front, strength));
         }
 
         listVersion++;
+        PublishGlassStorms(now, HoursPerSecond());
+    }
+
+    /// <summary>Deterministic positive <see cref="CloudRegionRequest.Id"/> derived from a front's lattice key so the storm keeps its shape (#12379).</summary>
+    internal static uint StableRegionId(FrontKey key)
+    {
+        ulong hash = FnvOffsetBasis;
+        hash = Mix(hash, unchecked((ulong)key.Kind));
+        hash = Mix(hash, unchecked((ulong)key.CellX));
+        hash = Mix(hash, unchecked((ulong)key.CellZ));
+        hash = Mix(hash, unchecked((ulong)key.Slot));
+        uint folded = (uint)(hash ^ (hash >> 32));
+        return 1u + (folded % StableIdModulus);
+
+        static ulong Mix(ulong state, ulong value)
+        {
+            for (int shift = 0; shift < 64; shift += 8)
+            {
+                state ^= (value >> shift) & 0xFFUL;
+                state *= FnvPrime;
+            }
+            return state;
+        }
+    }
+
+    private void PublishGlassStorms(double now, double rateHoursPerSecond)
+    {
+        publishedGlassRate = rateHoursPerSecond;
+        if (GlassStormRegions is null) return;
+        if (activeGlass.Count == 0)
+        {
+            GlassStormRegions([]);
+            return;
+        }
+
+        float rate = double.IsFinite(rateHoursPerSecond) ? (float)Math.Max(0d, rateHoursPerSecond) : 0f;
+        Look look = Looks["glass"];
+        List<Sky.GlassStormCloud> regions = new(Math.Min(activeGlass.Count, Sky.DayNightSky.MaxGlassStormRegions));
+        HashSet<uint> usedIds = [];
+        foreach ((WeatherFront front, double strength) in activeGlass)
+        {
+            if (regions.Count >= Sky.DayNightSky.MaxGlassStormRegions) break;
+            uint id = StableRegionId(front.Key);
+            while (!usedIds.Add(id)) id = id == StableIdModulus ? 1u : id + 1u;
+            Vector2 centreWorld = front.Centre(now);
+            Vector3 local = ToLocal(new Vector3(centreWorld.X, 0f, centreWorld.Y));
+            Vector2 drift = front.Velocity(now) * rate;
+            float radius = Math.Clamp((float)(front.RadiusMetres * look.Radius),
+                Sky.DayNightSky.GlassStormMinRadiusMetres, Sky.DayNightSky.GlassStormMaxRadiusMetres);
+            float coverage = Math.Clamp(GlassRegionCoverageBase + (GlassRegionCoverageSpan * (float)strength), 0f, 1f);
+            regions.Add(new Sky.GlassStormCloud(id, new Vector2(local.X, local.Z), radius, coverage, drift, (float)strength));
+        }
+
+        GlassStormRegions(regions);
     }
 
     private void StopListing()
@@ -174,9 +267,12 @@ internal sealed class HorizonWeather : IDisposable
         double now = hours();
         Vector3 player = playerWorld();
         Vector2 here = new(player.X, player.Z);
+        bool volumetric = VolumetricCloudsActive;
         int index = 0;
         foreach ((WeatherFront front, double strength) in outside)
         {
+            // Volumetric clouds carry arcane glass storms directly; keep backdrop curtains for flat clouds, software adapters, and blown-sand walls (#12379).
+            if (volumetric && front.Kind.Arcane) continue;
             if (index >= ProductIds.HorizonFrontLimit) yield break;
             Look look = Looks[front.Kind.Id];
             Vector2 centre = front.Centre(now);
@@ -236,18 +332,21 @@ internal sealed class HorizonWeather : IDisposable
     internal string? LastRefusal { get; private set; }
     private RenderResource? puff;
 
-    /// <summary>Places a glowing cloud body over each shown glass storm, and lifts those no longer shown.</summary>
+    /// <summary>Places a glowing backdrop cloud body over each shown glass storm when volumetric clouds are off, and lifts those no longer shown.</summary>
     internal void UpdateBodies(double scale, bool shown)
     {
-        if (bodiesVersion == listVersion && bodiesShown == shown) return;
+        bool volumetric = VolumetricCloudsActive;
+        if (bodiesVersion == listVersion && bodiesShown == shown && bodiesVolumetric == volumetric) return;
         bodiesVersion = listVersion;
         bodiesShown = shown;
+        bodiesVolumetric = volumetric;
         HashSet<FrontKey> keep = [];
         if (shown)
         {
             double now = hours();
             foreach ((WeatherFront front, double strength) in outside)
             {
+                if (volumetric && front.Kind.Arcane) continue;
                 Look look = Looks[front.Kind.Id];
                 if (look.BodyMetres <= 0 || keep.Count >= MaximumBodies) continue;
                 keep.Add(front.Key);
@@ -327,13 +426,18 @@ internal sealed class HorizonWeather : IDisposable
         };
     }
 
-    internal string Readout() => string.Create(CultureInfo.InvariantCulture, $"fronts={outside.Count} bodies={bodies.Count} bodiesRefused={BodiesRefused}")
+    internal string Readout() => string.Create(CultureInfo.InvariantCulture, $"fronts={outside.Count} glassRegions={activeGlass.Count} volumetric={VolumetricCloudsActive} bodies={bodies.Count} bodiesRefused={BodiesRefused}")
         + (outside.Count == 0 ? "" : string.Create(CultureInfo.InvariantCulture,
             $" nearest={outside[0].Front.Kind.Id}@{Vector2.Distance(outside[0].Front.Centre(hours()), new Vector2(playerWorld().X, playerWorld().Z)) / 1000:F1}km"));
 
     public void Dispose()
     {
         StopListing();
+        if (activeGlass.Count > 0)
+        {
+            activeGlass.Clear();
+            GlassStormRegions?.Invoke([]);
+        }
         foreach ((PresentationEmitter emitter, int _) in bodies.Values) emitter.Dispose();
         bodies.Clear();
         puff?.Dispose();

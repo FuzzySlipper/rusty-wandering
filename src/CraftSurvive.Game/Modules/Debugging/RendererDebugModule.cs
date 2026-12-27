@@ -40,4 +40,20 @@ public sealed class RendererDebugModule : IDebugCommandModule
         if (wanted is bool on) engine.RendererSettings.Set(engine.RendererSettings.Read().Requested with { OcclusionCulling = on });
         return $"occlusionCulling={engine.RendererSettings.Read().Requested.OcclusionCulling}";
     }
+
+    [DebugCommand("craft.renderer.clouds", Description = "Assisted (#12379): chooses the renderer's volumetric clouds quality for the session - off, low, high or read - and reports requested, effective and refusal.")]
+    public string VolumetricClouds(string mode)
+    {
+        VolumetricCloudsQuality? wanted = mode switch
+        {
+            "off" => VolumetricCloudsQuality.Off,
+            "low" => VolumetricCloudsQuality.Low,
+            "high" => VolumetricCloudsQuality.High,
+            "read" => null,
+            _ => throw new ArgumentException($"Expected off, low, high or read, not {mode}.", nameof(mode)),
+        };
+        if (wanted is VolumetricCloudsQuality next) engine.RendererSettings.Set(engine.RendererSettings.Read().Requested with { VolumetricClouds = next });
+        RendererSettingsReadout read = engine.RendererSettings.Read();
+        return $"volumetricClouds requested={read.Requested.VolumetricClouds} effective={read.Effective.VolumetricClouds} refusal={read.VolumetricCloudsRefusal}";
+    }
 }

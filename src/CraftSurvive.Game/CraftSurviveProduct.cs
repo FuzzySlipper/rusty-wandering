@@ -208,10 +208,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         pieces = new BuildPieceModule(context.Engine, context.Content, store, terrain, frame, cues);
         player.Pieces = pieces;
         BindBounds();
-        sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition));
+        sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition), () => terrain.ActiveSession);
         conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui);
+        Func<double> weatherHoursPerSecond = () => OnTitle || paused || mapOpen || awaitingWeatherReveal || town.Open || simulationTime.Paused
+            ? 0d
+            : (24d / WorldClock.DaySeconds) * simulationTime.Scale;
         weather = new WeatherModule(context.Engine, worlds.Current.Map, sky, () => conditions.Time,
-            () => OnTitle || paused || mapOpen || awaitingWeatherReveal || town.Open || simulationTime.Paused ? 0d : (24d / WorldClock.DaySeconds) * simulationTime.Scale,
+            weatherHoursPerSecond,
             () => player.WorldPosition,
             () => !player.InSeparateSpace && !player.HeadSubmerged,
             () => terrain.CoveredAbove(frame.ToLocal(player.WorldEyePosition), ShelterReachMetres),
@@ -382,6 +385,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             Weather = new HorizonWeather(context.Engine, worlds.Current.Map, weather.Field, () => weather.Hours, () => player.WorldPosition)
             {
                 Daylight = () => double.IsNaN(sky.Daylight) ? 1 : sky.Daylight,
+                ToLocal = frame.ToLocal,
+                HoursPerSecond = weatherHoursPerSecond,
+                GlassStormRegions = sky.SetGlassStorms,
             },
             Landmarks = new HorizonLandmarks(context.Engine, context.Content, KnownPlacesNow, () => player.WorldPosition,
                 (x, z) => terrain.Recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + GroundTopFace,

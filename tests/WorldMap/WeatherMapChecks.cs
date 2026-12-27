@@ -106,6 +106,9 @@ internal static class WeatherMapChecks
 
         WeatherField glassField = new(Seed, WindEast, 200_000, 1_800, ridgeMap.Broad);
         glassField.Summon(WeatherKinds.GlassStorm, 0, 0, 50);
+        WeatherTrack[] glassTracks = WeatherMapBridge.BuildTracks(glassField, 0, 0, 50);
+        Check.That(!glassTracks.Any(t => t.Brings == glassBrings),
+            "BuildTracks keeps arcane glass storms off engine.Weather so volumetric Cumulonimbus CloudRegions carry them (#12379)");
         EnvironmentSample glassSample = glassField.Sample(0, 0, 50);
         EnvironmentEffects glassLee = WeatherMapBridge.ApplyHillsEffects(glassSample, 0.35);
         EnvironmentEffects glassWind = WeatherMapBridge.ApplyHillsEffects(glassSample, 2.5);

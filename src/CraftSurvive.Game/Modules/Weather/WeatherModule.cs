@@ -235,8 +235,12 @@ internal sealed class WeatherModule : IProductModule
         WeatherLook target = WeatherLook.From(sample, localChannels, Field.Flow(at.X, at.Z), engineDrawsFog: Bridge.Shown);
         if (Bridge.Shown)
         {
-            // Keep lighting/grading/sun-shafts aligned with the Engine's hill-shaped cloud cover overhead.
-            target = target with { Cloud = Math.Clamp(Bridge.CurrentAir.Cover, 0f, 1f) };
+            // Keep lighting/grading/sun-shafts aligned with the Engine's hill-shaped cloud cover overhead,
+            // while preserving arcane glass storm cloud cover since glass storms stay off engine.Weather (#12379).
+            float cloud = Bridge.CurrentAir.Cover;
+            if (sample.Fronts.Any(presence => presence.Front.Kind.Arcane))
+                cloud = Math.Max(cloud, (float)localChannels.Cloud);
+            target = target with { Cloud = Math.Clamp(cloud, 0f, 1f) };
         }
         else if (diagnosticOverride is EnvironmentChannels diag && diag.Precipitation > 0d)
         {
