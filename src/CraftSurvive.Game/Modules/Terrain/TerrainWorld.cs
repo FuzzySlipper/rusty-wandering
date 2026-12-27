@@ -455,6 +455,30 @@ internal sealed class TerrainWorld : IDisposable
     /// <summary>The atlas image every block material is built from.</summary>
     internal RenderResourceReference AtlasSprite => presentation.AtlasSprite;
 
+    /// <summary>The walking session's blended terrain-layer material, once projected, for soft-ground marks (#12498).</summary>
+    internal Material? WalkingLayeredMaterial => presentation.WalkingLayered;
+
+    /// <summary>Offset below foot Y when probing the supporting terrain voxel for soft-ground marks (#12498).</summary>
+    private const float FootSurfaceProbeOffset = 0.15f;
+
+    /// <summary>The solid ground block immediately beneath a world-space foot position (for soft-ground marks, #12498).</summary>
+    internal BlockId SurfaceBlockAt(Vector3 feetWorld)
+    {
+        long x = (long)Math.Floor(feetWorld.X);
+        long y = (long)Math.Floor(feetWorld.Y - FootSurfaceProbeOffset);
+        long z = (long)Math.Floor(feetWorld.Z);
+        foreach (long probeY in new[] { y, y - 1, y + 1 })
+        {
+            ushort slot = MaterialAt(new VoxelAddress(x, probeY, z));
+            if (BlockRegistry.TryGetBySlot(slot, out BlockDefinition block) && block.Id is not BlockId.Air and not BlockId.Water)
+            {
+                return block.Id;
+            }
+        }
+
+        return BlockId.Air;
+    }
+
     /// <summary>The last accepted edit's cost by part; diagnostics, not game state.</summary>
     internal string LastEditTiming => edits.LastTiming;
 

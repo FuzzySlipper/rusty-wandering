@@ -1,221 +1,533 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Weather;
 
 /// <summary>
-/// Footprints in the snow (#10068): a pool of painted marks laid at footfalls by the player (boots) and the creatures near
-/// them (paws), as Engine projected decals (rusty-engine #10070), so each one wraps the ground it falls on - a slope, a step's
-/// edge - instead of floating. A print softens and fades as fresh snow falls into it and with age, and goes once the snow
-/// under it has melted (<see cref="TrackFading"/>). They are not saved: tracks are a few hours of the party's passing. The
-/// oldest print is reused when the pool is full.
+/// Footprints and ground marks on the Engine's <c>engine.GroundMarks</c> in pixel steps
+/// (<see cref="GroundTrackPolicy.TexelsPerMetre"/> = 32 texels/m, #12498): boots and beast paws press into
+/// weather snow, permanent snow, wet unfrozen mud, and sand on the ground's own texel grid. Marks stay
+/// anchored to the walking <see cref="SpatialSession"/> across world-origin rebases, hide cleanly on the
+/// world map or in separate spaces/caves, and fill back in as fresh snow falls or wet ground dries.
 /// </summary>
 internal sealed class SnowTracks : IProductModule
 {
-    /// <summary>
-    /// The scene's one decal atlas (textures/decals/atlas.png, asset-pipeline decal_atlas.py and grass-fire/fire_art.py),
-    /// shared with the dungeons' marks (#10092) and the grass fire's (#10296): the footprints keep its top-left 128 x 64
-    /// of 256 x 256, so their regions are scaled into it.
-    /// </summary>
-    private const string AtlasPath = "textures/decals/atlas.png";
+    /// <summary>Prints are made in weather snow once this much snow lies (metres).</summary>
+    internal const double TracksFrom = GroundTrackPolicy.SnowTracksFrom;
 
-    /// <summary>The atlas's emission, laid out like it (rusty-engine #10396): black but for the grass fire's embers.</summary>
-    private const string EmissionPath = "textures/decals/emission.png";
-    private const float FootprintsU = 0.5f, FootprintsV = 0.25f;
-    /// <summary>Prints are made once this much snow lies (metres).</summary>
-    internal const double TracksFrom = 0.03;
-    /// <summary>The pool's size: a few hundred metres of the party's trail and the creatures' near them.</summary>
-    internal const int PoolSize = 512;
     /// <summary>Creatures this near the player leave tracks (metres).</summary>
     internal const double CreatureMetres = 60;
+
     /// <summary>Strides, metres: one foot falls each this far (the player's), and a creature's.</summary>
-    private const float PlayerStride = 0.75f, CreatureStride = 0.9f;
+    private const float PlayerStride = 0.72f, CreatureStride = 0.9f;
+
     /// <summary>Each foot falls this far either side of the way walked.</summary>
-    private const float PlayerFootSpread = 0.12f, CreatureFootSpread = 0.14f;
-    /// <summary>A print's box (metres): the atlas cell across (32 texels at 64 a metre) and its depth; a paw's is this much larger, the creatures being big beasts.</summary>
-    private const float PrintMetres = 0.5f, PrintDepth = 0.8f, PawScale = 1.6f;
+    private const float PlayerFootSpread = 0.14f, CreatureFootSpread = 0.16f;
+
+    /// <summary>Footprint dimensions (width, length in metres): ~5x11 texels for boots, ~9x11 for beast paws.</summary>
+    private static readonly Vector2 BootSize = new(0.15f, 0.34f);
+    private static readonly Vector2 PawSize = new(0.28f, 0.34f);
+
     /// <summary>A body that jumps farther than this between updates (a teleport, a respawn) starts a new trail.</summary>
     private const float GapMetres = 6f;
-    /// <summary>The atlas's columns and rows: three stages a row, boots above paws.</summary>
-    private const int Columns = 4, Rows = 2;
+
+    /// <summary>Minimum change in mud depth or standing-water depth before re-sending <c>SetGrounds</c>.</summary>
+    private const float MudGroundUpdateStep = 0.005f;
+
+    /// <summary>Accumulated fill threshold before calling <c>engine.GroundMarks.Fill</c> (metres).</summary>
+    private const float MinFillStepMetres = 0.001f;
+
+    /// <summary>Diagnostic fill pattern: rows and spacing (metres) around the player.</summary>
+    private const int FillPairs = 16;
+    private const float FillSpacing = 0.65f;
 
     private readonly IEngineContext engine;
     private readonly WorldFrame frame;
+    private readonly Func<SpatialSession> walkingSession;
+    private readonly Func<Material?> walkingMaterial;
+    private readonly Func<Vector3, BlockId> surfaceBlockAt;
     private readonly SnowCover cover;
     private readonly Func<double> hours;
+    private readonly Func<float> groundWetness;
+    private readonly Func<bool> isFreezing;
     private readonly Func<(Vector3 Feet, bool Grounded, bool Open)> player;
     private readonly Func<IEnumerable<(int Id, Vector3 Feet)>> creatures;
-    private readonly FootprintPool pool;
+
     private readonly Dictionary<int, (Vector3 Last, float Walked, bool Left)> walkers = [];
-    private RenderResource? atlas, emission;
-    private (Vector3 Last, float Walked, bool Left)? walking;
-    private (long X, long Y, long Z) placedOrigin;
-    private bool shown = true;
+    private (Vector3 Last, float Walked, bool Left, bool Grounded, Vector2 Facing)? walking;
+    private GroundMarks? marks;
+    private bool shown;
+    private bool overlayVisible = true;
+    private bool surfacesBound;
+    private float appliedMudDepth = float.NaN;
+    private float appliedMudWater = float.NaN;
+    private double lastFillHours = double.NaN;
+    private double lastFallenAtPlayer = double.NaN;
+    private Vector3 lastFillPlayerAt = new(float.NaN, float.NaN, float.NaN);
+    private float pendingSnowFill, pendingMudFill, pendingSandFill;
+    private bool hadSnowMarks;
+    private long snowStamped, mudStamped, sandStamped;
     private long refused;
     private string lastFailure = "none";
 
-    /// <param name="player">The player's feet (world metres), whether they stand on the ground, and whether they are in the open world.</param>
-    internal SnowTracks(IEngineContext engine, WorldFrame frame, SnowCover cover, Func<double> hours, Func<(Vector3 Feet, bool Grounded, bool Open)> player,
+    internal SnowTracks(
+        IEngineContext engine,
+        WorldFrame frame,
+        Func<SpatialSession> walkingSession,
+        Func<Material?> walkingMaterial,
+        Func<Vector3, BlockId> surfaceBlockAt,
+        SnowCover cover,
+        Func<double> hours,
+        Func<float> groundWetness,
+        Func<bool> isFreezing,
+        Func<(Vector3 Feet, bool Grounded, bool Open)> player,
         Func<IEnumerable<(int Id, Vector3 Feet)>> creatures)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        this.walkingSession = walkingSession ?? throw new ArgumentNullException(nameof(walkingSession));
+        this.walkingMaterial = walkingMaterial ?? throw new ArgumentNullException(nameof(walkingMaterial));
+        this.surfaceBlockAt = surfaceBlockAt ?? throw new ArgumentNullException(nameof(surfaceBlockAt));
         this.cover = cover ?? throw new ArgumentNullException(nameof(cover));
         this.hours = hours ?? throw new ArgumentNullException(nameof(hours));
+        this.groundWetness = groundWetness ?? throw new ArgumentNullException(nameof(groundWetness));
+        this.isFreezing = isFreezing ?? throw new ArgumentNullException(nameof(isFreezing));
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.creatures = creatures ?? throw new ArgumentNullException(nameof(creatures));
-        pool = new FootprintPool(cover, PoolSize);
     }
 
-    internal int Live => pool.Live;
+    internal long Stamped => snowStamped + mudStamped + sandStamped;
+
+    internal bool Shown => shown;
 
     public void Start()
     {
-        // Crisp texels up close, as every product texture (the crunch rule).
-        atlas = engine.Graphics.OpenResource(new RenderResourceRequest(AtlasPath, TextureFilter.NearestMipmapped, TextureWrap.Clamp)).Handle;
-        emission = engine.Graphics.OpenResource(new RenderResourceRequest(EmissionPath, TextureFilter.NearestMipmapped, TextureWrap.Clamp)).Handle;
-        engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(atlas, default, emission));
-        placedOrigin = frame.Origin;
+        if (marks is not null)
+        {
+            return;
+        }
+
+        SpatialSession session = walkingSession();
+        marks = engine.GroundMarks.Create(new GroundMarksCreateRequest(
+            session,
+            new WorldOriginGlobalPosition(0, 0, 0, 0, 0, 0))
+        {
+            CellSize = GroundTrackPolicy.CellSizeMetres,
+        });
+
+        SyncGrounds(force: true);
+        engine.GroundMarks.SetStamp(marks, GroundTrackPolicy.BootStampId, GroundSole.Boot());
+        engine.GroundMarks.SetStamp(marks, GroundTrackPolicy.PawStampId, GroundTrackPolicy.PawSole());
+        BindSurfaces();
+
+        (_, _, bool open) = player();
+        SyncVisibility(open && overlayVisible);
     }
+
+    /// <summary>
+    /// Explicitly shows or hides ground marks when an overlay view (such as the world map) pauses walking updates.
+    /// </summary>
+    internal void SetVisible(bool visible)
+    {
+        overlayVisible = visible;
+        if (marks is null)
+        {
+            return;
+        }
+
+        (_, _, bool open) = player();
+        SyncVisibility(open && overlayVisible);
+    }
+
+    /// <summary>Samples the mark at a world-space point, converting through <see cref="WorldFrame"/>.</summary>
+    internal GroundMark SampleAt(Vector3 worldPoint) =>
+        marks is null ? default : engine.GroundMarks.Sample(marks, frame.ToLocal(worldPoint));
+
+    /// <summary>Current Engine tile/byte readout for these ground marks.</summary>
+    internal GroundMarksReadout ReadMarks() =>
+        marks is null ? default : engine.GroundMarks.Read(marks);
 
     public void Update(ProductStep step)
     {
-        double now = hours();
-        (Vector3 feet, bool grounded, bool open) = player();
-        if (open) Walk(ref walking, feet, grounded, PlayerStride, PlayerFootSpread, FootprintMaker.Boot, now);
-        else walking = null;
-
-        HashSet<int> seen = [];
-        foreach ((int id, Vector3 at) in creatures())
+        if (marks is null)
         {
-            seen.Add(id);
-            (Vector3 Last, float Walked, bool Left)? state = walkers.TryGetValue(id, out var known) ? known : null;
-            Walk(ref state, at, true, CreatureStride, CreatureFootSpread, FootprintMaker.Paw, now);
-            if (state is { } kept) walkers[id] = kept;
+            return;
         }
 
-        foreach (int gone in walkers.Keys.Where(id => !seen.Contains(id)).ToList()) walkers.Remove(gone);
-        pool.Fade(now);
-        Present(open);
+        if (!surfacesBound)
+        {
+            BindSurfaces();
+        }
+
+        double now = hours();
+        float wet = groundWetness();
+        bool freezing = isFreezing();
+        (Vector3 feet, bool grounded, bool open) = player();
+
+        SyncVisibility(open && overlayVisible);
+        SyncGrounds(force: false);
+        AdvanceFills(feet, now, wet, freezing);
+
+        if (open && overlayVisible)
+        {
+            WalkPlayer(feet, grounded, now, wet, freezing);
+
+            HashSet<int> seen = [];
+            foreach ((int id, Vector3 at) in creatures())
+            {
+                seen.Add(id);
+                (Vector3 Last, float Walked, bool Left)? state = walkers.TryGetValue(id, out var known) ? known : null;
+                WalkCreature(ref state, at, now, wet, freezing);
+                if (state is { } kept)
+                {
+                    walkers[id] = kept;
+                }
+            }
+
+            foreach (int gone in walkers.Keys.Where(id => !seen.Contains(id)).ToList())
+            {
+                walkers.Remove(gone);
+            }
+        }
+        else
+        {
+            walking = null;
+        }
     }
 
-    /// <summary>A body's walk since the last update: a print each stride on snow deep enough, feet alternating.</summary>
-    private void Walk(ref (Vector3 Last, float Walked, bool Left)? state, Vector3 feet, bool grounded, float stride, float spread, FootprintMaker maker, double now)
+    private void BindSurfaces()
     {
-        if (state is not { } s || Vector3.Distance(s.Last, feet) > GapMetres)
+        if (marks is null)
         {
-            state = (feet, 0, false);
+            return;
+        }
+
+        Material? layered = walkingMaterial();
+        SoftSurface[] surfaces = GroundTrackPolicy.BuildSoftSurfaces(layered);
+        engine.GroundMarks.SetSurfaces(
+            marks,
+            GroundTrackPolicy.SnowGroundId,
+            GroundTrackPolicy.TexelsPerMetre,
+            surfaces);
+        surfacesBound = layered is not null;
+    }
+
+    private void SyncGrounds(bool force)
+    {
+        if (marks is null)
+        {
+            return;
+        }
+
+        float wet = groundWetness();
+        bool freezing = isFreezing();
+        float targetDepth = GroundTrackPolicy.MudDepth(wet, freezing);
+        float targetWater = GroundTrackPolicy.MudWaterLevel(wet, freezing);
+        if (!force
+            && !float.IsNaN(appliedMudDepth)
+            && !float.IsNaN(appliedMudWater)
+            && MathF.Abs(targetDepth - appliedMudDepth) < MudGroundUpdateStep
+            && MathF.Abs(targetWater - appliedMudWater) < MudGroundUpdateStep)
+        {
+            return;
+        }
+
+        appliedMudDepth = targetDepth;
+        appliedMudWater = targetWater;
+        engine.GroundMarks.SetGrounds(marks, GroundTrackPolicy.BuildSoftGrounds(wet, freezing));
+    }
+
+    private void SyncVisibility(bool wantShown)
+    {
+        if (marks is null || wantShown == shown)
+        {
+            return;
+        }
+
+        if (wantShown)
+        {
+            engine.GroundMarks.Show(marks);
+        }
+        else
+        {
+            engine.GroundMarks.Hide(marks);
+        }
+
+        shown = wantShown;
+    }
+
+    private void AdvanceFills(Vector3 feet, double now, float wet, bool freezing)
+    {
+        if (marks is null)
+        {
+            return;
+        }
+
+        bool jumped = float.IsNaN(lastFillPlayerAt.X) || Vector3.Distance(lastFillPlayerAt, feet) > GapMetres;
+        double fallenNow = cover.FallenAt(feet.X, feet.Z, now);
+        double depthNow = cover.DepthAt(feet.X, feet.Z, now);
+
+        if (!double.IsNaN(lastFillHours) && now > lastFillHours)
+        {
+            double deltaHours = now - lastFillHours;
+            double deltaFallen = !jumped && !double.IsNaN(lastFallenAtPlayer)
+                ? Math.Max(0d, fallenNow - lastFallenAtPlayer)
+                : 0d;
+
+            pendingSnowFill += GroundTrackPolicy.SnowFillMetres(deltaFallen, deltaHours);
+            pendingMudFill += GroundTrackPolicy.MudFillMetres(deltaHours, wet, freezing);
+            pendingSandFill += GroundTrackPolicy.SandFillMetres(deltaHours);
+        }
+
+        lastFillHours = now;
+        lastFallenAtPlayer = fallenNow;
+        lastFillPlayerAt = feet;
+
+        // If snow has completely melted away on non-frozen ground, flush remaining snow marks promptly.
+        if (hadSnowMarks && depthNow < GroundTrackPolicy.SnowMeltedBelow && surfaceBlockAt(feet) != BlockId.Snow)
+        {
+            ApplyFill(GroundTrackPolicy.SnowGroundId, GroundTrackPolicy.SnowMaxDepth);
+            pendingSnowFill = 0f;
+            hadSnowMarks = false;
+        }
+        else if (pendingSnowFill >= MinFillStepMetres)
+        {
+            ApplyFill(GroundTrackPolicy.SnowGroundId, pendingSnowFill);
+            pendingSnowFill = 0f;
+        }
+
+        if (pendingMudFill >= MinFillStepMetres)
+        {
+            ApplyFill(GroundTrackPolicy.MudGroundId, pendingMudFill);
+            pendingMudFill = 0f;
+        }
+
+        if (pendingSandFill >= MinFillStepMetres)
+        {
+            ApplyFill(GroundTrackPolicy.SandGroundId, pendingSandFill);
+            pendingSandFill = 0f;
+        }
+    }
+
+    private void ApplyFill(uint groundId, float metres)
+    {
+        if (marks is null || metres <= 0f)
+        {
+            return;
+        }
+
+        try
+        {
+            engine.GroundMarks.Fill(marks, groundId, metres);
+        }
+        catch (EngineCallException exception)
+        {
+            refused++;
+            lastFailure = exception.Message;
+        }
+    }
+
+    private void WalkPlayer(Vector3 feet, bool grounded, double now, float wet, bool freezing)
+    {
+        if (walking is not { } s || Vector3.Distance(s.Last, feet) > GapMetres)
+        {
+            walking = (feet, 0f, false, grounded, -Vector2.UnitY);
             return;
         }
 
         Vector2 moved = new(feet.X - s.Last.X, feet.Z - s.Last.Z);
-        float walked = s.Walked + moved.Length();
+        float stepDistance = moved.Length();
+        Vector2 facing = stepDistance > 1e-4f ? moved / stepDistance : s.Facing;
+        float walked = s.Walked + stepDistance;
         bool left = s.Left;
-        if (grounded && walked >= stride && moved.LengthSquared() > 1e-8f)
+
+        // Touching down from a jump/fall presses both boots side-by-side slightly deeper.
+        if (!s.Grounded && grounded)
         {
-            walked %= stride;
+            Stamp(feet, facing, left: true, PlayerFootSpread, isPaw: false, isLanding: true, now, wet, freezing);
+            Stamp(feet, facing, left: false, PlayerFootSpread, isPaw: false, isLanding: true, now, wet, freezing);
+            walked = 0f;
+        }
+        else if (grounded && walked >= PlayerStride && stepDistance > 1e-4f)
+        {
+            walked %= PlayerStride;
             left = !left;
-            if (cover.DepthAt(feet.X, feet.Z, now) >= TracksFrom) Stamp(feet, Vector2.Normalize(moved), left, spread, maker, now);
+            Stamp(feet, facing, left, PlayerFootSpread, isPaw: false, isLanding: false, now, wet, freezing);
         }
 
-        state = (feet, grounded ? walked : s.Walked, left);
+        walking = (feet, grounded ? walked : s.Walked, left, grounded, facing);
     }
 
-    private void Stamp(Vector3 feet, Vector2 way, bool left, float spread, FootprintMaker maker, double now)
+    private void WalkCreature(ref (Vector3 Last, float Walked, bool Left)? state, Vector3 feet, double now, float wet, bool freezing)
     {
-        Vector3 side = new(-way.Y, 0, way.X);
-        // The box turns so its -z (the atlas's toe, v 0) points the way walked.
-        pool.Stamp(feet + (side * (left ? -spread : spread)), MathF.Atan2(-way.X, -way.Y), left, maker, now);
-    }
-
-    /// <summary>
-    /// Tells the Engine the prints that changed: placed or replaced at their stage, or removed. Decals stand in the scene's
-    /// frame, so every print is placed again when the frame origin moves; outside the open world (a dungeon) none are shown.
-    /// </summary>
-    private void Present(bool open)
-    {
-        bool rebase = frame.Origin != placedOrigin;
-        placedOrigin = frame.Origin;
-        if (open != shown)
+        if (state is not { } s || Vector3.Distance(s.Last, feet) > GapMetres)
         {
-            shown = open;
-            rebase = true;
+            state = (feet, 0f, false);
+            return;
         }
 
-        foreach (FootprintChange change in pool.Changes(shown, rebase))
+        Vector2 moved = new(feet.X - s.Last.X, feet.Z - s.Last.Z);
+        float stepDistance = moved.Length();
+        float walked = s.Walked + stepDistance;
+        bool left = s.Left;
+        if (walked >= CreatureStride && stepDistance > 1e-4f)
         {
-            try
+            walked %= CreatureStride;
+            left = !left;
+            Stamp(feet, moved / stepDistance, left, CreatureFootSpread, isPaw: true, isLanding: false, now, wet, freezing);
+        }
+
+        state = (feet, walked, left);
+    }
+
+    private void Stamp(
+        Vector3 feet,
+        Vector2 way,
+        bool left,
+        float spread,
+        bool isPaw,
+        bool isLanding,
+        double now,
+        float wet,
+        bool freezing)
+    {
+        if (marks is null)
+        {
+            return;
+        }
+
+        Vector3 side = new(-way.Y, 0f, way.X);
+        Vector3 footWorld = feet + (side * (left ? -spread : spread));
+        BlockId groundBlock = surfaceBlockAt(footWorld);
+        double snowDepth = cover.DepthAt(footWorld.X, footWorld.Z, now);
+        (uint groundId, float sink) = GroundTrackPolicy.ResolvePress(groundBlock, snowDepth, wet, freezing, isPaw, isLanding);
+        if (groundId == 0u || sink <= 0f)
+        {
+            return;
+        }
+
+        PressMark(groundId, isPaw ? GroundTrackPolicy.PawStampId : GroundTrackPolicy.BootStampId, footWorld, way, isPaw ? PawSize : BootSize, sink);
+    }
+
+    private void PressMark(uint groundId, uint stampId, Vector3 footWorld, Vector2 way, Vector2 size, float sink)
+    {
+        if (marks is null)
+        {
+            return;
+        }
+
+        Vector3 forward = way.LengthSquared() > 1e-6f
+            ? Vector3.Normalize(new Vector3(way.X, 0f, way.Y))
+            : -Vector3.UnitZ;
+        Vector3 local = frame.ToLocal(footWorld);
+        GroundPress press = GroundPresses.Foot(groundId, stampId, local, forward, size, sink);
+        try
+        {
+            engine.GroundMarks.Press(marks, press);
+            if (groundId == GroundTrackPolicy.SnowGroundId)
             {
-                if (change.Print is { } print) engine.CameraView.SetDecal(Request(change.Slot, print));
-                else engine.CameraView.RemoveDecal(new DecalRemoval(Id(change.Slot)));
-                pool.Told(change, taken: true);
+                snowStamped++;
+                hadSnowMarks = true;
             }
-            catch (EngineCallException exception)
+            else if (groundId == GroundTrackPolicy.MudGroundId)
             {
-                refused++;
-                lastFailure = exception.Message;
-                pool.Told(change, taken: false);
+                mudStamped++;
             }
+            else if (groundId == GroundTrackPolicy.SandGroundId)
+            {
+                sandStamped++;
+            }
+        }
+        catch (EngineCallException exception)
+        {
+            refused++;
+            lastFailure = exception.Message;
         }
     }
 
-    private static ulong Id(int index) => ProductIds.SnowTrackBase + (ulong)index;
-
-    private DecalRequest Request(int index, Footprint print)
-    {
-        int stage = print.Stage;
-        float size = PrintMetres * (print.Maker == FootprintMaker.Paw ? PawScale : 1);
-        float row = (int)print.Maker, u0 = stage / (float)Columns, u1 = (stage + 1) / (float)Columns;
-        // A left foot is the right one mirrored across the atlas cell.
-        if (print.Left) (u0, u1) = (u1, u0);
-        Vector4 region = new(u0 * FootprintsU, row / Rows * FootprintsV, u1 * FootprintsU, (row + 1) / Rows * FootprintsV);
-        return new DecalRequest(Id(index), frame.ToLocal(print.At.X, print.At.Y, print.At.Z), Quaternion.CreateFromAxisAngle(Vector3.UnitY, print.Heading),
-            new Vector3(size, PrintDepth, size), region, new Color(1, 1, 1, 1), Roughness: 0, NormalStrength: 0, Emission: Vector3.Zero, AngleFalloff: true,
-            OnVegetation: false, OnAnimatedMeshes: false, LifeSeconds: 0, FadeSeconds: 0, Atlas: default);
-    }
-
-    /// <summary>For measuring (#10068): fills the whole pool with fresh prints in rows around the player, as a long trail would.</summary>
+    /// <summary>For measuring (#10068, #12498): presses a grid of boot and paw prints around the player.</summary>
     internal string Fill()
     {
+        if (marks is null)
+        {
+            return "tracks marks=uninitialized";
+        }
+
         (Vector3 feet, _, _) = player();
         double now = hours();
-        int side = (int)Math.Ceiling(Math.Sqrt(PoolSize));
-        for (int i = 0; i < PoolSize; i++)
+        float wet = groundWetness();
+        bool freezing = isFreezing();
+        int side = (int)Math.Ceiling(Math.Sqrt(FillPairs * 2));
+        for (int i = 0; i < FillPairs * 2; i++)
         {
-            Vector3 at = feet + new Vector3(((i % side) - (side / 2)) * FillSpacing, 0, ((i / side) - (side / 2)) * FillSpacing);
-            Stamp(at, -Vector2.UnitY, i % 2 == 0, 0, i % 3 == 0 ? FootprintMaker.Paw : FootprintMaker.Boot, now);
+            Vector3 at = feet + new Vector3(((i % side) - (side / 2)) * FillSpacing, 0f, ((i / side) - (side / 2)) * FillSpacing);
+            bool isPaw = i % 3 == 0;
+            BlockId block = surfaceBlockAt(at);
+            double snowDepth = cover.DepthAt(at.X, at.Z, now);
+            (uint groundId, float sink) = GroundTrackPolicy.ResolvePress(block, snowDepth, wet, freezing, isPaw);
+            if (groundId == 0u)
+            {
+                groundId = GroundTrackPolicy.SnowGroundId;
+                sink = GroundTrackPolicy.MinSnowSink;
+            }
+
+            PressMark(groundId, isPaw ? GroundTrackPolicy.PawStampId : GroundTrackPolicy.BootStampId, at, -Vector2.UnitY, isPaw ? PawSize : BootSize, sink);
         }
 
         return Readout();
     }
 
-    /// <summary>Filled prints stand this far apart (metres).</summary>
-    private const float FillSpacing = 0.6f;
-
     public void Restart()
     {
-        pool.Clear();
+        if (marks is not null)
+        {
+            engine.GroundMarks.Clear(marks);
+        }
+
         walking = null;
         walkers.Clear();
+        lastFillHours = double.NaN;
+        lastFallenAtPlayer = double.NaN;
+        lastFillPlayerAt = new Vector3(float.NaN, float.NaN, float.NaN);
+        pendingSnowFill = 0f;
+        pendingMudFill = 0f;
+        pendingSandFill = 0f;
+        hadSnowMarks = false;
+        snowStamped = 0;
+        mudStamped = 0;
+        sandStamped = 0;
     }
 
     public void Dispose()
     {
-        foreach (int slot in pool.Placed().ToList()) engine.CameraView.RemoveDecal(new DecalRemoval(Id(slot)));
+        if (marks is null)
+        {
+            return;
+        }
 
-        engine.CameraView.SetDecalAtlas(default);
-        atlas?.Dispose();
-        atlas = null;
-        emission?.Dispose();
-        emission = null;
+        if (shown)
+        {
+            engine.GroundMarks.Hide(marks);
+            shown = false;
+        }
+
+        marks.Dispose();
+        marks = null;
     }
 
     internal string Readout()
     {
-        DecalReadout engineDecals = engine.CameraView.ReadDecals();
+        GroundMarksReadout held = ReadMarks();
+        (Vector3 feet, _, _) = player();
+        GroundMark here = SampleAt(feet);
         return string.Create(CultureInfo.InvariantCulture,
-            $"tracks live={Live}/{PoolSize} stamped={pool.Stamped} walkers={walkers.Count} stages=[{string.Join(",", Enumerable.Range(0, TrackFading.Stages).Select(pool.AtStage))}] decals={engineDecals.Decals}/{engineDecals.Budget} refused={refused} failure={lastFailure}");
+            $"tracks mode=ground-marks texelsPerMetre={GroundTrackPolicy.TexelsPerMetre:F0} shown={shown} tiles={held.Tiles} bytes={held.Bytes} ")
+            + string.Create(CultureInfo.InvariantCulture,
+            $"stamped={Stamped}(snow={snowStamped},mud={mudStamped},sand={sandStamped}) walkers={walkers.Count} ")
+            + string.Create(CultureInfo.InvariantCulture,
+            $"wetness={groundWetness():F2} mudDepth={appliedMudDepth:F3}m mudWater={appliedMudWater:F3}m here=(g={here.Ground},pressed={here.Pressed:F3}m) refused={refused} failure={lastFailure}");
     }
 }

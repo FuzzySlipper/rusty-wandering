@@ -192,6 +192,9 @@ internal sealed class TerrainPresentation : IDisposable
 
     internal bool Projected => projection is not null;
 
+    /// <summary>The walking session's blended terrain-layer material, once projected, for soft-ground marks (#12498).</summary>
+    internal Material? WalkingLayered => walkingLayered;
+
     public void Dispose()
     {
         // The projection lets go of the appearances its scatters grow first, and of the materials it binds.

@@ -87,7 +87,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>Heat, moisture, smoke and fuel in the cells around the player: grass fire and the weather acting on it (#10293).</summary>
     private ChemistryModule chemistry = null!;
     private ChemistryCasting casting = null!;
-    /// <summary>Footprints in the snow (#10068).</summary>
+    /// <summary>Shared projected decal atlas used by dungeon marks, grass fire scorches, and cast marks.</summary>
+    private SharedDecalAtlas decalAtlas = null!;
+    /// <summary>Footprints and ground marks in pixel steps (#10068, #12498).</summary>
     private SnowTracks tracks = null!;
 
     /// <summary>The rivers' stage from the weather and the seasons (#9878): fords, ice and dry beds.</summary>
@@ -372,8 +374,18 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => player.WorldFeetPosition, () => player.InSeparateSpace, () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
         casting = new ChemistryCasting(context.Content, chemistry, reach => player.Aim(reach), () => false, ui);
 
-        tracks = new SnowTracks(context.Engine, frame, snow.Cover, () => weather.Hours,
-            () => (player.WorldFeetPosition, player.Grounded, !player.InSeparateSpace && !player.HeadSubmerged),
+        decalAtlas = new SharedDecalAtlas(context.Engine);
+        tracks = new SnowTracks(
+            context.Engine,
+            frame,
+            () => terrain.Session,
+            () => terrain.WalkingLayeredMaterial,
+            terrain.SurfaceBlockAt,
+            snow.Cover,
+            () => weather.Hours,
+            () => weather.GroundWetness,
+            () => weather.IsFreezing,
+            () => (player.WorldFeetPosition, player.Grounded, !player.InSeparateSpace && !player.HeadSubmerged && !sky.IsUnderground),
             () => creatures.AwakeWithin(player.WorldPosition, SnowTracks.CreatureMetres));
 
         // The entity store runs after the edits, so it saves what a charge swept or a build placed this
@@ -611,6 +623,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // occluders it hid 1-10% of copies for no world GPU time and cost 0.6-0.85 ms of host render (#10033).
             // `craft.renderer.occlusion on` turns it on for a session.
             terrain.Start();
+            decalAtlas.Start();
             player.Start();
             home.Start();
             encounter.Start();
@@ -667,6 +680,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         boat.Save();
         boat.Dispose();
         sky.Dispose();
+        decalAtlas.Dispose();
         player.Dispose();
         terrain.Dispose();
         simulationDriver = null;

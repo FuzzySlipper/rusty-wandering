@@ -286,7 +286,7 @@ internal static class ProductIds
     /// <summary>The place look study's variants (#9992), a test aid placed by live debug.</summary>
     internal const ulong PlaceStudyBase = 0x9_9000UL;
 
-    /// <summary>Footprints in the snow (#10068), one per pooled print (SnowTracks.PoolSize).</summary>
+    /// <summary>Reserved legacy footprint decal range (#10068; footprints moved to engine.GroundMarks in #12498).</summary>
     internal const ulong SnowTrackBase = 0x9_D000UL;
 
     /// <summary>A dungeon's drip, streak and damp marks (#10092), projected decals; at most <see cref="DungeonDecals"/>.</summary>

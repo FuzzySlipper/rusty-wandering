@@ -251,6 +251,7 @@ public sealed partial class CraftSurviveProduct
         sky.Submerged(false);
         sky.Underground(false, WorldConditionsState.Fresh.Time);
         sky.Map(true);
+        tracks.SetVisible(false);
         mapOpen = true;
         weather.RefreshForClock();
         // The party and the sled's hitch are settled first, so the map draws the places as they now stand.
@@ -265,6 +266,7 @@ public sealed partial class CraftSurviveProduct
         mapView?.ClearInput();
         player.ClearInput();
         sky.Map(false);
+        tracks.SetVisible(true);
         sky.Underground(dungeons.State == DungeonState.Inside, conditions.Time);
         sky.Submerged(player.HeadSubmerged);
         // Keep the transition covered while the destination camera drives Engine weather map generation (#12358 R12358-1).

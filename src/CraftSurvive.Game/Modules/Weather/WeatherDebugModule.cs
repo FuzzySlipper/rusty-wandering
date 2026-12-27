@@ -46,10 +46,10 @@ public sealed class WeatherDebugModule : IDebugCommandModule
     [DebugCommand("craft.cold.readout", Description = "Reads the cold's look around the player (#10068): how cold for breath, breaths shown, and the frost at the view's edges.")]
     public string Cold() => coldSource().Readout();
 
-    [DebugCommand("craft.snow.tracks", Description = "Reads the footprints in the snow (#10068): prints lying of the pool, stamped so far, creatures walked, and how many at each fading stage.")]
+    [DebugCommand("craft.snow.tracks", Description = "Reads the footprints and ground marks (#12498): tiles, bytes, texel grid, stamped snow/mud/sand counts, walkers, wetness, and sample at player feet.")]
     public string Tracks() => tracksSource().Readout();
 
-    [DebugCommand("craft.snow.fill", Description = "Assisted, for measuring: fills the whole footprint pool with fresh prints in rows around the player.")]
+    [DebugCommand("craft.snow.fill", Description = "Assisted, for measuring: presses a grid of boot and paw prints around the player.")]
     public string Fill() => tracksSource().Fill();
 
     [DebugCommand("craft.snow.lay", Description = "Assisted: lays the given metres of snow around the player at once (negative takes it away).")]

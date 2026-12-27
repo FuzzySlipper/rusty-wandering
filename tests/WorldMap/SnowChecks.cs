@@ -1,7 +1,10 @@
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using Rusty.Engine;
 
 /// <summary>
 /// The snow cover (#10068), on synthetic worlds of one climate: snow builds under a snowstorm and lies on in
@@ -95,46 +98,71 @@ internal static class SnowChecks
 
         Check.That(walked && full.Count <= SnowCell.MostCells, $"a full store keeps walking into new ground within its bound ({full.Count} cells)");
 
-        // Tracks fill in at the cap (R10068-4): with the snow as deep as it lies, a storm still falls into a fresh print and
-        // covers it within hours.
+        // Tracks fill in at the cap (R10068-4) and follow pixel-step policy (#12498): with snow at its cap,
+        // a storm's fresh snowfall fills a pressed print back to level within hours.
         SnowCover capped = new(polar);
         capped.Lay(0, 0, StartHours + 100, SnowCover.MostDepth);
         double atStamp = capped.FallenAt(0, 0, StartHours + 100);
         polar.Summon(WeatherKinds.Snowstorm, 0, 0, StartHours + 100);
-        int stage = 0;
+        (_, float initialSink) = GroundTrackPolicy.ResolvePress(BlockId.Grass, capped.DepthAt(0, 0, StartHours + 100), groundWetness: 0f, isFreezing: true);
         double filledAfter = double.NaN;
-        for (double later = 0.5; later <= 6 && stage < TrackFading.Gone; later += 0.5)
+        for (double later = 0.5; later <= 6; later += 0.5)
         {
             double fallen = capped.FallenAt(0, 0, StartHours + 100 + later) - atStamp;
-            stage = TrackFading.StageOf(fallen, later, capped.DepthAt(0, 0, StartHours + 100 + later));
-            if (stage >= TrackFading.Gone) filledAfter = later;
+            if (GroundTrackPolicy.SnowFillMetres(fallen, later) >= initialSink)
+            {
+                filledAfter = later;
+                break;
+            }
         }
 
         polar.ClearSummoned();
-        Check.That(stage >= TrackFading.Gone && capped.DepthAt(0, 0, StartHours + 106) >= SnowCover.MostDepth - 0.01,
-            $"at the depth's cap a storm still fills a print, gone after {filledAfter} h, the depth staying at its cap");
-        Check.That(TrackFading.StageOf(0, 1, 0.005) == TrackFading.Gone && TrackFading.StageOf(0, 1, 0.3) == 0,
-            "a print goes once the snow under it melts out, and stands while it lies");
+        Check.That(!double.IsNaN(filledAfter) && capped.DepthAt(0, 0, StartHours + 106) >= SnowCover.MostDepth - 0.01,
+            $"at the depth's cap a storm still fills a print, level after {filledAfter} h, the depth staying at its cap");
 
-        // A reused slot is told again (R10068-5): fill and publish the pool, then a new fresh print in the oldest slot is
-        // placed at its own position on the very next publish, though its stage (fresh) is the stage the slot showed.
-        SnowCover deep = new(polar);
-        deep.Lay(0, 0, StartHours + 200, 0.4);
-        FootprintPool pool = new(deep, 8);
-        for (int i = 0; i < pool.Size; i++) pool.Stamp(new System.Numerics.Vector3(i, 0, 0), 0, false, FootprintMaker.Boot, StartHours + 200);
-        pool.Fade(StartHours + 200);
-        IReadOnlyList<FootprintChange> first = pool.Changes(shown: true, all: false);
-        foreach (FootprintChange change in first) pool.Told(change, taken: true);
-        bool quiet = pool.Changes(shown: true, all: false).Count == 0;
-        int reused = pool.Stamp(new System.Numerics.Vector3(-3, 0, 5), 1, true, FootprintMaker.Paw, StartHours + 200);
-        pool.Fade(StartHours + 200);
-        IReadOnlyList<FootprintChange> next = pool.Changes(shown: true, all: false);
-        Check.That(first.Count == pool.Size && quiet && next.Count == 1 && next[0].Slot == reused && next[0].Print is { } placed
-            && placed.At == new System.Numerics.Vector3(-3, 0, 5) && placed.Maker == FootprintMaker.Paw && placed.Stage == 0,
-            "a pool slot reused for a fresh print is placed again at its new position, though its stage is unchanged");
-        foreach (FootprintChange change in next) pool.Told(change, taken: true);
-        IReadOnlyList<FootprintChange> hidden = pool.Changes(shown: false, all: false);
-        Check.That(hidden.Count == pool.Size && hidden.All(change => change.Print is null), "leaving the open world removes every placed print");
+        // Pixel-step ground-marks policy (#12498): 32 texels/m grid, snow/mud/sand resolution, mud water, paw stamp.
+        Check.That(GroundTrackPolicy.TexelsPerMetre == 32f && MathF.Abs(GroundTrackPolicy.CellSizeMetres - (1f / 32f)) < 1e-6f,
+            "ground marks align to Wandering's 32 texels/m ground grid");
+        (uint snowId, float snowSink) = GroundTrackPolicy.ResolvePress(BlockId.Grass, 0.2, groundWetness: 0f, isFreezing: true);
+        Check.That(snowId == GroundTrackPolicy.SnowGroundId && snowSink >= GroundTrackPolicy.MinSnowSink,
+            $"deep snow presses Snow ground ({snowId}, {snowSink:F3} m)");
+        (uint frozenSnowId, float frozenSnowSink) = GroundTrackPolicy.ResolvePress(BlockId.Snow, 0.0, groundWetness: 0f, isFreezing: true);
+        Check.That(frozenSnowId == GroundTrackPolicy.SnowGroundId && frozenSnowSink >= GroundTrackPolicy.MinSnowSink,
+            $"permanent BlockId.Snow presses Snow ground even when weather cover is thin ({frozenSnowId}, {frozenSnowSink:F3} m)");
+        (uint mudId, float mudSink) = GroundTrackPolicy.ResolvePress(BlockId.Grass, 0.0, groundWetness: 0.85f, isFreezing: false);
+        Check.That(mudId == GroundTrackPolicy.MudGroundId && mudSink > GroundTrackPolicy.MinMudSink,
+            $"wet unfrozen grass presses Mud ground ({mudId}, {mudSink:F3} m)");
+        (uint trodMudId, float trodMudSink) = GroundTrackPolicy.ResolvePress(BlockId.TrodEarth, 0.0, groundWetness: 0.7f, isFreezing: false);
+        Check.That(trodMudId == GroundTrackPolicy.MudGroundId && trodMudSink >= GroundTrackPolicy.MinMudSink,
+            $"wet town trodden earth presses Mud ground ({trodMudId}, {trodMudSink:F3} m)");
+        (uint dryId, _) = GroundTrackPolicy.ResolvePress(BlockId.Grass, 0.0, groundWetness: 0.0f, isFreezing: false);
+        (uint stoneId, _) = GroundTrackPolicy.ResolvePress(BlockId.Stone, 0.0, groundWetness: 1.0f, isFreezing: false);
+        (uint pavingId, _) = GroundTrackPolicy.ResolvePress(BlockId.Paving, 0.0, groundWetness: 1.0f, isFreezing: false);
+        (uint frozenEarthId, _) = GroundTrackPolicy.ResolvePress(BlockId.Dirt, 0.0, groundWetness: 0.9f, isFreezing: true);
+        Check.That(dryId == 0u && stoneId == 0u && pavingId == 0u && frozenEarthId == 0u,
+            "dry grass, wet bare stone, wet paving, and frozen mud without snow leave no mark");
+        (uint sandId, float sandSink) = GroundTrackPolicy.ResolvePress(BlockId.Sand, 0.0, groundWetness: 0.0f, isFreezing: false);
+        Check.That(sandId == GroundTrackPolicy.SandGroundId && sandSink == GroundTrackPolicy.BootSandSink,
+            $"sand presses Sand ground ({sandId}, {sandSink:F3} m)");
+        Check.That(GroundTrackPolicy.MudDepth(0.0f, false) == 0f
+            && GroundTrackPolicy.MudDepth(0.9f, true) == 0f
+            && GroundTrackPolicy.MudDepth(0.85f, false) > GroundTrackPolicy.MinMudDepth,
+            "mud depth stays zero when dry or freezing (no dry-grass deformation under canopies) and softens when wet");
+        Check.That(GroundTrackPolicy.MudWaterLevel(0.2f, false) == 0f
+            && GroundTrackPolicy.MudWaterLevel(0.9f, false) > 0.04f
+            && GroundTrackPolicy.MudWaterLevel(0.9f, true) == 0f,
+            "standing water gathers in mud prints only when soaked and unfrozen");
+        Check.That(GroundTrackPolicy.MudFillMetres(1.0, 0.0f, false) > GroundTrackPolicy.MudFillMetres(1.0, 0.9f, false)
+            && GroundTrackPolicy.MudFillMetres(1.0, 0.9f, true) == 0f,
+            "drying mud fills faster than wet mud and frozen mud holds");
+        IReadOnlyList<(uint Layer, uint GroundId)> layerBindings = GroundTrackPolicy.SoftLayerBindings();
+        Check.That(layerBindings.Any(b => b.Layer == (uint)TerrainLayers.Layer(BlockId.Grass) && b.GroundId == GroundTrackPolicy.MudGroundId)
+            && layerBindings.Any(b => b.Layer == (uint)TerrainLayers.AnyLayer(BlockId.TrodEarth) && b.GroundId == GroundTrackPolicy.MudGroundId)
+            && layerBindings.All(b => b.Layer != (uint)TerrainLayers.Layer(BlockId.Stone) && b.Layer != (uint)TerrainLayers.Layer(BlockId.Paving)),
+            "soft surface layer bindings include soil and town earth and exclude bare stone and paving");
+        GroundSole paw = GroundTrackPolicy.PawSole();
+        Check.That(paw.Across == 16 && paw.Along == 16 && paw.Relief.Span.ToArray().Any(float.IsFinite) && paw.Relief.Span.ToArray().Any(float.IsNaN),
+            "paw sole relief has both pressing pads and empty background cells");
 
         Console.WriteLine(FormattableString.Invariant($"snow cover: storm {before:F3}->{during:F3} m, a day later {dayLater:F3} m; warm {laid:F3}->{thawed:F3} m; near freezing {reference:F4}/{continued:F4} m"));
         Check.That(Math.Abs(continued - resumed) < 1e-12, $"saved cells carry on exactly as they would have ({continued:F4} m, restored {resumed:F4} m)");
