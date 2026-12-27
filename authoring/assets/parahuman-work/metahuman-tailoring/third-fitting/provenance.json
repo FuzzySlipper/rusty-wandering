@@ -1,0 +1,39 @@
+{
+  "title": "Wandering Years · Third fitting",
+  "tools": {
+    "assetStudio": "a448444db214b4abfa9471983e736d174710691c",
+    "hair": "67493e6",
+    "cloth": "Parahuman pattern and NeDO loose drape, fresh on each body and cut",
+    "body": "MetaHuman Face Study, slot A of each original identity, medium garment and hair quality"
+  },
+  "source": "../provenance.json",
+  "figures": {
+    "factor": {
+      "input": "../factor/atelier.outfit.json",
+      "details": "Keep the first 9 mm wool coat and built-in cinched belt. Use the updated settle and belt wrap without a belt override or manual shirt tuck."
+    },
+    "botanist": {
+      "input": "../second-fitting/botanist/atelier.outfit.json",
+      "details": "Keep the skirt weights, covered leg cut and shorter stride from the first study. The updated bun in atelier.glb has the same placement adjustment of 21 mm forward and 4 mm upward. The file before-seating.glb retains the original coil position."
+    },
+    "drover": {
+      "input": "../second-fitting/drover/atelier.outfit.json",
+      "details": "Use the second loose cotton cut without the manual trouser and waistcoat adjustments. Keep the same body, stance, pinstripe and tartan for all three solves. The shared fullness setting also affects the top.",
+      "fullness": {
+        "drover-45": 0.45,
+        "drover-72": 0.72,
+        "drover": 0.94
+      }
+    }
+  },
+  "surface": {
+    "hair": "Enable Studio textures during fitting. Preserve the generated strand color and normal textures, vertex alpha, mask, tangents, anisotropy and specular values. Use day, soft or side lighting to inspect the highlight.",
+    "skin": "Fresh oil brushwork, painted eyes and brows. Face lines in the viewer displays the matching shadow-accent skin from the second fitting on the same identity. Switch it off to see the fresh base paint.",
+    "clothing": "Paint each settled cut on its own UV layout. The inside band shares the outer material. Layers in the viewer labels skin, trousers and skirts, linings, belts and outerwear separately."
+  },
+  "files": {
+    "Wandering-Years.html": "Offline comparison. Drover shows the three new fullness settings. Include previous brings back the hand-adjusted cut for comparison. Walk reveals the stride control.",
+    "Models-and-recipes.zip": "The five dressed models, the botanist before seating the bun, the identity snapshots, the outfit and paint inputs, and the new drapes.",
+    "storage": "Working assets are available through authoring/tools/assets-sync.sh pull. These are baked Studio studies outside the game bundle."
+  }
+}
