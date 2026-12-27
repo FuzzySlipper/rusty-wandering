@@ -1,0 +1,37 @@
+{
+  "title": "Wandering Years · Second fitting",
+  "source": "../provenance.json",
+  "models": {
+    "atelier.glb": "Revised painted Studio figure. Each outfit file records its cut and brushwork before the finishing steps below. Use the original identity from the matching directory.",
+    "factor/belt-control.glb": "First factor recipe, paint and belt. Skip only the coat lift over the belt before the NeDO solve. Keep belt contact during the solve, waist constraints and the original shirt tuck."
+  },
+  "viewer": {
+    "file": "Wandering-Years.html",
+    "left": "First fitting from the parent directory",
+    "right": "Second fitting with independent controls for hair and facial shadow lines",
+    "coordinates": "Size the canvas to the stage in CSS pixels. Use device scale only for the drawing buffer."
+  },
+  "clothes": {
+    "botanist": "Keep the first skirt and lining weights, hidden leg cut, walk and bun adjustment.",
+    "drover": "Settle cotton loose without the hidden belt. After settling, lower the rise in the cloth, add thigh and knee room and shape the knee folds and the crease on the trouser mesh and its lining. Keep the arms and torso of the waistcoat separate.",
+    "factor": "Refit without the belt. Keep the shirt tuck, turned cuffs, tall boots, brass buttons and 9 mm lined wool coat."
+  },
+  "hair": {
+    "styles": { "botanist": "low-bun", "drover": "side-parted", "factor": "side-parted" },
+    "source": "Asset Studio Parahuman scalp hair and makeStrandTexture",
+    "strandSeed": 6,
+    "brushSeed": 895,
+    "dryBrush": "Break up the strokes in the direction of the locks. Vary warmth in the lights and cool the low values.",
+    "roughness": { "plain": 0.58, "strand": 0.83, "dryBrush": 0.92 },
+    "colorScale": [2.43, 2.36, 2.29]
+  },
+  "skin": {
+    "faceLinesOff": "Base oil brushwork from atelier.outfit.json",
+    "faceLinesOn": {
+      "dials": { "eyes": 1.23, "veins": 1.09, "form": 0.81 },
+      "extraMarks": "Short tapered marks under the lids, along the nose, beneath the mouth and on the turning planes of the cheeks and jaw. Use the painter's measured face coordinates.",
+      "opacityScale": { "botanist": 0.94, "drover": 1.12, "factor": 1.10 }
+    }
+  },
+  "storage": "Restore working GLBs, the viewer, comparison images and drapes with authoring/tools/assets-sync.sh pull. The finishing options are study-specific. Use the GLBs to see the baked result."
+}
