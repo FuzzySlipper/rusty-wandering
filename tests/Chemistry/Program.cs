@@ -252,7 +252,264 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
     });
 }
 
-Console.WriteLine("Chemistry / engine.Fire checks passed.");
+// 6. Pure IndoorSmokeRules policy checks (#12339): thermal materials, OpenSlots, overworld structure fitting, cave bounds, weather coupling.
+{
+    Check.That(IndoorSmokeMaterials.All.Any(m => m.MaterialSlot == (uint)BlockId.Planks && m.Conductivity > 0f && m.HeatCapacity > 0f),
+        "Planks has wood thermal properties");
+    Check.That(IndoorSmokeMaterials.All.Any(m => m.MaterialSlot == (uint)BlockId.Log && m.Conductivity > 0f),
+        "Log has wood thermal properties");
+    Check.That(IndoorSmokeMaterials.All.Any(m => m.MaterialSlot == (uint)BlockId.Glass && m.Conductivity > 0f),
+        "Glass has thermal properties");
+    Check.That(IndoorSmokeMaterials.All.Any(m => m.MaterialSlot == (uint)BlockId.Stone && m.Conductivity > 0f),
+        "Stone has thermal properties");
+    Check.That(IndoorSmokeMaterials.OpenSlots.Contains((uint)BlockId.TreeCore),
+        "TreeCore is in OpenSlots so exterior trees do not seal doorways");
+    Check.That(IndoorSmokeMaterials.IsStructuralBurnBlock(BlockId.Planks)
+        && IndoorSmokeMaterials.IsStructuralBurnBlock(BlockId.Log)
+        && IndoorSmokeMaterials.IsStructuralBurnBlock(BlockId.Glass)
+        && !IndoorSmokeMaterials.IsStructuralBurnBlock(BlockId.DryGrass),
+        "only structural blocks trigger automatic indoor VoxelPlace");
+
+    // Structure cluster fitting: a 6x4x6 cabin at (10..15, 20..23, 10..15) gets enclosed with 4 m outdoor margin.
+    IndoorSmokeBox fitted = IndoorSmokeBox.ForOverworldPoint(12, 21, 12, cell =>
+        cell.X is >= 10 and <= 15 && cell.Y is >= 20 and <= 23 && cell.Z is >= 10 and <= 15
+            ? (ushort)BlockId.Planks
+            : (ushort)BlockId.Air);
+    Check.Equal(IndoorSmokeDefaults.SubdivideMetreVoxel, fitted.Subdivide, "1 m voxels use Subdivide=4 (25 cm fine voxels)");
+    Check.Equal(IndoorSmokeDefaults.CellFineVoxels, fitted.Cell, "1 m voxels use Cell=4 (1 m smoke cells)");
+    Check.That(fitted.MinX <= 10 - IndoorSmokeDefaults.OverworldOutdoorMarginVoxels
+        && fitted.MinX + fitted.SizeX >= 16 + IndoorSmokeDefaults.OverworldOutdoorMarginVoxels,
+        "fitted overworld box includes outdoor margin on X");
+    Check.That(fitted.MinZ <= 10 - IndoorSmokeDefaults.OverworldOutdoorMarginVoxels
+        && fitted.MinZ + fitted.SizeZ >= 16 + IndoorSmokeDefaults.OverworldOutdoorMarginVoxels,
+        "fitted overworld box includes outdoor margin on Z");
+    Check.That(fitted.ContainsVoxel(12, 21, 12), "fitted box contains anchor voxel");
+
+    // Cave chamber bounds clamping.
+    Vector3 caveOrigin = new(0f, -2048f, 0f);
+    IndoorSmokeBox caveBox = IndoorSmokeBox.ForCavePoint(caveOrigin + new Vector3(10f, 4f, 10f), 1.0,
+        (caveOrigin, caveOrigin + new Vector3(32f, 16f, 32f)));
+    Check.That(caveBox.MinX >= 0 && caveBox.MinY >= -2048 && caveBox.MinZ >= 0, "cave box clamps to separate-space min bounds");
+    Check.That(caveBox.MinX + caveBox.SizeX <= 32 && caveBox.MinY + caveBox.SizeY <= -2048 + 16 && caveBox.MinZ + caveBox.SizeZ <= 32,
+        "cave box clamps to separate-space max bounds");
+    Check.That(caveBox.ContainsSessionPoint(caveOrigin + new Vector3(10f, 4f, 10f), 1.0), "cave box contains anchor point");
+
+    // Weather warmth delta coupling.
+    WorldFireWeather coldBreeze = WorldFireWeather.From(0.5, 0.5, Vector2.UnitX, 0.0);
+    IndoorSmokeWeather indoorWeather = IndoorSmokeWeather.From(coldBreeze, coldChannel: 0.75);
+    Check.That(indoorWeather.Wind.X > 3.5f && indoorWeather.WarmthKelvin > 10f && indoorWeather.RainMmPerHour > 15f,
+        "indoor weather maps wind, cold-driven warmth delta, and rain cleanly");
+}
+
+// 7. Headless EngineTestHost contract checks for engine.VoxelPlace + engine.Smoke + engine.Fire.SetPlaces (#12339):
+//    two-room enclosure pocket reading, doorway opening re-read, Fire.SetPlaces wiring, SmokePresentation,
+//    cave separate-session place + clean disposal, and WorldOrigin +1024 m rebase stability.
+{
+    using EngineTestHost host = EngineTestHost.Create();
+    SpatialSession? overworldSession = null;
+    VoxelPlace? housePlace = null;
+    Fire? houseFire = null;
+    SmokePresentation? houseDrift = null;
+
+    try
+    {
+        host.Call(engine =>
+        {
+            overworldSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1d, 16u, VoxelSurfaceMode.GreedyCubes));
+            // Build a two-room timber cabin (x: 0..10, y: 0..4, z: 0..6) with an interior solid partition wall at x=5.
+            // Room A interior: x=1..4, y=1..3, z=1..5. Room B interior (sealed adjacent room): x=6..9, y=1..3, z=1..5.
+            List<VoxelEdit> edits = [];
+            for (long z = 0; z <= 6; z++)
+            {
+                for (long y = 0; y <= 4; y++)
+                {
+                    for (long x = 0; x <= 10; x++)
+                    {
+                        bool shell = x is 0 or 10 || y is 0 or 4 || z is 0 or 6;
+                        bool partition = x == 5;
+                        if (shell || partition)
+                        {
+                            uint slot = (y == 0) ? (uint)BlockId.Stone : (uint)BlockId.Planks;
+                            edits.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(x, y, z), slot));
+                        }
+                    }
+                }
+            }
+
+            engine.Voxel.ApplyEdits(new VoxelEditTransaction(overworldSession, edits.ToArray()));
+
+            // Create bounded VoxelPlace around the cabin with 3 m outdoor margin and Subdivide=4, Cell=4 (1 m cells).
+            IndoorSmokeBox box = new(-3, -1, -3, 17, 8, 13, IndoorSmokeDefaults.SubdivideMetreVoxel, IndoorSmokeDefaults.CellFineVoxels);
+            housePlace = engine.VoxelPlace.Create(new VoxelPlaceCreateRequest(
+                overworldSession, box.MinVoxel, box.SizeX, box.SizeY, box.SizeZ,
+                box.Cell, box.Subdivide, IndoorSmokeMaterials.OpenSlots));
+            engine.VoxelPlace.SetWeather(housePlace, new Vector3(3f, 0f, 0f), warmth: 10f, rain: 0f);
+            engine.Smoke.SetMaterials(new SmokeMaterialsRequest(housePlace, IndoorSmokeMaterials.All));
+            engine.Smoke.SetPolicy(new SmokePolicyRequest(housePlace, IndoorSmokeDefaults.SmokeHalfLifeSeconds));
+            engine.Smoke.Show(housePlace, ProductIds.IndoorSmokeFogRegionBase, IndoorSmokeLooks.Overworld);
+            houseDrift = new SmokePresentation(engine, housePlace, IndoorSmokeLooks.Drift(ProductIds.IndoorSmokePresentationBase));
+
+            // Wire engine.Fire.SetPlaces to the timber cabin place.
+            houseFire = engine.Fire.Create(new FireCreateRequest(overworldSession) with { Seed = 42, OpenGround = false });
+            engine.Fire.SetMatters(houseFire, WorldFireMatters.For(FirePace.Wandering));
+            engine.Fire.SetPlaces(houseFire, housePlace);
+            engine.Fire.SetTorch(houseFire, 1UL, new Vector3(2.5f, 1.5f, 3.5f), 25_000f);
+            engine.Fire.Flare(houseFire, new Vector3(2.5f, 1.5f, 3.5f), new Vector3(0.6f, 0.6f, 0.6f), 45_000f);
+
+            // Inject a smoke source & puff in Room A.
+            engine.Smoke.SetSource(housePlace, new SmokeSource(1UL, new Vector3(2.5f, 1.5f, 3.5f), new Vector3(0.4f), 60_000f, 0.8f, 0.3f));
+            engine.Smoke.Puff(housePlace, new SmokePuff(new Vector3(2.5f, 2.5f, 3.5f), new Vector3(0.75f), 20f, 40_000f, 2f));
+        });
+
+        // Wait for the VoxelPlace reader worker to complete its initial reading of the two-room cabin.
+        VoxelPlaceReadout initialRead = default;
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            initialRead = host.Call(engine => engine.VoxelPlace.Read(housePlace!));
+            if (initialRead.Reads >= 1)
+            {
+                break;
+            }
+
+            Thread.Sleep(5);
+        }
+
+        Check.That(initialRead.Reads >= 1, $"VoxelPlace completed initial reading (reads={initialRead.Reads})");
+        Check.That(initialRead.Pockets > 0 && initialRead.Openings > 0,
+            $"VoxelPlace discovered air pockets and openings (pockets={initialRead.Pockets}, openings={initialRead.Openings})");
+        Check.That(MathF.Abs(initialRead.CellSize - 1f) < 0.05f,
+            $"Subdivide=4, Cell=4 yields 1.0 m smoke cells (got {initialRead.CellSize:F2} m)");
+
+        // Verify query surfaces (Sample, ReadRoom, ReadAlong, Read, ReadLeaving, SmokePresentation.Update).
+        host.Call(engine =>
+        {
+            SmokeSample roomACeiling = engine.Smoke.Sample(housePlace!, new Vector3(2.5f, 3.4f, 3.5f));
+            SmokeSample roomB = engine.Smoke.Sample(housePlace!, new Vector3(7.5f, 2.5f, 3.5f));
+            Check.That(roomACeiling.Inside && !roomACeiling.Solid, "Room A ceiling sample is inside air");
+            Check.That(roomB.Inside && !roomB.Solid, "Room B interior sample is inside air");
+            SmokeSample wallSample = engine.Smoke.Sample(housePlace!, new Vector3(5.5f, 2.5f, 3.5f));
+            Check.That(wallSample.Inside && wallSample.Solid, "solid plank partition wall reads as solid");
+
+            SmokeRoom roomARead = engine.Smoke.ReadRoom(new SmokeRoomRequest(housePlace!, new Vector3(1.1f, 1.1f, 1.1f), new Vector3(4.9f, 3.9f, 5.9f)));
+            Check.That(roomARead.Volume > 30f, $"Room A air volume is ~60 m3 (got {roomARead.Volume:F1} m3)");
+
+            SmokeLine acrossRoomA = engine.Smoke.ReadAlong(new SmokeLineRequest(housePlace!, new Vector3(1.5f, 2.5f, 1.5f), new Vector3(4.5f, 2.5f, 5.5f)));
+            Check.That(acrossRoomA.Seen >= 0f && acrossRoomA.Seen <= 1f, $"ReadAlong transmittance is normalized (got {acrossRoomA.Seen:F3})");
+
+            _ = engine.Smoke.Read(housePlace!);
+            _ = engine.Smoke.ReadLeaving(housePlace!);
+            houseDrift!.Update(0.2f, new Vector3(3f, 0f, 0f));
+        });
+
+        // Open a doorway in Room A's west outer wall (x=0, y=1..2, z=3) and verify VoxelPlace re-reads the edit cleanly.
+        ulong readsBeforeDoor = initialRead.Reads;
+        uint openingsBeforeDoor = initialRead.Openings;
+        host.Call(engine =>
+        {
+            engine.Voxel.ApplyEdits(new VoxelEditTransaction(overworldSession!, new VoxelEdit[]
+            {
+                new(0, VoxelEditKind.Clear, new Rusty.Engine.VoxelAddress(0, 1, 3), 0),
+                new(0, VoxelEditKind.Clear, new Rusty.Engine.VoxelAddress(0, 2, 3), 0),
+            }));
+            // Puff nudges an immediate re-read without waiting for the debounce timer.
+            engine.Smoke.Puff(housePlace!, new SmokePuff(new Vector3(2.5f, 2.5f, 3.5f), new Vector3(0.5f), 5f, 10_000f));
+        });
+
+        VoxelPlaceReadout afterDoor = default;
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            afterDoor = host.Call(engine => engine.VoxelPlace.Read(housePlace!));
+            if (afterDoor.Reads > readsBeforeDoor)
+            {
+                break;
+            }
+
+            Thread.Sleep(5);
+        }
+
+        Check.That(afterDoor.Reads > readsBeforeDoor,
+            $"opening a doorway triggers incremental VoxelPlace re-read ({readsBeforeDoor} -> {afterDoor.Reads})");
+        Check.That(afterDoor.Openings > openingsBeforeDoor,
+            $"opening a doorway increases VoxelPlace openings ({openingsBeforeDoor} -> {afterDoor.Openings})");
+
+        // Overworld WorldOrigin +1024 m rebase: VoxelPlace shifts its local frame cleanly with no crashes or stale handles.
+        host.Call(engine =>
+        {
+            WorldFrame frame = new();
+            using (WorldOriginPrepared prepared = engine.WorldOrigin.Prepare(new WorldOriginPrepareRequest(
+                overworldSession!, 1024, 0, 0, Array.Empty<WorldOriginEntityRow>())))
+            {
+                _ = engine.WorldOrigin.Commit(new WorldOriginCommitRequest(prepared));
+            }
+
+            frame.Commit(1024, 0, 0);
+            Vector3 roomALocalAfterRebase = frame.ToLocal(2.5, 2.5, 3.5);
+            SmokeSample rebasedSample = engine.Smoke.Sample(housePlace!, roomALocalAfterRebase);
+            Check.That(rebasedSample.Inside && !rebasedSample.Solid,
+                $"VoxelPlace sample at rebased local coords {roomALocalAfterRebase} stays inside Room A air");
+            SmokeSample rebasedWall = engine.Smoke.Sample(housePlace!, frame.ToLocal(5.5, 2.5, 3.5));
+            Check.That(rebasedWall.Inside && rebasedWall.Solid,
+                "VoxelPlace partition wall stays solid at rebased local coords");
+            houseDrift!.Update(0.2f, new Vector3(3f, 0f, 0f));
+        });
+
+        // Cave/dungeon separate-session VoxelPlace + Puff + Hide + clean disposal (zero leaks).
+        host.Call(engine =>
+        {
+            using SpatialSession caveSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1d, 16u, VoxelSurfaceMode.GreedyCubes));
+            const long caveY0 = -2048;
+            List<VoxelEdit> rock = [];
+            for (long z = 0; z <= 10; z++)
+            {
+                for (long y = 0; y <= 6; y++)
+                {
+                    for (long x = 0; x <= 10; x++)
+                    {
+                        bool rockWall = x is 0 or 10 || y is 0 or 6 || z is 0 or 10;
+                        if (rockWall)
+                        {
+                            rock.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(x, caveY0 + y, z), (uint)BlockId.CaveLimestone));
+                        }
+                    }
+                }
+            }
+
+            engine.Voxel.ApplyEdits(new VoxelEditTransaction(caveSession, rock.ToArray()));
+            IndoorSmokeBox caveBox = IndoorSmokeBox.ForCavePoint(new Vector3(5.5f, caveY0 + 2.5f, 5.5f), 1.0,
+                (new Vector3(0f, caveY0, 0f), new Vector3(11f, caveY0 + 7f, 11f)));
+            using VoxelPlace cavePlace = engine.VoxelPlace.Create(new VoxelPlaceCreateRequest(
+                caveSession, caveBox.MinVoxel, caveBox.SizeX, caveBox.SizeY, caveBox.SizeZ,
+                caveBox.Cell, caveBox.Subdivide, IndoorSmokeMaterials.OpenSlots));
+            engine.Smoke.SetMaterials(new SmokeMaterialsRequest(cavePlace, IndoorSmokeMaterials.All));
+            engine.Smoke.Show(cavePlace, ProductIds.IndoorSmokeFogRegionBase + 1u, IndoorSmokeLooks.Underground);
+            engine.Smoke.Puff(cavePlace, new SmokePuff(new Vector3(5.5f, caveY0 + 2.5f, 5.5f), new Vector3(1f), 30f, 60_000f));
+            _ = engine.Smoke.Read(cavePlace);
+            engine.Smoke.Hide(cavePlace);
+        });
+    }
+    finally
+    {
+        host.Call(engine =>
+        {
+            if (houseFire is not null)
+            {
+                engine.Fire.SetPlaces(houseFire);
+                houseFire.Dispose();
+            }
+
+            houseDrift?.Dispose();
+            if (housePlace is not null)
+            {
+                engine.Smoke.Hide(housePlace);
+                housePlace.Dispose();
+            }
+
+            overworldSession?.Dispose();
+        });
+    }
+}
+
+Console.WriteLine("Chemistry / engine.Fire / engine.Smoke checks passed.");
 return;
 
 static string FindContentRoot()

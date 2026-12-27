@@ -196,6 +196,15 @@ internal sealed class ChemistryModule : IProductModule
     /// <summary>Active still-air fire spread pace preset (<see cref="FirePace.Default"/> vs <see cref="FirePace.Wandering"/>).</summary>
     internal FirePace Pace => firePace;
 
+    /// <summary>Live <c>engine.Fire</c> instance on the walking terrain session, or null when not yet created (#12339).</summary>
+    internal Fire? ActiveEngineFire => engineFire;
+
+    /// <summary>Last weather state pushed to <c>engine.Fire</c>, including any diagnostic wind override (#12339).</summary>
+    internal WorldFireWeather? CurrentFireWeather => appliedFireWeather;
+
+    /// <summary>Raised whenever <see cref="ActiveEngineFire"/> is created, reset, or disposed (#12339).</summary>
+    internal event Action<Fire?>? EngineFireChanged;
+
     /// <summary>Releases what the overlay replaced, once a snapshot without it is published.</summary>
     internal void AfterAppearanceSnapshot() => overlay.AfterAppearanceSnapshot();
 
@@ -677,6 +686,7 @@ internal sealed class ChemistryModule : IProductModule
         appliedFireWeather = null;
         look.Bind(engineFire, active);
         SyncFireWeather(playerWorld(), force: true);
+        EngineFireChanged?.Invoke(engineFire);
         return true;
     }
 
@@ -687,6 +697,7 @@ internal sealed class ChemistryModule : IProductModule
         fireSession = null;
         if (engineFire is not null)
         {
+            EngineFireChanged?.Invoke(null);
             look.Hide();
             engineFire.Dispose();
             engineFire = null;
@@ -796,7 +807,7 @@ internal sealed class ChemistryModule : IProductModule
         }
     }
 
-    private bool HasSolidRoofAbove(long x, long y, long z)
+    internal bool HasSolidRoofAbove(long x, long y, long z)
     {
         for (long up = 1; up <= 10; up++)
         {

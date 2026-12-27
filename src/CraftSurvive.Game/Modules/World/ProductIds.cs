@@ -175,6 +175,13 @@ internal static class ProductIds
     /// <summary>Engine fire presentation (#12405): lamps, emitters, and particle place lists owned by <c>FirePresentation</c>.</summary>
     internal const ulong EngineFirePresentationBase = 1UL << 40;
 
+    /// <summary>Indoor smoke fog regions (#12339): one Engine fog region per active <c>VoxelPlace</c> (steam uses id | (1u &lt;&lt; 31)).</summary>
+    internal const uint IndoorSmokeFogRegionBase = 0x400U;
+    internal const int IndoorSmokeFogRegionLimit = 8;
+
+    /// <summary>Indoor smoke drift emitters (#12339): one <c>SmokePresentation</c> id per active overworld <c>VoxelPlace</c>.</summary>
+    internal const ulong IndoorSmokePresentationBase = 2UL << 40;
+
     /// <summary>The chemistry field's quantity overlay (#10529): one mesh object per field chunk shown, at most <see cref="ChemistryOverlayObjects"/>.</summary>
     internal const ulong ChemistryOverlayBase = 0xA_0000UL;
     internal const int ChemistryOverlayObjects = 0x400;

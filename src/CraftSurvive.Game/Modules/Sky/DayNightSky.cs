@@ -670,7 +670,7 @@ internal sealed class DayNightSky : IDisposable
         skylit = below && skyOpen;
         hazed = below && hallHaze;
         misted = below && mist;
-        HallAir(hazed, misted || (!below && outdoorVolumes), outdoor: !below && outdoorVolumes);
+        RefreshFogVolumes();
         litDaylight = double.NaN;
         skyShadowAround = null;
         ShowWetness();
@@ -726,11 +726,17 @@ internal sealed class DayNightSky : IDisposable
     /// <summary>Smoke scatters a little forward: looked at toward a fire's light, its column glows less than a hall's haze.</summary>
     private const float OutdoorVolumeAnisotropy = 0.2f;
 
+    /// <summary>
+    /// Underground smoke ambient share (#12339): lets ceiling smoke in caves catch faint underground fill in addition to
+    /// torches and the player's lantern, while keeping zero global haze when not in a great hall.
+    /// </summary>
+    private const float UndergroundSmokeAmbient = 0.55f;
+
     /// <summary>The volumetric fog setting before a great hall turned it on, restored on leaving; null while not in a hall.</summary>
     private VolumetricFogQuality? volumetricBefore;
 
-    /// <summary>Mist lies in the space underground; and fog volumes stand in the open world (a grass fire's smoke, #10296).</summary>
-    private bool misted, outdoorVolumes;
+    /// <summary>Mist lies in the space underground; outdoor fog volumes or indoor <c>engine.Smoke</c> places (#12339) are live.</summary>
+    private bool misted, outdoorVolumes, smokeVolumes;
 
     /// <summary>
     /// Fog volumes stand in the open world (a grass fire's smoke and glow, #10296), or no longer do: the volumetric fog is on
@@ -746,7 +752,35 @@ internal sealed class DayNightSky : IDisposable
         outdoorVolumes = on;
         if (!underground)
         {
-            HallAir(false, on, outdoor: on);
+            RefreshFogVolumes();
+        }
+    }
+
+    /// <summary>
+    /// Signals whether active <c>engine.Smoke</c> voxel places (#12339) are live so volumetric fog stays enabled both
+    /// above ground (houses) and underground (caves/dungeons), and restores cleanly to idle when no smoke place is active.
+    /// </summary>
+    internal void SmokeFogVolumes(bool on)
+    {
+        if (disposed || on == smokeVolumes)
+        {
+            return;
+        }
+
+        smokeVolumes = on;
+        RefreshFogVolumes();
+    }
+
+    private void RefreshFogVolumes()
+    {
+        if (underground)
+        {
+            HallAir(hazed, misted || smokeVolumes, outdoor: false, smokeUnderground: smokeVolumes);
+        }
+        else
+        {
+            bool anyOutdoor = outdoorVolumes || smokeVolumes;
+            HallAir(false, anyOutdoor, outdoor: anyOutdoor, smokeUnderground: false);
         }
     }
 
@@ -756,17 +790,20 @@ internal sealed class DayNightSky : IDisposable
     /// round it and its shadows fall through the air as shafts. Nothing in the air glows of itself: its light is the lights'.
     /// </summary>
     /// <param name="mist">Mist lies in the space (fog volumes): the volumetric fog is on to draw it even with no haze in the air.</param>
-    /// <param name="outdoor">The volumes stand in the open world (#10296): lit by the sky's ambient as well as the lights, and drawn further.</param>
-    private void HallAir(bool on, bool mist = false, bool outdoor = false)
+    /// <param name="outdoor">The volumes stand in the open world (#10296, #12339): lit by the sky's ambient as well as the lights, and drawn further.</param>
+    /// <param name="smokeUnderground">Indoor <c>engine.Smoke</c> is live underground (#12339): scatter subtle underground fill as well as torches.</param>
+    private void HallAir(bool on, bool mist = false, bool outdoor = false, bool smokeUnderground = false)
     {
         RendererSettingsRequest now = engine.RendererSettings.Read().Requested;
         if (on || mist)
         {
             volumetricBefore ??= now.VolumetricFog;
             engine.RendererSettings.Set(now with { VolumetricFog = HallFogQuality });
+            float ambient = outdoor ? OutdoorVolumeAmbient : smokeUnderground ? UndergroundSmokeAmbient : 0f;
+            float anisotropy = outdoor || smokeUnderground ? OutdoorVolumeAnisotropy : HallMediumAnisotropy;
             engine.CameraView.SetVolumetricFog(new VolumetricFogRequest(Density: on ? HallMediumDensity : 0f, Albedo: HallMediumAlbedo,
-                Anisotropy: outdoor ? OutdoorVolumeAnisotropy : HallMediumAnisotropy,
-                BaseHeight: 0f, FalloffHeight: 0f, Distance: outdoor ? OutdoorVolumeDistance : HallMediumDistance, Ambient: outdoor ? OutdoorVolumeAmbient : 0f));
+                Anisotropy: anisotropy,
+                BaseHeight: 0f, FalloffHeight: 0f, Distance: outdoor ? OutdoorVolumeDistance : HallMediumDistance, Ambient: ambient));
         }
         else if (volumetricBefore is VolumetricFogQuality before)
         {

@@ -87,6 +87,15 @@ internal sealed partial class DungeonModule : IProductModule
     /// <summary>The space creatures live in inside the dungeon the player is in; null outside one.</summary>
     internal Creatures.CreatureSpace? CreatureSpace => creatureSpace is { Gone: false } held ? held : null;
 
+    /// <summary>Active separate-space dungeon/cave when the player is inside one (#12339).</summary>
+    internal DungeonSpace? ActiveSpace => state == DungeonState.Inside ? space : null;
+
+    /// <summary>Active separate-space spatial session when the player is inside a dungeon/cave (#12339).</summary>
+    internal SpatialSession? ActiveSession => state == DungeonState.Inside ? space?.Session : null;
+
+    /// <summary>Raised right before a separate dungeon/cave session is retired or disposed so dependent <c>VoxelPlace</c>s dispose first (#12339).</summary>
+    internal event Action<SpatialSession>? SpaceClosing;
+
     /// <summary>A closed dungeon waiting for one snapshot without its rock before it is released.</summary>
     private DungeonSpace? retiring;
     private DungeonPlan? plan;
@@ -308,6 +317,7 @@ internal sealed partial class DungeonModule : IProductModule
         DisposeCaves();
         if (space is not null)
         {
+            SpaceClosing?.Invoke(space.Session);
             player.ReturnFromSeparateSpace();
             Light([]);
             space.Dispose();
@@ -2254,6 +2264,11 @@ internal sealed partial class DungeonModule : IProductModule
         Mist([]);
         player.SeparateWater = null;
         engine.CameraView.SetIndirectLight(new IndirectLightRequest(Vector3.Zero, Vector3.Zero, ProbeSpacingMetres, ProbeBounces, IndirectAmbient.Floor, default));
+        if (space is not null)
+        {
+            SpaceClosing?.Invoke(space.Session);
+        }
+
         Retire();
         awaiting = null;
         plan = null;

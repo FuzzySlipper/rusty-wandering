@@ -19,6 +19,7 @@
     <Compile Include="$(ProductModules)Chemistry/ChemistrySettings.cs" LinkBase="Product/Chemistry" />
     <Compile Include="$(ProductModules)Chemistry/ChemistryRules.cs" LinkBase="Product/Chemistry" />
     <Compile Include="$(ProductModules)Chemistry/WorldFireRules.cs" LinkBase="Product/Chemistry" />
+    <Compile Include="$(ProductModules)Chemistry/IndoorSmokeRules.cs" LinkBase="Product/Chemistry" />
     <Compile Include="$(ProductModules)Chemistry/GrassFireLook.cs" LinkBase="Product/Chemistry" />
   </ItemGroup>
 </Project>
