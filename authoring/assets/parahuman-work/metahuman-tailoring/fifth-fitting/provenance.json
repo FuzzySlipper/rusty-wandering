@@ -29,7 +29,9 @@
     "settled.json.gz": "The drape of the input, unchanged.",
     "Faces-Drover.png, Faces-Factor.png, Faces-Botanist.png": "Input above, fifth fitting below.",
     "Portraits.png, Walking.png": "All five finished files, from the top: drover-45, drover-72, drover, factor, botanist.",
-    "storage": "Working assets are available through authoring/tools/assets-sync.sh pull. These are baked Studio studies outside the game bundle."
+    "storage": "Working assets are available through authoring/tools/assets-sync.sh pull. These are baked Studio studies outside the game bundle.",
+    "atelier-light.glb": "Low-detail copy with a moving face, see light. Not made for drover-45 and drover-72.",
+    "Light-figures.png, Light-faces.png": "The three light copies against atelier.glb, and their faces moving."
   },
   "revisions": [
     {
@@ -41,6 +43,30 @@
       "date": "2026-12-27",
       "assetStudio": "5d1f26f",
       "change": "Hair grown again with a tight parting, skin repainted with a soft hairline."
+    },
+    {
+      "date": "2026-12-27",
+      "change": "Light copies of drover, factor and botanist added. The existing files are unchanged."
     }
-  ]
+  ],
+  "light": {
+    "file": "drover, factor and botanist also have atelier-light.glb, a low-detail copy of the atelier.glb beside it, for crowds.",
+    "triangles": {
+      "drover": [
+        159384,
+        19135
+      ],
+      "factor": [
+        170839,
+        22447
+      ],
+      "botanist": [
+        138641,
+        21473
+      ]
+    },
+    "details": "Same skeleton, clips and face shapes (blink_L, blink_R, mouth_open, mouth_oh). Four meshes: figure, hair.main, hair.scalp, face. Skin, clothes, eyes and teeth share one 2048 picture. Surfaces that are never seen, linings, laces and stitching are left out, and eyebrows are kept as paint only. Dark paint on the lids and inside the lips, which showed once the face moved, is cleaned in these copies and is still in atelier.glb.",
+    "faces": "The Engine does not play the weight channels of a clip. A game has to set the blink and mouth weights itself with Animation.SetMorphWeights.",
+    "tool": "Thinned with meshoptimizer 1.1.1 by a script that is not in a repository yet."
+  }
 }
