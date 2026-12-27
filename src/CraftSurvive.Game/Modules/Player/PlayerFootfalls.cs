@@ -23,7 +23,8 @@ internal readonly record struct BodyStep(
     float ImmersionBefore,
     float Immersion,
     bool HeldBefore,
-    bool Held);
+    bool Held,
+    bool WedgedBefore = false);
 
 /// <summary>
 /// Hears the player's body: a footfall every stride walked on the ground, a jump when the body
@@ -61,9 +62,9 @@ internal sealed class PlayerFootfalls
             }
         }
 
-        // The step that launches a jump may still find the body on the ground, so a jump is the
-        // body starting to rise from the ground, whatever the step says after.
-        if (step.GroundedBefore && step.RiseSpeed >= JumpRiseSpeed && -step.FallSpeedBefore < JumpRiseSpeed)
+        // The step that launches a jump may still find the body on the ground (or wedged between steep
+        // faces, #12827), so a jump is the body starting to rise from there, whatever the step says after.
+        if ((step.GroundedBefore || step.WedgedBefore) && step.RiseSpeed >= JumpRiseSpeed && -step.FallSpeedBefore < JumpRiseSpeed)
         {
             heard |= BodySound.Jump;
         }

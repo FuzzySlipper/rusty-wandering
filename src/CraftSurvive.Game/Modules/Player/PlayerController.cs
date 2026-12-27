@@ -385,6 +385,8 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Whether the player stands on the ground (not falling, jumping or swimming).</summary>
     internal bool Grounded => motion.Grounded;
 
+    internal bool Wedged => motion.Wedged;
+
     internal Vector3 WorldFeetPosition => WorldPosition - (Vector3.UnitY * (PlayerBody.Height(motion.Stance) / 2f));
 
     internal void Start()
@@ -1375,7 +1377,7 @@ internal sealed partial class PlayerController : IDisposable
             playerLocal = receipt.Transform.Translation;
             motion = receipt.Motion;
             Stamina.Tick(
-                climbHeld ? PlayerStamina.OnFace(frame.PlanarIntent.Y) : motion.Grounded ? PlayerExertion.Resting : PlayerExertion.Airborne,
+                climbHeld ? PlayerStamina.OnFace(frame.PlanarIntent.Y) : motion.Grounded || motion.Wedged ? PlayerExertion.Resting : PlayerExertion.Airborne,
                 PlayerConstants.ControllerStepSeconds, climbsNaturalRock && climb.LastFace is ClimbFace held ? held.Grip : 1f);
             Hazards.Step(PlayerConstants.ControllerStepSeconds, frame.SprintRequested && frame.PlanarIntent != Vector2.Zero, water.LastCheck.InWater, Stamina);
             WorldOriginReadout origin = engine.WorldOrigin.Read(new WorldOriginReadRequest(Session));
@@ -1397,7 +1399,8 @@ internal sealed partial class PlayerController : IDisposable
             immersion,
             receipt.Movement.Immersion,
             climbHeld,
-            receipt.Movement.ClimbAttached));
+            receipt.Movement.ClimbAttached,
+            motion.Wedged));
         heardSinceTaken |= heard;
         // Body sounds are heard as the player's own, but a landing or a splash is seen at the feet.
         Vector3 feet = receipt.Transform.Translation - (Vector3.UnitY * (PlayerBody.Height(receipt.Motion.Stance) / 2f));

@@ -82,6 +82,7 @@ internal sealed class WeatherMapBridge : IDisposable
     private readonly Func<SpatialSession?> session;
     private float valleyFogStrength = DefaultValleyFogStrength;
     private bool started;
+    private bool landReady;
     private bool disposed;
     private bool shown;
     private SpatialSession? shownSession;
@@ -372,6 +373,7 @@ internal sealed class WeatherMapBridge : IDisposable
         if (disposed) return;
         if (!started)
         {
+            landReady = false;
             service.SetLand(BuildLand(map));
             started = true;
         }
@@ -390,7 +392,7 @@ internal sealed class WeatherMapBridge : IDisposable
         if (!started || disposed) return;
         SyncFair(x, z, hours, force: true);
         SyncClock(hours, hoursPerSecond, force: true);
-        if (service.Read().LandReady) AskFresh(x, z, hours);
+        if (IsLandReady()) AskFresh(x, z, hours);
     }
 
     /// <summary>Keeps fronts, seasonal fair weather, clock, visibility, and local <see cref="WeatherAir"/> current.</summary>
@@ -412,7 +414,7 @@ internal sealed class WeatherMapBridge : IDisposable
         bool askStale = frontsUpdated || fairUpdated
             || Math.Abs(hours - askedHours) >= AskRefreshHours
             || Vector2.Distance(here, askedAt) >= AskRefreshMetres;
-        if (askStale && service.Read().LandReady)
+        if (askStale && IsLandReady())
         {
             AskFresh(x, z, hours);
         }
@@ -432,6 +434,7 @@ internal sealed class WeatherMapBridge : IDisposable
         if (disposed) return;
         if (!started)
         {
+            landReady = false;
             service.SetLand(BuildLand(map));
             started = true;
         }
@@ -456,7 +459,7 @@ internal sealed class WeatherMapBridge : IDisposable
         if (disposed || !started) return 1d;
         if (Math.Abs(x - askedAt.X) > NearMapReachMetres || Math.Abs(z - askedAt.Y) > NearMapReachMetres)
             return 1d;
-        if (!service.Read().LandReady) return 1d;
+        if (!IsLandReady()) return 1d;
         if (CoversFrontWindow(x, z, hours))
             return ClampShare(service.Ask(x, z, hours).RainShare);
         return AskHistoricalRainShare(x, z, hours);
@@ -599,9 +602,12 @@ internal sealed class WeatherMapBridge : IDisposable
         }
     }
 
+    private bool IsLandReady() => landReady || (landReady = service.Read().LandReady);
+
     private void AskFresh(double x, double z, double hours)
     {
         currentAir = service.Ask(x, z, hours);
+        landReady = true;
         askedAt = new Vector2((float)x, (float)z);
         askedHours = hours;
     }

@@ -17,7 +17,7 @@ const engineVersion = readFileSync(join(repoRoot, 'Directory.Build.props'), 'utf
   .match(/<RustyEnginePackageVersion>([^<]+)<\/RustyEnginePackageVersion>/)?.[1]?.trim() ?? '';
 const engineBrowserRoot = join(homedir(), '.cache', 'rusty-engine', 'pairs', engineVersion, 'runtime-pack', 'share', 'browser', 'engine');
 
-// Resolve Engine browser packages directly from the pinned Engine pair (and stub live-debug/video-options) so compiled UI modules mount natively in Node 24.
+// Resolve Engine browser packages directly from the pinned Engine pair (and stub live-debug) so compiled UI modules mount natively in Node 24.
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === '@rusty-engine/screen-navigation') {
@@ -28,7 +28,7 @@ registerHooks({
       const target = join(engineBrowserRoot, 'options-menu', 'index.js');
       if (existsSync(target)) return { url: pathToFileURL(target).href, shortCircuit: true };
     }
-    if (specifier === '@rusty-engine/live-debug' || specifier === '@rusty-engine/video-options') {
+    if (specifier === '@rusty-engine/live-debug') {
       return { url: `stub:///${specifier}`, shortCircuit: true };
     }
     return nextResolve(specifier, context);
@@ -39,13 +39,6 @@ registerHooks({
         format: 'module',
         shortCircuit: true,
         source: 'export function createLiveDebugHttpTransport() { return { execute: async () => ({ ok: true, output: "" }), catalog: async () => ({ available: false, commands: [] }) }; } export function mountDeveloperShell() { return { isOpen: false, open: async () => {}, close() {}, dispose() {} }; }',
-      };
-    }
-    if (url === 'stub:///@rusty-engine/video-options') {
-      return {
-        format: 'module',
-        shortCircuit: true,
-        source: 'export function mountVideoOptions() { return { dispose() {} }; }',
       };
     }
     return nextLoad(url, context);
@@ -427,7 +420,9 @@ function withGlobals(overrides, fn) {
 }
 
 function createFakePorts(initialValue) {
-  let current = { stream: 'craftsurvive.game', contract: 'craftsurvive.game.v1', value: initialValue };
+  let sequence = 1;
+  let update = 1;
+  let current = { sequence: String(sequence), update: String(update), stream: 'craftsurvive.game', contract: 'craftsurvive.game.v1', value: initialValue };
   const projSubs = new Set();
   const inputSubs = new Set();
   const claims = [];
@@ -436,9 +431,12 @@ function createFakePorts(initialValue) {
     projection: {
       current: () => current,
       subscribe: (fn) => { projSubs.add(fn); return () => projSubs.delete(fn); },
+      shown: async () => {},
     },
     pushProjection(nextValue) {
-      current = { stream: 'craftsurvive.game', contract: 'craftsurvive.game.v1', value: nextValue };
+      sequence++;
+      update++;
+      current = { sequence: String(sequence), update: String(update), stream: 'craftsurvive.game', contract: 'craftsurvive.game.v1', value: nextValue };
       for (const fn of projSubs) fn(current);
     },
     input: {

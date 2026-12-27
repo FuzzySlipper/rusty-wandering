@@ -73,11 +73,11 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
     FireChange[] raw =
     [
-        new(new Rusty.Engine.VoxelAddress(1, 10, 1), default, default, default, Vector3.Zero, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
-        new(new Rusty.Engine.VoxelAddress(2, 10, 1), default, default, default, Vector3.Zero, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
-        new(new Rusty.Engine.VoxelAddress(3, 11, 1), default, default, default, Vector3.Zero, FireEvent.Burnt, 0, Solid: false, Ground: false),
-        new(new Rusty.Engine.VoxelAddress(4, 11, 1), default, default, default, Vector3.Zero, FireEvent.Broke, 0, Solid: false, Ground: false),
-        new(new Rusty.Engine.VoxelAddress(5, 10, 1), default, default, default, Vector3.Zero, FireEvent.Bared, (uint)BlockId.DryGrass, Solid: true, Ground: true),
+        new(new Rusty.Engine.VoxelAddress(1, 10, 1), default, default, default, Vector3.Zero, 1f, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
+        new(new Rusty.Engine.VoxelAddress(2, 10, 1), default, default, default, Vector3.Zero, 1f, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
+        new(new Rusty.Engine.VoxelAddress(3, 11, 1), default, default, default, Vector3.Zero, 1f, FireEvent.Burnt, 0, Solid: false, Ground: false),
+        new(new Rusty.Engine.VoxelAddress(4, 11, 1), default, default, default, Vector3.Zero, 1f, FireEvent.Broke, 0, Solid: false, Ground: false),
+        new(new Rusty.Engine.VoxelAddress(5, 10, 1), default, default, default, Vector3.Zero, 1f, FireEvent.Bared, (uint)BlockId.DryGrass, Solid: true, Ground: true),
     ];
     List<(VoxelAddress Cell, FireWriteBackRule Rule)> queued = [.. FireWriteBack.Wanted(raw)];
     Check.Equal(5, queued.Count, "all 5 voxel & open-ground changes queue for write-back");
@@ -214,9 +214,9 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
         FireChange[] synthetic =
         [
-            new(new Rusty.Engine.VoxelAddress(4, 1, 4), default, default, default, new Vector3(4.5f, 1.5f, 4.5f), FireEvent.Caught, (uint)BlockId.DryGrass, Solid: true, Ground: false),
-            new(new Rusty.Engine.VoxelAddress(6, 2, 4), default, default, default, new Vector3(6.5f, 2.5f, 4.5f), FireEvent.Charred, WorldFireMatters.CharredTimberSlot, Solid: true, Ground: false),
-            new(new Rusty.Engine.VoxelAddress(3, 1, 4), default, default, default, new Vector3(3.5f, 1.5f, 4.5f), FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
+            new(new Rusty.Engine.VoxelAddress(4, 1, 4), default, default, default, new Vector3(4.5f, 1.5f, 4.5f), 1f, FireEvent.Caught, (uint)BlockId.DryGrass, Solid: true, Ground: false),
+            new(new Rusty.Engine.VoxelAddress(6, 2, 4), default, default, default, new Vector3(6.5f, 2.5f, 4.5f), 1f, FireEvent.Charred, WorldFireMatters.CharredTimberSlot, Solid: true, Ground: false),
+            new(new Rusty.Engine.VoxelAddress(3, 1, 4), default, default, default, new Vector3(3.5f, 1.5f, 4.5f), 1f, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
         ];
         look.Observe(synthetic, new Vector3(4f, 2f, 4f));
         look.Tick(0.1);
@@ -240,7 +240,7 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
         // Burnt timber clears its charred timber decal.
         FireChange[] timberGone =
         [
-            new(new Rusty.Engine.VoxelAddress(6, 2, 4), default, default, default, new Vector3(6.5f - 1024f, 2.5f, 4.5f), FireEvent.Burnt, 0, Solid: false, Ground: false),
+            new(new Rusty.Engine.VoxelAddress(6, 2, 4), default, default, default, new Vector3(6.5f - 1024f, 2.5f, 4.5f), 1f, FireEvent.Burnt, 0, Solid: false, Ground: false),
         ];
         look.Observe(timberGone, new Vector3(4f, 2f, 4f));
         Check.Equal(0, look.CharredTimberDecals, "Burnt timber removes its charred timber decal");

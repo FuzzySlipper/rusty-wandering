@@ -7,7 +7,9 @@ internal static class SoloRuns
     internal static readonly (string Kind, string Always)[] All =
     [
         ("axe-beak", "00EED266BC90E528"),
-        ("drift-runner", "A68A8CA19333C7BD"),
+        // #12978 (Worlds 0.1.71-dev / Engine 0.1.0-dev.71dfdee69b52): A68A8CA19333C7BD -> 400DDDF0A09E410C
+        // (wall-contact and corner-walking updates from #12796, #12812, #12849, #12731).
+        ("drift-runner", "400DDDF0A09E410C"),
         ("gaunt", "6B97330DED9C8CCA"),
         ("root-adder", "576C3D10CF0A27BB"),
         ("needle-mouth", "D82D131A801A40F9"),

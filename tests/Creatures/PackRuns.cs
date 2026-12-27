@@ -11,12 +11,12 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        // #12826 (Engine 0.1.0-dev.03ed50e07f3a / #12770 #12798): 3814C66FCE23D781 -> E4099AF3AA8DA713
-        // (0.03 m doorway-approach step shift at step 1559 as pack pursues through the doorway).
-        ("drift-runner", 4, "E4099AF3AA8DA713"),
+        // #12978 (Worlds 0.1.71-dev / Engine 0.1.0-dev.71dfdee69b52): wall-contact, doorway-approach, and
+        // corner-walking updates (#12796, #12812, #12820, #12849, #12906, #12731).
+        ("drift-runner", 4, "F1EB6182AD069880"),
         ("draft-hound", 3, "30BDE00398EFE561"),
-        ("seep-rat", 5, "C2D95957DE4B6BF2"),
-        ("stilt-pack", 4, "19E4976881A4D673"),
+        ("seep-rat", 5, "E55769BF9039318D"),
+        ("stilt-pack", 4, "50F450F9825C78A5"),
     ];
 
     internal static void Run(Grounds grounds, string kind, int count, string always)

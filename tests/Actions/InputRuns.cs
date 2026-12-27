@@ -325,7 +325,9 @@ internal static class InputRuns
         Check.That(!caughtAfterExpiry && !session.Player.ClimbState.Held,
             "climb request does not attach after the 0.5 s grace window expires (#9143)");
 
-        rec.End("805A5ACE461FEA13");
+        // #12978 (Engine 0.1.0-dev.71dfdee69b52 / rusty-engine #12796 #12812): 805A5ACE461FEA13 -> 260AC0D6B2441CE8
+        // (characters stand cleanly beside the climb wall instead of sinking in by up to 7 cm).
+        rec.End("260AC0D6B2441CE8");
     }
 
     private static string FormatFrame(PlayerInputFrame f) => string.Create(CultureInfo.InvariantCulture,
