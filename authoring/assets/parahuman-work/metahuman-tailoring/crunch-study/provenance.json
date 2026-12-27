@@ -1,0 +1,25 @@
+{
+  "title": "Wandering Years · Character surfaces",
+  "source": "../fifth-fitting/provenance.json",
+  "handoff": "den-01MAVW74W5G3JCMMBVS1YB7Z0D",
+  "subjects": ["botanist", "drover", "factor"],
+  "mesh": "Use each atelier-light.glb unchanged. Match positions back to the separate parts in atelier.glb for material selection. The two files must be from the same fitting.",
+  "studio": {
+    "revision": "5d1f26f887e306150f46c33c1a4f1963c03dc3a2",
+    "source": "packages/parahuman/src/relief",
+    "bake": "Use Standing-Idle at 0.15 s with a neutral face. Sample the posed surfaces and the final color atlas. Standard uses bakeRelief. Fine uses sampleMesh with the same region selection capped at two cells, shell selection and ambient exposure.",
+    "fineCellMm": 3.75,
+    "maxClothCellMm": { "fine": 7.5, "standard": 15 },
+    "material": "Use the Studio GLSL lookup, ray trace, normal and light response on the original animated surfaces. Return the viewing ray to the bake pose per vertex. Keep the source at a miss, a material boundary or a protected feature. Preserve the silhouette with lift set to zero. Keep the moving eyes and mouth with the final face paint.",
+    "studyControls": "The amount field mixes the sampled light response with the original material. The grain field selects the bake. The trim region covers the patterned waistcoat, botanist shirt and separate facings and pieces. These controls extend the Studio lighting values for this preview.",
+    "protection": "Eye and lip masks attenuate the face effect. Eye surfaces, teeth and buttons retain their original materials."
+  },
+  "files": {
+    "Crunch.html": "Self-contained WebGL 2 viewer with both fields, all three crowd models and a town kit setting. The setting is staged using Wandering kit models and a terrain atlas tile.",
+    "Gentle.json": "Lower strength with fine cells.",
+    "Wandering.json": "Starting mix with restrained facial and pattern detail reduction.",
+    "Strong.json": "Higher strength with standard cells for comparison.",
+    "Study-source.zip": "Unpack into a scratch directory and run ./rebuild.sh with the Wandering and Asset Studio checkout paths in that order. Requires the fifth fitting assets, the Studio workspace dependencies, Node 24, ffmpeg and ffprobe.",
+    "storage": "Restore the working viewer, source archive and comparison sheets with authoring/tools/assets-sync.sh pull."
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "face": {
+    "amount": 21,
+    "facets": 7,
+    "planes": 35,
+    "banding": 46
+  },
+  "skin": {
+    "amount": 29,
+    "facets": 9,
+    "planes": 40,
+    "banding": 56
+  },
+  "cloth": {
+    "amount": 48,
+    "facets": 13,
+    "planes": 11,
+    "banding": 61
+  },
+  "hair": {
+    "amount": 24,
+    "facets": 15,
+    "planes": 12,
+    "banding": 53
+  },
+  "leather": {
+    "amount": 58,
+    "facets": 23,
+    "planes": 14,
+    "banding": 74
+  },
+  "skinSteps": 6,
+  "outfitSteps": 5,
+  "protection": 92,
+  "tint": 35,
+  "lift": 0,
+  "trim": {
+    "amount": 32,
+    "facets": 10,
+    "planes": 9,
+    "banding": 44
+  },
+  "grain": "fine"
+}
