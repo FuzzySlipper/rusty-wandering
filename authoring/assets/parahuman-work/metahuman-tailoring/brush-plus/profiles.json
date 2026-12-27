@@ -1,0 +1,6 @@
+{
+  "cel":   {"face":2.85, "skin":4.2, "cloth":7.5,  "leather":5.5, "steps":5, "grain":0.087, "line":0,   "border":0,   "hair":null},
+  "edge":  {"face":2.85, "skin":4.2, "cloth":7.5,  "leather":5.5, "steps":5, "grain":0.087, "line":2.1875, "border":2.1875, "hair":null},
+  "cut":   {"face":3.85, "skin":5.0, "cloth":8.75, "leather":6.2, "steps":4, "grain":0.125, "line":2.1875, "border":2.1875, "hair":{"across":32,"along":48,"steps":5,"contrast":1.15}},
+  "bold":  {"face":5.1,  "skin":6.2, "cloth":10.5, "leather":7.5, "steps":4, "grain":0.15,  "line":2.625,  "border":2.625, "hair":{"across":22,"along":34,"steps":4,"contrast":1.28}}
+}

@@ -1,0 +1,26 @@
+{
+  "title": "Wandering Years · Pixel brushwork",
+  "source": "../brush-study/provenance.json",
+  "models": "../fifth-fitting/{drover,botanist,factor}/atelier-light.glb",
+  "studio": "379d543718921362919365c83fb55a1d704dc5ff",
+  "inputs": "Reuse the fitted PaintScene files and oil seeds from the original brush study. Build the painter in isolation with the nib, stencil and lock overlays in Study-source.zip. The shared Studio source is unchanged.",
+  "presets": {
+    "file": "profiles.json",
+    "cel": "Texel. The reference paint, with the original lock textures and line work.",
+    "edge": "Stepped trim. Change the ink borders and drawn seams on the Texel clothes alone. Use the original skin, leather and hair.",
+    "cut": "Firmer. Use quarter-pitch edges and individually painted locks.",
+    "bold": "Bolder. Use coarser marks on clothes, skin, and hair.",
+    "dry.json": "Optional hair tip. Double the sampling density on the last two coats and break up the highlights with uneven coverage."
+  },
+  "brush": {
+    "units": "Face, skin, cloth, leather, line and border give the pitch in millimetres. Steps count opacity intervals. Grain scales the variation between bristles.",
+    "skin": "Use the face pitch from 160 mm below the eyes upwards. Halve it for accents. Keep the drawn facial lines and the cleaned eyelid and lip edges from the original study.",
+    "clothes": "Sample the strokes and stencil before compositing. Project each cell center into the sewing pattern to choose the ink. Reduce the displacement for fine prints, leave room for a row of piping, and step the hem and seam brushes separately. Redraw the inlay strokes in their new ink regions.",
+    "hair": "Across and along count cells on the repeating lock tile. Stamp the seeded coats into these cells. Preserve the source lock opacity and the shape of the cut. The new hair color, scalp paint and normal map travel with the original UVs."
+  },
+  "files": {
+    "Brushwork.html": "Offline comparison with separately selectable skin, clothing and hair. The street is assembled from town assets in the viewer. All brush treatments are baked and use standard materials.",
+    "exports": "Each *-firmer.glb or *-bolder.glb carries the matching complete preset. The four pictures change. Geometry, clips, materials and face shapes come from the light figure.",
+    "Study-source.zip": "Restore assets via authoring/tools/assets-sync.sh pull and unpack in a scratch directory. Run ./rebuild.sh with absolute paths to rusty-wandering and asset-studio in that order. Requires Node 24, Studio dependencies and ffmpeg."
+  }
+}
