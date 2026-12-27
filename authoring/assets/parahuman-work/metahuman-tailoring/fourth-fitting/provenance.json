@@ -1,0 +1,22 @@
+{
+  "title": "Wandering Years · Fourth fitting",
+  "tools": {
+    "assetStudio": "8f75f24",
+    "cloth": "Parahuman pattern and NeDO loose drape over the smooth tailor's form, with the trouser fork found from the sewn legs",
+    "body": "The fitted bodies of the third fitting, rebuilt from identity.character.json"
+  },
+  "source": "../third-fitting/provenance.json",
+  "figures": {
+    "drover-45": { "input": "../third-fitting/drover-45/atelier.outfit.json" },
+    "drover-72": { "input": "../third-fitting/drover-72/atelier.outfit.json" },
+    "drover": { "input": "../third-fitting/drover/atelier.outfit.json" },
+    "factor": { "input": "../third-fitting/factor/atelier.outfit.json" }
+  },
+  "details": "Only the garment.* meshes and their painted textures are new. They were settled in the stance of the third fitting with the same solve and paint settings, then put into its atelier.glb in place of the old ones. Skin, face, eyes, teeth, hair, skeleton and clips are unchanged. The botanist wears a skirt and was not refitted.",
+  "files": {
+    "atelier.glb": "Finished study mesh, as in the third fitting.",
+    "settled.json.gz": "The new drape for this body and cut.",
+    "Drover.png, Factor.png, Trousers.png, Fullness.png": "Third fitting above, fourth below.",
+    "storage": "Working assets are available through authoring/tools/assets-sync.sh pull. These are baked Studio studies outside the game bundle."
+  }
+}
