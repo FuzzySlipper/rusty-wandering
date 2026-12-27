@@ -47,6 +47,8 @@
     <RustyEngineProductAmbientOcclusionRadius>1.25</RustyEngineProductAmbientOcclusionRadius>
     <!-- Turns on the Engine's occlusion culling of hidden opaque parts and splats; disabled is the off switch. -->
     <RustyEngineProductOcclusionCulling>enabled</RustyEngineProductOcclusionCulling>
+    <!-- Engine volumetric clouds (#12379): low by default (software adapters automatically fall back to off). -->
+    <RustyEngineProductVolumetricClouds>low</RustyEngineProductVolumetricClouds>
     <RustyEngineProductLifecycleMode>realtime</RustyEngineProductLifecycleMode>
     <RustyEngineProductFixedStepHz>60</RustyEngineProductFixedStepHz>
     <RustyEngineProductFixedStepMaxCatchUpSteps>4</RustyEngineProductFixedStepMaxCatchUpSteps>

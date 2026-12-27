@@ -1068,7 +1068,7 @@ internal sealed class ChemistryModule : IProductModule
             return;
         }
 
-        Dictionary<BlockId, List<VoxelAddress>> chosen = FireWriteBack.Choose(waiting.Take(allowed), terrain.MaterialAt, allowed, out int consumed);
+        Dictionary<BlockId, List<VoxelAddress>> chosen = FireWriteBack.Choose(waiting.Take(allowed), terrain.MaterialAt, allowed, out int consumed, terrain.IsResident);
         for (int index = 0; index < consumed; index++)
         {
             waiting.Dequeue();

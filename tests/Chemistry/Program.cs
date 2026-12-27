@@ -100,6 +100,14 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
     Check.That(!chosen[BlockId.BurntGround].Contains(new(2, 10, 1)), "player Stone edit wins over queued grass burn");
     Check.That(chosen[BlockId.Air].Contains(new(3, 11, 1)) && chosen[BlockId.Air].Contains(new(4, 11, 1)),
         "burnt Planks and broken Glass clear to Air");
+
+    // Non-resident chunks must never be handed to TryEditCells (would create sparse Engine chunks that block admission).
+    Dictionary<BlockId, List<VoxelAddress>> residentOnly = FireWriteBack.Choose(queued,
+        c => (ushort)world.GetValueOrDefault(c, BlockId.Air), allowed: 10, out int residentConsumed,
+        isResident: c => c.X == 1 && c.Y >= 10);
+    Check.Equal(5, residentConsumed, "non-resident queued entries are consumed without stalling the queue");
+    Check.That(residentOnly.Count == 1 && residentOnly[BlockId.BurntGround].SequenceEqual([new VoxelAddress(1, 10, 1)]),
+        "only resident burnt cells write back, skipping non-resident cells and non-resident Dirt beneath a chunk boundary");
 }
 
 // 4. Bagua casting content check: zero combustion transforms remain in pack.json, while all 64 hexagrams & torch formula still compile.

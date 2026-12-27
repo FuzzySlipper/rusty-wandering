@@ -286,14 +286,17 @@ internal static class FireWriteBack
 
     /// <summary>
     /// Selects up to <paramref name="allowed"/> cells from <paramref name="waiting"/> to apply now, grouped by target
-    /// <see cref="BlockId"/>. Skips cells whose current world block is no longer in <see cref="FireWriteBackRule.Over"/>
-    /// (player edits always win), and pairs a cell with the cell beneath it when matching <see cref="FireWriteBackRule.Beneath"/>.
+    /// <see cref="BlockId"/>. Skips cells whose chunk is not currently resident (preventing sparse chunks from blocking
+    /// terrain admission), skips cells whose current world block is no longer in <see cref="FireWriteBackRule.Over"/>
+    /// (player edits always win), and pairs a cell with the cell beneath it when resident and matching
+    /// <see cref="FireWriteBackRule.Beneath"/>.
     /// </summary>
     internal static Dictionary<BlockId, List<VoxelAddress>> Choose(
         IEnumerable<(VoxelAddress Cell, FireWriteBackRule Rule)> waiting,
         Func<VoxelAddress, ushort> worldBlock,
         int allowed,
-        out int consumed)
+        out int consumed,
+        Func<VoxelAddress, bool>? isResident = null)
     {
         Dictionary<BlockId, List<VoxelAddress>> chosen = [];
         int count = 0;
@@ -305,14 +308,16 @@ internal static class FireWriteBack
                 break;
             }
 
-            if (!rule.Over.Contains((BlockId)worldBlock(cell)))
+            if ((isResident is not null && !isResident(cell)) || !rule.Over.Contains((BlockId)worldBlock(cell)))
             {
                 consumed++;
                 continue;
             }
 
             VoxelAddress under = new(cell.X, cell.Y - 1, cell.Z);
-            bool beneath = rule.Beneath.Count > 0 && rule.Beneath.Contains((BlockId)worldBlock(under));
+            bool beneath = rule.Beneath.Count > 0
+                && (isResident is null || isResident(under))
+                && rule.Beneath.Contains((BlockId)worldBlock(under));
             if (beneath && count + 2 > allowed && count > 0)
             {
                 break;
