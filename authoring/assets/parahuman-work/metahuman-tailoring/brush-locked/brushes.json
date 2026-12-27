@@ -1,0 +1,21 @@
+{
+  "skinAndCloth": {
+    "label": "Firmer",
+    "face": 3.85,
+    "skin": 5,
+    "cloth": 8.75,
+    "leather": 6.2,
+    "steps": 4,
+    "grain": 0.125,
+    "line": 2.1875,
+    "border": 2.1875
+  },
+  "hair": {
+    "label": "Dry brush",
+    "across": 32,
+    "along": 52,
+    "steps": 5,
+    "contrast": 1.18,
+    "split": true
+  }
+}

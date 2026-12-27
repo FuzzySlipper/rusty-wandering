@@ -1,0 +1,5 @@
+{
+ "boots":{"color":"#50372d","dials":{"size":1.3,"form":1.16,"breaks":1.52,"wear":1.14,"dirt":0.41,"contrast":1.16,"folds":1.24}},
+ "coat":{"print":{"size":39},"dials":{"size":1.28,"contrast":1.13,"form":0.98,"folds":1.23,"breaks":1.45,"wear":0.42}},
+ "trousers":{"print":{"size":28},"dials":{"size":1.22,"contrast":1.12,"form":0.96,"folds":1.16,"breaks":1.39,"wear":0.61,"dirt":0.24}}
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Wandering Years · Character paint and fitted wardrobe",
+  "source": "../brush-plus/provenance.json",
+  "references": {
+    "paint": "Use the cut entry in ../brush-plus/profiles.json on skin and clothing with ../brush-plus/dry.json on the locks and scalp. Use the original hair opacity. All three *-locked.glb figures use this mix.",
+    "identity": "../fifth-fitting/{drover,botanist,factor}/identity.character.json",
+    "wardrobe": "../fifth-fitting/{drover,botanist,factor}/atelier.outfit.json",
+    "drape": "../fifth-fitting/{drover,botanist,factor}/settled.json.gz",
+    "factorTrial": "Optional paint study only. factor-finish.json changes selected materials on top of the same brushes. Only factor-trial.glb uses this treatment."
+  },
+  "nativeStudy": {
+    "studio": "379d543718921362919365c83fb55a1d704dc5ff",
+    "parahuman": "437b82aa1b84f3c42d0cfb858bf1596c55e7611d",
+    "wandering": "a0742f396370a82430f06e1c9aaf10db2e296052",
+    "data": "content/game/people/parahuman",
+    "recipeSource": "Studio studies/metahuman-faces/game.mjs with the fifth-fitting identity and outfit. Use --runtime and --id wy-<role>. The standard export and the painted study are separate inputs.",
+    "catalogTest": "The trial recipes use the Wandering base and overlay plus the fitted overlay, with townsfolk.clips.glb as the target rest. The comparison viewer plays the town clips on those assemblies. The painted reference figures use their own rig and clips.",
+    "inventory": "The catalog export lists the current ensemble choices and deduplicates cut parameters before body, accessory, fabric and dye variation. It filters out ponchos as PersonRecipeBuilder does."
+  },
+  "storage": "Restore with authoring/tools/assets-sync.sh pull. Wardrobe.html is self-contained. Recipe-samples.zip has the test overlay and recipe data. Study-source.zip contains the reconstruction scripts. Run restore.sh from a scratch directory with the Wandering, Asset Studio and Rusty Parahuman paths. Requires the original study inputs, Node 24, ffmpeg, Studio dependencies and CLI, the release parahuman CLI, rusty, and Playwright."
+}
