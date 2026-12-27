@@ -1,24 +1,46 @@
 {
   "title": "Wandering Years · Fifth fitting",
   "tools": {
-    "assetStudio": "b044218",
-    "paint": "Parahuman oil paint with the calmer faces and the brush strokes for grown hair, dials as in each atelier.outfit.json",
+    "assetStudio": "5d1f26f",
+    "paint": "Parahuman oil paint with the calmer faces, the soft hairline and the brush strokes for grown hair, dials as in each atelier.outfit.json",
     "body": "The fitted bodies of the third fitting, rebuilt from identity.character.json"
   },
   "source": "../fourth-fitting/provenance.json",
   "figures": {
-    "drover-45": { "input": "../fourth-fitting/drover-45/atelier.glb" },
-    "drover-72": { "input": "../fourth-fitting/drover-72/atelier.glb" },
-    "drover": { "input": "../fourth-fitting/drover/atelier.glb" },
-    "factor": { "input": "../fourth-fitting/factor/atelier.glb" },
-    "botanist": { "input": "../third-fitting/botanist/atelier.glb" }
+    "drover-45": {
+      "input": "../fourth-fitting/drover-45/atelier.glb"
+    },
+    "drover-72": {
+      "input": "../fourth-fitting/drover-72/atelier.glb"
+    },
+    "drover": {
+      "input": "../fourth-fitting/drover/atelier.glb"
+    },
+    "factor": {
+      "input": "../fourth-fitting/factor/atelier.glb"
+    },
+    "botanist": {
+      "input": "../third-fitting/botanist/atelier.glb"
+    }
   },
-  "details": "Only the paint of the skin and hair is new: the base colour of Character, and the material and textures of hair.main and hair.scalp. Geometry, clothes, eyes, teeth, skeleton and clips are identical to the input. Hair is now matte and has no anisotropy extension. The second skin that Face lines showed (asset.extras.accentSkin) is left out, because it carries the old rosy paint.",
+  "details": "The hair and the paint of the skin are new. hair.main and hair.scalp are grown again, with a tight parting and full back, and have new material and textures. Character has a new base colour, painted up to the hairline of that hair. Clothes, body, eyebrows, eyes, teeth, skeleton and clips are identical to the input. Hair is now matte and has no anisotropy extension. The second skin that Face lines showed (asset.extras.accentSkin) is left out, because it carries the old rosy paint.",
   "files": {
     "atelier.glb": "Finished study mesh, as in the third fitting.",
     "settled.json.gz": "The drape of the input, unchanged.",
     "Faces-Drover.png, Faces-Factor.png, Faces-Botanist.png": "Input above, fifth fitting below.",
     "Portraits.png, Walking.png": "All five finished files, from the top: drover-45, drover-72, drover, factor, botanist.",
     "storage": "Working assets are available through authoring/tools/assets-sync.sh pull. These are baked Studio studies outside the game bundle."
-  }
+  },
+  "revisions": [
+    {
+      "date": "2026-12-26",
+      "assetStudio": "b044218",
+      "change": "First version: new paint for skin and hair on the hair of the input."
+    },
+    {
+      "date": "2026-12-27",
+      "assetStudio": "5d1f26f",
+      "change": "Hair grown again with a tight parting, skin repainted with a soft hairline."
+    }
+  ]
 }
