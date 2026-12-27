@@ -2,6 +2,7 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Terrain;
 using Rusty.Engine;
+using RustyChemistry.Casting;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Chemistry;
@@ -334,5 +335,98 @@ internal static class FireWriteBack
         }
 
         return chosen;
+    }
+}
+
+/// <summary>Kind of <c>engine.Fire</c> side-effect produced when a Bagua/formula <see cref="CastOperation"/> lands.</summary>
+internal enum CastFireEffectKind
+{
+    TorchAndFlare,
+    Flare,
+    Wet,
+}
+
+/// <summary>Resolved <c>engine.Fire</c> effect translated from a single landed <see cref="CastOperation"/> (#12405).</summary>
+internal readonly record struct CastFireEffect(
+    CastFireEffectKind Kind,
+    Vector3 WorldPosition,
+    Vector3 HalfExtents,
+    float EnergyOrWater,
+    float TorchWatts,
+    double TorchSeconds);
+
+/// <summary>
+/// Translates landed Bagua/formula <see cref="CastOperation"/>s into <c>engine.Fire</c> effects at the exact moment
+/// <see cref="Caster.Advance"/> lands each operation, preserving cast delays and multi-pulse cadence (#12405).
+/// </summary>
+internal static class CastFireBridge
+{
+    internal const float DefaultTorchWatts = 35_000f;
+    internal const float DefaultFlareJoules = 45_000f;
+
+    private const float CastHeatWattsPerRate = 8f;
+    private const float CastTorchMinWatts = 15_000f;
+    private const float CastTorchMaxWatts = 50_000f;
+    private const double CastTorchMinSeconds = 1.5;
+    private const double CastTorchMaxSeconds = 8.0;
+    private const float CastFlareJoules = 90_000f;
+    private const float CastLightningJoules = 120_000f;
+    private const float CastWetMinMm = 1.5f;
+    private const float CastWetMaxMm = 4.0f;
+    private const float CastTorchVerticalOffset = 0.65f;
+    private const float CastCenterVerticalOffset = 1.0f;
+    private const float CastEmitHalfScale = 0.5f;
+    private const float CastEmitMinHalf = 0.5f;
+    private const float CastEmitMaxHalf = 2.5f;
+    private const float CastWetMinRadius = 1.5f;
+    private const float CastWetMaxRadius = 5.0f;
+    private const float CastWetHalfHeight = 1.5f;
+    private const float CastWetRateScale = 1.5f;
+    private const float CastLightningHalf = 1.5f;
+    private const float CastFrontHalfScale = 0.2f;
+    private const float CastFrontMinHalf = 1.0f;
+    private const float CastFrontMaxHalf = 3.0f;
+    private const float CastFrontHalfHeight = 1.2f;
+
+    internal static CastFireEffect? FromLanded(CastOperation operation, int heatQuantity, int moistureQuantity, int chargeQuantity)
+    {
+        if (operation is EmitOperation emit)
+        {
+            if (emit.Spec.Quantity == heatQuantity && emit.Spec.Rate > 0f)
+            {
+                float watts = Math.Clamp(emit.Spec.Rate * CastHeatWattsPerRate, CastTorchMinWatts, CastTorchMaxWatts);
+                double seconds = float.IsFinite(emit.Spec.Lifetime)
+                    ? Math.Clamp(emit.Spec.Lifetime, CastTorchMinSeconds, CastTorchMaxSeconds)
+                    : CastTorchMinSeconds;
+                Vector3 torchWorld = emit.Spec.Shape.Center + (Vector3.UnitY * CastTorchVerticalOffset);
+                float half = Math.Clamp(emit.Spec.Shape.Radius * CastEmitHalfScale, CastEmitMinHalf, CastEmitMaxHalf);
+                return new CastFireEffect(CastFireEffectKind.TorchAndFlare, torchWorld, new Vector3(half), DefaultFlareJoules, watts, seconds);
+            }
+
+            if ((emit.Spec.Quantity == moistureQuantity && emit.Spec.Rate > 0f) || (emit.Spec.Quantity == heatQuantity && emit.Spec.Rate < 0f))
+            {
+                float r = Math.Clamp(emit.Spec.Shape.Radius, CastWetMinRadius, CastWetMaxRadius);
+                float mm = Math.Clamp(MathF.Abs(emit.Spec.Rate) * CastWetRateScale, CastWetMinMm, CastWetMaxMm);
+                return new CastFireEffect(CastFireEffectKind.Wet, emit.Spec.Shape.Center, new Vector3(r, CastWetHalfHeight, r), mm, 0f, 0d);
+            }
+
+            return null;
+        }
+
+        if (operation is DischargeOperation discharge && discharge.Quantity == chargeQuantity)
+        {
+            Vector3 strikeWorld = new(discharge.Origin.X + 0.5f, discharge.Origin.Y + CastCenterVerticalOffset, discharge.Origin.Z + 0.5f);
+            return new CastFireEffect(CastFireEffectKind.TorchAndFlare, strikeWorld, new Vector3(CastLightningHalf),
+                CastLightningJoules, DefaultTorchWatts, CastTorchMinSeconds);
+        }
+
+        if (operation is FrontOperation front && front.Quantity == heatQuantity && front.Amplitude > 0f)
+        {
+            float r = Math.Clamp(front.MaxDistance * CastFrontHalfScale, CastFrontMinHalf, CastFrontMaxHalf);
+            Vector3 frontWorld = new(front.Origin.X + 0.5f, front.Origin.Y + CastCenterVerticalOffset, front.Origin.Z + 0.5f);
+            return new CastFireEffect(CastFireEffectKind.Flare, frontWorld, new Vector3(r, CastFrontHalfHeight, r), CastFlareJoules, 0f, 0d);
+        }
+
+        return null;
     }
 }

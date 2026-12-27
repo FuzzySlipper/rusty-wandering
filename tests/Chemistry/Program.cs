@@ -8,6 +8,7 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyChemistry.Casting;
 using RustyChemistry.Content;
+using RustyChemistry.Simulation;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 // 1. Pure matter table checks: Default vs Wandering still-air pace, charred timber isolation, non-burning BurntGround.
@@ -118,6 +119,57 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
     IReadOnlyList<Formula> formulas = Formula.ReadList(File.ReadAllText(Path.Combine(contentRoot, settings.Casting.FormulasPath)), pack, settings.Casting.FormulasPath);
     Check.That(formulas.Any(f => f.Id == "torch"), "shipped 'torch' formula still loads cleanly");
+
+    // 4b. Delayed Bagua cadence check (R12405-2): Hexagram 3 (water over thunder) schedules 3 lightning discharges at
+    //     0.5s, 1.5s, and 2.5s. Fire effects must land once per scheduled strike via Caster.Advance, never collapsed at t=0.
+    int heatQ = pack.Quantity("heat");
+    int moistureQ = pack.Quantity("moisture");
+    int chargeQ = pack.Quantity("charge");
+    int gustQ = pack.Quantity("gust");
+    var hex3 = grammar.Hexagrams.Single(h => h.Number == 3);
+    Formula hex3Formula = grammar.Compile(hex3);
+    ChemistryField castField = new(pack, new ChemistryFieldSettings(pack.Materials[0].Id, 0.1f, 19));
+    Cell origin = new(0, 0, 0);
+    castField.LoadChunk(origin, new ushort[ChemistryField.ChunkSize * ChemistryField.ChunkSize * ChemistryField.ChunkSize]);
+    Caster testCaster = new();
+    CastTarget castTarget = new(new Cell(4, 2, 4), new Cell(4, 3, 4));
+    _ = testCaster.Cast(castField, new FormulaTool(hex3Formula, pack), castTarget, CastFeel.Plain);
+    Check.That(testCaster.Pending >= 3, "hexagram 3 queues delayed operations on the caster instead of applying at t=0");
+
+    List<(double Time, CastFireEffect Effect)> landedEffects = [];
+    List<CastOperation> stepLanded = [];
+    for (int step = 1; step <= 30; step++)
+    {
+        stepLanded.Clear();
+        testCaster.Advance(castField, 0.1d, stepLanded);
+        foreach (CastOperation op in stepLanded)
+        {
+            if (CastFireBridge.FromLanded(op, heatQ, moistureQ, chargeQ) is CastFireEffect effect)
+            {
+                landedEffects.Add((Math.Round(testCaster.Now, 2), effect));
+            }
+        }
+    }
+
+    Check.Equal(3, landedEffects.Count, "hexagram 3 produces exactly 3 delayed fire strikes across 3.0s");
+    Check.That(Math.Abs(landedEffects[0].Time - 0.5d) < 0.05d, $"strike 1 lands at 0.5s (got {landedEffects[0].Time})");
+    Check.That(Math.Abs(landedEffects[1].Time - 1.5d) < 0.05d, $"strike 2 lands at 1.5s (got {landedEffects[1].Time})");
+    Check.That(Math.Abs(landedEffects[2].Time - 2.5d) < 0.05d, $"strike 3 lands at 2.5s (got {landedEffects[2].Time})");
+    Check.That(landedEffects.All(e => e.Effect.Kind == CastFireEffectKind.TorchAndFlare),
+        "each landed charge discharge yields a lightning TorchAndFlare");
+
+    // Verify Emit (heat/moisture/drain), Front (heat), and non-fire (gust) translations.
+    CastFireEffect? wetEffect = CastFireBridge.FromLanded(
+        new EmitOperation(new EmitterSpec(EmitterShape.Sphere(new Vector3(4.5f, 2.5f, 4.5f), 2f), moistureQ, 2f, 0f, 3f)),
+        heatQ, moistureQ, chargeQ);
+    Check.That(wetEffect is { Kind: CastFireEffectKind.Wet }, "moisture emit maps to Wet");
+    CastFireEffect? heatFront = CastFireBridge.FromLanded(
+        new FrontOperation(new Cell(4, 2, 4), heatQ, 3f, 2f, 0.1f, 10f), heatQ, moistureQ, chargeQ);
+    Check.That(heatFront is { Kind: CastFireEffectKind.Flare }, "positive heat front maps to Flare");
+    CastFireEffect? gustEmit = CastFireBridge.FromLanded(
+        new EmitOperation(new EmitterSpec(EmitterShape.Sphere(Vector3.Zero, 2f), gustQ, 2f, 0f, 3f)),
+        heatQ, moistureQ, chargeQ);
+    Check.That(gustEmit is null, "non-fire quantity emits produce no engine.Fire effect");
 }
 
 // 5. Headless EngineTestHost contract check: engine.Fire creation, OpenGround SetGround, SetMatters (both paces),

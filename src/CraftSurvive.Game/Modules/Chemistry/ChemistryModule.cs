@@ -45,10 +45,10 @@ internal sealed class ChemistryModule : IProductModule
     private const int IgniteSearchAbove = 16;
     private const int IgniteSearchBelow = 4;
 
-    /// <summary>Torch and initial flare parameters for <see cref="IgniteAt"/>.</summary>
-    private const float IgniteTorchWatts = 35_000f;
+    // Timing/sizing constants for IgniteAt (cast-bridge constants live in CastFireBridge).
+    private const float IgniteTorchWatts = CastFireBridge.DefaultTorchWatts;
     private const double IgniteTorchSeconds = 5.0;
-    private const float IgniteFlareJoules = 45_000f;
+    private const float IgniteFlareJoules = CastFireBridge.DefaultFlareJoules;
     private static readonly Vector3 IgniteFlareHalf = new(0.6f, 0.6f, 0.6f);
 
     /// <summary>Most non-resident open-ground tiles sampled from the recipe per update, keeping updates spike-free.</summary>
@@ -57,17 +57,6 @@ internal sealed class ChemistryModule : IProductModule
     /// <summary>Water depth (mm) splashed on active open-air burning spots when fresh snow cover suddenly arrives.</summary>
     private const float SnowArrivalWetMm = 1.2f;
     private static readonly Vector3 SnowWetHalf = new(1.0f, 1.0f, 1.0f);
-
-    // Bridge scaling from Bagua/Formula casts into engine.Fire.
-    private const float CastHeatWattsPerRate = 8f;
-    private const float CastTorchMinWatts = 15_000f;
-    private const float CastTorchMaxWatts = 50_000f;
-    private const double CastTorchMinSeconds = 1.5;
-    private const double CastTorchMaxSeconds = 8.0;
-    private const float CastFlareJoules = 90_000f;
-    private const float CastLightningJoules = 120_000f;
-    private const float CastWetMinMm = 1.5f;
-    private const float CastWetMaxMm = 4.0f;
 
     /// <summary>Running mean retention for update cost readouts.</summary>
     private const double StepCostKept = 0.9;
@@ -90,7 +79,7 @@ internal sealed class ChemistryModule : IProductModule
     private readonly QuantityOverlay overlay;
     private readonly CastWatch watch;
     private readonly CastLook castLook;
-    private readonly int moistureQuantity;
+    private readonly int heatQuantity, moistureQuantity, chargeQuantity;
 
     // Engine fire state.
     private Fire? engineFire;
@@ -150,7 +139,7 @@ internal sealed class ChemistryModule : IProductModule
 
     private readonly record struct ActiveTorch(ulong Id, Vector3 WorldPosition, double ExpiresAt);
 
-    private sealed record CastStepResult(CastSeen Seen, double Milliseconds);
+    private sealed record CastStepResult(CastSeen Seen, IReadOnlyList<CastOperation> Landed, double Milliseconds);
 
     /// <param name="snowCover">The snow cover's share of the ground where the player stands, 0..1.</param>
     /// <param name="fogVolumes">Tells the sky whether outdoor fog volumes stand in the open world.</param>
@@ -172,7 +161,9 @@ internal sealed class ChemistryModule : IProductModule
         blocks = new BlockChemistry(settings, pack);
         scars = new BurnScars(engine, store, terrain.SaveIdentity, terrain, settings.Scars);
         look = new GrassFireLook(engine, frame, fogVolumes, cell => terrain.MaterialAt(cell) == (ushort)scars.Block);
+        heatQuantity = pack.Quantity("heat");
         moistureQuantity = pack.Quantity("moisture");
+        chargeQuantity = pack.Quantity("charge");
         Formulas = Formula.ReadList(content.ReadText(settings.Casting.FormulasPath), pack, settings.Casting.FormulasPath);
         foreach (OverlaySetting shown in settings.Overlays)
         {
@@ -373,15 +364,14 @@ internal sealed class ChemistryModule : IProductModule
     }
 
     /// <summary>
-    /// Casts a compiled Bagua/shipped formula (#10529): runs on the lazy <c>rusty-chemistry</c> casting field for non-fire
-    /// quantities and overlays, and bridges heat, lightning charge, and moisture effects directly into <c>engine.Fire</c>.
+    /// Casts a compiled Bagua/shipped formula (#10529): schedules its operations on the lazy <c>rusty-chemistry</c>
+    /// casting field; each heat, lightning charge, or moisture operation is forwarded to <c>engine.Fire</c> once
+    /// <see cref="Caster.Advance"/> lands it at its scheduled time (#12405).
     /// </summary>
     internal string CastFormula(Formula formula, CastTarget target)
     {
         ArgumentNullException.ThrowIfNull(formula);
-        string summary = Cast(new FormulaTool(formula, pack), target);
-        BridgeFormulaToFire(formula, target);
-        return summary;
+        return Cast(new FormulaTool(formula, pack), target);
     }
 
     /// <summary>Casts at a target on the lazy Bagua casting field, loading the target chunk on demand if needed.</summary>
@@ -849,46 +839,30 @@ internal sealed class ChemistryModule : IProductModule
         }
     }
 
-    private void BridgeFormulaToFire(Formula formula, CastTarget target)
+    private void ApplyLandedCastFire(CastOperation operation)
     {
+        if (CastFireBridge.FromLanded(operation, heatQuantity, moistureQuantity, chargeQuantity) is not CastFireEffect effect)
+        {
+            return;
+        }
+
         if (!EnsureFire())
         {
             return;
         }
 
-        foreach (FormulaStep step in formula.Steps)
+        switch (effect.Kind)
         {
-            Cell cell = step.Anchor == FormulaStep.Above ? target.Above : target.Hit;
-            Vector3 worldCentre = new(cell.X + 0.5f, cell.Y + 0.5f, cell.Z + 0.5f);
-            if (step.Emit is { } emit)
-            {
-                if (emit.Quantity == "heat" && emit.Rate > 0f)
-                {
-                    float watts = Math.Clamp(emit.Rate * CastHeatWattsPerRate, CastTorchMinWatts, CastTorchMaxWatts);
-                    double seconds = Math.Clamp(emit.Seconds, CastTorchMinSeconds, CastTorchMaxSeconds);
-                    Vector3 torchWorld = new(cell.X + 0.5f, cell.Y + 1.15f, cell.Z + 0.5f);
-                    HoldTorch(torchWorld, watts, seconds);
-                    engine.Fire.Flare(engineFire!, frame.ToLocal(torchWorld),
-                        new Vector3(Math.Clamp(emit.Radius * 0.5f, 0.5f, 2.5f)), IgniteFlareJoules);
-                }
-                else if ((emit.Quantity == "moisture" && emit.Rate > 0f) || (emit.Quantity == "heat" && emit.Rate < 0f))
-                {
-                    float r = Math.Clamp(emit.Radius, 1.5f, 5f);
-                    float mm = Math.Clamp(MathF.Abs(emit.Rate) * 1.5f, CastWetMinMm, CastWetMaxMm);
-                    engine.Fire.Wet(engineFire!, frame.ToLocal(worldCentre), new Vector3(r, 1.5f, r), mm);
-                }
-            }
-            else if (step.Discharge is { } discharge && discharge.Quantity == "charge")
-            {
-                Vector3 strikeWorld = worldCentre + (Vector3.UnitY * 0.5f);
-                engine.Fire.Flare(engineFire!, frame.ToLocal(strikeWorld), new Vector3(1.5f, 1.5f, 1.5f), CastLightningJoules);
-                HoldTorch(strikeWorld, IgniteTorchWatts, CastTorchMinSeconds);
-            }
-            else if (step.Front is { } front && front.Quantity == "heat" && front.Amplitude > 0f)
-            {
-                float r = Math.Clamp(front.MaxDistance * 0.2f, 1f, 3f);
-                engine.Fire.Flare(engineFire!, frame.ToLocal(worldCentre + (Vector3.UnitY * 0.5f)), new Vector3(r, 1.2f, r), CastFlareJoules);
-            }
+            case CastFireEffectKind.TorchAndFlare:
+                HoldTorch(effect.WorldPosition, effect.TorchWatts, effect.TorchSeconds);
+                engine.Fire.Flare(engineFire!, frame.ToLocal(effect.WorldPosition), effect.HalfExtents, effect.EnergyOrWater);
+                break;
+            case CastFireEffectKind.Flare:
+                engine.Fire.Flare(engineFire!, frame.ToLocal(effect.WorldPosition), effect.HalfExtents, effect.EnergyOrWater);
+                break;
+            case CastFireEffectKind.Wet:
+                engine.Fire.Wet(engineFire!, frame.ToLocal(effect.WorldPosition), effect.HalfExtents, effect.EnergyOrWater);
+                break;
         }
     }
 
@@ -910,16 +884,23 @@ internal sealed class ChemistryModule : IProductModule
     private CastStepResult RunCastSteps(ChemistryField stepping, int steps)
     {
         long began = Stopwatch.GetTimestamp();
+        List<CastOperation> landedForFire = [];
         for (int index = 0; index < steps; index++)
         {
+            int before = watch.Landed.Count;
             caster.Advance(stepping, settings.Field.StepSeconds, watch.Landed);
+            for (int landedIndex = before; landedIndex < watch.Landed.Count; landedIndex++)
+            {
+                landedForFire.Add(watch.Landed[landedIndex]);
+            }
+
             stepping.Step();
             watch.Stepped(stepping, caster.Now);
         }
 
         CastSeen seen = watch.Take(stepping, caster.Now);
         double milliseconds = Stopwatch.GetElapsedTime(began).TotalMilliseconds / steps;
-        return new CastStepResult(seen, milliseconds);
+        return new CastStepResult(seen, landedForFire, milliseconds);
     }
 
     private void TakeCastResult()
@@ -931,6 +912,10 @@ internal sealed class ChemistryModule : IProductModule
 
         castStepMilliseconds = (castStepMilliseconds * StepCostKept) + (result.Milliseconds * (1d - StepCostKept));
         castLook.Show(result.Seen);
+        foreach (CastOperation operation in result.Landed)
+        {
+            ApplyLandedCastFire(operation);
+        }
     }
 
     private void Idle() => handoff.Wait();
