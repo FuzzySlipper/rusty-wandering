@@ -1,0 +1,34 @@
+{
+  "oil": {
+    "type": "oil",
+    "face": 0,
+    "skin": 0,
+    "cloth": 0,
+    "leather": 0,
+    "steps": 0
+  },
+  "chisel": {
+    "type": "stroke",
+    "face": 2.1,
+    "skin": 3.25,
+    "cloth": 6,
+    "leather": 4,
+    "steps": 5
+  },
+  "cel": {
+    "type": "cell",
+    "face": 2.85,
+    "skin": 4.2,
+    "cloth": 7.5,
+    "leather": 5.5,
+    "steps": 5
+  },
+  "chunk": {
+    "type": "grid",
+    "face": 4,
+    "skin": 5.8,
+    "cloth": 10,
+    "leather": 7.2,
+    "steps": 4
+  }
+}

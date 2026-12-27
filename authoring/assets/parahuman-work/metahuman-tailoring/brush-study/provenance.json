@@ -1,0 +1,24 @@
+{
+  "title": "Wandering Years · Oil brushes",
+  "source": "../fifth-fitting/provenance.json",
+  "studio": "379d543718921362919365c83fb55a1d704dc5ff",
+  "painter": "packages/parahuman/src/paint",
+  "subjects": {
+    "drover": { "seed": 371, "strokes": 393128 },
+    "botanist": { "seed": 428, "strokes": 294508 },
+    "factor": { "seed": 214, "strokes": 500194 }
+  },
+  "inputs": "Rebuild the fifth-fitting paint surfaces from each identity.character.json, atelier.outfit.json and settled.json.gz. The archive includes these fitted surfaces as Node 24 serialized PaintScene files. Use the oil dials and garment stencils from the matching outfit.",
+  "tips": {
+    "file": "tips.json",
+    "units": "Maximum pitch in millimetres on the resting figure. Face applies above 160 mm below the eyes. Steps divide the dab opacity range into equal intervals before compositing.",
+    "oil": "Use Studio stampStrokes unchanged. Use this fresh pass as the control because the rerun of the skin differs slightly from the original fifth fitting.",
+    "chisel": "Rotate the square grid with each brush stroke. Limit pitch by each stroke's length and width.",
+    "cel": "Texel brush. Sample the dab at shared cell centers in rest space, with half-size cells for accents.",
+    "chunk": "Broad brush. Use shared cells capped by each stroke's dimensions, with coarser opacity and stronger bristle variation."
+  },
+  "method": "Keep one ordered list of strokes per surface. Check the actual contact and print region, sample the tip before evaluating bristles and coverage, then deposit each dab. Keep drawn lines of order 4 and up at their native precision. The study overlays the painter in a separate build.",
+  "output": "Match each atelier-light.glb vertex to the corresponding atelier.glb position and transformed UV. Copy the paint to the same 2048 atlas, preserving the cleaned lid and lip edges, eyes, hair, teeth and hardware. Each *-texel.glb carries the cel pass on skin and garments with the original rig, shapes, clips and materials.",
+  "viewer": "Brush.html compares combinations of baked skin and clothing. Original uses the untouched fifth fitting. Only Crunch uses the prior shader, with the original fifth fitting and ../crunch-study/Wandering.json. Town views use the Wandering kit in the study viewer.",
+  "rebuild": "Restore the assets with authoring/tools/assets-sync.sh pull. Unpack Study-source.zip in a scratch directory, then run ./rebuild.sh with absolute paths to the Wandering and Asset Studio checkouts, in that order. Requires Node 24, Studio dependencies and ffmpeg."
+}
