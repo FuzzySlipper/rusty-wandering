@@ -51,6 +51,17 @@ internal sealed class ChemistryModule : IProductModule
     private const float IgniteFlareJoules = CastFireBridge.DefaultFlareJoules;
     private static readonly Vector3 IgniteFlareHalf = new(0.6f, 0.6f, 0.6f);
 
+    // Separate-space (cave/dungeon) engine.Fire presentation and campfire defaults (#12339).
+    private const int SeparateFireLamps = 6;
+    private const int SeparateFireShadowedLamps = 2;
+    private const float SeparateFireLampReach = 12f;
+    private const float SeparateFireHeight = 1.0f;
+    private const int SeparateFirePresentationSeed = 2;
+    private const double CampfireTorchSeconds = 12.0;
+    private const float CampfireFlareJoules = 300_000f;
+    private const float CampfireAheadMetres = 3.5f;
+    private static readonly Vector3 CampfireFlareHalf = new(1.2f, 1.0f, 1.2f);
+
     /// <summary>Most non-resident open-ground tiles sampled from the recipe per update, keeping updates spike-free.</summary>
     private const int MaxRecipeTilesPerUpdate = 2;
 
@@ -68,7 +79,9 @@ internal sealed class ChemistryModule : IProductModule
     private readonly WorldFrame frame;
     private readonly Func<Vector3> playerWorld;
     private readonly Func<Vector3> playerFeet;
+    private readonly Func<Vector3> playerForward;
     private readonly Func<bool> away;
+    private readonly Func<ActiveSmokeSpace> activeSpace;
     private readonly Func<double> snowCover;
     private readonly ChemistrySettings settings;
     private readonly ChemistryPack pack;
@@ -81,9 +94,14 @@ internal sealed class ChemistryModule : IProductModule
     private readonly CastLook castLook;
     private readonly int heatQuantity, moistureQuantity, chargeQuantity;
 
-    // Engine fire state.
+    // Engine fire state (overworld walking session + lazy separate cave/dungeon session).
     private Fire? engineFire;
     private SpatialSession? fireSession;
+    private Fire? separateFire;
+    private SpatialSession? separateFireSession;
+    private Action? separateFireRefresh;
+    private FirePresentation? separateFirePresentation;
+    private readonly List<ActiveTorch> separateTorches = [];
     private FirePace firePace = FirePace.Wandering;
     private WorldFireWeather? appliedFireWeather;
     private Vector3? windOverride;
@@ -145,7 +163,8 @@ internal sealed class ChemistryModule : IProductModule
     /// <param name="fogVolumes">Tells the sky whether outdoor fog volumes stand in the open world.</param>
     /// <param name="store">Where the scars' ledger is saved.</param>
     internal ChemistryModule(IEngineContext engine, ProductContent content, ProductStore store, TerrainWorld terrain, WeatherModule weather,
-        WorldFrame frame, Func<Vector3> playerWorld, Func<Vector3> playerFeet, Func<bool> away, Func<double> snowCover, Action<bool> fogVolumes)
+        WorldFrame frame, Func<Vector3> playerWorld, Func<Vector3> playerFeet, Func<Vector3> playerForward, Func<bool> away,
+        Func<ActiveSmokeSpace> activeSpace, Func<double> snowCover, Action<bool> fogVolumes)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(content);
@@ -154,7 +173,9 @@ internal sealed class ChemistryModule : IProductModule
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.playerWorld = playerWorld ?? throw new ArgumentNullException(nameof(playerWorld));
         this.playerFeet = playerFeet ?? throw new ArgumentNullException(nameof(playerFeet));
+        this.playerForward = playerForward ?? throw new ArgumentNullException(nameof(playerForward));
         this.away = away ?? throw new ArgumentNullException(nameof(away));
+        this.activeSpace = activeSpace ?? throw new ArgumentNullException(nameof(activeSpace));
         this.snowCover = snowCover ?? throw new ArgumentNullException(nameof(snowCover));
         settings = ChemistrySettings.Parse(content.ReadText(ChemistrySettings.ContentPath));
         pack = ChemistryPack.Read(content.ReadText(settings.PackPath));
@@ -199,11 +220,47 @@ internal sealed class ChemistryModule : IProductModule
     /// <summary>Live <c>engine.Fire</c> instance on the walking terrain session, or null when not yet created (#12339).</summary>
     internal Fire? ActiveEngineFire => engineFire;
 
+    /// <summary>Live <c>engine.Fire</c> instance on an active separate cave/dungeon session, or null when idle (#12339).</summary>
+    internal Fire? ActiveSeparateFire => separateFire;
+
+    /// <summary>Returns the live <c>engine.Fire</c> bound to <paramref name="session"/>, or null when none is active (#12339).</summary>
+    internal Fire? FireForSession(SpatialSession session)
+    {
+        if (engineFire is not null && ReferenceEquals(fireSession, session))
+        {
+            return engineFire;
+        }
+
+        if (separateFire is not null && ReferenceEquals(separateFireSession, session))
+        {
+            return separateFire;
+        }
+
+        return null;
+    }
+
+    /// <summary>All currently active (session, fire) pairs across overworld and separate cave/dungeon spaces (#12339).</summary>
+    internal IEnumerable<(SpatialSession Session, Fire Fire)> ActiveFires
+    {
+        get
+        {
+            if (fireSession is not null && engineFire is not null)
+            {
+                yield return (fireSession, engineFire);
+            }
+
+            if (separateFireSession is not null && separateFire is not null)
+            {
+                yield return (separateFireSession, separateFire);
+            }
+        }
+    }
+
     /// <summary>Last weather state pushed to <c>engine.Fire</c>, including any diagnostic wind override (#12339).</summary>
     internal WorldFireWeather? CurrentFireWeather => appliedFireWeather;
 
-    /// <summary>Raised whenever <see cref="ActiveEngineFire"/> is created, reset, or disposed (#12339).</summary>
-    internal event Action<Fire?>? EngineFireChanged;
+    /// <summary>Raised whenever an <c>engine.Fire</c> on a spatial session is created, reset, or disposed (#12339).</summary>
+    internal event Action<SpatialSession, Fire?>? SessionFireChanged;
 
     /// <summary>Releases what the overlay replaced, once a snapshot without it is published.</summary>
     internal void AfterAppearanceSnapshot() => overlay.AfterAppearanceSnapshot();
@@ -236,6 +293,7 @@ internal sealed class ChemistryModule : IProductModule
         waiting.Clear();
         bands.Clear();
         playerGroundMoisture = 0f;
+        DisposeSeparateFire();
         DisposeEngineFire();
         look.Hide();
         castLook.Hide();
@@ -245,6 +303,7 @@ internal sealed class ChemistryModule : IProductModule
     {
         Idle();
         terrain.Edited -= Reload;
+        DisposeSeparateFire();
         DisposeEngineFire();
         look.Dispose();
         castLook.Dispose();
@@ -252,9 +311,37 @@ internal sealed class ChemistryModule : IProductModule
         scars.Flush();
     }
 
+    /// <summary>
+    /// Detaches all places and disposes any <c>engine.Fire</c> bound to <paramref name="session"/>. Must be called
+    /// strictly before a separate cave/dungeon or debug-room <see cref="SpatialSession"/> is disposed (#12339).
+    /// </summary>
+    internal void DisposeSessionFire(SpatialSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (ReferenceEquals(separateFireSession, session))
+        {
+            DisposeSeparateFire();
+        }
+
+        if (ReferenceEquals(fireSession, session))
+        {
+            DisposeEngineFire();
+        }
+    }
+
     /// <summary>Resets <c>engine.Fire</c> cleanly on the current session (clears dampness, active fires, and decals for controlled tests).</summary>
     internal string ResetFire()
     {
+        ActiveSmokeSpace space = activeSpace();
+        if (!space.IsOverworld && space.Session is not null)
+        {
+            DisposeSeparateFire();
+            bool separateReady = EnsureSeparateFire(space);
+            return separateReady
+                ? $"engine.Fire reset on separate session (pace={firePace.ToString().ToLowerInvariant()})"
+                : "refused: separate spatial session is not ready";
+        }
+
         DisposeEngineFire();
         waiting.Clear();
         bool ready = EnsureFire();
@@ -278,9 +365,15 @@ internal sealed class ChemistryModule : IProductModule
         }
 
         firePace = parsed.Value;
+        FireMatter[] matters = WorldFireMatters.For(firePace);
         if (engineFire is not null)
         {
-            engine.Fire.SetMatters(engineFire, WorldFireMatters.For(firePace));
+            engine.Fire.SetMatters(engineFire, matters);
+        }
+
+        if (separateFire is not null)
+        {
+            engine.Fire.SetMatters(separateFire, matters);
         }
 
         return $"fire pace={firePace.ToString().ToLowerInvariant()}";
@@ -308,9 +401,15 @@ internal sealed class ChemistryModule : IProductModule
         return $"casting field steps {(on ? "on the update (inline)" : "on the worker")}";
     }
 
-    /// <summary>Lights the top surface at world column (x, z) on <c>engine.Fire</c> with a timed torch and initial flare.</summary>
+    /// <summary>Lights the top surface at world column (x, z) (or at feet height in a separate cave/dungeon session) on <c>engine.Fire</c>.</summary>
     internal string IgniteAt(double x, double z)
     {
+        ActiveSmokeSpace space = activeSpace();
+        if (!space.IsOverworld && space.Session is not null)
+        {
+            return IgniteAt3D(x, playerFeet().Y + 0.5, z);
+        }
+
         if (!EnsureFire())
         {
             return "refused: walking terrain session is not ready";
@@ -326,43 +425,196 @@ internal sealed class ChemistryModule : IProductModule
             $"lit {topBlock} at {cellX},{topY},{cellZ} on engine.Fire ({IgniteTorchWatts:0} W for {IgniteTorchSeconds:0.#}s, pace={firePace.ToString().ToLowerInvariant()})");
     }
 
-    /// <summary>Fills a box around world coordinates (x, y, z) with flames on <c>engine.Fire</c>.</summary>
-    internal string FlareAt(double x, double y, double z, float radius, float joules)
+    /// <summary>Holds a timed torch and flare at exact 3D coordinates (x, y, z) on the active session's <c>engine.Fire</c> (#12339).</summary>
+    internal string IgniteAt3D(double x, double y, double z)
     {
+        ActiveSmokeSpace space = activeSpace();
+        Vector3 pos = new((float)x, (float)y, (float)z);
+        if (!space.IsOverworld && space.Session is not null)
+        {
+            if (!EnsureSeparateFire(space))
+            {
+                return "refused: separate spatial session is not ready";
+            }
+
+            HoldSeparateTorch(pos, IgniteTorchWatts, IgniteTorchSeconds);
+            engine.Fire.Flare(separateFire!, pos, IgniteFlareHalf, IgniteFlareJoules);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"lit separate session at {x:0.##},{y:0.##},{z:0.##} on engine.Fire ({IgniteTorchWatts:0} W for {IgniteTorchSeconds:0.#}s, pace={firePace.ToString().ToLowerInvariant()})");
+        }
+
         if (!EnsureFire())
         {
             return "refused: walking terrain session is not ready";
         }
 
+        HoldTorch(pos, IgniteTorchWatts, IgniteTorchSeconds);
+        engine.Fire.Flare(engineFire!, frame.ToLocal(pos), IgniteFlareHalf, IgniteFlareJoules);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"lit overworld at {x:0.##},{y:0.##},{z:0.##} on engine.Fire ({IgniteTorchWatts:0} W for {IgniteTorchSeconds:0.#}s, pace={firePace.ToString().ToLowerInvariant()})");
+    }
+
+    /// <summary>
+    /// Places a small 2x1x2 stack of <see cref="BlockId.Log"/> voxels ahead of the player in the active session
+    /// and lights it strictly through that session's <c>engine.Fire</c> with zero manual smoke injection (#12339).
+    /// </summary>
+    internal string CampfireAhead()
+    {
+        Vector3 forward = playerForward();
+        Vector3 flatForward = new(forward.X, 0f, forward.Z);
+        flatForward = flatForward.LengthSquared() > 1e-4f ? Vector3.Normalize(flatForward) : Vector3.UnitZ;
+        Vector3 target = playerFeet() + (flatForward * CampfireAheadMetres);
+        return CampfireAt(target.X, target.Y, target.Z);
+    }
+
+    /// <summary>
+    /// Places a small 2x1x2 stack of <see cref="BlockId.Log"/> voxels at (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>)
+    /// in the active session (overworld or separate cave/dungeon) and lights it strictly through that session's
+    /// <c>engine.Fire</c> with zero manual smoke injection (#12339).
+    /// </summary>
+    internal string CampfireAt(double x, double y, double z)
+    {
+        ActiveSmokeSpace space = activeSpace();
+        if (space.Session is null)
+        {
+            return "refused: no active spatial session";
+        }
+
+        Vector3 target = new((float)x, (float)y, (float)z);
+
+        double voxelSize = space.VoxelSize > 0.01 ? space.VoxelSize : TerrainConstants.VoxelSize;
+        long baseX = (long)Math.Floor(target.X / voxelSize);
+        long baseY = (long)Math.Floor(target.Y / voxelSize);
+        long baseZ = (long)Math.Floor(target.Z / voxelSize);
+
+        if (!space.IsOverworld)
+        {
+            if (!EnsureSeparateFire(space))
+            {
+                return "refused: separate spatial session is not ready";
+            }
+
+            List<VoxelEdit> edits = [];
+            for (long dz = 0; dz < 2; dz++)
+            {
+                for (long dx = 0; dx < 2; dx++)
+                {
+                    edits.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(baseX + dx, baseY, baseZ + dz), (uint)BlockId.Log));
+                    edits.Add(new VoxelEdit(0, VoxelEditKind.Clear, new Rusty.Engine.VoxelAddress(baseX + dx, baseY + 1, baseZ + dz), 0));
+                    edits.Add(new VoxelEdit(0, VoxelEditKind.Clear, new Rusty.Engine.VoxelAddress(baseX + dx, baseY + 2, baseZ + dz), 0));
+                }
+            }
+
+            engine.Voxel.ApplyEdits(new VoxelEditTransaction(space.Session, edits.ToArray()));
+            space.RefreshVisuals?.Invoke();
+
+            Vector3 centre = new((float)((baseX + 1.0) * voxelSize), (float)((baseY + 1.15) * voxelSize), (float)((baseZ + 1.0) * voxelSize));
+            HoldSeparateTorch(centre, IgniteTorchWatts, CampfireTorchSeconds);
+            engine.Fire.Flare(separateFire!, centre, CampfireFlareHalf, CampfireFlareJoules);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"cave campfire placed (4 Log voxels at {baseX},{baseY},{baseZ}) and lit at {centre.X:0.##},{centre.Y:0.##},{centre.Z:0.##} on separate engine.Fire");
+        }
+
+        if (!EnsureFire())
+        {
+            return "refused: walking terrain session is not ready";
+        }
+
+        List<VoxelAddress> cells =
+        [
+            new(baseX, baseY, baseZ),
+            new(baseX + 1, baseY, baseZ),
+            new(baseX, baseY, baseZ + 1),
+            new(baseX + 1, baseY, baseZ + 1),
+        ];
+        TerrainWorldEditResult placed = terrain.TryEditCells(cells, TerrainEditKind.Set, (ushort)BlockId.Log);
+        if (placed is not TerrainWorldEditApplied)
+        {
+            return $"refused: could not place campfire logs ({TerrainWorldEditResult.Format(placed)})";
+        }
+
+        Vector3 overworldCentre = new((float)(baseX + 1.0), (float)(baseY + 1.15), (float)(baseZ + 1.0));
+        HoldTorch(overworldCentre, IgniteTorchWatts, CampfireTorchSeconds);
+        engine.Fire.Flare(engineFire!, frame.ToLocal(overworldCentre), CampfireFlareHalf, CampfireFlareJoules);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"overworld campfire placed (4 Log voxels at {baseX},{baseY},{baseZ}) and lit at {overworldCentre.X:0.##},{overworldCentre.Y:0.##},{overworldCentre.Z:0.##} on engine.Fire");
+    }
+
+    /// <summary>Fills a box around coordinates (x, y, z) with flames on the active session's <c>engine.Fire</c>.</summary>
+    internal string FlareAt(double x, double y, double z, float radius, float joules)
+    {
         float clampedRadius = Math.Clamp(radius, 0.5f, 8f);
         float clampedJoules = Math.Clamp(joules, 1_000f, 5_000_000f);
+        ActiveSmokeSpace space = activeSpace();
+        if (!space.IsOverworld && space.Session is not null)
+        {
+            if (!EnsureSeparateFire(space))
+            {
+                return "refused: separate spatial session is not ready";
+            }
+
+            engine.Fire.Flare(separateFire!, new Vector3((float)x, (float)y, (float)z), new Vector3(clampedRadius), clampedJoules);
+            return string.Create(CultureInfo.InvariantCulture, $"flare (separate) at {x:0.#},{y:0.#},{z:0.#} r={clampedRadius:0.#} {clampedJoules:0} J");
+        }
+
+        if (!EnsureFire())
+        {
+            return "refused: walking terrain session is not ready";
+        }
+
         Vector3 local = frame.ToLocal(x, y, z);
         engine.Fire.Flare(engineFire!, local, new Vector3(clampedRadius), clampedJoules);
         return string.Create(CultureInfo.InvariantCulture, $"flare at {x:0.#},{y:0.#},{z:0.#} r={clampedRadius:0.#} {clampedJoules:0} J");
     }
 
-    /// <summary>Splashes water (mm) over a box around world coordinates (x, y, z) on <c>engine.Fire</c>.</summary>
+    /// <summary>Splashes water (mm) over a box around coordinates (x, y, z) on the active session's <c>engine.Fire</c>.</summary>
     internal string WetAt(double x, double y, double z, float radius, float waterMm)
     {
+        float clampedRadius = Math.Clamp(radius, 0.5f, 12f);
+        float clampedWater = Math.Clamp(waterMm, 0.1f, 20f);
+        ActiveSmokeSpace space = activeSpace();
+        if (!space.IsOverworld && space.Session is not null)
+        {
+            if (!EnsureSeparateFire(space))
+            {
+                return "refused: separate spatial session is not ready";
+            }
+
+            engine.Fire.Wet(separateFire!, new Vector3((float)x, (float)y, (float)z), new Vector3(clampedRadius), clampedWater);
+            return string.Create(CultureInfo.InvariantCulture, $"wet (separate) at {x:0.#},{y:0.#},{z:0.#} r={clampedRadius:0.#} {clampedWater:0.##} mm");
+        }
+
         if (!EnsureFire())
         {
             return "refused: walking terrain session is not ready";
         }
 
-        float clampedRadius = Math.Clamp(radius, 0.5f, 12f);
-        float clampedWater = Math.Clamp(waterMm, 0.1f, 20f);
         Vector3 local = frame.ToLocal(x, y, z);
         engine.Fire.Wet(engineFire!, local, new Vector3(clampedRadius), clampedWater);
         return string.Create(CultureInfo.InvariantCulture, $"wet at {x:0.#},{y:0.#},{z:0.#} r={clampedRadius:0.#} {clampedWater:0.##} mm");
     }
 
-    /// <summary>Samples <c>engine.Fire</c> at a world position (burning, skin warmth, flame watts, radiant glare).</summary>
-    internal FireSample SampleFire(Vector3 worldPos) =>
-        engineFire is not null ? engine.Fire.Sample(engineFire, frame.ToLocal(worldPos)) : default;
+    /// <summary>Samples the active session's <c>engine.Fire</c> at a position (burning, skin warmth, flame watts, radiant glare).</summary>
+    internal FireSample SampleFire(Vector3 pos)
+    {
+        ActiveSmokeSpace space = activeSpace();
+        if (!space.IsOverworld && space.Session is not null)
+        {
+            return separateFire is not null && ReferenceEquals(separateFireSession, space.Session)
+                ? engine.Fire.Sample(separateFire, pos)
+                : default;
+        }
+
+        return engineFire is not null ? engine.Fire.Sample(engineFire, frame.ToLocal(pos)) : default;
+    }
 
     internal string SampleReadout(double x, double y, double z)
     {
-        if (engineFire is null)
+        ActiveSmokeSpace space = activeSpace();
+        bool hasFire = !space.IsOverworld && space.Session is not null
+            ? separateFire is not null && ReferenceEquals(separateFireSession, space.Session)
+            : engineFire is not null;
+        if (!hasFire)
         {
             return "engine.Fire not active";
         }
@@ -508,9 +760,15 @@ internal sealed class ChemistryModule : IProductModule
     internal string Readout()
     {
         Idle();
-        FireReadout fire = engineFire is not null ? engine.Fire.Read(engineFire) : default;
+        ActiveSmokeSpace space = activeSpace();
+        bool inSeparate = !space.IsOverworld && space.Session is not null;
+        Fire? reportedFire = inSeparate
+            ? (separateFire is not null && ReferenceEquals(separateFireSession, space.Session) ? separateFire : null)
+            : engineFire;
+        FireReadout fire = reportedFire is not null ? engine.Fire.Read(reportedFire) : default;
+        string spaceTag = inSeparate ? "separate" : "overworld";
         return string.Create(CultureInfo.InvariantCulture,
-            $"fire burning={fire.Burning} mw={fire.Watts / 1e6:0.00} caught={fire.Caught} burnt={fire.Burnt} steam={fire.Steam:0.0}g fireStepUs={fire.StepMicroseconds} fireLoad={fire.Load:P1} fireChunks={fire.Chunks} fireAwake={fire.Awake} atRest={fire.AtRest} pace={firePace.ToString().ToLowerInvariant()} ") +
+            $"fire space={spaceTag} burning={fire.Burning} mw={fire.Watts / 1e6:0.00} caught={fire.Caught} burnt={fire.Burnt} steam={fire.Steam:0.0}g fireStepUs={fire.StepMicroseconds} fireLoad={fire.Load:P1} fireChunks={fire.Chunks} fireAwake={fire.Awake} atRest={fire.AtRest} pace={firePace.ToString().ToLowerInvariant()} ") +
             string.Create(CultureInfo.InvariantCulture,
             $"updateMs={updateMilliseconds:0.00} updateWorst={worstUpdateMilliseconds:0.00} worstFire={worstPart[(int)UpdatePart.Fire]:0.00} worstLook={worstPart[(int)UpdatePart.Look]:0.00} worstWrite={worstPart[(int)UpdatePart.Write]:0.00} ") +
             look.Readout() + " " + castLook.Readout() + " " +
@@ -539,6 +797,7 @@ internal sealed class ChemistryModule : IProductModule
     {
         Array.Clear(lastPart);
         lastLoads.Clear();
+        fireTimeSeconds += step.ElapsedSeconds;
         if (away())
         {
             Idle();
@@ -546,11 +805,16 @@ internal sealed class ChemistryModule : IProductModule
             look.Hide();
             overlay.Hide();
             castLook.Hide();
+            UpdateSeparateFire(step.ElapsedSeconds);
             return;
         }
 
+        if (separateFire is not null)
+        {
+            DisposeSeparateFire();
+        }
+
         Vector3 player = playerWorld();
-        fireTimeSeconds += step.ElapsedSeconds;
         sinceFireWeather += step.ElapsedSeconds;
         sinceWrite += step.ElapsedSeconds;
 
@@ -686,7 +950,7 @@ internal sealed class ChemistryModule : IProductModule
         appliedFireWeather = null;
         look.Bind(engineFire, active);
         SyncFireWeather(playerWorld(), force: true);
-        EngineFireChanged?.Invoke(engineFire);
+        SessionFireChanged?.Invoke(active, engineFire);
         return true;
     }
 
@@ -694,14 +958,130 @@ internal sealed class ChemistryModule : IProductModule
     {
         activeTorches.Clear();
         appliedFireWeather = null;
+        SpatialSession? previousSession = fireSession;
         fireSession = null;
         if (engineFire is not null)
         {
-            EngineFireChanged?.Invoke(null);
+            engine.Fire.SetPlaces(engineFire);
             look.Hide();
             engineFire.Dispose();
             engineFire = null;
+            if (previousSession is not null)
+            {
+                SessionFireChanged?.Invoke(previousSession, null);
+            }
         }
+    }
+
+    private bool EnsureSeparateFire(ActiveSmokeSpace space)
+    {
+        if (space.IsOverworld || space.Session is null)
+        {
+            return false;
+        }
+
+        if (separateFire is not null && ReferenceEquals(separateFireSession, space.Session))
+        {
+            separateFireRefresh = space.RefreshVisuals;
+            return true;
+        }
+
+        DisposeSeparateFire();
+        separateFireSession = space.Session;
+        separateFireRefresh = space.RefreshVisuals;
+        separateFire = engine.Fire.Create(new FireCreateRequest(space.Session) with
+        {
+            Seed = terrain.Recipe.Configuration.Seed,
+            OpenGround = false,
+        });
+        engine.Fire.SetMatters(separateFire, WorldFireMatters.For(firePace));
+        float voxelSize = (float)(space.VoxelSize > 0.01 ? space.VoxelSize : TerrainConstants.VoxelSize);
+        separateFirePresentation = new FirePresentation(engine, separateFire, new FireLook
+        {
+            Open = false,
+            FirstId = ProductIds.SeparateFirePresentationBase,
+            Lamps = SeparateFireLamps,
+            ShadowedLamps = SeparateFireShadowedLamps,
+            LampReach = SeparateFireLampReach,
+            Height = SeparateFireHeight,
+            Session = space.Session,
+            VoxelSize = voxelSize,
+        }, SeparateFirePresentationSeed);
+        SessionFireChanged?.Invoke(space.Session, separateFire);
+        return true;
+    }
+
+    private void DisposeSeparateFire()
+    {
+        separateTorches.Clear();
+        separateFirePresentation?.Dispose();
+        separateFirePresentation = null;
+        SpatialSession? previousSession = separateFireSession;
+        separateFireSession = null;
+        separateFireRefresh = null;
+        if (separateFire is not null)
+        {
+            engine.Fire.SetPlaces(separateFire);
+            separateFire.Dispose();
+            separateFire = null;
+            if (previousSession is not null)
+            {
+                SessionFireChanged?.Invoke(previousSession, null);
+            }
+        }
+    }
+
+    private void UpdateSeparateFire(double elapsed)
+    {
+        if (separateFire is null)
+        {
+            return;
+        }
+
+        ActiveSmokeSpace space = activeSpace();
+        if (space.IsOverworld || space.Session is null || !ReferenceEquals(space.Session, separateFireSession))
+        {
+            DisposeSeparateFire();
+            return;
+        }
+
+        for (int index = separateTorches.Count - 1; index >= 0; index--)
+        {
+            if (fireTimeSeconds >= separateTorches[index].ExpiresAt)
+            {
+                engine.Fire.RemoveTorch(separateFire, separateTorches[index].Id);
+                separateTorches.RemoveAt(index);
+            }
+        }
+
+        ReadOnlyMemory<FireChange> changes = engine.Fire.ReadChanges(separateFire);
+        if (!changes.IsEmpty)
+        {
+            List<VoxelEdit> edits = [];
+            changes.AddEdits(edits);
+            if (edits.Count > 0)
+            {
+                engine.Voxel.ApplyEdits(new VoxelEditTransaction(separateFireSession!, edits.ToArray()));
+                separateFireRefresh?.Invoke();
+            }
+        }
+
+        if (elapsed > 0d)
+        {
+            separateFirePresentation?.Update((float)elapsed);
+        }
+    }
+
+    private void HoldSeparateTorch(Vector3 sessionPosition, float watts, double durationSeconds)
+    {
+        if (separateFire is null)
+        {
+            return;
+        }
+
+        ulong id = nextTorchId++;
+        engine.Fire.SetTorch(separateFire, id, sessionPosition, watts);
+        separateTorches.Add(new ActiveTorch(id, sessionPosition, fireTimeSeconds + durationSeconds));
     }
 
     /// <summary>

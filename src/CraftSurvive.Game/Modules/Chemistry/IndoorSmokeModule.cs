@@ -16,7 +16,8 @@ internal readonly record struct ActiveSmokeSpace(
     bool IsOverworld,
     bool IsUnderground,
     double VoxelSize,
-    (Vector3 Min, Vector3 Max)? Bounds);
+    (Vector3 Min, Vector3 Max)? Bounds,
+    Action? RefreshVisuals = null);
 
 /// <summary>
 /// Owns indoor house and cave smoke on <c>engine.VoxelPlace</c> + <c>engine.Smoke</c> (#12339):
@@ -116,7 +117,7 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
         this.smokeFogVolumes = smokeFogVolumes ?? throw new ArgumentNullException(nameof(smokeFogVolumes));
 
         this.frame.Rebased += OnRebased;
-        this.chemistry.EngineFireChanged += OnEngineFireChanged;
+        this.chemistry.SessionFireChanged += OnSessionFireChanged;
     }
 
     /// <summary>Number of currently active <c>VoxelPlace</c> smoke boxes (0 when idle).</summary>
@@ -160,11 +161,19 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
         // 1. Dispose any places bound to a session that is no longer active (e.g. left dungeon/cave or terrain reset).
         PruneStaleSessionPlaces(space.Session);
 
-        // 2. Overworld automatic house/structure smoke: bind a bounded VoxelPlace when engine.Fire burns structural blocks.
-        if (space.IsOverworld && space.Session is not null && sinceFireScan >= IndoorSmokeDefaults.FireScanSeconds)
+        // 2. Automatic fire-to-smoke coupling: bind a bounded VoxelPlace when engine.Fire burns structural blocks
+        //    in the overworld OR any fire in a separate cave/dungeon session (#12339).
+        if (space.Session is not null && sinceFireScan >= IndoorSmokeDefaults.FireScanSeconds)
         {
             sinceFireScan = 0d;
-            ScanOverworldStructuralFires(space);
+            if (space.IsOverworld)
+            {
+                ScanOverworldStructuralFires(space);
+            }
+            else
+            {
+                ScanSeparateSpaceFires(space);
+            }
         }
 
         // 3. Fast idle exit when zero places are live.
@@ -209,7 +218,7 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
             if (!entry.Pinned && entry.SourceIds.Count == 0 && (simTimeSeconds - entry.CreatedAtSeconds) >= IndoorSmokeDefaults.MinPlaceLifetimeSeconds)
             {
                 SmokeReadout readout = engine.Smoke.Read(entry.Place);
-                bool hasFireInside = entry.IsOverworld && HasActiveFireInside(entry.Box);
+                bool hasFireInside = HasActiveFireInside(entry);
                 if (!hasFireInside
                     && readout.AtRest
                     && readout.Smoke < IndoorSmokeDefaults.IdleSmokeThresholdGrams
@@ -255,7 +264,7 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
 
         disposed = true;
         frame.Rebased -= OnRebased;
-        chemistry.EngineFireChanged -= OnEngineFireChanged;
+        chemistry.SessionFireChanged -= OnSessionFireChanged;
         ClearAll();
     }
 
@@ -502,8 +511,9 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
             if (sr.StepMicroseconds > maxStepUs) maxStepUs = sr.StepMicroseconds;
             if (sr.DrawMicroseconds > maxDrawUs) maxDrawUs = sr.DrawMicroseconds;
 
+            bool fireLinked = chemistry.FireForSession(entry.Session) is not null;
             placeSummaries.Add(string.Create(CultureInfo.InvariantCulture,
-                $"#{entry.Slot}[{(entry.IsOverworld ? (entry.IsUnderground ? "ow-cave" : "house") : "cave")} min={entry.Box.MinX},{entry.Box.MinY},{entry.Box.MinZ} size={entry.Box.SizeX}x{entry.Box.SizeY}x{entry.Box.SizeZ} cells={pr.CellsX}x{pr.CellsY}x{pr.CellsZ} reads={pr.Reads} smoke={sr.Smoke:0.00}g heat={sr.Heat / 1000.0:0.0}kJ steam={sr.Steam:0.00}g sources={entry.SourceIds.Count} atRest={sr.AtRest}]"));
+                $"#{entry.Slot}[{(entry.IsOverworld ? (entry.IsUnderground ? "ow-cave" : "house") : "cave")} min={entry.Box.MinX},{entry.Box.MinY},{entry.Box.MinZ} size={entry.Box.SizeX}x{entry.Box.SizeY}x{entry.Box.SizeZ} cells={pr.CellsX}x{pr.CellsY}x{pr.CellsZ} reads={pr.Reads} smoke={sr.Smoke:0.00}g added={sr.SmokeAdded:0.00}g vented={sr.SmokeVented:0.00}g heat={sr.Heat / 1000.0:0.0}kJ steam={sr.Steam:0.00}g sources={entry.SourceIds.Count} fireLinked={fireLinked} atRest={sr.AtRest}]"));
         }
 
         SmokeSample eye = SamplePlayerEyes();
@@ -630,6 +640,35 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
         return string.Create(CultureInfo.InvariantCulture, $"cleared {removed} smoke place(s); fogVolumes={fogVolumesSignalled}");
     }
 
+    internal string SampleCommand(double x, double y, double z)
+    {
+        ActiveSmokeSpace space = activeSpace();
+        if (space.Session is null)
+        {
+            return "refused: no active spatial session";
+        }
+
+        Vector3 localPos = ToSessionLocal(new Vector3((float)x, (float)y, (float)z), space.IsOverworld);
+        SmokeSample sample = SampleAt(space.Session, localPos);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"sample at {x:0.##},{y:0.##},{z:0.##} inside={sample.Inside} solid={sample.Solid} smoke={sample.Smoke:0.0000}g/m3 warmth={sample.Warmth:0.00}K steam={sample.Steam:0.0000}g/m3 draught={sample.Flow.Length():0.00}m/s");
+    }
+
+    internal string LineCommand(double x1, double y1, double z1, double x2, double y2, double z2)
+    {
+        ActiveSmokeSpace space = activeSpace();
+        if (space.Session is null)
+        {
+            return "refused: no active spatial session";
+        }
+
+        Vector3 fromLocal = ToSessionLocal(new Vector3((float)x1, (float)y1, (float)z1), space.IsOverworld);
+        Vector3 toLocal = ToSessionLocal(new Vector3((float)x2, (float)y2, (float)z2), space.IsOverworld);
+        SmokeLine line = ReadAlong(space.Session, fromLocal, toLocal);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"line ({x1:0.##},{y1:0.##},{z1:0.##})->({x2:0.##},{y2:0.##},{z2:0.##}) smoke={line.Smoke:0.0000}g/m2 steam={line.Steam:0.0000}g/m2 seen={line.Seen:0.0000}");
+    }
+
     // --- Internal implementation ---
 
     private void ScanOverworldStructuralFires(ActiveSmokeSpace space)
@@ -694,9 +733,47 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
         return false;
     }
 
-    private bool HasActiveFireInside(IndoorSmokeBox box)
+    private void ScanSeparateSpaceFires(ActiveSmokeSpace space)
     {
-        Fire? fire = chemistry.ActiveEngineFire;
+        Fire? fire = chemistry.FireForSession(space.Session!);
+        if (fire is null)
+        {
+            return;
+        }
+
+        FireReadout readout = engine.Fire.Read(fire);
+        if (readout.AtRest || readout.Burning == 0)
+        {
+            return;
+        }
+
+        ReadOnlySpan<FireSpot> spots = engine.Fire.ReadBurning(fire).Span;
+        if (spots.IsEmpty)
+        {
+            return;
+        }
+
+        int stride = Math.Max(1, spots.Length / MaxFireSpotsPerScan);
+        for (int index = 0; index < spots.Length; index += stride)
+        {
+            Vector3 sessionPos = spots[index].Position;
+            if (FindCoveringPlace(space.Session!, sessionPos) is not null)
+            {
+                continue;
+            }
+
+            _ = EnsurePlaceInternal(space.Session!, sessionPos, isOverworld: false, isUnderground: true,
+                voxelSize: space.VoxelSize, bounds: space.Bounds, pinned: false);
+            if (places.Count >= IndoorSmokeDefaults.MaxActivePlaces)
+            {
+                break;
+            }
+        }
+    }
+
+    private bool HasActiveFireInside(ActiveSmokePlace entry)
+    {
+        Fire? fire = chemistry.FireForSession(entry.Session);
         if (fire is null)
         {
             return false;
@@ -712,11 +789,18 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
         int stride = Math.Max(1, spots.Length / MaxFireSpotsPerScan);
         for (int index = 0; index < spots.Length; index += stride)
         {
-            Vector3 worldPos = frame.ToWorld(spots[index].Position);
-            long x = (long)Math.Floor(worldPos.X);
-            long y = (long)Math.Floor(worldPos.Y);
-            long z = (long)Math.Floor(worldPos.Z);
-            if (box.ContainsVoxel(x, y, z))
+            if (entry.IsOverworld)
+            {
+                Vector3 worldPos = frame.ToWorld(spots[index].Position);
+                long x = (long)Math.Floor(worldPos.X);
+                long y = (long)Math.Floor(worldPos.Y);
+                long z = (long)Math.Floor(worldPos.Z);
+                if (entry.Box.ContainsVoxel(x, y, z))
+                {
+                    return true;
+                }
+            }
+            else if (entry.Box.ContainsSessionPoint(spots[index].Position, entry.VoxelSize))
             {
                 return true;
             }
@@ -915,11 +999,11 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
         entry.Drift?.Dispose();
         entry.Drift = null;
 
-        // Detach from engine.Fire before disposing an overworld VoxelPlace so the fire solver never references a dead handle.
-        if (entry.IsOverworld && chemistry.ActiveEngineFire is Fire activeFire)
+        // Detach from the session's engine.Fire before disposing its VoxelPlace so the fire solver never references a dead handle.
+        if (chemistry.FireForSession(entry.Session) is Fire sessionFire)
         {
-            VoxelPlace[] remaining = [.. places.Where(p => p.IsOverworld).Select(p => p.Place)];
-            engine.Fire.SetPlaces(activeFire, remaining);
+            VoxelPlace[] remaining = [.. places.Where(p => ReferenceEquals(p.Session, entry.Session)).Select(p => p.Place)];
+            engine.Fire.SetPlaces(sessionFire, remaining);
         }
 
         engine.Smoke.Hide(entry.Place);
@@ -928,27 +1012,24 @@ internal sealed class IndoorSmokeModule : IProductModule, IDisposable
 
     private void SyncFirePlaces()
     {
-        Fire? fire = chemistry.ActiveEngineFire;
-        if (fire is null)
+        foreach ((SpatialSession session, Fire fire) in chemistry.ActiveFires)
         {
-            return;
+            VoxelPlace[] sessionPlaces = [.. places.Where(p => ReferenceEquals(p.Session, session)).Select(p => p.Place)];
+            engine.Fire.SetPlaces(fire, sessionPlaces);
         }
-
-        VoxelPlace[] overworldPlaces = [.. places.Where(p => p.IsOverworld).Select(p => p.Place)];
-        engine.Fire.SetPlaces(fire, overworldPlaces);
     }
 
-    private void OnEngineFireChanged(Fire? fire)
+    private void OnSessionFireChanged(SpatialSession session, Fire? fire)
     {
         if (disposed || fire is null)
         {
             return;
         }
 
-        VoxelPlace[] overworldPlaces = [.. places.Where(p => p.IsOverworld).Select(p => p.Place)];
-        if (overworldPlaces.Length > 0)
+        VoxelPlace[] sessionPlaces = [.. places.Where(p => ReferenceEquals(p.Session, session)).Select(p => p.Place)];
+        if (sessionPlaces.Length > 0)
         {
-            engine.Fire.SetPlaces(fire, overworldPlaces);
+            engine.Fire.SetPlaces(fire, sessionPlaces);
         }
     }
 

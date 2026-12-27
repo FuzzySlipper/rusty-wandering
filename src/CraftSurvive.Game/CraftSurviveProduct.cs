@@ -373,10 +373,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => creatures.AwakeWithin(player.WorldPosition, ColdModule.CreatureBreathMetres), sky.Frost);
 
         chemistry = new ChemistryModule(context.Engine, context.Content, store, terrain, weather, frame, () => player.WorldPosition,
-            () => player.WorldFeetPosition, () => player.InSeparateSpace, () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
+            () => player.WorldFeetPosition, () => player.AimForward, () => player.InSeparateSpace, ResolveActiveSmokeSpace,
+            () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
         indoorSmoke = new IndoorSmokeModule(context.Engine, terrain, weather, frame, chemistry, ResolveActiveSmokeSpace,
             () => player.WorldEyePosition, () => player.AimForward, sky.SmokeFogVolumes);
-        dungeons.SpaceClosing += indoorSmoke.DisposeSessionPlaces;
+        dungeons.SpaceClosing += OnSeparateSpaceClosing;
         casting = new ChemistryCasting(context.Content, chemistry, reach => player.Aim(reach), () => false, ui);
 
         decalAtlas = new SharedDecalAtlas(context.Engine);
@@ -484,6 +485,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         return (new System.Numerics.Vector3((float)site.Frame.X, (float)groundY, (float)site.Frame.Z), (float)site.Settlement.Ground.ReachMetres);
     }
 
+    private void OnSeparateSpaceClosing(SpatialSession session)
+    {
+        indoorSmoke.DisposeSessionPlaces(session);
+        chemistry.DisposeSessionFire(session);
+    }
+
     private ActiveSmokeSpace ResolveActiveSmokeSpace()
     {
         if (player.ActiveDebugRoom is DebugRoomSession room)
@@ -499,7 +506,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 (float)(dungeon.Layout.Volume.SizeX * voxel),
                 (float)(dungeon.Layout.Volume.SizeY * voxel),
                 (float)(dungeon.Layout.Volume.SizeZ * voxel));
-            return new ActiveSmokeSpace(dungeon.Session, IsOverworld: false, IsUnderground: true, voxel, (min, max));
+            return new ActiveSmokeSpace(dungeon.Session, IsOverworld: false, IsUnderground: true, voxel, (min, max), dungeon.Refresh);
         }
 
         if (player.InSeparateSpace)
@@ -700,7 +707,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
         creatureStyle.Dispose();
         placeStudy.Dispose();
-        dungeons.SpaceClosing -= indoorSmoke.DisposeSessionPlaces;
+        dungeons.SpaceClosing -= OnSeparateSpaceClosing;
         foreach (IProductModule module in gameplay.Reverse())
         {
             module.Dispose();
@@ -748,7 +755,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 if (!worldBuilt || player.ActiveDebugRoom is null) return "not in a debug room";
                 string left = player.ActiveDebugRoom.Spec.Id;
-                indoorSmoke.DisposeSessionPlaces(player.ActiveDebugRoom.Session);
+                OnSeparateSpaceClosing(player.ActiveDebugRoom.Session);
                 player.ReturnFromSeparateSpace();
                 PublishAppearanceSnapshot();
                 PublishMenu();
@@ -757,7 +764,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             resetRoom: () =>
             {
                 if (!worldBuilt || player.ActiveDebugRoom is null) return "not in a debug room";
-                indoorSmoke.DisposeSessionPlaces(player.ActiveDebugRoom.Session);
+                OnSeparateSpaceClosing(player.ActiveDebugRoom.Session);
                 if (!player.ResetDebugRoom()) return "not in a debug room";
                 PublishAppearanceSnapshot();
                 PublishMenu();

@@ -285,6 +285,35 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
         "fitted overworld box includes outdoor margin on Z");
     Check.That(fitted.ContainsVoxel(12, 21, 12), "fitted box contains anchor voxel");
 
+    // R12339-2 offset anchor case: anchor at (0, 1, 0) with 4 planks at x=8, y=1, z=0..3 and no other envelope blocks.
+    // The fitted box MUST still contain the anchor (0, 1, 0) with emission margin so puffs/sources land inside and are found again.
+    IndoorSmokeBox offsetFitted = IndoorSmokeBox.ForOverworldPoint(0, 1, 0, cell =>
+        cell.X == 8 && cell.Y == 1 && cell.Z is >= 0 and <= 3
+            ? (ushort)BlockId.Planks
+            : (ushort)BlockId.Air);
+    Check.That(offsetFitted.ContainsVoxel(0, 1, 0),
+        $"R12339-2 offset anchor (0,1,0) must lie inside fitted box (got min={offsetFitted.MinX},{offsetFitted.MinY},{offsetFitted.MinZ} size={offsetFitted.SizeX}x{offsetFitted.SizeY}x{offsetFitted.SizeZ})");
+    Check.That(offsetFitted.ContainsWithMargin(0, 1, 0, IndoorSmokeDefaults.AnchorEmissionMarginVoxels),
+        "R12339-2 offset anchor keeps emission margin inside fitted box");
+    Check.That(offsetFitted.ContainsSessionPoint(new Vector3(0.5f, 1.5f, 0.5f), TerrainConstants.VoxelSize),
+        "R12339-2 offset anchor point is found by ContainsSessionPoint");
+    Check.That(offsetFitted.SizeX <= IndoorSmokeDefaults.OverworldMaxHorizontal
+        && offsetFitted.SizeY <= IndoorSmokeDefaults.OverworldMaxVertical
+        && offsetFitted.SizeZ <= IndoorSmokeDefaults.OverworldMaxHorizontal,
+        "R12339-2 fitted box stays within overworld dimension caps");
+
+    // Edge-clamp case: dense structure spanning full scan radius [-10..10] with anchor at (0, 1, 0) still preserves anchor + margin.
+    IndoorSmokeBox wideClamped = IndoorSmokeBox.ForOverworldPoint(0, 1, 0, cell =>
+        (cell.X == -10 || cell.X == 10) && cell.Y is >= -4 and <= 10 && cell.Z is >= -10 and <= 10
+            ? (ushort)BlockId.Planks
+            : (ushort)BlockId.Air);
+    Check.That(wideClamped.ContainsWithMargin(0, 1, 0, IndoorSmokeDefaults.AnchorEmissionMarginVoxels),
+        "wide-structure clamped box preserves anchor and emission margin");
+    Check.That(wideClamped.SizeX <= IndoorSmokeDefaults.OverworldMaxHorizontal
+        && wideClamped.SizeY <= IndoorSmokeDefaults.OverworldMaxVertical
+        && wideClamped.SizeZ <= IndoorSmokeDefaults.OverworldMaxHorizontal,
+        "wide-structure clamped box respects max dimensions");
+
     // Cave chamber bounds clamping.
     Vector3 caveOrigin = new(0f, -2048f, 0f);
     IndoorSmokeBox caveBox = IndoorSmokeBox.ForCavePoint(caveOrigin + new Vector3(10f, 4f, 10f), 1.0,
@@ -349,16 +378,12 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
             engine.Smoke.Show(housePlace, ProductIds.IndoorSmokeFogRegionBase, IndoorSmokeLooks.Overworld);
             houseDrift = new SmokePresentation(engine, housePlace, IndoorSmokeLooks.Drift(ProductIds.IndoorSmokePresentationBase));
 
-            // Wire engine.Fire.SetPlaces to the timber cabin place.
+            // Wire engine.Fire.SetPlaces to the timber cabin place (no manual SmokeSource/Puff masking Fire coupling).
             houseFire = engine.Fire.Create(new FireCreateRequest(overworldSession) with { Seed = 42, OpenGround = false });
             engine.Fire.SetMatters(houseFire, WorldFireMatters.For(FirePace.Wandering));
             engine.Fire.SetPlaces(houseFire, housePlace);
             engine.Fire.SetTorch(houseFire, 1UL, new Vector3(2.5f, 1.5f, 3.5f), 25_000f);
             engine.Fire.Flare(houseFire, new Vector3(2.5f, 1.5f, 3.5f), new Vector3(0.6f, 0.6f, 0.6f), 45_000f);
-
-            // Inject a smoke source & puff in Room A.
-            engine.Smoke.SetSource(housePlace, new SmokeSource(1UL, new Vector3(2.5f, 1.5f, 3.5f), new Vector3(0.4f), 60_000f, 0.8f, 0.3f));
-            engine.Smoke.Puff(housePlace, new SmokePuff(new Vector3(2.5f, 2.5f, 3.5f), new Vector3(0.75f), 20f, 40_000f, 2f));
         });
 
         // Wait for the VoxelPlace reader worker to complete its initial reading of the two-room cabin.
@@ -453,38 +478,135 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
             houseDrift!.Update(0.2f, new Vector3(3f, 0f, 0f));
         });
 
-        // Cave/dungeon separate-session VoxelPlace + Puff + Hide + clean disposal (zero leaks).
-        host.Call(engine =>
+        // R12339-1: Separate cave/dungeon session with its own session-matched engine.Fire + VoxelPlace via SetPlaces,
+        // zero manual SmokeSource/SmokePuff injections, FirePresentation, and strict detach+dispose ordering before session close.
+        SpatialSession? caveSession = null;
+        VoxelPlace? cavePlace = null;
+        Fire? caveFire = null;
+        FirePresentation? caveFirePresentation = null;
+        try
         {
-            using SpatialSession caveSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1d, 16u, VoxelSurfaceMode.GreedyCubes));
             const long caveY0 = -2048;
-            List<VoxelEdit> rock = [];
-            for (long z = 0; z <= 10; z++)
+            host.Call(engine =>
             {
-                for (long y = 0; y <= 6; y++)
+                caveSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1d, 16u, VoxelSurfaceMode.GreedyCubes));
+                List<VoxelEdit> rockAndFuel = [];
+                for (long z = 0; z <= 10; z++)
                 {
-                    for (long x = 0; x <= 10; x++)
+                    for (long y = 0; y <= 6; y++)
                     {
-                        bool rockWall = x is 0 or 10 || y is 0 or 6 || z is 0 or 10;
-                        if (rockWall)
+                        for (long x = 0; x <= 10; x++)
                         {
-                            rock.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(x, caveY0 + y, z), (uint)BlockId.CaveLimestone));
+                            bool rockWall = x is 0 or 10 || y is 0 or 6 || z is 0 or 10;
+                            if (rockWall)
+                            {
+                                rockAndFuel.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(x, caveY0 + y, z), (uint)BlockId.CaveLimestone));
+                            }
                         }
                     }
                 }
+
+                // Burnable cave campfire logs on the floor.
+                rockAndFuel.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(5, caveY0 + 1, 5), (uint)BlockId.Log));
+                rockAndFuel.Add(new VoxelEdit(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(6, caveY0 + 1, 5), (uint)BlockId.Log));
+                engine.Voxel.ApplyEdits(new VoxelEditTransaction(caveSession, rockAndFuel.ToArray()));
+
+                IndoorSmokeBox caveBox = IndoorSmokeBox.ForCavePoint(new Vector3(5.5f, caveY0 + 2.5f, 5.5f), 1.0,
+                    (new Vector3(0f, caveY0, 0f), new Vector3(11f, caveY0 + 7f, 11f)));
+                cavePlace = engine.VoxelPlace.Create(new VoxelPlaceCreateRequest(
+                    caveSession, caveBox.MinVoxel, caveBox.SizeX, caveBox.SizeY, caveBox.SizeZ,
+                    caveBox.Cell, caveBox.Subdivide, IndoorSmokeMaterials.OpenSlots));
+                engine.Smoke.SetMaterials(new SmokeMaterialsRequest(cavePlace, IndoorSmokeMaterials.All));
+                engine.Smoke.SetPolicy(new SmokePolicyRequest(cavePlace, IndoorSmokeDefaults.SmokeHalfLifeSeconds));
+                engine.Smoke.Show(cavePlace, ProductIds.IndoorSmokeFogRegionBase + 1u, IndoorSmokeLooks.Underground);
+
+                caveFire = engine.Fire.Create(new FireCreateRequest(caveSession) with { Seed = 77, OpenGround = false });
+                engine.Fire.SetMatters(caveFire, WorldFireMatters.For(FirePace.Wandering));
+                engine.Fire.SetPlaces(caveFire, cavePlace);
+                caveFirePresentation = new FirePresentation(engine, caveFire, new FireLook
+                {
+                    Open = false,
+                    FirstId = ProductIds.SeparateFirePresentationBase,
+                    Lamps = 4,
+                    ShadowedLamps = 1,
+                    LampReach = 12f,
+                    Height = 1.0f,
+                    Session = caveSession,
+                    VoxelSize = 1f,
+                }, seed: 2);
+                engine.Fire.SetTorch(caveFire, 1UL, new Vector3(5.5f, caveY0 + 1.8f, 5.5f), 35_000f);
+                engine.Fire.Flare(caveFire, new Vector3(5.5f, caveY0 + 1.8f, 5.5f), new Vector3(0.8f), 80_000f);
+            });
+
+            VoxelPlaceReadout caveRead = default;
+            for (int attempt = 0; attempt < 200; attempt++)
+            {
+                caveRead = host.Call(engine => engine.VoxelPlace.Read(cavePlace!));
+                if (caveRead.Reads >= 1)
+                {
+                    break;
+                }
+
+                Thread.Sleep(5);
             }
 
-            engine.Voxel.ApplyEdits(new VoxelEditTransaction(caveSession, rock.ToArray()));
-            IndoorSmokeBox caveBox = IndoorSmokeBox.ForCavePoint(new Vector3(5.5f, caveY0 + 2.5f, 5.5f), 1.0,
-                (new Vector3(0f, caveY0, 0f), new Vector3(11f, caveY0 + 7f, 11f)));
-            using VoxelPlace cavePlace = engine.VoxelPlace.Create(new VoxelPlaceCreateRequest(
-                caveSession, caveBox.MinVoxel, caveBox.SizeX, caveBox.SizeY, caveBox.SizeZ,
-                caveBox.Cell, caveBox.Subdivide, IndoorSmokeMaterials.OpenSlots));
-            engine.Smoke.SetMaterials(new SmokeMaterialsRequest(cavePlace, IndoorSmokeMaterials.All));
-            engine.Smoke.Show(cavePlace, ProductIds.IndoorSmokeFogRegionBase + 1u, IndoorSmokeLooks.Underground);
-            engine.Smoke.Puff(cavePlace, new SmokePuff(new Vector3(5.5f, caveY0 + 2.5f, 5.5f), new Vector3(1f), 30f, 60_000f));
-            _ = engine.Smoke.Read(cavePlace);
-            engine.Smoke.Hide(cavePlace);
+            Check.That(caveRead.Reads >= 1 && caveRead.Pockets > 0,
+                $"separate cave VoxelPlace read chamber geometry cleanly (reads={caveRead.Reads}, pockets={caveRead.Pockets})");
+
+            host.Call(engine =>
+            {
+                SmokeSample caveAir = engine.Smoke.Sample(cavePlace!, new Vector3(5.5f, caveY0 + 4.5f, 5.5f));
+                SmokeSample caveWall = engine.Smoke.Sample(cavePlace!, new Vector3(0.5f, caveY0 + 3.5f, 5.5f));
+                Check.That(caveAir.Inside && !caveAir.Solid, "cave chamber upper air sample is inside air");
+                Check.That(caveWall.Inside && caveWall.Solid, "cave limestone wall reads as solid");
+                caveFirePresentation!.Update(0.1f);
+                _ = engine.Fire.Read(caveFire!);
+                _ = engine.Smoke.Read(cavePlace!);
+            });
+        }
+        finally
+        {
+            host.Call(engine =>
+            {
+                // Strict R12339-1 teardown order: detach places from caveFire -> dispose presentation -> dispose caveFire -> hide & dispose cavePlace -> dispose caveSession.
+                if (caveFire is not null)
+                {
+                    engine.Fire.SetPlaces(caveFire);
+                }
+
+                caveFirePresentation?.Dispose();
+                caveFire?.Dispose();
+                if (cavePlace is not null)
+                {
+                    engine.Smoke.Hide(cavePlace);
+                    cavePlace.Dispose();
+                }
+
+                caveSession?.Dispose();
+            });
+        }
+
+        // R12339-2 EngineTestHost verification: offset anchor (0,1,0) beside 4 planks at x=8, y=1, z=0..3 creates a VoxelPlace that contains (0.5, 1.5, 0.5).
+        host.Call(engine =>
+        {
+            using SpatialSession offsetSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1d, 16u, VoxelSurfaceMode.GreedyCubes));
+            VoxelEdit[] planks =
+            [
+                new(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(8, 1, 0), (uint)BlockId.Planks),
+                new(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(8, 1, 1), (uint)BlockId.Planks),
+                new(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(8, 1, 2), (uint)BlockId.Planks),
+                new(0, VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(8, 1, 3), (uint)BlockId.Planks),
+            ];
+            engine.Voxel.ApplyEdits(new VoxelEditTransaction(offsetSession, planks));
+            IndoorSmokeBox offsetBox = IndoorSmokeBox.ForOverworldPoint(0, 1, 0, cell =>
+                cell.X == 8 && cell.Y == 1 && cell.Z is >= 0 and <= 3 ? (ushort)BlockId.Planks : (ushort)BlockId.Air);
+            using VoxelPlace offsetPlace = engine.VoxelPlace.Create(new VoxelPlaceCreateRequest(
+                offsetSession, offsetBox.MinVoxel, offsetBox.SizeX, offsetBox.SizeY, offsetBox.SizeZ,
+                offsetBox.Cell, offsetBox.Subdivide, IndoorSmokeMaterials.OpenSlots));
+            engine.Smoke.Puff(offsetPlace, new SmokePuff(new Vector3(0.5f, 1.5f, 0.5f), new Vector3(0.5f), 10f, 20_000f));
+            SmokeSample anchorSample = engine.Smoke.Sample(offsetPlace, new Vector3(0.5f, 1.5f, 0.5f));
+            Check.That(anchorSample.Inside && !anchorSample.Solid,
+                "R12339-2 offset anchor point (0.5, 1.5, 0.5) is inside the created VoxelPlace");
         });
     }
     finally

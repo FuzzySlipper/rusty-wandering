@@ -28,4 +28,10 @@ public sealed class SmokeDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.smoke.clear", Description = "Assisted: disposes all active indoor smoke VoxelPlaces, drift emitters, and sources.")]
     public string Clear() => smokeSource().ClearCommand();
+
+    [DebugCommand("craft.smoke.sample", Description = "Samples indoor smoke density, warmth, steam, and draught at world/session coordinates x y z (#12339).")]
+    public string Sample(double x, double y, double z) => smokeSource().SampleCommand(x, y, z);
+
+    [DebugCommand("craft.smoke.line", Description = "Reads integrated indoor smoke, steam, and light transmittance (Seen) between (x1,y1,z1) and (x2,y2,z2) (#12339).")]
+    public string Line(double x1, double y1, double z1, double x2, double y2, double z2) => smokeSource().LineCommand(x1, y1, z1, x2, y2, z2);
 }

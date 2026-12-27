@@ -24,6 +24,9 @@ internal static class IndoorSmokeDefaults
     /// <summary>Outdoor air margin (metres/voxels) kept around an overworld house so smoke vents out doorways and drifts along walls.</summary>
     internal const int OverworldOutdoorMarginVoxels = 4;
 
+    /// <summary>Minimum air margin (voxels) kept around the requested anchor point so puffs/sources always stay inside the fitted box.</summary>
+    internal const int AnchorEmissionMarginVoxels = 2;
+
     /// <summary>Default half-extents (voxels) when creating a point-anchored overworld place without a detected structure cluster.</summary>
     internal const int OverworldDefaultHalfHorizontal = 10;
     internal const int OverworldDefaultBelow = 3;
@@ -242,6 +245,11 @@ internal readonly record struct IndoorSmokeBox(
         && y >= MinY && y < MinY + SizeY
         && z >= MinZ && z < MinZ + SizeZ;
 
+    internal bool ContainsWithMargin(long x, long y, long z, int margin) =>
+        x - margin >= MinX && x + margin < MinX + SizeX
+        && y - margin >= MinY && y + margin < MinY + SizeY
+        && z - margin >= MinZ && z + margin < MinZ + SizeZ;
+
     internal bool ContainsSessionPoint(Vector3 point, double voxelSize)
     {
         long x = (long)Math.Floor(point.X / voxelSize);
@@ -319,18 +327,28 @@ internal readonly record struct IndoorSmokeBox(
             if (found >= 4)
             {
                 int margin = IndoorSmokeDefaults.OverworldOutdoorMarginVoxels;
-                long boxMinX = minX - margin;
-                long boxMaxX = maxX + margin;
-                long boxMinY = Math.Min(minY - 2, anchorY - 2);
-                long boxMaxY = maxY + margin;
-                long boxMinZ = minZ - margin;
-                long boxMaxZ = maxZ + margin;
+                int anchorMargin = IndoorSmokeDefaults.AnchorEmissionMarginVoxels;
+                long boxMinX = Math.Min(minX - margin, anchorX - anchorMargin);
+                long boxMaxX = Math.Max(maxX + margin, anchorX + anchorMargin);
+                long boxMinY = Math.Min(minY - 2, anchorY - anchorMargin);
+                long boxMaxY = Math.Max(maxY + margin, anchorY + anchorMargin);
+                long boxMinZ = Math.Min(minZ - margin, anchorZ - anchorMargin);
+                long boxMaxZ = Math.Max(maxZ + margin, anchorZ + anchorMargin);
 
-                return ClampAround(anchorX, anchorY, anchorZ, boxMinX, boxMaxX, boxMinY, boxMaxY, boxMinZ, boxMaxZ,
+                IndoorSmokeBox fitted = ClampAround(anchorX, anchorY, anchorZ, boxMinX, boxMaxX, boxMinY, boxMaxY, boxMinZ, boxMaxZ,
                     IndoorSmokeDefaults.OverworldMaxHorizontal, IndoorSmokeDefaults.OverworldMaxVertical, subdivide, cell);
+                if (fitted.ContainsWithMargin(anchorX, anchorY, anchorZ, anchorMargin))
+                {
+                    return fitted;
+                }
             }
         }
 
+        return DefaultOverworldBox(anchorX, anchorY, anchorZ, subdivide, cell);
+    }
+
+    private static IndoorSmokeBox DefaultOverworldBox(long anchorX, long anchorY, long anchorZ, uint subdivide, uint cell)
+    {
         long defaultMinX = anchorX - IndoorSmokeDefaults.OverworldDefaultHalfHorizontal;
         long defaultMinY = anchorY - IndoorSmokeDefaults.OverworldDefaultBelow;
         long defaultMinZ = anchorZ - IndoorSmokeDefaults.OverworldDefaultHalfHorizontal;

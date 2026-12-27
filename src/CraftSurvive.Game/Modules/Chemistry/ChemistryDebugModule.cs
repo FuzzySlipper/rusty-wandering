@@ -47,6 +47,15 @@ public sealed class ChemistryDebugModule : IDebugCommandModule
     [DebugCommand("craft.chem.ignite", Description = "Assisted: holds a torch and flare on the top surface of world column x z on engine.Fire.")]
     public string Ignite(double x, double z) => chemistrySource().IgniteAt(x, z);
 
+    [DebugCommand("craft.chem.ignite.at", Description = "Assisted: holds a torch and flare at exact 3D coordinates x y z on the active session's engine.Fire (overworld or separate cave/dungeon).")]
+    public string IgniteAt(double x, double y, double z) => chemistrySource().IgniteAt3D(x, y, z);
+
+    [DebugCommand("craft.chem.campfire", Description = "Assisted: places a 2x1x2 stack of burnable Log voxels at x y z and lights it on the active session's engine.Fire with zero manual smoke injection (#12339).")]
+    public string Campfire(double x, double y, double z) => chemistrySource().CampfireAt(x, y, z);
+
+    [DebugCommand("craft.chem.campfire.here", Description = "Assisted: places a 2x1x2 stack of burnable Log voxels ahead of the player and lights it on the active session's engine.Fire with zero manual smoke injection (#12339).")]
+    public string CampfireHere() => chemistrySource().CampfireAhead();
+
     [DebugCommand("craft.chem.ignite.near", Description = "Assisted: lights the surface this many metres east and south of the player on engine.Fire.")]
     public string IgniteNear(double east, double south)
     {

@@ -182,6 +182,9 @@ internal static class ProductIds
     /// <summary>Indoor smoke drift emitters (#12339): one <c>SmokePresentation</c> id per active overworld <c>VoxelPlace</c>.</summary>
     internal const ulong IndoorSmokePresentationBase = 2UL << 40;
 
+    /// <summary>Separate-space (cave/dungeon) engine fire presentation (#12339): lamps, emitters, and particle place lists.</summary>
+    internal const ulong SeparateFirePresentationBase = 3UL << 40;
+
     /// <summary>The chemistry field's quantity overlay (#10529): one mesh object per field chunk shown, at most <see cref="ChemistryOverlayObjects"/>.</summary>
     internal const ulong ChemistryOverlayBase = 0xA_0000UL;
     internal const int ChemistryOverlayObjects = 0x400;
