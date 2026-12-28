@@ -265,16 +265,18 @@ internal static class Encounters
             Check.That(Vector2.Distance(trip.PlayerAt, stop) > 100, $"{answer}: the answer comes before the stop is ready");
             double hours = trip.Game.SeenHours - before;
             Check.That(Math.Abs(hours - (answer == TravelEvents.Evade ? TravelEvents.EvadeHours : 0)) < AtOnceHours, $"{answer}: it costs its hours: {hours:F2}");
-            Check.Equal(answer == TravelEvents.Push ? TravelEvents.HazardDamage : 0, whole - trip.Game.SeenHealth, $"{answer}: and its health");
+            int after = whole - (answer == TravelEvents.Push ? TravelEvents.HazardDamage : 0);
+            Check.Equal(after, trip.Game.SeenHealth, $"{answer}: and its health");
             Check.That(answer == TravelEvents.Evade || trip.Game.SeenMessage.StartsWith("Ran it", StringComparison.Ordinal), $"{answer}: {trip.Game.SeenMessage}");
             Begin(trip);
+            Check.Equal(after, trip.Game.SeenHealth, $"{answer}: the cost survives reloading before arrival");
             trip.Press("open");
             Check.Equal("", trip.Game.SeenEvent, $"{answer}: the answer holds after another reload");
             trip.Wait(60, until: () => Vector2.Distance(trip.PlayerAt, stop) < BesideMetres, asPlayed: true);
             trip.Press("close");
             Check.That(trip.Wait(5, until: () => trip.Game.SeenBoat.Seated, asPlayed: true), $"{answer}: the player sits in the canoe: {trip.PlayerAt}, {trip.Game.SeenBoat}");
             Check.That(Vector2.Distance(trip.Game.SeenBoat.At, stop) < BesideMetres && Vector2.Distance(trip.PlayerAt, stop) < BesideMetres, $"{answer}: at the stop: {trip.PlayerAt}");
-            Check.Equal(whole - (answer == TravelEvents.Push ? TravelEvents.HazardDamage : 0), trip.Game.SeenHealth, $"{answer}: and it is paid once");
+            Check.Equal(after, trip.Game.SeenHealth, $"{answer}: and it is paid once");
         }
     }
 

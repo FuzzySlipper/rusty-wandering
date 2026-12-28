@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
@@ -372,7 +373,8 @@ internal sealed class Arena : IDisposable
     {
         WorldConditionsModule conditions = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, sky: null, () => false, grounds.Ui);
         conditions.Start();
-        SurvivalModule made = new(engine, grounds.Store, grounds.Terrain.SaveIdentity, Player, conditions, grounds.Ui,
+        Holdings holdings = new(engine, grounds.Store, grounds.Terrain.SaveIdentity);
+        SurvivalModule made = new(holdings, Player, conditions, grounds.Ui,
             () => Creatures.NearestAwakeHostileMetres(Player.WorldFeetPosition), () => Weather, () => "storm");
         made.Start();
         return made;

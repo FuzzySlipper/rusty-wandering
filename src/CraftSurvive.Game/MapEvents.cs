@@ -306,6 +306,9 @@ public sealed partial class CraftSurviveProduct
                 else
                 {
                     player.Vitals.TakeHit(TravelEvents.HazardDamage, "the way");
+                    // Health lives in the continuation. The answer is already saved, and
+                    // the player can quit before the pending stop is ready to settle.
+                    player.SaveContinuationNow();
                     worldMessage = string.Create(CultureInfo.InvariantCulture, $"{(afloat ? "Ran it" : "Pushed through")} and took {TravelEvents.HazardDamage} damage.");
                 }
                 SaveJourney();
