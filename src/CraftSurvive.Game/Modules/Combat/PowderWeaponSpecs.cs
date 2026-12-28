@@ -42,6 +42,16 @@ internal sealed record PowderWeaponSpec(
     internal float TotalGrams => PanGrams + BarrelGrams;
 }
 
+/// <summary>Which target sightlines passed solid-geometry occlusion in <c>CreatureModule.Sense</c> (R12436-2).</summary>
+[Flags]
+internal enum SightLineMask : byte
+{
+    None = 0,
+    Middle = 1 << 0,
+    Eyes = 1 << 1,
+    Both = Middle | Eyes,
+}
+
 /// <summary>
 /// Named tuning constants and pure rules for Wandering's black-powder smoke, charges, indoor routing, and sight blocking (#12436).
 /// </summary>
@@ -102,6 +112,15 @@ internal static class PowderSmokeRules
 
     /// <summary>Returns whether a combined transmittance <paramref name="seen"/> (0..1) hides a target from sighted creatures.</summary>
     internal static bool HidesTarget(float seen) => seen < SightHiddenBelow;
+
+    /// <summary>
+    /// Returns true only when at least one sightline that already passed solid-geometry occlusion
+    /// (<paramref name="clearLines"/>) also passes smoke transmittance (<c>&gt;= SightHiddenBelow</c>).
+    /// A ray blocked by solid cover never rescues a smoke-obscured ray (R12436-2).
+    /// </summary>
+    internal static bool SeesThroughSmoke(SightLineMask clearLines, float middleTransmittance, float eyesTransmittance) =>
+        ((clearLines & SightLineMask.Middle) != 0 && !HidesTarget(middleTransmittance))
+        || ((clearLines & SightLineMask.Eyes) != 0 && !HidesTarget(eyesTransmittance));
 
     /// <summary>Powder mass in grams for a blasting charge of <paramref name="radiusMetres"/>.</summary>
     internal static float ChargeGramsForRadius(float radiusMetres)

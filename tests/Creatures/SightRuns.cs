@@ -1,4 +1,5 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 
 namespace CraftSurvive.Game.Tests;
@@ -23,6 +24,7 @@ internal static class SightRuns
         ("S-lost-axe-beak", arena => Lost(arena, "axe-beak", "Idle")),
         ("S-lost-gaunt", arena => Lost(arena, "gaunt", "Idle")),
         ("S-eyes", Eyes),
+        ("S-smoke-cover", SmokeCover),
         ("S-bite", arena => Bite(arena, "reaper")),
         ("S-bite-hears", arena => Bite(arena, Hears)),
         ("S-bite-foe", BiteFoe),
@@ -140,6 +142,68 @@ internal static class SightRuns
         arena.Jump(Edge + 3, Beside, Grounds.LedgeMetres);
         arena.Stand(0.5);
         Check.That(Only(arena).Does != "Idle", $"their eyes are over it: {How(arena)}");
+    }
+
+    /// <summary>
+    /// Behind a low ledge with only the eyes exposed, a smoke plume hiding the eyes ray MUST hide the player even
+    /// when the ledge-blocked middle ray reads 1.0 transmittance; clearing the eyes ray restores sight, and blind
+    /// fog foes still hear the player through smoke (R12436-2).
+    /// </summary>
+    private static void SmokeCover(Arena arena)
+    {
+        const float Edge = Grounds.LedgeX + 1, Beside = Grounds.LedgeZ + 3;
+        float middleTransmittance = 1f;
+        float eyesTransmittance = 0.05f;
+        SightLineMask observedMask = SightLineMask.None;
+        bool filterInvokedForFogFoe = false;
+
+        arena.Creatures.FilterSeeingBySmoke = (_, _, observers, _, _, seeing) =>
+        {
+            foreach ((int id, Vector3 _, SightLineMask clearLines) in observers)
+            {
+                if (arena.Seen.Any(c => c.Kind == Hears && c.Name.EndsWith($"#{id}", StringComparison.Ordinal)))
+                {
+                    filterInvokedForFogFoe = true;
+                }
+
+                observedMask |= clearLines;
+                if (!PowderSmokeRules.SeesThroughSmoke(clearLines, middleTransmittance, eyesTransmittance))
+                {
+                    seeing.Remove(id);
+                }
+            }
+        };
+
+        try
+        {
+            arena.Unseen(1);
+            arena.Place("gaunt", Edge - 4, Beside);
+            arena.Jump(Edge + 3, Beside, Grounds.LedgeMetres);
+            arena.Stand(2);
+            Check.Equal(SightLineMask.Eyes, observedMask, $"only the eyes ray clears the low ledge (got {observedMask})");
+            Check.That(Only(arena).Does == "Idle", $"eyes-only smoke hides a player behind a low ledge even with middle transmittance=1.0: {How(arena)}");
+
+            // Once smoke over the eyes clears, the gaunt sees the player over the ledge even if middle transmittance is 0.
+            middleTransmittance = 0f;
+            eyesTransmittance = 0.90f;
+            arena.Stand(0.5);
+            Check.That(Only(arena).Does != "Idle", $"clearing the eyes smoke restores sight over the ledge: {How(arena)}");
+
+            // Blind fog foe hearing stays intact even when smoke blocks every sightline.
+            arena.Clear();
+            middleTransmittance = 0f;
+            eyesTransmittance = 0f;
+            arena.Mist = true;
+            arena.Jump(DoorwayX - 6, 66);
+            arena.Place(Hears, DoorwayX - 6, 54, start: AtRest);
+            arena.Walk(DoorwayX - 14, 66, run: true);
+            Check.That(Only(arena).Does != "Resting", $"fog foe still hears a running player through opaque smoke: {How(arena)}");
+            Check.That(!filterInvokedForFogFoe, "smoke sight filter leaves blind fog foes untouched");
+        }
+        finally
+        {
+            arena.Creatures.FilterSeeingBySmoke = null;
+        }
     }
 
     /// <summary>No bite reaches a player on the other side of the wall, near as they are.</summary>

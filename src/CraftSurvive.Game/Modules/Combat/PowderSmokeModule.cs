@@ -458,15 +458,16 @@ internal sealed class PowderSmokeModule : IProductModule, IDisposable
     }
 
     /// <summary>
-    /// Batched smoke sight-blocking filter for <see cref="Creatures.CreatureModule"/> (#12436):
-    /// removes every observer in <paramref name="seeing"/> whose transmittance to both <paramref name="targetMiddleLocal"/>
-    /// and <paramref name="targetEyesLocal"/> falls below <see cref="PowderSmokeRules.SightHiddenBelow"/>.
+    /// Batched smoke sight-blocking filter for <see cref="Creatures.CreatureModule"/> (#12436, R12436-2):
+    /// tests ONLY the sightlines that already passed solid-geometry occlusion (<see cref="SightLineMask"/>) and
+    /// removes every observer in <paramref name="seeing"/> unless at least one geometry-clear ray also passes smoke
+    /// transmittance (<c>&gt;= PowderSmokeRules.SightHiddenBelow</c>).
     /// Costs zero allocations and zero native calls when no smoke is active.
     /// </summary>
     internal void FilterSeeingBySmoke(
         SpatialSession session,
         bool isOverworld,
-        IReadOnlyList<(int Id, Vector3 EyeLocal)> observers,
+        IReadOnlyList<(int Id, Vector3 EyeLocal, SightLineMask ClearLines)> observers,
         Vector3 targetMiddleLocal,
         Vector3 targetEyesLocal,
         HashSet<int> seeing)
@@ -486,36 +487,72 @@ internal sealed class PowderSmokeModule : IProductModule, IDisposable
         ReadOnlySpan<float> outdoorSeen = ReadOnlySpan<float>.Empty;
         if (checkOutdoor)
         {
-            PowderSmokeLine[] lines = new PowderSmokeLine[observers.Count * 2];
+            int lineCount = 0;
             for (int index = 0; index < observers.Count; index++)
             {
-                Vector3 eye = observers[index].EyeLocal;
-                lines[index * 2] = new PowderSmokeLine(eye, targetMiddleLocal);
-                lines[(index * 2) + 1] = new PowderSmokeLine(eye, targetEyesLocal);
+                SightLineMask clear = observers[index].ClearLines;
+                if ((clear & SightLineMask.Middle) != 0) lineCount++;
+                if ((clear & SightLineMask.Eyes) != 0) lineCount++;
             }
 
-            outdoorSeen = engine.PowderSmoke.ReadAlong(new PowderSmokeLinesRequest(lines)).Span;
+            if (lineCount > 0)
+            {
+                PowderSmokeLine[] lines = new PowderSmokeLine[lineCount];
+                int write = 0;
+                for (int index = 0; index < observers.Count; index++)
+                {
+                    (int _, Vector3 eye, SightLineMask clear) = observers[index];
+                    if ((clear & SightLineMask.Middle) != 0)
+                    {
+                        lines[write++] = new PowderSmokeLine(eye, targetMiddleLocal);
+                    }
+
+                    if ((clear & SightLineMask.Eyes) != 0)
+                    {
+                        lines[write++] = new PowderSmokeLine(eye, targetEyesLocal);
+                    }
+                }
+
+                outdoorSeen = engine.PowderSmoke.ReadAlong(new PowderSmokeLinesRequest(lines)).Span;
+            }
         }
 
+        int outdoorCursor = 0;
         for (int index = 0; index < observers.Count; index++)
         {
-            (int id, Vector3 eye) = observers[index];
-            float seenMiddle = 1f;
-            float seenEyes = 1f;
-            if (checkOutdoor)
+            (int id, Vector3 eye, SightLineMask clear) = observers[index];
+            float seenMiddle = 0f;
+            float seenEyes = 0f;
+
+            if ((clear & SightLineMask.Middle) != 0)
             {
-                seenMiddle *= Math.Clamp(outdoorSeen[index * 2], 0f, 1f);
-                seenEyes *= Math.Clamp(outdoorSeen[(index * 2) + 1], 0f, 1f);
+                seenMiddle = 1f;
+                if (checkOutdoor)
+                {
+                    seenMiddle *= Math.Clamp(outdoorSeen[outdoorCursor++], 0f, 1f);
+                }
+
+                if (checkIndoor)
+                {
+                    seenMiddle *= Math.Clamp(indoorSmoke!.VisibilityThroughSmoke(session, eye, targetMiddleLocal), 0f, 1f);
+                }
             }
 
-            if (checkIndoor)
+            if ((clear & SightLineMask.Eyes) != 0)
             {
-                seenMiddle *= Math.Clamp(indoorSmoke!.VisibilityThroughSmoke(session, eye, targetMiddleLocal), 0f, 1f);
-                seenEyes *= Math.Clamp(indoorSmoke!.VisibilityThroughSmoke(session, eye, targetEyesLocal), 0f, 1f);
+                seenEyes = 1f;
+                if (checkOutdoor)
+                {
+                    seenEyes *= Math.Clamp(outdoorSeen[outdoorCursor++], 0f, 1f);
+                }
+
+                if (checkIndoor)
+                {
+                    seenEyes *= Math.Clamp(indoorSmoke!.VisibilityThroughSmoke(session, eye, targetEyesLocal), 0f, 1f);
+                }
             }
 
-            float bestSeen = MathF.Max(seenMiddle, seenEyes);
-            if (PowderSmokeRules.HidesTarget(bestSeen))
+            if (!PowderSmokeRules.SeesThroughSmoke(clear, seenMiddle, seenEyes))
             {
                 if (seeing.Remove(id))
                 {

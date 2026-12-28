@@ -308,17 +308,19 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>How much further than its kind's sight a creature sees now: further for hostiles at night.</summary>
     /// <summary>
-    /// Batched smoke sight filter (#12436): removes sighted observers whose line to the player's middle and eyes
-    /// falls below <see cref="Combat.PowderSmokeRules.SightHiddenBelow"/> through outdoor or indoor smoke.
+    /// Batched smoke sight filter (#12436, R12436-2): removes sighted observers unless at least one sightline
+    /// that passed solid-geometry occlusion (<see cref="SightLineMask"/>) also passes smoke transmittance
+    /// (<see cref="PowderSmokeRules.SightHiddenBelow"/>) through outdoor or indoor smoke.
     /// </summary>
-    internal Action<SpatialSession, bool, IReadOnlyList<(int Id, Vector3 EyeLocal)>, Vector3, Vector3, HashSet<int>>? FilterSeeingBySmoke { get; set; }
+    internal Action<SpatialSession, bool, IReadOnlyList<(int Id, Vector3 EyeLocal, SightLineMask ClearLines)>, Vector3, Vector3, HashSet<int>>? FilterSeeingBySmoke { get; set; }
 
     /// <summary>
     /// Single-line smoke sight test (#12436): returns true when outdoor or indoor smoke hides <c>toLocal</c> from <c>fromLocal</c>.
     /// </summary>
     internal Func<SpatialSession, bool, Vector3, Vector3, bool>? SmokeBlocksSight { get; set; }
 
-    private readonly List<(int Id, Vector3 EyeLocal)> smokeSightObservers = [];
+    private readonly Dictionary<int, SightLineMask> visibleSightLines = [];
+    private readonly List<(int Id, Vector3 EyeLocal, SightLineMask ClearLines)> smokeSightObservers = [];
 
     private double SightScale(Creature creature) =>
         isNight() && creature.Kind.Tuning.Disposition == CreatureDisposition.Hostile ? NightSightFactor : 1d;
@@ -390,22 +392,25 @@ internal sealed partial class CreatureModule : IProductModule
         FollowAmbushers(playerWorld);
         if (here == walking) CloseAmbush(time.AdmittedSteps);
         // While the test aid hides the player (#10878) or the space is in passive combat-arena mode, nothing sees them.
+        visibleSightLines.Clear();
         HashSet<int> seeing = here is null || step < unseenUntil || IsSpacePassive(here) ? [] : Sense(playerWorld, here);
         // A whole seal (#10961) hides those on its far side.
         if (seals.Count > 0) seeing.RemoveWhere(id => TryGet(id, out Creature? seen) && SealedOff(seen, player.WorldFeetPosition));
         // Fog foes sense by what they hear, not by sight (#10985), and only while the player is in the mist with them.
         fogClear.Clear();
         if (here is not null && step >= unseenUntil && !IsSpacePassive(here) && about.Exists(creature => creature.Hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
-        // Black-powder smoke (outdoors) and indoor smoke (rooms/caves) hide the player from sighted hunters (#12436).
+        // Black-powder smoke (outdoors) and indoor smoke (rooms/caves) hide the player from sighted hunters (#12436, R12436-2).
         if (here is not null && seeing.Count > 0 && FilterSeeingBySmoke is not null)
         {
             smokeSightObservers.Clear();
             foreach (int id in seeing)
             {
-                if (TryGet(id, out Creature? seen) && !seen.Hunter.Floats)
+                if (TryGet(id, out Creature? seen) && !seen.Hunter.Floats
+                    && visibleSightLines.TryGetValue(id, out SightLineMask clearLines)
+                    && clearLines != SightLineMask.None)
                 {
                     Vector3 eye = CrawlerEye(seen) ?? here.ToLocal(seen.Position.X, StandingAt(seen) + EyeHeightMetres, seen.Position.Y);
-                    smokeSightObservers.Add((id, eye));
+                    smokeSightObservers.Add((id, eye, clearLines));
                 }
             }
 
@@ -1521,9 +1526,21 @@ internal sealed partial class CreatureModule : IProductModule
                 foreach (PerceptionPair pair in page.Pairs.Span)
                 {
                     // The Engine names every pair within the distance, those with something between them too.
+                    // Preserve which target sightline(s) cleared geometry so downstream smoke filtering never
+                    // counts a ray that solid cover already blocked (R12436-2).
                     if (pair.Kind == PerceptionPairKind.Visible)
                     {
-                        senses.Add((int)(pair.Observer - ProductIds.CreatureObserverBase));
+                        int observerId = (int)(pair.Observer - ProductIds.CreatureObserverBase);
+                        SightLineMask line = pair.Target == ProductIds.PlayerEyes
+                            ? SightLineMask.Eyes
+                            : pair.Target == ProductIds.PlayerEntity
+                                ? SightLineMask.Middle
+                                : SightLineMask.None;
+                        if (line != SightLineMask.None)
+                        {
+                            senses.Add(observerId);
+                            visibleSightLines[observerId] = visibleSightLines.GetValueOrDefault(observerId) | line;
+                        }
                     }
                 }
 

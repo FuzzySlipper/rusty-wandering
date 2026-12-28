@@ -143,7 +143,54 @@ internal static class PowderSmokeChecks
                     game.SeenPlayer.ReturnFromSeparateSpace();
                 });
 
-                // 5. Fire an outdoor volley, verify sight blocking, save via Dispose, then reload in a fresh product instance!
+                // 5. Mixed-cover smoke sight filter (R12436-2): a real engine.PowderSmoke plume hiding ONLY the eyes ray
+                // removes an observer whose middle ray was blocked by solid cover (SightLineMask.Eyes), while an
+                // unoccluded observer (SightLineMask.Both) still sees via the clear middle ray.
+                host.Call(real =>
+                {
+                    game.SeenPowderSmoke.ClearCommand();
+                    Vector3 baseLocal = game.SeenFrame.ToLocal(game.SeenPlayer.WorldFeetPosition);
+                    Vector3 eyeOrigin = baseLocal + new Vector3(0f, 1.5f, 0f);
+                    Vector3 targetMiddle = baseLocal + new Vector3(0f, 0.5f, 12f);
+                    Vector3 targetEyes = baseLocal + new Vector3(0f, 5.5f, 12f);
+                    Vector3 highPlumeAt = baseLocal + new Vector3(0f, 3.5f, 6f);
+                    // Restore a billowed high plume centered on the upper (eyes) ray above open ground, leaving the
+                    // lower middle ray completely clear of smoke.
+                    PowderSmokeCloud highPlume = new(
+                        At: highPlumeAt,
+                        Hides: 45f,
+                        Spread: new Vector3(1.1f, 0.7f, 1.1f),
+                        Lean: Vector3.Zero,
+                        Direction: Vector3.UnitZ,
+                        Jet: 0f,
+                        AgeSeconds: 2.0f,
+                        Ground: baseLocal.Y,
+                        Rise: 0f);
+                    real.PowderSmoke.Restore(new PowderSmokeCloudsRequest(new PowderSmokeCloud[] { highPlume }));
+                    // Fire a small open-air charge at the same high point so PowderSmokeModule marks outdoor clouds
+                    // active through its normal path (EngineTestHost keeps admitted=0, so the restored plume billows).
+                    game.SeenPowderSmoke.FireOverworldCharge(highPlumeAt, radiusMetres: 0.5f);
+
+                    float seenMiddle = game.SeenPowderSmoke.VisibilityAlong(game.SeenTerrain.Session, isOverworld: true, eyeOrigin, targetMiddle);
+                    float seenEyes = game.SeenPowderSmoke.VisibilityAlong(game.SeenTerrain.Session, isOverworld: true, eyeOrigin, targetEyes);
+                    Check.That(!PowderSmokeRules.HidesTarget(seenMiddle), $"lower middle ray stays clear of high plume (seen={seenMiddle:F3})");
+                    Check.That(PowderSmokeRules.HidesTarget(seenEyes), $"upper eyes ray is hidden by high plume (seen={seenEyes:F3})");
+
+                    HashSet<int> seeing = [101, 102, 103];
+                    (int Id, Vector3 EyeLocal, SightLineMask ClearLines)[] observers =
+                    [
+                        (101, eyeOrigin, SightLineMask.Eyes),   // low wall blocked middle; plume blocks eyes -> MUST be hidden
+                        (102, eyeOrigin, SightLineMask.Both),   // open ground; clear middle ray -> stays visible
+                        (103, eyeOrigin, SightLineMask.Middle), // overhang blocked eyes; clear middle ray -> stays visible
+                    ];
+                    game.SeenPowderSmoke.FilterSeeingBySmoke(
+                        game.SeenTerrain.Session, isOverworld: true, observers, targetMiddle, targetEyes, seeing);
+                    Check.That(!seeing.Contains(101), "observer with wall-blocked middle + smoke-hidden eyes is removed from seeing");
+                    Check.That(seeing.Contains(102), "observer with both rays clear of walls sees through clear middle ray");
+                    Check.That(seeing.Contains(103), "observer with clear middle ray stays visible");
+                });
+
+                // 6. Fire an outdoor volley, verify sight blocking, save via Dispose, then reload in a fresh product instance!
                 int savedClouds = 0;
                 host.Call(_ =>
                 {
