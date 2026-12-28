@@ -460,11 +460,94 @@ try
             Check.Equal(writes == 0 ? 2 : 1, after.Pack.Count(ItemCatalog.Ration), $"reverse Dispose, stopped after {writes} write(s): pack rations");
             Check.Equal(writes == 0 ? HungrySatiety : fedSatiety, after.Satiety, $"reverse Dispose, stopped after {writes} write(s): satiety agrees with rations");
         }
+        // 5. Managed title-to-quit path (#12510 R12510-1): eating on safe ground within LeastApartSeconds,
+        // returning to title, and quitting persists pack and satiety together even though managed modules skip Dispose writes.
+        {
+            string folder = Path.Combine(root, "eat-title-to-quit");
+            using (TestGame setup = new(folder))
+            {
+                setup.Play(() => setup.Pack.Grant(ItemCatalog.Ration.Id, 2));
+                setup.Play(() => setup.Survival.Set(HungrySatiety, SurvivalRules.MaximumBreathSeconds));
+                setup.SaveJourneyProvisions();
+            }
+
+            using (TestGame session = new(folder))
+            {
+                session.Pack.AutosaveManaged = true;
+                session.Survival.AutosaveManaged = true;
+                ExpeditionAutosave scheduler = new(
+                    isDiagnosticSuppressed: () => false,
+                    writeAll: () => session.Holdings.SaveIfUnsaved());
+                session.Pack.OnProvisionsChanged = () => scheduler.Ask(ExpeditionAutosave.Provisions);
+
+                // Establish a fresh save baseline, then eat within LeastApartSeconds (3s < 15s) on safe ground.
+                scheduler.NoteSaved();
+                scheduler.Passed(3d);
+                session.Play(() => session.Pack.Use(ItemCatalog.Ration.Id));
+                Check.That(session.Holdings.GoodsUnsaved && session.Holdings.Unsaved,
+                    "eating marks holdings goods and survival unsaved immediately");
+                scheduler.Ask(ExpeditionAutosave.Provisions);
+                Check.That(scheduler.IsDue && !scheduler.Poll(), "Poll waits while inside LeastApartSeconds spacing");
+
+                // Return to title flushes immediately (evenSoSoon: true), then managed module Dispose skips duplicate writes.
+                int writesBeforeTitle = session.WritesCompleted;
+                bool flushedOnTitle = session.Play(() => scheduler.SaveNow(ExpeditionAutosave.Title, evenSoSoon: true));
+                Check.That(flushedOnTitle && session.WritesCompleted == writesBeforeTitle + 1,
+                    "ReturnToTitle flushes pending pack+satiety in one atomic write (R12510-1)");
+                Check.That(!scheduler.IsDue && !session.Holdings.Unsaved, "title flush clears pending state");
+
+                // Subsequent teardown on title skips redundant writes while managed modules also skip Dispose writes.
+                bool onTitle = true;
+                if (!onTitle || scheduler.IsDue || session.Holdings.Unsaved)
+                    session.Play(() => scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true));
+                session.DisposeReverseOrder();
+                Check.Equal(writesBeforeTitle + 1, session.WritesCompleted, "managed Dispose on title emits zero extra writes once flushed");
+            }
+
+            using TestGame reloaded = new(folder);
+            Check.Equal(1, reloaded.Pack.Count(ItemCatalog.Ration), "title-to-quit reload keeps eaten ration deducted (R12510-1)");
+            Check.Equal(fedSatiety, reloaded.Satiety, "title-to-quit reload keeps fed satiety matching ration count (R12510-1)");
+        }
+
+        // 5b. Fallback on title teardown (#12510 R12510-1): even if a ration was eaten while paused (never reaching Update)
+        // and still pending on title, Dispose flushes it cleanly when holdings.Unsaved or autosave.IsDue is true.
+        {
+            string folder = Path.Combine(root, "eat-pending-on-title-quit");
+            using (TestGame setup = new(folder))
+            {
+                setup.Play(() => setup.Pack.Grant(ItemCatalog.Ration.Id, 2));
+                setup.Play(() => setup.Survival.Set(HungrySatiety, SurvivalRules.MaximumBreathSeconds));
+                setup.SaveJourneyProvisions();
+            }
+
+            using (TestGame session = new(folder))
+            {
+                session.Pack.AutosaveManaged = true;
+                session.Survival.AutosaveManaged = true;
+                ExpeditionAutosave scheduler = new(
+                    isDiagnosticSuppressed: () => false,
+                    writeAll: () => session.Holdings.SaveIfUnsaved());
+
+                scheduler.NoteSaved();
+                scheduler.Passed(2d);
+                session.Play(() => session.Pack.Use(ItemCatalog.Ration.Id));
+                Check.That(session.Holdings.Unsaved, "change remains pending before teardown even without Update");
+
+                bool onTitle = true;
+                if (!onTitle || scheduler.IsDue || session.Holdings.Unsaved)
+                    Check.That(session.Play(() => scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true)),
+                        "teardown flushes pending session even while on title (R12510-1)");
+                session.DisposeReverseOrder();
+            }
+
+            using TestGame reloaded = new(folder);
+            Check.Equal(1, reloaded.Pack.Count(ItemCatalog.Ration), "pending title-teardown reload keeps eaten ration deducted");
+            Check.Equal(fedSatiety, reloaded.Satiety, "pending title-teardown reload keeps fed satiety");
+        }
     });
 
-    Check.Section("ExpeditionAutosave waits for good moments, respects switches and meddling, and reports failure once (docs/saving.md)", () =>
+    Check.Section("ExpeditionAutosave waits for good moments, respects diagnostic suppression and meddling, and reports failure once (docs/saving.md)", () =>
     {
-        bool enabled = true;
         bool suppressed = false;
         bool falling = false;
         bool fighting = false;
@@ -474,7 +557,6 @@ try
         List<string> notices = [];
 
         ExpeditionAutosave scheduler = new(
-            isEnabled: () => enabled,
             isDiagnosticSuppressed: () => suppressed,
             writeAll: () =>
             {
@@ -510,40 +592,35 @@ try
         Check.That(scheduler.Poll() && writes == 2 && scheduler.LastReasons.SequenceEqual([ExpeditionAutosave.Playing]),
             "periodic play-time autosave triggers cleanly");
 
-        // Immediate save on quit ignores leastApartSeconds unless defeated or bad moment.
+        // Immediate save on title/quit ignores leastApartSeconds unless defeated or bad moment.
         defeated = true;
         Check.That(!scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 2,
             "never saves on quitting while defeated");
         defeated = false;
-        Check.That(scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 3,
+        Check.That(scheduler.SaveNow(ExpeditionAutosave.Title, evenSoSoon: true) && writes == 3,
+            "saves immediately on returning to title at a good moment");
+        Check.That(scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 4,
             "saves immediately on quitting at a good moment");
 
         // Failure notifies once across consecutive failures and retries after spacing.
         writeSucceeds = false;
         scheduler.Passed(15d);
         scheduler.Ask(ExpeditionAutosave.Provisions);
-        Check.That(!scheduler.Poll() && writes == 4 && notices.Count == 1 && scheduler.LastFailed && scheduler.IsDue,
+        Check.That(!scheduler.Poll() && writes == 5 && notices.Count == 1 && scheduler.LastFailed && scheduler.IsDue,
             "first write failure notifies once and keeps reasons due");
         scheduler.Passed(15d);
-        Check.That(!scheduler.Poll() && writes == 5 && notices.Count == 1,
+        Check.That(!scheduler.Poll() && writes == 6 && notices.Count == 1,
             "repeated write failure does not spam notice");
         writeSucceeds = true;
         scheduler.Passed(15d);
-        Check.That(scheduler.Poll() && writes == 6 && !scheduler.LastFailed && !scheduler.IsDue,
+        Check.That(scheduler.Poll() && writes == 7 && !scheduler.LastFailed && !scheduler.IsDue,
             "subsequent write succeeds cleanly once storage works again");
 
-        // Player switch, diagnostic suppression (#11666), and developer Meddling all block autosaves.
-        enabled = false;
-        scheduler.Passed(40d);
-        scheduler.Ask(ExpeditionAutosave.Provisions);
-        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 6,
-            "player Autosave=off suppresses automatic saves");
-        enabled = true;
-
+        // Diagnostic suppression (#11666) and developer Meddling both block automatic saves (consistent policy, R12510-2).
         suppressed = true;
         scheduler.Passed(40d);
         scheduler.Ask(ExpeditionAutosave.Provisions);
-        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 6,
+        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 7,
             "diagnostic suppression (#11666) blocks automatic saves");
         suppressed = false;
 
@@ -552,7 +629,7 @@ try
             "Meddling announces once on first meddle");
         scheduler.Passed(40d);
         scheduler.Ask(ExpeditionAutosave.Provisions);
-        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 6,
+        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 7,
             "Meddling blocks automatic saves until restart/load");
     });
 }

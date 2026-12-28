@@ -28,6 +28,7 @@ internal sealed class ExpeditionAutosave
     internal const string Rest = "rest";
     internal const string Journey = "journey";
     internal const string Sled = "sled";
+    internal const string Title = "title";
     internal const string Quitting = "quitting";
 
     /// <summary>Bad-moment names registered on <see cref="Autosave"/> via <see cref="Autosave.NotWhile"/>.</summary>
@@ -50,19 +51,17 @@ internal sealed class ExpeditionAutosave
     private readonly Autosave autosave;
 
     internal ExpeditionAutosave(
-        Func<bool> isEnabled,
         Func<bool> isDiagnosticSuppressed,
         Func<bool> writeAll,
         Action<string>? onFailureNotice = null,
         double leastApartSeconds = LeastApartSeconds,
         double periodicIntervalSeconds = PeriodicIntervalSeconds)
     {
-        ArgumentNullException.ThrowIfNull(isEnabled);
         ArgumentNullException.ThrowIfNull(isDiagnosticSuppressed);
         this.writeAll = writeAll ?? throw new ArgumentNullException(nameof(writeAll));
         this.onFailureNotice = onFailureNotice;
         Meddling = new Meddling();
-        isOn = () => isEnabled() && !isDiagnosticSuppressed() && !Meddling.Happened;
+        isOn = () => !isDiagnosticSuppressed() && !Meddling.Happened;
         autosave = new Autosave(leastApartSeconds, isOn);
         autosave.Every(Playing, () => periodicIntervalSeconds);
         autosave.For(Provisions);
@@ -71,6 +70,7 @@ internal sealed class ExpeditionAutosave
         autosave.For(Rest);
         autosave.For(Journey);
         autosave.For(Sled);
+        autosave.For(Title);
         autosave.For(Quitting);
     }
 

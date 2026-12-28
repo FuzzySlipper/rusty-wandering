@@ -508,7 +508,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private ExpeditionAutosave CreateExpeditionAutosave()
     {
         ExpeditionAutosave scheduler = new(
-            isEnabled: () => options.AutosaveEnabled,
             isDiagnosticSuppressed: () => store.DiagnosticSavesSuppressed,
             writeAll: FlushExpeditionSaves,
             onFailureNotice: notice =>
@@ -1472,7 +1471,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             frame.Rebased -= ShiftParticles;
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
-            if (!OnTitle && !store.DiagnosticSavesSuppressed)
+            if (!store.DiagnosticSavesSuppressed && (!OnTitle || (autosave?.IsDue ?? false) || holdings.Unsaved))
                 autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);
             autosave = null;
             creatureStyle.Dispose();

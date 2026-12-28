@@ -107,9 +107,10 @@ public sealed partial class CraftSurviveProduct
         PublishMenu();
     }
 
-    /// <summary>Returns from play or the pause menu to the startup title screen (#11669).</summary>
+    /// <summary>Returns from play or the pause menu to the startup title screen (#11669, #12510 R12510-1).</summary>
     private void ReturnToTitle()
     {
+        bool wasPlaying = !startupMenu.OnTitle;
         bool changed = startupMenu.ReturnToTitle();
         if (paused)
         {
@@ -120,14 +121,20 @@ public sealed partial class CraftSurviveProduct
         if (!changed) return;
         bool wasWaitingWeather = awaitingWeatherReveal;
         awaitingWeatherReveal = false;
-        if (worldBuilt)
-        {
-            player.SetMenuContext(true);
-            player.ClearInput();
-        }
         observerCamera.ClearInput();
         town.Back();
         town.ClearInput();
+        if (worldBuilt)
+        {
+            if (wasPlaying)
+            {
+                store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+                if (!store.DiagnosticSavesSuppressed)
+                    autosave?.SaveNow(ExpeditionAutosave.Title, evenSoSoon: true);
+            }
+            player.SetMenuContext(true);
+            player.ClearInput();
+        }
         PublishMenu();
         if (wasWaitingWeather) PublishWorld();
     }
