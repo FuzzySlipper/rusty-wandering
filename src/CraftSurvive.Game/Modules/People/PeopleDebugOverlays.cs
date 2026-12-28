@@ -1,22 +1,21 @@
 using System.Globalization;
 using System.Numerics;
-using CraftSurvive.Game.Modules.Debugging;
-using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Developing;
 using RustyWorlds.Land;
 
 namespace CraftSurvive.Game.Modules.People;
 
 /// <summary>
-/// Domain-owned debug overlay layers for Wandering Years' human NPC stack (#11668):
+/// Domain-owned debug overlays for Wandering Years' human NPC stack (#11668, #13098), implemented on
+/// <see cref="RustyWorlds.Developing.Overlays"/> (<see cref="IOverlay"/>):
 /// <list type="bullet">
 /// <item><c>people.actors</c> — resident state beacons, facing arrows, activity labels, live Engine nav polylines, and per-doorway indoor occupant counts.</item>
 /// <item><c>people.anchors</c> — semantic town anchors distinguishing covered vs uncovered spots.</item>
 /// <item><c>people.nav</c> — active town <see cref="TownPeopleNavigation"/> (<c>GridId = 2000</c>) walkable support &amp; blocked cells cached around observer focus.</item>
 /// <item><c>people.trails</c> — <see cref="TrailPaths"/> smoothed overland paths and live <c>OnTrail</c> travellers near focus.</item>
 /// </list>
-/// Registered directly with <see cref="DebugOverlayHost"/> so disabled layers incur zero runtime cost.
 /// </summary>
 internal static class PeopleDebugOverlays
 {
@@ -59,36 +58,35 @@ internal static class PeopleDebugOverlays
     private const double TrailOverlayRadiusMetres = 600d;
     private const float TrailLiftMetres = 0.35f;
 
-    /// <summary>Creates the four People domain overlay layers ready to register with <see cref="DebugOverlayHost"/>.</summary>
-    internal static IReadOnlyList<IDebugOverlayLayer> CreateLayers(
+    /// <summary>Creates the four People domain overlays ready to pass to <see cref="Overlays.Are"/>.</summary>
+    internal static IReadOnlyList<IOverlay> CreateLayers(
         Func<TownPeopleSim?> getSim,
         Func<TrailPaths?> getTrails,
         Func<Vector3, float, IReadOnlyList<ActiveTownPersonSnapshot>> travellersNear,
-        Func<double, double, double> groundAt)
+        Func<double, double, double> groundAt,
+        Func<Vector3, Vector3> worldToLocal)
     {
         ArgumentNullException.ThrowIfNull(getSim);
         ArgumentNullException.ThrowIfNull(getTrails);
         ArgumentNullException.ThrowIfNull(travellersNear);
         ArgumentNullException.ThrowIfNull(groundAt);
+        ArgumentNullException.ThrowIfNull(worldToLocal);
 
         return
         [
-            new DelegateDebugOverlayLayer(
+            new Overlay(
                 ActorsLayerName,
-                GroupName,
-                "Resident state beacons, facing arrows, activity labels, live Engine nav routes, and per-door indoor counts",
-                (ctx, items) => CollectActors(getSim(), ctx, items)),
-            new DelegateDebugOverlayLayer(
+                "Resident state beacons, facing arrows, activity labels, live Engine nav routes, and per-door indoor counts.",
+                on => CollectActors(getSim(), worldToLocal, on)),
+            new Overlay(
                 AnchorsLayerName,
-                GroupName,
-                "Town doorways, counters, workposts, markets, quays, gardens, shrines, and street stroll anchors",
-                (ctx, items) => CollectAnchors(getSim(), ctx, items)),
-            new PeopleNavOverlayLayer(getSim),
-            new DelegateDebugOverlayLayer(
+                "Town doorways, counters, workposts, markets, quays, gardens, shrines, and street stroll anchors.",
+                on => CollectAnchors(getSim(), worldToLocal, on)),
+            new PeopleNavOverlayLayer(getSim, worldToLocal),
+            new Overlay(
                 TrailsLayerName,
-                GroupName,
-                "TrailPaths smoothed overland roads and live OnTrail travellers near observer focus",
-                (ctx, items) => CollectTrails(getTrails(), travellersNear, groundAt, ctx, items)),
+                "TrailPaths smoothed overland roads and live OnTrail travellers near observer focus.",
+                on => CollectTrails(getTrails(), travellersNear, groundAt, worldToLocal, on)),
         ];
     }
 
@@ -119,7 +117,7 @@ internal static class PeopleDebugOverlays
             $"doorway={doorway} target={target} clip={clip}");
     }
 
-    internal static void CollectActors(TownPeopleSim? sim, DebugOverlayContext context, List<OverlayItem> items)
+    internal static void CollectActors(TownPeopleSim? sim, Func<Vector3, Vector3> worldToLocal, Drawing on)
     {
         if (sim is null || sim.ActiveSite is null) return;
 
@@ -140,15 +138,15 @@ internal static class PeopleDebugOverlays
                 : snap.State == TownPersonState.Walking ? WalkingColor
                 : AnchoredColor;
 
-            Vector3 feet = context.WorldToLocal(snap.WorldPos);
+            Vector3 feet = worldToLocal(snap.WorldPos);
             Vector3 top = feet + new Vector3(0f, ActorBeaconHeightMetres, 0f);
             Vector3 chest = feet + new Vector3(0f, ActorChestHeightMetres, 0f);
             Vector3 facing = new(MathF.Sin(snap.YawRadians) * ActorFacingLengthMetres, 0f, MathF.Cos(snap.YawRadians) * ActorFacingLengthMetres);
 
-            items.Add(OverlayItem.Marker(WorldPlace, feet + new Vector3(0f, 0.15f, 0f), 0.30f, color, onTop: true));
-            items.Add(OverlayItem.Segment(WorldPlace, feet, top, color, onTop: true));
-            items.Add(OverlayItem.Segment(WorldPlace, chest, chest + facing, color, onTop: true));
-            items.Add(OverlayItem.Label(
+            on.Add(OverlayItem.Marker(WorldPlace, feet + new Vector3(0f, 0.15f, 0f), 0.30f, color, onTop: true));
+            on.Add(OverlayItem.Segment(WorldPlace, feet, top, color, onTop: true));
+            on.Add(OverlayItem.Segment(WorldPlace, chest, chest + facing, color, onTop: true));
+            on.Add(OverlayItem.Label(
                 WorldPlace,
                 feet + new Vector3(0f, ActorLabelHeightMetres, 0f),
                 $"{snap.Person.FullName} · {snap.Activity}",
@@ -160,25 +158,25 @@ internal static class PeopleDebugOverlays
         foreach (ActiveWalkRouteSnapshot route in sim.ActiveWalkRoutes())
         {
             Color routeColor = route.Activity == "shelter" ? ShelterRouteColor : RouteColor;
-            Vector3 prev = context.WorldToLocal(route.WorldPos) + new Vector3(0f, RouteLiftMetres, 0f);
+            Vector3 prev = worldToLocal(route.WorldPos) + new Vector3(0f, RouteLiftMetres, 0f);
             foreach (Vector3 wp in route.RemainingWaypoints)
             {
-                Vector3 next = context.WorldToLocal(wp) + new Vector3(0f, RouteLiftMetres, 0f);
-                items.Add(OverlayItem.Segment(WorldPlace, prev, next, routeColor, onTop: true));
+                Vector3 next = worldToLocal(wp) + new Vector3(0f, RouteLiftMetres, 0f);
+                on.Add(OverlayItem.Segment(WorldPlace, prev, next, routeColor, onTop: true));
                 prev = next;
             }
 
-            items.Add(OverlayItem.Marker(WorldPlace, prev, 0.22f, routeColor, onTop: true));
+            on.Add(OverlayItem.Marker(WorldPlace, prev, 0.22f, routeColor, onTop: true));
         }
 
         // Per-doorway IndoorsOffStage occupant count badges so overhead observation shows who is inside homes & inns.
         foreach ((TownAnchor door, int count) in indoorsByDoor.Values)
         {
             Color doorColor = door.Kind == TownAnchorKind.InnDoor ? InnIndoorsColor : HomeIndoorsColor;
-            Vector3 doorPos = context.WorldToLocal(new Vector3((float)door.WorldPos.X, (float)door.WorldPos.Y, (float)door.WorldPos.Z));
+            Vector3 doorPos = worldToLocal(new Vector3((float)door.WorldPos.X, (float)door.WorldPos.Y, (float)door.WorldPos.Z));
             string tag = door.Kind == TownAnchorKind.InnDoor ? "inn" : "home";
-            items.Add(OverlayItem.Marker(WorldPlace, doorPos + new Vector3(0f, 0.3f, 0f), 0.35f, doorColor, onTop: true));
-            items.Add(OverlayItem.Label(
+            on.Add(OverlayItem.Marker(WorldPlace, doorPos + new Vector3(0f, 0.3f, 0f), 0.35f, doorColor, onTop: true));
+            on.Add(OverlayItem.Label(
                 WorldPlace,
                 doorPos + new Vector3(0f, DoorBadgeHeightMetres, 0f),
                 string.Create(CultureInfo.InvariantCulture, $"{count} indoors ({tag})"),
@@ -187,7 +185,7 @@ internal static class PeopleDebugOverlays
         }
     }
 
-    internal static void CollectAnchors(TownPeopleSim? sim, DebugOverlayContext context, List<OverlayItem> items)
+    internal static void CollectAnchors(TownPeopleSim? sim, Func<Vector3, Vector3> worldToLocal, Drawing on)
     {
         TownAnchorSet? anchors = sim?.ActiveAnchors;
         if (anchors is null) return;
@@ -195,11 +193,11 @@ internal static class PeopleDebugOverlays
         foreach (TownAnchor anchor in anchors.All)
         {
             Color color = AnchorColor(anchor.Kind);
-            Vector3 local = context.WorldToLocal(new Vector3((float)anchor.WorldPos.X, (float)anchor.WorldPos.Y, (float)anchor.WorldPos.Z));
+            Vector3 local = worldToLocal(new Vector3((float)anchor.WorldPos.X, (float)anchor.WorldPos.Y, (float)anchor.WorldPos.Z));
 
             if (anchor.Covered)
             {
-                items.Add(OverlayItem.WireBox(
+                on.Add(OverlayItem.WireBox(
                     WorldPlace,
                     local + new Vector3(0f, CoveredBoxHalfHeight, 0f),
                     new Vector3(CoveredBoxHalfWidth, CoveredBoxHalfHeight, CoveredBoxHalfWidth),
@@ -209,13 +207,13 @@ internal static class PeopleDebugOverlays
             }
             else
             {
-                items.Add(OverlayItem.Marker(WorldPlace, local + new Vector3(0f, AnchorLiftMetres, 0f), 0.28f, color, onTop: true));
+                on.Add(OverlayItem.Marker(WorldPlace, local + new Vector3(0f, AnchorLiftMetres, 0f), 0.28f, color, onTop: true));
             }
 
             if (anchor.Kind is TownAnchorKind.InnDoor or TownAnchorKind.Counter or TownAnchorKind.WorkPost or TownAnchorKind.Shrine)
             {
                 string label = anchor.Covered ? $"{anchor.Kind} (covered)" : anchor.Kind.ToString();
-                items.Add(OverlayItem.Label(WorldPlace, local + new Vector3(0f, 1.55f, 0f), label, color, onTop: true));
+                on.Add(OverlayItem.Label(WorldPlace, local + new Vector3(0f, 1.55f, 0f), label, color, onTop: true));
             }
         }
     }
@@ -224,12 +222,13 @@ internal static class PeopleDebugOverlays
         TrailPaths? trails,
         Func<Vector3, float, IReadOnlyList<ActiveTownPersonSnapshot>> travellersNear,
         Func<double, double, double> groundAt,
-        DebugOverlayContext context,
-        List<OverlayItem> items)
+        Func<Vector3, Vector3> worldToLocal,
+        Drawing on)
     {
         double radiusSq = TrailOverlayRadiusMetres * TrailOverlayRadiusMetres;
-        double fx = context.FocusWorldPos.X;
-        double fz = context.FocusWorldPos.Z;
+        Vector3 focus = on.At;
+        double fx = focus.X;
+        double fz = focus.Z;
 
         if (trails is not null)
         {
@@ -249,24 +248,24 @@ internal static class PeopleDebugOverlays
                     if (((dx * dx) + (dz * dz)) > radiusSq)
                         continue;
 
-                    Vector3 a = context.WorldToLocal(new Vector3((float)ax, (float)groundAt(ax, az) + TrailLiftMetres, (float)az));
-                    Vector3 b = context.WorldToLocal(new Vector3((float)bx, (float)groundAt(bx, bz) + TrailLiftMetres, (float)bz));
-                    items.Add(OverlayItem.Segment(WorldPlace, a, b, TrailPathColor, onTop: true));
+                    Vector3 a = worldToLocal(new Vector3((float)ax, (float)groundAt(ax, az) + TrailLiftMetres, (float)az));
+                    Vector3 b = worldToLocal(new Vector3((float)bx, (float)groundAt(bx, bz) + TrailLiftMetres, (float)bz));
+                    on.Add(OverlayItem.Segment(WorldPlace, a, b, TrailPathColor, onTop: true));
                 }
             }
         }
 
-        foreach (ActiveTownPersonSnapshot traveller in travellersNear(context.FocusWorldPos, (float)TrailOverlayRadiusMetres))
+        foreach (ActiveTownPersonSnapshot traveller in travellersNear(focus, (float)TrailOverlayRadiusMetres))
         {
-            Vector3 feet = context.WorldToLocal(traveller.WorldPos);
+            Vector3 feet = worldToLocal(traveller.WorldPos);
             Vector3 top = feet + new Vector3(0f, ActorBeaconHeightMetres + 0.6f, 0f);
             Vector3 chest = feet + new Vector3(0f, ActorChestHeightMetres, 0f);
             Vector3 heading = new(MathF.Sin(traveller.YawRadians) * 2.0f, 0f, MathF.Cos(traveller.YawRadians) * 2.0f);
 
-            items.Add(OverlayItem.Marker(WorldPlace, feet + new Vector3(0f, 0.25f, 0f), 0.45f, TrailTravellerColor, onTop: true));
-            items.Add(OverlayItem.Segment(WorldPlace, feet, top, TrailTravellerColor, onTop: true));
-            items.Add(OverlayItem.Segment(WorldPlace, chest, chest + heading, TrailTravellerColor, onTop: true));
-            items.Add(OverlayItem.Label(
+            on.Add(OverlayItem.Marker(WorldPlace, feet + new Vector3(0f, 0.25f, 0f), 0.45f, TrailTravellerColor, onTop: true));
+            on.Add(OverlayItem.Segment(WorldPlace, feet, top, TrailTravellerColor, onTop: true));
+            on.Add(OverlayItem.Segment(WorldPlace, chest, chest + heading, TrailTravellerColor, onTop: true));
+            on.Add(OverlayItem.Label(
                 WorldPlace,
                 top + new Vector3(0f, 0.5f, 0f),
                 $"{traveller.Person.FullName} · on trail ({traveller.Reason})",
@@ -289,10 +288,10 @@ internal static class PeopleDebugOverlays
     };
 
     /// <summary>
-    /// Cached <c>people.nav</c> overlay layer querying <see cref="TownPeopleNavigation"/> (<c>GridId = 2000</c>)
-    /// only when focus shifts by &gt;= 2 cells or the town navigation grid republishes (#11668).
+    /// Cached <c>people.nav</c> overlay querying <see cref="TownPeopleNavigation"/> (<c>GridId = 2000</c>)
+    /// only when focus shifts by &gt;= 2 cells or the town navigation grid republishes (#11668, #13098).
     /// </summary>
-    private sealed class PeopleNavOverlayLayer(Func<TownPeopleSim?> getSim) : IDebugOverlayLayer
+    private sealed class PeopleNavOverlayLayer(Func<TownPeopleSim?> getSim, Func<Vector3, Vector3> worldToLocal) : IOverlay
     {
         private readonly List<TownNavCellSample> cachedCells = [];
         private readonly List<TownNavBlockedLink> cachedBlockedLinks = [];
@@ -304,22 +303,28 @@ internal static class PeopleDebugOverlays
         private int cachedBlocked;
 
         public string Name => NavLayerName;
-        public string Group => GroupName;
-        public string Description => "Active town Engine navigation grid (GridId 2000) walkable support cells, blocked columns, and blocked navigation links around focus";
+        public string Shows => "Active town Engine navigation grid (GridId 2000) walkable support cells, blocked columns, and blocked navigation links around focus.";
 
-        public void Collect(DebugOverlayContext context, List<OverlayItem> items)
+        public void Off()
+        {
+            cachedCells.Clear();
+            cachedBlockedLinks.Clear();
+            cachedRevision = -1;
+            cachedTownKey = null;
+        }
+
+        public void Draw(Drawing on)
         {
             TownPeopleSim? sim = getSim();
             if (sim is null || sim.ActiveSite is null || !sim.Navigation.Published)
             {
-                cachedCells.Clear();
-                cachedBlockedLinks.Clear();
-                cachedRevision = -1;
+                Off();
                 return;
             }
 
-            long fx = (long)Math.Floor(context.FocusWorldPos.X);
-            long fz = (long)Math.Floor(context.FocusWorldPos.Z);
+            Vector3 focus = on.At;
+            long fx = (long)Math.Floor(focus.X);
+            long fz = (long)Math.Floor(focus.Z);
             long rev = sim.Navigation.PublishRevision;
             string townKey = sim.ActiveSite.Key;
 
@@ -332,7 +337,7 @@ internal static class PeopleDebugOverlays
             {
                 cachedCells.Clear();
                 cachedBlockedLinks.Clear();
-                TownNavOverlaySnapshot sampled = sim.Navigation.SampleNavOverlay(context.FocusWorldPos, NavOverlayRadiusCells);
+                TownNavOverlaySnapshot sampled = sim.Navigation.SampleNavOverlay(focus, NavOverlayRadiusCells);
                 cachedWalkable = 0;
                 cachedBlocked = 0;
                 foreach (TownNavCellSample cell in sampled.Cells)
@@ -351,19 +356,19 @@ internal static class PeopleDebugOverlays
 
             foreach (TownNavCellSample cell in cachedCells)
             {
-                Vector3 local = context.WorldToLocal(cell.WorldPos) + new Vector3(0f, NavMarkerLiftMetres, 0f);
-                items.Add(OverlayItem.Marker(WorldPlace, local, cell.Walkable ? 0.14f : 0.18f, cell.Walkable ? NavWalkableColor : NavBlockedColor, onTop: !cell.Walkable));
+                Vector3 local = worldToLocal(cell.WorldPos) + new Vector3(0f, NavMarkerLiftMetres, 0f);
+                on.Add(OverlayItem.Marker(WorldPlace, local, cell.Walkable ? 0.14f : 0.18f, cell.Walkable ? NavWalkableColor : NavBlockedColor, onTop: !cell.Walkable));
             }
 
             foreach (TownNavBlockedLink link in cachedBlockedLinks)
             {
-                Vector3 a = context.WorldToLocal(link.FromWorld) + new Vector3(0f, NavBlockedLinkLiftMetres, 0f);
-                Vector3 b = context.WorldToLocal(link.ToWorld) + new Vector3(0f, NavBlockedLinkLiftMetres, 0f);
-                items.Add(OverlayItem.Segment(WorldPlace, a, b, NavBlockedLinkColor, onTop: true));
+                Vector3 a = worldToLocal(link.FromWorld) + new Vector3(0f, NavBlockedLinkLiftMetres, 0f);
+                Vector3 b = worldToLocal(link.ToWorld) + new Vector3(0f, NavBlockedLinkLiftMetres, 0f);
+                on.Add(OverlayItem.Segment(WorldPlace, a, b, NavBlockedLinkColor, onTop: true));
             }
 
-            Vector3 labelPos = context.WorldToLocal(context.FocusWorldPos) + new Vector3(0f, 3.2f, 0f);
-            items.Add(OverlayItem.Label(
+            Vector3 labelPos = worldToLocal(focus) + new Vector3(0f, 3.2f, 0f);
+            on.Add(OverlayItem.Label(
                 WorldPlace,
                 labelPos,
                 string.Create(CultureInfo.InvariantCulture,

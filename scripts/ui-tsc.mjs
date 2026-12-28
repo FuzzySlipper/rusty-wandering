@@ -23,7 +23,7 @@ export async function compileUi(types, { check = false } = {}) {
   const generated = join(uiRoot, 'generated');
   await mkdir(generated, { recursive: true });
   const project = join(generated, 'tsconfig.sdk.json');
-  await writeFile(project, JSON.stringify({ extends: '../tsconfig.json', include: ['../*.ts'], files: [types] }, null, 2));
+  await writeFile(project, JSON.stringify({ extends: '../tsconfig.json', include: ['../*.ts', '../worlds/*.ts'], files: [types] }, null, 2));
   // The repository's own TypeScript, run by this Node: no shell or package-manager shim, so the
   // same call works on Windows and Linux.
   const args = [typescriptCompiler(), '--project', project];

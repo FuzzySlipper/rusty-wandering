@@ -38,7 +38,7 @@ registerHooks({
       return {
         format: 'module',
         shortCircuit: true,
-        source: 'export function createLiveDebugHttpTransport() { return { execute: async () => ({ ok: true, output: "" }), catalog: async () => ({ available: false, commands: [] }) }; } export function mountDeveloperShell() { return { isOpen: false, open: async () => {}, close() {}, dispose() {} }; }',
+        source: 'export function createLiveDebugHttpTransport() { return { execute: async () => ({ succeeded: true, message: "" }), catalog: async () => ({ available: false, commands: [] }) }; } export function mountDeveloperShell() { return { isOpen: false, open: async () => {}, close() {}, dispose() {} }; } export function mountLiveDebugPanel() { return { dispose() {} }; }',
       };
     }
     return nextLoad(url, context);

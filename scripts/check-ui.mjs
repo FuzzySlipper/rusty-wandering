@@ -18,8 +18,11 @@ async function sdkTypes() {
 }
 
 try {
+  const types = await sdkTypes();
+  // Sync pinned Rusty Worlds TypeScript sources (`src/ui/worlds/`) after restore imports RustyWorlds.targets.
+  await run('dotnet', ['msbuild', project, '-t:CopyRustyWorldsUi', '-nologo', '-v:quiet'], { cwd: repositoryRoot });
   // Emit into gitignored src/ui/generated/source so unit tests always run against current sources, never stale JS.
-  await compileUi(await sdkTypes(), { check: false });
+  await compileUi(types, { check: false });
   await run(process.execPath, ['--test', join(repositoryRoot, 'tests', 'Ui', 'ui-guardrails.test.mjs')], { cwd: repositoryRoot });
 } catch (error) {
   process.stderr.write(`${error.stdout ?? ''}${error.stderr ?? ''}${error.message}\n`);

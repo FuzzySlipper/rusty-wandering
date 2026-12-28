@@ -7,6 +7,7 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using RustyWorlds.Developing;
 using EngineVoxelAddress = Rusty.Engine.VoxelAddress;
 using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
@@ -277,14 +278,14 @@ internal sealed class DebugRoomSession : IDisposable
     }
 
     /// <summary>Appends this room's 3D labels and zone boxes to the <c>debug.rooms</c> overlay layer.</summary>
-    internal void CollectOverlay(List<OverlayItem> items)
+    internal void CollectOverlay(Drawing on)
     {
         OverlayPlace world = new(OverlaySpace.World, 0, 0);
         foreach (DebugRoomMarker marker in blueprint.Markers)
         {
             Vector3 pos = new(marker.Position.X, OriginY + marker.Position.Y, marker.Position.Z);
-            items.Add(OverlayItem.Marker(world, pos, 0.18f, marker.Color, onTop: true));
-            items.Add(OverlayItem.Label(world, pos + new Vector3(0f, 0.35f, 0f), marker.Label, marker.Color, onTop: true));
+            on.Add(OverlayItem.Marker(world, pos, 0.18f, marker.Color, onTop: true));
+            on.Add(OverlayItem.Label(world, pos + new Vector3(0f, 0.35f, 0f), marker.Label, marker.Color, onTop: true));
         }
 
         foreach (DebugRoomZoneBox box in blueprint.ZoneBoxes)
@@ -293,13 +294,13 @@ internal sealed class DebugRoomSession : IDisposable
             Vector3 max = new(box.Max.X, OriginY + box.Max.Y, box.Max.Z);
             Vector3 centre = (min + max) * 0.5f;
             Vector3 halfExtents = (max - min) * 0.5f;
-            items.Add(OverlayItem.WireBox(world, centre, halfExtents, Quaternion.Identity, box.Color, onTop: false));
+            on.Add(OverlayItem.WireBox(world, centre, halfExtents, Quaternion.Identity, box.Color, onTop: false));
         }
 
         foreach (DebugRoomButton button in blueprint.Buttons)
         {
             Vector3 cap = ToSession(button.Position) + new Vector3(0f, ButtonPedestalHeight + 0.38f, 0f);
-            items.Add(OverlayItem.Label(world, cap, button.Label, button.CapColor, onTop: true));
+            on.Add(OverlayItem.Label(world, cap, button.Label, button.CapColor, onTop: true));
         }
     }
 

@@ -17,6 +17,7 @@ using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
+using RustyWorlds.Developing;
 using RustyWorlds.Land;
 
 const ulong TestWorldSeed = 19UL;
@@ -3109,42 +3110,40 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
             }
         }
 
-        List<OverlaySetRequest> captured = [];
-        DebugOverlayHost overlayHost = new(captured.Add);
+        List<(string Name, OverlayItem[] Items)> captured = [];
+        List<OverlaySetShowRequest> shown = [];
+        Overlays overlayHost = new(r => captured.Add((r.Name, r.Items.ToArray())), shown.Add);
         WorldTime overlayTime = trailTime!.Value;
         TrailFolk onTrail = new(new TownActors().Folk, people, Flat, _ => null, Dry);
-        foreach (IDebugOverlayLayer layer in PeopleDebugOverlays.CreateLayers(
-            () => sim, () => paths, (place, metres) => onTrail.PeopleNear(notables, TestWorldSeed, overlayTime, place, metres), Flat))
-        {
-            overlayHost.Register(layer);
-        }
+        overlayHost.Are(PeopleDebugOverlays.CreateLayers(
+            () => sim, () => paths, (place, metres) => onTrail.PeopleNear(notables, TestWorldSeed, overlayTime, place, metres), Flat, w => w - origin));
 
-        Check.Equal(4, overlayHost.RegisteredCount, "PeopleDebugOverlays registers 4 domain layers");
-        Check.That(overlayHost.Describe().All(d => d.Group == PeopleDebugOverlays.GroupName), "all 4 layers share group 'People'");
+        Check.Equal(4, overlayHost.Here.Count, "PeopleDebugOverlays registers 4 domain overlays on RustyWorlds.Developing.Overlays");
 
         // Enable actors, anchors, and nav centred on town arrival.
-        Check.That(overlayHost.TrySetEnabled(PeopleDebugOverlays.ActorsLayerName, true)
-            && overlayHost.TrySetEnabled(PeopleDebugOverlays.AnchorsLayerName, true)
-            && overlayHost.TrySetEnabled(PeopleDebugOverlays.NavLayerName, true),
+        Check.That(overlayHost.Switch(PeopleDebugOverlays.ActorsLayerName, true)
+            && overlayHost.Switch(PeopleDebugOverlays.AnchorsLayerName, true)
+            && overlayHost.Switch(PeopleDebugOverlays.NavLayerName, true),
             "actors, anchors, and nav layers enable cleanly");
-        overlayHost.Publish(new DebugOverlayContext(arrival, w => w - origin));
+        Check.Equal(3, shown.Count(s => s == new OverlaySetShowRequest(s.Name, true)), "enabling 3 overlays signals ShowOverlaySet(true) for each");
+        overlayHost.Draw("town", arrival, 1, fromWithin: false);
 
         Check.Equal(3, captured.Count, "3 enabled layers publish 3 OverlaySetRequests");
-        OverlaySetRequest actorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.ActorsLayerName);
-        OverlaySetRequest anchorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.AnchorsLayerName);
-        OverlaySetRequest navReq = captured.Single(r => r.Name == PeopleDebugOverlays.NavLayerName);
+        (string Name, OverlayItem[] Items) actorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.ActorsLayerName);
+        (string Name, OverlayItem[] Items) anchorsReq = captured.Single(r => r.Name == PeopleDebugOverlays.AnchorsLayerName);
+        (string Name, OverlayItem[] Items) navReq = captured.Single(r => r.Name == PeopleDebugOverlays.NavLayerName);
 
-        OverlayItem[] actorItems = actorsReq.Items.ToArray();
+        OverlayItem[] actorItems = actorsReq.Items;
         Check.That(actorItems.Length > 0 && actorItems.All(IsFiniteOverlay),
             $"people.actors emits finite beacons/routes/door badges (count={actorItems.Length})");
         Check.That(actorItems.Any(i => i.Shape == OverlayShape.Segment) && actorItems.Any(i => i.Shape == OverlayShape.Label),
             "people.actors emits segments (beacons/routes) and labels");
-        Check.That(anchorsReq.Items.Length >= sim.ActiveAnchors!.All.Count && anchorsReq.Items.ToArray().All(IsFiniteOverlay),
+        Check.That(anchorsReq.Items.Length >= sim.ActiveAnchors!.All.Count && anchorsReq.Items.All(IsFiniteOverlay),
             $"people.anchors emits finite geometry for all town anchors (items={anchorsReq.Items.Length})");
-        Check.That(anchorsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.WireBox),
+        Check.That(anchorsReq.Items.Any(i => i.Shape == OverlayShape.WireBox),
             "people.anchors distinguishes covered anchors with WireBox primitives");
 
-        OverlayItem[] navItems = navReq.Items.ToArray();
+        OverlayItem[] navItems = navReq.Items;
         TownNavOverlaySnapshot navSnap = nav.SampleNavOverlay(arrival, 16);
         Check.That(navItems.Length > 10 && navItems.All(IsFiniteOverlay),
             $"people.nav emits finite walkable/blocked cells from GridId 2000 (items={navItems.Length})");
@@ -3176,15 +3175,15 @@ Check.Section("PeopleDebugOverlays emits valid finite geometry for actors, ancho
 
         // Enable trails centred on the OnTrail explorer's interpolated world position.
         captured.Clear();
-        overlayHost.ClearEnabled();
+        overlayHost.AllOff();
         captured.Clear();
-        Check.That(overlayHost.TrySetEnabled(PeopleDebugOverlays.TrailsLayerName, true), "people.trails enables cleanly");
+        Check.That(overlayHost.Switch(PeopleDebugOverlays.TrailsLayerName, true), "people.trails enables cleanly");
         Vector3 trailFocus = new((float)trailPos!.Value.X, (float)PadHeight, (float)trailPos.Value.Z);
-        overlayHost.Publish(new DebugOverlayContext(trailFocus, w => w - trailFocus));
-        OverlaySetRequest trailsReq = captured.Single(r => r.Name == PeopleDebugOverlays.TrailsLayerName);
-        Check.That(trailsReq.Items.Length > 5 && trailsReq.Items.ToArray().All(IsFiniteOverlay),
+        overlayHost.Draw("trail", trailFocus, 1, fromWithin: false);
+        (string Name, OverlayItem[] Items) trailsReq = captured.Single(r => r.Name == PeopleDebugOverlays.TrailsLayerName);
+        Check.That(trailsReq.Items.Length > 5 && trailsReq.Items.All(IsFiniteOverlay),
             $"people.trails emits finite TrailPaths segments and traveller beacon (items={trailsReq.Items.Length})");
-        Check.That(trailsReq.Items.ToArray().Any(i => i.Shape == OverlayShape.Label && i.Text.Contains("on trail", StringComparison.Ordinal)),
+        Check.That(trailsReq.Items.Any(i => i.Shape == OverlayShape.Label && i.Text.Contains("on trail", StringComparison.Ordinal)),
             "people.trails labels active OnTrail traveller near focus");
     });
 });

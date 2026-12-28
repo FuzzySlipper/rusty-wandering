@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Weather;
+using RustyWorlds.Developing;
 
 namespace CraftSurvive.Game.Modules.World;
 
@@ -80,7 +81,7 @@ internal sealed record DebugStartHostHooks(
     Action<bool> SetSchematicClutterHidden,
     Action ClearPlayerInput,
     Action RestorePlayerCamera,
-    Func<DebugOverlayContext> CurrentOverlayContext,
+    Func<Vector3> FocusWorldPos,
     Action<string> OnLaunched,
     Func<string, bool>? EnterDebugRoom = null);
 
@@ -95,14 +96,14 @@ internal sealed class DebugStartLauncher
     private readonly StartupMenu startupMenu;
     private readonly SimulationTimeControl simulationTime;
     private readonly ObserverCamera observerCamera;
-    private readonly DebugOverlayHost debugOverlays;
+    private readonly Overlays debugOverlays;
     private readonly DebugStartHostHooks host;
 
     internal DebugStartLauncher(
         StartupMenu startupMenu,
         SimulationTimeControl simulationTime,
         ObserverCamera observerCamera,
-        DebugOverlayHost debugOverlays,
+        Overlays debugOverlays,
         DebugStartHostHooks host)
     {
         this.startupMenu = startupMenu ?? throw new ArgumentNullException(nameof(startupMenu));
@@ -163,15 +164,15 @@ internal sealed class DebugStartLauncher
         simulationTime.TrySetScale(plan.TimeScale);
         host.SyncSavePolicy();
 
-        // 4. Apply initial overlay layers from DebugOverlayHost.
-        debugOverlays.ClearEnabled();
+        // 4. Apply initial overlay layers on shared RustyWorlds.Developing.Overlays (#13098).
+        debugOverlays.AllOff();
         foreach (string layerName in plan.Overlays)
-            debugOverlays.TrySetEnabled(layerName, true);
+            debugOverlays.Switch(layerName, true);
 
         // 5. Apply initial camera posture (OverheadTown or FirstPerson), schematic clutter toggle, and neutral player input.
         if (plan.Preset.Camera == DebugStartCameraKind.OverheadTown && plan.Preset.DestinationKind == DebugStartDestinationKind.Town)
         {
-            Vector3 centre = targetTown?.CentreWorld ?? host.CurrentOverlayContext().FocusWorldPos;
+            Vector3 centre = targetTown?.CentreWorld ?? host.FocusWorldPos();
             float reach = targetTown?.ReachMetres ?? 64f;
             observerCamera.EnterOverheadTown(centre, reach);
             host.ClearPlayerInput();
@@ -186,7 +187,7 @@ internal sealed class DebugStartLauncher
         host.SetSchematicClutterHidden(plan.Schematic);
 
         startupMenu.NoteLaunched(plan, destinationSummary);
-        debugOverlays.Publish(host.CurrentOverlayContext());
+        debugOverlays.Draw(place: "", at: host.FocusWorldPos(), steps: 0, fromWithin: !observerCamera.Active);
         host.OnLaunched(plan.Preset.Label);
         return startupMenu.LastLaunchSummary;
     }

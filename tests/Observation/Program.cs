@@ -13,6 +13,8 @@ using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
+using RustyWorlds.Developing;
+using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
 
 if (args.Contains("--dump-ui-snapshot"))
 {
@@ -20,160 +22,193 @@ if (args.Contains("--dump-ui-snapshot"))
     return 0;
 }
 
-DebugOverlayContext SampleContext(Vector3 focus) => new(focus, w => w - focus);
-
-Check.Section("DebugOverlayHost registers layers cleanly, rejects invalid/duplicate names, and costs zero work when off (#11665)", () =>
+Check.Section("RustyWorlds.Developing.Overlays registers layers, costs zero work when off, and clears cleanly (#11665, #13098)", () =>
 {
     List<OverlaySetRequest> published = [];
-    DebugOverlayHost host = new(published.Add);
+    List<OverlaySetShowRequest> shown = [];
+    Overlays host = new(published.Add, shown.Add);
 
     int peopleCollects = 0;
+    int peopleOffs = 0;
     int creaturesCollects = 0;
-    DelegateDebugOverlayLayer peopleLayer = new(
+    TestOverlay peopleLayer = new(
         "people.actors",
-        "People",
         "Town resident beacons & routes",
-        (ctx, items) =>
+        on =>
         {
             peopleCollects++;
-            items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), ctx.WorldToLocal(ctx.FocusWorldPos), 0.35f, new Color(0.2f, 0.9f, 0.4f, 1f), true));
-        });
-    DelegateDebugOverlayLayer creaturesLayer = new(
+            on.Mark(Vector3.Zero, 0.35f, new Color(0.2f, 0.9f, 0.4f, 1f), true);
+        },
+        () => peopleOffs++);
+    TestOverlay creaturesLayer = new(
         "creatures.labels",
-        "Creatures",
         "Awake creature \"status\" labels",
-        (ctx, items) =>
+        on =>
         {
             creaturesCollects++;
-            items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), Vector3.UnitY, "mole idle", new Color(1f, 0.9f, 0.3f, 1f), true));
+            OverlayItem label = OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), Vector3.UnitY, "mole idle", new Color(1f, 0.9f, 0.3f, 1f), true);
+            on.Add(in label);
         });
 
-    host.Register(peopleLayer);
-    host.Register(creaturesLayer);
-    Check.Equal(2, host.RegisteredCount, "both layers register cleanly");
-    Check.Equal(0, host.EnabledCount, "newly registered layers default to disabled");
+    host.Are([peopleLayer, creaturesLayer]);
+    Check.Equal(2, host.Here.Count, "both layers register cleanly on shared Overlays");
+    Check.Equal(0, host.On.Count(), "newly registered layers default to off");
 
-    // Reject duplicate and blank names/groups.
-    Check.Throws<ArgumentException>(() => host.Register(peopleLayer), "duplicate layer registration must throw");
-    Check.Throws<ArgumentException>(() => new DelegateDebugOverlayLayer(" ", "People", "blank", (_, _) => { }), "blank layer name must throw");
-    Check.Throws<ArgumentException>(() => new DelegateDebugOverlayLayer("people.blank", " ", "blank", (_, _) => { }), "blank layer group must throw");
+    // Disabled layers incur zero Draw calls and zero Engine PublishOverlaySet calls.
+    host.Draw("overworld", new Vector3(10f, 5f, 20f), steps: 1, fromWithin: true);
+    Check.Equal(0, peopleCollects, "off people layer must not be drawn");
+    Check.Equal(0, creaturesCollects, "off creatures layer must not be drawn");
+    Check.Equal(0, published.Count, "Draw with zero on layers emits zero Engine calls");
 
-    // Disabled layers incur zero Collect calls and zero PublishOverlaySet calls.
-    host.Publish(SampleContext(new Vector3(10f, 5f, 20f)));
-    Check.Equal(0, peopleCollects, "disabled people layer must not be collected");
-    Check.Equal(0, creaturesCollects, "disabled creatures layer must not be collected");
-    Check.Equal(0, published.Count, "Publish with zero enabled layers must emit zero Engine calls");
+    // Enabling one layer draws and publishes ONLY that layer.
+    Check.That(!host.Switch("no.such.layer", true), "unknown layer returns false");
+    Check.That(host.Switch("people.actors", true), "known layer switches on cleanly");
+    Check.That(host.On.Contains("people.actors") && !host.On.Contains("creatures.labels"), "toggle state tracks each layer independently");
+    Check.That(shown.Contains(new OverlaySetShowRequest("people.actors", true)), "switching on emits ShowOverlaySet(true)");
 
-    // Enabling one layer collects and publishes ONLY that layer.
-    Check.That(!host.TrySetEnabled("no.such.layer", true), "unknown layer returns false");
-    Check.That(host.TrySetEnabled("people.actors", true), "known layer enables cleanly");
-    Check.That(host.IsEnabled("people.actors") && !host.IsEnabled("creatures.labels"), "toggle state tracks each layer independently");
-
-    host.Publish(SampleContext(new Vector3(10f, 5f, 20f)));
-    Check.Equal(1, peopleCollects, "enabled layer is collected once per Publish");
-    Check.Equal(0, creaturesCollects, "other disabled layer remains uncollected");
+    host.Draw("overworld", new Vector3(10f, 5f, 20f), steps: 1, fromWithin: true);
+    Check.Equal(1, peopleCollects, "enabled layer is drawn once per Draw");
+    Check.Equal(0, creaturesCollects, "other disabled layer remains undrawn");
     Check.Equal(1, published.Count, "only enabled layer publishes to Engine");
     Check.Equal("people.actors", published[0].Name, "published set uses layer's stable name");
     Check.Equal(1, published[0].Items.Length, "published set carries collected overlay items");
 
-    // Disabling immediately publishes an empty set so stale items disappear even while paused.
-    published.Clear();
-    Check.That(host.TrySetEnabled("people.actors", false), "disabling enabled layer succeeds");
-    Check.Equal(1, published.Count, "disabling an active layer immediately emits an empty overlay set");
-    Check.Equal("people.actors", published[0].Name, "empty clearing set matches disabled layer name");
-    Check.Equal(0, published[0].Items.Length, "clearing set carries zero items");
+    // Switching off notifies Off() and hides the Engine overlay set immediately.
+    shown.Clear();
+    Check.That(host.Switch("people.actors", false), "switching off enabled layer succeeds");
+    Check.Equal(1, peopleOffs, "switching off invokes IOverlay.Off()");
+    Check.That(shown.Contains(new OverlaySetShowRequest("people.actors", false)), "switching off emits ShowOverlaySet(false)");
 
-    // Disabling an already-disabled layer is a no-op (no redundant Engine clear).
-    published.Clear();
-    Check.That(host.TrySetEnabled("people.actors", false), "idempotent disable succeeds");
-    Check.Equal(0, published.Count, "disabling an already-off layer does not emit redundant Engine calls");
-
-    // Unregistering an enabled layer clears it immediately; UnregisterAll clears every remaining active layer.
-    host.TrySetEnabled("people.actors", true);
-    host.TrySetEnabled("creatures.labels", true);
-    published.Clear();
-    Check.That(host.Unregister("people.actors"), "unregister removes known layer");
-    Check.Equal(1, published.Count, "unregistering an enabled layer emits its empty clearing set");
-    Check.Equal("people.actors", published[0].Name, "unregister clearing set names removed layer");
-    Check.Equal(0, published[0].Items.Length, "unregister clearing set is empty");
-    Check.Equal(1, host.RegisteredCount, "remaining layer stays registered");
-
-    published.Clear();
-    host.UnregisterAll();
-    Check.Equal(1, published.Count, "UnregisterAll clears remaining enabled layer");
-    Check.Equal("creatures.labels", published[0].Name, "UnregisterAll clears creatures.labels");
-    Check.Equal(0, host.RegisteredCount, "UnregisterAll leaves registry empty");
-    Check.Equal(0, host.EnabledCount, "UnregisterAll leaves zero enabled layers");
+    // AllOff turns off every remaining active layer cleanly.
+    host.Switch("people.actors", true);
+    host.Switch("creatures.labels", true);
+    shown.Clear();
+    host.AllOff();
+    Check.Equal(0, host.On.Count(), "AllOff leaves zero enabled layers");
+    Check.Equal(2, peopleOffs, "AllOff invokes IOverlay.Off() on active layers");
+    Check.That(shown.Contains(new OverlaySetShowRequest("people.actors", false))
+        && shown.Contains(new OverlaySetShowRequest("creatures.labels", false)),
+        "AllOff hides every previously enabled overlay set");
 });
 
-Check.Section("DebugOverlayDebugModule exposes JSON catalog, immediate paused publish, and clear commands (#11665)", () =>
+Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared DeveloperPages + Timings (#13098)", () =>
 {
     List<OverlaySetRequest> published = [];
-    DebugOverlayHost host = new(published.Add);
-    host.Register(new DelegateDebugOverlayLayer("creatures.labels", "Creatures", "Creature \"status\" labels",
-        (_, items) => items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), Vector3.Zero, "test", new Color(1, 1, 1, 1), true))));
-    host.Register(new DelegateDebugOverlayLayer("people.actors", "People", "Resident beacons",
-        (_, items) => items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), Vector3.Zero, 0.25f, new Color(0, 1, 0, 1), true))));
+    List<OverlaySetShowRequest> shown = [];
+    Overlays host = new(published.Add, shown.Add);
+    host.Are([
+        new TestOverlay("creatures.labels", "Creature \"status\" labels", on => on.Mark(Vector3.Zero, 0.25f, new Color(1, 1, 1, 1), true)),
+        new TestOverlay("people.actors", "Resident beacons", on => on.Mark(Vector3.Zero, 0.25f, new Color(0, 1, 0, 1), true)),
+        new TestOverlay("debug.rooms", "Room labels", _ => { }),
+    ]);
+    host.Switch("creatures.labels", true);
 
-    DebugOverlayDebugModule module = new(host, () => SampleContext(Vector3.Zero));
+    // DescribeOverlaysJson emits valid escaped JSON preserving registration order, domain groups, and toggle state.
+    using (JsonDocument doc = JsonDocument.Parse(WanderingDeveloperPages.DescribeOverlaysJson(host)))
+    {
+        JsonElement sets = doc.RootElement.GetProperty("sets");
+        Check.Equal(3, sets.GetArrayLength(), "JSON catalog lists all 3 registered layers");
+        Check.Equal("creatures.labels", sets[0].GetProperty("name").GetString(), "first set preserves registration order");
+        Check.Equal("Creatures", sets[0].GetProperty("group").GetString(), "creatures.* maps to Creatures group");
+        Check.Equal("Creature \"status\" labels", sets[0].GetProperty("description").GetString(), "description with quotes escapes cleanly");
+        Check.That(sets[0].GetProperty("on").GetBoolean(), "enabled layer reports on=true");
+        Check.Equal("People", sets[1].GetProperty("group").GetString(), "people.* maps to People group");
+        Check.That(!sets[1].GetProperty("on").GetBoolean(), "disabled layer reports on=false");
+        Check.Equal("Debug Rooms", sets[2].GetProperty("group").GetString(), "debug.* maps to Debug Rooms group");
+    }
 
-    // Toggle on via command publishes immediately via immediateContext (works even when simulation is paused).
-    DebugCommandResult onRes = module.On("creatures.labels");
-    Check.That(onRes.Succeeded, "debug.overlay.on succeeds for registered layer");
-    Check.Equal(1, published.Count, "debug.overlay.on immediately publishes layer when context is available");
-    Check.Equal("creatures.labels", published[0].Name, "immediate publish targets toggled layer");
-    Check.Equal(1, published[0].Items.Length, "immediate publish includes layer's items");
+    // Shared Timings starts off (zero overhead) and records named Part spans once switched on via SlowDebugModule.
+    Timings timings = new(() => "overworld");
+    SlowDebugModule slowDebug = new(timings);
+    Part samplePart = new("observation.sample");
+    ProductUpdateFacts facts = default(ProductUpdateFacts) with { SimulationStep = 1, AdmittedStepCount = 1, HostElapsedSeconds = 0.016 };
+    Check.That(!timings.IsOn, "Timings defaults to off for zero normal-play overhead");
+    using (Timings.Update skipped = timings.Begin(in facts))
+    {
+        using (samplePart.Time())
+        {
+            _ = Math.Sqrt(144.0);
+        }
+    }
+    Check.Equal(0, timings.Updates, "Timings records nothing while off");
 
-    // Unknown layer returns InvalidArguments cleanly.
-    DebugCommandResult badOn = module.On("missing.layer");
-    Check.Equal(DebugCommandStatus.InvalidArguments, badOn.Status, "debug.overlay.on rejects unknown layer with InvalidArguments");
-    DebugCommandResult badOff = module.Off("missing.layer");
-    Check.Equal(DebugCommandStatus.InvalidArguments, badOff.Status, "debug.overlay.off rejects unknown layer with InvalidArguments");
+    Check.That(slowDebug.On().Succeeded && timings.IsOn, "slow.on switches Timings on");
+    using (Timings.Update timed = timings.Begin(in facts))
+    {
+        using (samplePart.Time())
+        {
+            _ = Math.Sqrt(144.0);
+        }
+    }
+    Check.Equal(1, timings.Updates, "Timings records completed updates while on");
+    Check.That(timings.Parts().Any(p => p.Path.SequenceEqual(["observation.sample"])), "Timings tracks named Part spans");
+    Check.That(slowDebug.Parts().Succeeded && slowDebug.Parts().Message.Contains("observation.sample", StringComparison.Ordinal),
+        "slow.parts reports named Part span");
+    Check.That(slowDebug.Data().Succeeded, "slow.data returns JSON telemetry cleanly");
+    Check.That(slowDebug.Off().Succeeded && !timings.IsOn, "slow.off switches Timings back off");
 
-    // debug.overlays emits valid escaped JSON preserving registration order and toggle state.
-    DebugCommandResult listRes = module.List();
-    Check.That(listRes.Succeeded, "debug.overlays succeeds");
-    using JsonDocument doc = JsonDocument.Parse(listRes.Message);
-    JsonElement sets = doc.RootElement.GetProperty("sets");
-    Check.Equal(2, sets.GetArrayLength(), "JSON catalog lists both registered layers");
-    Check.Equal("creatures.labels", sets[0].GetProperty("name").GetString(), "first set preserves registration order");
-    Check.Equal("Creatures", sets[0].GetProperty("group").GetString(), "group is serialized");
-    Check.Equal("Creature \"status\" labels", sets[0].GetProperty("description").GetString(), "description with quotes escapes cleanly");
-    Check.That(sets[0].GetProperty("on").GetBoolean(), "enabled layer reports on=true");
-    Check.Equal("people.actors", sets[1].GetProperty("name").GetString(), "second set preserves registration order");
-    Check.That(!sets[1].GetProperty("on").GetBoolean(), "disabled layer reports on=false");
+    // WanderingDeveloperPages builds all 5 expected DeveloperPages and serves valid menu.list / menu.data JSON.
+    DeveloperObserveSnapshot snapshot = new(
+        WorldBuilt: true,
+        CameraMode: ObserverCameraMode.OverheadTown,
+        Schematic: false,
+        TimeScale: 15d,
+        WeatherPreset: "clear",
+        ClockSummary: "day=2 06:00",
+        ObserverSummary: "mode=OverheadTown",
+        ActiveTownSummary: "town=Port Lee",
+        ActiveDebugRoom: "",
+        AutosaveSummary: "autosave=on",
+        Residents: [new DeveloperResidentRow("abcd1234", "Margot Thibodeau", Followed: true)]);
+    IReadOnlyList<DeveloperPage> pages = WanderingDeveloperPages.CreatePages(host, timings, () => snapshot);
+    Check.Equal(5, pages.Count, "WanderingDeveloperPages creates 5 developer pages");
+    Check.That(pages.Select(p => p.Name).SequenceEqual(["overlays", "observe", "starts", "saving", "slow"]),
+        $"developer pages keep expected tab order ({string.Join(", ", pages.Select(p => p.Name))})");
 
-    // debug.overlay.clear disables active overlays and publishes empty sets.
-    module.On("people.actors");
-    published.Clear();
-    DebugCommandResult clearRes = module.Clear();
-    Check.That(clearRes.Succeeded, "debug.overlay.clear succeeds");
-    Check.Equal(2, published.Count, "debug.overlay.clear emits empty clearing sets for both enabled layers");
-    Check.That(published.All(req => req.Items.Length == 0), "every clearing set has zero items");
-    Check.Equal(0, host.EnabledCount, "host reports zero enabled layers after clear");
+    OverlaysDebugModule overlaysDebug = new(host);
+    Check.That(overlaysDebug.List().Succeeded && overlaysDebug.List().Message.Contains("creatures.labels", StringComparison.Ordinal),
+        "overlays.list reports registered overlays");
+    Check.That(overlaysDebug.On("people.actors").Succeeded && host.On.Contains("people.actors"), "overlays.on enables named overlay");
+    Check.That(overlaysDebug.Off("all").Succeeded && !host.On.Any(), "overlays.off all disables all active overlays");
+
+    WorldsMenuDebugModule menuDebug = new(() => pages);
+    Check.That(menuDebug.List().Succeeded && menuDebug.List().Message.Contains("observe", StringComparison.Ordinal),
+        "menu.list lists developer menu pages");
+    foreach (string pageName in new[] { "overlays", "observe", "starts", "saving", "slow" })
+    {
+        DebugCommandResult pageRes = menuDebug.Data(pageName);
+        Check.That(pageRes.Succeeded, $"menu.data '{pageName}' succeeds");
+        using JsonDocument pageDoc = JsonDocument.Parse(pageRes.Message);
+        Check.Equal(pageName, pageDoc.RootElement.GetProperty("page").GetString(), $"menu.data returns requested page '{pageName}'");
+        Check.That(pageDoc.RootElement.GetProperty("lines").GetArrayLength() > 0, $"page '{pageName}' renders non-empty developer lines");
+    }
 });
 
-Check.Section("DebugOverlayHost publishes real OverlayItems through EngineTestHost cleanly (#11665)", () =>
+Check.Section("RustyWorlds.Developing.Overlays publishes real OverlayItems through EngineTestHost cleanly (#11665, #13098)", () =>
 {
     using EngineTestHost host = EngineTestHost.Create();
     host.Call(engine =>
     {
-        DebugOverlayHost overlays = new(engine);
-        overlays.Register(new DelegateDebugOverlayLayer("observation.smoke", "Observation", "EngineTestHost smoke primitives", (ctx, items) =>
+        Overlays overlays = new(engine.Graphics.PublishOverlaySet, engine.Graphics.ShowOverlaySet);
+        overlays.Are([new TestOverlay("observation.smoke", "EngineTestHost smoke primitives", on =>
         {
-            Vector3 p = ctx.WorldToLocal(ctx.FocusWorldPos);
+            Vector3 p = Vector3.Zero;
             OverlayPlace world = new(OverlaySpace.World, 0, 0);
-            items.Add(OverlayItem.Marker(world, p, 0.3f, new Color(0.2f, 0.9f, 0.4f, 1f), true));
-            items.Add(OverlayItem.Segment(world, p, p + new Vector3(2f, 0f, 0f), new Color(0.3f, 0.8f, 1f, 1f), true));
-            items.Add(OverlayItem.WireBox(world, p + Vector3.UnitY, new Vector3(0.4f, 0.9f, 0.4f), Quaternion.Identity, new Color(1f, 0.8f, 0.2f, 1f), true));
-            items.Add(OverlayItem.Label(world, p + new Vector3(0f, 2f, 0f), "smoke", new Color(1f, 1f, 1f, 1f), true));
-        }));
+            on.Mark(p, 0.3f, new Color(0.2f, 0.9f, 0.4f, 1f), true);
+            OverlayItem seg = OverlayItem.Segment(world, p, p + new Vector3(2f, 0f, 0f), new Color(0.3f, 0.8f, 1f, 1f), true);
+            OverlayItem box = OverlayItem.WireBox(world, p + Vector3.UnitY, new Vector3(0.4f, 0.9f, 0.4f), Quaternion.Identity, new Color(1f, 0.8f, 0.2f, 1f), true);
+            OverlayItem lbl = OverlayItem.Label(world, p + new Vector3(0f, 2f, 0f), "smoke", new Color(1f, 1f, 1f, 1f), true);
+            on.Add(in seg);
+            on.Add(in box);
+            on.Add(in lbl);
+        })]);
 
-        Check.That(overlays.TrySetEnabled("observation.smoke", true), "smoke layer enables on EngineTestHost");
-        overlays.Publish(SampleContext(new Vector3(100f, 12f, -50f)));
-        Check.Equal(1, overlays.EnabledCount, "smoke layer stays enabled after publish");
-        overlays.UnregisterAll();
-        Check.Equal(0, overlays.RegisteredCount, "UnregisterAll cleans up Engine overlay set cleanly");
+        Check.That(overlays.Switch("observation.smoke", true), "smoke layer enables on EngineTestHost");
+        overlays.Draw("overworld", new Vector3(100f, 12f, -50f), steps: 1, fromWithin: true);
+        Check.Equal(1, overlays.On.Count(), "smoke layer stays enabled after draw");
+        overlays.AllOff();
+        overlays.Are();
+        Check.Equal(0, overlays.Here.Count, "Are() cleans up registered overlays cleanly");
     });
 });
 
@@ -451,9 +486,11 @@ Check.Section("StartupMenu boots on Title, resolves DebugStartPresets, and publi
     Check.Throws<FormatException>(() => menu.ResolveLaunch(StartupMenu.PortLeeWalkId, new DebugStartLaunchOptions(TimeScale: 99d)), "scale > 60 rejected");
 
     // ProductUiProjection publishes menuTitle, menuHasWorld, menuDebugStarts, and menuOverlayLayers cleanly.
-    DebugOverlayHost overlayHost = new(_ => { });
-    overlayHost.Register(new DelegateDebugOverlayLayer("people.actors", "People", "Actor beacons", (_, _) => { }));
-    overlayHost.Register(new DelegateDebugOverlayLayer("people.anchors", "People", "Town anchors", (_, _) => { }));
+    Overlays overlayHost = new(_ => { }, _ => { });
+    overlayHost.Are([
+        new TestOverlay("people.actors", "Actor beacons", _ => { }),
+        new TestOverlay("people.anchors", "Town anchors", _ => { }),
+    ]);
     UiValue projected = ProductUiProjection.Create(
         sceneFacts: null, player: null, discovery: null, actions: null, conditions: null, survival: null, inventory: null, dungeon: null,
         menu: new GameMenuUiFacts(
@@ -462,7 +499,7 @@ Check.Section("StartupMenu boots on Title, resolves DebugStartPresets, and publi
             OnTitle: menu.OnTitle,
             HasWorld: true,
             DebugStartsJson: menu.DescribePresetsJson(),
-            OverlayLayersJson: overlayHost.DescribeJson()));
+            OverlayLayersJson: WanderingDeveloperPages.DescribeOverlaysJson(overlayHost)));
 
     Dictionary<string, double> numFields = [];
     Dictionary<string, string> strFields = [];
@@ -497,11 +534,11 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
         using ProductStore store = new(engine);
         using ObserverCamera observer = new(engine, w => w);
         List<OverlaySetRequest> publishedOverlays = [];
-        DebugOverlayHost overlays = new(publishedOverlays.Add);
-        overlays.Register(new DelegateDebugOverlayLayer("people.actors", "People", "Resident beacons",
-            (ctx, items) => items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), ctx.WorldToLocal(ctx.FocusWorldPos), 0.3f, new Color(0.2f, 0.9f, 0.4f, 1f), true))));
-        overlays.Register(new DelegateDebugOverlayLayer("people.anchors", "People", "Town anchors",
-            (ctx, items) => items.Add(OverlayItem.Marker(new OverlayPlace(OverlaySpace.World, 0, 0), ctx.WorldToLocal(ctx.FocusWorldPos), 0.3f, new Color(0.9f, 0.8f, 0.2f, 1f), true))));
+        Overlays overlays = new(publishedOverlays.Add, _ => { });
+        overlays.Are([
+            new TestOverlay("people.actors", "Resident beacons", on => on.Mark(on.At, 0.3f, new Color(0.2f, 0.9f, 0.4f, 1f), true)),
+            new TestOverlay("people.anchors", "Town anchors", on => on.Mark(on.At, 0.3f, new Color(0.9f, 0.8f, 0.2f, 1f), true)),
+        ]);
 
         bool inDungeon = false;
         bool inLandscapeStudy = false;
@@ -551,10 +588,10 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
                 SetSchematicClutterHidden: hidden => schematicClutterHidden = hidden,
                 ClearPlayerInput: () => clearPlayerInputCalls++,
                 RestorePlayerCamera: () => playerCamRestores++,
-                CurrentOverlayContext: () => new DebugOverlayContext(observer.FocusWorldPos, w => w),
+                FocusWorldPos: () => observer.FocusWorldPos,
                 OnLaunched: _ => onLaunchedCalls++));
 
-        MenuDebugModule debug = new(
+        CraftSurvive.Game.Modules.World.MenuDebugModule debug = new(
             pause: _ => "paused=False",
             title: state => state switch
             {
@@ -597,7 +634,7 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
         Check.Equal(WeatherOverridePreset.HeavyRain, time.WeatherPreset, "heavy-rain override applied");
         Check.That(appliedWeather is { Precipitation: >= 0.75 }, "ApplyWeatherOverride received continuous heavy-rain channels");
         Check.That(time.ShouldSuppressSaves && store.DiagnosticSavesSuppressed, "diagnostic save suppression synced to ProductStore");
-        Check.That(overlays.IsEnabled("people.actors") && overlays.IsEnabled("people.anchors"), "preset default overlays enabled");
+        Check.That(overlays.On.Contains("people.actors") && overlays.On.Contains("people.anchors"), "preset default overlays enabled");
         Check.Equal(2, publishedOverlays.Count, "enabled overlays published immediately");
         Check.That(clearPlayerInputCalls >= 1 && closeTransientCalls >= 1, "transient surfaces closed and anchored player input cleared");
 
@@ -614,7 +651,7 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
         Check.Equal(ObserverCameraMode.Off, observer.Mode, "first-person preset disables observer camera");
         Check.Equal(1, playerCamRestores, "player camera restored on first-person preset");
         Check.That(!observer.Schematic && !schematicClutterHidden, "schematic clutter restored to false");
-        Check.Equal(0, overlays.EnabledCount, "first-person study clears previous overlays");
+        Check.Equal(0, overlays.On.Count(), "first-person study clears previous overlays");
         Check.Equal(1d, time.Scale, "time scale restored to 1x preset default");
 
         // 3. Ordinary overworld study launch (not in a dungeon or study): does not call LeaveSeparateSpace redundantly.
@@ -651,7 +688,7 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
         Check.Equal(WeatherOverridePreset.Clear, time.WeatherPreset, "6-arg launch applies weather");
         Check.Equal(1d, time.Scale, "6-arg launch applies scale");
         Check.That(!observer.Schematic, "6-arg launch applies schematic off");
-        Check.Equal(0, overlays.EnabledCount, "6-arg launch with overlays=none clears overlays");
+        Check.Equal(0, overlays.On.Count(), "6-arg launch with overlays=none clears overlays");
 
         // '-' placeholder keeps preset defaults without needing empty quotes on the command line.
         Check.That(DebugCommandLine.TryTokenize($"debug.start.launch {StartupMenu.PortLeeObserverId} - - - - -", out string[] dashTokens, out _)
@@ -662,7 +699,7 @@ Check.Section("Production DebugStartLauncher applies destination, camera, overla
         Check.Equal(WeatherOverridePreset.Auto, time.WeatherPreset, "'-' placeholder keeps default weather");
         Check.Equal(15d, time.Scale, "'-' placeholder keeps default 15x scale");
         Check.That(!observer.Schematic, "'-' placeholder keeps default schematic off");
-        Check.That(overlays.IsEnabled("people.actors") && overlays.IsEnabled("people.anchors"), "'-' placeholder keeps default overlays");
+        Check.That(overlays.On.Contains("people.actors") && overlays.On.Contains("people.anchors"), "'-' placeholder keeps default overlays");
 
         // C# optional-parameter defaults remain usable directly and ready when ProductGenerator adds optional-param dispatch.
         DebugCommandResult defaultArgs = debug.LaunchDebugStart(StartupMenu.PortLeeWalkId);
@@ -811,8 +848,8 @@ Check.Section("DebugRoomCatalog blueprints, StartupMenu Debug Rooms integration,
     {
         SimulationTimeControl time = new();
         using ObserverCamera observer = new(engine, w => w);
-        DebugOverlayHost overlays = new(_ => { });
-        overlays.Register(new DelegateDebugOverlayLayer("debug.rooms", "Debug Rooms", "Room labels", (_, _) => { }));
+        Overlays overlays = new(_ => { }, _ => { });
+        overlays.Are([new TestOverlay("debug.rooms", "Room labels", _ => { })]);
         string? enteredRoom = null;
         bool allowEnter = true;
         DebugStartLauncher launcher = new(
@@ -829,7 +866,7 @@ Check.Section("DebugRoomCatalog blueprints, StartupMenu Debug Rooms integration,
                 SetSchematicClutterHidden: _ => { },
                 ClearPlayerInput: () => { },
                 RestorePlayerCamera: () => { },
-                CurrentOverlayContext: () => new DebugOverlayContext(Vector3.Zero, w => w),
+                FocusWorldPos: () => Vector3.Zero,
                 OnLaunched: _ => { },
                 EnterDebugRoom: id =>
                 {
@@ -841,7 +878,7 @@ Check.Section("DebugRoomCatalog blueprints, StartupMenu Debug Rooms integration,
         string launched = launcher.Execute(roomPlan);
         Check.Equal(DebugRoomCatalog.HardnessLabId, enteredRoom, "DebugStartLauncher invokes EnterDebugRoom");
         Check.That(launched.Contains("dest=room:hardness-lab", StringComparison.Ordinal), $"launch summary records room destination ({launched})");
-        Check.That(overlays.IsEnabled("debug.rooms"), "debug.rooms overlay enabled on room launch");
+        Check.That(overlays.On.Contains("debug.rooms"), "debug.rooms overlay enabled on room launch");
         Check.That(!menu.OnTitle, "menu enters Playing after DebugRoom launch");
 
         // Coherent failure check when EnterDebugRoom refuses.
@@ -862,7 +899,7 @@ Check.Section("DebugRoomCatalog blueprints, StartupMenu Debug Rooms integration,
             },
             discovery: null, actions: null, conditions: null, survival: null, inventory: null, dungeon: null,
             menu: new GameMenuUiFacts(Paused: true, QuitAvailable: false, OnTitle: false, HasWorld: true,
-                DebugStartsJson: menu.DescribePresetsJson(), OverlayLayersJson: overlays.DescribeJson(), ActiveDebugRoom: DebugRoomCatalog.HardnessLabId));
+                DebugStartsJson: menu.DescribePresetsJson(), OverlayLayersJson: WanderingDeveloperPages.DescribeOverlaysJson(overlays), ActiveDebugRoom: DebugRoomCatalog.HardnessLabId));
         Dictionary<string, string> strFields = [];
         Dictionary<string, double> numFields = [];
         ReadOnlySpan<StructuredValueNode> nodes = projected.Nodes.Span;
@@ -1735,4 +1772,12 @@ sealed class TickTimerProbeModule(double expectedFixedDt) : IProductModule
             TimerFiredAtStep = step.Step;
         }
     }
+}
+
+sealed class TestOverlay(string name, string shows, Action<Drawing> draw, Action? onOff = null) : IOverlay
+{
+    public string Name { get; } = name;
+    public string Shows { get; } = shows;
+    public void Draw(Drawing on) => draw(on);
+    public void Off() => onOff?.Invoke();
 }

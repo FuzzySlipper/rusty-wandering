@@ -24,6 +24,8 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.Towns;
+using RustyWorlds.Developing;
+using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
 
 namespace CraftSurvive.Game;
 
@@ -117,7 +119,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>First-person melee combat, headless Parahuman held-weapon arms, and debug-room console buttons.</summary>
     private CombatModule combat = null!;
     private readonly EntityStoreDebugModule entityDebug = new();
-    private readonly DebugOverlayHost debugOverlays;
+    private readonly Overlays debugOverlays;
+    private readonly Timings updateTimings;
     private readonly ObserverCamera observerCamera;
     private readonly SimulationTimeControl simulationTime = new();
     private readonly CraftDebugModule productDebug;
@@ -174,7 +177,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ArgumentNullException.ThrowIfNull(context);
         this.context = context;
         engine = context.Engine;
-        debugOverlays = new DebugOverlayHost(engine);
+        debugOverlays = new Overlays(engine.Graphics);
+        updateTimings = new Timings(CurrentTimingWhere);
         observerCamera = new ObserverCamera(engine, world => frame.ToLocal(world));
         store = new ProductStore(context.Engine);
         ui = new ProductUiPublisher(context.Engine);
@@ -547,13 +551,92 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         (int steps, double applied) = simulationDriver.StepExplicit(simSeconds);
         SyncTownPeoplePresence();
         PublishAppearanceSnapshot();
-        debugOverlays.Publish(CurrentOverlayContext());
+        DrawDebugOverlays(steps);
         return (steps, applied);
     }
 
-    private DebugOverlayContext CurrentOverlayContext() =>
-        new(observerCamera.Active ? observerCamera.FocusWorldPos : player.WorldFeetPosition,
-            world => worldBuilt && player.InSeparateSpace ? world : frame.ToLocal(world));
+    private static readonly Part PlayerTimingPart = new("player");
+    private static readonly Part ActionsTimingPart = new("actions");
+    private static readonly Part SimulationTimingPart = new("simulation");
+    private static readonly Part InteractionTimingPart = new("interaction");
+    private static readonly Part TerrainTimingPart = new("terrain");
+    private static readonly Part SnapshotTimingPart = new("snapshot");
+
+    private System.Numerics.Vector3 CurrentFocusWorldPos() =>
+        worldBuilt
+            ? (observerCamera.Active ? observerCamera.FocusWorldPos : player.WorldFeetPosition)
+            : System.Numerics.Vector3.Zero;
+
+    private System.Numerics.Vector3 CurrentWorldToLocal(System.Numerics.Vector3 world) =>
+        worldBuilt && player.InSeparateSpace ? world : frame.ToLocal(world);
+
+    private void DrawDebugOverlays(int steps = 0)
+    {
+        if (!worldBuilt) return;
+        debugOverlays.Draw(CurrentTimingWhere(), CurrentFocusWorldPos(), steps, fromWithin: !observerCamera.Active);
+    }
+
+    private string CurrentTimingWhere() =>
+        !worldBuilt ? "no world"
+        : OnTitle ? "title"
+        : mapOpen ? "map"
+        : town.Open ? "town"
+        : player.ActiveDebugRoom is DebugRoomSession room ? $"room:{room.Spec.Id}"
+        : dungeons.ActiveSpace is not null ? "dungeon"
+        : townPresence?.Site is TownSite site ? $"town:{site.Key}"
+        : "overworld";
+
+    private IReadOnlyList<DeveloperPage> BuildDeveloperPages() =>
+        WanderingDeveloperPages.CreatePages(debugOverlays, updateTimings, ReadDeveloperObserveSnapshot);
+
+    private DeveloperObserveSnapshot ReadDeveloperObserveSnapshot()
+    {
+        if (!worldBuilt)
+        {
+            return new DeveloperObserveSnapshot(
+                WorldBuilt: false,
+                CameraMode: observerCamera.Mode,
+                Schematic: observerCamera.Schematic,
+                TimeScale: simulationTime.Scale,
+                WeatherPreset: SimulationTimeControl.PresetToken(simulationTime.WeatherPreset),
+                ClockSummary: "no world",
+                ObserverSummary: observerCamera.Readout(),
+                ActiveTownSummary: "active=none",
+                ActiveDebugRoom: string.Empty,
+                AutosaveSummary: "no world",
+                Residents: []);
+        }
+
+        List<DeveloperResidentRow> residents = [];
+        if (townPeople is not null)
+        {
+            string? followedId = observerCamera.Mode == ObserverCameraMode.Follow ? observerCamera.FollowTargetId : null;
+            foreach (Modules.People.ActiveTownPersonSnapshot snap in townPeople.AllPeople())
+            {
+                string hex = snap.Person.Id.ShortHex;
+                residents.Add(new DeveloperResidentRow(
+                    hex,
+                    $"{snap.Person.FullName} · {snap.State} [{snap.Activity}]",
+                    followedId is not null && string.Equals(followedId, hex, StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        string activeTownSummary = townPeople is not null
+            ? townPeople.LiveReadout("summary").Split('\n', 2)[0]
+            : "active=none";
+        return new DeveloperObserveSnapshot(
+            WorldBuilt: true,
+            CameraMode: observerCamera.Mode,
+            Schematic: observerCamera.Schematic,
+            TimeScale: simulationTime.Scale,
+            WeatherPreset: SimulationTimeControl.PresetToken(simulationTime.WeatherPreset),
+            ClockSummary: simulationTime.Readout(conditions.Time),
+            ObserverSummary: observerCamera.Readout(),
+            ActiveTownSummary: activeTownSummary,
+            ActiveDebugRoom: player.ActiveDebugRoom?.Spec.Id ?? string.Empty,
+            AutosaveSummary: autosave?.Readout() ?? "none",
+            Residents: residents);
+    }
 
     private (System.Numerics.Vector3 CentreWorld, float ReachMetres)? ActiveTownBounds()
     {
@@ -615,24 +698,25 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void RegisterWorldDebugOverlays()
     {
-        debugOverlays.UnregisterAll();
         creatures.BindOverlayToggle((name, on) =>
         {
-            debugOverlays.TrySetEnabled(name, on);
-            if (on && worldBuilt) debugOverlays.PublishLayer(name, CurrentOverlayContext());
+            debugOverlays.Switch(name, on);
+            if (on && worldBuilt) DrawDebugOverlays();
         });
-        debugOverlays.Register(creatures.LabelsOverlay);
-        debugOverlays.Register(new DelegateDebugOverlayLayer(
-            "debug.rooms",
-            "Debug Rooms",
-            "Labels and zone outlines inside artificial debug testing rooms.",
-            (_, items) =>
-            {
-                if (worldBuilt && player.ActiveDebugRoom is DebugRoomSession room)
-                    room.CollectOverlay(items);
-            }));
-        foreach (IDebugOverlayLayer layer in CreatePeopleDebugOverlays())
-            debugOverlays.Register(layer);
+        List<IOverlay> overlays =
+        [
+            creatures.LabelsOverlay,
+            new Overlay(
+                "debug.rooms",
+                "Labels and zone outlines inside artificial debug testing rooms.",
+                on =>
+                {
+                    if (worldBuilt && player.ActiveDebugRoom is DebugRoomSession room)
+                        room.CollectOverlay(on);
+                }),
+            .. CreatePeopleDebugOverlays(),
+        ];
+        debugOverlays.Are(overlays);
         if (lifecycle == ProductLifecycleState.Running)
             PublishMenu();
     }
@@ -779,7 +863,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         weather.SetDiagnosticOverride(null);
         observerCamera.Reset(() => player.ActivateCamera());
         terrain.SetSchematicClutterHidden(false);
-        debugOverlays.UnregisterAll();
+        debugOverlays.Are();
+        debugOverlays.AllOff();
         ReleaseTowns();
         creatureStyle.Clear();
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
@@ -819,7 +904,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             view => worldBuilt ? MapViewReadout(view) : "no world")));
         RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown,
             (site, service) => ResolveServiceKeeper(site, service)?.FullName ?? townContent.Services[service].Role)));
-        RequireRegistration(registrar.Register(new MenuDebugModule(
+        RequireRegistration(registrar.Register(new Modules.World.MenuDebugModule(
             PauseReadout,
             TitleReadout,
             () => startupMenu.DescribePresetsJson(),
@@ -899,7 +984,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
-        RequireRegistration(registrar.Register(new DebugOverlayDebugModule(debugOverlays, () => worldBuilt ? CurrentOverlayContext() : null)));
+        RequireRegistration(registrar.Register(new OverlaysDebugModule(debugOverlays)));
+        RequireRegistration(registrar.Register(new SlowDebugModule(updateTimings)));
+        RequireRegistration(registrar.Register(new WorldsMenuDebugModule(BuildDeveloperPages)));
         RequireRegistration(registrar.Register(new ObserverDebugModule(
             observerCamera,
             () => worldBuilt,
@@ -985,6 +1072,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     public ProductUpdateResult Update(ProductUpdate update)
     {
         RequireState(ProductLifecycleState.Running, nameof(Update));
+        using Timings.Update timedUpdate = updateTimings.Begin(update.Facts);
         pauseHandledThisUpdate = false;
         if (HasMusicCatalogReload(update.ContentChanges))
             music.Reload(context.Content);
@@ -1053,8 +1141,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (observerCamera.Active)
             {
                 observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
-                debugOverlays.Publish(CurrentOverlayContext());
             }
+            DrawDebugOverlays();
 
             // Unified Player Menu tabs (Pack & Gear, Fieldcraft) remain actionable while paused (#11784 R11784-22);
             // a pack deed (eating/bandaging) lets its hold-up time pass directly via PlayTime (#12787).
@@ -1192,44 +1280,54 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // where they now look; creatures, discovery and charges then read where the player is and
         // what they asked for this update. While the observer camera is active, the player stays
         // anchored so active-town streaming and simulation continue uninterrupted (#11667).
-        if (observerCamera.Active)
+        using (PlayerTimingPart.Time())
         {
-            player.ClearInput();
-            player.HoldResidency();
-            observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
-        }
-        else if (simulationTime.Paused)
-        {
-            player.LookWhileWorldPaused(update);
-        }
-        else
-        {
-            player.Update(update);
+            if (observerCamera.Active)
+            {
+                player.ClearInput();
+                player.HoldResidency();
+                observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
+            }
+            else if (simulationTime.Paused)
+            {
+                player.LookWhileWorldPaused(update);
+            }
+            else
+            {
+                player.Update(update);
+            }
         }
         walkingUpdates.Mark("player");
-        if (!simulationTime.Paused)
+        using (ActionsTimingPart.Time())
         {
-            NoteTurnBacks(step.ElapsedSeconds);
-            AccrueWalkingFatigue();
-            actions.Update(update);
+            if (!simulationTime.Paused)
+            {
+                NoteTurnBacks(step.ElapsedSeconds);
+                AccrueWalkingFatigue();
+                actions.Update(update);
+            }
+            else if (!town.Open && !mapOpen)
+            {
+                actions.UpdatePausedMenu(update);
+            }
+            FollowTowns(update.Facts.HostElapsedSeconds);
         }
-        else if (!town.Open && !mapOpen)
-        {
-            actions.UpdatePausedMenu(update);
-        }
-        FollowTowns(update.Facts.HostElapsedSeconds);
         walkingUpdates.Mark("actions");
 
         // Route active world simulation modules and TownPeopleSim through the unified bounded SimulationTickDriver (#11666).
-        simulationDriver?.AdvanceFrame(step);
-        if (!simulationTime.Paused)
+        using (SimulationTimingPart.Time())
+            simulationDriver?.AdvanceFrame(step);
+        using (InteractionTimingPart.Time())
         {
-            foreach (IProductModule module in interactionModules)
+            if (!simulationTime.Paused)
+            {
+                foreach (IProductModule module in interactionModules)
+                    RunTimedModule(module, step);
+            }
+
+            foreach (IProductModule module in presentationModules)
                 RunTimedModule(module, step);
         }
-
-        foreach (IProductModule module in presentationModules)
-            RunTimedModule(module, step);
 
         if (player.ActiveDebugRoom is DebugRoomSession activeRoom && !simulationTime.Paused)
         {
@@ -1244,14 +1342,20 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             autosave?.Passed(step.ElapsedSeconds);
         autosave?.Poll();
         walkingUpdates.Mark("modules");
-        terrain.Update(step);
-        SyncTownPeoplePresence();
+        using (TerrainTimingPart.Time())
+        {
+            terrain.Update(step);
+            SyncTownPeoplePresence();
+        }
         walkingUpdates.Mark("terrain");
-        creatureStyle.Advance(update.Facts.HostElapsedSeconds);
-        PublishSled();
-        SyncLivePlace();
-        PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
-        debugOverlays.Publish(CurrentOverlayContext());
+        using (SnapshotTimingPart.Time())
+        {
+            creatureStyle.Advance(update.Facts.HostElapsedSeconds);
+            PublishSled();
+            SyncLivePlace();
+            PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
+        }
+        DrawDebugOverlays((int)update.Facts.AdmittedStepCount);
         walkingUpdates.Mark("snapshot");
         walkingUpdates.End(step.Step);
         UpdateBudget.End();
@@ -1352,7 +1456,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // The snapshot lets go of the map's appearances before they are disposed.
         town.Back();
         observerCamera.Dispose();
-        debugOverlays.UnregisterAll();
+        debugOverlays.Are();
+        debugOverlays.AllOff();
         townPresence?.Release();
         if (worldBuilt)
         {

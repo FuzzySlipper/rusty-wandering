@@ -5,7 +5,7 @@ On top of the root `AGENTS.md` and Rusty Engine's game-UI rules. Settled design:
 ## Ownership
 
 - C# owns all game state, rules, eligibility, and player-facing wording. TypeScript draws the projection and claims semantic intents; never decide a rule or mutate state optimistically.
-- Diagnostic UI (`developer.ts`, `actions.ts`, `casting.ts`, `observe.ts`, `hud.ts`) mounts outside `.wy-hud` and never shapes a game surface. Never pin floating developer or debug buttons onto the gameplay HUD or primary player menu rows.
+- Diagnostic UI (`developer.ts`, `actions.ts`, `casting.ts`, `hud.ts`) mounts outside `.wy-hud` and never shapes a game surface. Never pin floating developer or debug buttons onto the gameplay HUD or primary player menu rows.
 
 ## The window (Servo)
 

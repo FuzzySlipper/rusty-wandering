@@ -19,8 +19,8 @@ modal loading screen (`loading.ts`), the Title screen (`title.ts`), and the Engi
 menu (`@rusty-engine/options-menu` + `@rusty-engine/screen-navigation`, `#12646`). It obeys Servo
 window rules and is verified in `rusty dev --output window` at 1920×1080 or larger.
 
-**Diagnostic UI** (`developer.ts`, `actions.ts`, `casting.ts`, `observe.ts`, `hud.ts`) mounts outside
-`.wy-hud` and never shapes a game surface. It opens with `` ` `` or through the collapsed diagnostic
+**Diagnostic UI** (`developer.ts`, `actions.ts`, `casting.ts`, `hud.ts`, backed by Rusty Worlds' shared
+`worlds-developer.ts`) mounts outside `.wy-hud` and never shapes a game surface. It opens with `` ` `` or through the collapsed diagnostic
 disclosure in the Pause/Title menu; no floating developer button sits on the gameplay HUD.
 
 ## Central theme, scale, and Servo hardening

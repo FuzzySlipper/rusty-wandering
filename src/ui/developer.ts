@@ -1,11 +1,18 @@
 import type { RustyApplicationUiContext } from '@rusty-engine/product-ui';
-import { createLiveDebugHttpTransport, mountDeveloperShell, type DeveloperShellMount, type DeveloperShellPanel } from '@rusty-engine/live-debug';
+import {
+  createLiveDebugHttpTransport,
+  mountDeveloperShell,
+  mountLiveDebugPanel,
+  type DeveloperShellMount,
+  type DeveloperShellPanel,
+} from '@rusty-engine/live-debug';
 import { mountActions } from './actions.js';
 import { mountCasting } from './casting.js';
 import { element, isolateEvents } from './dom.js';
 import { mountHud } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
-import { mountObservePanel } from './observe.js';
+import { linkHere } from './worlds/words-line.js';
+import { mountDeveloperMenu, type MenuShell } from './worlds/worlds-developer.js';
 
 /** Opens and closes the developer tools; Escape closes them too. */
 export const DEVELOPER_KEY = 'Backquote';
@@ -18,9 +25,12 @@ const BADGE = 'Diagnostic UI · not part of the game';
 const HOST_CLASS = 'craft-developer';
 
 /**
- * Diagnostic UI: the Engine's developer shell docked beside play, mounted outside the game's
- * `.wy-hud` shell so game skinning and modal focus never shape it. Opened via `` ` `` or the
- * collapsed diagnostic disclosure in the Pause/Title menu (no floating HUD opener button).
+ * Diagnostic UI backed by Rusty Worlds' shared `mountDeveloperMenu` (`worlds-developer.ts`, #13098):
+ * renders C#-declared `DeveloperPage`s (`Overlays`, `Observe`, `Starts`, `Saving`, `Slow moments`)
+ * plus shared `Console` and `Commands` alongside Wandering's `Craft`, `Casting`, `Scene`, `View`,
+ * and `Metrics` tabs inside the Engine's developer shell. Mounted outside `.wy-hud` so game skinning
+ * never shapes it; opened via `` ` `` or the collapsed diagnostic disclosure in the Pause/Title menu
+ * (no floating HUD opener button).
  */
 export interface DeveloperTools {
   isOpen(): boolean;
@@ -37,13 +47,21 @@ export function mountDeveloperTools(
   isBlocked?: () => boolean,
 ): DeveloperTools {
   const transport = createLiveDebugHttpTransport();
+  const link = linkHere(transport);
   const host = element('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;');
   host.className = HOST_CLASS;
-  const sheet = element('style', '', `.${HOST_CLASS} > * { pointer-events: auto; }`);
+  // Keep Worlds' floating top-right "Developer" opener tab hidden; Wandering opens Developer Tools
+  // via Backquote or the collapsed diagnostic disclosure in Title/Pause menus (#11782).
+  const sheet = element(
+    'style',
+    '',
+    `.${HOST_CLASS} .worlds-developer, .${HOST_CLASS} .worlds-developer__note { pointer-events: auto; }`
+    + ` .${HOST_CLASS} .worlds-developer__opener { display: none !important; }`,
+  );
   host.append(sheet);
   root.append(host);
 
-  let shell: DeveloperShellMount | null = null;
+  let activeShell: DeveloperShellMount | null = null;
   let deciding: Promise<void> | null = null;
 
   const productPanel = (title: string, fill: (target: HTMLElement) => () => void): DeveloperShellPanel => ({
@@ -58,94 +76,98 @@ export function mountDeveloperTools(
     },
   });
 
-  const mountShell = (liveDebug: string | null): DeveloperShellMount => {
-    const panels: DeveloperShellPanel[] = [
-      productPanel('Craft', (target) => {
-        if (liveDebug !== null) {
-          target.append(element('p', 'margin:0 0 .3rem;opacity:.8;', `The Engine's console, scene, view and metrics need the host started with --live-debug (${liveDebug}).`));
-        }
-        const disposeFacts = mountHud(target, context.projection);
-        const disposeActions = mountActions(target, context.intents, context.projection);
-        const helpText = typeof controlsHelp === 'function' ? controlsHelp() : controlsHelp;
-        target.append(element('p', 'margin:.35rem 0 0;opacity:.75;', helpText));
-        return () => { disposeFacts(); disposeActions(); };
-      }),
-      productPanel('Casting', (target) => mountCasting(target, context.intents, context.projection)),
-    ];
-    if (liveDebug === null) {
-      panels.unshift(productPanel('Observe', (target) => mountObservePanel(target, transport)));
-      panels.push(
-        { kind: 'console' },
-        { kind: 'scene' },
-        { kind: 'view', title: 'View', options: { viewport: context.viewport, transport } },
-        { kind: 'metrics' },
-      );
-    }
-    return mountDeveloperShell(host, {
-      panels,
-      presentation: 'tabs',
-      side: 'right',
-      transport,
-      onClose: () => {
-        openLayer('developer', false);
-        onOpenChange?.(false);
-      },
-    });
-  };
+  const extraPanels: DeveloperShellPanel[] = [
+    productPanel('Craft', (target) => {
+      const disposeFacts = mountHud(target, context.projection);
+      const disposeActions = mountActions(target, context.intents, context.projection);
+      const helpText = typeof controlsHelp === 'function' ? controlsHelp() : controlsHelp;
+      target.append(element('p', 'margin:.35rem 0 0;opacity:.75;', helpText));
+      return () => { disposeFacts(); disposeActions(); };
+    }),
+    productPanel('Casting', (target) => mountCasting(target, context.intents, context.projection)),
+    { kind: 'scene' },
+    { kind: 'view', title: 'View', options: { viewport: context.viewport, transport } },
+    { kind: 'metrics' },
+  ];
 
-  const toggle = async (): Promise<void> => {
-    if (shell?.isOpen) { shell.close(); return; }
-    // Never open sibling Developer Tools behind an active blocking decision dialog (#11782 R11782-9).
-    if (isBlocked?.()) return;
-    if (deciding !== null) return deciding;
-    deciding = (async () => {
-      if (shell === null) {
-        const refusal = await transport.catalog()
-          .then((catalog) => catalog.available ? null : 'the host serves no live-debug catalog')
-          .catch((error: unknown) => error instanceof Error ? error.message : String(error));
-        shell = mountShell(refusal);
-      }
-      // Recheck blocking modals after async catalog fetch so a decision arriving mid-request wins (#11782 R11782-11).
-      if (isBlocked?.()) return;
+  const menu = mountDeveloperMenu<DeveloperShellPanel>(host, {
+    mountShell: (shellHost, options): MenuShell => {
+      const shell = mountDeveloperShell(shellHost, {
+        panels: options.panels as readonly DeveloperShellPanel[],
+        presentation: options.presentation,
+        side: options.side,
+        transport,
+        onClose: () => {
+          options.onClose();
+          if (layers.developer) {
+            openLayer('developer', false);
+            onOpenChange?.(false);
+          }
+        },
+      });
+      activeShell = shell;
+      return shell;
+    },
+    mountConsole: mountLiveDebugPanel,
+    link,
+    panels: extraPanels,
+    leaveGame: () => {
       openLayer('developer', true);
       onOpenChange?.(true);
-      await shell.open();
-      if (isBlocked?.() && shell.isOpen) shell.close();
-    })().finally(() => { deciding = null; });
-    return deciding;
-  };
+    },
+    focusGame: () => {
+      openLayer('developer', false);
+      onOpenChange?.(false);
+    },
+  });
 
   const close = (): void => {
-    if (shell?.isOpen) shell.close();
+    if (activeShell?.isOpen) activeShell.close();
     if (layers.developer) {
       openLayer('developer', false);
       onOpenChange?.(false);
     }
   };
 
+  const toggle = async (): Promise<void> => {
+    if (activeShell?.isOpen) {
+      close();
+      return;
+    }
+    // Never open sibling Developer Tools behind an active blocking decision dialog (#11782 R11782-9).
+    if (isBlocked?.()) return;
+    if (deciding !== null) return deciding;
+    deciding = (async () => {
+      await menu.toggle();
+      // Recheck blocking modals after async catalog fetch so a decision arriving mid-request wins (#11782 R11782-11).
+      if (isBlocked?.() && (activeShell?.isOpen || layers.developer)) close();
+    })().finally(() => { deciding = null; });
+    return deciding;
+  };
+
   const typing = (): boolean => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
   const onKey = (event: KeyboardEvent): void => {
     if (event.repeat) return;
     if (event.code === DEVELOPER_KEY && !typing()) {
-      if (!shell?.isOpen && isBlocked?.()) return;
+      if (!activeShell?.isOpen && isBlocked?.()) return;
       event.preventDefault();
       void toggle();
     } else if (event.code === CLOSE_KEY && layers.developer && !event.defaultPrevented) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      shell?.close();
+      close();
     }
   };
   window.addEventListener('keydown', onKey, true);
 
   return {
-    isOpen: () => shell?.isOpen === true,
+    isOpen: () => activeShell?.isOpen === true,
     toggle,
     close,
     dispose() {
       window.removeEventListener('keydown', onKey, true);
-      shell?.dispose();
-      shell = null;
+      menu.dispose();
+      activeShell = null;
       openLayer('developer', false);
       host.remove();
     },

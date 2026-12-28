@@ -33,7 +33,6 @@ const DIAGNOSTIC_FILES = new Set([
   'developer.ts',
   'actions.ts',
   'casting.ts',
-  'observe.ts',
   'hud.ts',
   'dom.ts',
 ]);
@@ -586,7 +585,7 @@ test('Button-only skin kit preserves idle and selected Player Menu tab fills (#1
 test('Developer Tools rechecks blocking decisions after catalog fetch and keeps suspended dialogs behind pending travel decisions (#11782 R11782-11, R11782-13)', () => {
   const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
-  assert.match(devSrc, /shell = mountShell\(refusal\);[\s\S]*?if \(isBlocked\?\.\(\)\) return;/, 'toggle rechecks isBlocked after async catalog fetch');
+  assert.match(devSrc, /await menu\.toggle\(\);[\s\S]*?if \(isBlocked\?\.\(\) && \(activeShell\?\.isOpen \|\| layers\.developer\)\) close\(\);/, 'toggle rechecks isBlocked after async catalog fetch');
   assert.match(mainSrc, /isDeveloperBlocked\(\)[\s\S]*?developer\.close\(\)/, 'main.ts closes Developer Tools if a blocking modal arrives while active');
   assert.match(mainSrc, /const suspended = devOpen \|\| isOptionsOpen\(\) \|\| world\.hasEvent\(\) \|\| loading\.isOpen\(\)/, 'suspended dialogs stay behind active Options, travel events, and loading modals');
 });
@@ -844,4 +843,21 @@ test('Command Radial supports hold-steer-release on gamepad Y and keyboard X+arr
   assert.match(radialSrc, /id: 'ready-weapon'[\s\S]*?claim\(\{ action: 'ready-weapon' \}\)/, 'Command Radial exposes Ready / Put Away Weapon for controller players (#12728)');
   assert.match(piecesSrc, /TryUndoLast\(out string message\)/, 'BuildPieceModule supports undoing player-placed Build Mode pieces (#11783 R11783-16)');
   assert.match(actionSrc, /player\.Pieces is \{ CanUndo: true \} pieces && pieces\.TryUndoLast/, 'Undo Build prefers BuildPieceModule Build Mode pieces over debug stamps');
+});
+
+test('Developer Tools use shared RustyWorlds.Developing menu, overlays, and timings without legacy observe.ts (#13098)', () => {
+  const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
+  const productSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/CraftSurviveProduct.cs'), 'utf8');
+  const pagesSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Debugging/WanderingDeveloperPages.cs'), 'utf8');
+  assert.ok(!existsSync(join(uiRoot, 'observe.ts')), 'legacy src/ui/observe.ts is removed in favor of shared DeveloperPages');
+  assert.ok(!existsSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Debugging/DebugOverlayHost.cs')), 'legacy DebugOverlayHost.cs is removed in favor of RustyWorlds.Developing.Overlays');
+  assert.ok(!existsSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Debugging/DebugOverlayDebugModule.cs')), 'legacy DebugOverlayDebugModule.cs is removed in favor of OverlaysDebugModule');
+  assert.match(devSrc, /from '\.\/worlds\/worlds-developer\.js'/, 'developer.ts mounts shared worlds-developer.ts');
+  assert.match(devSrc, /mountDeveloperMenu/, 'developer.ts invokes mountDeveloperMenu');
+  assert.match(devSrc, /\.worlds-developer__opener\s*\{\s*display:\s*none\s*!important;/, 'developer.ts hides floating Worlds opener button to obey #11782 HUD rules');
+  assert.match(productSrc, /new OverlaysDebugModule\(debugOverlays\)/, 'CraftSurviveProduct registers shared OverlaysDebugModule');
+  assert.match(productSrc, /new SlowDebugModule\(updateTimings\)/, 'CraftSurviveProduct registers shared SlowDebugModule');
+  assert.match(productSrc, /new WorldsMenuDebugModule\(BuildDeveloperPages\)/, 'CraftSurviveProduct registers shared MenuDebugModule');
+  assert.match(pagesSrc, /EveryGamesPages\.OverlaysOf\(overlays\)/, 'WanderingDeveloperPages includes shared Overlays page');
+  assert.match(pagesSrc, /EveryGamesPages\.Slow\(timings\)/, 'WanderingDeveloperPages includes shared Slow moments page');
 });

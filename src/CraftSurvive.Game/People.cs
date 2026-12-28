@@ -294,13 +294,14 @@ public sealed partial class CraftSurviveProduct
     private string HurtPerson(string who, int points) =>
         (townPeople?.Find(who) ?? trailFolk?.Find(who)) is Townsperson one ? townBlows!.Hurt(one, Math.Max(0, points)) : $"nobody here is called '{who}'";
 
-    /// <summary>Creates the People domain debug overlay layers to register with <see cref="DebugOverlayHost"/> (#11668).</summary>
-    private IReadOnlyList<IDebugOverlayLayer> CreatePeopleDebugOverlays() =>
+    /// <summary>Creates the People domain debug overlays to register on <see cref="RustyWorlds.Developing.Overlays"/> (#11668, #13098).</summary>
+    private IReadOnlyList<RustyWorlds.Developing.IOverlay> CreatePeopleDebugOverlays() =>
         PeopleDebugOverlays.CreateLayers(
             () => townPeople,
             () => worldBuilt && worlds.Current.Map.Scale.Continental ? SettledLand.Country(worlds.Current.Map).Paths : null,
             TravellersNear,
-            TownGroundAt);
+            TownGroundAt,
+            CurrentWorldToLocal);
 
     /// <summary>Everyone on the trail within reach of a place.</summary>
     private IReadOnlyList<ActiveTownPersonSnapshot> TravellersNear(Vector3 place, float metres) => worldBuilt && trailFolk is not null

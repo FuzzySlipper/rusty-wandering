@@ -27,7 +27,7 @@
     <Compile Include="$(ProductModules)Survival/Difficulty.cs;$(ProductModules)Survival/WorldConditions.cs;$(ProductModules)Survival/WorldConditionsModule.cs;$(ProductModules)Survival/SurvivalRules.cs" LinkBase="Product/Survival" />
     <Compile Include="$(ProductModules)Inventory/ItemCatalog.cs;$(ProductModules)Inventory/InventorySlots.cs;$(ProductModules)Inventory/InventoryCodec.cs" LinkBase="Product/Inventory" />
     <Compile Include="$(ProductModules)Water/Seasons.cs;$(ProductModules)Water/RiverStageState.cs;$(ProductModules)Water/RiverStageCodec.cs" LinkBase="Product/Water" />
-    <Compile Include="$(ProductModules)Debugging/DebugOverlayHost.cs;$(ProductModules)Debugging/SimulationTimeControl.cs;$(ProductModules)Debugging/TimeDebugModule.cs" LinkBase="Product/Debugging" />
+    <Compile Include="$(ProductModules)Debugging/SimulationTimeControl.cs;$(ProductModules)Debugging/TimeDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs;$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product/World" />

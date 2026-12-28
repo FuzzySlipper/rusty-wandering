@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
 using Rusty.Engine;
+using RustyWorlds.Developing;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
@@ -460,13 +461,12 @@ internal sealed partial class CreatureModule
 
     internal const string LabelsOverlayName = "creatures.labels";
 
-    /// <summary>Binds <see cref="Labels"/> to <see cref="DebugOverlayHost"/> so legacy <c>craft.creatures.labels</c> stays synced (#11665).</summary>
+    /// <summary>Binds <see cref="Labels"/> to <see cref="Overlays"/> so legacy <c>craft.creatures.labels</c> stays synced (#11665, #13098).</summary>
     internal void BindOverlayToggle(Action<string, bool> toggle) => overlayToggle = toggle;
 
-    /// <summary>Modular debug overlay layer drawing awake creature and wildlife labels (#11665).</summary>
-    internal IDebugOverlayLayer LabelsOverlay => new DelegateDebugOverlayLayer(
+    /// <summary>Shared <see cref="IOverlay"/> drawing awake creature and wildlife labels (#11665, #13098).</summary>
+    internal IOverlay LabelsOverlay => new Overlay(
         LabelsOverlayName,
-        "Creatures",
         "Awake creature and wildlife id, state, clip, and route outcome labels",
         CollectLabels);
 
@@ -491,8 +491,8 @@ internal sealed partial class CreatureModule
     private static readonly Color LabelColour = new(1f, 0.9f, 0.3f, 1f);
     private static readonly Color SelectedColour = new(0.3f, 1f, 0.5f, 1f);
 
-    /// <summary>Collects creature and wildlife labels for the player's current space into <paramref name="items"/> (#11665).</summary>
-    private void CollectLabels(DebugOverlayContext context, List<OverlayItem> items)
+    /// <summary>Collects creature and wildlife labels for the player's current space into <paramref name="on"/> (#11665, #13098).</summary>
+    private void CollectLabels(Drawing on)
     {
         CreatureSpace? here = lastLabelSpace ?? (player.InSeparateSpace ? null : walking);
         if (here is null) return;
@@ -506,7 +506,7 @@ internal sealed partial class CreatureModule
             Vector3 at = here.ToLocal(creature.Position.X, StandingAt(creature) + above, creature.Position.Y);
             string text = $"{creature.Id} {creature.Kind.Name} {creature.Behavior.State} {hunter.Member.Clip} {creature.RouteOutcome}"
                 + (creature.Override is { Empty: false } held ? $" [{held.Readout()}]" : "");
-            items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), at, text, creature.Id == chosen ? SelectedColour : LabelColour, true));
+            on.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), at, text, creature.Id == chosen ? SelectedColour : LabelColour, true));
         }
 
         // Herd animals live in the walking session (#10926).
@@ -514,7 +514,7 @@ internal sealed partial class CreatureModule
         {
             foreach ((object animal, Vector3 at, string text) in Wildlife.MemberLabels(animal => !selectedOnly || ReferenceEquals(animal, chosenAnimal), LabelGapMetres))
             {
-                items.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), here.ToLocal(at.X, at.Y, at.Z), text, ReferenceEquals(animal, chosenAnimal) ? SelectedColour : LabelColour, true));
+                on.Add(OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), here.ToLocal(at.X, at.Y, at.Z), text, ReferenceEquals(animal, chosenAnimal) ? SelectedColour : LabelColour, true));
             }
         }
     }

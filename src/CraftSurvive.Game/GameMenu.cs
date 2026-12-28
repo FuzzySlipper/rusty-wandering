@@ -141,7 +141,7 @@ public sealed partial class CraftSurviveProduct
             OnTitle: startupMenu.OnTitle,
             HasWorld: worldBuilt,
             DebugStartsJson: startupMenu.DescribePresetsJson(),
-            OverlayLayersJson: debugOverlays.DescribeJson(),
+            OverlayLayersJson: WanderingDeveloperPages.DescribeOverlaysJson(debugOverlays),
             ActiveDebugRoom: worldBuilt ? player.ActiveDebugRoom?.Spec.Id ?? "" : "",
             RadialOpenSequence: radialOpenSequence,
             ScreenOpenSequence: screenOpenSequence,
@@ -296,7 +296,7 @@ public sealed partial class CraftSurviveProduct
                 SetSchematicClutterHidden: hidden => terrain.SetSchematicClutterHidden(hidden),
                 ClearPlayerInput: () => player.ClearInput(),
                 RestorePlayerCamera: () => player.ActivateCamera(),
-                CurrentOverlayContext: CurrentOverlayContext,
+                FocusWorldPos: CurrentFocusWorldPos,
                 OnLaunched: label =>
                 {
                     paused = false;
