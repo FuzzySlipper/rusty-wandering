@@ -119,6 +119,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Unified black-powder smoke, muzzle flash, spark, and flash-light owner (#12436).</summary>
     internal PowderSmokeModule? PowderSmoke { get; set; }
 
+    /// <summary>Physical musket ball and pellet ballistics owner (#12145).</summary>
+    internal BallisticsModule? Ballistics { get; set; }
+
     /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308).</summary>
     internal void ToggleWeaponReady()
     {
@@ -453,27 +456,36 @@ internal sealed class CombatModule : IProductModule
             BeginPickaxeDig(null);
 
         // Advance active melee cadence and resolve spatial hits (and pickaxe dig at the strike window).
+        // Firearms with Ballistics attached resolve hits through physical musket-ball / pellet flight;
+        // melee weapons, bayonet/buttstock/pistol-whip overrides, and headless melee harnesses resolve here.
         bool activeWindow = swing.Step(dt);
         if (activeWindow)
         {
-            WeaponDefinition activeWeapon = activeMeleeOverride ?? swing.Equipped;
-            StrikeResult hitResult = strike.Swing(activeWeapon, struckThisSwing, IsWallBlocked);
-            Struck(hitResult);
+            bool resolveInstantStrike = activeMeleeOverride is not null
+                || !WeaponCatalog.IsFirearm(swing.Equipped.Id)
+                || Ballistics is null;
 
-            // R12727-5: once a pickaxe swing strikes a creature, suppress terrain excavation for the rest of this swing's active window.
-            if (hitResult.Hits > 0 || swing.HitAnyThisSwing)
+            if (resolveInstantStrike)
             {
-                dugThisSwing = true;
-            }
-            else if (HasPickaxeInHand && !dugThisSwing)
-            {
-                dugThisSwing = true;
-                TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);
-                digDirectionOverride = null;
-                digPendingThisSwing = false;
-                if (digResult is TerrainWorldEditApplied)
+                WeaponDefinition activeWeapon = activeMeleeOverride ?? swing.Equipped;
+                StrikeResult hitResult = strike.Swing(activeWeapon, struckThisSwing, IsWallBlocked);
+                Struck(hitResult);
+
+                // R12727-5: once a pickaxe swing strikes a creature, suppress terrain excavation for the rest of this swing's active window.
+                if (hitResult.Hits > 0 || swing.HitAnyThisSwing)
                 {
-                    cues.Raise(Cue.Break);
+                    dugThisSwing = true;
+                }
+                else if (HasPickaxeInHand && !dugThisSwing)
+                {
+                    dugThisSwing = true;
+                    TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);
+                    digDirectionOverride = null;
+                    digPendingThisSwing = false;
+                    if (digResult is TerrainWorldEditApplied)
+                    {
+                        cues.Raise(Cue.Break);
+                    }
                 }
             }
         }
@@ -516,6 +528,26 @@ internal sealed class CombatModule : IProductModule
         StrikeResult result = strike.Swing(swing.Equipped, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
         Struck(result);
         return result.Summary.Length > 0 ? result.Summary : "nobody in reach";
+    }
+
+    /// <summary>Records an actor hit or kill landed by a physical ballistic projectile (#12145).</summary>
+    internal void RecordBallisticStrike(StrikeResult result)
+    {
+        if (result.Hits > 0)
+        {
+            totalHits += result.Hits;
+            totalKills += result.Kills;
+            if (result.Summary.Length > 0)
+            {
+                lastOutcome = creatures.LastStrike = result.Summary;
+                SetNotice(result.Summary);
+            }
+        }
+        else if (result.Missed > 0 && result.Summary.Length > 0)
+        {
+            lastOutcome = creatures.LastStrike = result.Summary;
+            SetNotice(result.Summary);
+        }
     }
 
     /// <summary>The player sees and feels what their blow came to.</summary>
@@ -672,6 +704,8 @@ internal sealed class CombatModule : IProductModule
     }
 
     internal string GunMeleeFromCommand() => $"{BeginFirearmMelee()} | {Readout()}";
+
+    internal string BallisticsFromCommand() => Ballistics?.Readout() ?? "ballistics=unavailable";
 
     internal string SetBayonetFromCommand(string mode)
     {
@@ -830,6 +864,10 @@ internal sealed class CombatModule : IProductModule
             string shotClip = receipt.UsedLeftBarrel ? "fire_left" : "fire";
             heldView.PlayWeaponClip(shotClip, loop: false);
             PowderSmoke?.FirePlayerWeapon(swing.Equipped.Id, heldView.IsAimingDownSights);
+            if (Ballistics is not null && FirearmSpecs.TryGet(swing.Equipped.Id, out FirearmSpec firearmSpec))
+            {
+                Ballistics.QueuePlayerShot(firearmSpec, swing.Equipped, heldView.IsAimingDownSights);
+            }
         }
         cues.Raise(Cue.Swing);
         return true;

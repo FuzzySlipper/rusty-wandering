@@ -808,6 +808,18 @@ internal sealed class PowderSmokeModule : IProductModule, IDisposable
 
             TryEmitParticles(ParticleEffects.MuzzleFlash(panPos, panDir, NextSeed(), PowderSmokeRules.PanFlashSizeMetres));
             TryEmitParticles(ParticleEffects.MuzzleSparks(panPos, panDir, NextSeed(), PowderSmokeRules.PanFlashSizeMetres, PowderSmokeRules.PanSparkCount));
+            // Rising warm pan smoke curl at the frizzen/lockplate (adapted from worlds-chaos ShotEffects).
+            PresentationParticleDescriptor panCurl = ParticleEffects.Impact(panPos, panDir, NextSeed(), 0.085f, new Color(0.66f, 0.63f, 0.58f, 0.34f));
+            TryEmitParticles(panCurl with
+            {
+                SignalId = "flintlock.curl",
+                BurstCount = 10u,
+                MaxParticles = 10u,
+                LifetimeMinSeconds = 0.30f,
+                LifetimeMaxSeconds = 0.75f,
+                Acceleration = new Vector3(0f, 0.8f, 0f),
+                Motion = panCurl.Motion with { ConeDegrees = 42f, ConeSpeedMin = 0.25f, ConeSpeedMax = 1.1f, Drag = 3f, Wind = 0.24f },
+            });
             if (withLight)
             {
                 TriggerFlashLight(panPos, strength: 14f, reach: 6f, duration: PowderSmokeRules.PanFlashLightSeconds);
@@ -914,6 +926,21 @@ internal sealed class PowderSmokeModule : IProductModule, IDisposable
 
         TryEmitParticles(flash);
         TryEmitParticles(sparks);
+
+        // Lock-specific near-breech mechanical gas/flash cues (adapted from worlds-chaos ShotEffects, #12145):
+        // revolver cylinder-gap side jets + puffs on revolving cylinders; crisp nipple cap lick on percussion caplocks.
+        if (FirearmSpecs.TryGet(spec.WeaponId, out FirearmSpec firearmSpec))
+        {
+            Vector3 breechPos = muzzle - (dir * (spec.MuzzleForwardMetres * 0.55f));
+            if (firearmSpec.HasCylinderGap)
+            {
+                EmitCylinderGap(breechPos, right);
+            }
+            else if (firearmSpec.UsesPercussionCap)
+            {
+                EmitPercussionCapFlash(breechPos, dir, right);
+            }
+        }
 
         if (withLight)
         {
@@ -1182,6 +1209,52 @@ internal sealed class PowderSmokeModule : IProductModule, IDisposable
                 engine.Graphics.UpdateLight(new LightUpdateRequest(flashLights[index], BuildFlashLightRequest(index)));
             }
         }
+    }
+
+    private void EmitCylinderGap(Vector3 at, Vector3 right)
+    {
+        for (int sign = -1; sign <= 1; sign += 2)
+        {
+            Vector3 outwards = right * sign;
+            Vector3 lip = at + (outwards * 0.022f);
+            PresentationParticleDescriptor jet = ParticleEffects.MuzzleFlash(lip, outwards, NextSeed(), 0.036f);
+            TryEmitParticles(jet with
+            {
+                SignalId = "revolver.gap",
+                BurstCount = 3u,
+                MaxParticles = 3u,
+                LifetimeMinSeconds = 0.026f,
+                LifetimeMaxSeconds = 0.048f,
+                Motion = jet.Motion with { ConeDegrees = 20f, ConeSpeedMin = 0.42f, ConeSpeedMax = 1.25f },
+            });
+            PresentationParticleDescriptor puff = ParticleEffects.Impact(lip, outwards, NextSeed(), 0.056f, new Color(0.55f, 0.54f, 0.49f, 0.24f));
+            TryEmitParticles(puff with
+            {
+                SignalId = "revolver.gap-smoke",
+                BurstCount = 4u,
+                MaxParticles = 4u,
+                LifetimeMinSeconds = 0.14f,
+                LifetimeMaxSeconds = 0.42f,
+                Acceleration = new Vector3(0f, 0.9f, 0f),
+                Motion = puff.Motion with { ConeDegrees = 24f, ConeSpeedMin = 0.30f, ConeSpeedMax = 0.78f, Drag = 4f },
+            });
+        }
+    }
+
+    private void EmitPercussionCapFlash(Vector3 at, Vector3 forward, Vector3 right)
+    {
+        Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
+        Vector3 outwards = NormalizeOrForward(up + (right * 0.85f));
+        PresentationParticleDescriptor snap = ParticleEffects.MuzzleFlash(at + (right * 0.02f), outwards, NextSeed(), 0.038f);
+        TryEmitParticles(snap with
+        {
+            SignalId = "percussion.cap",
+            BurstCount = 3u,
+            MaxParticles = 3u,
+            LifetimeMinSeconds = 0.030f,
+            LifetimeMaxSeconds = 0.052f,
+            Motion = snap.Motion with { ConeDegrees = 36f, ConeSpeedMin = 0.28f, ConeSpeedMax = 0.78f },
+        });
     }
 
     private void TryEmitParticles(PresentationParticleDescriptor descriptor)

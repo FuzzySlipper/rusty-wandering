@@ -90,6 +90,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private IndoorSmokeModule indoorSmoke = null!;
     /// <summary>Black-powder smoke, flashes, sparks, indoor routing, sight blocking, and cloud persistence (#12436).</summary>
     private PowderSmokeModule powderSmoke = null!;
+    private BallisticsModule ballistics = null!;
     private ChemistryCasting casting = null!;
     /// <summary>Shared projected decal atlas used by dungeon marks, grass fire scorches, and cast marks.</summary>
     private SharedDecalAtlas decalAtlas = null!;
@@ -325,10 +326,16 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.GuidelineHud = () => guideline.HudSummary;
         creatures.SelectLineTarget = guideline.SelectAttackTarget;
         creatures.GnawLine = guideline.ApplyGnaw;
-        // First-person melee combat, headless Parahuman FPS arms, firearm armory, and interactive debug-room buttons.
+        // First-person melee combat, headless Parahuman FPS arms, firearm armory, physical ballistics, and interactive debug-room buttons.
+        PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures);
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
-            new PlayerStrike(player, terrain.Recipe.Contract.Seed, actors, creatures), frame, cues,
+            playerStrike, frame, cues,
             store, terrain.SaveIdentity);
+        ballistics = new BallisticsModule(context.Engine, player, terrain, playerStrike, frame)
+        {
+            OnActorStruck = combat.RecordBallisticStrike,
+        };
+        combat.Ballistics = ballistics;
         // Sync equipped gear bonuses (armour, guard, weather protection, main-hand weapon) across modules (#11804).
         inventory.EquipmentChanged += totals =>
         {
@@ -434,7 +441,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, powderSmoke, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
         interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -507,6 +514,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void OnSeparateSpaceClosing(SpatialSession session)
     {
+        ballistics?.CancelSession(session);
         powderSmoke?.CancelSessionPendingShots(session);
         indoorSmoke.DisposeSessionPlaces(session);
         chemistry.DisposeSessionFire(session);
@@ -830,7 +838,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             reload: () => worldBuilt ? combat.ReloadFromCommand() : "no world",
             armory: () => worldBuilt ? combat.ArmoryFromCommand() : "no world",
             restock: () => worldBuilt ? combat.RestockFromCommand() : "no world",
-            gunMelee: () => worldBuilt ? combat.GunMeleeFromCommand() : "no world")));
+            gunMelee: () => worldBuilt ? combat.GunMeleeFromCommand() : "no world",
+            ballistics: () => worldBuilt ? combat.BallisticsFromCommand() : "no world")));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));

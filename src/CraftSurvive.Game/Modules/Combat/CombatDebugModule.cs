@@ -22,6 +22,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
     private readonly Func<string>? armory;
     private readonly Func<string>? restock;
     private readonly Func<string>? gunMelee;
+    private readonly Func<string>? ballistics;
 
     internal CombatDebugModule(
         Func<string> status,
@@ -40,7 +41,8 @@ public sealed class CombatDebugModule : IDebugCommandModule
         Func<string>? reload = null,
         Func<string>? armory = null,
         Func<string>? restock = null,
-        Func<string>? gunMelee = null)
+        Func<string>? gunMelee = null,
+        Func<string>? ballistics = null)
     {
         this.status = status ?? throw new ArgumentNullException(nameof(status));
         this.weapon = weapon ?? throw new ArgumentNullException(nameof(weapon));
@@ -59,6 +61,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
         this.armory = armory;
         this.restock = restock;
         this.gunMelee = gunMelee;
+        this.ballistics = ballistics;
     }
 
     [DebugCommand("craft.combat.status", Description = "Reads the equipped weapon, swing state, headless Parahuman arms status, and active combat arena targets/AI mode.")]
@@ -111,4 +114,7 @@ public sealed class CombatDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.combat.gunmelee", Description = "Delivers a close-quarters bayonet thrust, buttstock bash, or pistol whip with the equipped firearm without losing paused reload work.")]
     public string GunMelee() => gunMelee is not null ? gunMelee() : "unavailable";
+
+    [DebugCommand("craft.combat.ballistics", Description = "Reports active in-flight musket balls/pellets, actor hits, wall impacts, cover penetrations, chipped voxels, and glints.")]
+    public string Ballistics() => ballistics is not null ? ballistics() : "unavailable";
 }

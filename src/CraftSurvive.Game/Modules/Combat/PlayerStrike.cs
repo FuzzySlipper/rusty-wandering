@@ -101,4 +101,42 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         targets.Clear();
         return new StrikeResult(hits, kills, missed, string.Join("; ", words));
     }
+
+    /// <summary>Gathers all awake <see cref="Strikable"/> actors and <see cref="IStrikable"/> world targets for swept ballistic hit detection (#12145).</summary>
+    internal void GatherTargets(in StrikeReach reach, List<StrikeTarget> into)
+    {
+        ArgumentNullException.ThrowIfNull(into);
+        foreach (ActorId who in actors.Roster.Awake)
+        {
+            if (actors.Roster.TryGet(who, out Actor? actor)
+                && actor.TryGet(out Strikable? one)
+                && one.Find(reach) is StrikeTarget target)
+            {
+                into.Add(target);
+            }
+        }
+
+        things.InReach(reach, into);
+    }
+
+    /// <summary>Applies one physical musket ball or pellet impact to <paramref name="target"/> using Wandering's shared attack roll &amp; damage rules (#12145).</summary>
+    internal StrikeResult ApplyBallisticHit(StrikeTarget target, WeaponDefinition weapon, Vector3 direction, float damageScale)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(weapon);
+
+        AttackProfile baseAttack = weapon.AttackFor(player.Sheet.Attributes, player.Sheet.Unarmed);
+        int scaledPower = Math.Max(1, (int)MathF.Round(baseAttack.Power * Math.Clamp(damageScale, 0.15f, 2.0f)));
+        AttackProfile scaledAttack = baseAttack with { Power = scaledPower };
+
+        int roll = target.CanMiss
+            ? KeyedDraws.AttackRoll(seed, string.Create(CultureInfo.InvariantCulture, $"player:shot:{++rolls}"))
+            : CombatRules.MaximumRoll;
+        StrikeTaken taken = target.Take(new PlayerBlow(roll, scaledAttack, weapon, direction));
+        return new StrikeResult(
+            Hits: taken.Landed ? 1 : 0,
+            Kills: taken.Ended ? 1 : 0,
+            Missed: taken.Landed ? 0 : 1,
+            Summary: taken.Words);
+    }
 }
