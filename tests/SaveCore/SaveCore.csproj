@@ -73,7 +73,6 @@
     <Compile Include="$(ProductModules)Survival/WorldConditions.cs" LinkBase="Product/Survival" />
     <Compile Include="$(ProductModules)Survival/Difficulty.cs" LinkBase="Product/Survival" />
     <Compile Include="$(ProductModules)Survival/SurvivalRules.cs" LinkBase="Product/Survival" />
-    <Compile Include="$(ProductModules)Survival/SurvivalCodec.cs" LinkBase="Product/Survival" />
     <Compile Include="$(ProductModules)Inventory/ItemCatalog.cs" LinkBase="Product/Inventory" />
     <Compile Include="$(ProductModules)Inventory/Recipes.cs" LinkBase="Product/Inventory" />
     <Compile Include="$(ProductModules)Inventory/InventoryCodec.cs" LinkBase="Product/Inventory" />

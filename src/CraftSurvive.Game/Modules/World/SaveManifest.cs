@@ -50,13 +50,9 @@ internal static class SaveManifest
     internal static SaveKey WorldConditions { get; } =
         new("world/conditions", "world/conditions.backup", "WorldConditionsModule", 0x444E_4F43, 1);
 
-    /// <summary>How fed the player is and how much air they hold.</summary>
-    internal static SaveKey PlayerSurvival { get; } =
-        new("player/survival", "player/survival.backup", "SurvivalModule", 0x5649_5653, 2);
-
-    /// <summary>What the expedition owns, in one record: the pack, the gear worn and the goods on the sled (#11804, #12503).</summary>
+    /// <summary>What the expedition owns and its survival tracks, in one record: the pack, the gear worn, the goods on the sled, and hunger, breath, wetness and chill (#11804, #12503, #12510).</summary>
     internal static SaveKey PlayerInventory { get; } =
-        new("player/inventory", "player/inventory.backup", "Holdings", 0x5652_4E49, 4);
+        new("player/inventory", "player/inventory.backup", "Holdings", 0x5652_4E49, 5);
 
     /// <summary>The player's saved hotbar bindings and chosen place (<see cref="RustyWorlds.Hotbars.HotbarState"/>, #12729).</summary>
     internal static SaveKey PlayerHotbar { get; } =
@@ -111,6 +107,6 @@ internal static class SaveManifest
         new("combat/firearm-armory", "combat/firearm-armory.backup", "CombatModule", 0x4D52_4146, 1);
 
     internal static IReadOnlyList<SaveKey> All { get; } =
-        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
+        [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
             ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory];
 }

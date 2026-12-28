@@ -3,9 +3,6 @@ using CraftSurvive.Game.Modules.WorldGen;
 
 namespace CraftSurvive.Game.Modules.Inventory;
 
-/// <summary>A count of one kind of item.</summary>
-internal readonly record struct ItemCount(CatalogItem Item, int Count);
-
 /// <summary>One recipe: what it takes, and what it makes. Crafting resolves it as one inventory edit.</summary>
 internal sealed record Recipe(string Id, ItemCount[] Inputs, ItemCount Output)
 {

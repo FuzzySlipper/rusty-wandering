@@ -42,6 +42,7 @@ export const WANDERING_OPTIONS_MENU_CONFIG = Object.freeze({
     'Controller',
     'Movement',
     'World',
+    'Saving',
     'Combat',
     'Hotbar',
     'Menus',

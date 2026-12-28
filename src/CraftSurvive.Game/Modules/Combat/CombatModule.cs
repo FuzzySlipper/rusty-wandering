@@ -122,6 +122,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Physical musket ball and pellet ballistics owner (#12145).</summary>
     internal BallisticsModule? Ballistics { get; set; }
 
+    /// <summary>Whether the player is in the middle of a melee swing or firearm melee strike (for <see cref="World.ExpeditionAutosave"/>).</summary>
+    internal bool IsSwinging => swing.Busy;
+
     /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308).</summary>
     internal void ToggleWeaponReady()
     {

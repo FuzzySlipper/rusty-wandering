@@ -61,12 +61,16 @@ internal sealed class WorldConditionsModule : IProductModule
         Show();
     }
 
+    /// <summary>When <see langword="true"/>, <see cref="ExpeditionAutosave"/> schedules periodic and teardown saves instead of standalone timers.</summary>
+    internal bool AutosaveManaged { get; set; }
+
     public void Update(ProductStep step)
     {
         WorldTime time = WorldClock.Advance(state.Time, step.ElapsedSeconds);
         state = state with { Day = time.Day, DayFraction = time.DayFraction };
         sky?.Submerged(eyesSubmerged());
         Show();
+        if (AutosaveManaged) return;
         if (lastSaveStep == long.MinValue)
         {
             lastSaveStep = step.Step - SaveOffsetSteps;
@@ -87,7 +91,13 @@ internal sealed class WorldConditionsModule : IProductModule
     /// <summary>A fresh play session keeps the world's time and difficulty; only the sky is shown again.</summary>
     public void Restart() => Show(force: true);
 
-    public void Dispose() => slot.Save(state);
+    public void Dispose()
+    {
+        if (!AutosaveManaged) slot.Save(state);
+    }
+
+    /// <summary>Saves the current world clock and difficulty immediately.</summary>
+    internal bool SaveNow() => slot.Save(state);
 
     /// <summary>Lets some seconds of play pass at once, as a rest does.</summary>
     internal void Pass(double seconds) => Pass(seconds, save: true);

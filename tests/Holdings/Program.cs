@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
 
@@ -324,6 +325,235 @@ try
         string shrunkOutcome = game.Play(() => game.Pack.Drop(1, 5, ItemCatalog.Ration.Id));
         Check.Equal("discarded 2 ration", shrunkOutcome, "shrunk stack discards remaining 2 rations cleanly");
         Check.Equal(0, game.Pack.Count(ItemCatalog.Ration), "slot 1 emptied after shrunk discard");
+    });
+
+    Check.Section("hunger and eaten rations agree after stopping at any single write (#12510)", () =>
+    {
+        const double HungrySatiety = 40d;
+        double fedSatiety = SurvivalRules.Eat(SurvivalState.Fresh with { Satiety = HungrySatiety }, ItemCatalog.Ration.Value).Satiety;
+
+        // 1. Eating a ration from the pack on foot, then saving: 0 writes = hungry + ration present, 1 write = fed + ration spent.
+        foreach (int writes in new[] { 0, 1 })
+        {
+            string folder = Path.Combine(root, $"eat-pack-foot-{writes}");
+            using (TestGame setup = new(folder))
+            {
+                setup.Play(() => setup.Pack.Grant(ItemCatalog.Ration.Id, 2));
+                setup.Play(() => setup.Survival.Set(HungrySatiety, SurvivalRules.MaximumBreathSeconds));
+                setup.SaveJourneyProvisions();
+            }
+
+            using (TestGame stopped = new(folder))
+            {
+                stopped.Play(() => stopped.Pack.Use(ItemCatalog.Ration.Id));
+                stopped.WritesLeft = writes;
+                bool finished = true;
+                try { stopped.Play(() => stopped.Pack.SaveNow()); }
+                catch (GameStopped) { finished = false; }
+                Check.Equal(writes == 1, finished, $"on-foot pack eat saves in one write (writesLeft={writes})");
+            }
+
+            using TestGame after = new(folder);
+            Check.Equal(writes == 0 ? 2 : 1, after.Pack.Count(ItemCatalog.Ration), $"on-foot eat, stopped after {writes} write(s): pack rations");
+            Check.Equal(writes == 0 ? HungrySatiety : fedSatiety, after.Satiety, $"on-foot eat, stopped after {writes} write(s): satiety agrees with rations");
+        }
+
+        // 2. Eating a ration from pack or sled during travel/stop (SaveJourney): 0 writes = pre-meal, 1 write = post-meal.
+        foreach (bool fromSled in new[] { false, true })
+        {
+            string source = fromSled ? "sled" : "pack";
+            foreach (int writes in new[] { 0, 1 })
+            {
+                string folder = Path.Combine(root, $"eat-journey-{source}-{writes}");
+                using (TestGame setup = new(folder))
+                {
+                    setup.Play(() => setup.Pack.Grant(ItemCatalog.Ration.Id, 2));
+                    if (fromSled) setup.Transfer("stow", ItemCatalog.Ration);
+                    setup.Play(() => setup.Survival.Set(HungrySatiety, SurvivalRules.MaximumBreathSeconds));
+                    setup.SaveJourneyProvisions();
+                }
+
+                double expectedFed;
+                using (TestGame stopped = new(folder))
+                {
+                    stopped.Play(() => { stopped.Survival.Journey(1d, stopped.Meal); return true; });
+                    expectedFed = stopped.Satiety;
+                    Check.That(expectedFed > HungrySatiety + 10d, $"journey meal from {source} fed the player ({HungrySatiety} -> {expectedFed})");
+                    stopped.WritesLeft = writes;
+                    bool finished = true;
+                    try { stopped.SaveJourneyProvisions(); }
+                    catch (GameStopped) { finished = false; }
+                    Check.Equal(writes == 1, finished, $"journey {source} save finishes in one write (writesLeft={writes})");
+                }
+
+                using TestGame after = new(folder);
+                int remaining = fromSled ? after.OnSled(ItemCatalog.Ration) : after.Pack.Count(ItemCatalog.Ration);
+                Check.Equal(writes == 0 ? 2 : 1, remaining, $"journey {source}, stopped after {writes} write(s): ration count");
+                Check.Equal(writes == 0 ? HungrySatiety : expectedFed, after.Satiety, $"journey {source}, stopped after {writes} write(s): satiety agrees with ration count");
+            }
+        }
+
+        // 3. Resting/camping with a meal (writes clock first, then one atomic holdings+survival write): stopping after 0, 1, or 2 writes always agrees.
+        foreach (int writes in new[] { 0, 1, 2 })
+        {
+            string folder = Path.Combine(root, $"eat-rest-{writes}");
+            using (TestGame setup = new(folder))
+            {
+                setup.Play(() => setup.Pack.Grant(ItemCatalog.Ration.Id, 2));
+                setup.Transfer("stow", ItemCatalog.Ration);
+                setup.Play(() => setup.Survival.Set(HungrySatiety, SurvivalRules.MaximumBreathSeconds));
+                setup.SaveJourneyProvisions();
+            }
+
+            double expectedFed = HungrySatiety;
+            using (TestGame stopped = new(folder))
+            {
+                stopped.WritesLeft = writes;
+                bool finished = true;
+                try
+                {
+                    stopped.Play(() => stopped.Survival.RestFor(60d, stopped.Meal));
+                    expectedFed = stopped.Satiety;
+                    stopped.SaveJourneyProvisions();
+                }
+                catch (GameStopped) { finished = false; }
+                Check.Equal(writes == 2, finished, $"camp rest (clock + atomic provisions) finishes in two writes total (writesLeft={writes})");
+            }
+
+            using TestGame after = new(folder);
+            bool savedMeal = writes == 2;
+            Check.Equal(savedMeal ? 1 : 2, after.OnSled(ItemCatalog.Ration), $"camp rest, stopped after {writes} write(s): sled rations");
+            if (savedMeal)
+                Check.Equal(expectedFed, after.Satiety, $"camp rest, stopped after {writes} write(s): post-rest satiety saved with eaten ration");
+            else
+                Check.Equal(HungrySatiety, after.Satiety, $"camp rest, stopped after {writes} write(s): pre-rest satiety kept with uneaten ration");
+        }
+
+        // 4. Shutdown in reverse module order (InventoryModule.Dispose before SurvivalModule.Dispose): 1 atomic write total, never loses ration or meal.
+        foreach (int writes in new[] { 0, 1 })
+        {
+            string folder = Path.Combine(root, $"eat-dispose-{writes}");
+            using (TestGame setup = new(folder))
+            {
+                setup.Play(() => setup.Pack.Grant(ItemCatalog.Ration.Id, 2));
+                setup.Play(() => setup.Survival.Set(HungrySatiety, SurvivalRules.MaximumBreathSeconds));
+                setup.SaveJourneyProvisions();
+            }
+
+            int writesBeforeDispose = 0;
+            int writesAfterDispose = 0;
+            using (TestGame stopped = new(folder))
+            {
+                stopped.Play(() => stopped.Pack.Use(ItemCatalog.Ration.Id));
+                writesBeforeDispose = stopped.WritesCompleted;
+                stopped.WritesLeft = writes;
+                bool finished = true;
+                try { stopped.DisposeReverseOrder(); }
+                catch (GameStopped) { finished = false; }
+                writesAfterDispose = stopped.WritesCompleted;
+                Check.Equal(writes == 1, finished, $"reverse Dispose finishes in one atomic write (writesLeft={writes})");
+                if (writes == 1)
+                    Check.Equal(1, writesAfterDispose - writesBeforeDispose, "InventoryModule.Dispose + SurvivalModule.Dispose perform exactly one combined write");
+            }
+
+            using TestGame after = new(folder);
+            Check.Equal(writes == 0 ? 2 : 1, after.Pack.Count(ItemCatalog.Ration), $"reverse Dispose, stopped after {writes} write(s): pack rations");
+            Check.Equal(writes == 0 ? HungrySatiety : fedSatiety, after.Satiety, $"reverse Dispose, stopped after {writes} write(s): satiety agrees with rations");
+        }
+    });
+
+    Check.Section("ExpeditionAutosave waits for good moments, respects switches and meddling, and reports failure once (docs/saving.md)", () =>
+    {
+        bool enabled = true;
+        bool suppressed = false;
+        bool falling = false;
+        bool fighting = false;
+        bool defeated = false;
+        bool writeSucceeds = true;
+        int writes = 0;
+        List<string> notices = [];
+
+        ExpeditionAutosave scheduler = new(
+            isEnabled: () => enabled,
+            isDiagnosticSuppressed: () => suppressed,
+            writeAll: () =>
+            {
+                writes++;
+                return writeSucceeds;
+            },
+            onFailureNotice: notices.Add,
+            leastApartSeconds: 10d,
+            periodicIntervalSeconds: 30d);
+        scheduler.NotWhile(ExpeditionAutosave.BadFall, () => falling);
+        scheduler.NotWhile(ExpeditionAutosave.BadFight, () => fighting);
+        scheduler.NotWhile(ExpeditionAutosave.BadDefeated, () => defeated);
+
+        // Waits for minimum spacing and bad moments, then combines multiple due reasons into one save.
+        scheduler.Ask(ExpeditionAutosave.Provisions);
+        scheduler.Ask(ExpeditionAutosave.Arriving);
+        Check.That(scheduler.IsDue && !scheduler.Poll(), "waits until leastApartSeconds of play time have passed");
+        scheduler.Passed(12d);
+        falling = true;
+        Check.Equal(ExpeditionAutosave.BadFall, scheduler.NotNow, "reports falling as bad moment");
+        Check.That(!scheduler.Poll() && writes == 0, "does not save while falling");
+        falling = false;
+        fighting = true;
+        Check.That(!scheduler.Poll() && writes == 0, "does not save during a fight");
+        fighting = false;
+        Check.That(scheduler.Poll() && writes == 1, "saves once when clear");
+        Check.That(scheduler.LastReasons.SequenceEqual([ExpeditionAutosave.Provisions, ExpeditionAutosave.Arriving]),
+            "combines multiple due reasons into one save in order");
+        Check.That(!scheduler.IsDue, "clears due flag after successful write");
+
+        // Periodic play-time autosave fires once interval passes.
+        scheduler.Passed(30d);
+        Check.That(scheduler.Poll() && writes == 2 && scheduler.LastReasons.SequenceEqual([ExpeditionAutosave.Playing]),
+            "periodic play-time autosave triggers cleanly");
+
+        // Immediate save on quit ignores leastApartSeconds unless defeated or bad moment.
+        defeated = true;
+        Check.That(!scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 2,
+            "never saves on quitting while defeated");
+        defeated = false;
+        Check.That(scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 3,
+            "saves immediately on quitting at a good moment");
+
+        // Failure notifies once across consecutive failures and retries after spacing.
+        writeSucceeds = false;
+        scheduler.Passed(15d);
+        scheduler.Ask(ExpeditionAutosave.Provisions);
+        Check.That(!scheduler.Poll() && writes == 4 && notices.Count == 1 && scheduler.LastFailed && scheduler.IsDue,
+            "first write failure notifies once and keeps reasons due");
+        scheduler.Passed(15d);
+        Check.That(!scheduler.Poll() && writes == 5 && notices.Count == 1,
+            "repeated write failure does not spam notice");
+        writeSucceeds = true;
+        scheduler.Passed(15d);
+        Check.That(scheduler.Poll() && writes == 6 && !scheduler.LastFailed && !scheduler.IsDue,
+            "subsequent write succeeds cleanly once storage works again");
+
+        // Player switch, diagnostic suppression (#11666), and developer Meddling all block autosaves.
+        enabled = false;
+        scheduler.Passed(40d);
+        scheduler.Ask(ExpeditionAutosave.Provisions);
+        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 6,
+            "player Autosave=off suppresses automatic saves");
+        enabled = true;
+
+        suppressed = true;
+        scheduler.Passed(40d);
+        scheduler.Ask(ExpeditionAutosave.Provisions);
+        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 6,
+            "diagnostic suppression (#11666) blocks automatic saves");
+        suppressed = false;
+
+        string firstMeddle = scheduler.MarkMeddled("debug.time");
+        Check.That(firstMeddle.Length > 0 && scheduler.MarkMeddled("jump").Length == 0,
+            "Meddling announces once on first meddle");
+        scheduler.Passed(40d);
+        scheduler.Ask(ExpeditionAutosave.Provisions);
+        Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 6,
+            "Meddling blocks automatic saves until restart/load");
     });
 }
 finally

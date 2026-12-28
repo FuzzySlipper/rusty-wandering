@@ -2,6 +2,9 @@ using Rusty.Engine.Mechanics;
 
 namespace CraftSurvive.Game.Modules.Inventory;
 
+/// <summary>A count of one kind of item.</summary>
+internal readonly record struct ItemCount(CatalogItem Item, int Count);
+
 /// <summary>What an item is for, when the player uses it.</summary>
 internal enum ItemUse
 {

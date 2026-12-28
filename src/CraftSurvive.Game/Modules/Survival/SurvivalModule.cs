@@ -1,31 +1,38 @@
 using System.Globalization;
+using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.World;
-using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.Survival;
 
 /// <summary>
 /// The one owner of the player's survival tracks: hunger and air. Each update it advances them by
 /// <see cref="SurvivalRules"/> at the world's difficulty, gives back or takes away health through
-/// the player's vitals, publishes the tracks to the UI and saves them. It notices a hurt by the
-/// health it did not take itself, and a respawn by the vitals coming back from defeat.
+/// the player's vitals, publishes the tracks to the UI and hands the latest tracks to
+/// <see cref="Holdings"/> so hunger and eaten rations are always persisted together in one atomic
+/// save (#12510). It notices a hurt by the health it did not take itself, and a respawn by the
+/// vitals coming back from defeat.
 /// </summary>
 internal sealed class SurvivalModule : IProductModule
 {
-    /// <summary>Five seconds at 60 Hz, as the player's continuation saves.</summary>
+    /// <summary>Five seconds at 60 Hz, used only when running standalone without <see cref="ExpeditionAutosave"/>.</summary>
     internal const long SaveIntervalSteps = 300;
 
-    /// <summary>
-    /// The save falls this many steps before the player's continuation's (#10907): each save is the Engine's persistence on the
-    /// update thread, several milliseconds, so the periodic saves are spread over the interval rather than taken together.
-    /// </summary>
+    /// <summary>Offset for standalone periodic saves (#10907).</summary>
     internal const long SaveOffsetSteps = 100;
 
-    private readonly PlayerController player;
+    /// <summary>Wetness and chill are published as whole percents.</summary>
+    private const double UiPercent = 100d;
+
+    private readonly Holdings holdings;
+    private readonly PlayerVitals vitals;
+    private readonly Func<bool> headSubmerged;
+    private readonly Func<bool> sprinting;
     private readonly WorldConditionsModule conditions;
     private readonly ProductUiPublisher ui;
-    private readonly ProductSaveSlot<SurvivalState> slot;
+    private readonly Func<double> nearestHostileMetres;
+    private readonly Func<WeatherExposure> weather;
+    private readonly Func<string> weatherName;
     private SurvivalState state = SurvivalState.Fresh;
     private int lastHealth = -1;
     private long lastSaveStep = long.MinValue;
@@ -34,29 +41,53 @@ internal sealed class SurvivalModule : IProductModule
     private long regained;
     private long lost;
 
-    /// <summary>How far the nearest awake hostile creature stands from the player, for the rule against sleeping beside one.</summary>
-    private readonly Func<double> nearestHostileMetres;
-
-    internal SurvivalModule(IEngineContext engine, ProductStore store, SaveIdentity identity, PlayerController player,
-        WorldConditionsModule conditions, ProductUiPublisher ui, Func<double> nearestHostileMetres, Func<WeatherExposure> weather, Func<string> weatherName)
+    internal SurvivalModule(
+        Holdings holdings,
+        PlayerController player,
+        WorldConditionsModule conditions,
+        ProductUiPublisher ui,
+        Func<double> nearestHostileMetres,
+        Func<WeatherExposure> weather,
+        Func<string> weatherName)
+        : this(
+            holdings,
+            (player ?? throw new ArgumentNullException(nameof(player))).Vitals,
+            () => player.HeadSubmerged,
+            () => player.Sprinting,
+            conditions,
+            ui,
+            nearestHostileMetres,
+            weather,
+            weatherName)
     {
+    }
+
+    internal SurvivalModule(
+        Holdings holdings,
+        PlayerVitals vitals,
+        Func<bool> headSubmerged,
+        Func<bool> sprinting,
+        WorldConditionsModule conditions,
+        ProductUiPublisher ui,
+        Func<double> nearestHostileMetres,
+        Func<WeatherExposure> weather,
+        Func<string> weatherName)
+    {
+        this.holdings = holdings ?? throw new ArgumentNullException(nameof(holdings));
+        this.vitals = vitals ?? throw new ArgumentNullException(nameof(vitals));
+        this.headSubmerged = headSubmerged ?? throw new ArgumentNullException(nameof(headSubmerged));
+        this.sprinting = sprinting ?? throw new ArgumentNullException(nameof(sprinting));
+        this.conditions = conditions ?? throw new ArgumentNullException(nameof(conditions));
+        this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         this.nearestHostileMetres = nearestHostileMetres ?? throw new ArgumentNullException(nameof(nearestHostileMetres));
         this.weather = weather ?? throw new ArgumentNullException(nameof(weather));
         this.weatherName = weatherName ?? throw new ArgumentNullException(nameof(weatherName));
-        ArgumentNullException.ThrowIfNull(engine);
-        this.player = player ?? throw new ArgumentNullException(nameof(player));
-        this.conditions = conditions ?? throw new ArgumentNullException(nameof(conditions));
-        this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
-        slot = new ProductSaveSlot<SurvivalState>(engine, store, SaveManifest.PlayerSurvival, new SurvivalCodec(identity));
     }
 
-    /// <summary>Wetness and chill are published as whole percents.</summary>
-    private const double UiPercent = 100d;
-
-    private readonly Func<WeatherExposure> weather;
-    private readonly Func<string> weatherName;
-
     internal SurvivalState State => state;
+
+    /// <summary>When <see langword="true"/>, <see cref="ExpeditionAutosave"/> schedules periodic and teardown saves instead of standalone timers.</summary>
+    internal bool AutosaveManaged { get; set; }
 
     /// <summary>Warmth (chill mitigation) and waterproofing (wetting mitigation) from equipped gear (0..0.75, #11804).</summary>
     internal double GearWarmth { get; set; }
@@ -64,18 +95,15 @@ internal sealed class SurvivalModule : IProductModule
 
     public void Start()
     {
-        if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: SurvivalState saved })
-        {
-            state = saved;
-        }
-
-        lastHealth = player.Vitals.State.Health;
+        holdings.Start();
+        state = holdings.RestoredSurvival;
+        lastHealth = vitals.State.Health;
         Publish();
     }
 
     public void Update(ProductStep step)
     {
-        int health = player.Vitals.State.Health;
+        int health = vitals.State.Health;
         if (lastHealth <= 0 && health > 0)
         {
             state = SurvivalRules.Respawned(state);
@@ -85,38 +113,41 @@ internal sealed class SurvivalModule : IProductModule
         WeatherExposure raw = weather();
         WeatherExposure exposure = raw with
         {
-            Wetting = raw.Wetting * (1d - Math.Clamp(GearWaterproof, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
-            Chill = raw.Chill * (1d - Math.Clamp(GearWarmth, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
+            Wetting = raw.Wetting * (1d - Math.Clamp(GearWaterproof, 0d, EquipmentTotals.MaximumWeatherProtection)),
+            Chill = raw.Chill * (1d - Math.Clamp(GearWarmth, 0d, EquipmentTotals.MaximumWeatherProtection)),
         };
         SurvivalStep next = SurvivalRules.Advance(
             state,
-            new SurvivalFacts(health, player.Vitals.MaximumHealth, player.HeadSubmerged, player.Sprinting, Hurt: health < lastHealth, Weather: exposure),
+            new SurvivalFacts(health, vitals.MaximumHealth, headSubmerged(), sprinting(), Hurt: health < lastHealth, Weather: exposure),
             conditions.Difficulty,
             step.ElapsedSeconds);
         state = next.State;
+        holdings.SyncSurvival(state);
         harm.ObserveRecovery(state, exposure);
         if (next.Regained > 0)
         {
-            player.Vitals.Heal(next.Regained);
+            vitals.Heal(next.Regained);
             regained += next.Regained;
         }
 
         if (next.Lost > 0)
         {
-            player.Vitals.TakeHit(next.Lost, next.Cause.ToString());
+            vitals.TakeHit(next.Lost, next.Cause.ToString());
             lost += next.Lost;
             harm.RecordHit(next.Cause);
         }
 
-        lastHealth = player.Vitals.State.Health;
+        lastHealth = vitals.State.Health;
         Publish();
+        if (AutosaveManaged) return;
+
         if (lastSaveStep == long.MinValue)
         {
             lastSaveStep = step.Step - SaveOffsetSteps;
         }
         else if (step.Step - lastSaveStep >= SaveIntervalSteps)
         {
-            slot.Save(state);
+            holdings.SaveIfUnsaved();
             lastSaveStep = step.Step;
         }
     }
@@ -125,15 +156,23 @@ internal sealed class SurvivalModule : IProductModule
     public void Restart()
     {
         state = SurvivalState.Fresh;
+        holdings.SyncSurvival(state);
         harm.Reset();
-        lastHealth = player.Vitals.State.Health;
+        lastHealth = vitals.State.Health;
         Publish();
     }
 
-    public void Dispose() => SaveNow();
+    public void Dispose()
+    {
+        if (!AutosaveManaged) SaveNow();
+    }
 
-    /// <summary>Saves the tracks at once, for a caller that advanced them outside an update (map travel).</summary>
-    internal void SaveNow() => slot.Save(state);
+    /// <summary>Saves survival tracks together with pack, worn gear and sled cargo in one atomic write (#12510).</summary>
+    internal bool SaveNow()
+    {
+        holdings.SyncSurvival(state);
+        return holdings.SaveIfUnsaved();
+    }
 
     /// <summary>How many rests have been refused, so a caller can tell a refusal from its answer.</summary>
     internal long RestsRefused { get; private set; }
@@ -144,7 +183,7 @@ internal sealed class SurvivalModule : IProductModule
     /// </summary>
     internal string? RestRefusal()
     {
-        if (player.Vitals.IsDown) return "Cannot rest while defeated";
+        if (vitals.IsDown) return "Cannot rest while defeated";
         if (!conditions.IsNight) return "Can only rest at night";
         double nearest = nearestHostileMetres();
         if (nearest < SurvivalRules.RestSafetyMetres)
@@ -152,15 +191,10 @@ internal sealed class SurvivalModule : IProductModule
         return null;
     }
 
-    /// <summary>
-    /// Sleeps until morning: only at night, only when no awake hostile creature is near, and never
-    /// while defeated. The night passes at once; health comes back while there is food to pay for it.
-    /// </summary>
-    /// <param name="meal">Food eaten from what is carried as hunger comes during the night, if any.</param>
     /// <summary>Non-mutating eligibility check shared by <see cref="Rest"/> and hotbar/action previews (#12729 R12729-6).</summary>
     internal string? WouldRefuseRest()
     {
-        if (player.Vitals.IsDown)
+        if (vitals.IsDown)
             return "rest refused: the player is down";
         if (!conditions.IsNight)
             return "rest refused: it is not night";
@@ -170,6 +204,11 @@ internal sealed class SurvivalModule : IProductModule
         return null;
     }
 
+    /// <summary>
+    /// Sleeps until morning: only at night, only when no awake hostile creature is near, and never
+    /// while defeated. The night passes at once; health comes back while there is food to pay for it.
+    /// </summary>
+    /// <param name="meal">Food eaten from what is carried as hunger comes during the night, if any.</param>
     internal string Rest(Func<SurvivalState, SurvivalState>? meal = null)
     {
         if (WouldRefuseRest() is string why)
@@ -185,7 +224,7 @@ internal sealed class SurvivalModule : IProductModule
     internal string RestFor(double seconds, Func<SurvivalState, SurvivalState>? meal = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seconds);
-        if (player.Vitals.IsDown) return RefuseRest("rest refused: the player is down");
+        if (vitals.IsDown) return RefuseRest("rest refused: the player is down");
         double nearest = nearestHostileMetres();
         if (nearest < SurvivalRules.RestSafetyMetres)
             return RefuseRest(string.Create(CultureInfo.InvariantCulture, $"rest refused: a hostile creature is {nearest:F0} m away"));
@@ -200,7 +239,7 @@ internal sealed class SurvivalModule : IProductModule
     internal void Journey(double seconds, Func<SurvivalState, SurvivalState>? meal = null, double hungerFactor = 1d)
     {
         if (seconds <= 0) return;
-        Apply(SurvivalRules.March(state, player.Vitals.State.Health, player.Vitals.MaximumHealth, conditions.Difficulty, seconds, meal, hungerFactor));
+        Apply(SurvivalRules.March(state, vitals.State.Health, vitals.MaximumHealth, conditions.Difficulty, seconds, meal, hungerFactor));
         Publish();
     }
 
@@ -209,10 +248,10 @@ internal sealed class SurvivalModule : IProductModule
 
     private string Sleep(double seconds, Func<SurvivalState, SurvivalState>? meal)
     {
-        SurvivalStep rested = SurvivalRules.Rest(state, player.Vitals.State.Health, player.Vitals.MaximumHealth, conditions.Difficulty, seconds, meal);
+        SurvivalStep rested = SurvivalRules.Rest(state, vitals.State.Health, vitals.MaximumHealth, conditions.Difficulty, seconds, meal);
         Apply(rested);
         conditions.Pass(seconds);
-        slot.Save(state);
+        holdings.SaveIfUnsaved();
         Publish();
         Slept?.Invoke(seconds / Sky.WorldClock.DaySeconds * 24d);
         return string.Create(CultureInfo.InvariantCulture,
@@ -222,19 +261,20 @@ internal sealed class SurvivalModule : IProductModule
     private void Apply(SurvivalStep step)
     {
         state = step.State;
+        holdings.SyncSurvival(state);
         harm.ObserveRecovery(state, weather());
         if (step.Regained > 0)
         {
-            player.Vitals.Heal(step.Regained);
+            vitals.Heal(step.Regained);
             regained += step.Regained;
         }
         if (step.Lost > 0)
         {
-            player.Vitals.TakeHit(step.Lost, step.Cause.ToString());
+            vitals.TakeHit(step.Lost, step.Cause.ToString());
             lost += step.Lost;
             harm.RecordHit(step.Cause);
         }
-        lastHealth = player.Vitals.State.Health;
+        lastHealth = vitals.State.Health;
     }
 
     private string RefuseRest(string reason)
@@ -247,6 +287,7 @@ internal sealed class SurvivalModule : IProductModule
     internal void Eat(double nourishment)
     {
         state = SurvivalRules.Eat(state, nourishment);
+        holdings.SyncSurvival(state);
         harm.ObserveRecovery(state, weather());
         Publish();
     }
@@ -261,12 +302,13 @@ internal sealed class SurvivalModule : IProductModule
         }
 
         state = state with { Satiety = satiety, Breath = breath };
+        holdings.SyncSurvival(state);
         Publish();
         return Readout();
     }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"survival satiety={state.Satiety:F1} breath={state.Breath:F1} wetness={state.Wetness:F2} chill={state.Chill:F2} weather={weather()} calm={state.SinceHurtSeconds:F1}s regained={regained} lost={lost} lastHarm={harm.LastHarm} difficulty={conditions.Difficulty} health={player.Vitals.State.Health}/{player.Vitals.MaximumHealth} submerged={player.HeadSubmerged} restore={slot.RestoreOutcome} saves={slot.Saves} failure={slot.LastFailure ?? "none"}");
+        $"survival satiety={state.Satiety:F1} breath={state.Breath:F1} wetness={state.Wetness:F2} chill={state.Chill:F2} weather={weather()} calm={state.SinceHurtSeconds:F1}s regained={regained} lost={lost} lastHarm={harm.LastHarm} difficulty={conditions.Difficulty} health={vitals.State.Health}/{vitals.MaximumHealth} submerged={headSubmerged()} {holdings.SaveReadout}");
 
     /// <summary>Publishes the tracks when what a player would read of them has changed.</summary>
     private void Publish()
@@ -274,8 +316,8 @@ internal sealed class SurvivalModule : IProductModule
         WeatherExposure raw = weather();
         WeatherExposure exposure = raw with
         {
-            Wetting = raw.Wetting * (1d - Math.Clamp(GearWaterproof, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
-            Chill = raw.Chill * (1d - Math.Clamp(GearWarmth, 0d, Inventory.EquipmentTotals.MaximumWeatherProtection)),
+            Wetting = raw.Wetting * (1d - Math.Clamp(GearWaterproof, 0d, EquipmentTotals.MaximumWeatherProtection)),
+            Chill = raw.Chill * (1d - Math.Clamp(GearWarmth, 0d, EquipmentTotals.MaximumWeatherProtection)),
         };
         SurvivalUiFacts facts = new(
             Math.Ceiling(state.Satiety),

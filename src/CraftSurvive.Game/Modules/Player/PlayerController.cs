@@ -622,7 +622,8 @@ internal sealed partial class PlayerController : IDisposable
         camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
         ui.PublishPlayer(ToUiFacts());
         PublishRuntimeComponent();
-        continuation.SaveIfDue(step.Step, Continuation());
+        if (!AutosaveManaged)
+            continuation.SaveIfDue(step.Step, Continuation());
         long done = System.Diagnostics.Stopwatch.GetTimestamp();
         static double Ms(long from, long to) => System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
         LastTiming = string.Create(System.Globalization.CultureInfo.InvariantCulture,
@@ -1221,14 +1222,17 @@ internal sealed partial class PlayerController : IDisposable
         return entityWorld.Get(playerEntity, RuntimeComponent);
     }
 
+    /// <summary>When <see langword="true"/>, <see cref="World.ExpeditionAutosave"/> schedules periodic and teardown continuation saves.</summary>
+    internal bool AutosaveManaged { get; set; }
+
     /// <summary>
     /// Saves the continuation now rather than at its next due step: map travel settles the
     /// party's position through it whenever the journey stops.
     /// </summary>
-    internal void SaveContinuationNow()
+    internal bool SaveContinuationNow()
     {
         EnsureStarted();
-        continuation.Save(Continuation(), CurrentStep);
+        return continuation.Save(Continuation(), CurrentStep);
     }
 
     /// <summary>Visits an authored terrain study through the ordinary relocation path.</summary>
@@ -1310,7 +1314,7 @@ internal sealed partial class PlayerController : IDisposable
 
     public void Dispose()
     {
-        if (started)
+        if (started && !AutosaveManaged)
         {
             continuation.Save(Continuation(), CurrentStep);
         }

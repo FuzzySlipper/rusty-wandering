@@ -120,8 +120,19 @@ internal sealed class WanderingOptions : IDisposable
         Description = "By kind acts at once for consumables and actions and readies held weapons or tools; Act at once always uses or equips; Choose first only selects until you press Use slot.",
     };
 
+    /// <summary>Whether the game saves the expedition automatically at good moments, on arrival, before resting, and on quitting.</summary>
+    internal static readonly ToggleOption Autosave = new(
+        "autosave",
+        "Autosave",
+        start: true)
+    {
+        Tab = PlayerOption.GameTab,
+        Group = "Saving",
+        Description = "Save the expedition automatically at good moments, on arrival, before resting, and on quitting.",
+    };
+
     /// <summary>All product-owned options declared on <see cref="PlayerOptions"/>.</summary>
-    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, ValleyFog, AimHelp, HotbarMode];
+    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, ValleyFog, AimHelp, HotbarMode, Autosave];
 
     private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -132,6 +143,7 @@ internal sealed class WanderingOptions : IDisposable
         ["dawnvalleyfog"] = "valleyFog",
         ["aimhelp"] = "aimHelp",
         ["hotbarmode"] = "hotbarMode",
+        ["autosave"] = "autosave",
         ["fieldofview"] = "fieldOfView",
         ["fov"] = "fieldOfView",
         ["uiscale"] = "interfaceSize",
@@ -181,6 +193,8 @@ internal sealed class WanderingOptions : IDisposable
     internal float AimHelpStrength => Math.Clamp(options.Get(AimHelp) / 100f, 0f, 1f);
 
     internal HotbarUseMode HotbarUse => options.Get(HotbarMode);
+
+    internal bool AutosaveEnabled => options.Get(Autosave);
 
     internal double FieldOfViewDegrees =>
         options.Look.FieldOfViewDegrees > 0f ? options.Look.FieldOfViewDegrees : DefaultFieldOfViewDegrees;

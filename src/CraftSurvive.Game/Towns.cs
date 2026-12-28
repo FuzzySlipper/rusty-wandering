@@ -274,7 +274,8 @@ public sealed partial class CraftSurviveProduct
             {
                 double before = survival.State.Satiety;
                 survival.Eat(choice.Nourishment);
-                survival.SaveNow();
+                holdings.SaveIfUnsaved();
+                autosave?.Ask(Modules.World.ExpeditionAutosave.Town);
                 return new(true, said["meal"].Replace("{food}", Change(before, survival.State.Satiety), StringComparison.Ordinal));
             }
             case "rest":
@@ -299,7 +300,8 @@ public sealed partial class CraftSurviveProduct
                 int before = inventory.Count(item);
                 int wanted = Math.Max(0, choice.Allotment - before);
                 int taken = wanted > 0 ? inventory.Receive(item, wanted) : 0;
-                inventory.SaveNow();
+                holdings.SaveIfUnsaved();
+                autosave?.Ask(Modules.World.ExpeditionAutosave.Town);
                 if (taken == 0) return new(false, said["pack-full"]);
                 return new(true, said["resupply"].Replace("{item}", item.Name, StringComparison.Ordinal)
                     .Replace("{before}", before.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)

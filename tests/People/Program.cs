@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
@@ -2838,7 +2839,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             // Put diagnostic session at 04:30 before entering diagnostic mode so we start cleanly pre-dawn.
             control.Reset();
             ProductSaveSlot<WorldConditionsState> conditionsProbe = new(engine, store, SaveManifest.WorldConditions, new WorldConditionsCodec(identity));
-            ProductSaveSlot<SurvivalState> survivalSlot = new(engine, store, SaveManifest.PlayerSurvival, new SurvivalCodec(identity));
+            ProductSaveSlot<CarriedItems> survivalSlot = new(engine, store, SaveManifest.PlayerInventory, new InventoryCodec(identity));
             ProductSaveSlot<RiverStageState> riverSlot = new(engine, store, SaveManifest.WaterStage, new RiverStageCodec(identity));
 
             // Real survival-rules & river-stage autosaving simulation modules exercising the exact save intervals.
@@ -2944,7 +2945,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             riverModule.Dispose();
 
             Check.Equal((false, 0), conditionsProbe.Probe(), "WorldConditions save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
-            Check.Equal((false, 0), survivalSlot.Probe(), "PlayerSurvival save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
+            Check.Equal((false, 0), survivalSlot.Probe(), "PlayerInventory (with survival) save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
             Check.Equal((false, 0), riverSlot.Probe(), "WaterStage save holds 0 bytes after diagnostic run + Dispose (R11666-1)");
 
             control.Reset();
@@ -2973,7 +2974,7 @@ Check.Section("SimulationTimeControl and SimulationTickDriver drive/pause active
             WorldConditionsModule conditions = new(engine, store, identity, sky: null, () => false, ui);
             conditions.Start();
             ProductSaveSlot<WorldConditionsState> conditionsProbe = new(engine, store, SaveManifest.WorldConditions, new WorldConditionsCodec(identity));
-            ProductSaveSlot<SurvivalState> survivalSlot = new(engine, store, SaveManifest.PlayerSurvival, new SurvivalCodec(identity));
+            ProductSaveSlot<CarriedItems> survivalSlot = new(engine, store, SaveManifest.PlayerInventory, new InventoryCodec(identity));
             SurvivalSimTestModule survivalModule = new(survivalSlot, () => conditions.Difficulty);
 
             SimulationTickDriver normalDriver = new(normalControl, store, [conditions, survivalModule], _ => { });
@@ -4546,8 +4547,8 @@ Check.Section("TownPeopleNavigation decouples water updates, keeps town box stab
 
 return Check.Finish("People");
 
-/// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{SurvivalState}"/> autosaves every 300 steps (#11666).</summary>
-sealed class SurvivalSimTestModule(ProductSaveSlot<SurvivalState> slot, Func<Difficulty> difficulty) : IProductModule
+/// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{CarriedItems}"/> autosaves every 300 steps (#11666, #12510).</summary>
+sealed class SurvivalSimTestModule(ProductSaveSlot<CarriedItems> slot, Func<Difficulty> difficulty) : IProductModule
 {
     private const long SaveIntervalSteps = 300;
     private long lastSaveStep = long.MinValue;
@@ -4573,12 +4574,12 @@ sealed class SurvivalSimTestModule(ProductSaveSlot<SurvivalState> slot, Func<Dif
             lastSaveStep = step.Step - 100;
         else if (step.Step - lastSaveStep >= SaveIntervalSteps)
         {
-            slot.Save(State);
+            slot.Save(new CarriedItems([], [], [], State));
             lastSaveStep = step.Step;
         }
     }
 
-    public void Dispose() => slot.Save(State);
+    public void Dispose() => slot.Save(new CarriedItems([], [], [], State));
 }
 
 /// <summary>Minimal <see cref="IProductModule"/> exercising <see cref="SaveManifest.WaterStage"/> 6-game-hour periodic autosaves (#11666).</summary>

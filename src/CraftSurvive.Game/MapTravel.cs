@@ -447,13 +447,16 @@ public sealed partial class CraftSurviveProduct
         return Settlement.Settled;
     }
 
-    /// <summary>Map travel changes food and packs outside gameplay updates, so their saves follow the journey's.</summary>
+    /// <summary>
+    /// Map travel changes food and packs outside gameplay updates, so their saves follow the journey's:
+    /// hunger and eaten rations (pack or sled) are persisted together in one atomic <see cref="Holdings"/> write (#12510).
+    /// </summary>
     private void SaveJourney()
     {
-        survival.SaveNow();
-        inventory.SaveNow();
+        holdings.SaveIfUnsaved();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();
+        autosave?.NoteSaved();
     }
 
     private string TravelStatus()

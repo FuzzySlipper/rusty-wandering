@@ -79,6 +79,9 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
     private ulong shotSequence;
     private bool disposed;
 
+    /// <summary>Whether any flintlock pan launch or musket ball / scatter pellet is currently in flight (for <see cref="World.ExpeditionAutosave"/>).</summary>
+    internal bool HasActiveShots => pendingLaunches.Count > 0 || projectiles.Count > 0;
+
     internal BallisticsModule(
         IEngineContext engine,
         PlayerController player,

@@ -42,10 +42,11 @@ internal sealed class PlayerContinuationStore
         }
     }
 
-    internal void Save(PlayerContinuation continuation, long step)
+    internal bool Save(PlayerContinuation continuation, long step)
     {
-        slot.Save(continuation);
+        if (!slot.Save(continuation)) return false;
         lastSaveStep = step;
+        return true;
     }
 
     internal string Readout() =>

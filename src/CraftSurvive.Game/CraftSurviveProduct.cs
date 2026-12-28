@@ -100,7 +100,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>The rivers' stage from the weather and the seasons (#9878): fords, ice and dry beds.</summary>
     private Modules.Water.RiverStageModule riverStage = null!;
 
-    /// <summary>What the expedition owns: the pack, the gear worn and the goods on the sled.</summary>
+    /// <summary>Shared autosave scheduler over <see cref="RustyWorlds.Saving.Autosave"/> (docs/saving.md, #12510).</summary>
+    private ExpeditionAutosave? autosave;
+
+    /// <summary>What the expedition owns: the pack, the gear worn, the goods on the sled, and survival tracks (#12503, #12510).</summary>
     private Holdings holdings = null!;
     /// <summary>What the player does with what they carry: drops and caches in, crafting and use out.</summary>
     private InventoryModule inventory = null!;
@@ -255,7 +258,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         wildlife.HunterNear = creatures.AdmitHunter;
         wildlife.Hunters = creatures.HunterFacts;
         wildlife.HomeRouting = creatures.HomeRouting;
-        survival = new SurvivalModule(context.Engine, store, terrain.SaveIdentity, player, conditions, ui,
+        holdings = new Holdings(context.Engine, store, terrain.SaveIdentity);
+        survival = new SurvivalModule(holdings, player, conditions, ui,
             () => creatures.NearestAwakeHostileMetres(player.WorldFeetPosition), () => weather.Exposure, () => weather.Here.Dominant?.Front.Kind.Name ?? "");
         survival.Slept += hours => party?.Rest(hours);
         discovery = new DiscoveryModule(context.Engine, terrain, player, store, ui);
@@ -269,7 +273,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         build = new BuildModule(terrain, entities, player.Occupies);
         entityStore = new BlockEntityStore(context.Engine, store, terrain, entities);
         lamps = new LampLights(context.Engine, entities, player, frame);
-        holdings = new Holdings(context.Engine, store, terrain.SaveIdentity);
         inventory = new InventoryModule(holdings, terrain.SaveIdentity.Seed, player, discovery, survival, ui, cues);
         dungeons = new DungeonModule(context.Engine, terrain, player, conditions, sky, ui);
         // An assisted hold (craft.tower, craft.cave.resume) waits on the walking update: it says so while that rests (#11291).
@@ -471,6 +474,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.FirearmHeldReader = () => combat.HasFirearmInHand;
         player.GatherAimCandidates = GatherAimCandidates;
         player.OnPauseRequested = () => SetPaused(true);
+        autosave = CreateExpeditionAutosave();
+        player.AutosaveManaged = true;
+        survival.AutosaveManaged = true;
+        inventory.AutosaveManaged = true;
+        conditions.AutosaveManaged = true;
+        actors.AutosaveManaged = true;
+        inventory.OnProvisionsChanged = () => autosave?.Ask(ExpeditionAutosave.Provisions);
         worldBuilt = true;
         ApplyOptions();
         // Registering again replaces the earlier store (rusty-engine #9868): last write wins.
@@ -491,9 +501,49 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
     }
 
+    private ExpeditionAutosave CreateExpeditionAutosave()
+    {
+        ExpeditionAutosave scheduler = new(
+            isEnabled: () => options.AutosaveEnabled,
+            isDiagnosticSuppressed: () => store.DiagnosticSavesSuppressed,
+            writeAll: FlushExpeditionSaves,
+            onFailureNotice: notice =>
+            {
+                worldMessage = notice;
+                PublishWorld();
+            });
+        scheduler.NotWhile(ExpeditionAutosave.BadFall, () => !player.Grounded && !player.InWater && !player.ClimbState.Held && !player.Aboard);
+        scheduler.NotWhile(ExpeditionAutosave.BadBlow, () => combat.IsSwinging);
+        scheduler.NotWhile(ExpeditionAutosave.BadShot, () => ballistics.HasActiveShots);
+        scheduler.NotWhile(ExpeditionAutosave.BadUsing, () => actions.PackUses.IsBusy);
+        scheduler.NotWhile(ExpeditionAutosave.BadFight, () => StillAfterPlayer || creatures.NearestAwakeHostileMetres(player.WorldFeetPosition) < SurvivalRules.RestSafetyMetres);
+        scheduler.NotWhile(ExpeditionAutosave.BadConversation, () => town.Open);
+        scheduler.NotWhile(ExpeditionAutosave.BadLoading, () => worlds.Preparing || awaitingWeatherReveal);
+        scheduler.NotWhile(ExpeditionAutosave.BadHoursPassing, () => party?.State == Modules.Travel.TravelState.Travelling);
+        scheduler.NotWhile(ExpeditionAutosave.BadDefeated, () => player.Vitals.IsDown);
+        return scheduler;
+    }
+
+    /// <summary>
+    /// Writes all autosave-coordinated expedition state at a good moment: pack, worn gear, sled goods,
+    /// and survival tracks go out together in one atomic <see cref="Holdings.SaveIfUnsaved"/> write (#12510).
+    /// </summary>
+    private bool FlushExpeditionSaves()
+    {
+        bool ok = true;
+        ok &= holdings.SaveIfUnsaved();
+        ok &= player.SaveContinuationNow();
+        ok &= conditions.SaveNow();
+        ok &= actors.Save();
+        if (sledWithParty) sled.Save();
+        if (boatWithParty) boat.Save();
+        return ok;
+    }
+
     private (int Steps, double AppliedSeconds) StepLiveSimulation(double simSeconds)
     {
         if (simulationDriver is null) return (0, 0d);
+        autosave?.MarkMeddled("debug.time.step");
         (int steps, double applied) = simulationDriver.StepExplicit(simSeconds);
         SyncTownPeoplePresence();
         PublishAppearanceSnapshot();
@@ -723,6 +773,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // Keep DiagnosticSavesSuppressed active while tearing down the old world so a diagnostic fast-forward/step
         // session never flushes its accelerated state through module Dispose() or vehicle Save() calls (#11666).
         store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+        if (!OnTitle && !store.DiagnosticSavesSuppressed)
+            autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);
+        autosave = null;
         weather.SetDiagnosticOverride(null);
         observerCamera.Reset(() => player.ActivateCamera());
         terrain.SetSchematicClutterHidden(false);
@@ -861,7 +914,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => worldBuilt ? conditions.Time : null,
             StepLiveSimulation,
             channels => { if (worldBuilt) weather.SetDiagnosticOverride(channels); },
-            () => store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves)));
+            () =>
+            {
+                store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+                if (simulationTime.ShouldSuppressSaves) autosave?.MarkMeddled("debug.time");
+            })));
         RequireRegistration(registrar.Register(productDebug));
         RequireRegistration(registrar.Register(creatureDebug));
         RequireRegistration(registrar.Register(new Modules.Birds.BirdDebugModule(() => Owner(birds), () => Owner(parties))));
@@ -872,7 +929,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new DiscoveryDebugModule(() => Owner(discovery))));
         RequireRegistration(registrar.Register(new BlastDebugModule(() => Owner(blast))));
         RequireRegistration(registrar.Register(new BuildDebugModule(() => Owner(build), () => Owner(entityStore), () => Owner(lamps))));
-        RequireRegistration(registrar.Register(new SaveDebugModule(engine, store)));
+        RequireRegistration(registrar.Register(new SaveDebugModule(engine, store, () => worldBuilt && autosave is not null ? autosave.Readout() : "no world")));
         RequireRegistration(registrar.Register(new WorldConditionsDebugModule(() => Owner(conditions))));
         RequireRegistration(registrar.Register(new WeatherDebugModule(() => Owner(weather), () => Owner(snow), () => Owner(cold), () => Owner(tracks))));
         RequireRegistration(registrar.Register(new Modules.Travel.BoatDebugModule(() => worldBuilt ? BoatReadout() : "no world",
@@ -1014,6 +1071,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
             if (!hadPassingStep)
             {
+                autosave?.Poll();
                 return ProductUpdateResult.None;
             }
 
@@ -1036,6 +1094,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (!actions.PlayTime.Goes)
                 engine.GameplayTime.SetRate(0);
             SyncMenuPassingProjection();
+            autosave?.Poll();
             return ProductUpdateResult.None;
         }
         if (town.Open)
@@ -1181,6 +1240,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         FollowFight();
+        if (!simulationTime.Paused)
+            autosave?.Passed(step.ElapsedSeconds);
+        autosave?.Poll();
         walkingUpdates.Mark("modules");
         terrain.Update(step);
         SyncTownPeoplePresence();
@@ -1258,6 +1320,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         encounter.Set(Modules.Travel.TravelEncounter.None);
+        autosave?.Reset();
         PublishAppearanceSnapshot();
         lifecycle = ProductLifecycleState.Running;
         engine.GameplayTime.RunRealtime();
@@ -1304,6 +1367,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             frame.Rebased -= ShiftParticles;
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
+            if (!OnTitle && !store.DiagnosticSavesSuppressed)
+                autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);
+            autosave = null;
             creatureStyle.Dispose();
             placeStudy.Dispose();
             foreach (IProductModule module in gameplay.Reverse())

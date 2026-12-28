@@ -1,3 +1,4 @@
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
@@ -7,14 +8,25 @@ using RustyWorlds.Containers;
 namespace CraftSurvive.Game.Modules.Inventory;
 
 /// <summary>
-/// Everything the expedition owns, in one Engine <see cref="InventoryStore"/> and one save: the pack, the gear worn, and the
-/// goods on the sled. Goods move between the pack and the sled in one edit and are saved together, so whenever the game stops
-/// they are in one place or the other. Where the sled stands is <c>SledStore</c>'s.
+/// Everything the expedition owns together with its survival tracks, in one Engine
+/// <see cref="InventoryStore"/> and one atomic save (#11804, #12503, #12510): the pack, the gear worn,
+/// the goods on the sled, and hunger/breath/wetness/chill. Goods moving between the pack and the sled
+/// and rations eaten to restore hunger are saved together in a single write, so whenever the game stops
+/// they always agree. Where the sled stands is <c>SledStore</c>'s.
 /// </summary>
 internal sealed class Holdings
 {
     private static readonly InventoryCapacityLimit[] PackLimits = [new(ItemCatalog.Carry, ItemCatalog.CarryLimit)];
     private static readonly InventoryCapacityLimit[] SledLimits = [new(ItemCatalog.SledSpace, ItemCatalog.SledLimit)];
+
+    private readonly record struct SavedSurvival(double Satiety, double Breath, double Wetness, double Chill)
+    {
+        internal static SavedSurvival From(SurvivalState state) => new(
+            state.Satiety == 0d ? 0d : state.Satiety,
+            state.Breath == 0d ? 0d : state.Breath,
+            state.Wetness == 0d ? 0d : state.Wetness,
+            state.Chill == 0d ? 0d : state.Chill);
+    }
 
     private readonly InventoryStore store = new();
     private readonly ItemContainers containers;
@@ -22,7 +34,9 @@ internal sealed class Holdings
     private readonly Container sled = new(new EntityId(ProductIds.SledObject));
     private readonly Dictionary<EquipmentSlot, CatalogItem> worn = [];
     private readonly ProductSaveSlot<CarriedItems> slot;
-    private (ulong Goods, ulong Worn) saved;
+    private bool started;
+    private SurvivalState survival = SurvivalState.Fresh;
+    private (ulong Goods, ulong Worn, SavedSurvival Survival) saved;
     private IReadOnlyList<ItemCount> sledGoods = [];
     private ulong? sledGoodsAt;
 
@@ -39,19 +53,32 @@ internal sealed class Holdings
         new(InventorySlots.HotbarSlots + 1, ItemCatalog.BlacksmithHammer, 1),
     ];
 
-    /// <summary>Takes up what was saved. Without a save it can read, an expedition starts armed with the Frontier Blade and carrying a pickaxe and blacksmith hammer in its pack (#12727).</summary>
+    /// <summary>
+    /// Takes up what was saved (idempotent: shared by <see cref="SurvivalModule"/> and <see cref="InventoryModule"/>).
+    /// Without a save it can read, an expedition starts fed and breathing, armed with the Frontier Blade and carrying a
+    /// pickaxe and blacksmith hammer in its pack (#12727, #12510).
+    /// </summary>
     internal void Start()
     {
+        if (started) return;
+        started = true;
         CarriedItems owned = slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: CarriedItems restored }
             ? restored
-            : new CarriedItems(StartingPackTools, [new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)], []);
+            : new CarriedItems(StartingPackTools, [new EquippedItem(EquipmentSlot.MainHand, ItemCatalog.Blade)], [], SurvivalState.Fresh);
         containers.Restore(pack, new ContainerContents(
             [.. owned.Slots.Select(held => new InventoryStack(InventorySlots.Stack(held.Slot), held.Item.DefinitionId, (ulong)held.Count))], []), PackLimits);
         containers.Restore(sled, new ContainerContents([.. SledStacks(owned.Sled)], []), SledLimits);
         foreach (EquippedItem entry in owned.Worn) worn[entry.Slot] = entry.Item;
+        survival = owned.Survival;
         WornRevision++;
-        saved = (store.Revision, WornRevision);
+        saved = (store.Revision, WornRevision, SavedSurvival.From(survival));
     }
+
+    /// <summary>Survival tracks restored from the shared atomic save (or <see cref="SurvivalState.Fresh"/>).</summary>
+    internal SurvivalState RestoredSurvival => survival;
+
+    /// <summary>Records the latest survival tracks owned by <see cref="SurvivalModule"/> so the next atomic save persists them with goods (#12510).</summary>
+    internal void SyncSurvival(SurvivalState current) => survival = current;
 
     /// <summary>Underlying Rusty Worlds item containers shared with <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
     internal ItemContainers Containers => containers;
@@ -167,16 +194,23 @@ internal sealed class Holdings
         Wear(EquipmentSlot.MainHand, ItemCatalog.Blade);
     }
 
-    /// <summary>Whether anything changed since the last save.</summary>
-    internal bool Unsaved => saved != (store.Revision, WornRevision);
+    /// <summary>Whether pack, worn gear, or sled goods changed since the last atomic save (distinct from passive hunger drift).</summary>
+    internal bool GoodsUnsaved => saved.Goods != store.Revision || saved.Worn != WornRevision;
 
-    /// <summary>Saves all of it as one record. Returns whether it was written; if not, it still counts as unsaved.</summary>
+    /// <summary>Whether anything changed (goods, worn gear, or survival tracks) since the last atomic save.</summary>
+    internal bool Unsaved => saved != (store.Revision, WornRevision, SavedSurvival.From(survival));
+
+    /// <summary>Saves pack, worn gear, sled goods, and survival tracks as one atomic record. Returns whether it was written; if not, it still counts as unsaved.</summary>
     internal bool Save()
     {
-        if (!slot.Save(new CarriedItems(Held(), Equipped(), SledGoods))) return false;
-        saved = (store.Revision, WornRevision);
+        SavedSurvival snapshot = SavedSurvival.From(survival);
+        if (!slot.Save(new CarriedItems(Held(), Equipped(), SledGoods, survival))) return false;
+        saved = (store.Revision, WornRevision, snapshot);
         return true;
     }
+
+    /// <summary>Writes the shared record only if goods, worn gear, or survival tracks changed since the last write.</summary>
+    internal bool SaveIfUnsaved() => !Unsaved || Save();
 
     /// <summary>What is worn, in canonical slot order.</summary>
     internal IReadOnlyList<EquippedItem> Equipped() => [.. EquipmentSlots.All.Where(worn.ContainsKey).Select(where => new EquippedItem(where, worn[where]))];

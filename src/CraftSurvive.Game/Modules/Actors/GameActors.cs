@@ -134,6 +134,9 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         player.Vitals.Join(harm, Player);
     }
 
+    /// <summary>When <see langword="true"/>, <see cref="ExpeditionAutosave"/> schedules periodic and teardown saves instead of standalone timers.</summary>
+    internal bool AutosaveManaged { get; set; }
+
     public void Update(ProductStep step)
     {
         player.Vitals.Step = step.Step;
@@ -143,6 +146,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         if (now - before > step.ElapsedSeconds + PassedAtOnceSeconds) Roster.Jump(now);
         else HealThoseHere(before, now);
         Roster.Step(now);
+        if (AutosaveManaged) return;
         if (lastSaveStep == long.MinValue) lastSaveStep = step.Step - SaveOffsetSteps;
         else if (step.Step - lastSaveStep >= SaveIntervalSteps)
         {
@@ -156,7 +160,10 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     {
     }
 
-    public void Dispose() => Save();
+    public void Dispose()
+    {
+        if (!AutosaveManaged) Save();
+    }
 
     /// <summary>The name the actors know a space by.</summary>
     internal string PlaceOf(CreatureSpace space) => space == walking ? Land : space.Name;
@@ -181,11 +188,12 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     internal void Changed() => changed = true;
 
     /// <summary>Saves everyone something has happened to, if anything has since the last time.</summary>
-    internal void Save()
+    internal bool Save()
     {
-        if (!changed) return;
+        if (!changed) return true;
+        if (!slot.Save(Kept())) return false;
         changed = false;
-        slot.Save(Kept());
+        return true;
     }
 
     /// <summary>Someone's health, whoever they are.</summary>

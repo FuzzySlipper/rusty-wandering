@@ -56,7 +56,7 @@ EquippedItem[] wornGear =
     new EquippedItem(EquipmentSlot.OffHand, ItemCatalog.Buckler),
 ];
 CarriedItems carried = new([new SlotContents(0, ItemCatalog.Torch, 4), new SlotContents(3, ItemCatalog.Meat, 3), new SlotContents(20, ItemCatalog.Oil, 1)], wornGear,
-    [new ItemCount(ItemCatalog.Meat, 130), new ItemCount(ItemCatalog.Ration, 12), new ItemCount(ItemCatalog.Coat, 2)]);
+    [new ItemCount(ItemCatalog.Meat, 130), new ItemCount(ItemCatalog.Ration, 12), new ItemCount(ItemCatalog.Coat, 2)], tracks);
 
 HomeMarker homeMarker = new(-1234.5, 2048.25);
 SledSave sledSave = new(512.75, -96.5);
@@ -123,10 +123,8 @@ SavedForm[] forms =
         (left, right) => left == right, seed => new PlayerContinuationCodec(identity with { Seed = seed }, MaximumHealth)),
     SavedForm.For(SaveManifest.WorldConditions, new WorldConditionsCodec(identity), conditions, WorldConditionsCodec.RecordBytes,
         (left, right) => left == right, seed => new WorldConditionsCodec(identity with { Seed = seed })),
-    SavedForm.For(SaveManifest.PlayerSurvival, new SurvivalCodec(identity), tracks, SurvivalCodec.RecordBytes,
-        (left, right) => left == right, seed => new SurvivalCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerInventory, new InventoryCodec(identity), carried, InventoryCodec.RecordBytes,
-        (left, right) => left.Slots.SequenceEqual(right.Slots) && left.Worn.SequenceEqual(right.Worn) && left.Sled.SequenceEqual(right.Sled),
+        (left, right) => left.Slots.SequenceEqual(right.Slots) && left.Worn.SequenceEqual(right.Worn) && left.Sled.SequenceEqual(right.Sled) && left.Survival == right.Survival,
         seed => new InventoryCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerHotbar, new HotbarCodec(identity),
         new HotbarState(
@@ -512,13 +510,14 @@ Check.That(Throws(() => conditionsCodec.Encode(conditions with { DayFraction = 1
 Check.That(Throws(() => conditionsCodec.Encode(conditions with { Day = -1 })), "a day before the first cannot be saved");
 Check.That(Throws(() => conditionsCodec.Encode(conditions with { Difficulty = (Difficulty)7 })), "an unknown difficulty cannot be saved");
 
-SurvivalCodec survivalCodec = new(identity);
-Check.That(Throws(() => survivalCodec.Encode(tracks with { Satiety = SurvivalRules.MaximumSatiety + 1 })), "a stomach past full cannot be saved");
-Check.That(Throws(() => survivalCodec.Encode(tracks with { Breath = -1 })), "negative air cannot be saved");
-Check.That(Throws(() => survivalCodec.Encode(tracks with { Wetness = 1.5 })) && Throws(() => survivalCodec.Encode(tracks with { Chill = -0.1 })),
-    "wetness and chill past their range cannot be saved");
-
 InventoryCodec inventoryCodec = new(identity);
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [], tracks with { Satiety = SurvivalRules.MaximumSatiety + 1 }))), "a stomach past full cannot be saved");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [], tracks with { Breath = -1 }))), "negative air cannot be saved");
+Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [], tracks with { Wetness = 1.5 })))
+    && Throws(() => inventoryCodec.Encode(new CarriedItems([], [], [], tracks with { Chill = -0.1 }))),
+    "wetness and chill past their range cannot be saved");
+Check.That(Refuses(inventoryCodec, SaveEnvelope.Allocate(SaveManifest.PlayerInventory, identity, InventoryCodec.Bounds, count: 0)),
+    "an inventory save without its survival track records must be refused");
 Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(5, ItemCatalog.Torch, 1), new SlotContents(2, ItemCatalog.Meat, 1)], [], []))),
     "slots out of order cannot be saved");
 Check.That(Throws(() => inventoryCodec.Encode(new CarriedItems([new SlotContents(0, ItemCatalog.Meat, 0)], [], []))), "an empty stack is not carried");

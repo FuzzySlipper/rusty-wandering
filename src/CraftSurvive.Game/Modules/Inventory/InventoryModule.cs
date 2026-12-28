@@ -78,6 +78,12 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Optional pack-use handler routing <see cref="Use"/> through <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
     internal Func<string, int, (bool Handled, bool Refused, string Outcome)>? PackUseHandler { get; set; }
 
+    /// <summary>When <see langword="true"/>, <see cref="ExpeditionAutosave"/> schedules periodic and teardown saves instead of standalone timers.</summary>
+    internal bool AutosaveManaged { get; set; }
+
+    /// <summary>Notified when pack, worn gear, sled goods, or survival tracks have unsaved changes under <see cref="AutosaveManaged"/>.</summary>
+    internal Action? OnProvisionsChanged { get; set; }
+
     /// <summary>Refreshes published inventory facts and raises <see cref="SlotsChanged"/> after an external container edit (e.g. <see cref="RustyWorlds.Handling.PackUses"/>, #12730).</summary>
     internal void NotifyExternalChange(string? outcome = null)
     {
@@ -138,7 +144,12 @@ internal sealed class InventoryModule : IProductModule
             cues.Raise(Cue.Discovery);
         }
 
-        if (holdings.Unsaved)
+        if (AutosaveManaged)
+        {
+            if (holdings.GoodsUnsaved)
+                OnProvisionsChanged?.Invoke();
+        }
+        else if (holdings.Unsaved)
         {
             if (changedAtStep == long.MinValue)
             {
@@ -169,15 +180,16 @@ internal sealed class InventoryModule : IProductModule
         Publish();
     }
 
-    public void Dispose() => SaveNow();
-
-    /// <summary>Saves what the expedition owns at once if any of it changed (map travel / shutdown).</summary>
-    internal void SaveNow()
+    public void Dispose()
     {
-        if (holdings.Unsaved)
-        {
-            Save();
-        }
+        if (!AutosaveManaged) SaveNow();
+    }
+
+    /// <summary>Saves what the expedition owns together with its survival tracks if any of it changed (#12510).</summary>
+    internal bool SaveNow()
+    {
+        if (!holdings.Unsaved) return true;
+        return Save();
     }
 
     /// <summary>How many requests the inventory has refused, so a caller can tell a refusal from its answer.</summary>
@@ -649,9 +661,11 @@ internal sealed class InventoryModule : IProductModule
         return outcome;
     }
 
-    private void Save()
+    private bool Save()
     {
-        if (holdings.Save()) changedAtStep = long.MinValue;
+        if (!holdings.Save()) return false;
+        changedAtStep = long.MinValue;
+        return true;
     }
 
     private string Carried() => string.Join(", ", ItemCatalog.All.Where(item => Count(item) > 0).Select(item => $"{item.Id} {Count(item)}"));
