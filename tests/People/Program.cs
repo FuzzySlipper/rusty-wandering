@@ -30,6 +30,13 @@ TownContent towns = TownContent.Read(content);
 TownCulture culture = TownCulture.Read(content.ReadText("culture/catalog.json"));
 PeopleCatalog people = PeopleCatalog.Read(content, culture);
 
+// Offline clothing previews use the same selection, tints and exclusions as a resident.
+if (args is ["wardrobe", string samplePath])
+{
+    WardrobeSamples.Write(people, samplePath);
+    return 0;
+}
+
 static Settlement Seated(string name, SettlementKind kind, double x, double z, bool capital = false, bool farmed = true, bool inland = false)
 {
     Settlement settlement = new(name, kind, x, z, 0, SettlementReason.Mouth, 1)

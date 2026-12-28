@@ -1,0 +1,138 @@
+import { readFileSync as read, writeFileSync as write, mkdirSync, existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { sampleKey } from "./samples.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const json = (file) => JSON.parse(read(file));
+const glb = (file) => read(file).toString("base64");
+const figure = (id, angle = 0.32) => ({ id, mode: "figure", angle, tilt: 0, width: 362, height: 560 });
+const item = (id, slot, mode = "cloth") => ({ id, mode, slot, angle: 0.43, tilt: 0.12, width: 288, height: 288 });
+
+export function shots(picks, pack, mesh, studies, wraps) {
+  const jobs = [],
+    cloth = new Set(),
+    pieces = new Set();
+  for (const pick of picks) {
+    const key = sampleKey(pick),
+      views = [];
+    views.push(figure(key));
+    if (pick.primary) views.push(figure(key + "-back", 2.78));
+    for (const [slot, id] of Object.entries(pick.recipe.garmentTextures ?? {})) {
+      if (cloth.has(id)) continue;
+      cloth.add(id);
+      views.push(item("cloth-" + id, slot));
+    }
+    // The native assembly includes the material, orientation and tint of each
+    // accessory as worn. Several standalone sources omit secondary maps.
+    for (const [slot, id] of Object.entries(pick.recipe.wardrobe)) {
+      if (pieces.has(id)) continue;
+      pieces.add(id);
+      const view = item("piece-" + id, slot + "/" + id, "piece");
+      if (slot === "hat") view.tilt = 0.26;
+      if (slot === "pack") view.angle = 2.6;
+      views.push(view);
+    }
+    jobs.push({ files: [join(mesh, key + ".glb")], views });
+  }
+  const fitted = join(pack, "../fitted");
+  for (const frame of json(join(fitted, "wardrobe.json")).frames) {
+    for (const cut of frame.outfits) {
+      for (const face of frame.faces) {
+        for (const [name, dye] of Object.entries(cut.dyes)) {
+          const key = ["fit", face.id, cut.id, name].join("-");
+          jobs.push({
+            files: [join(fitted, face.town), join(fitted, cut.mesh)],
+            dye,
+            views: [figure(key), figure(key + "-back", 2.78)],
+          });
+        }
+      }
+    }
+  }
+  for (const id of studies) {
+    jobs.push({ files: [join(mesh, id + ".glb")], views: [figure("study-" + id)] });
+  }
+  for (const wrap of wraps) {
+    jobs.push({ files: [join(mesh, wrap.id + ".glb")], views: [item("cloth-" + wrap.texture, "cloak")] });
+  }
+  return jobs;
+}
+
+// These are isolated asset photographs. Keep the authoring dependencies off the game path.
+async function browserFor(options) {
+  const { chromium } = await import(options.driver ? pathToFileURL(resolve(options.driver)) : "playwright");
+  return chromium.launch({
+    executablePath: options.chrome,
+    args: ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader", "--disable-dev-shm-usage"],
+  });
+}
+
+export async function printCatalog(destination, options) {
+  const browser = await browserFor(options);
+  try {
+    const page = await browser.newPage({ viewport: { width: 2048, height: 1280 } });
+    await page.goto(pathToFileURL(join(destination, "Wardrobe.html")).href);
+    await page.evaluate(() => buildPaper());
+    await page.pdf({ path: join(destination, "Conversion.pdf"), preferCSSPageSize: true, printBackground: true });
+    await page.addStyleTag({ path: join(here, "sheet.css") });
+    await page.evaluate(async () => {
+      document.querySelector("#desc").textContent =
+        "Original MPFB2 references   /   Grouped by proposed pattern family   /   ★ Named wearer";
+      await Promise.all(
+        [...document.querySelectorAll("#items img")].map((img) => {
+          img.loading = "eager";
+          return img.decode();
+        })
+      );
+    });
+    await page.screenshot({ path: join(destination, "Outfits.png"), fullPage: true });
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function render(jobs, pack, destination, options) {
+  const moduleRoot = resolve(options.three);
+  mkdirSync(destination, { recursive: true });
+  const browser = await browserFor(options);
+  try {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.warn(e.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") console.warn(msg.text().slice(0, 220));
+    });
+    // Supply Three's ES modules from the local install. No network or server.
+    await page.route("**/*", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/")
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<script type="importmap">{"imports":{"three":"/build/three.module.js"}}</script><script type="module" src="/studio.js"></script>',
+        });
+      const file = path === "/studio.js" ? join(here, "studio.js") : join(moduleRoot, path);
+      return existsSync(file) ? route.fulfill({ path: file, contentType: "text/javascript" }) : route.abort();
+    });
+    await page.goto("http://wardrobe.local/");
+    await page.waitForFunction(() => !!window.photograph);
+    await page.evaluate((input) => window.installClips(input), glb(join(pack, "townsfolk.clips.glb")));
+    for (const { files, views, dye } of jobs) {
+      if (files.some((file) => !existsSync(file))) {
+        console.warn("Missing preview source", files.join(", "));
+        continue;
+      }
+      const pictures = await page.evaluate((input) => window.photograph(input), {
+        sources: files.map(glb),
+        views,
+        dye,
+      });
+      for (const [id, data] of Object.entries(pictures)) {
+        if (data) write(join(destination, id + ".webp"), Buffer.from(data, "base64"));
+        else console.warn("No geometry", id);
+      }
+      console.log("Rendered", views.map((v) => v.id).join(", "));
+    }
+  } finally {
+    await browser.close();
+  }
+}

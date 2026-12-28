@@ -1,5 +1,43 @@
 # People
 
+## Wardrobe browser
+
+From the repository root, run `pnpm wardrobe` with Node 24 and the installed game development
+pair. Open `authoring/assets/parahuman-work/wardrobe-index/Wardrobe.html` directly in a browser.
+The page works offline. The same folder contains `Outfits.csv`, `Pieces.csv`, `Cuts.csv` and
+`Catalog.json`. Restore saved photographs and the earlier character recipes with
+`authoring/tools/assets-sync.sh pull` on a new checkout.
+
+The People diagnostic runs the game's recipe builder on a fixed adult mannequin with 256 seeds
+per ensemble. The cut list groups observed results by gender, top, neckline, sleeve, hem, bottom,
+outer layer, belt, fit and fullness. It measures the sample, so a rare alternate can be absent.
+Open an outfit for its full authored choices. Separate earlier studies and display-only wrap
+previews do not enter the counts. Job tags are scoring clues. A named wearer's outfit comes from
+`people/notables.json`.
+
+`wardrobe/plan.json` supplies the proposed groupings. Each outfit ID maps to its short name,
+distinguishing details and an optional starting cut overriding the family default. The starting
+cut is a tailoring reference. Stages and proof notes are separate and save locally in the browser.
+Use **Progress & export** to carry them between files or browsers. Import keeps existing notes.
+**Save list** writes the filtered table. **Print full plan** prints all passes with local stages.
+
+Normal builds reuse the photographs. After changing a cut, asset, dye or example selection, run
+the full rebuild with the Parahuman release CLI, the Three.js package from Studio, and Playwright
+with its installed Chromium. Supply the package paths on the machine doing the render.
+
+```sh
+pnpm wardrobe --render --print \
+  --cli /path/to/rusty-parahuman/target/release/parahuman \
+  --three /path/to/asset-studio/packages/parahuman/node_modules/three \
+  --driver /path/to/playwright/index.mjs
+```
+
+`--print` can run alone with the driver to refresh the PNG overview and PDF. `--chrome` selects
+a local browser executable. `--out` selects a different output folder. The native CLI assembles
+MPFB2 samples at medium detail. The fitted photographs use the town head and outfit with their
+recipe dyes. Both use an idle pose under inspection lights. Check the walk and dialogue in game
+before marking a conversion checked.
+
 ## Fitted wardrobe
 
 Restore the authoring sources with `authoring/tools/assets-sync.sh pull`. Use Node 24, ffmpeg and ffprobe

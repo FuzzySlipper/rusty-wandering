@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.15.0",
   "scripts": {
+    "wardrobe": "node authoring/tools/people/wardrobe/build.mjs",
     "check:ui": "node scripts/check-ui.mjs",
     "test:ui": "node --test tests/Ui/*.test.mjs",
     "audit:textures": "node scripts/check-terrain-atlas.mjs"

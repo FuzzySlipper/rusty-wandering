@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Wardrobe · Wandering Years</title>
+  <style>
+    /* STYLE */
+  </style>
+  <header>
+    <div class="top shell">
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 56 62"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M28 3 51 16v30L28 59 5 46V16zM17 18l22 25m0-25L17 43M15 23l-1-9 8 4m19 5 1-9-8 4M21 51q19-14-1-19C7 29 12 38 19 33c13-8 15-18 22-11M26 12h4"
+        />
+      </svg>
+      <div>
+        <div class="over">Wandering Years &nbsp; / &nbsp; Character workshop</div>
+        <h1>Wardrobe</h1>
+      </div>
+      <div id="summary"></div>
+      <button id="tracking">Progress &amp; export</button>
+    </div>
+    <nav class="shell" id="tabs" aria-label="Catalog sections"></nav>
+  </header>
+  <main class="shell">
+    <div id="warnings"></div>
+    <div id="workspace">
+      <aside id="tools">
+        <label
+          >Search<input id="search" type="search" placeholder="Name, material, ID…" autocomplete="off"
+        /></label>
+        <div id="filters"></div>
+        <button id="clear">Clear filters</button>
+        <div id="sidebar"></div>
+      </aside>
+      <div id="results">
+        <div class="heading">
+          <div>
+            <h2 id="heading"></h2>
+            <p id="desc"></p>
+          </div>
+          <div id="actions"></div>
+        </div>
+        <div id="items"></div>
+      </div>
+    </div>
+  </main>
+  <dialog id="detail">
+    <div class="bar"><button id="previous">← Back</button><button id="close">Close &nbsp; ×</button></div>
+    <article></article>
+  </dialog>
+  <script>
+    /* CATALOG */
+  </script>
+  <script>
+    /* VIEW */
+  </script>
+</html>

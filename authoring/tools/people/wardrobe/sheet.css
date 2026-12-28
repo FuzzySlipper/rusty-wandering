@@ -1,0 +1,61 @@
+#tools,
+nav,
+#tracking,
+#actions,
+.token {
+  display: none;
+}
+#workspace {
+  display: block;
+  padding: 15px 0 22px;
+}
+.heading {
+  margin-bottom: 14px;
+  align-items: center;
+}
+.heading div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+}
+#items.grid {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 13px;
+}
+.shell {
+  max-width: none;
+  padding-left: 36px;
+  padding-right: 36px;
+}
+.card .tile {
+  height: 284px;
+}
+.cardInfo h4 {
+  font-size: 21px;
+}
+.cardInfo p {
+  font-size: 14px;
+}
+.cardInfo {
+  gap: 2px;
+  padding: 10px 13px;
+}
+.cardInfo h4 {
+  white-space: nowrap;
+}
+.serial,
+.star {
+  font-size: 13px;
+}
+.top {
+  padding-bottom: 23px;
+}
+#summary {
+  gap: 40px;
+}
+#summary div {
+  font-size: 16px;
+}
+.amount {
+  font-size: 32px;
+}

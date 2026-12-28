@@ -1,0 +1,619 @@
+// Standalone authoring page. Reference records stay immutable. The review book is separate.
+const $ = (id) => document.getElementById(id);
+const escape = (value) =>
+  String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+const human = (text) =>
+  String(text ?? "")
+    .replaceAll(/[-_]/g, " ")
+    .replace(/^./, (s) => s.toUpperCase());
+const unique = (items) => [...new Set(items.filter(Boolean))];
+const groups = db.plan.families;
+const group = (id) => groups.find((g) => g.id === id);
+const selected = (a, b) => (a === b ? " selected" : "");
+const join = (rows, fn) => rows.map(fn).join("");
+const label = (text, cls = "") => `<span class="tag ${cls}">${escape(text)}</span>`;
+const swatches = (colors) =>
+  `<span class="swatches">${join(
+    unique(colors).filter((c) => /^#[0-9a-f]{6}$/i.test(c)),
+    (c) => `<i style="background:${c}" title="${c}"></i>`
+  )}</span>`;
+const capitalize = (name) => human(name).replace(/^Wy /, "");
+const STAGES = ["Planned", "Pattern", "Fitted", "Painted", "In game", "Checked", "Parked"];
+const storageKey = "wandering-years-wardrobe-v1";
+let records = {},
+  local = true;
+try {
+  records = JSON.parse(localStorage.getItem(storageKey) || "{}");
+} catch {
+  local = false;
+}
+const stage = (row) => records[row.key]?.stage ?? STAGES[0];
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(records));
+  } catch {
+    local = false;
+  }
+}
+const fitName = (id) => db.plan.startingFits[id]?.label ?? human(id);
+const byId = new Map();
+const lists = {};
+function add(id, name, rows, description) {
+  lists[id] = { name, rows, description };
+  rows.forEach((row, i) => {
+    row.section = id;
+    row.number = i + 1;
+    row.key = id + "/" + row.id;
+    byId.set(row.key, row);
+  });
+}
+const primary = db.outfits
+  .slice()
+  .sort(
+    (a, b) =>
+      (a.pass ?? 99) - (b.pass ?? 99) ||
+      groups.indexOf(group(a.group)) - groups.indexOf(group(b.group)) ||
+      a.name.localeCompare(b.name)
+  );
+const isHair = (p) => ["hair", "beard"].includes(p.slot);
+add(
+  "outfits",
+  "Outfits",
+  primary,
+  "Original MPFB2 outfits. Select one to see its layers, named wearers and proposed starting fit."
+);
+add(
+  "plan",
+  "Conversion plan",
+  groups,
+  "Proposed build order. Reuse patterns and paint, then settle each distinct stack of clothes on its intended body."
+);
+add(
+  "cloth",
+  "Clothes",
+  db.cloth,
+  "One view per texture. Held and unused wraps appear on preview shapes only. Open a piece to see its original map."
+);
+add(
+  "gear",
+  "Accessories",
+  db.gear.filter((t) => !isHair(t)),
+  "Separate models for footwear, headwear, tools and other worn pieces. Select one to find every outfit that can use it."
+);
+add(
+  "hair",
+  "Hair & beards",
+  db.gear.filter(isHair),
+  "Identity choices shared by the old archetypes. Keep these with the face when changing clothes."
+);
+add(
+  "cuts",
+  "Cuts",
+  db.cuts.map((c, i) => ({
+    ...c,
+    number: i + 1,
+    name: "Cut " + String(i + 1).padStart(2, "0"),
+    photo: c.examples[0].photo,
+  })),
+  "Observed combinations of frame, garment shapes and fit settings. A change of dye, material or accessory does not make a new cut."
+);
+add(
+  "fits",
+  "Fitted",
+  db.fits.flatMap((f) =>
+    f.looks.map((l) => ({
+      ...l,
+      id: l.recipe,
+      name: fitName(f.id),
+      cut: f.id,
+      gender: f.gender,
+      frame: f.frame,
+      mesh: f.mesh,
+      profiles: f.profiles,
+      factors: f.dyes[l.dye],
+    }))
+  ),
+  "MetaHuman trial recipes. The town and dialogue heads share the same outfit. Turn them around or copy a command for the game."
+);
+add(
+  "studies",
+  "Studies",
+  db.studies,
+  "Earlier standalone character recipes from authoring assets. These are reference looks, separate from the selectable town outfits."
+);
+const tracked = ["outfits", "cloth", "gear", "hair"].flatMap((s) => lists[s].rows);
+const outfit = (id) => byId.get("outfits/" + id);
+const part = (id) => byId.get("cloth/" + id) ?? byId.get("gear/" + id) ?? byId.get("hair/" + id);
+const fit = (id) =>
+  lists.fits.rows.find((l) => l.recipe === db.plan.startingFits[id]?.recipe) ??
+  lists.fits.rows.find((l) => l.cut === id);
+const title = (row) =>
+  row.section === "fits" ? row.recipe : row.section === "cuts" ? row.name : capitalize(row.name);
+const display = (row) =>
+  row.section === "cuts"
+    ? row.examples.map((s) => outfit(s.outfit))
+    : row.used
+      ? unique([...row.used, ...row.omitted]).map(outfit)
+      : [row];
+const pinned = (r) => display(r).some((o) => o?.pins?.length);
+const preview = (row) => (photos[row.photo] ? row.photo : "map-" + row.id);
+const itemTags = (r) => [
+  r.label,
+  r.name,
+  r.id,
+  r.archetype,
+  r.kind,
+  r.slot,
+  r.frame,
+  r.brief,
+  r.tags,
+  r.profiles,
+  r.cloth,
+  r.gear,
+  r.colors?.map((c) => [c.id, c.label]),
+  r.pins?.map((p) => [p.name, p.role]),
+  group(r.group)?.name,
+  records[r.key]?.note,
+];
+const matchText = (r) =>
+  [
+    itemTags(r),
+    display(r).map(itemTags),
+    Object.values(r.dimensions ?? {}),
+    r.section === "plan" ? [r.make, ...db.outfits.filter((o) => o.group === r.id).map(itemTags)] : [],
+  ]
+    .flat(Infinity)
+    .join(" ")
+    .toLowerCase();
+const pic = (id, alt) =>
+  photos[id]
+    ? `<img loading="lazy" alt="${escape(alt)}" data-photo="${escape(id)}">`
+    : '<span class="tag">No preview</span>';
+function installPictures(node) {
+  for (const image of node.querySelectorAll("img[data-photo]")) image.src = photos[image.dataset.photo];
+}
+const mini = (row) =>
+  row
+    ? `<button class="mini" data-key="${escape(row.key)}">${pic(preview(row), "")}<span>${escape(title(row))}</span></button>`
+    : "";
+const related = (heading, rows) =>
+  rows.filter(Boolean).length
+    ? `<h3>${escape(heading)} · ${rows.filter(Boolean).length}</h3><div class="inline">${join(rows.filter(Boolean), mini)}</div>`
+    : "";
+const person = (gender) => (gender === "female" ? "Women" : "Men");
+const stageTag = (r) => label(stage(r), stage(r) === "Checked" ? "green" : stage(r) === "Planned" ? "" : "red");
+const dims = (c) =>
+  ["top", "bottom", "cloak"]
+    .map((k) => c.dimensions[k])
+    .filter((k) => k !== "none")
+    .map(human)
+    .join(" · ");
+const command = (l) => "craft.people.fit " + l.recipe + " inn";
+const link = (s, text, family = "") =>
+  `<button class="link" data-section="${s}" data-group="${family}">${escape(text)}</button>`;
+const rowTags = (row, f) => unique(display(row).flatMap((o) => o[f] ?? []));
+const projection = {
+  gender: ["Frame", (r) => rowTags(r, "gender").concat(r.gender ?? []), person],
+  group: ["Pattern family", (r) => rowTags(r, "group"), (id) => group(id)?.name],
+  profile: ["Resident profile", (r) => rowTags(r, "profiles"), human],
+  pass: ["Pass", (r) => rowTags(r, "pass").map(String), (n) => n + " · " + db.plan.passes[n - 1].name],
+  kind: ["Type", (r) => [r.kind], human],
+  status: ["Source use", (r) => [r.status], (s) => s],
+  pin: ["Named wearers", (r) => (pinned(r) ? ["Named look"] : ["Other outfits"]), (s) => s],
+  stage: ["Progress", (r) => [stage(r)], (s) => s],
+  cloak: ["Outer layer", (r) => [r.dimensions?.cloak], human],
+  cut: ["Fitted cut", (r) => [r.cut], fitName],
+};
+const controls = {
+  outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
+  cloth: ["kind", "status", "group", "stage"],
+  gear: ["kind", "group", "stage"],
+  hair: ["kind", "stage"],
+  studies: ["gender", "group"],
+  fits: ["cut", "gender", "profile"],
+  cuts: ["gender", "group", "cloak", "pin"],
+  plan: [],
+};
+let section = "outfits",
+  filters = {},
+  back = false,
+  query = "",
+  historyStack = [],
+  opened,
+  currentRows = [];
+const matches = (r) =>
+  (!query ||
+    query
+      .toLowerCase()
+      .split(/\s+/)
+      .every((term) => matchText(r).includes(term))) &&
+  Object.entries(filters).every(([key, value]) => !value || projection[key][1](r).includes(value));
+const progress = () => db.outfits.filter((o) => stage(o) === "Checked").length;
+function selectSection(id, family = "") {
+  section = id;
+  filters = family ? { group: family } : {};
+  query = "";
+  back = false;
+  $("search").value = "";
+  $("tabs").innerHTML = join(
+    Object.entries(lists),
+    ([s, v]) =>
+      `<button data-section="${s}" aria-current="${s === id}">${v.name}<small>${v.rows.length}</small></button>`
+  );
+  $("tabs").querySelector("[aria-current=true]").scrollIntoView({ block: "nearest", inline: "nearest" });
+  controlsForSection();
+  paint();
+  window.scrollTo(0, 0);
+}
+function controlsForSection() {
+  $("filters").innerHTML = join(controls[section], (key) => {
+    const [name, values, fmt] = projection[key];
+    let choices = unique(lists[section].rows.flatMap(values));
+    if (key === "stage") choices = STAGES;
+    else choices.sort((a, b) => String(fmt(a)).localeCompare(String(fmt(b))));
+    return `<label>${name}<select data-filter="${key}"><option value="">All</option>${join(
+      choices,
+      (c) => `<option value="${escape(c)}"${selected(filters[key], c)}>${escape(fmt(c))}</option>`
+    )}</select></label>`;
+  });
+}
+function card(row) {
+  const asset = ["cloth", "gear", "hair"].includes(section);
+  const image = back && photos[row.photo + "-back"] ? row.photo + "-back" : preview(row);
+  const subtitle = asset
+    ? human(row.kind) + " · " + row.used.length + " outfits"
+    : section === "cuts"
+      ? dims(row)
+      : section === "fits"
+        ? human(row.face) + " · " + human(row.dye)
+        : section === "studies"
+          ? group(row.group)?.name
+          : (group(row.group)?.name ?? "Unassigned");
+  const badge =
+    section === "outfits"
+      ? stageTag(row) + swatches(row.colors.map((c) => c.slots.cloak ?? c.slots.top))
+      : asset
+        ? stageTag(row) +
+          (row.status === "Sampled" ? (row.tintable ? label("Dyeable", "green") : "") : label(row.status, "red"))
+        : section === "fits"
+          ? label("In game", "green")
+          : section === "studies"
+            ? label("Study")
+            : label(row.examples.length + " outfits");
+  return `<button class="card ${asset ? "sq" : ""}" data-key="${escape(row.key)}">
+    <span class="tile">${pic(image, title(row))}<span class="serial">${String(row.number).padStart(2, "0")}</span>
+    ${pinned(row) ? '<span class="star" title="Named look">★</span>' : ""}</span>
+    <span class="cardInfo"><h4>${escape(title(row))}</h4><p>${escape(subtitle)}</p>
+    <span class="token">${badge}</span></span></button>`;
+}
+function planView(rows) {
+  const coverage = db.profiles.filter((p) => p.fits.length);
+  return (
+    `<section class="block"><h3>What a conversion keeps</h3>
+    <p>Keep each ensemble’s purpose, colour choices and named wearers. Build a reusable pattern for each distinct silhouette. Settle the overlapping layers together for each compatible frame. Share the result across faces and dyes.</p>
+    <p>Separate hat, hair and glasses checks from the clothing fit. Check wrists, straps, boot clearance and hems on a full walk. Check the collar and hairline in the same wearer’s live portrait.</p>
+    <div class="rule">${db.fits.length} fitted cuts · ${lists.fits.rows.length} trial combinations · ${progress()} of ${db.outfits.length} source outfits marked checked</div>
+    <p>The trial picks by profile and frame. It skips named people and children. For conversion, preserve the chosen ensemble, use a compatible fitted version when checked, and keep the legacy outfit until then.</p>
+    <p>Protect the signature details of the named looks. Apply Firmer to skin and cloth and Dry brush to the hair. Add further faces before filling whole towns from one frame.</p>
+    <details><summary>Profile coverage · ${coverage.length} of ${db.profiles.length} have a trial fit</summary>
+    <div class="coverage">${join(
+      db.profiles,
+      (p) => `<button data-profile="${escape(p.id)}">${escape(human(p.id))}
+      <small>${escape(p.fits.join(", ") || "Needs a fit")} · ${p.outfits.length} original outfits</small></button>`
+    )}</div></details>
+    <details><summary>Sampling and scope</summary><p>${db.sampleCount.toLocaleString()} deterministic adult recipes from the C# builder, one pool per ensemble. Counts of cuts describe observed combinations. Material, hair, dye and accessory changes do not multiply the cut count.</p>
+    <p>MPFB2 views are native medium previews in the idle pose. The fitted views use the town meshes under matching inspection light. Earlier authoring studies are listed separately. A star marks a specific named look.</p></details></section>` +
+    join(db.plan.passes, (pass, i) => {
+      const families = rows.filter((g) => g.pass === i + 1);
+      if (!families.length) return "";
+      const outfits = primary.filter((o) => families.some((g) => g.id === o.group));
+      return `<section class="block"><div class="over">Pass ${i + 1} &nbsp; / &nbsp; ${outfits.length} outfits</div>
+        <h2>${escape(pass.name)}</h2><p>${escape(pass.goal)}</p>${join(families, (g) => {
+          const members = outfits.filter((o) => o.group === g.id);
+          return `<div class="family"><h4>${escape(g.name)} ${label(members.filter((o) => stage(o) === "Checked").length + " / " + members.length + " checked")}</h4>
+            <p>${escape(g.make)}</p><div class="inline">${join(members, mini)}</div>
+            <div class="linkbox">${link("outfits", "View family →", g.id)}</div></div>`;
+        })}</section>`;
+    })
+  );
+}
+function paint() {
+  const tab = lists[section],
+    rows = tab.rows.filter(matches);
+  currentRows = rows;
+  $("heading").textContent =
+    tab.name + " · " + rows.length + (rows.length !== tab.rows.length ? " of " + tab.rows.length : "");
+  $("desc").textContent = tab.description;
+  $("actions").innerHTML =
+    (["outfits", "fits"].includes(section)
+      ? `<button id="rotate" aria-pressed="${back}">${back ? "Front view" : "Rear view"}</button>`
+      : "") +
+    (section === "plan" ? '<button id="print">Print full plan</button>' : '<button id="export">Save list</button>');
+  $("sidebar").innerHTML =
+    `<h4>Migration</h4><p>${progress()} of ${db.outfits.length} source outfits checked. The fitted cuts are starting points.</p>
+    <p>${link("plan", "Open conversion plan →")}</p><p>★ &nbsp; Named look or ingredient</p>
+    <p>Progress is kept in this browser. Export a copy to move your notes.</p>`;
+  $("items").className = section === "plan" ? "list" : "grid";
+  $("items").innerHTML =
+    section === "plan"
+      ? planView(rows)
+      : rows.length
+        ? join(rows, card)
+        : '<div class="empty">No matches. <button class="link" data-section="' +
+          section +
+          '">Reset filters</button></div>';
+  installPictures($("items"));
+}
+const dialog = $("detail"),
+  article = dialog.querySelector("article");
+const figure = (id, caption, square = false) =>
+  `<figure><div class="tile ${square ? "sq" : ""}">${pic(id, caption)}</div><figcaption>${escape(caption)}</figcaption></figure>`;
+const profileButtons = (ids) =>
+  `<div class="linkbox">${join(ids, (id) => `<button data-profile="${escape(id)}">${escape(human(id))}</button>`)}</div>`;
+const recipePanel = (recipe) => `<details><summary>Example recipe</summary>
+  <button id="recipe">Download recipe</button><pre>${escape(JSON.stringify(recipe, null, 2))}</pre></details>`;
+function track(row) {
+  const state = records[row.key] ?? {};
+  return `<div class="track">
+    <label>Conversion stage<select id="stage">${join(STAGES, (s) => `<option${selected(s, stage(row))}>${s}</option>`)}</select></label>
+    <label>Notes or proof path<textarea id="note" placeholder="What still needs a fit?">${escape(state.note)}</textarea></label>
+    <p id="saveNote">${local ? "Changes save in this browser. Export progress for a portable copy." : "Browser storage unavailable. Export progress before closing."}</p></div>`;
+}
+function drawDetails(row) {
+  const ref = fit(row.base),
+    groupInfo = group(row.group);
+  const heading = `<div class="over">${escape(lists[row.section].name)} &nbsp; / &nbsp; ${escape(row.archetype || row.frame || row.kind || row.gender)}</div>
+    <h2>${escape(title(row))}</h2><p>${escape(row.label)}</p>`;
+  const materials = () =>
+    related("Clothes", row.cloth.map(part)) +
+    related(
+      "Accessories",
+      row.gear.map(part).filter((p) => p && !isHair(p))
+    ) +
+    related(
+      "Hair and beards",
+      row.gear.map(part).filter((p) => p && isHair(p))
+    );
+  if (row.section === "outfits") {
+    const cutRows = row.cuts.map((c) => byId.get("cuts/" + c.cut));
+    const sample = cutRows[0]?.examples.find((e) => e.outfit === row.id)?.recipe;
+    return (
+      heading +
+      `<div class="compare">${figure(row.photo, "MPFB2 · example")}${figure(row.photo + "-back", "Same recipe · rear")}
+      ${ref ? figure(ref.photo, "Starting fit · " + fitName(ref.cut)) : ""}</div>
+      ${row.pins.length ? `<div class="rule">★ &nbsp; ${join(row.pins, (n) => escape(n.name + " · " + human(n.role)))}</div>` : ""}
+      <div class="trail"><h3>${escape(groupInfo?.name || "Needs a family")}</h3>${ref ? mini(ref) : ""}</div>
+      <p>${escape(groupInfo?.make)}</p><strong>${escape(row.brief)}</strong>
+      ${track(row)}
+      <h4>Resident profiles</h4>${profileButtons(row.profiles)}
+      <p>${escape(row.tags?.join(" · "))}</p>
+      <details><summary>Job and wealth clues</summary>
+      <p>The town scores profiles using shared clothing tags and wealth. A shared tag increases the chance of a match. Some jobs explicitly request a profile.</p>
+      ${join(
+        db.profiles.filter((p) => row.profiles.includes(p.id)),
+        (p) => `<h4>${escape(human(p.id))}</h4>
+        <p>${escape([...p.wealths, ...p.tags].join(" · "))}</p>
+        <ul>${join(p.roles, (r) => `<li>${escape(human(r.role))} · ${escape(r.explicit ? "Explicit preference" : r.shared.join(", "))}</li>`)}</ul>`
+      )}
+      </details>
+      <h4>Colourways</h4>${join(row.colors, (c) => `<p>${swatches(Object.values(c.slots))} &nbsp; ${escape(c.label)}</p>`)}
+      ${related("Cut variations", cutRows)}
+      ${materials()}
+      ${related("Held or unsampled", unique(row.omitted.map((c) => c.texture)).map(part))}
+      <details><summary>Original choices and weights</summary><pre>${escape(JSON.stringify({ layers: row.offered, accessories: row.options }, null, 2))}</pre></details>
+      ${sample ? recipePanel(sample) : ""}
+      <p><code>people/parahuman/overlay/archetypes/${escape(row.archetype)}.json · ${escape(row.id)}</code></p>`
+    );
+  }
+  if (row.section === "fits") {
+    const siblings = lists.fits.rows.filter((f) => f.cut === row.cut && f !== row);
+    return (
+      heading +
+      `<div class="compare">${figure(row.photo, "Town model · front")}${figure(row.photo + "-back", "Town model · rear")}</div>
+      <h3>${escape(row.recipe)}</h3><p>Try this on a service keeper with a town loaded. Use the same keeper in conversation.</p>
+      <pre>${escape(command(row))}</pre>
+      <p>Town head &nbsp; <code>${escape(row.town)}</code></p><p>Portrait head &nbsp; <code>${escape(row.portrait)}</code></p>
+      <p>Shared clothes &nbsp; <code>${escape(row.mesh)}</code></p>
+      <details><summary>Material multipliers</summary><pre>${escape(JSON.stringify(row.factors, null, 2))}</pre></details>
+      <h4>Eligible profiles</h4>${profileButtons(row.profiles)}
+      ${related("Other recipes on this cut", siblings)}
+      ${related(
+        "Proposed starting point for",
+        primary.filter((o) => o.base === row.cut)
+      )}`
+    );
+  }
+  if (row.section === "cuts") {
+    return (
+      heading +
+      `<p>${escape(dims(row))}</p><div class="compare">${join(row.examples, (e) => figure(e.photo, title(outfit(e.outfit))))}</div>
+      <h4>Shape settings</h4><div class="linkbox">${join(Object.entries(row.dimensions), ([key, value]) => label(key + " " + value))}</div>
+      ${related("Shared by", display(row))}${recipePanel(row.examples[0].recipe)}`
+    );
+  }
+  if (row.section === "studies") {
+    const matched = Object.entries(db.plan.startingFits)
+      .filter(([, v]) => v.study === row.id)
+      .map(([k]) => fit(k))
+      .filter(Boolean);
+    return (
+      heading +
+      `<div class="compare">${figure(row.photo, "Earlier standalone recipe")}
+      ${join(matched, (m) => figure(m.photo, fitName(m.cut)))}</div>
+      ${related("Fitted versions", matched)}
+      ${groupInfo ? link("outfits", "Explore " + groupInfo.name + " →", row.group) : ""}
+      ${materials()}${recipePanel(row.recipe)}<p><code>authoring/assets/characters/${escape(row.id)}/parahuman.json</code></p>`
+    );
+  }
+  return (
+    heading +
+    `<div class="compare">${photos[row.photo] ? figure(row.photo, row.source ? "Isolated from the sample" : "Preview only", true) : ""}
+      ${photos["map-" + row.id] ? figure("map-" + row.id, "Source texture", true) : ""}
+      ${row.source ? figure(row.sample, "As worn · " + title(outfit(row.source))) : ""}</div>
+    <div class="inline">${label(row.status)}${label(row.slot)}${label(row.tintable ? "Dyeable" : "Fixed finish")}${row.tint ? swatches([row.tint]) : ""}</div>
+    ${row.status === "Held back" ? "<p>The game omits ponchos when choosing a cloak. Keep this fabric for the wrap decision.</p>" : ""}
+    ${row.status === "Outside ensembles" ? "<p>Available in the overlay but absent from the current ensemble choices.</p>" : ""}
+    ${track(row)}
+    ${related("Used by", row.used.map(outfit))}
+    ${related("Offered but unsampled", row.omitted.map(outfit))}
+    ${related(
+      "Earlier studies",
+      row.related.map((id) => byId.get("studies/" + id))
+    )}
+    <p><code>people/parahuman/overlay/${row.section === "cloth" ? "garments" : "wardrobe"}/${escape(row.file)}</code></p>`
+  );
+}
+function open(row, fromHistory = false) {
+  if (!row) return;
+  if (opened && !fromHistory) historyStack.push([opened, dialog.scrollTop]);
+  opened = row;
+  $("previous").style.visibility = historyStack.length ? "visible" : "hidden";
+  article.innerHTML = drawDetails(row);
+  installPictures(article);
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  if ($("stage")) {
+    const update = () => {
+      records[row.key] = { stage: $("stage").value, note: $("note").value };
+      if (records[row.key].stage === STAGES[0] && !records[row.key].note) delete records[row.key];
+      persist();
+      $("saveNote").textContent = local ? "Saved in this browser." : "Use Progress & export before closing.";
+    };
+    $("stage").onchange = update;
+    $("note").oninput = update;
+  }
+  if ($("recipe"))
+    $("recipe").onclick = () => {
+      const data = JSON.parse(article.querySelector("details:last-of-type pre").textContent);
+      download("wardrobe-" + row.number + ".json", JSON.stringify(data, null, 2));
+    };
+}
+function download(file, text, type = "application/json") {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = file;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+}
+function saveList(rows, name) {
+  const entries = [
+    ["Section", "ID", "Name", "Group", "Progress", "Notes", "Source", "References"],
+    ...rows.map((row) => [
+      row.section,
+      row.id,
+      title(row),
+      group(row.group)?.name,
+      tracked.includes(row) ? stage(row) : "",
+      records[row.key]?.note,
+      row.file ?? row.mesh ?? row.archetype ?? "",
+      display(row)
+        .map((o) => o.id)
+        .join(" | "),
+    ]),
+  ];
+  const csv = entries
+    .map((row) => row.map((cell) => '"' + String(cell ?? "").replaceAll('"', '""') + '"').join(","))
+    .join("\r\n");
+  download(name + ".csv", csv + "\r\n", "text/csv;charset=utf-8");
+}
+function progressBook() {
+  $("previous").style.visibility = "hidden";
+  article.innerHTML = `<div class="over">Authoring</div><h2>Progress &amp; export</h2>
+    <p>Open an outfit or individual item to set a stage and record the next change or a proof path. Checking one ingredient does not check its whole outfit.</p>
+    <div class="rule">${progress()} of ${db.outfits.length} outfits checked. ${Object.keys(records).length} saved entries across all sections.</div>
+    <p>Use Checked after testing the fit, painted details, full walk and live portrait, including any named wearer. The catalog does not change the game.</p>
+    <h3>Keep a copy</h3><p>${local ? "This browser remembers progress for this file. Export before moving it, sharing it or clearing browser data." : "This browser cannot save locally. Export before closing."}</p>
+    <div class="inline"><button class="primary" id="backup">Export progress</button><button id="table">Save progress CSV</button></div>
+    <h3>Import a saved copy</h3><p>Import fills empty records only. If you already have notes for an item, it keeps them.</p>
+    <input id="restore" type="file" accept=".json"><p id="message" role="status"></p>
+    <h3>Current work</h3><div class="inline">${
+      join(
+        tracked.filter((r) => records[r.key]),
+        mini
+      ) || "No entries yet."
+    }</div>`;
+  dialog.showModal();
+  installPictures(article);
+  $("backup").onclick = () => download("wardrobe-progress.json", JSON.stringify({ records }, null, 2));
+  $("table").onclick = () => saveList(tracked, "wardrobe-progress");
+  $("restore").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const incoming = JSON.parse(await file.text()).records;
+      let added = 0;
+      for (const r of tracked) {
+        const v = incoming[r.key];
+        if (records[r.key] || !v || !STAGES.includes(v.stage) || typeof v.note !== "string") continue;
+        records[r.key] = { stage: v.stage, note: v.note };
+        added++;
+      }
+      persist();
+      $("message").textContent = `Imported ${added} entries. Existing notes kept. Close to see the updated list.`;
+    } catch {
+      $("message").textContent = "Choose a progress JSON exported from the wardrobe.";
+    }
+  };
+}
+$("summary").innerHTML = join(
+  [
+    [db.outfits.length, "Outfits"],
+    [db.cloth.length, "Textures"],
+    [db.gear.length, "Wearables"],
+    [db.fits.length, "Fitted cuts"],
+  ],
+  ([n, name]) => `<div><span class="amount">${n}</span>${name}</div>`
+);
+$("warnings").textContent = db.warnings.join(" · ");
+$("search").oninput = (e) => {
+  query = e.target.value.trim();
+  paint();
+};
+$("filters").onchange = (e) => {
+  filters[e.target.dataset.filter] = e.target.value;
+  paint();
+};
+$("clear").onclick = () => selectSection(section);
+$("tracking").onclick = progressBook;
+$("previous").onclick = () => {
+  const [row, scroll] = historyStack.pop();
+  open(row, true);
+  dialog.scrollTop = scroll;
+};
+$("close").onclick = () => dialog.close();
+dialog.onclose = () => {
+  historyStack = [];
+  opened = null;
+  paint();
+};
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  const { key, section: dest, group, profile } = button.dataset;
+  if (key) return open(byId.get(key));
+  if (dest || profile) {
+    if (dialog.open) dialog.close();
+    selectSection(dest ?? "outfits", group);
+    if (profile) {
+      filters.profile = profile;
+      controlsForSection();
+      paint();
+    }
+  }
+  if (button.id === "rotate") {
+    back = !back;
+    paint();
+  }
+  if (button.id === "export") saveList(currentRows, "wardrobe-" + section);
+  if (button.id === "print") buildPaper().then(() => window.print());
+});
+window.onbeforeprint = () => {
+  if (!$("paper")) buildPaper();
+};
+window.onafterprint = () => $("paper")?.remove();
+selectSection("outfits");

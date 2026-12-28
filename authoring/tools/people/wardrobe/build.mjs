@@ -1,0 +1,121 @@
+import { readFileSync as read, writeFileSync as write, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { parseArgs } from "node:util";
+import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
+import { selectSamples, exportSamples, displayWraps } from "./samples.mjs";
+import { render, shots, printCatalog } from "./render.mjs";
+
+const string = { type: "string" };
+const { values: args } = parseArgs({
+  options: {
+    render: { type: "boolean" },
+    print: { type: "boolean" },
+    out: string,
+    samples: string,
+    cli: string,
+    three: string,
+    driver: string,
+    chrome: string,
+  },
+});
+const here = fileURLToPath(new URL(".", import.meta.url));
+const root = resolve(here, "../../../..");
+const people = join(root, "content/game/people"),
+  pack = join(people, "parahuman");
+const assets = join(root, "authoring/assets");
+const out = resolve(args.out ?? join(assets, "parahuman-work/wardrobe-index"));
+const photos = join(out, "photos");
+mkdirSync(out, { recursive: true });
+mkdirSync(join(root, ".runtime"), { recursive: true });
+const scratch = mkdtempSync(join(root, ".runtime/wardrobe-"));
+try {
+  const source = readCatalog(people, join(assets, "characters"), join(here, "plan.json"));
+  const recipeFile = args.samples ?? join(scratch, "samples.json");
+  if (!args.samples) {
+    execFileSync("dotnet", ["run", "--project", "tests/People", "-c", "Release", "--", "wardrobe", recipeFile], {
+      cwd: root,
+      stdio: "inherit",
+    });
+  }
+  const records = JSON.parse(read(recipeFile));
+  const model = catalog(source, records);
+  if (args.render && !args.three)
+    console.warn("Pass --three with a Three.js package directory to refresh photographs. Using existing images.");
+  if (args.render && args.three) {
+    const picks = selectSamples(records, source.archetypes);
+    const wraps = displayWraps(source.textures, picks);
+    const mesh = join(scratch, "meshes");
+    exportSamples(picks, [...source.studies, ...wraps], args.cli ?? "parahuman", pack, mesh);
+    await render(
+      shots(
+        picks,
+        pack,
+        mesh,
+        source.studies.map((r) => r.id),
+        wraps
+      ),
+      pack,
+      photos,
+      args
+    );
+  }
+
+  // Keep the page portable. A fresh checkout can still browse the index and
+  // source swatches before the rendered views have been restored from storage.
+  const data = (path, mime) => "data:image/" + mime + ";base64," + read(path).toString("base64");
+  const pictures = {};
+  const ids = new Set(
+    [
+      ...model.outfits.map((o) => o.photo && o.photo + "-back"),
+      ...model.cuts.flatMap((c) => c.examples.map((e) => e.photo)),
+      ...[...model.gear, ...model.cloth].flatMap((p) => [p.photo, p.sample]),
+      ...model.studies.map((s) => s.photo),
+      ...model.fits.flatMap((f) => f.looks.flatMap((l) => [l.photo, l.photo + "-back"])),
+    ].filter(Boolean)
+  );
+  for (const id of ids) {
+    const file = join(photos, id + ".webp");
+    if (existsSync(file)) pictures[id] = data(file, "webp");
+  }
+  const missing = ids.size - Object.keys(pictures).length;
+  if (missing)
+    model.warnings.push(missing + " previews missing. Restore authoring assets or rebuild with --render.");
+  for (const piece of model.cloth) {
+    const path = join(pack, "overlay/garments", piece.file);
+    if (existsSync(path)) pictures["map-" + piece.id] = data(path, "png");
+    else model.warnings.push("No garment image for " + piece.id);
+  }
+  for (const warning of model.warnings) console.warn(warning);
+  for (const [name, rows] of Object.entries(sheets(model))) write(join(out, name + ".csv"), csv(rows));
+  write(join(out, "Catalog.json"), JSON.stringify(model, null, 2) + "\n");
+  const inline = (key) => read(join(here, key), "utf8");
+  const page = inline("index.html")
+    .replace("/* STYLE */", () => inline("style.css") + "\n" + inline("print.css"))
+    .replace(
+      "/* CATALOG */",
+      () =>
+        "const { db, photos } = " + JSON.stringify({ db: model, photos: pictures }).replaceAll("<", "\\u003c") + ";"
+    )
+    .replace("/* VIEW */", () => inline("view.js") + "\n" + inline("paper.js"));
+  write(join(out, "Wardrobe.html"), page);
+  if (args.print) await printCatalog(out, args);
+  console.log("Built", join(out, "Wardrobe.html"));
+  console.log(
+    model.outfits.length,
+    "ensembles,",
+    model.cuts.length,
+    "cuts,",
+    model.cloth.length,
+    "garment textures,",
+    model.gear.length,
+    "wearables,",
+    model.studies.length,
+    "studies,",
+    ids.size - missing,
+    "rendered views."
+  );
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}

@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { catalog, csv, readCatalog } from "./catalog.mjs";
+import { selectSamples, displayWraps } from "./samples.mjs";
+
+const project = fileURLToPath(new URL("../../../../", import.meta.url));
+const source = readCatalog(
+  project + "content/game/people",
+  project + "authoring/assets/characters",
+  fileURLToPath(new URL("plan.json", import.meta.url))
+);
+
+test("the plan accounts for every staged outfit once and proposes the right body frame", () => {
+  const expected = source.archetypes.flatMap((a) => a.ensembles.map((e) => e.id));
+  const members = source.plan.families.flatMap((g) => Object.keys(g.outfits));
+  assert.deepEqual(members.sort(), expected.sort());
+  assert.equal(new Set(members).size, members.length);
+  for (const family of source.plan.families) {
+    assert.ok(source.plan.passes[family.pass - 1]);
+    for (const [id, [, brief, base = family.base]] of Object.entries(family.outfits)) {
+      const arch = source.archetypes.find((a) => a.ensembles.some((e) => e.id === id));
+      assert.ok(brief);
+      assert.ok(
+        source.frames.some((f) => f.gender === arch.base.gender && f.outfits.some((o) => o.id === base)),
+        id
+      );
+    }
+  }
+});
+
+test("count a shared cut once, keep its finishes distinct and keep display-only wraps out of coverage", () => {
+  const archetype = "wy-townswoman";
+  const recipe = (seed, top, sleeve, hat) => ({
+    gender: "female",
+    seed,
+    params: { "outfit.top": "shirt", "outfit.sleeveLength": sleeve, "outfit.cloak": "long" },
+    garmentTextures: { top },
+    wardrobe: { hat },
+  });
+  const plain = recipe(1, "wy-sage-bodice-blouse", 1, "poke-bonnet");
+  const second = recipe(2, "wy-calico-blouse", 1, "mob-cap");
+  const short = recipe(3, "wy-sage-bodice-blouse", 0.55, "poke-bonnet");
+  const inputs = [
+    { archetype, ensemble: "field-naturalist", recipes: [plain, second, short] },
+    { archetype, ensemble: "parlor-spencer", recipes: [plain] },
+  ];
+  const model = catalog(source, inputs);
+  assert.equal(model.cuts.length, 2);
+  assert.deepEqual(
+    model.cuts
+      .find((c) => c.dimensions.sleeveLength === 1)
+      .examples.map((e) => e.outfit)
+      .sort(),
+    ["field-naturalist", "parlor-spencer"]
+  );
+  const field = model.outfits.find((o) => o.id === "field-naturalist");
+  assert.equal(field.cuts.length, 2);
+  assert.equal(field.pins[0].name, "Helen Kestrel");
+  assert.equal(model.gear.find((g) => g.id === "mob-cap").used.length, 1);
+  assert.equal(model.cloth.find((t) => t.id === "wy-calico-blouse").used.length, 1);
+  const picks = selectSamples(inputs, source.archetypes);
+  assert.equal(picks.filter((p) => p.primary).length, 2);
+  assert.ok(picks.some((p) => p.recipe.garmentTextures.top === "wy-calico-blouse"));
+  const reserve = { id: "example", shell: "cloak:poncho", tintable: false };
+  const [wrap] = displayWraps([reserve], picks);
+  assert.equal(wrap.recipe.params["outfit.cloak"], "poncho");
+  assert.equal(wrap.recipe.garmentTextures.poncho, "example");
+  assert.equal(plain.params["outfit.cloak"], "long");
+});
+
+test("the outfits CSV preserves commas, quotes, newlines and absent fields", () => {
+  assert.equal(csv([["a,b", 'say "hi"', undefined, "more\nlines"]]), '"a,b","say ""hi""","","more\nlines"\r\n');
+});

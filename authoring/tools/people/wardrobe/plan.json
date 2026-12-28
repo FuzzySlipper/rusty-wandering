@@ -1,0 +1,154 @@
+{
+  "startingFits": {
+    "tartan": { "label": "Drover · Waistcoat", "recipe": "victor/tartan/hearth", "study": "wy_drover_m" },
+    "frock": { "label": "Factor · Frock coat", "recipe": "lorenzo/frock/harbour", "study": "wy_factor_m" },
+    "skirt": { "label": "Botanist · Skirt", "recipe": "vivian/skirt/field", "study": "wy_botanist_f" },
+    "dress": { "label": "Botanist · Day dress", "recipe": "vivian/dress/field", "study": "wy_botanist_f" }
+  },
+  "passes": [
+    {
+      "name": "Aprons across trades",
+      "goal": "Build one rolled workshirt and trouser set with the belt out of the way, then a leather apron and a lighter canvas cut. Try the linen front on both the Botanist’s skirt and day dress. Check long strides, bent elbows and the counter portrait."
+    },
+    {
+      "name": "Everyday clothes",
+      "goal": "Reuse the tested waistcoat, frock and day dress. Separate changes to the collar, cuff, cut and boot clearance from changes to cloth, wear and dye. Introduce shorter work tops alongside the tailored shapes."
+    },
+    {
+      "name": "Town and field jackets",
+      "goal": "Fit the short jackets and real carrying gear together. Confirm the six named looks individually before letting the town selector reuse them. Check straps from behind and collars, hats and spectacles in dialogue."
+    },
+    {
+      "name": "Weather and travel",
+      "goal": "Save the longest or most layered fits for the last pass. Exercise shoulders, packs, crossing legs and trailing hems in motion. Keep the poncho sources available for a separate decision."
+    }
+  ],
+  "families": [
+    {
+      "id": "trade-aprons", "name": "Trade aprons", "pass": 1, "base": "tartan",
+      "make": "Borrow the Drover’s trouser fit. Remove the vest, roll the sleeves and fit the apron around the working shirt without a second belt.",
+      "studies": ["blacksmith_m", "smith_apron_m"],
+      "outfits": {
+        "forge-leather-apron": ["Smith’s apron", "Thick leather bib, broad straps and a sooty lower edge. Keep the rolled cuff clear of the bib."],
+        "butcher-striped-apron": ["Butcher’s apron", "Lighter striped canvas and a washable shirt. Keep a clean, legible tie at the waist."],
+        "innkeeper-apron": ["Innkeeper’s apron", "Shorter shop front and kerchief. Distinguish the counter keeper from the smith in a bust view."]
+      }
+    },
+    {
+      "id": "pinafores", "name": "Market and home aprons", "pass": 1, "base": "skirt",
+      "make": "Share the linen, bib and tie design across two separate settles. Test the apron over both a blouse and a continuous dress.",
+      "studies": ["schoolmistress_f", "innkeeper_f", "homestead_wife_f"],
+      "outfits": {
+        "market-apron": ["Market apron", "Layer linen over the walking skirt. Leave the waistband and gathered blouse visible. Fit the market basket."],
+        "homestead-pinafore-dress": ["Homestead pinafore", "Fit the wider pinafore to the one-piece calico dress. Test the bonnet against the bun.", "dress"]
+      }
+    },
+    {
+      "id": "work-tops", "name": "Work shirts and smocks", "pass": 2, "base": "tartan",
+      "make": "Use the shared trouser and boot fit with two shirt lengths. Allow room for an overshirt or vest. Keep a light version for the wharf.",
+      "studies": ["wharfhand_m", "miller_m", "farmboy_m", "trapper_m"],
+      "outfits": {
+        "deckhand-rolled-shirt": ["Deckhand", "Keep a shirtsleeves option with canvas trousers and a watch cap. Save the extra waistcoat as an alternate."],
+        "crofter-flannel": ["Crofter", "Flannel checks or a bib front over loose work trousers. Allow for a waxed barn coat."],
+        "miller-work-smock": ["Miller’s smock", "Longer slit-neck smock under an optional herringbone vest. Check the hem against the belt."],
+        "buckskin-trapper": ["Buckskin hunter", "Long hunting shirt, suede or hide, fur cap and rucksack clearance. Preserve the bare outer-layer choice."]
+      }
+    },
+    {
+      "id": "vests", "name": "Waistcoats", "pass": 2, "base": "tartan",
+      "make": "Use the Drover’s layered torso. Vary the vest front, shirt cuff, wool, leather and small goods. Give formal collars their own portrait check.",
+      "studies": ["drover_m", "doctor_m"],
+      "outfits": {
+        "shopkeeper-waistcoat": ["Shopkeeper", "Folded shirt, neat vest and modest neckwear. Test the flat cap."],
+        "clerk-waistcoat": ["Office clerk", "Dark office vest, tidy collar, cravat and spectacles."],
+        "gentry-parlor-waistcoat": ["Parlour waistcoat", "Brocade or silk stripe on the formal vest with a bowler and fine neckwear."],
+        "frontier-trader-vest": ["Frontier trader", "Distinguish suede and weathering from town wool. Check the cross-strap and side bag under outerwear."]
+      }
+    },
+    {
+      "id": "frocks", "name": "Formal frocks", "pass": 2, "base": "frock",
+      "make": "Build on the Factor’s long tailored coat. Keep a clear lapel, fitted collar and independent trouser finish.",
+      "studies": ["factor_m"],
+      "outfits": {
+        "gentry-frock-formal": ["Formal frock", "Dress shirt, stovepipe and silk cravat. Keep a clean dark line down the trouser."],
+        "chief-reckoner-frock": ["Chief reckoner", "Preserve morning trousers, the formal front and the distinctive office accessories. Check the hat and glasses in dialogue."]
+      }
+    },
+    {
+      "id": "day-dresses", "name": "Day dresses", "pass": 2, "base": "dress",
+      "make": "Use the Botanist’s one-piece pattern. Keep the square-neck dress for walking and vary the trim, sleeve, print and colour before adding a new bodice.",
+      "studies": [],
+      "outfits": {
+        "parlor-day-dress": ["Parlour day dress", "Change the weight and finish for cotton or silk. Fit a poke bonnet and keep an option without eyewear."]
+      }
+    },
+    {
+      "id": "short-coats", "name": "Reefers and pea coats", "pass": 3, "base": "frock",
+      "make": "Shorten the heavy coat and rework its front and sleeve. Check breeches and taller boots separately from straight sailcloth trousers.",
+      "studies": ["constable_m"],
+      "outfits": {
+        "quay-reefer-jacket": ["Quay reefer", "Cut a working length over sailcloth. Leave room for a cap and kerchief."],
+        "harbor-warden-peacoat": ["Harbour warden", "Keep the uniform front, contrasting breeches, tall boots and kepi. Check the cross-strap over the coat."]
+      }
+    },
+    {
+      "id": "sack-coats", "name": "Sack and survey coats", "pass": 3, "base": "frock",
+      "make": "Release the waist and cut a straighter, shorter coat. Make room for a strap over the shoulder and a bag clear of the wrist.",
+      "studies": [],
+      "outfits": {
+        "merchant-sack-coat": ["Merchant", "Corduroy trousers, relaxed sack coat and bowler. Let the waistcoat show at the opening."],
+        "surveyor-traveler": ["Surveyor", "Give the field coat a satchel, optional pack and slouch hat. Test strap routing with both arms moving."]
+      }
+    },
+    {
+      "id": "jackets", "name": "Spencers and riding jackets", "pass": 3, "base": "skirt",
+      "make": "Fit a high-waisted jacket over the blouse and skirt. Keep a tailored town front and a more practical riding variant. Use the open neckline as the shared face boundary.",
+      "studies": ["botanist_f", "scholar_f", "provisioner_f"],
+      "outfits": {
+        "parlor-spencer": ["Town Spencer", "Short jacket, wool skirt and bonnet. Preserve the clerk’s formal silhouette."],
+        "equestrian-spencer": ["Riding habit", "Sharper front, checked riding skirt and riding hat. Keep the skirt long and free behind the heel."],
+        "field-naturalist": ["Field naturalist", "Add the riding jacket or cloak, surveyor’s satchel and riding hat. Check optional round spectacles on the Botanist."]
+      }
+    },
+    {
+      "id": "winter", "name": "Greatcoats and winter layers", "pass": 4, "base": "frock",
+      "make": "Use thick outer wool with a real hem and collar. Fit bulky collars, fur, caps and pack straps before reducing hidden surfaces.",
+      "studies": ["gentry_winter_f"],
+      "outfits": {
+        "gentry-greatcoat": ["Greatcoat", "Extend the formal coat over tweed. Preserve a full-length overcoat and cloak alternative."],
+        "parlor-pelisse": ["Fur-trimmed pelisse", "Settle a long coat over the tiered skirt. Allow for a fur collar, bonnet and spectacles.", "skirt"],
+        "winter-capote-fur": ["Winter capote", "Heavy blanket wool with fur cap, neck wrap and optional pack."],
+        "capote-blanket-woodsman": ["Woodsman’s capote", "Keep the blanket bands readable at the hem and shoulder. Allow a mantle and rucksack."],
+        "winter-sheepskin-jerkin": ["Sheepskin jerkin", "Fit the thick sleeveless layer separately from the shirt and coat combination. Preserve the raised fleece edge.", "tartan"]
+      }
+    },
+    {
+      "id": "shawls", "name": "Shawls and mantles", "pass": 4, "base": "skirt",
+      "make": "Reuse one shoulder treatment on a bodice and a dress, with short and long falls. Keep the textile weight, neckline and breadth visible in the portrait.",
+      "studies": ["elder_shawl_f", "farmgirl_f"],
+      "outfits": {
+        "hearth-shawl-dress": ["Hearth shawl", "Drape wool over the one-piece dress. Avoid a double collar when a scarf is worn.", "dress"],
+        "shawl-stroll": ["Walking shawl", "Keep a short wrap above the waist of the skirt and allow the basket arm to swing."],
+        "carriage-mantle": ["Carriage mantle", "Make a broad, longer fall with a paisley border and room for the bonnet."]
+      }
+    },
+    {
+      "id": "capes", "name": "Weather capes", "pass": 4, "base": "tartan",
+      "make": "Use a shoulder-supported cape with walking clearance. Check the back over the pack, the front opening and the reach of both hands.",
+      "studies": ["frontier_drover_m"],
+      "outfits": {
+        "storm-oilskin-boatman": ["Storm oilskin", "Heavy weatherproof cape or coat, watch cap and wool muffler."],
+        "cloaked-wayfarer": ["Cloaked wayfarer", "Short and long travelling cloaks over field clothes. Preserve a covered pack and satchel choice."]
+      }
+    },
+    {
+      "id": "riders", "name": "Dusters and capelets", "pass": 4, "base": "frock",
+      "make": "Cut a long oilskin with room behind the knees, riding boots and an optional shoulder cape. Test the long stride from behind.",
+      "studies": ["coachman_m", "frontier_rider_m"],
+      "outfits": {
+        "oilskin-duster-rider": ["Oilskin rider", "Long duster over riding breeches. Keep the slouch hat, strap and travel bag recognisable."],
+        "postrider-capelet": ["Postrider", "Add a distinct capelet to the duster. Fit the pack below it and check the wide brim from the side."]
+      }
+    }
+  ]
+}
