@@ -1,0 +1,11 @@
+{
+  "frame": "f_med_nrw",
+  "studio": "d3bd97d",
+  "identity": "../fifth-fitting/botanist/identity.character.json",
+  "source": "../brush-locked/provenance.json",
+  "paint": "../brush-locked/brushes.json",
+  "preparation": "Extract Preparation.zip into an empty working folder. Run bash prepare.sh with the paths to Wandering and Studio. Use the Botanist motion pack, her original painted eye UVs and textures, and the Dry brush lock, normal and scalp maps from ../brush-locked/botanist-locked.glb. The skin, cloth, belt and footwear use the Firmer brush.",
+  "skirt": "Use ../fifth-fitting/botanist/atelier.outfit.json for the sage blouse and rust skirt. Fresh linen solve in skirt/settled.json.gz.",
+  "dress": "Use dress/atelier.outfit.json for the square-necked blue day dress with button boots. It uses the single-piece robe pattern and a leather belt. Fresh cotton solve in dress/settled.json.gz.",
+  "assembly": "The two outfits share one identity and use the lower neckline as the collar reference. Run authoring/tools/people/fitted.mjs on prepared/ to build both heads and both outfits. The lower panels blend across the existing leg bones. No additional animation tracks or runtime simulation are needed."
+}

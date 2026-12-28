@@ -3,6 +3,7 @@
 import { readFileSync as read, writeFileSync as write, mkdirSync as mkdir } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
+import { coveredThighs, fitSkirt } from "./skirt.mjs";
 const [studioDir, sourceDir, outputDir] = process.argv.slice(2).map((p) => resolve(p));
 const plan = JSON.parse(read(join(sourceDir, "frame.json")));
 const s = studioDir,
@@ -190,14 +191,11 @@ for (const { file, cut } of plan.fits) {
   checkTrousers(POSITION, tris, file, "Check the outer trouser seams and settle again before reducing.");
 }
 
-const group = (n) =>
-  /^garment\.(coat|waistcoat)(\.pieces)?$/.test(n)
-    ? 1
-    : /^garment\.shirt(\.pieces)?$/.test(n)
-      ? 2
-      : n === trouserShell
-        ? 3
-        : 0;
+// The three dye slots are fixed at runtime. A cut can give each one a different
+// garment, e.g. the whole dress takes one dye and the sash takes another.
+const slots = ["details", "outer", "shirt", "legs"];
+const defaultDyes = { outer: ["coat", "waistcoat"], shirt: ["shirt"], legs: ["trousers"] };
+const movingCloth = [trouserShell, "garment.skirt", "garment.robe"];
 function index(g, mesh, list) {
   const old = g.j.accessors[mesh.p.indices];
   const data = new mesh.tris.constructor(list);
@@ -209,8 +207,12 @@ function index(g, mesh, list) {
 const decoderOpts = { decode, picture: 2048 };
 const dir = outputDir;
 mkdir(dir, { recursive: true });
-for (const { face: id, file, cut } of plan.fits) {
+for (const { face: id, file, cut, dyeParts = defaultDyes, skirt } of plan.fits) {
   const path = join(sourceDir, file);
+  const zones = new Map();
+  slots.forEach((slot, i) => {
+    for (const name of dyeParts[slot] ?? []) zones.set("garment." + name, i);
+  });
   for (const piece of ["clothes", "head"]) {
     if (piece === "head" ? !id : !cut) continue;
     const src = open(path),
@@ -221,8 +223,10 @@ for (const { face: id, file, cut } of plan.fits) {
     const keep = [];
     // Face and body occupy distinct UV tiles. Both heads use the lower collar's neckline coverage.
     const base = head ? frame : body;
+    const hidden = !head && skirt ? coveredThighs(src, body, skirt) : null;
     for (let i = 0; i < base.tris.length; i += 3) {
       const tri = base.tris.slice(i, i + 3);
+      if (hidden && tri.every(hidden)) continue;
       const isFace = tri.reduce((a, b) => a + base.TEXCOORD_0[2 * b], 0) / 3 < 0.505;
       if (head === isFace) keep.push(...tri);
     }
@@ -242,12 +246,12 @@ for (const { face: id, file, cut } of plan.fits) {
       }
       const m = n.name === "Character" ? body : src.mesh(n.name);
       // The light-copy builder retains bind positions. Map them back to the coloured cloth.
-      if (!head)
+      if (!head) {
+        const zone = zones.get(n.name.replace(/\.(lining|pieces)$/, "")) ?? 0;
         for (let v = 0; v < m.POSITION.length / 3; v++) {
-          const pt = key(m.POSITION, v),
-            zone = group(n.name.replace(".lining", ""));
-          classAt.set(pt, zone);
+          classAt.set(key(m.POSITION, v), zone);
         }
+      }
     }
     const input = src.save();
     for (const [tier, triangles] of head
@@ -260,8 +264,8 @@ for (const { face: id, file, cut } of plan.fits) {
       const { glb, report } = await makeLightCopy(input, {
         ...decoderOpts,
         triangles,
-        // A swinging coat can expose the inner thighs between the reducer's sampled poses.
-        keepCovered: head ? undefined : [trouserShell],
+        // Moving folds can expose cloth between the reducer's sampled poses.
+        keepCovered: head ? undefined : movingCloth,
         picture: head && tier === "town" ? 1024 : 2048,
       });
       console.log(target, report.triangles, report.cleaned, report.shapes, report.notes);
@@ -272,7 +276,7 @@ for (const { face: id, file, cut } of plan.fits) {
       const g = open(Buffer.from(glb));
       const node = g.j.nodes.find((n) => g.j.meshes[n.mesh]?.name === "figure"),
         out = g.mesh(node.name);
-      const batches = [[], [], [], []];
+      const batches = slots.map(() => []);
       let mixed = 0,
         miss = 0;
       for (let i = 0; i < out.tris.length; i += 3) {
@@ -294,8 +298,13 @@ for (const { face: id, file, cut } of plan.fits) {
       if (hasTrousers(src)) {
         checkTrousers(out.POSITION, batches[3], target, "Use a Studio light-copy builder with keepCovered support.");
       }
+      // Fit the actual triangles that will move in game. Reducing an already adjusted
+      // drape can change both the folds and which triangles remain on the leg.
+      if (skirt) {
+        fitSkirt(g, out, batches[zones.get("garment." + skirt.garment)], batches[zones.get("garment.belt")], skirt);
+      }
       // Material slot order is the contract with FittedFigure.
-      const materials = ["details", "outer", "shirt", "legs"].map((name) => ({
+      const materials = slots.map((name) => ({
         ...structuredClone(g.j.materials[0]),
         name,
       }));

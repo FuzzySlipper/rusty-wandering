@@ -970,7 +970,7 @@ internal sealed class PeopleCatalog
         _ => throw new InvalidDataException($"{ctx}: unknown household kind '{text}'."),
     };
 
-    private static PersonGender ParseGender(string text, string ctx) => text switch
+    internal static PersonGender ParseGender(string text, string ctx) => text switch
     {
         "female" => PersonGender.Female,
         "male" => PersonGender.Male,

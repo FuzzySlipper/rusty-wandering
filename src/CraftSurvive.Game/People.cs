@@ -68,12 +68,14 @@ public sealed partial class CraftSurviveProduct
         {
             foreach (FittedFrame body in fittedFrames.Value)
             {
+                // An explicit face or cut can preview a different frame on the same actor.
+                if (parts[0] == "seed" && parts[1] == "seed" && body.Gender != person.Gender) continue;
                 if (body.Resolve(person.RecipeSeed, parts[0], parts[1], parts[2]) is not FittedLook look) continue;
                 fittings.Assigned[person.Id] = look;
                 return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key}";
             }
         }
-        return "Choose a compatible face/outfit/dye, e.g. victor/tartan/hearth or lorenzo/frock/harbour.";
+        return "Choose a compatible face/outfit/dye, e.g. vivian/dress/field or victor/tartan/hearth.";
     }
 
     private static TownCulture ReadTownCulture(ProductContent content) =>

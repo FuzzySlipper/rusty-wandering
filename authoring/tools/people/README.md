@@ -17,7 +17,7 @@ the uncompressed Studio body. Supply a face ID to make the town and portrait hea
 make a clothing set, or both. The head includes the eyes, mouth and hair. The clothing set carries
 the skin exposed by that cut, including hands and forearms.
 
-To refit the two outfits, unpack `fitted-eight/Preparation.zip` into an empty directory and run
+To refit the men's outfits, unpack `fitted-eight/Preparation.zip` into an empty directory and run
 `bash prepare-sources.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
 Use Studio with shared trouser seam weights and the light-copy option `keepCovered`. The script settles and paints
 both recipes from scratch, keeps the approved skin, eyes and hair, and writes only the clothing
@@ -29,13 +29,31 @@ settle it again. The light-copy builder drops the lining and simplifies the oute
 the usual triangle budget. It keeps fabric behind the coat because the legs move into view during
 a stride. The exporter checks the same three openings on the reduced legs before writing the cut.
 
+For the Botanist, use `fitted-botanist/prepared` in the conversion command. To start from her
+patterns, extract `fitted-botanist/Preparation.zip` into an empty directory and run
+`bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
+Use the dress as the collar reference because its neckline exposes more skin.
+
+An ankle-length cut can opt into the `skirt` settings in its fit. The exporter hides the enclosed
+thighs and fits the reduced panels to the existing walk rig. Distances are bind-space metres.
+`startY` and `hipBlend` fade out the original weights below the bodice. `kneeY` and `kneeBlend`
+control the transition to the calves. `crossWidth` is the distance on either side of the centre
+that blends the two legs. `follow` sets their share of the motion, with the rest on the pelvis.
+`flareX` and `flareZ` add fractional width and depth over `flareLength` around `centreZ`.
+`beltEase` gives the belt a little extra room over moving folds. Check a full stride from both
+sides when changing these values, especially at the back of the knee.
+
 The Studio light-copy builder handles reduction, atlas gathering and eyelid cleanup. The garment
-material slots are details, outer layer, shirt and legs, in order. Update `wardrobe.json` with the
-part paths, eye heights in metres, eligible look profiles and linear RGB multipliers for each dye.
+material slots are details, outer, shirt and legs, in order. A fit's `dyeParts` can assign different
+garments to the last three slots. The Botanist's belt takes the outer dye. Her blouse and skirt
+dye separately, while her dress takes one dye and her boots take the third. Leave the soles,
+hardware and skin in details. Update `wardrobe.json` with the frame's gender, part paths, eye
+heights in metres, eligible look profiles and linear RGB multipliers for each dye.
 The two levels of head detail use the same garment set. Motion names and timing must agree across parts.
 
 In a standing town use `craft.people.fit seed town` to try compatible outfits on local residents, or
-`craft.people.fit victor/tartan/hearth provisioner` for one person. The target can also be a resident
+`craft.people.fit vivian/skirt/field inn` or `craft.people.fit vivian/dress/field inn` to compare
+the Botanist's outfits on one keeper. The target can also be a resident
 name or ID. Each of the three fields accepts `seed` separately. A conversation uses the keeper's
 selected recipe. `craft.people.fit status town` lists assignments and `craft.people.fit off town`
 clears them. These test assignments last for the session and never change the save.

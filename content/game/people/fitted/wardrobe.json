@@ -2,6 +2,7 @@
   "frames": [
     {
       "id": "m_med_nrw",
+      "gender": "male",
       "faces": [
         {
           "id": "victor",
@@ -105,6 +106,108 @@
             "townsman-gentry",
             "townsman-merchant",
             "townsman-scholar"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f_med_nrw",
+      "gender": "female",
+      "faces": [
+        {
+          "id": "vivian",
+          "eyes": 1.492,
+          "town": "vivian-town.glb",
+          "portrait": "vivian-portrait.glb"
+        }
+      ],
+      "outfits": [
+        {
+          "id": "skirt",
+          "mesh": "skirt.glb",
+          "dyes": {
+            "field": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "orchard": {
+              "outer": [
+                0.75,
+                0.59,
+                0.53
+              ],
+              "shirt": [
+                1.31,
+                1.02,
+                1.15
+              ],
+              "legs": [
+                0.53,
+                0.64,
+                2.65
+              ]
+            }
+          },
+          "profiles": [
+            "townswoman-merchant",
+            "townswoman-scholar"
+          ]
+        },
+        {
+          "id": "dress",
+          "mesh": "dress.glb",
+          "dyes": {
+            "field": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "orchard": {
+              "outer": [
+                0.58,
+                0.64,
+                0.78
+              ],
+              "shirt": [
+                2.63,
+                0.56,
+                0.62
+              ],
+              "legs": [
+                0.64,
+                0.78,
+                0.86
+              ]
+            }
+          },
+          "profiles": [
+            "townswoman-working",
+            "townswoman-scholar"
           ]
         }
       ]

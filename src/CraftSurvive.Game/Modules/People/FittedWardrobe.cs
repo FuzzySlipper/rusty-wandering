@@ -14,7 +14,7 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
     internal string Key => $"{Face.Id}/{Cut.Id}/{Dye.Id}";
 }
 
-internal sealed record FittedFrame(string Id, FittedFace[] Faces, FittedCut[] Outfits)
+internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] Faces, FittedCut[] Outfits)
 {
     internal static FittedFrame[] Read(string json)
     {
@@ -28,6 +28,7 @@ internal sealed record FittedFrame(string Id, FittedFace[] Faces, FittedCut[] Ou
 
         return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
             new FittedFrame(Text(frame, "id"),
+                PeopleCatalog.ParseGender(Text(frame, "gender"), FittedWardrobe.Catalog),
                 [.. frame.GetProperty("faces").EnumerateArray().Select(face =>
                     new FittedFace(Text(face, "id"), face.GetProperty("eyes").GetSingle(), Text(face, "town"), Text(face, "portrait")))],
                 [.. frame.GetProperty("outfits").EnumerateArray().Select(cut =>
@@ -37,13 +38,13 @@ internal sealed record FittedFrame(string Id, FittedFace[] Faces, FittedCut[] Ou
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))]))]))];
     }
 
-    // The automatic trial is limited to the authored adult frame. Keep signature outfits on notables.
+    // Keep signature outfits on notables and use only adult frames that fit the resident.
     internal static FittedLook? ForResident(IEnumerable<FittedFrame> frames, PersonRecord person)
     {
-        if (person.Origin != PersonOriginKind.TownSlot || person.Gender != PersonGender.Male ||
-            person.AgeBand == PersonAgeBand.Child) return null;
+        if (person.Origin != PersonOriginKind.TownSlot || person.AgeBand == PersonAgeBand.Child) return null;
         foreach (var frame in frames)
         {
+            if (frame.Gender != person.Gender) continue;
             FittedCut[] suitable = [.. frame.Outfits.Where(c => c.Profiles.Contains(person.Look.ProfileId))];
             if (suitable.Length == 0) continue;
             return (frame with { Outfits = suitable }).Resolve(person.RecipeSeed, "seed", "seed", "seed");
