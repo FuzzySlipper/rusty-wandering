@@ -77,7 +77,7 @@ internal sealed class FirearmArmoryCodec(SaveIdentity identity) : IProductStateC
             writer.Int32(gun.ChamberIndex);
             writer.Int32(gun.SavedReload.HasValue ? reload.UnitsTarget : 0);
             writer.Int32(gun.SavedReload.HasValue ? reload.UnitsCharged : 0);
-            writer.Int32(0);
+            writer.Int32(gun.SavedReload.HasValue ? reload.UnitsReady : 0);
             writer.Single(gun.SavedReload.HasValue ? reload.DurationSeconds : 0f);
             writer.Double(gun.SavedReload.HasValue ? reload.ElapsedSeconds : 0d);
         }
@@ -124,11 +124,11 @@ internal sealed class FirearmArmoryCodec(SaveIdentity identity) : IProductStateC
             int chamber = reader.Int32();
             int unitsTarget = reader.Int32();
             int unitsCharged = reader.Int32();
-            int reserved = reader.Int32();
+            int unitsReady = reader.Int32();
             float duration = reader.Single();
             double elapsed = reader.Double();
 
-            if (kind != FirearmRecordKind || reserved != 0)
+            if (kind != FirearmRecordKind)
                 throw new InvalidOperationException($"{Key.Key} holds an unknown firearm record kind.");
             if ((flags & ~(FlagNextLeftBarrel | FlagBayonetFixed | FlagStockAttached | FlagHasReload | FlagReloadLatched)) != 0)
                 throw new InvalidOperationException($"{Key.Key} holds unknown firearm record flags.");
@@ -139,6 +139,7 @@ internal sealed class FirearmArmoryCodec(SaveIdentity identity) : IProductStateC
             if (!hasReload && ((flags & FlagReloadLatched) != 0
                 || unitsTarget != 0
                 || unitsCharged != 0
+                || unitsReady != 0
                 || BitConverter.SingleToUInt32Bits(duration) != 0u
                 || BitConverter.DoubleToUInt64Bits(elapsed) != 0UL))
             {
@@ -152,7 +153,8 @@ internal sealed class FirearmArmoryCodec(SaveIdentity identity) : IProductStateC
                     elapsed,
                     unitsTarget,
                     unitsCharged,
-                    (flags & FlagReloadLatched) != 0)
+                    (flags & FlagReloadLatched) != 0,
+                    unitsReady)
                 : null;
 
             firearms.Add(new SavedFirearmState(
@@ -211,7 +213,8 @@ internal sealed class FirearmArmoryCodec(SaveIdentity identity) : IProductStateC
                 if (!float.IsFinite(work.DurationSeconds) || !double.IsFinite(work.ElapsedSeconds)
                     || work.DurationSeconds <= 0f || work.ElapsedSeconds < 0d || work.ElapsedSeconds > work.DurationSeconds + 0.001d
                     || work.UnitsTarget < 1 || work.UnitsTarget > spec.Capacity
-                    || work.UnitsCharged < 0 || work.UnitsCharged > work.UnitsTarget)
+                    || work.UnitsCharged < 0 || work.UnitsCharged > work.UnitsTarget
+                    || work.UnitsReady < 0 || work.UnitsReady > work.UnitsCharged)
                 {
                     throw new InvalidOperationException($"{Key.Key} holds an invalid reload state for {spec.WeaponId}.");
                 }
@@ -242,6 +245,7 @@ internal sealed class FirearmArmoryCodec(SaveIdentity identity) : IProductStateC
                 hash.Mix(work.Latched ? 1 : 0);
                 hash.Mix(work.UnitsTarget);
                 hash.Mix(work.UnitsCharged);
+                hash.Mix(work.UnitsReady);
                 hash.Mix(BitConverter.SingleToUInt32Bits(work.DurationSeconds));
                 hash.Mix(work.ElapsedSeconds);
             }

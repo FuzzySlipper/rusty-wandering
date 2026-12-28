@@ -40,12 +40,20 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
         internal float RemainingSeconds;
     }
 
+    /// <summary>Shared discharge state across all pellets/segments of a single trigger pull (enforces Bystander rules, R12145-2).</summary>
+    private sealed class ShotGroup
+    {
+        internal required object? DirectBystanderTarget { get; init; }
+        internal readonly HashSet<object> Struck = new(ReferenceEqualityComparer.Instance);
+    }
+
     private sealed class ActiveProjectile
     {
         internal required FirearmSpec Spec { get; init; }
         internal required WeaponDefinition Weapon { get; init; }
         internal required SpatialSession Session { get; init; }
         internal required bool IsOverworld { get; init; }
+        internal required ShotGroup Group { get; init; }
         internal required float DamageScale { get; init; }
         internal required float InitialPower { get; init; }
         internal Vector3 WorldPos;
@@ -196,6 +204,9 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
 
     private void LaunchFromPlayer(FirearmSpec spec, WeaponDefinition weapon, bool aimingDownSights, SpatialSession session, bool isOverworld)
     {
+        if (player.Vitals.IsDown)
+            return;
+
         ShotsLaunched++;
         ulong seq = ++shotSequence;
 
@@ -215,6 +226,48 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
             muzzleLocal = eyeLocal + (forward * powder.MuzzleForwardMetres) + (right * rOff) - (Vector3.UnitY * dOff);
         }
 
+        // Honor shared StrikeRules at discharge:
+        // 1. Holds priority (R12145-1): a seizing creature or shut bower membrane around the player receives the shot
+        //    regardless of aim direction through shared StrikeRules.Choose and absorbs the discharge at point-blank range.
+        // 2. Bystander protection (R12145-2): a protected bystander (townsperson) may ONLY be struck if the player's
+        //    primary sightline aims directly at them with no wall and no non-bystander creature ahead of them.
+        targetBuffer.Clear();
+        StrikeReach dischargeReach = new(eyeWorld, forward, player.WorldFeetPosition);
+        strike.GatherTargets(dischargeReach, targetBuffer);
+
+        WeaponDefinition rangeWeapon = weapon with { ReachMetres = MathF.Max(weapon.ReachMetres, spec.MaxRangeMetres) };
+        IReadOnlyList<StrikeTarget> orderedDischarge = ChooseAtDischarge(dischargeReach, rangeWeapon, session, isOverworld, targetBuffer);
+
+        if (orderedDischarge.Count > 0 && orderedDischarge[0].Holds)
+        {
+            StrikeTarget holder = orderedDischarge[0];
+            StrikeResult holdResult = strike.ApplyBallisticHit(holder, weapon, forward, damageScale: 1f);
+            if (holdResult.Hits > 0)
+                ActorHits += holdResult.Hits;
+            OnActorStruck?.Invoke(holdResult);
+
+            Vector3 holdLocal = isOverworld ? frame.ToLocal(holder.Point) : holder.Point;
+            BallImpact holdHit = new(
+                holdLocal,
+                -forward,
+                forward,
+                BallImpactMaterial.Flesh,
+                new Color(0.55f, 0.14f, 0.12f, 0.8f),
+                Force: 1f,
+                ExitDistance: 0f,
+                RemovedVoxels: 0);
+            LastImpact = holdHit;
+            effects.EmitImpact(holdHit);
+            targetBuffer.Clear();
+            return;
+        }
+
+        object? directBystander = orderedDischarge.Count > 0 && orderedDischarge[0].Bystander
+            ? orderedDischarge[0].What
+            : null;
+        targetBuffer.Clear();
+
+        ShotGroup group = new() { DirectBystanderTarget = directBystander };
         int count = Math.Max(1, spec.PelletCount);
         float damageScale = count > 1 ? 1f / MathF.Sqrt(count) : 1f;
         float spreadRad = spec.PelletSpreadDegrees * (MathF.PI / 180f)
@@ -222,13 +275,17 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
 
         for (int pellet = 0; pellet < count; pellet++)
         {
-            Vector3 dir = PelletDirection(forward, right, up, spreadRad, pellet, count, seq);
+            // Keep the primary shot line exact when directly targeting a narrow bystander box (or ADS single-ball)
+            // so aiming directly at a keeper reliably reaches their TownBlows attack roll.
+            float pelletSpread = (pellet == 0 && directBystander is not null) ? 0f : spreadRad;
+            Vector3 dir = PelletDirection(forward, right, up, pelletSpread, pellet, count, seq);
             projectiles.Add(new ActiveProjectile
             {
                 Spec = spec,
                 Weapon = weapon,
                 Session = session,
                 IsOverworld = isOverworld,
+                Group = group,
                 DamageScale = damageScale,
                 InitialPower = spec.PenetrationPower,
                 WorldPos = eyeWorld + (dir * 0.25f),
@@ -326,8 +383,9 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
             LastImpact = fleshHit;
             effects.EmitImpact(fleshHit);
 
-            // High-power rifle ball can over-penetrate a struck body with attenuated force.
-            if (ball.RemainingPower >= OverPenetrationMinPower)
+            // High-power rifle ball can over-penetrate a non-bystander body with attenuated force
+            // (never over-penetrating a bystander, and any bystander behind is still protected by ShotGroup, R12145-2).
+            if (!actorTarget!.Bystander && ball.RemainingPower >= OverPenetrationMinPower)
             {
                 ball.RemainingPower -= OverPenetrationCost;
                 ball.Force = Math.Clamp(ball.RemainingPower / MathF.Max(0.1f, ball.InitialPower), 0.25f, 1f);
@@ -465,6 +523,15 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
             if (ball.Struck.Contains(candidate.What))
                 continue;
 
+            // Preserve shared Bystander protection across over-penetration and scatter pellets (R12145-2):
+            // a bystander is only eligible when the player's primary sightline directly targeted them first
+            // and nothing else has been struck by this shot.
+            if (candidate.Bystander)
+            {
+                if (ball.Group.Struck.Count > 0 || !ReferenceEquals(candidate.What, ball.Group.DirectBystanderTarget))
+                    continue;
+            }
+
             float hitDist = float.PositiveInfinity;
             if (candidate.Bars is StrikeBox box && box.Crossed(startWorld, segDir, maxDist) is Vector3 boxHit)
             {
@@ -497,10 +564,47 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
         if (bestTarget is not null)
         {
             ball.Struck.Add(bestTarget.What);
+            ball.Group.Struck.Add(bestTarget.What);
             return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Runs shared <see cref="StrikeRules.Choose"/> at discharge to honor <see cref="StrikeTarget.Holds"/> priority
+    /// (R12145-1) and identify whether a protected <see cref="StrikeTarget.Bystander"/> is directly targeted first (R12145-2).
+    /// </summary>
+    private IReadOnlyList<StrikeTarget> ChooseAtDischarge(
+        in StrikeReach reach,
+        WeaponDefinition weapon,
+        SpatialSession session,
+        bool isOverworld,
+        List<StrikeTarget> candidates)
+    {
+        if (candidates.Count == 0)
+            return [];
+
+        bool WallBetween(Vector3 fromWorld, Vector3 toWorld)
+        {
+            Vector3 a = isOverworld ? frame.ToLocal(fromWorld) : fromWorld;
+            Vector3 b = isOverworld ? frame.ToLocal(toWorld) : toWorld;
+            Vector3 delta = b - a;
+            float dist = delta.Length();
+            if (dist <= 0.35f) return false;
+            SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(
+                session,
+                a,
+                delta / dist,
+                dist - 0.15f,
+                new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+                ReadOnlyMemory<SpatialEntityCollider>.Empty,
+                ReadOnlyMemory<ulong>.Empty,
+                ReadOnlyMemory<SpatialEntityCollider>.Empty));
+            return hit.Present;
+        }
+
+        return StrikeRules.Choose(candidates, reach, weapon, WallBetween, aimed: true);
     }
 
     private TerrainVoxelAddress ResolveVoxelAddress(ActiveProjectile ball, in SpatialHit hit, Vector3 normal)

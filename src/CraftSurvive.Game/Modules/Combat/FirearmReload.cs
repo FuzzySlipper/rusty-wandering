@@ -30,7 +30,8 @@ internal readonly record struct FirearmReloadWork(
     double ElapsedSeconds = 0d,
     int UnitsTarget = 1,
     int UnitsCharged = 0,
-    bool Latched = false)
+    bool Latched = false,
+    int UnitsReady = 0)
 {
     // Normalized stage thresholds within a single unit's cycle (0..1).
     internal const float FlintChargeEnd = 0.22f;
@@ -71,10 +72,32 @@ internal readonly record struct FirearmReloadWork(
             FirearmReloadFamily.FlintlockMuzzle => FlintChargeEnd,
             FirearmReloadFamily.PercussionMuzzle or FirearmReloadFamily.DoublePercussion => PercChargeEnd,
             FirearmReloadFamily.FallingBlockBreech => BreechInsertEnd,
-            FirearmReloadFamily.CapAndBallRevolver => RevolverSeatEnd,
+            FirearmReloadFamily.CapAndBallRevolver => RevolverLoadEnd,
             _ => PercChargeEnd,
         };
         int reached = whole + (frac >= commitThreshold ? 1 : 0);
+        return Math.Clamp(reached, 0, total);
+    }
+
+    /// <summary>
+    /// How many discrete barrels/chambers are fully seated, rammed, and capped/primed to fire by <paramref name="progress"/>.
+    /// Kept strictly separate from <see cref="ChargedUnitsAt"/> so an unrammed or uncapped charge can never fire early (#12145 R12145-3).
+    /// </summary>
+    internal int ReadyUnitsAt(FirearmReloadFamily family, float progress)
+    {
+        int total = Math.Max(1, UnitsTarget);
+        float scaled = Math.Clamp(progress, 0f, 1f) * total;
+        int whole = (int)MathF.Floor(scaled);
+        float frac = scaled - whole;
+        float readyThreshold = family switch
+        {
+            FirearmReloadFamily.FlintlockMuzzle => FlintCockEnd,
+            FirearmReloadFamily.PercussionMuzzle or FirearmReloadFamily.DoublePercussion => PercCapEnd,
+            FirearmReloadFamily.FallingBlockBreech => BreechCapEnd,
+            FirearmReloadFamily.CapAndBallRevolver => RevolverCapEnd,
+            _ => 1f,
+        };
+        int reached = whole + (frac >= readyThreshold ? 1 : 0);
         return Math.Clamp(reached, 0, total);
     }
 

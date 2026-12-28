@@ -191,8 +191,9 @@ SavedForm[] forms =
             Firearms:
             [
                 new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.FlintlockMusketId).Code, 0, 0, false, true, false,
-                    new FirearmReloadWork(WeaponCatalog.FlintlockMusketId, 5.40f, 2.35d, 1, 1, false)),
-                new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.CoachGunId).Code, 1, 0, true, false, false, null),
+                    new FirearmReloadWork(WeaponCatalog.FlintlockMusketId, 5.40f, 2.35d, 1, 1, false, UnitsReady: 0)),
+                new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.CoachGunId).Code, 1, 0, true, false, false,
+                    new FirearmReloadWork(WeaponCatalog.CoachGunId, 5.80f, 3.65d, 2, 2, false, UnitsReady: 1)),
                 new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.DragoonRevolverId).Code, 4, 2, false, false, true, null),
             ]),
         FirearmArmoryCodec.RecordBytes,

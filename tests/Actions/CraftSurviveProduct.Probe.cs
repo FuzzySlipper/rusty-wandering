@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
@@ -26,6 +27,10 @@ public sealed partial class CraftSurviveProduct
     internal CombatModule ProbeCombat => combat;
 
     internal CreatureModule ProbeCreatures => creatures;
+
+    internal GameActors ProbeActors => actors;
+
+    internal WorldFrame ProbeFrame => frame;
 
     internal PlayerActionModule ProbeActions => actions;
 

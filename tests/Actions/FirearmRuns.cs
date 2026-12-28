@@ -3,6 +3,8 @@ using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
@@ -93,35 +95,100 @@ internal static class FirearmRuns
         armory.Step(5.0f);
         Check.Equal(1, armory.LoadedFor(WeaponCatalog.BreechCarbineId), "breech carbine completes reload");
 
-        // Double-barrel coach gun: right barrel (`fire`) then left barrel (`fire_left`), partial 1-barrel reload fireable immediately!
-        armory.RestockAll();
-        armory.Handling.EquipImmediate(WeaponCatalog.CoachGunId);
-        FirearmShotReceipt rightBarrel = armory.ConsumeShot(WeaponCatalog.CoachGunId);
-        FirearmShotReceipt leftBarrel = armory.ConsumeShot(WeaponCatalog.CoachGunId);
-        Check.That(rightBarrel.Fired && !rightBarrel.UsedLeftBarrel && rightBarrel.RemainingLoaded == 1,
-            "coach gun fires right barrel first (1 left)");
-        Check.That(leftBarrel.Fired && leftBarrel.UsedLeftBarrel && leftBarrel.RemainingLoaded == 0,
-            "coach gun fires left barrel second (0 left)");
-        Check.That(armory.BeginReload(WeaponCatalog.CoachGunId) is null, "begin 2-barrel coach gun reload");
-        // Advance through 1st barrel charge crossing (~25% of total 2-barrel reload) and pause early.
-        armory.Step(0.58f + (5.80f * 0.30f));
-        armory.PauseReload();
-        Check.Equal(1, armory.LoadedFor(WeaponCatalog.CoachGunId),
-            "interrupting coach gun after loading 1st barrel banks 1 ready barrel");
-        Check.That(armory.ConsumeShot(WeaponCatalog.CoachGunId).Fired,
-            "partially reloaded coach gun fires its 1 banked barrel immediately");
+        // Double-barrel coach gun & fowler (R12145-3): separate irreversible reserve commitment from barrel readiness!
+        foreach (string doubleId in new[] { WeaponCatalog.CoachGunId, WeaponCatalog.DoubleBarrelFowlerId })
+        {
+            FirearmSpec dSpec = FirearmSpecs.Get(doubleId);
+            float perBarrel = dSpec.SecondsPerUnit; // 2.90 s on coach gun, 3.20 s on fowler
+            armory.RestockAll();
+            armory.Handling.EquipImmediate(doubleId);
+            int scatterStart = armory.ReserveFor(FirearmAmmoPool.ScatterShot);
 
-        // Cap-and-ball 6-shot Dragoon revolver & 5-shot Revolving Rifle: partial cylinder reload banks seated chambers.
+            FirearmShotReceipt rightBarrel = armory.ConsumeShot(doubleId);
+            FirearmShotReceipt leftBarrel = armory.ConsumeShot(doubleId);
+            Check.That(rightBarrel.Fired && !rightBarrel.UsedLeftBarrel && rightBarrel.RemainingLoaded == 1,
+                $"{doubleId} fires right barrel first (1 left)");
+            Check.That(leftBarrel.Fired && leftBarrel.UsedLeftBarrel && leftBarrel.RemainingLoaded == 0,
+                $"{doubleId} fires left barrel second (0 left)");
+
+            // Let post-shot recovery finish cleanly, then start 2-barrel reload.
+            armory.Step(dSpec.RecoverySeconds + 0.05f);
+            Check.That(armory.BeginReload(doubleId) is null, $"begin 2-barrel {doubleId} reload");
+
+            // 1. At start of ramming (just past 24% Charge->Ram, e.g. 0.70 s on coach gun): powder is committed,
+            //    but barrel 1 is NOT seated or capped yet -> MUST NOT be fireable (R12145-3)!
+            float startOfRam = (perBarrel * FirearmReloadWork.PercChargeEnd) + 0.02f;
+            armory.Step(startOfRam);
+            Check.Equal(scatterStart - 1, armory.ReserveFor(FirearmAmmoPool.ScatterShot),
+                $"{doubleId} commits 1 scatter charge at start of ramming");
+            Check.Equal(0, armory.LoadedFor(doubleId),
+                $"{doubleId} barrel 1 cannot fire at the start of ramming (R12145-3)");
+            Check.That(!armory.CanFire(doubleId, out _), $"{doubleId} refuses shot at start of ramming (R12145-3)");
+            Check.That(!armory.ConsumeShot(doubleId).Fired, $"{doubleId} ConsumeShot refuses unrammed charge (R12145-3)");
+
+            // Pause at start of ram -> spent powder stays committed across pause; resume does not double-spend.
+            armory.PauseReload();
+            Check.Equal(0, armory.LoadedFor(doubleId), $"{doubleId} stays unloaded while paused at start of ram");
+            Check.That(armory.ReloadFor(doubleId) is { UnitsCharged: 1, UnitsReady: 0 },
+                $"{doubleId} preserves UnitsCharged=1, UnitsReady=0 across pause");
+            Check.That(armory.BeginReload(doubleId) is null, $"resume {doubleId} reload from ramming");
+            armory.Step(FirearmHandling.RegripSeconds);
+
+            // 2. Immediately BEFORE first ram completes (~54% of barrel 1): still NOT fireable!
+            float beforeRamEnd = (perBarrel * (FirearmReloadWork.PercRamEnd - 0.02f)) - startOfRam;
+            armory.Step(beforeRamEnd);
+            Check.Equal(0, armory.LoadedFor(doubleId),
+                $"{doubleId} barrel 1 still cannot fire immediately before first ram completes (R12145-3)");
+
+            // 3. Immediately AFTER first ram completes (~60% of barrel 1, still returning rod & uncapped): still NOT fireable!
+            float afterRamEnd = perBarrel * 0.06f;
+            armory.Step(afterRamEnd);
+            Check.Equal(0, armory.LoadedFor(doubleId),
+                $"{doubleId} barrel 1 stays unfireable while ramrod is out and nipple uncapped (R12145-3)");
+            Check.Equal(scatterStart - 1, armory.ReserveFor(FirearmAmmoPool.ScatterShot),
+                $"{doubleId} did not double-spend barrel 1 reserve on resume");
+
+            // 4. Advance past barrel 1 cap completion (PercCapEnd = 88%) and into barrel 2's ramming:
+            //    barrel 1 IS now seated & capped and CAN fire while barrel 2 is being loaded!
+            float intoBarrel2Ram = (perBarrel * (1.28f - 0.60f));
+            armory.Step(intoBarrel2Ram);
+            Check.Equal(1, armory.LoadedFor(doubleId),
+                $"{doubleId} banks 1 ready barrel once barrel 1 is rammed & capped (while barrel 2 is ramming)");
+            Check.Equal(scatterStart - 2, armory.ReserveFor(FirearmAmmoPool.ScatterShot),
+                $"{doubleId} committed barrel 2's charge at start of barrel 2 ram");
+            Check.That(armory.CurrentReload is { UnitsCharged: 2, UnitsReady: 1 },
+                $"{doubleId} tracks UnitsCharged=2, UnitsReady=1 while barrel 2 rams");
+
+            // Pause & verify save/restore preserves UnitsReady=1 so resuming finishes at 2/2 without double-loading.
+            armory.PauseReload();
+            FirearmArmorySnapshot midDoubleSnap = armory.Save();
+            FirearmArmory restoredDouble = new();
+            restoredDouble.Restore(midDoubleSnap);
+            Check.Equal(1, restoredDouble.LoadedFor(doubleId), $"{doubleId} restored keeps 1 ready barrel");
+            Check.That(restoredDouble.ReloadFor(doubleId) is { UnitsCharged: 2, UnitsReady: 1 },
+                $"{doubleId} restored preserves UnitsCharged=2, UnitsReady=1");
+            Check.That(restoredDouble.BeginReload(doubleId) is null, $"{doubleId} restored resumes barrel 2");
+            restoredDouble.Step(dSpec.ReloadSeconds);
+            Check.Equal(2, restoredDouble.LoadedFor(doubleId), $"{doubleId} restored finishes cleanly at 2/2");
+            Check.Equal(scatterStart - 2, restoredDouble.ReserveFor(FirearmAmmoPool.ScatterShot),
+                $"{doubleId} restored never double-spends reserve");
+
+            // Firing the paused armory fires ONLY the already-seated barrel 1 (never barrel 2!).
+            Check.That(armory.ConsumeShot(doubleId).Fired, $"{doubleId} fires already-seated barrel 1 while barrel 2 was loading");
+            Check.Equal(0, armory.LoadedFor(doubleId), $"{doubleId} has 0 ready barrels left after firing barrel 1");
+        }
+
+        // Cap-and-ball 6-shot Dragoon revolver: chamber only banks ready after seating & capping (RevolverCapEnd = 92%).
         armory.RestockAll();
         armory.Handling.EquipImmediate(WeaponCatalog.DragoonRevolverId);
         for (int i = 0; i < 6; i++)
             Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, $"dragoon shot #{i + 1}");
         Check.Equal(0, armory.LoadedFor(WeaponCatalog.DragoonRevolverId), "dragoon cylinder empty after 6 shots");
         Check.That(armory.BeginReload(WeaponCatalog.DragoonRevolverId) is null, "begin 6-chamber dragoon reload");
-        armory.Step(0.50f + (5.70f * 0.45f)); // ~2.7 chambers -> 2 chambers seated
+        armory.Step(0.50f + (5.70f * 0.45f)); // 2.70 chambers -> 2 chambers fully seated & capped
         armory.PauseReload();
         int partialDragoon = armory.LoadedFor(WeaponCatalog.DragoonRevolverId);
-        Check.That(partialDragoon is >= 2 and < 6, $"interrupted dragoon banks seated chambers ({partialDragoon}/6)");
+        Check.That(partialDragoon is >= 2 and < 6, $"interrupted dragoon banks fully capped chambers ({partialDragoon}/6)");
         Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, "partially reloaded dragoon fires immediately");
 
         // HandResponse inertia spring: displaces under motion/landing, decays smoothly, and zeroes cleanly in ADS!
@@ -314,5 +381,233 @@ internal static class FirearmRuns
         Check.Equal(ballsBeforeCoach + 18L, ballistics.ProjectilesLaunched, "coach gun left barrel launches 9 more scatter pellets");
         for (int i = 0; i < 12; i++) harness.Update();
         Check.Equal(0, harness.Product.ProbeCombat.Armory.LoadedFor(WeaponCatalog.CoachGunId), "coach gun is empty after both barrels fire");
+    }
+
+    private static DebugRoomSpec OpenBallisticsHall { get; } = new(
+        "open-ballistics-hall",
+        "Open Ballistics Hall",
+        "Open test bay for Holds (shut bower / seizing holder) and Bystander protection verification (#12145 R12145-1, R12145-2).",
+        VoxelSurfaceMode.GreedyCubes,
+        AllowEditing: false,
+        () =>
+        {
+            DebugRoomBuilder room = new(32, 14, 32);
+            room.AddEnclosedChamber(0, 0, 31, 31, BlockId.Stone, BlockId.Stone, 10);
+            return room.Build(spawnFeet: new Vector3(16.5f, 2f, 22.5f));
+        });
+
+    internal static void HoldsAndBystanderProtection()
+    {
+        using ProductHarness harness = new();
+        List<bool> townHeard = [];
+        TownFolk folk = null!;
+
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(OpenBallisticsHall);
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            folk = new TownFolk(p.ProbeActors.Ledger, () => p.ProbeActors.Roster, p.ProbeActors.PlaceOf(room.CreatureSpace));
+            p.ProbeActors.Folk = folk;
+            TownBlows blows = new(p.ProbeActors, p.ProbeFrame, new Cues(), (_, landed) => townHeard.Add(landed));
+            folk.Came = (one, actor) => actor.Add(blows.On(one));
+        });
+
+        PersonRecord MakeKeeper(string name, ulong id) => new(
+            new PersonId(id), PersonOriginKind.TownSlot, "test", name, name, "", "none", HouseholdKind.None,
+            PersonGender.Female, PersonAgeBand.Adult, "keeper", "keeper", "", "", Wealth: default,
+            Home: new PersonAnchorRef(0, 0, "hall", "", "", null, null), Work: null, TraitTags: [], 0, 0,
+            new PersonLookSpec("", "", "", 0, HeightMetres: 1.7, 0, 0, 0, "", "", "", "", "", new Dictionary<string, string>(), []), 0);
+
+        Townsperson PlaceKeeper(string name, ulong id, float rx, float rz) => harness.Call(p =>
+        {
+            Vector3 at = p.ProbePlayer.ActiveDebugRoom!.ToSession(new Vector3(rx, 2f, rz));
+            TownAnchor spot = new("hall", TownAnchorKind.StreetStroll, (at.X, at.Y, at.Z), 0, 0, 0, "hall", Service: null, Covered: false);
+            Townsperson one = new(MakeKeeper(name, id), spot) { State = TownPersonState.Anchored, WorldPos = at };
+            folk.Call([one]);
+            return one;
+        });
+
+        // --- R12145-1A: Firing horizontally inside a shut folding-bower hits the bower's Holds membrane and cuts it open! ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, false, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "folding-bower", room.ToSession(new Vector3(16.5f, 2f, 22.5f)), 1, "default");
+            Check.Equal(1, spawned, "spawned folding-bower at player feet (R12145-1)");
+            p.ProbePlayer.LookTo(0d, 0d); // Strictly horizontal at eye height (well above feet + 0.8 m BowerRound point!)
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.DragoonRevolverId);
+        });
+
+        bool HasHoldTarget() => harness.Call(p =>
+        {
+            StrikeReach reach = new(p.ProbePlayer.WorldEyePosition, p.ProbePlayer.AimForward, p.ProbePlayer.WorldFeetPosition);
+            foreach (RustyWorlds.Actors.ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor)
+                    && actor.TryGet(out Strikable? one)
+                    && one.Find(reach) is { Holds: true })
+                {
+                    return true;
+                }
+            }
+            return false;
+        });
+
+        // Step until the bower finishes its 1.5 s creak tell and snaps shut around the player (BowerRound supplies Holds=true, Radius=0).
+        bool bowerShut = false;
+        for (int i = 0; i < 240; i++)
+        {
+            harness.Update();
+            if (HasHoldTarget())
+            {
+                bowerShut = true;
+                break;
+            }
+        }
+        Check.That(bowerShut, "folding-bower closed around the player and supplies a Holds=true target (R12145-1)");
+
+        BallisticsModule ballistics = harness.Product.ProbeCombat.Ballistics!;
+        long actorHitsBeforeBower = ballistics.ActorHits;
+        // 3 horizontal shots at eye height hit the membrane and cut the bower open (blows=3 in kinds.json)!
+        for (int shot = 0; shot < 3; shot++)
+        {
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int f = 0; f < 40; f++) harness.Update();
+        }
+        Check.Equal(actorHitsBeforeBower + 3L, ballistics.ActorHits,
+            $"3 horizontal shots inside shut bower all hit the Holds membrane (actorHits {actorHitsBeforeBower} -> {ballistics.ActorHits}, R12145-1)");
+        Check.That(harness.Product.ProbeCreatures.LastStrike.Contains("bower", StringComparison.OrdinalIgnoreCase),
+            $"bower membrane received the firearm strikes (lastStrike='{harness.Product.ProbeCreatures.LastStrike}', R12145-1)");
+        Check.That(!HasHoldTarget(), "3 firearm shots cut through the shut bower membrane and opened it (R12145-1)");
+
+        // --- R12145-1B: Firing a flintlock AWAY from a seizing niche-unfolder behind aim still hits the seizing holder and frees the player! ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 22.5f)));
+            p.ProbePlayer.LookTo(0d, 0d); // Facing -Z (away from unfolder placed behind at z = 24.3!)
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "niche-unfolder", room.ToSession(new Vector3(16.5f, 2f, 24.3f)), 1, "default");
+            Check.Equal(1, spawned, "spawned niche-unfolder behind the player (R12145-1)");
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockPistolId);
+            p.ProbeCombat.Armory.RestockAll();
+        });
+
+        bool seized = false;
+        for (int i = 0; i < 180; i++)
+        {
+            harness.Update();
+            if (harness.Product.ProbePlayer.Hazards.SeizedBy is not null)
+            {
+                seized = true;
+                break;
+            }
+        }
+        Check.That(seized, "niche-unfolder behind the player seized them (R12145-1)");
+        Check.That(HasHoldTarget(), "seizing niche-unfolder exposes Holds=true even while behind player aim (R12145-1)");
+
+        // Keep firing straight forward (180 degrees opposite the seizing unfolder!) until the roll lands and breaks the hold.
+        long hitsBeforeUnfolder = ballistics.ActorHits;
+        for (int attempt = 0; attempt < 4 && harness.Product.ProbePlayer.Hazards.SeizedBy is not null; attempt++)
+        {
+            harness.Call(p =>
+            {
+                p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbeCombat.Armory.RestockAll();
+            });
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int f = 0; f < 45; f++) harness.Update();
+        }
+        Check.That(ballistics.ActorHits > hitsBeforeUnfolder,
+            $"flintlock fired away from seizing niche-unfolder still hit the holder via Holds priority (actorHits {hitsBeforeUnfolder} -> {ballistics.ActorHits}, R12145-1)");
+        Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy is null,
+            $"striking seizing niche-unfolder with firearm broke its hold (lastStrike='{harness.Product.ProbeCreatures.LastStrike}', R12145-1)");
+
+        // Clear the fixtures and restore player vitals for bystander tests.
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(4f, 4f), new Vector2(28f, 28f));
+        });
+        for (int i = 0; i < 40; i++) harness.Update();
+
+        // --- R12145-2A: Over-penetrating Flintlock Musket (Penetration 4.6 > 3.0) through a creature spares the keeper directly behind it! ---
+        Townsperson keeperBehind = PlaceKeeper("keeper-behind", 9001UL, 16.5f, 14.0f);
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 22.5f)));
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", room.ToSession(new Vector3(16.5f, 2f, 18.0f)), 1, "idle");
+            Check.Equal(1, spawned, "spawned gaunt directly in front of keeper (R12145-2)");
+            p.ProbePlayer.LookTo(0d, 0d);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockMusketId);
+            p.ProbeCombat.Armory.RestockAll();
+        });
+        for (int i = 0; i < 10; i++) harness.Update();
+
+        long hitsBeforeOverpen = ballistics.ActorHits;
+        townHeard.Clear();
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        for (int i = 0; i < 55; i++) harness.Update();
+
+        Check.That(ballistics.ActorHits > hitsBeforeOverpen,
+            $"flintlock musket struck the gaunt in front of the keeper (R12145-2)");
+        Check.Equal(TownFolk.MostHealth, (int)keeperBehind.Health!.Current,
+            "over-penetrating flintlock musket ball spares protected bystander keeper behind the creature (R12145-2)");
+        Check.Equal(0, townHeard.Count,
+            "keeper behind creature takes zero attack roll and town hears nothing even on miss (R12145-2)");
+
+        // --- R12145-2B: Scatter Coach Gun (9 pellets) aimed at a creature spares a keeper standing beside/behind it! ---
+        Townsperson keeperBeside = PlaceKeeper("keeper-beside", 9002UL, 17.4f, 17.8f);
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", room.ToSession(new Vector3(16.5f, 2f, 18.0f)), 1, "idle");
+            p.ProbePlayer.LookTo(0d, 0d);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.CoachGunId);
+            p.ProbeCombat.Armory.RestockAll();
+        });
+        for (int i = 0; i < 10; i++) harness.Update();
+
+        townHeard.Clear();
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        for (int i = 0; i < 50; i++) harness.Update();
+
+        Check.Equal(TownFolk.MostHealth, (int)keeperBeside.Health!.Current,
+            "incidental scatter coach gun pellets spare bystander beside the intended creature (R12145-2)");
+        Check.Equal(TownFolk.MostHealth, (int)keeperBehind.Health!.Current,
+            "incidental scatter coach gun pellets spare bystander behind the intended creature (R12145-2)");
+        Check.Equal(0, townHeard.Count,
+            "no bystander hears incidental scatter pellets when aimed at a creature (R12145-2)");
+
+        // --- R12145-2C: Remove the creature and aim directly at keeperBehind with scatter Coach Gun ->
+        //     directly targeted keeperBehind CAN be hit (once per trigger pull), while neighboring keeperBeside stays spared! ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            keeperBeside.WorldPos = room.ToSession(new Vector3(17.5f, 2f, 14.0f));
+            p.ProbePlayer.LookTo(0d, -0.02d); // Straight at keeperBehind's torso at (16.5, 2..3.7, 14.0)
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.CoachGunId);
+        });
+        for (int i = 0; i < 10; i++) harness.Update();
+
+        townHeard.Clear();
+        for (int attempt = 0; attempt < 6 && (int)keeperBehind.Health!.Current == TownFolk.MostHealth; attempt++)
+        {
+            harness.Call(p => p.ProbeCombat.Armory.RestockAll());
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int i = 0; i < 55; i++) harness.Update();
+        }
+
+        Check.That(townHeard.Count > 0, "directly targeted keeper receives firearm shot roll and alerts town (R12145-2)");
+        Check.That((int)keeperBehind.Health!.Current < TownFolk.MostHealth,
+            $"directly targeted keeper can still be hit and hurt ({keeperBehind.Health!.Current}/{TownFolk.MostHealth}, R12145-2)");
+        Check.Equal(TownFolk.MostHealth, (int)keeperBeside.Health!.Current,
+            "second bystander standing beside directly aimed keeper is still spared by scatter ShotGroup (R12145-2)");
     }
 }

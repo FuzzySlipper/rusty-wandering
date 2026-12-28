@@ -265,7 +265,7 @@ internal sealed class FirearmArmory
 
             int units = Math.Min(missing, reserve);
             float duration = MathF.Max(0.15f, spec.SecondsPerUnit * units);
-            state.Reload = new FirearmReloadWork(spec.WeaponId, duration, 0d, UnitsTarget: units, UnitsCharged: 0, Latched: false);
+            state.Reload = new FirearmReloadWork(spec.WeaponId, duration, 0d, UnitsTarget: units, UnitsCharged: 0, Latched: false, UnitsReady: 0);
         }
 
         Handling.StartReload(resuming);
@@ -350,7 +350,8 @@ internal sealed class FirearmArmory
             ElapsedSeconds = Math.Min(before.DurationSeconds, before.ElapsedSeconds + available),
         };
 
-        // Test irreversible powder/ball charge crossings in order. A single large step may cross multiple chambers.
+        // 1. Test irreversible powder/ball charge crossings (reserve commitment).
+        //    A single large step may cross multiple chambers; spent powder stays committed across pauses.
         int targetCharged = after.ChargedUnitsAt(spec.ReloadFamily, after.Progress);
         int newlyCharged = Math.Max(0, targetCharged - before.UnitsCharged);
         int actuallyCharged = before.UnitsCharged;
@@ -359,20 +360,25 @@ internal sealed class FirearmArmory
             int take = Math.Min(newlyCharged, reserves[(int)spec.AmmoPool]);
             reserves[(int)spec.AmmoPool] -= take;
             actuallyCharged += take;
-
-            // Multi-barrel and revolving arms bank each chamber/barrel as it finishes seating, so an early cancel
-            // keeps the newly loaded barrels/chambers live and ready to fire.
-            if (spec.Capacity > 1 && take > 0)
-            {
-                state.Loaded = Math.Min(spec.Capacity, state.Loaded + take);
-                if (spec.IsDoubleBarrel && state.Loaded == spec.Capacity)
-                    state.NextLeftBarrel = false;
-            }
-
             dirty = true;
         }
 
-        after = after with { UnitsCharged = actuallyCharged };
+        // 2. Test barrel/chamber readiness crossings separately (only after ramming/seating & capping complete, R12145-3).
+        //    Multi-barrel and revolving arms bank each fully seated & capped barrel/chamber so an already ready
+        //    barrel can fire while the next is still being loaded, without letting an unrammed charge fire early.
+        int targetReady = Math.Min(actuallyCharged, after.ReadyUnitsAt(spec.ReloadFamily, after.Progress));
+        int newlyReady = Math.Max(0, targetReady - before.UnitsReady);
+        int actuallyReady = before.UnitsReady;
+        if (spec.Capacity > 1 && newlyReady > 0)
+        {
+            state.Loaded = Math.Min(spec.Capacity, state.Loaded + newlyReady);
+            actuallyReady += newlyReady;
+            if (spec.IsDoubleBarrel && state.Loaded == spec.Capacity)
+                state.NextLeftBarrel = false;
+            dirty = true;
+        }
+
+        after = after with { UnitsCharged = actuallyCharged, UnitsReady = actuallyReady };
 
         if (after.ElapsedSeconds < after.DurationSeconds)
         {
@@ -381,15 +387,19 @@ internal sealed class FirearmArmory
             return false;
         }
 
-        // Reload finished!
+        // Reload finished: bank any final charged unit not yet promoted to ready.
         if (spec.Capacity == 1)
         {
             if (actuallyCharged > 0)
                 state.Loaded = 1;
         }
-        else if (spec.IsDoubleBarrel && state.Loaded >= 2)
+        else
         {
-            state.NextLeftBarrel = false;
+            int remainingReady = Math.Max(0, actuallyCharged - actuallyReady);
+            if (remainingReady > 0)
+                state.Loaded = Math.Min(spec.Capacity, state.Loaded + remainingReady);
+            if (spec.IsDoubleBarrel && state.Loaded >= 2)
+                state.NextLeftBarrel = false;
         }
 
         state.Reload = null;
@@ -525,15 +535,24 @@ internal sealed class FirearmArmory
             state.NextLeftBarrel = spec.IsDoubleBarrel && saved.NextLeftBarrel;
             state.BayonetFixed = WeaponCatalog.BayonetMountFor(spec.WeaponId) != BayonetMountKind.None && saved.BayonetFixed;
             state.StockAttached = WeaponCatalog.SupportsDetachableStock(spec.WeaponId) && saved.StockAttached;
-            state.Reload = saved.SavedReload is FirearmReloadWork work && work.DurationSeconds > 0f
-                ? work with
+            if (saved.SavedReload is FirearmReloadWork w && w.DurationSeconds > 0f)
+            {
+                int clampedTarget = Math.Clamp(w.UnitsTarget, 1, spec.Capacity);
+                int clampedCharged = Math.Clamp(w.UnitsCharged, 0, clampedTarget);
+                int clampedReady = Math.Clamp(w.UnitsReady, 0, clampedCharged);
+                state.Reload = w with
                 {
                     WeaponId = spec.WeaponId,
-                    ElapsedSeconds = Math.Clamp(work.ElapsedSeconds, 0d, work.DurationSeconds),
-                    UnitsTarget = Math.Clamp(work.UnitsTarget, 1, spec.Capacity),
-                    UnitsCharged = Math.Clamp(work.UnitsCharged, 0, Math.Clamp(work.UnitsTarget, 1, spec.Capacity)),
-                }
-                : null;
+                    ElapsedSeconds = Math.Clamp(w.ElapsedSeconds, 0d, w.DurationSeconds),
+                    UnitsTarget = clampedTarget,
+                    UnitsCharged = clampedCharged,
+                    UnitsReady = clampedReady,
+                };
+            }
+            else
+            {
+                state.Reload = null;
+            }
         }
 
         if (snapshot.ActiveReloadWeaponCode >= 0
@@ -548,11 +567,10 @@ internal sealed class FirearmArmory
 
     private bool NeedsAmmoBeforeNextCharge(FirearmSpec spec, FirearmReloadWork work)
     {
-        // Once a charge has already entered the barrel/chamber, finishing ramming/capping/priming needs no extra reserve.
-        if (work.UnitsCharged >= work.UnitsTarget)
+        // Once a charge has already entered a barrel/chamber and isn't ready yet, finishing ramming/capping needs no extra reserve.
+        if (work.UnitsCharged > work.UnitsReady || work.UnitsCharged >= work.UnitsTarget)
             return false;
 
-        int remainingCharges = work.UnitsTarget - work.UnitsCharged;
-        return remainingCharges > 0 && reserves[(int)spec.AmmoPool] <= 0 && work.UnitsCharged == 0;
+        return reserves[(int)spec.AmmoPool] <= 0;
     }
 }
