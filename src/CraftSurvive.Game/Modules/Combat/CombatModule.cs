@@ -95,6 +95,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Optional predicate returning true while the player's hands are held up by a pack use (<see cref="Actions.WanderingPackUses.IsBusy"/>, #12730).</summary>
     internal Func<bool>? IsHandBusy { get; set; }
 
+    /// <summary>Unified black-powder smoke, muzzle flash, spark, and flash-light owner (#12436).</summary>
+    internal PowderSmokeModule? PowderSmoke { get; set; }
+
     /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308).</summary>
     internal void ToggleWeaponReady()
     {
@@ -326,6 +329,8 @@ internal sealed class CombatModule : IProductModule
     /// </summary>
     internal string StrikeNearest()
     {
+        if (WeaponCatalog.IsFirearm(swing.Equipped.Id))
+            PowderSmoke?.FirePlayerWeapon(swing.Equipped.Id, heldView.IsAimingDownSights);
         StrikeResult result = strike.Swing(swing.Equipped, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
         Struck(result);
         return result.Summary.Length > 0 ? result.Summary : "nobody in reach";
@@ -449,8 +454,6 @@ internal sealed class CombatModule : IProductModule
     {
         if (!TryBeginSwing())
             return $"busy: {Readout()}";
-        if (WeaponCatalog.IsFirearm(swing.Equipped.Id))
-            heldView.PlayWeaponClip("fire", loop: false);
         return Readout();
     }
 
@@ -594,7 +597,10 @@ internal sealed class CombatModule : IProductModule
             return false;
         struckThisSwing.Clear();
         if (WeaponCatalog.IsFirearm(swing.Equipped.Id))
+        {
             heldView.PlayWeaponClip("fire", loop: false);
+            PowderSmoke?.FirePlayerWeapon(swing.Equipped.Id, heldView.IsAimingDownSights);
+        }
         cues.Raise(Cue.Swing);
         return true;
     }

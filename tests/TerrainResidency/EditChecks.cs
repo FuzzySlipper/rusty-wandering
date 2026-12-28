@@ -153,28 +153,34 @@ internal static class EditChecks
             ulong[] identities = [.. centres.Select(BlastDust.ChargeIdentity)];
             foreach (ulong identity in identities)
             {
-                Check.That(Bursts.Describe(Bursts.BlastSmoke, default, default, identity).Seed <= Bursts.MaximumSeed
-                    && Bursts.Describe(Bursts.BlastDebris, default, default, identity).Seed <= Bursts.MaximumSeed,
-                    $"a dust seed must fit 53 bits, identity {identity:x16} does not");
+                Rusty.Engine.PresentationParticleDescriptor[] blastBursts = Bursts.DescribeCue(Cue.Blast, default, identity);
+                Check.That(blastBursts.Length > 0 && blastBursts.All(b => b.Seed <= Bursts.MaximumSeed),
+                    $"every blast burst seed must fit 53 bits, identity {identity:x16} does not");
             }
 
-            // Every burst a cue is seen as must be one the Engine admits: a burst within its capacity,
-            // ordered lifetimes and throws, and curves keyed from 0 to 1 with sizes and colours in range.
-            foreach ((Cue cue, BurstStyle[] styles) in Bursts.ByCue)
+            // Every GPU ParticleEffects burst a cue is seen as must be one the Engine admits: within capacity,
+            // ordered positive lifetimes, non-negative linear sizes/colours, alpha in 0..1, and world-space Backdrop=false (#12436).
+            foreach (Cue cue in Bursts.BurstCues)
             {
-                foreach (BurstStyle style in styles)
+                Rusty.Engine.PresentationParticleDescriptor[] descriptors = Bursts.DescribeCue(cue, new System.Numerics.Vector3(1, 2, 3), 7UL);
+                Check.That(descriptors.Length > 0, $"burst cue {cue} must emit at least one descriptor");
+                foreach (Rusty.Engine.PresentationParticleDescriptor burst in descriptors)
                 {
-                    Rusty.Engine.PresentationParticleDescriptor burst = Bursts.Describe(style, new System.Numerics.Vector3(1, 2, 3), default, 7UL);
                     float[] sizeAges = [.. burst.SizeCurve.ToArray().Select(key => key.Age)];
                     float[] colourAges = [.. burst.ColorCurve.ToArray().Select(key => key.Age)];
-                    bool keyed(float[] ages) => ages.Length >= 2 && ages[0] == 0f && ages[^1] == 1f && ages.Zip(ages.Skip(1)).All(pair => pair.First < pair.Second);
+                    bool ordered(float[] ages) => ages.Length >= 1 && ages[0] == 0f && ages.Zip(ages.Skip(1)).All(pair => pair.First < pair.Second);
                     Check.That(burst.BurstCount > 0 && burst.BurstCount <= burst.MaxParticles
+                        && !burst.Backdrop
+                        && burst.Seed <= Bursts.MaximumSeed
                         && burst.LifetimeMinSeconds > 0f && burst.LifetimeMinSeconds <= burst.LifetimeMaxSeconds
                         && burst.VelocityMin.X <= burst.VelocityMax.X && burst.VelocityMin.Y <= burst.VelocityMax.Y && burst.VelocityMin.Z <= burst.VelocityMax.Z
-                        && keyed(sizeAges) && keyed(colourAges)
-                        && burst.SizeCurve.ToArray().All(key => key.Value >= 0f)
-                        && burst.ColorCurve.ToArray().All(key => key.Color.R is >= 0f and <= 1f && key.Color.G is >= 0f and <= 1f && key.Color.B is >= 0f and <= 1f && key.Color.A is >= 0f and <= 1f),
-                        $"the {cue} burst '{style.Label}' must be one the Engine admits");
+                        && ordered(sizeAges) && ordered(colourAges)
+                        && burst.SizeCurve.ToArray().All(key => float.IsFinite(key.Value) && key.Value >= 0f)
+                        && burst.ColorCurve.ToArray().All(key => float.IsFinite(key.Color.R) && key.Color.R >= 0f
+                            && float.IsFinite(key.Color.G) && key.Color.G >= 0f
+                            && float.IsFinite(key.Color.B) && key.Color.B >= 0f
+                            && key.Color.A is >= 0f and <= 1f),
+                        $"the {cue} burst '{burst.SignalId}' must be one the Engine admits");
                 }
             }
 

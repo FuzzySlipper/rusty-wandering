@@ -1,4 +1,5 @@
 using CraftSurvive.Game.Modules.Chemistry;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.Water;
 using System.Buffers;
@@ -171,6 +172,15 @@ SavedForm[] forms =
         (left, right) => left.SequenceEqual(right), seed => new TownDevelopmentCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.ActorLedger, new ActorLedgerCodec(identity), actors, ActorLedgerCodec.RecordBytes, SameActors,
         seed => new ActorLedgerCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.PowderSmoke, new PowderSmokeCodec(identity),
+        (IReadOnlyList<SavedPowderCloud>)
+        [
+            new SavedPowderCloud(-1240.5, 64.25, 318.75, 19.8f, new Vector3(1.2f, 0.8f, 1.4f), new Vector3(0.05f, -0.02f, 0.01f), new Vector3(0f, 0f, -1f), 4.5f, 1.25f, 62.5, 0.18f),
+            new SavedPowderCloud(2048.125, 81.5, -512.0, 200.0f, new Vector3(3.5f, 2.2f, 3.5f), Vector3.Zero, Vector3.Zero, 0f, 12.5f, 80.0, 0.05f),
+        ],
+        PowderSmokeCodec.RecordBytes,
+        (left, right) => left.SequenceEqual(right),
+        seed => new PowderSmokeCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -307,6 +317,13 @@ PackUseHoldCodec packHoldCodec = new(identity);
 Check.That(Throws(() => packHoldCodec.Encode(-0.1f)), "negative pack-use hold time cannot be saved (#12730)");
 Check.That(Throws(() => packHoldCodec.Encode(float.NaN)), "NaN pack-use hold time cannot be saved (#12730)");
 Check.That(Throws(() => packHoldCodec.Encode(PackUseHoldCodec.MaximumOwedSeconds + 1f)), "excessive pack-use hold time cannot be saved (#12730)");
+PowderSmokeCodec powderCodec = new(identity);
+SavedPowderCloud validCloud = new(10.5, 64.0, -4.25, 19.8f, new Vector3(1f, 1f, 1f), Vector3.Zero, Vector3.UnitZ, 2f, 0.5f, 62.5, 0.1f);
+Check.That(powderCodec.Decode(powderCodec.Encode([])).Count == 0, "empty powder smoke cloud list round-trips (#12436)");
+Check.That(Throws(() => powderCodec.Encode([validCloud with { WorldX = double.NaN }])), "non-finite powder smoke position cannot be saved (#12436)");
+Check.That(Throws(() => powderCodec.Encode([validCloud with { Hides = -1f }])), "negative powder smoke hides cannot be saved (#12436)");
+Check.That(Throws(() => powderCodec.Encode([validCloud with { AgeSeconds = -0.1f }])), "negative powder smoke age cannot be saved (#12436)");
+Check.That(Throws(() => powderCodec.Encode([validCloud with { Spread = new Vector3(-1f, 1f, 1f) }])), "negative powder smoke spread cannot be saved (#12436)");
 byte[] twoRecords = [.. playerCodec.Encode(player)];
 BinaryPrimitives.WriteInt32LittleEndian(twoRecords.AsSpan(20), 2);
 Check.That(Refuses(playerCodec, [.. twoRecords, .. new byte[PlayerContinuationCodec.RecordBytes]]), "a continuation holds exactly one record");

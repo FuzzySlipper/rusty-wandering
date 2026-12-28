@@ -41,12 +41,13 @@ internal static class OriginParticles
             });
 
             List<Vector3> shifts = [];
+            List<Vector3> powderShifts = [];
             List<PresentationParticleDescriptor> created = [];
             List<PresentationParticleDescriptor> updated = [];
             List<PresentationParticleDescriptor> emitted = [];
             CraftSurviveProduct game = host.Call(real =>
             {
-                IEngineContext proxy = OriginEngineProxy.Create(real, shifts, created, updated, emitted);
+                IEngineContext proxy = OriginEngineProxy.Create(real, shifts, powderShifts, created, updated, emitted);
                 ProductContent content = new(files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray(), proxy.Content);
                 CraftSurviveProduct made = new(new ProductCreateContext(proxy, content,
                     new ProductInputConfiguration(new InputBinding(1, 1, 1), new InputContext(default), default, default)));
@@ -100,6 +101,7 @@ internal static class OriginParticles
             Vector3 probeWorld = new(1150f, 80f, 25f);
             Vector3 probeLocalBefore1 = frame.ToLocal(probeWorld);
             shifts.Clear();
+            powderShifts.Clear();
 
             double targetX1 = origin0.X + PlayerConstants.RebaseThreshold + 128d;
             Check.That(host.Call(_ => game.TeleportTo(targetX1, origin0.Z)), "player teleports past +1024 m rebase threshold");
@@ -110,8 +112,11 @@ internal static class OriginParticles
             Vector3 expectedOffset1 = probeLocalAfter1 - probeLocalBefore1;
             Check.That(origin1 != origin0, $"first origin move committed a rebase ({origin0} -> {origin1})");
             Check.Equal(1, shifts.Count, "first origin move calls Presentation.ShiftParticles exactly once");
+            Check.Equal(1, powderShifts.Count, "first origin move calls PowderSmoke.Shift exactly once (#12436)");
             Check.That(Vector3.Distance(expectedOffset1, shifts[0]) < Tolerance,
                 $"first ShiftParticles offset matches newLocal - oldLocal (expected {expectedOffset1}, got {shifts[0]})");
+            Check.That(Vector3.Distance(expectedOffset1, powderShifts[0]) < Tolerance,
+                $"first PowderSmoke.Shift offset matches newLocal - oldLocal (expected {expectedOffset1}, got {powderShifts[0]})");
             Check.That(shifts[0].X < -PlayerConstants.RebaseThreshold + 1f,
                 $"moving origin in +X produces a negative X ShiftParticles offset ({shifts[0]})");
 
@@ -133,16 +138,19 @@ internal static class OriginParticles
             Check.That(Vector3.Distance(frame.ToLocal(lampFireWorld), lampAnchorBefore) < Tolerance,
                 $"lamp fire emitter starts at local world position ({lampAnchorBefore} vs {frame.ToLocal(lampFireWorld)})");
 
-            // Verify one-shot world bursts (dust, splinters, smoke) leave Backdrop = false.
-            foreach (BurstStyle style in Bursts.ByCue.Values.SelectMany(list => list).Distinct())
+            // Verify one-shot world bursts (dust, splinters, sparks, splash, flash) leave Backdrop = false.
+            foreach (Cue cue in Bursts.BurstCues)
             {
-                PresentationParticleDescriptor burst = Bursts.Describe(style, Vector3.Zero, default, 1UL);
-                Check.That(!burst.Backdrop, $"world burst '{style.Label}' keeps Backdrop = false");
+                foreach (PresentationParticleDescriptor burst in Bursts.DescribeCue(cue, Vector3.Zero, 1UL))
+                {
+                    Check.That(!burst.Backdrop, $"world burst '{burst.SignalId}' keeps Backdrop = false");
+                }
             }
 
             // Real origin move #2: jump -X past the 1,024 m RebaseThreshold in the opposite direction.
             Vector3 probeLocalBefore2 = frame.ToLocal(probeWorld);
             shifts.Clear();
+            powderShifts.Clear();
             created.Clear();
             updated.Clear();
 
@@ -155,8 +163,11 @@ internal static class OriginParticles
             Vector3 expectedOffset2 = probeLocalAfter2 - probeLocalBefore2;
             Check.That(origin2 != origin1, $"second origin move committed a rebase ({origin1} -> {origin2})");
             Check.Equal(1, shifts.Count, "second origin move calls Presentation.ShiftParticles exactly once");
+            Check.Equal(1, powderShifts.Count, "second origin move calls PowderSmoke.Shift exactly once (#12436)");
             Check.That(Vector3.Distance(expectedOffset2, shifts[0]) < Tolerance,
                 $"second ShiftParticles offset matches newLocal - oldLocal (expected {expectedOffset2}, got {shifts[0]})");
+            Check.That(Vector3.Distance(expectedOffset2, powderShifts[0]) < Tolerance,
+                $"second PowderSmoke.Shift offset matches newLocal - oldLocal (expected {expectedOffset2}, got {powderShifts[0]})");
             Check.That(shifts[0].X > PlayerConstants.RebaseThreshold - 1f,
                 $"moving origin in -X produces a positive X ShiftParticles offset ({shifts[0]})");
 
@@ -208,15 +219,17 @@ internal class OriginEngineProxy : DispatchProxy
 {
     private IEngineContext real = null!;
     private IPresentationService presentation = null!;
+    private IPowderSmokeService powderSmoke = null!;
     private ICameraViewService cameraView = null!;
 
-    internal static IEngineContext Create(IEngineContext real, List<Vector3> shifts, List<PresentationParticleDescriptor> created,
+    internal static IEngineContext Create(IEngineContext real, List<Vector3> shifts, List<Vector3> powderShifts, List<PresentationParticleDescriptor> created,
         List<PresentationParticleDescriptor> updated, List<PresentationParticleDescriptor> emitted)
     {
         object proxy = Create<IEngineContext, OriginEngineProxy>();
         OriginEngineProxy instance = (OriginEngineProxy)proxy;
         instance.real = real;
         instance.presentation = OriginPresentationProxy.Create(real.Presentation, shifts, created, updated, emitted);
+        instance.powderSmoke = OriginPowderSmokeProxy.Create(real.PowderSmoke, powderShifts);
         instance.cameraView = OriginWatchingCameraViewProxy.Create(real.CameraView);
         return (IEngineContext)proxy;
     }
@@ -225,7 +238,34 @@ internal class OriginEngineProxy : DispatchProxy
     {
         if (targetMethod is null) return null;
         if (targetMethod.Name is nameof(IEngineContext.Presentation) or "get_Presentation") return presentation;
+        if (targetMethod.Name is nameof(IEngineContext.PowderSmoke) or "get_PowderSmoke") return powderSmoke;
         if (targetMethod.Name is nameof(IEngineContext.CameraView) or "get_CameraView") return cameraView;
+        return targetMethod.Invoke(real, args);
+    }
+}
+
+internal class OriginPowderSmokeProxy : DispatchProxy
+{
+    private IPowderSmokeService real = null!;
+    private List<Vector3> shifts = null!;
+
+    internal static IPowderSmokeService Create(IPowderSmokeService real, List<Vector3> shifts)
+    {
+        object proxy = Create<IPowderSmokeService, OriginPowderSmokeProxy>();
+        OriginPowderSmokeProxy instance = (OriginPowderSmokeProxy)proxy;
+        instance.real = real;
+        instance.shifts = shifts;
+        return (IPowderSmokeService)proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod is null) return null;
+        if (targetMethod.Name == nameof(IPowderSmokeService.Shift) && args is [Vector3 offset])
+        {
+            shifts.Add(offset);
+        }
+
         return targetMethod.Invoke(real, args);
     }
 }

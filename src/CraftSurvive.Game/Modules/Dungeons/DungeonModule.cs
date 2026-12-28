@@ -1997,6 +1997,9 @@ internal sealed partial class DungeonModule : IProductModule
     /// <summary>The largest dungeon blast, in metres of radius.</summary>
     private const float MaximumBlastRadiusMetres = 8f;
 
+    /// <summary>Raised when a separate-space dungeon blast detonates so smoke routes into <c>engine.Smoke</c> (#12436).</summary>
+    internal event Action<SpatialSession, Vector3, float, double, (Vector3 Min, Vector3 Max)>? BlastDetonated;
+
     /// <summary>
     /// Carves a sphere of rock and building out of the loaded dungeon where the player aims, through
     /// the Engine's density brush, and reports what it changed and what the rebuild cost. A look and
@@ -2033,6 +2036,14 @@ internal sealed partial class DungeonModule : IProductModule
             return string.Create(CultureInfo.InvariantCulture,
                 $"blast refused at {hit.Point.X:F1},{hit.Point.Y:F1},{hit.Point.Z:F1}: {result.RefusalDetail} (protected={result.ProtectedSkipped})");
         }
+
+        double voxel = space.Layout.VoxelSize;
+        Vector3 min = DungeonSpace.Origin;
+        Vector3 max = min + new Vector3(
+            (float)(space.Layout.Volume.SizeX * voxel),
+            (float)(space.Layout.Volume.SizeY * voxel),
+            (float)(space.Layout.Volume.SizeZ * voxel));
+        BlastDetonated?.Invoke(space.Session, hit.Point, radius, voxel, (min, max));
 
         VoxelDensityReceipt receipt = result.Receipt;
         double editMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;

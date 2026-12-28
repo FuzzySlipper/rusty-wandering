@@ -314,10 +314,18 @@ internal static class ProductIds
 
     internal const int DebugRoomLightLimit = 0x40;
 
+    /// <summary>Black-powder muzzle &amp; charge flash point lights (#12436); up to <see cref="PowderFlashLightLimit"/> lights.</summary>
+    internal const ulong PowderFlashLightBase = 0x9C0UL;
+
+    internal const int PowderFlashLightLimit = 32;
+
     /// <summary>Artificial debug test rooms' volumetric mist fog regions and stirrers (#10173), disjoint from dungeon mist.</summary>
     internal const uint DebugRoomMistBase = 0x300U;
 
     internal const uint DebugRoomMistStirrerBase = 0x340U;
+
+    /// <summary>Overworld fog stirrers that carve wakes through outdoor black-powder smoke (#12436), disjoint from dungeon/room stirrers.</summary>
+    internal const uint PowderSmokeStirrerBase = 0x380U;
 
     /// <summary>The player's guideline rope mesh, anchor stakes, and fray beacon (#10173).</summary>
     internal const ulong GuidelineAppearanceBase = 0xA_9400UL;

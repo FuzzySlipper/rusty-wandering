@@ -4,62 +4,46 @@ using Rusty.Engine;
 namespace CraftSurvive.Game.Modules.Feedback;
 
 /// <summary>
-/// Shows cues as particle bursts (<see cref="Bursts.ByCue"/>) through the Engine's one-shot
-/// emission. Puffs are drawn with the dust sprite and chips with the terrain atlas. A cue raised
-/// with an identity always looks the same; one without takes the next of a running count. A burst
-/// the Engine refuses is counted and reported, and play goes on.
+/// Shows cues as Engine GPU <see cref="ParticleEffects"/> bursts (<see cref="Bursts.DescribeCue"/>) through the
+/// Engine's one-shot emission (#12436). A cue raised with an identity always looks the same; one without takes the
+/// next of a running count. A burst the Engine refuses is counted and reported, and play goes on.
 /// </summary>
 internal sealed class BurstEmitter
 {
     /// <summary>Mixed into a running count, so bursts without an identity of their own still differ.</summary>
     private const ulong SequenceMix = 0x9E37_79B9_7F4A_7C15UL;
 
-    /// <summary>Separates each style's seed from the others' for the same event.</summary>
-    private const ulong StyleSalt = 0xD6E8_FEB8_6659_FD93UL;
-
     private readonly IEngineContext engine;
-    private readonly Func<RenderResourceReference> atlas;
-    private RenderResourceReference puff;
     private ulong sequence;
     private long emitted;
     private long refused;
     private string lastFailure = "none";
 
-    internal BurstEmitter(IEngineContext engine, Func<RenderResourceReference> atlas)
+    internal BurstEmitter(IEngineContext engine)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
-        this.atlas = atlas ?? throw new ArgumentNullException(nameof(atlas));
     }
 
-    /// <summary>Opens the dust sprite. The atlas is the terrain's, read when a chip burst needs it.</summary>
     internal void Start()
     {
-        RenderResourceInfo resource = engine.Graphics.OpenResource(new RenderResourceRequest(Bursts.PuffContentPath));
-        if (resource.Kind != RenderResourceKind.Texture || resource.ByteLength == 0)
-        {
-            throw new InvalidOperationException($"CraftSurvive dust sprite '{Bursts.PuffContentPath}' must be a non-empty Engine texture.");
-        }
-
-        puff = resource.Handle;
+        // Engine GPU ParticleEffects use built-in procedural visuals (Puff, Glow, Flash, Cube, Leaf) and require no texture open.
     }
 
     /// <summary>Shows one cue, if it has a burst and a place.</summary>
     internal void Show(RaisedCue raised)
     {
-        if (raised.At is not Vector3 at || !Bursts.ByCue.TryGetValue(raised.Cue, out BurstStyle[]? styles))
+        if (raised.At is not Vector3 at || !Bursts.HasBurst(raised.Cue))
         {
             return;
         }
 
         ulong identity = raised.Identity != 0UL ? raised.Identity : unchecked(++sequence * SequenceMix);
-        for (int index = 0; index < styles.Length; index++)
+        PresentationParticleDescriptor[] descriptors = Bursts.DescribeCue(raised.Cue, at, identity);
+        for (int index = 0; index < descriptors.Length; index++)
         {
-            BurstStyle style = styles[index];
-            RenderResourceReference sprite = style.Look == BurstLook.Chips ? atlas() : puff;
-            ulong seed = unchecked(identity ^ ((ulong)index * StyleSalt));
             try
             {
-                engine.Presentation.EmitParticles(Bursts.Describe(style, at, sprite, seed));
+                engine.Presentation.EmitParticles(descriptors[index]);
                 emitted++;
             }
             catch (EngineCallException exception)

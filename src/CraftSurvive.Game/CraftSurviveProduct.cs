@@ -88,6 +88,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private ChemistryModule chemistry = null!;
     /// <summary>Indoor house and cave smoke on <c>engine.VoxelPlace</c> + <c>engine.Smoke</c> (#12339).</summary>
     private IndoorSmokeModule indoorSmoke = null!;
+    /// <summary>Black-powder smoke, flashes, sparks, indoor routing, sight blocking, and cloud persistence (#12436).</summary>
+    private PowderSmokeModule powderSmoke = null!;
     private ChemistryCasting casting = null!;
     /// <summary>Shared projected decal atlas used by dungeon marks, grass fire scorches, and cast marks.</summary>
     private SharedDecalAtlas decalAtlas = null!;
@@ -356,6 +358,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         };
         player.CombatHud = () => combat.HudSummary;
         player.DebugRoomChanged += OnDebugRoomChanged;
+        player.DebugRoomClosing += OnSeparateSpaceClosing;
         // An implement-carrier's crescent drinks the player's lantern (#10966): the creature rules set the dungeon module's drained state.
         creatures.Lantern = dungeons.LanternState;
         player.PrepareUnderground = at => dungeons.PrepareCaveAt(at);
@@ -364,7 +367,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
         actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat, context.Engine, store, terrain.SaveIdentity);
-        feedback = new FeedbackModule(cues, new SoundPlayer(context.Engine), new BurstEmitter(context.Engine, () => terrain.AtlasSprite),
+        feedback = new FeedbackModule(cues, new SoundPlayer(context.Engine), new BurstEmitter(context.Engine),
             () => new Surroundings(player.InSeparateSpace, player.HeadSubmerged, WorldClock.Daylight(conditions.Time.DayFraction)),
             player.LocalAhead);
 
@@ -377,6 +380,20 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => SnowModule.CoverOf(snow.Depth), sky.OutdoorFogVolumes);
         indoorSmoke = new IndoorSmokeModule(context.Engine, terrain, weather, frame, chemistry, ResolveActiveSmokeSpace,
             () => player.WorldEyePosition, () => player.AimForward, sky.SmokeFogVolumes);
+        powderSmoke = new PowderSmokeModule(context.Engine, frame, store, terrain.SaveIdentity, indoorSmoke, ResolveActiveSmokeSpace,
+            () => player.WorldEyePosition, () => player.WorldFeetPosition, () => player.AimForward,
+            (x, z) => terrain.GroundAt(x, z),
+            () => creatures.BodyPointsWithin(player.WorldFeetPosition, Modules.Dungeons.MistEddies.StirWithinMetres)
+                .Select(p => (p.Key, frame.ToLocal(p.At))));
+        combat.PowderSmoke = powderSmoke;
+        creatures.FilterSeeingBySmoke = powderSmoke.FilterSeeingBySmoke;
+        creatures.SmokeBlocksSight = powderSmoke.BlocksSight;
+        blast.ChargeDetonated += powderSmoke.FireOverworldCharge;
+        dungeons.BlastDetonated += (session, pos, radius, voxelSize, bounds) =>
+        {
+            powderSmoke.FireSeparateSpaceCharge(session, pos, radius, voxelSize, bounds);
+            cues.RaiseAt(Cue.Blast, pos);
+        };
         dungeons.SpaceClosing += OnSeparateSpaceClosing;
         casting = new ChemistryCasting(context.Content, chemistry, reach => player.Aim(reach), () => false, ui);
 
@@ -415,7 +432,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, powderSmoke, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
         interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -487,6 +504,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void OnSeparateSpaceClosing(SpatialSession session)
     {
+        powderSmoke?.CancelSessionPendingShots(session);
         indoorSmoke.DisposeSessionPlaces(session);
         chemistry.DisposeSessionFire(session);
     }
@@ -707,6 +725,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
         creatureStyle.Dispose();
         placeStudy.Dispose();
+        player.DebugRoomClosing -= OnSeparateSpaceClosing;
         dungeons.SpaceClosing -= OnSeparateSpaceClosing;
         foreach (IProductModule module in gameplay.Reverse())
         {
@@ -858,6 +877,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new ChemistryDebugModule(() => Owner(chemistry),
             () => { System.Numerics.Vector3 at = Owner(player).WorldPosition; return (at.X, at.Z); }, () => Owner(casting))));
         RequireRegistration(registrar.Register(new SmokeDebugModule(() => Owner(indoorSmoke))));
+        RequireRegistration(registrar.Register(new PowderDebugModule(
+            () => Owner(powderSmoke),
+            () => worldBuilt ? combat.Swing.Equipped.Id : string.Empty,
+            () => worldBuilt && combat.HeldView.IsAimingDownSights)));
         RequireRegistration(registrar.Register(CraftPlaytest.Create(() => Owner(player))));
     }
 

@@ -1,5 +1,9 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Chemistry;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Manipulation;
@@ -14,6 +18,12 @@ public sealed partial class CraftSurviveProduct
 {
     /// <summary>The contract of what the UI sends the map.</summary>
     internal const string SeenWorldContract = WorldActionContract;
+
+    internal PowderSmokeModule SeenPowderSmoke => powderSmoke;
+    internal IndoorSmokeModule SeenIndoorSmoke => indoorSmoke;
+    internal CombatModule SeenCombat => combat;
+    internal PlayerController SeenPlayer => player;
+    internal TerrainWorld SeenTerrain => terrain;
 
     internal bool SeenMap => mapOpen;
 

@@ -220,12 +220,16 @@ internal sealed partial class CreatureModule
         (creature.VainLooks, creature.LooksAt) = (0, step + NoWaySteps);
     }
 
-    /// <summary>Whether nothing of the world stands between a creature's eye and a foe's body, and no whole seal (#10961).</summary>
+    /// <summary>Whether nothing of the world stands between a creature's eye and a foe's body, and no whole seal (#10961) or hiding smoke (#12436).</summary>
     private bool HasClearLine(Creature creature, Creature foe)
     {
         CreatureSpace space = SpaceOf(creature);
         Vector3 eye = CrawlerEye(creature) ?? space.ToLocal(creature.Position.X, StandingAt(creature) + EyeHeightMetres, creature.Position.Y);
-        return IsOpen(space, eye, space.ToLocal(ChestOf(foe).Chest)) && (seals.Count == 0 || !SealedOff(creature, Feet(foe)));
+        Vector3 target = space.ToLocal(ChestOf(foe).Chest);
+        if (!IsOpen(space, eye, target)) return false;
+        if (seals.Count > 0 && SealedOff(creature, Feet(foe))) return false;
+        if (!creature.Hunter.Floats && SmokeBlocksSight is not null && SmokeBlocksSight(space.Session, space == walking, eye, target)) return false;
+        return true;
     }
 
     /// <summary>

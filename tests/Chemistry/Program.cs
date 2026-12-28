@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Chemistry;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
@@ -632,6 +633,124 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 }
 
 Console.WriteLine("Chemistry / engine.Fire / engine.Smoke checks passed.");
+
+// 8. Black-powder smoke, all 18 firearm specs, ReadAlong sight-blocking, +1024 m Shift, PowderSmokeCodec round-trip & Restore (#12436).
+{
+    // 8a. Every firearm in WeaponCatalog maps to a valid non-zero PowderWeaponSpec; every non-firearm maps to none.
+    WeaponDefinition[] firearms = [.. WeaponCatalog.All.Where(w => WeaponCatalog.IsFirearm(w.Id))];
+    WeaponDefinition[] nonFirearms = [.. WeaponCatalog.All.Where(w => !WeaponCatalog.IsFirearm(w.Id))];
+    Check.Equal(18, firearms.Length, "WeaponCatalog defines all 18 black-powder firearms");
+    Check.Equal(firearms.Length, PowderWeaponSpecs.All.Count, "PowderWeaponSpecs covers every firearm 1-to-1");
+    foreach (WeaponDefinition firearm in firearms)
+    {
+        Check.That(PowderWeaponSpecs.TryGet(firearm.Id, out PowderWeaponSpec spec), $"firearm '{firearm.Id}' has a powder spec");
+        Check.That(spec.BarrelGrams > 0f && spec.FlashSizeMetres > 0f && spec.SparkCount > 0u && spec.MuzzleForwardMetres > 0f && spec.IndoorHeatJoules > 0f,
+            $"firearm '{firearm.Id}' has valid non-zero powder/flash/spark/heat spec");
+    }
+
+    foreach (WeaponDefinition melee in nonFirearms)
+    {
+        Check.That(!PowderWeaponSpecs.TryGet(melee.Id, out _), $"non-firearm '{melee.Id}' has no powder spec");
+    }
+
+    // Flintlocks (including Naval Brass Blunderbuss) have priming pan + delayed barrel ignition; percussion/revolver/pepperbox do not.
+    foreach (string flintId in new[] { WeaponCatalog.FlintlockPistolId, WeaponCatalog.DuelingPistolId, WeaponCatalog.FlintlockMusketId, WeaponCatalog.KentuckyRifleId, WeaponCatalog.BrassBlunderbussId })
+    {
+        Check.That(PowderWeaponSpecs.TryGet(flintId, out PowderWeaponSpec flint) && flint.HasFlintlockPan && flint.PanGrams > 0f && flint.PanDelaySeconds > 0f,
+            $"flintlock '{flintId}' specifies priming pan puff + delayed barrel discharge");
+    }
+
+    foreach (string capId in new[] { WeaponCatalog.PercussionPistolId, WeaponCatalog.PercussionRifleId, WeaponCatalog.RifledMusketId, WeaponCatalog.PercussionRevolverId, WeaponCatalog.PepperboxRevolverId, WeaponCatalog.PocketDerringerId, WeaponCatalog.CoachGunId })
+    {
+        Check.That(PowderWeaponSpecs.TryGet(capId, out PowderWeaponSpec cap) && !cap.HasFlintlockPan,
+            $"percussion/revolver arm '{capId}' fires crisply without a flintlock pan delay");
+    }
+
+    // Scatter arms fan out across multiple plume lobes with heavier charges.
+    foreach (string scatterId in new[] { WeaponCatalog.BrassBlunderbussId, WeaponCatalog.DoubleBarrelFowlerId, WeaponCatalog.CoachGunId })
+    {
+        Check.That(PowderWeaponSpecs.TryGet(scatterId, out PowderWeaponSpec scatter) && scatter.Ignition == PowderIgnitionKind.Scatter && scatter.PlumeLobes >= 2 && scatter.BarrelGrams >= 11f,
+            $"scatter arm '{scatterId}' emits a broad multi-lobe heavy powder plume");
+    }
+
+    // 8b. Headless EngineTestHost contract for engine.PowderSmoke: pre-warm, Fire, ReadAlong sight blocking, +1024 m Shift, Read -> Codec -> Restore across changed WorldFrame origin.
+    using EngineTestHost powderHost = EngineTestHost.Create();
+    powderHost.Call(engine =>
+    {
+        engine.PowderSmoke.SetPolicy(new PowderSmokePolicy(
+            PowderSmokeRules.DefaultHidesPerGram,
+            PowderSmokeRules.DefaultHalfLifeSeconds,
+            PowderSmokeRules.DefaultMostClouds));
+        engine.PowderSmoke.SetLook(default);
+        engine.PowderSmoke.Clear();
+
+        Vector3 eyes = new(0f, 1.5f, 0f);
+        Vector3 target = new(0f, 1.5f, -12f);
+        float clearSeen = engine.PowderSmoke.ReadAlong(eyes, target);
+        Check.That(clearSeen > 0.99f && !PowderSmokeRules.HidesTarget(clearSeen),
+            $"open air starts clear before firing (seen={clearSeen:F3})");
+
+        // Fire a dense black-powder charge + musket bank directly across the sightline at z = -5 m.
+        PowderShot[] volley =
+        [
+            new(new Vector3(0f, 1.4f, -5f), Vector3.Zero, PowderSmokeRules.ChargeGramsForRadius(2f), 1.4f),
+            new(new Vector3(-1f, 1.4f, -5f), -Vector3.UnitZ, 9.5f, 1.4f),
+            new(new Vector3(1f, 1.4f, -5f), -Vector3.UnitZ, 9.5f, 1.4f),
+        ];
+        engine.PowderSmoke.Fire(new PowderShotsRequest(volley));
+
+        // Step a few ticks so clouds expand & jet out across the sightline.
+        ReadOnlyMemory<PowderSmokeCloud> afterFire = engine.PowderSmoke.Read();
+        Check.That(afterFire.Length >= 3, $"firing created powder smoke clouds (count={afterFire.Length})");
+        float blockedSeen = engine.PowderSmoke.ReadAlong(eyes, target);
+        Check.That(blockedSeen < clearSeen && PowderSmokeRules.HidesTarget(blockedSeen),
+            $"dense black-powder smoke blocks line of sight below {PowderSmokeRules.SightHiddenBelow:F2} (seen={blockedSeen:F3})");
+
+        // WorldFrame +1024 m origin rebase shift: clouds and ReadAlong move together by (-1024, 0, 0).
+        Vector3 shiftOffset = new(-1024f, 0f, 0f);
+        Vector3 beforeFirstPos = afterFire.Span[0].At;
+        engine.PowderSmoke.Shift(shiftOffset);
+        ReadOnlyMemory<PowderSmokeCloud> afterShift = engine.PowderSmoke.Read();
+        Check.Equal(afterFire.Length, afterShift.Length, "PowderSmoke.Shift preserves every cloud");
+        Check.That(Vector3.Distance(afterShift.Span[0].At, beforeFirstPos + shiftOffset) < 1e-3f,
+            $"PowderSmoke.Shift moves cloud position by {shiftOffset} (got {afterShift.Span[0].At} vs {beforeFirstPos + shiftOffset})");
+        float shiftedSeen = engine.PowderSmoke.ReadAlong(eyes + shiftOffset, target + shiftOffset);
+        Check.That(PowderSmokeRules.HidesTarget(shiftedSeen),
+            $"shifted sightline remains occluded after +1024 m origin rebase (seen={shiftedSeen:F3})");
+        float oldSpotSeen = engine.PowderSmoke.ReadAlong(eyes, target);
+        Check.That(oldSpotSeen > 0.99f, $"pre-shift coordinates are clear once clouds shifted away (seen={oldSpotSeen:F3})");
+
+        // Save/restore round-trip through PowderSmokeCodec across a DIFFERENT WorldFrame origin.
+        WorldFrame saveFrame = new();
+        saveFrame.Commit(1024, 0, 0);
+        SaveIdentity saveId = new(1u, 0x12436UL);
+        PowderSmokeCodec codec = new(saveId);
+        SavedPowderCloud[] serialized = [.. afterShift.ToArray().Select(c => SavedPowderCloud.FromLocal(c, saveFrame))];
+        byte[] payload = codec.Encode(serialized);
+        IReadOnlyList<SavedPowderCloud> decoded = codec.Decode(payload);
+        Check.Equal(serialized.Length, decoded.Count, "PowderSmokeCodec round-trips every saved cloud");
+
+        engine.PowderSmoke.Clear();
+        Check.Equal(0, engine.PowderSmoke.Read().Length, "PowderSmoke.Clear empties all clouds");
+        Check.That(engine.PowderSmoke.ReadAlong(eyes + shiftOffset, target + shiftOffset) > 0.99f,
+            "clearing smoke restores clear sightline");
+
+        WorldFrame reloadFrame = new();
+        reloadFrame.Commit(2048, 0, 0);
+        PowderSmokeCloud[] restored = [.. decoded.Select(c => c.ToLocal(reloadFrame))];
+        engine.PowderSmoke.Restore(new PowderSmokeCloudsRequest(restored));
+        ReadOnlyMemory<PowderSmokeCloud> afterRestore = engine.PowderSmoke.Read();
+        Check.Equal(afterShift.Length, afterRestore.Length, "PowderSmoke.Restore reinstates all saved clouds");
+        Vector3 reloadOffset = new(-2048f, 0f, 0f);
+        float restoredSeen = engine.PowderSmoke.ReadAlong(eyes + reloadOffset, target + reloadOffset);
+        Check.That(PowderSmokeRules.HidesTarget(restoredSeen),
+            $"restored clouds block sight at their world position in the reloaded frame (seen={restoredSeen:F3})");
+
+        engine.PowderSmoke.Clear();
+    });
+}
+
+Console.WriteLine("PowderSmoke (#12436) checks passed.");
 return;
 
 static string FindContentRoot()

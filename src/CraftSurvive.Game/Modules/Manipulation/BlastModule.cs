@@ -70,7 +70,9 @@ internal sealed class BlastModule : IProductModule
 
         // The blast is seen and heard before the edit, so the cloud is still billowing when the
         // cleared cells disappear and settles after: one event.
-        cues.RaiseAt(Cue.Blast, DustCentre(charge.Centre), BlastDust.ChargeIdentity(charge.Centre));
+        Vector3 localCentre = DustCentre(charge.Centre);
+        cues.RaiseAt(Cue.Blast, localCentre, BlastDust.ChargeIdentity(charge.Centre));
+        ChargeDetonated?.Invoke(localCentre, charge.Radius);
         long started = Stopwatch.GetTimestamp();
 
         // A cell that turns out to be empty already is delivered, not refused: only a result that
@@ -109,6 +111,9 @@ internal sealed class BlastModule : IProductModule
 
     /// <summary>A charge was admitted at this world point with this reach: built pieces within it fall (#9729).</summary>
     internal event Action<Vector3, float>? ChargeAdmitted;
+
+    /// <summary>A charge detonated at this local point with this voxel radius: emits volumetric powder/indoor smoke (#12436).</summary>
+    internal event Action<Vector3, float>? ChargeDetonated;
 
     internal string Fire(long x, long y, long z, long radius)
     {

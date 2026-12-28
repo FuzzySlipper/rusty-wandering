@@ -1,9 +1,8 @@
 namespace CraftSurvive.Game.Modules.Manipulation;
 
 /// <summary>
-/// A charge's identity, which its smoke and debris are seeded from (<see cref="Feedback.Bursts.BlastSmoke"/>,
-/// <see cref="Feedback.Bursts.BlastDebris"/>): the same blast in the same place produces the same dust,
-/// as the product's generation draws do.
+/// A charge's identity, which its GPU blast bursts are seeded from (<see cref="Feedback.Bursts.DescribeCue"/>):
+/// the same blast in the same place produces the same debris, as the product's generation draws do.
 /// </summary>
 internal static class BlastDust
 {

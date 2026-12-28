@@ -170,6 +170,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Raised whenever the player enters, resets, or leaves a debug room (#10173).</summary>
     internal event Action<DebugRoomSession?>? DebugRoomChanged;
 
+    /// <summary>Raised immediately before an active debug room's <see cref="SpatialSession"/> is disposed so session-scoped smoke/fire resources detach first (#12436).</summary>
+    internal event Action<SpatialSession>? DebugRoomClosing;
+
     /// <summary>Optional HUD text provider for the active mist-sump guideline (#10173).</summary>
     internal Func<string>? GuidelineHud { get; set; }
 
@@ -1031,6 +1034,10 @@ internal sealed partial class PlayerController : IDisposable
         }
         if (wasDebugRoom)
         {
+            if (debugRoom is DebugRoomSession closing)
+            {
+                DebugRoomClosing?.Invoke(closing.Session);
+            }
             debugRoom?.Dispose();
             debugRoom = null;
             terrain.DrawOpenWorld(true);

@@ -307,6 +307,19 @@ internal sealed partial class CreatureModule : IProductModule
         .Min();
 
     /// <summary>How much further than its kind's sight a creature sees now: further for hostiles at night.</summary>
+    /// <summary>
+    /// Batched smoke sight filter (#12436): removes sighted observers whose line to the player's middle and eyes
+    /// falls below <see cref="Combat.PowderSmokeRules.SightHiddenBelow"/> through outdoor or indoor smoke.
+    /// </summary>
+    internal Action<SpatialSession, bool, IReadOnlyList<(int Id, Vector3 EyeLocal)>, Vector3, Vector3, HashSet<int>>? FilterSeeingBySmoke { get; set; }
+
+    /// <summary>
+    /// Single-line smoke sight test (#12436): returns true when outdoor or indoor smoke hides <c>toLocal</c> from <c>fromLocal</c>.
+    /// </summary>
+    internal Func<SpatialSession, bool, Vector3, Vector3, bool>? SmokeBlocksSight { get; set; }
+
+    private readonly List<(int Id, Vector3 EyeLocal)> smokeSightObservers = [];
+
     private double SightScale(Creature creature) =>
         isNight() && creature.Kind.Tuning.Disposition == CreatureDisposition.Hostile ? NightSightFactor : 1d;
 
@@ -383,6 +396,30 @@ internal sealed partial class CreatureModule : IProductModule
         // Fog foes sense by what they hear, not by sight (#10985), and only while the player is in the mist with them.
         fogClear.Clear();
         if (here is not null && step >= unseenUntil && !IsSpacePassive(here) && about.Exists(creature => creature.Hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
+        // Black-powder smoke (outdoors) and indoor smoke (rooms/caves) hide the player from sighted hunters (#12436).
+        if (here is not null && seeing.Count > 0 && FilterSeeingBySmoke is not null)
+        {
+            smokeSightObservers.Clear();
+            foreach (int id in seeing)
+            {
+                if (TryGet(id, out Creature? seen) && !seen.Hunter.Floats)
+                {
+                    Vector3 eye = CrawlerEye(seen) ?? here.ToLocal(seen.Position.X, StandingAt(seen) + EyeHeightMetres, seen.Position.Y);
+                    smokeSightObservers.Add((id, eye));
+                }
+            }
+
+            if (smokeSightObservers.Count > 0)
+            {
+                FilterSeeingBySmoke(
+                    here.Session,
+                    here == walking,
+                    smokeSightObservers,
+                    here.ToLocal(playerWorld),
+                    here.ToLocal(player.WorldEyePosition),
+                    seeing);
+            }
+        }
         // A pack hunts as one: what one sees they all come for, though a bite still needs its own sight. One still lying at
         // rest calls nothing (#10878): it must wake first, at its own wake range, which a draft shortens from downwind.
         HashSet<int> alerted = IsSpacePassive(here) ? [] : HunterRules.Alerted(seeing, [.. about.Select(creature => (creature.Id, creature.Hunter))], packAlarms, time.ElapsedSeconds,

@@ -102,7 +102,11 @@ internal static class SaveManifest
     internal static SaveKey TownDevelopment { get; } =
         new("towns/development", "towns/development.backup", "TownDevelopmentStore", 0x5645_4454, 1);
 
+    /// <summary>Lingering open-air black-powder smoke clouds (#12436): saved in world coordinates so a reload restores active banks.</summary>
+    internal static SaveKey PowderSmoke { get; } =
+        new("combat/powder-smoke", "combat/powder-smoke.backup", "PowderSmokeModule", 0x4B4D_5350, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke];
 }
