@@ -70,12 +70,18 @@ let townIdle;
 window.installClips = async (bytes) => {
   townIdle = (await load(bytes)).animations.find((a) => a.name === "idle");
 };
-window.photograph = async ({ sources, views, dye }) => {
+window.photograph = async ({ sources, views, dye, fabric }) => {
   const group = new T.Group(),
     meshes = [],
     pictures = {},
     resources = new Set();
   try {
+    const atlas = fabric && (await new T.TextureLoader().loadAsync(fabric));
+    if (atlas) {
+      atlas.flipY = false;
+      atlas.colorSpace = T.SRGBColorSpace;
+      resources.add(atlas);
+    }
     for (const src of sources) {
       const { scene: figure, animations } = await load(src);
       group.add(figure);
@@ -88,7 +94,13 @@ window.photograph = async ({ sources, views, dye }) => {
         if (o.isSkinnedMesh) o.skeleton.update();
         if (!o.isMesh) return;
         const mat = o.material;
-        if (dye?.[mat.name]) mat.color.multiply(new T.Color(...dye[mat.name]));
+        if (dye?.[mat.name]) {
+          if (atlas) {
+            if (mat.map) resources.add(mat.map);
+            mat.map = atlas;
+          }
+          mat.color.multiply(new T.Color(...dye[mat.name]));
+        }
         o.frustumCulled = false;
         meshes.push(o);
         resources.add(o.geometry);

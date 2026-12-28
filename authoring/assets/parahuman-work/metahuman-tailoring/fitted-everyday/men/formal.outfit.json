@@ -1,0 +1,152 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.neckDepth": 0.009,
+    "outfit.neckWidth": 0.004,
+    "outfit.hemLength": -0.166,
+    "outfit.sleeveLength": 1.04,
+    "outfit.hemFlare": 0.02,
+    "outfit.bottom": "trousers",
+    "outfit.armor": "none",
+    "outfit.belt": "none",
+    "outfit.cloak": "coat",
+    "outfit.shoes": "laced-boots",
+    "outfit.topColor": "#ded1b0",
+    "outfit.bottomColor": "#777273",
+    "outfit.shoeColor": "#403128",
+    "outfit.accentColor": "#37271d",
+    "outfit.bootHeight": 1.02,
+    "outfit.bootCuffHeight": 0.08,
+    "outfit.bootFlare": 0.06,
+    "outfit.fit": 0.63,
+    "outfit.fullness": 0.68,
+    "style.skinTone": "#bd815f",
+    "style.eyeColor": "#536052",
+    "style.hairStyle": "side-parted",
+    "style.hairColor": "#48342a",
+    "style.facialHair": "none",
+    "outfit.buttons": "brass",
+    "outfit.lapels": "peak",
+    "outfit.facing": "velvet",
+    "outfit.cuffs": "turned",
+    "outfit.breast": "double",
+    "outfit.pockets": "flaps",
+    "outfit.clothThickness": 2,
+    "outfit.outerThickness": 7.5,
+    "outfit.cloakColor": "#38434b",
+    "outfit.trouserLegs": "over",
+    "style.hairRecede": 0.32,
+    "style.hairVolume": 0.48,
+    "outfit.waistcoat": "single",
+    "outfit.waistcoatLapels": "none",
+    "outfit.waistcoatButtons": "brass",
+    "outfit.waistcoatColor": "#754432"
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 734,
+    "dials": {
+      "contrast": 1.08,
+      "form": 0.94,
+      "breaks": 1.27,
+      "flush": 0.8,
+      "freckles": 0.2,
+      "age": 1.05,
+      "brows": 0.85,
+      "stubble": 0.5,
+      "folds": 1.14,
+      "wear": 0.15,
+      "dirt": 0.06
+    },
+    "garments": {
+      "top": {
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "cuff"
+            ],
+            "width": 13,
+            "inset": 0,
+            "color": "#948261",
+            "second": "#ede1b6"
+          }
+        ]
+      },
+      "waistcoat": {
+        "print": {
+          "motif": "pinstripe",
+          "size": 22,
+          "color": "#b08857",
+          "second": "#5c3223"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "front",
+              "pocket",
+              "lapel",
+              "hem"
+            ],
+            "width": 10,
+            "inset": 0,
+            "color": "#452720",
+            "second": "#ae8845"
+          }
+        ]
+      },
+      "coat": {
+        "print": {
+          "motif": "tweed",
+          "size": 22,
+          "color": "#202535",
+          "second": "#505051"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "lapel",
+              "pocket",
+              "front"
+            ],
+            "width": 14,
+            "inset": 0,
+            "color": "#151d27",
+            "second": "#8f825e"
+          },
+          {
+            "motif": "lines",
+            "edges": [
+              "cuff"
+            ],
+            "width": 18,
+            "inset": 16,
+            "color": "#141e29",
+            "second": "#aa9151"
+          }
+        ]
+      },
+      "bottom": {
+        "print": {
+          "motif": "ticking",
+          "size": 27,
+          "color": "#39353a",
+          "second": "#b09b78"
+        }
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "wool",
+    "looseness": 0.52,
+    "layerClearanceMm": 8
+  }
+}

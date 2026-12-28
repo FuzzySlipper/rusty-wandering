@@ -185,7 +185,7 @@ export async function mount(container, ctx) {
       plan: () => window.open(folder + "Conversion.pdf", "_blank"),
     });
     note(
-      `${result.fits.length} fitted cuts · ${result.outfits.filter((o) => o.fitted?.length).length} linked outfits`
+      `${new Set(result.fits.map((f) => f.mesh)).size} fitted cuts · ${result.fits.length} fabrics · ${result.outfits.filter((o) => o.fitted?.length).length} linked outfits`
     );
   }
   const busy = (value) => {

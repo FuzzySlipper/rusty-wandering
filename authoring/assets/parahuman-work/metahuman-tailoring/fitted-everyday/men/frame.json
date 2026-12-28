@@ -1,0 +1,156 @@
+{
+  "id": "m_med_nrw",
+  "collar": "../../fitted-eight/prepared/victor.glb",
+  "fits": [
+    {
+      "dyeParts": {
+        "outer": [
+          "boots"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "file": "deck.glb",
+      "cut": "deck",
+      "fabrics": [
+        {
+          "id": "sailor",
+          "maps": {
+            "garment.trousers": "sailor/garment.trousers.png",
+            "garment.shirt": "sailor/garment.shirt.png"
+          }
+        }
+      ]
+    },
+    {
+      "dyeParts": {
+        "outer": [
+          "boots"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "file": "flannel.glb",
+      "cut": "flannel",
+      "fabrics": [
+        {
+          "id": "check",
+          "maps": {
+            "garment.trousers": "check/garment.trousers.png",
+            "garment.shirt": "check/garment.shirt.png"
+          }
+        }
+      ]
+    },
+    {
+      "dyeParts": {
+        "outer": [
+          "belt"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "file": "smock.glb",
+      "cut": "smock",
+      "fabrics": [
+        {
+          "id": "homespun",
+          "maps": {
+            "garment.trousers": "homespun/garment.trousers.png",
+            "garment.shirt": "homespun/garment.shirt.png"
+          }
+        }
+      ]
+    },
+    {
+      "dyeParts": {
+        "outer": [
+          "belt"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "file": "hide.glb",
+      "cut": "hide"
+    },
+    {
+      "file": "trade.glb",
+      "cut": "trade",
+      "fabrics": [
+        {
+          "id": "suede",
+          "maps": {
+            "garment.trousers": "suede/garment.trousers.png",
+            "garment.shirt": "suede/garment.shirt.png",
+            "garment.waistcoat": "suede/garment.waistcoat.png",
+            "garment.waistcoat.pieces": "suede/garment.waistcoat.pieces.png"
+          }
+        },
+        {
+          "id": "quilt",
+          "maps": {
+            "garment.shirt": "quilt/garment.shirt.png",
+            "garment.waistcoat": "quilt/garment.waistcoat.png",
+            "garment.waistcoat.pieces": "quilt/garment.waistcoat.pieces.png"
+          }
+        }
+      ]
+    },
+    {
+      "file": "double.glb",
+      "cut": "double",
+      "fabrics": [
+        {
+          "id": "parlour",
+          "maps": {
+            "garment.trousers": "parlour/garment.trousers.png",
+            "garment.shirt": "parlour/garment.shirt.png",
+            "garment.waistcoat": "parlour/garment.waistcoat.png",
+            "garment.waistcoat.pieces": "parlour/garment.waistcoat.pieces.png"
+          }
+        },
+        {
+          "id": "satin",
+          "maps": {
+            "garment.trousers": "satin/garment.trousers.png",
+            "garment.shirt": "satin/garment.shirt.png",
+            "garment.waistcoat": "satin/garment.waistcoat.png",
+            "garment.waistcoat.pieces": "satin/garment.waistcoat.pieces.png"
+          }
+        }
+      ]
+    },
+    {
+      "file": "formal.glb",
+      "cut": "formal",
+      "fabrics": [
+        {
+          "id": "reckoner",
+          "maps": {
+            "garment.trousers": "reckoner/garment.trousers.png",
+            "garment.shirt": "reckoner/garment.shirt.png",
+            "garment.coat": "reckoner/garment.coat.png",
+            "garment.coat.pieces": "reckoner/garment.coat.pieces.png",
+            "garment.coat.facing": "reckoner/garment.coat.facing.png"
+          }
+        }
+      ]
+    }
+  ]
+}

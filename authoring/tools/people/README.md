@@ -6,6 +6,9 @@ Open [People → Wardrobe](https://asset-studio.dragonden.stream/?p=rusty-wander
 in the Wandering project in Asset Studio. **Show originals** switches the outfit grid back to the
 MPFB2 references. Open a card to compare both sides, see the corresponding fitted recipes and
 follow the links to in-game captures for that pass. Copy the browser URL to share the card.
+In **Fabrics & dyes** a panel keeps one mesh, fabric and wearer fixed. The **Shared cut**
+filter shows prints that use the same geometry. **Wearer** switches the face. Pick a dye for
+the full three-part recipe. The conversion plan links to each pass at `/fabrics/<pass>`.
 
 The **Rebuild** menu runs project tools registered in `asset-studio.json`. All three resample the
 resident recipes and share one job lock. **Catalog & sheets** reuses the photographs. **Fitted
@@ -91,6 +94,23 @@ For the Botanist, use `fitted-botanist/prepared` in the conversion command. To s
 patterns, extract `fitted-botanist/Preparation.zip` into an empty directory and run
 `bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
 Use the dress as the collar reference because its neckline exposes more skin.
+
+For everyday clothing, pass `fitted-everyday/men` and `fitted-everyday/women` separately
+instead of `fitted-eight/prepared`. To settle and paint from the patterns, unpack
+`fitted-everyday/Preparation.zip` in an empty folder and run
+`bash prepare-everyday.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio`.
+When reusing heads, set the frame's `collar` to the original reference used to export those
+heads. The exporter leaves any additional exposed neck triangles with the outfit.
+
+Each fit can list `fabrics`. Each one supplies an `id` and a `maps` object from Studio garment
+mesh names to replacement PNGs relative to the frame file. Keep the same garment patterns,
+settle and map dimensions. The exporter repacks those brush passes against the original
+panels, checks the resulting UV coordinates and emits a separate `<id>.png`. It writes
+the base mesh once. In `wardrobe.json`, give each finish an ID, the same `mesh`, and its own
+`dyes`. Set `fabric` to the PNG path for alternate finishes. The first finish uses embedded
+paint. The selector chooses among all compatible finishes for the resident's ensemble and
+then chooses a colour. For example, `vivian/day/poppy` and `vivian/silk/spruce` share the
+day dress, while `vivian/silk/river` dyes that same silk.
 
 For aprons, pass `fitted-aprons/men` and `fitted-aprons/women` separately in place of
 `fitted-eight/prepared`. To start from the patterns, extract `fitted-aprons/Preparation.zip`

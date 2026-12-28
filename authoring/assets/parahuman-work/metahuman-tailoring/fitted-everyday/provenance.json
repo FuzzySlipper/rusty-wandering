@@ -1,0 +1,7 @@
+{
+  "studio": "d3bd97d",
+  "inputs": "The Drover and Botanist identities under ../fifth-fitting. Retain the approved skin and eyes from ../fitted-eight/prepared/victor.glb and ../fitted-botanist/prepared/dress.glb. Reuse the existing town and portrait heads.",
+  "fit": "Each outfit JSON defines a medium Studio garment settle in the idle pose on the frame in its group. The separate NeDO settlements are gzip JSON. The dress uses the Botanist walk weights.",
+  "paint": "Firmer from ../brush-locked/brushes.json. The embedded fabric comes from the outfit paint settings. Each fabrics.json entry paints a new set of maps on those same panels. Colours are sRGB hex without the leading hash. Runtime dyes in people/fitted/wardrobe.json are linear multipliers.",
+  "preparation": "Extract Preparation.zip into an empty folder and run bash prepare-everyday.sh with absolute paths to Wandering and Studio. To build directly from a prepared group, run authoring/tools/people/fitted.mjs with the Studio path, that group's directory and an output directory."
+}

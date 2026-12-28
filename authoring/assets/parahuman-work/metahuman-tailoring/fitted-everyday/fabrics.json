@@ -1,0 +1,624 @@
+{
+  "deck": {
+    "sailor": {
+      "colors": {
+        "top": "d5c9ab",
+        "bottom": "47556b"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "ticking",
+            "size": 45,
+            "color": "#384b61",
+            "second": "#5b7489"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 20,
+              "inset": 0,
+              "color": "#334965",
+              "second": "#ecc284"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "tweed",
+            "size": 29,
+            "color": "#2c3c50",
+            "second": "#506074"
+          }
+        }
+      },
+      "seed": 913,
+      "wear": 0.64,
+      "dirt": 0.31
+    }
+  },
+  "flannel": {
+    "check": {
+      "colors": {
+        "top": "d7ae65",
+        "bottom": "504942"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "gingham",
+            "size": 53,
+            "color": "#3f514d",
+            "second": "#895432"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff"
+              ],
+              "width": 16,
+              "inset": 0,
+              "color": "#3d3424",
+              "second": "#dab884"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "tweed",
+            "size": 31,
+            "color": "#332a24",
+            "second": "#7b6c54"
+          }
+        }
+      },
+      "seed": 914,
+      "wear": 0.52,
+      "dirt": 0.25
+    }
+  },
+  "smock": {
+    "homespun": {
+      "colors": {
+        "top": "556e82",
+        "bottom": "795c41"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "tweed",
+            "size": 35,
+            "color": "#475463",
+            "second": "#8391a0"
+          },
+          "trims": [
+            {
+              "motif": "lines",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 28,
+              "inset": 4,
+              "color": "#28374b",
+              "second": "#b1b7ad"
+            },
+            {
+              "motif": "stitch",
+              "edges": [
+                "hem"
+              ],
+              "width": 21,
+              "inset": 4,
+              "color": "#323435",
+              "second": "#947456"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "pinstripe",
+            "size": 19,
+            "color": "#533723",
+            "second": "#ab9366"
+          }
+        }
+      },
+      "seed": 915,
+      "wear": 0.77,
+      "dirt": 0.35
+    }
+  },
+  "trade": {
+    "suede": {
+      "colors": {
+        "top": "983e2e",
+        "bottom": "7d684c",
+        "waistcoat": "a26d3b"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "tartan",
+            "size": 114,
+            "color": "#2a3932",
+            "second": "#dab774"
+          },
+          "trims": [
+            {
+              "motif": "stitch",
+              "edges": [
+                "cuff"
+              ],
+              "width": 12,
+              "inset": 4,
+              "color": "#7f5028",
+              "second": "#ceb981"
+            }
+          ]
+        },
+        "waistcoat": {
+          "trims": [
+            {
+              "motif": "stitch",
+              "edges": [
+                "front",
+                "pocket",
+                "lapel",
+                "hem"
+              ],
+              "width": 19,
+              "inset": 4,
+              "color": "#41291e",
+              "second": "#ecc882"
+            },
+            {
+              "motif": "piped",
+              "edges": [
+                "front",
+                "pocket",
+                "lapel",
+                "hem"
+              ],
+              "width": 8,
+              "inset": 0,
+              "color": "#492b15",
+              "second": "#b98846"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "tweed",
+            "size": 26,
+            "color": "#5d4937",
+            "second": "#a67e4c"
+          }
+        }
+      },
+      "seed": 920,
+      "wear": 0.95,
+      "dirt": 0.42
+    },
+    "quilt": {
+      "colors": {
+        "top": "c8b48a",
+        "waistcoat": "425243"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "ticking",
+            "size": 35,
+            "color": "#915647",
+            "second": "#b78257"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff"
+              ],
+              "width": 13,
+              "inset": 0,
+              "color": "#492e24",
+              "second": "#cfb388"
+            }
+          ]
+        },
+        "waistcoat": {
+          "print": {
+            "motif": "quilt",
+            "size": 66,
+            "color": "#2b2925",
+            "second": "#8b8452"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "front",
+                "pocket",
+                "lapel",
+                "hem"
+              ],
+              "width": 19,
+              "inset": 0,
+              "color": "#242a22",
+              "second": "#8a7950"
+            }
+          ]
+        }
+      },
+      "seed": 923,
+      "wear": 0.42,
+      "dirt": 0.18
+    }
+  },
+  "double": {
+    "parlour": {
+      "colors": {
+        "top": "e8d8b7",
+        "waistcoat": "74323e",
+        "bottom": "3b3838"
+      },
+      "garments": {
+        "top": {
+          "trims": [
+            {
+              "motif": "scallop",
+              "edges": [
+                "cuff"
+              ],
+              "width": 24,
+              "inset": 4,
+              "color": "#ba9351",
+              "second": "#fff5cf"
+            }
+          ]
+        },
+        "waistcoat": {
+          "print": {
+            "motif": "brocade",
+            "size": 82,
+            "color": "#bc8759",
+            "second": "#edc576"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "front",
+                "pocket",
+                "lapel",
+                "hem"
+              ],
+              "width": 20,
+              "inset": 0,
+              "color": "#422329",
+              "second": "#f3ca7f"
+            },
+            {
+              "motif": "lines",
+              "edges": [
+                "hem"
+              ],
+              "width": 19,
+              "inset": 23,
+              "color": "#502531",
+              "second": "#bc8759"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "pinstripe",
+            "size": 22,
+            "color": "#635448",
+            "second": "#3e3637"
+          }
+        }
+      },
+      "seed": 952,
+      "wear": 0.13,
+      "dirt": 0.05
+    },
+    "satin": {
+      "colors": {
+        "top": "d4cdba",
+        "waistcoat": "506e72",
+        "bottom": "49453b"
+      },
+      "garments": {
+        "top": {
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff"
+              ],
+              "width": 13,
+              "inset": 0,
+              "color": "#79633c",
+              "second": "#d8c78d"
+            }
+          ]
+        },
+        "waistcoat": {
+          "print": {
+            "motif": "stripe",
+            "size": 37,
+            "color": "#243c42",
+            "second": "#d8ad65"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "front",
+                "pocket",
+                "lapel",
+                "hem"
+              ],
+              "width": 17,
+              "inset": 0,
+              "color": "#162d30",
+              "second": "#e9c783"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "tweed",
+            "size": 21,
+            "color": "#33332c",
+            "second": "#615c4e"
+          }
+        }
+      },
+      "seed": 953,
+      "wear": 0.11,
+      "dirt": 0.04
+    }
+  },
+  "formal": {
+    "reckoner": {
+      "colors": {
+        "coat": "263d34",
+        "top": "ddd1ad",
+        "bottom": "888179"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "pinstripe",
+            "size": 24,
+            "color": "#b09a63",
+            "second": "#cab98e"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 13,
+              "inset": 0,
+              "color": "#927d53",
+              "second": "#f3dfb9"
+            }
+          ]
+        },
+        "coat": {
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "lapel",
+                "pocket",
+                "front"
+              ],
+              "width": 18,
+              "inset": 0,
+              "color": "#131f20",
+              "second": "#d4a358"
+            },
+            {
+              "motif": "vine",
+              "edges": [
+                "cuff"
+              ],
+              "width": 29,
+              "inset": 16,
+              "color": "#463824",
+              "second": "#daac65"
+            }
+          ]
+        },
+        "bottom": {
+          "print": {
+            "motif": "stripe",
+            "size": 28,
+            "color": "#343138",
+            "second": "#afa799"
+          }
+        }
+      },
+      "seed": 960,
+      "wear": 0.23,
+      "dirt": 0.08
+    }
+  },
+  "day": {
+    "silk": {
+      "colors": {
+        "top": "426b65"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "brocade",
+            "size": 97,
+            "color": "#25413f",
+            "second": "#d9bb81"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 20,
+              "inset": 0,
+              "color": "#15322e",
+              "second": "#dac587"
+            },
+            {
+              "motif": "vine",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 33,
+              "inset": 21,
+              "color": "#365c4e",
+              "second": "#e8cd8a"
+            },
+            {
+              "motif": "key",
+              "edges": [
+                "hem"
+              ],
+              "width": 54,
+              "inset": 39,
+              "color": "#162f2b",
+              "second": "#e0b976"
+            },
+            {
+              "motif": "piped",
+              "edges": [
+                "hem"
+              ],
+              "width": 24,
+              "inset": 0,
+              "color": "#1d3331",
+              "second": "#c69957"
+            }
+          ]
+        }
+      },
+      "seed": 999,
+      "wear": 0.13,
+      "dirt": 0.04
+    },
+    "cotton": {
+      "colors": {
+        "top": "e4cca2"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "stripe",
+            "size": 52,
+            "color": "#565b80",
+            "second": "#a25039"
+          },
+          "trims": [
+            {
+              "motif": "piped",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 27,
+              "inset": 0,
+              "color": "#39344c",
+              "second": "#ece0ba"
+            },
+            {
+              "motif": "lines",
+              "edges": [
+                "hem"
+              ],
+              "width": 42,
+              "inset": 29,
+              "color": "#39344c",
+              "second": "#99372c"
+            },
+            {
+              "motif": "piped",
+              "edges": [
+                "hem"
+              ],
+              "width": 16,
+              "inset": 0,
+              "color": "#35394c",
+              "second": "#ebe0c3"
+            }
+          ]
+        }
+      },
+      "seed": 962,
+      "wear": 0.28,
+      "dirt": 0.13
+    },
+    "wool": {
+      "colors": {
+        "top": "433748"
+      },
+      "garments": {
+        "top": {
+          "print": {
+            "motif": "tweed",
+            "size": 21,
+            "color": "#382b38",
+            "second": "#664957"
+          },
+          "trims": [
+            {
+              "motif": "scallop",
+              "edges": [
+                "cuff",
+                "neck"
+              ],
+              "width": 36,
+              "inset": 1,
+              "color": "#261f2a",
+              "second": "#e5d2a8"
+            },
+            {
+              "motif": "lines",
+              "edges": [
+                "hem"
+              ],
+              "width": 36,
+              "inset": 18,
+              "color": "#211c26",
+              "second": "#8a7480"
+            },
+            {
+              "motif": "lines",
+              "edges": [
+                "hem"
+              ],
+              "width": 27,
+              "inset": 60,
+              "color": "#251729",
+              "second": "#988497"
+            }
+          ]
+        }
+      },
+      "seed": 977,
+      "wear": 0.19,
+      "dirt": 0.09
+    }
+  }
+}

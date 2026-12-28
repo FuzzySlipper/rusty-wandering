@@ -1,5 +1,24 @@
 {
   "startingFits": {
+    "deck": {"label":"Deckhand · Chambray","recipe":"victor/deck/harbour"},
+    "sailor": {"label":"Deckhand · Ticking","recipe":"victor/sailor/sailcloth"},
+    "flannel": {"label":"Crofter · Plaid","recipe":"lorenzo/flannel/madder"},
+    "check": {"label":"Crofter · Gingham","recipe":"lorenzo/check/honey"},
+    "smock": {"label":"Miller · Pinstripe","recipe":"lorenzo/smock/oat"},
+    "homespun": {"label":"Miller · Homespun","recipe":"lorenzo/homespun/indigo"},
+    "hide": {"label":"Hunter · Buckskin","recipe":"victor/hide/fawn"},
+    "trade": {"label":"Shopkeeper · Tweed","recipe":"victor/trade/hazel"},
+    "quilt": {"label":"Shopkeeper · Quilt","recipe":"victor/quilt/moss"},
+    "suede": {"label":"Trader · Suede","recipe":"lorenzo/suede/cinnamon"},
+    "double": {"label":"Clerk · Pinstripe","recipe":"lorenzo/double/quill"},
+    "parlour": {"label":"Parlour · Brocade","recipe":"victor/parlour/wine"},
+    "satin": {"label":"Parlour · Striped silk","recipe":"victor/satin/peacock"},
+    "formal": {"label":"Frock · Herringbone","recipe":"victor/formal/slate"},
+    "reckoner": {"label":"Reckoner · Broadcloth","recipe":"lorenzo/reckoner/billiard"},
+    "day": {"label":"Day dress · Calico","recipe":"vivian/day/poppy"},
+    "silk": {"label":"Day dress · Silk brocade","recipe":"vivian/silk/spruce"},
+    "cotton": {"label":"Day dress · Striped cotton","recipe":"vivian/cotton/cream"},
+    "wool": {"label":"Day dress · Wool","recipe":"vivian/wool/elderberry"},
     "forge": { "label": "Smith’s leather apron", "recipe": "victor/forge/work" },
     "butcher": { "label": "Butcher’s ticking apron", "recipe": "lorenzo/butcher/work" },
     "inn": { "label": "Innkeeper’s short apron", "recipe": "lorenzo/inn/work" },
@@ -21,6 +40,12 @@
     },
     {
       "name": "Everyday clothes",
+      "proofs": [
+        ["Studio colours","parahuman-work/metahuman-tailoring/fitted-everyday/Fabrics.png"],
+        ["Town colours","parahuman-work/metahuman-tailoring/fitted-everyday/Street.png"],
+        ["Walk in Port Lee","parahuman-work/metahuman-tailoring/fitted-everyday/Everyday.mp4"],
+        ["Town and dialogue","parahuman-work/metahuman-tailoring/fitted-everyday/Everyday.png"]
+      ],
       "goal": "Reuse the tested waistcoat, frock and day dress. Separate changes to the collar, cuff, cut and boot clearance from changes to cloth, wear and dye. Introduce shorter work tops alongside the tailored shapes."
     },
     {

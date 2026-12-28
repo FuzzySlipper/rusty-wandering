@@ -377,6 +377,18 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         }
     }
     Check.That(keys.Count == 28 && parts.Count == 15, "five apron pieces add sixteen looks across the two frames");
+    // A fabric variant shares a settled garment. The swatch changes only the
+    // appearance that wears it, including the close-up used in dialogue.
+    foreach (var frame in frames)
+    foreach (var cut in frame.Outfits.Where(c => c.Fabric != null))
+    {
+        Check.That(frame.Outfits.Any(c => c.Mesh == cut.Mesh && c.Fabric == null),
+            $"{cut.Id} uses an existing fit on the same frame");
+        Check.That(files.ContainsKey(FittedWardrobe.Root + cut.Fabric), $"missing fabric for {cut.Id}");
+    }
+    var dayPrints = botanist.Outfits.Where(c => c.Ensemble == "parlor-day-dress").ToArray();
+    Check.That(dayPrints.Select(c => c.Mesh).Distinct().Count() == 1 &&
+        dayPrints.Select(c => c.Fabric).Distinct().Count() >= 4, "four day-dress fabrics share a single mesh");
     Check.That(frames.All(frame => frame.Resolve(TestWorldSeed, "vivian", "tartan", "hearth") == null &&
         frame.Resolve(TestWorldSeed, "victor", "dress", "field") == null), "a cut cannot cross frames");
     foreach (string part in parts)
@@ -2634,7 +2646,7 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             Origin = PersonOriginKind.TownSlot,
             Gender = PersonGender.Male,
             AgeBand = PersonAgeBand.Adult,
-            Look = innKeeper.Look with { ProfileId = "townsman-dockside" },
+            Look = innKeeper.Look with { ProfileId = "townsman-dockside", EnsembleId = null },
         };
         Check.That(FittedFrame.ForResident(frames, dockhand)?.Cut.Id == "tartan", "a dockhand uses a working cut");
         Check.That(FittedFrame.ForResident(frames, dockhand with { Origin = PersonOriginKind.Notable }) == null,
@@ -2660,13 +2672,23 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
                 Look = dockhand.Look with { ProfileId = trade.Profiles[0], EnsembleId = trade.Ensemble }
             };
             var fittedTrade = FittedFrame.ForResident(frames, worker);
-            Check.That(fittedTrade?.Cut.Id == trade.Id, $"the exact {trade.Ensemble} choice takes priority");
+            Check.That(fittedTrade?.Cut.Ensemble == trade.Ensemble && fittedTrade == FittedFrame.ForResident(frames, worker),
+                $"the exact {trade.Ensemble} choice takes priority with a repeatable fabric and dye");
             var other = worker with { Look = worker.Look with { EnsembleId = null } };
             Check.That(FittedFrame.ForResident(frames, other)?.Cut.Ensemble is null,
                 "a shared town profile alone cannot select a trade apron");
             Check.That(FittedFrame.ForResident(frames, worker with { Origin = PersonOriginKind.Notable }) is null,
                 "a mapped ensemble still preserves a notable's own outfit");
         }
+        var dayLooks = Enumerable.Range(0, 256).Select(seed => FittedFrame.ForResident(frames, scholar with
+        {
+            RecipeSeed = (ulong)seed,
+            Look = scholar.Look with { ProfileId = "townswoman-working", EnsembleId = "parlor-day-dress" }
+        })).ToArray();
+        Check.That(dayLooks.All(l => l?.Cut.Ensemble == "parlor-day-dress") &&
+            dayLooks.Select(l => l!.Key).Distinct().Count() == frames.SelectMany(f => f.Outfits)
+                .Where(c => c.Ensemble == "parlor-day-dress").Sum(c => c.Dyes.Length),
+            "the seeded dress trial reaches every print and palette without selecting another outfit");
         Check.That(FittedFrame.ForResident(frames, scholar with { Origin = PersonOriginKind.Notable }) == null &&
             FittedFrame.ForResident(frames, scholar with { AgeBand = PersonAgeBand.Child }) == null,
             "the women's frame preserves signature outfits and child looks");

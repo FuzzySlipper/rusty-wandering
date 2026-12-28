@@ -43,6 +43,7 @@ export function shots(picks, pack, mesh, studies, wraps) {
           const key = ["fit", face.id, cut.id, name].join("-");
           jobs.push({
             files: [join(fitted, face.town), join(fitted, cut.mesh)],
+            fabric: cut.fabric && join(fitted, cut.fabric),
             dye,
             views: [figure(key), figure(key + "-back", 2.78)],
           });
@@ -117,13 +118,15 @@ export async function render(jobs, pack, destination, options) {
     await page.goto("http://wardrobe.local/");
     await page.waitForFunction(() => !!window.photograph);
     await page.evaluate((input) => window.installClips(input), glb(join(pack, "townsfolk.clips.glb")));
-    for (const { files, views, dye } of jobs) {
-      if (files.some((file) => !existsSync(file))) {
-        console.warn("Missing preview source", files.join(", "));
+    for (const { files, views, dye, fabric } of jobs) {
+      const missing = [...files, fabric].find((file) => file && !existsSync(file));
+      if (missing) {
+        console.warn("Missing preview source", missing);
         continue;
       }
       const pictures = await page.evaluate((input) => window.photograph(input), {
         sources: files.map(glb),
+        fabric: fabric && "data:image/png;base64," + read(fabric).toString("base64"),
         views,
         dye,
       });

@@ -101,3 +101,24 @@ test("linked outfits offer their own frame, profiles and wearable recipes indepe
 test("the outfits CSV preserves commas, quotes, newlines and absent fields", () => {
   assert.equal(csv([["a,b", 'say "hi"', undefined, "more\nlines"]]), '"a,b","say ""hi""","","more\nlines"\r\n');
 });
+
+test("everyday fabrics preserve the original ensembles and share the settled garment across dyes", () => {
+  const model = catalog(source, []);
+  const everyday = model.outfits.filter((o) => o.pass === 2);
+  assert.ok(everyday.length);
+  for (const row of everyday) {
+    assert.ok(row.fitted.length, row.id);
+    for (const id of row.fitted) {
+      const fit = model.fits.find((f) => f.id === id);
+      assert.ok(Object.keys(fit.dyes).length >= 3, id);
+      assert.ok(
+        model.fits.some((f) => f.mesh === fit.mesh && f.frame === fit.frame && !f.fabric),
+        id
+      );
+      assert.equal(new Set(fit.looks.map((l) => l.photo)).size, fit.looks.length);
+    }
+  }
+  const day = model.fits.filter((f) => f.ensemble === "parlor-day-dress");
+  assert.equal(new Set(day.map((f) => f.mesh)).size, 1);
+  assert.ok(new Set(day.map((f) => f.fabric)).size >= 4);
+});

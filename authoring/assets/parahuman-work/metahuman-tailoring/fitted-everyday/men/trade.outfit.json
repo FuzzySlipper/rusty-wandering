@@ -1,0 +1,118 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.neckDepth": 0.029,
+    "outfit.neckWidth": 0.008,
+    "outfit.hemLength": -0.092,
+    "outfit.sleeveLength": 0.94,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "none",
+    "outfit.armor": "none",
+    "outfit.belt": "none",
+    "outfit.shoes": "laced-boots",
+    "outfit.topColor": "#d3c19f",
+    "outfit.bottomColor": "#554335",
+    "outfit.cloakColor": "#6b3e30",
+    "outfit.shoeColor": "#513527",
+    "outfit.accentColor": "#41291d",
+    "outfit.fit": 0.54,
+    "outfit.fullness": 0.83,
+    "style.skinTone": "#bd815f",
+    "style.eyeColor": "#534632",
+    "style.hairStyle": "side-parted",
+    "style.hairColor": "#553621",
+    "style.facialHair": "none",
+    "outfit.waistcoat": "single",
+    "outfit.waistcoatColor": "#75684b",
+    "outfit.waistcoatLapels": "notched",
+    "outfit.waistcoatButtons": "brass",
+    "outfit.pockets": "flaps",
+    "outfit.clothThickness": 2.8,
+    "outfit.trouserLegs": "over",
+    "style.hairVolume": 0.57,
+    "style.hairWave": 0.48,
+    "outfit.outerThickness": 5.4
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 610,
+    "dials": {
+      "form": 0.94,
+      "breaks": 1.27,
+      "flush": 0.72,
+      "freckles": 0.36,
+      "age": 0.47,
+      "brows": 0.73,
+      "stubble": 0.7,
+      "folds": 1.14,
+      "wear": 0.35,
+      "dirt": 0.15,
+      "contrast": 1.08
+    },
+    "garments": {
+      "top": {
+        "print": {
+          "motif": "pinstripe",
+          "size": 24,
+          "color": "#97876e",
+          "second": "#b2aa88"
+        },
+        "trims": [
+          {
+            "motif": "stitch",
+            "edges": [
+              "cuff",
+              "neck"
+            ],
+            "width": 12,
+            "inset": 4,
+            "color": "#726347",
+            "second": "#e1cb95"
+          }
+        ]
+      },
+      "waistcoat": {
+        "print": {
+          "motif": "tweed",
+          "size": 42,
+          "color": "#423a2c",
+          "second": "#b49257"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "front",
+              "pocket",
+              "lapel",
+              "hem"
+            ],
+            "width": 14,
+            "inset": 0,
+            "color": "#32291d",
+            "second": "#c59754"
+          }
+        ]
+      },
+      "bottom": {
+        "print": {
+          "motif": "pinstripe",
+          "size": 15,
+          "color": "#33261c",
+          "second": "#634a36"
+        }
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "cotton",
+    "looseness": 0.72,
+    "layerClearanceMm": 7
+  }
+}

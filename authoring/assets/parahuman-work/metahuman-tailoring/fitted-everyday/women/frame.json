@@ -1,0 +1,55 @@
+{
+  "id": "f_med_nrw",
+  "collar": "../../fitted-botanist/prepared/dress.glb",
+  "fits": [
+    {
+      "file": "day.glb",
+      "cut": "day",
+      "dyeParts": {
+        "outer": [
+          "belt"
+        ],
+        "shirt": [
+          "robe"
+        ],
+        "legs": [
+          "boots"
+        ]
+      },
+      "skirt": {
+        "garment": "robe",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94,
+        "beltEase": 0.035
+      },
+      "fabrics": [
+        {
+          "id": "silk",
+          "maps": {
+            "garment.robe": "silk/garment.robe.png"
+          }
+        },
+        {
+          "id": "cotton",
+          "maps": {
+            "garment.robe": "cotton/garment.robe.png"
+          }
+        },
+        {
+          "id": "wool",
+          "maps": {
+            "garment.robe": "wool/garment.robe.png"
+          }
+        }
+      ]
+    }
+  ]
+}

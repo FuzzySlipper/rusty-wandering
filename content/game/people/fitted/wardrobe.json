@@ -239,6 +239,141 @@
               ]
             }
           }
+        },
+        {
+          "id": "deck", "mesh": "deck.glb",
+          "ensemble": "deckhand-rolled-shirt", "profiles": ["townsman-dockside"],
+          "dyes": {
+            "harbour": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "reed": {"outer": [0.47,0.76,0.77], "shirt": [1.28,1.13,0.51], "legs": [0.3,0.32,0.48]},
+            "brick": {"outer": [0.72,0.76,1.05], "shirt": [1.35,0.27,0.18], "legs": [0.29,0.49,1.55]}
+          }
+        },
+        {
+          "id": "sailor", "mesh": "deck.glb", "fabric": "sailor.png",
+          "ensemble": "deckhand-rolled-shirt", "profiles": ["townsman-dockside"],
+          "dyes": {
+            "sailcloth": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "rust": {"outer": [0.4,0.55,0.95], "shirt": [0.99,0.52,0.42], "legs": [1.32,0.52,0.22]},
+            "juniper": {"outer": [1,1,1], "shirt": [0.45,0.67,0.78], "legs": [0.53,0.54,0.48]}
+          }
+        },
+        {
+          "id": "flannel", "mesh": "flannel.glb",
+          "ensemble": "crofter-flannel", "profiles": ["townsman-woodsman"],
+          "dyes": {
+            "madder": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "pine": {"outer": [1,1,1], "shirt": [0.21,1.55,1.55], "legs": [1.55,1.55,1.03]},
+            "mulberry": {"outer": [0.47,0.58,0.45], "shirt": [0.46,0.59,1.55], "legs": [0.71,1.09,1.55]}
+          }
+        },
+        {
+          "id": "check", "mesh": "flannel.glb", "fabric": "check.png",
+          "ensemble": "crofter-flannel", "profiles": ["townsman-woodsman"],
+          "dyes": {
+            "honey": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "marsh": {"outer": [1,1,1], "shirt": [0.29,0.79,1.35], "legs": [1.11,0.6,0.55]},
+            "cherry": {"outer": [1,1,1], "shirt": [0.87,0.4,0.92], "legs": [0.78,1.31,1.55]}
+          }
+        },
+        {
+          "id": "smock", "mesh": "smock.glb",
+          "ensemble": "miller-work-smock", "profiles": ["townsman-working"],
+          "dyes": {
+            "oat": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "ochre": {"outer": [0.43,0.59,1.1], "shirt": [1.14,0.63,0.26], "legs": [0.82,0.5,0.3]},
+            "bay": {"outer": [1.37,0.85,0.95], "shirt": [0.28,0.6,0.91], "legs": [1.55,0.44,0.23]}
+          }
+        },
+        {
+          "id": "homespun", "mesh": "smock.glb", "fabric": "homespun.png",
+          "ensemble": "miller-work-smock", "profiles": ["townsman-working"],
+          "dyes": {
+            "indigo": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "sage": {"outer": [0.25,0.38,0.82], "shirt": [1.55,1.48,0.62], "legs": [0.28,0.5,1.16]},
+            "clay": {"outer": [0.63,0.57,0.56], "shirt": [1.55,0.56,0.29], "legs": [0.42,0.52,0.91]}
+          }
+        },
+        {
+          "id": "hide", "mesh": "hide.glb",
+          "ensemble": "buckskin-trapper", "profiles": ["townsman-woodsman"],
+          "dyes": {
+            "fawn": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "bark": {"outer": [0.39,0.51,0.74], "shirt": [0.39,0.27,0.55], "legs": [0.76,1.27,1.55]},
+            "smoke": {"outer": [1.55,1.49,1.55], "shirt": [0.46,0.7,1.49], "legs": [0.41,0.37,0.4]}
+          }
+        },
+        {
+          "id": "trade", "mesh": "trade.glb",
+          "ensemble": "shopkeeper-waistcoat", "profiles": ["townsman-merchant"],
+          "dyes": {
+            "hazel": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "cranberry": {"outer": [1.22,0.28,0.61], "shirt": [1,0.9,0.8], "legs": [0.38,0.58,1]},
+            "kingfisher": {"outer": [0.19,0.53,1.54], "shirt": [0.6,0.87,1.45], "legs": [1.55,1.52,1.42]}
+          }
+        },
+        {
+          "id": "quilt", "mesh": "trade.glb", "fabric": "quilt.png",
+          "ensemble": "shopkeeper-waistcoat", "profiles": ["townsman-merchant"],
+          "dyes": {
+            "moss": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "ocean": {"outer": [0.47,0.6,1.55], "shirt": [0.55,1.01,1.55], "legs": [0.41,0.55,1.12]},
+            "claret": {"outer": [1.55,0.35,0.55], "shirt": [1.16,1.1,1.55], "legs": [1.5,1.55,1.55]}
+          }
+        },
+        {
+          "id": "suede", "mesh": "trade.glb", "fabric": "suede.png",
+          "ensemble": "frontier-trader-vest", "profiles": ["explorer-male"],
+          "dyes": {
+            "cinnamon": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "tobacco": {"outer": [0.34,0.27,0.44], "shirt": [0.37,1.32,1.53], "legs": [0.41,0.65,1.55]},
+            "ash": {"outer": [0.46,0.78,1.55], "shirt": [0.38,0.62,1.55], "legs": [0.48,0.31,0.35]}
+          }
+        },
+        {
+          "id": "double", "mesh": "double.glb",
+          "ensemble": "clerk-waistcoat", "profiles": ["townsman-scholar"],
+          "dyes": {
+            "quill": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "bottle": {"outer": [0.56,0.81,0.37], "shirt": [0.77,0.88,0.74], "legs": [0.54,0.33,0.26]},
+            "plum": {"outer": [1.4,0.53,0.58], "shirt": [0.68,0.83,1.23], "legs": [0.4,0.38,0.51]}
+          }
+        },
+        {
+          "id": "parlour", "mesh": "double.glb", "fabric": "parlour.png",
+          "ensemble": "gentry-parlor-waistcoat", "profiles": ["townsman-gentry"],
+          "dyes": {
+            "wine": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "damson": {"outer": [0.37,1,1.55], "shirt": [0.76,0.78,1.06], "legs": [1.55,1.35,1.07]},
+            "bronze": {"outer": [0.47,1.55,0.33], "shirt": [0.85,0.87,0.86], "legs": [0.47,0.83,1.31]}
+          }
+        },
+        {
+          "id": "satin", "mesh": "double.glb", "fabric": "satin.png",
+          "ensemble": "gentry-parlor-waistcoat", "profiles": ["townsman-gentry"],
+          "dyes": {
+            "peacock": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "auburn": {"outer": [1.47,0.36,0.25], "shirt": [0.99,0.93,0.63], "legs": [0.84,0.63,1]},
+            "navy": {"outer": [0.41,0.35,0.74], "shirt": [0.71,0.86,1.01], "legs": [0.48,0.56,1.22]}
+          }
+        },
+        {
+          "id": "formal", "mesh": "formal.glb",
+          "ensemble": "gentry-frock-formal", "profiles": ["townsman-gentry"],
+          "dyes": {
+            "slate": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "cypress": {"outer": [0.8,0.94,0.47], "shirt": [0.79,0.81,0.89], "legs": [1.29,1.04,0.65]},
+            "cordovan": {"outer": [1.35,0.43,0.39], "shirt": [0.96,0.84,0.86], "legs": [0.35,0.39,0.47]}
+          }
+        },
+        {
+          "id": "reckoner", "mesh": "formal.glb", "fabric": "reckoner.png",
+          "ensemble": "chief-reckoner-frock", "profiles": ["townsman-scholar"],
+          "dyes": {
+            "billiard": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "midnight": {"outer": [0.73,0.55,1.55], "shirt": [0.71,0.9,1.38], "legs": [0.53,0.67,0.9]},
+            "charcoal": {"outer": [1,0.36,0.54], "shirt": [0.95,0.97,1.05], "legs": [0.88,0.81,0.72]}
+          }
         }
       ]
     },
@@ -429,6 +564,42 @@
                 0.81
               ]
             }
+          }
+        },
+        {
+          "id": "day", "mesh": "day.glb",
+          "ensemble": "parlor-day-dress", "profiles": ["townswoman-working"],
+          "dyes": {
+            "poppy": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "heather": {"outer": [0.47,0.56,1.55], "shirt": [0.49,1,1.55], "legs": [0.38,0.62,1.32]},
+            "russet": {"outer": [1.08,0.79,0.49], "shirt": [0.63,0.94,0.45], "legs": [0.71,1.04,0.81]}
+          }
+        },
+        {
+          "id": "silk", "mesh": "day.glb", "fabric": "silk.png",
+          "ensemble": "parlor-day-dress", "profiles": ["townswoman-working"],
+          "dyes": {
+            "spruce": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "iris": {"outer": [0.41,0.39,1.55], "shirt": [1.49,0.38,0.94], "legs": [0.44,0.75,1.55]},
+            "river": {"outer": [1.08,1.55,1], "shirt": [0.67,0.63,1.55], "legs": [0.31,0.57,1.1]}
+          }
+        },
+        {
+          "id": "cotton", "mesh": "day.glb", "fabric": "cotton.png",
+          "ensemble": "parlor-day-dress", "profiles": ["townswoman-working"],
+          "dyes": {
+            "cream": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "peach": {"outer": [0.65,0.73,0.76], "shirt": [1.02,0.49,0.46], "legs": [0.86,0.75,1.1]},
+            "shore": {"outer": [0.59,0.79,1.55], "shirt": [0.43,0.72,1.2], "legs": [0.35,0.65,1.27]}
+          }
+        },
+        {
+          "id": "wool", "mesh": "day.glb", "fabric": "wool.png",
+          "ensemble": "parlor-day-dress", "profiles": ["townswoman-working"],
+          "dyes": {
+            "elderberry": {"outer": [1,1,1], "shirt": [1,1,1], "legs": [1,1,1]},
+            "night": {"outer": [0.23,0.48,1.05], "shirt": [0.38,0.54,0.48], "legs": [0.37,0.51,0.9]},
+            "sorrel": {"outer": [0.39,0.51,0.85], "shirt": [1.55,0.89,0.44], "legs": [0.73,1,1.05]}
           }
         }
       ]

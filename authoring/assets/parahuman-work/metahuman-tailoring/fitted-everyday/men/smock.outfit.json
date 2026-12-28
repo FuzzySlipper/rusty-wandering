@@ -1,0 +1,105 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.top": "shirt",
+    "outfit.neckline": "slit",
+    "outfit.neckDepth": 0.029,
+    "outfit.neckWidth": 0.008,
+    "outfit.hemLength": 0.084,
+    "outfit.sleeveLength": 0.77,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "none",
+    "outfit.armor": "none",
+    "outfit.belt": "cinched",
+    "outfit.shoes": "laced-boots",
+    "outfit.topColor": "#c7b894",
+    "outfit.bottomColor": "#4b5c65",
+    "outfit.cloakColor": "#d4c7ad",
+    "outfit.shoeColor": "#513527",
+    "outfit.accentColor": "#664129",
+    "outfit.fit": 0.36,
+    "outfit.fullness": 0.9,
+    "style.skinTone": "#bd815f",
+    "style.eyeColor": "#534632",
+    "style.hairStyle": "side-parted",
+    "style.hairColor": "#553621",
+    "style.facialHair": "none",
+    "outfit.waistcoat": "none",
+    "outfit.waistcoatColor": "#75392a",
+    "outfit.waistcoatLapels": "notched",
+    "outfit.waistcoatButtons": "brass",
+    "outfit.pockets": "none",
+    "outfit.clothThickness": 3.5,
+    "outfit.trouserLegs": "over",
+    "style.hairVolume": 0.57,
+    "style.hairWave": 0.48,
+    "outfit.hemFlare": 0.07
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 551,
+    "dials": {
+      "form": 0.94,
+      "breaks": 1.27,
+      "flush": 0.72,
+      "freckles": 0.36,
+      "age": 0.47,
+      "brows": 0.73,
+      "stubble": 0.7,
+      "folds": 1.14,
+      "wear": 0.86,
+      "dirt": 0.35,
+      "contrast": 1.08
+    },
+    "garments": {
+      "top": {
+        "print": {
+          "motif": "pinstripe",
+          "size": 32,
+          "color": "#90856f",
+          "second": "#a79876"
+        },
+        "trims": [
+          {
+            "motif": "plait",
+            "edges": [
+              "cuff",
+              "neck"
+            ],
+            "width": 35,
+            "inset": 3,
+            "color": "#5d6864",
+            "second": "#985b36"
+          },
+          {
+            "motif": "lines",
+            "edges": [
+              "hem"
+            ],
+            "width": 38,
+            "inset": 17,
+            "color": "#586668",
+            "second": "#9a532e"
+          }
+        ]
+      },
+      "bottom": {
+        "print": {
+          "motif": "tweed",
+          "size": 32,
+          "color": "#394448",
+          "second": "#71644b"
+        }
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "cotton",
+    "looseness": 0.85,
+    "layerClearanceMm": 7
+  }
+}

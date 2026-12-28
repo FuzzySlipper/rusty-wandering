@@ -70,6 +70,17 @@ export function mountWardrobe(root, db, photos, host = {}) {
     primary,
     "Select an outfit to compare the original, its fitted version and the layers still to make."
   );
+  const cutCount = unique(db.fits.map((f) => f.mesh)).length;
+  const fabrics = db.fits.map((f) => {
+    const source = primary.find((o) => o.id === f.ensemble);
+    return { ...f, name: fitName(f.id), group: source?.group, pass: source?.pass };
+  });
+  add(
+    "fabrics",
+    "Fabrics & dyes",
+    fabrics,
+    "Select a dye to open its recipe. Choose a shared cut to compare different prints on the same wearer."
+  );
   add(
     "plan",
     "Conversion plan",
@@ -117,6 +128,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         gender: f.gender,
         frame: f.frame,
         mesh: f.mesh,
+        fabric: f.fabric,
         profiles: f.profiles,
         ensemble: f.ensemble,
         factors: f.dyes[l.dye],
@@ -154,6 +166,9 @@ export function mountWardrobe(root, db, photos, host = {}) {
     r.kind,
     r.slot,
     r.frame,
+    r.mesh,
+    r.ensemble,
+    r.looks?.map((l) => l.recipe),
     r.brief,
     r.tags,
     r.profiles,
@@ -212,15 +227,18 @@ export function mountWardrobe(root, db, photos, host = {}) {
     pin: ["Named wearers", (r) => (pinned(r) ? ["Named look"] : ["Other outfits"]), (s) => s],
     stage: ["Progress", (r) => [stage(r)], (s) => s],
     cloak: ["Outer layer", (r) => [r.dimensions?.cloak], human],
-    cut: ["Fitted cut", (r) => [r.cut], fitName],
+    cut: ["Fabric", (r) => [r.cut], fitName],
+    mesh: ["Shared cut", (r) => [r.mesh], (name) => human(name.replace(".glb", ""))],
+    face: ["Wearer", (r) => unique(r.looks?.map((l) => l.face) ?? [r.face]), human],
   };
   const controls = {
     outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
+    fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
     hair: ["kind", "stage"],
     studies: ["gender", "group"],
-    fits: ["cut", "gender", "profile"],
+    fits: ["cut", "face", "gender", "profile"],
     cuts: ["gender", "group", "cloak", "pin"],
     plan: [],
   };
@@ -299,9 +317,23 @@ export function mountWardrobe(root, db, photos, host = {}) {
     <span class="cardInfo"><h4>${escape(section === "fits" ? row.name : title(row))}</h4><p>${escape(subtitle)}</p>
     <span class="token">${badge}</span></span></button>`;
   }
+  function fabricRow(row) {
+    const face = filters.face || row.looks[0].face;
+    const colours = row.looks.filter((l) => l.face === face);
+    return `<section class="clothRow">
+      <div><h4>${escape(row.name)}</h4><small>${escape(human(face))} · ${escape(human(row.mesh.replace(".glb", "")))} cut</small></div>
+      <div class="colours">${join(
+        colours,
+        (l) =>
+          `<button data-key="fits/${escape(l.recipe)}" title="${escape(l.recipe)}">
+          <span class="tile">${pic(l.photo + (back ? "-back" : ""), l.recipe)}</span>${escape(human(l.dye))}
+        </button>`
+      )}</div>
+    </section>`;
+  }
   function proofLinks(pass) {
     if (!host.assets || !pass?.proofs?.length) return "";
-    return `<div class="proofs">In game ${join(
+    return `<div class="proofs">Compare ${join(
       pass.proofs,
       ([name, path]) => `<a href="${escape(host.assets + path)}" target="_blank">${escape(name)} ↗</a>`
     )}</div>`;
@@ -312,7 +344,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       `<section class="block"><h3>What a conversion keeps</h3>
     <p>Keep each ensemble’s purpose, colour choices and named wearers. Build a reusable pattern for each distinct silhouette. Settle the overlapping layers together for each compatible frame. Share the result across faces and dyes.</p>
     <p>Separate hat, hair and glasses checks from the clothing fit. Check wrists, straps, boot clearance and hems on a full walk. Check the collar and hairline in the same wearer’s live portrait.</p>
-    <div class="rule">${db.fits.length} fitted cuts · ${lists.fits.rows.length} trial combinations · ${progress()} of ${db.outfits.length} source outfits marked checked</div>
+    <div class="rule">${cutCount} fitted cuts · ${fabrics.length} fabrics · ${lists.fits.rows.length} trial combinations · ${progress()} of ${db.outfits.length} source outfits marked checked</div>
     <p>The town trial looks for a matching ensemble on the resident’s frame and profile first. Otherwise it tries a shared cut for that profile. Named people and children keep their own clothes.</p>
     <p>Protect the signature details of the named looks. Apply Firmer to skin and cloth and Dry brush to the hair. Add further faces before filling whole towns from one frame.</p>
     <details><summary>Profile coverage · ${coverage.length} of ${db.profiles.length} have a trial fit</summary>
@@ -328,12 +360,15 @@ export function mountWardrobe(root, db, photos, host = {}) {
         if (!families.length) return "";
         const outfits = primary.filter((o) => families.some((g) => g.id === o.group));
         return `<section class="block"><div class="over">Pass ${i + 1} &nbsp; / &nbsp; ${outfits.length} outfits</div>
-        <h2>${escape(pass.name)}</h2><p>${escape(pass.goal)}</p>${proofLinks(pass)}${join(families, (g) => {
-          const members = outfits.filter((o) => o.group === g.id);
-          return `<div class="family"><h4>${escape(g.name)} ${label(members.filter((o) => stage(o) === "Checked").length + " / " + members.length + " checked")}</h4>
+        <h2>${escape(pass.name)}</h2><p>${escape(pass.goal)}</p>${outfits.some((o) => o.fitted.length) ? `<button class="link" data-section="fabrics" data-pass="${i + 1}">Compare fabrics and dyes →</button>` : ""}${proofLinks(pass)}${join(
+          families,
+          (g) => {
+            const members = outfits.filter((o) => o.group === g.id);
+            return `<div class="family"><h4>${escape(g.name)} ${label(members.filter((o) => stage(o) === "Checked").length + " / " + members.length + " checked")}</h4>
             <p>${escape(g.make)}</p><div class="inline">${join(members, mini)}</div>
             <div class="linkbox">${link("outfits", "View family →", g.id)}</div></div>`;
-        })}</section>`;
+          }
+        )}</section>`;
       })
     );
   }
@@ -348,22 +383,23 @@ export function mountWardrobe(root, db, photos, host = {}) {
       (section === "outfits"
         ? `<button id="source" aria-pressed="${originals}">${originals ? "Show fitted" : "Show originals"}</button>`
         : "") +
-      (["outfits", "fits"].includes(section)
+      (["outfits", "fits", "fabrics"].includes(section)
         ? `<button id="rotate" aria-pressed="${back}">${back ? "Front view" : "Rear view"}</button>`
         : "") +
       (section === "plan"
         ? `<button id="print">${host.plan ? "Plan PDF" : "Print plan"}</button>`
         : '<button id="export">Save list</button>');
     $("sidebar").innerHTML =
+      proofLinks(db.plan.passes[filters.pass - 1]) +
       `<h4>Conversion</h4><p>${db.outfits.filter((r) => r.fitted?.length).length} of ${db.outfits.length} outfits linked to in-game fits · ${progress()} marked checked.</p>
     <p>${link("plan", "Open conversion plan →")}</p><p>★ &nbsp; Named look or ingredient</p>
     <p>${host.save ? "Notes and stages save with this Hub project." : "Progress is kept in this browser. Export a copy to move your notes."}</p>`;
-    $("items").className = section === "plan" ? "list" : "grid";
+    $("items").className = section === "plan" ? "list" : section === "fabrics" ? "clothBook" : "grid";
     $("items").innerHTML =
       section === "plan"
         ? planView(rows)
         : rows.length
-          ? join(rows, card)
+          ? join(rows, section === "fabrics" ? fabricRow : card)
           : '<div class="empty">No matches. <button class="link" data-section="' +
             section +
             '">Reset filters</button></div>';
@@ -408,6 +444,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         `<div class="compare">${figure(row.photo, "MPFB2 · example")}${figure(row.photo + "-back", "Same recipe · rear")}
       ${converted ? figure(converted.photo, "Fitted · front") + figure(converted.photo + "-back", "Fitted · rear") : ref ? figure(ref.photo, "Starting fit · " + fitName(ref.cut)) : ""}</div>
       ${proofLinks(db.plan.passes[row.pass - 1])}
+      ${converted ? `<button class="link" data-section="fabrics" data-mesh="${escape(converted.mesh)}">Compare fabrics and dyes on this cut →</button>` : ""}
       ${related(
         "In-game recipes",
         lists.fits.rows.filter((f) => f.ensemble === row.id)
@@ -446,10 +483,12 @@ export function mountWardrobe(root, db, photos, host = {}) {
       <pre>${escape(command(row))}</pre>
       <p>Town head &nbsp; <code>${escape(row.town)}</code></p><p>Portrait head &nbsp; <code>${escape(row.portrait)}</code></p>
       <p>Shared clothes &nbsp; <code>${escape(row.mesh)}</code></p>
+      <p>Fabric &nbsp; ${escape(row.name)} · ${escape(human(row.dye))} · ${escape(row.fabric ?? "Original paint")}</p>
+      <button class="link" data-section="fabrics" data-mesh="${escape(row.mesh)}" data-face="${escape(row.face)}">Compare on ${escape(human(row.face))} →</button>
       <details><summary>Material multipliers</summary><pre>${escape(JSON.stringify(row.factors, null, 2))}</pre></details>
       <h4>Eligible profiles</h4>${profileButtons(row.profiles)}
       ${related("Original ensemble", [outfit(row.ensemble)])}
-      ${related("Other recipes on this cut", siblings)}
+      ${related("Other recipes in this fabric", siblings)}
       ${related(
         "Proposed starting point for",
         primary.filter((o) => o.base === row.cut)
@@ -598,7 +637,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       [db.outfits.length, "Outfits"],
       [db.cloth.length, "Textures"],
       [db.gear.length, "Wearables"],
-      [db.fits.length, "Fitted cuts"],
+      [cutCount, "Fitted cuts"],
     ],
     ([n, name]) => `<div><span class="amount">${n}</span>${name}</div>`
   );
@@ -609,9 +648,14 @@ export function mountWardrobe(root, db, photos, host = {}) {
   };
   $("filters").onchange = (e) => {
     filters[e.target.dataset.filter] = e.target.value;
+    if (section === "fabrics" && e.target.dataset.filter === "pass")
+      host.navigate?.("/fabrics" + (filters.pass ? "/" + filters.pass : ""), { replace: true });
     paint();
   };
-  $("clear").onclick = () => selectSection(section);
+  $("clear").onclick = () => {
+    selectSection(section);
+    host.navigate?.("/" + section, { replace: true });
+  };
   $("tracking").onclick = progressBook;
   $("previous").onclick = () => {
     const [row, scroll] = historyStack.pop();
@@ -621,19 +665,27 @@ export function mountWardrobe(root, db, photos, host = {}) {
   $("close").onclick = () => dialog.close();
   dialog.onclose = () => {
     historyStack = [];
-    if (opened && !navigating) host.navigate?.("/" + section, { replace: true });
+    if (opened && !navigating)
+      host.navigate?.("/" + section + (section === "fabrics" && filters.pass ? "/" + filters.pass : ""), {
+        replace: true,
+      });
     opened = null;
     paint();
   };
   root.addEventListener("click", (e) => {
     const button = e.target.closest("button");
     if (!button) return;
-    const { key, section: dest, group, profile } = button.dataset;
+    const { key, section: dest, group, profile, mesh, face, pass } = button.dataset;
     if (key) return open(byId.get(key));
     if (dest || profile) {
       if (dialog.open) dialog.close();
       selectSection(dest ?? "outfits", group);
-      host.navigate?.("/" + section);
+      host.navigate?.("/" + section + (pass ? "/" + pass : ""));
+      if (dest === "fabrics") {
+        filters = { mesh, face, pass };
+        controlsForSection();
+        paint();
+      }
       if (profile) {
         filters.profile = profile;
         controlsForSection();
@@ -662,6 +714,11 @@ export function mountWardrobe(root, db, photos, host = {}) {
     navigating = true;
     historyStack = [];
     if (lists[nextSection] && nextSection !== section) selectSection(nextSection);
+    if (nextSection === "fabrics" && key.includes("/")) {
+      filters = { pass: key.split("/")[1] };
+      controlsForSection();
+      paint();
+    }
     if (byId.has(key) && nextSection !== "plan") open(byId.get(key), true);
     else if (dialog.open) {
       opened = null;

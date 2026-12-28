@@ -279,6 +279,52 @@ textarea {
   gap: 16px;
   align-content: start;
 }
+.clothBook {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 396px), 1fr));
+  gap: 16px;
+}
+.clothRow {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.clothRow > div:first-child {
+  padding: 14px 16px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.clothRow small {
+  color: var(--muted);
+}
+.colours {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(109px, 33%), 1fr));
+  gap: 1px;
+  background: var(--line);
+}
+.colours button {
+  font-size: 14px;
+  border: 0;
+  padding: 0 0 10px;
+  border-radius: 0;
+  background: var(--paper);
+}
+.colours button:hover {
+  background: var(--sage);
+}
+.colours .tile {
+  aspect-ratio: 362 / 560;
+  max-height: 286px;
+  margin-bottom: 8px;
+}
+.colours button:hover .tile {
+  background: #f5e3c6;
+}
 .card {
   position: relative;
   display: flex;

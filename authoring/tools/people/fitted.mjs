@@ -71,9 +71,22 @@ function open(file) {
     const attributes = Object.fromEntries(Object.entries(p.attributes).map(([k, v]) => [k, get(v)]));
     return { node, p, ...attributes, tris: get(p.indices), mat: j.materials[p.material] };
   }
-  return { j, get, mesh, save, add };
+  function image(index) {
+    const v = j.bufferViews[j.images[index].bufferView];
+    return bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength);
+  }
+  return { j, get, mesh, save, add, image };
 }
 const frame = open(join(sourceDir, plan.collar)).mesh("Character");
+// Studio removes skin hidden by each collar before export. The reusable
+// head contains only the face-tile triangles of its original collar. A wider
+// neckline must supply the remaining visible triangles with the outfit.
+const faceTile = (body, tri) => tri.reduce((a, b) => a + body.TEXCOORD_0[2 * b], 0) / 3 < 0.505;
+const headSkin = new Set();
+for (let i = 0; i < frame.tris.length; i += 3) {
+  const tri = frame.tris.subarray(i, i + 3);
+  if (faceTile(frame, tri)) headSkin.add(tri.join());
+}
 const readJPEG = (bytes) => {
   const opts = { input: bytes, maxBuffer: 32 << 20 };
   const [width, height] = execFileSync(
@@ -205,9 +218,34 @@ function index(g, mesh, list) {
   return g.j.accessors.push(accessor) - 1;
 }
 const decoderOpts = { decode, picture: 2048 };
+// Give the same settled panels a second brush pass. Keep only its atlas. A
+// different packing would put, for example, a cuff print on the trousers.
+async function fabricAtlas(input, options, base, { id, maps }) {
+  const src = open(input);
+  for (const [name, path] of Object.entries(maps)) {
+    const material = src.mesh(name).mat;
+    const texture = src.j.textures[material.pbrMetallicRoughness.baseColorTexture.index];
+    src.j.images[texture.source].bufferView = src.add(read(join(sourceDir, path)));
+  }
+  const result = await makeLightCopy(src.save(), options);
+  const painted = open(Buffer.from(result.glb));
+  const node = painted.j.nodes.find((n) => painted.j.meshes[n.mesh]?.name === "figure");
+  const part = painted.mesh(node.name);
+  if (
+    part.TEXCOORD_0.length !== base.TEXCOORD_0.length ||
+    !part.TEXCOORD_0.every((value, i) => value === base.TEXCOORD_0[i])
+  ) {
+    throw new Error(
+      `The ${id} fabric no longer fits this mesh's UV layout. Check the source maps and their sizes.`,
+    );
+  }
+  const texture = painted.j.textures[part.mat.pbrMetallicRoughness.baseColorTexture.index];
+  write(join(outputDir, id + ".png"), painted.image(texture.source));
+  console.log("Shared garment atlas", id);
+}
 const dir = outputDir;
 mkdir(dir, { recursive: true });
-for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron } of plan.fits) {
+for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, fabrics = [] } of plan.fits) {
   const path = join(sourceDir, file);
   const zones = new Map();
   slots.forEach((slot, i) => {
@@ -221,14 +259,13 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron } of plan
     const head = piece === "head";
     const body = src.mesh("Character");
     const keep = [];
-    // Face and body occupy distinct UV tiles. Both heads use the lower collar's neckline coverage.
+    // Character vertex indices are shared by all the fits on this frame.
     const base = head ? frame : body;
     const hidden = !head && skirt ? coveredThighs(src, body, skirt) : null;
     for (let i = 0; i < base.tris.length; i += 3) {
       const tri = base.tris.slice(i, i + 3);
       if (hidden && tri.every(hidden)) continue;
-      const isFace = tri.reduce((a, b) => a + base.TEXCOORD_0[2 * b], 0) / 3 < 0.505;
-      if (head === isFace) keep.push(...tri);
+      if (head === (faceTile(base, tri) && headSkin.has(tri.join()))) keep.push(...tri);
     }
     body.p.indices = index(src, body, keep);
     if (!head) {
@@ -261,13 +298,14 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron } of plan
         ]
       : [["", 14800]]) {
       const target = join(dir, (head ? id + "-" + tier : cut) + ".glb");
-      const { glb, report } = await makeLightCopy(input, {
+      const options = {
         ...decoderOpts,
         triangles,
         // Moving folds can expose cloth between the reducer's sampled poses.
         keepCovered: head ? undefined : movingCloth,
         picture: head && tier === "town" ? 1024 : 2048,
-      });
+      };
+      const { glb, report } = await makeLightCopy(input, options);
       console.log(target, report.triangles, report.cleaned, report.shapes, report.notes);
       if (head) {
         write(target, glb);
@@ -276,6 +314,7 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron } of plan
       const g = open(Buffer.from(glb));
       const node = g.j.nodes.find((n) => g.j.meshes[n.mesh]?.name === "figure"),
         out = g.mesh(node.name);
+      for (const fabric of fabrics) await fabricAtlas(input, options, out, fabric);
       const batches = slots.map(() => []);
       let mixed = 0,
         miss = 0;

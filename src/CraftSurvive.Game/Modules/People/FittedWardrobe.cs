@@ -8,7 +8,9 @@ namespace CraftSurvive.Game.Modules.People;
 /// so one named palette can dye wool and tartan differently while keeping brass and skin intact.</summary>
 internal sealed record FittedFace(string Id, float Eyes, string Town, string Portrait);
 internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
-internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes, string? Ensemble);
+// A fabric can borrow another cut's mesh and specify a matching painted atlas.
+// The three-part recipe still names a face, a clothed look and one of its dyes.
+internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes, string? Ensemble, string? Fabric);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye)
 {
     internal string Key => $"{Face.Id}/{Cut.Id}/{Dye.Id}";
@@ -36,7 +38,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
                         [.. cut.GetProperty("profiles").EnumerateArray().Select(p => p.GetString()!)],
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
-                        cut.TryGetProperty("ensemble", out var ensemble) ? ensemble.GetString() : null))]))];
+                        cut.TryGetProperty("ensemble", out var ensemble) ? ensemble.GetString() : null,
+                        cut.TryGetProperty("fabric", out var fabric) ? fabric.GetString() : null))]))];
     }
 
     // Keep signature outfits on notables and use only adult frames that fit the resident.
@@ -50,8 +53,12 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
         {
             if (frame.Gender != person.Gender) continue;
             var suitable = frame.Outfits.Where(c => c.Profiles.Contains(person.Look.ProfileId));
-            if (person.Look.EnsembleId is string id && suitable.FirstOrDefault(c => c.Ensemble == id) is { } exact)
-                return frame.Resolve(person.RecipeSeed, "seed", exact.Id, "seed");
+            if (person.Look.EnsembleId is string id)
+            {
+                FittedCut[] fabrics = [.. suitable.Where(c => c.Ensemble == id)];
+                if (fabrics.Length > 0)
+                    return (frame with { Outfits = fabrics }).Resolve(person.RecipeSeed, "seed", "seed", "seed");
+            }
             fallback ??= (frame with { Outfits = [.. suitable.Where(c => c.Ensemble is null)] })
                 .Resolve(person.RecipeSeed, "seed", "seed", "seed");
         }
@@ -81,7 +88,9 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
 {
     internal const string Root = "people/fitted/";
     internal const string Catalog = Root + "wardrobe.json";
+    private const float ClothRoughness = 0.9f;
     private readonly Dictionary<string, RenderResource> pieces = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (RenderResource Texture, Material Material)> fabrics = new(StringComparer.Ordinal);
 
     private RenderResource Open(string name)
     {
@@ -93,13 +102,30 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         return mesh;
     }
 
+    private Material? Fabric(string? path)
+    {
+        if (path is null) return null;
+        if (fabrics.TryGetValue(path, out var saved)) return saved.Material;
+        var texture = engine.Graphics.OpenResource(new RenderResourceRequest(Root + path, TextureFilter.Linear, TextureWrap.Clamp)).Handle;
+        Color white = new(1, 1, 1, 1);
+        var material = engine.Graphics.CreateMaterial(new MaterialRequest(white, texture, ClothRoughness, white, Vector3.Zero, 0, true));
+        fabrics.Add(path, (texture, material));
+        return material;
+    }
+
     internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId) =>
-        new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh), firstId);
+        new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh), Fabric(look.Cut.Fabric), firstId);
 
     public void Dispose()
     {
         foreach (RenderResource mesh in pieces.Values) mesh.Dispose();
         pieces.Clear();
+        foreach (var (texture, material) in fabrics.Values)
+        {
+            material.Dispose();
+            texture.Dispose();
+        }
+        fabrics.Clear();
     }
 }
 
@@ -127,7 +153,8 @@ internal sealed class FittedFigure : IDisposable
     internal FittedLook Look { get; }
     internal PersonPresenceDebugState Motion => new(true, false, playing is not null, playing, 1f);
 
-    internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit, ulong firstId)
+    internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit,
+        Material? fabric, ulong firstId)
     {
         this.engine = engine;
         Look = look;
@@ -136,6 +163,13 @@ internal sealed class FittedFigure : IDisposable
         weights = new float[targets.Length];
         face = engine.Animation.CreateAnimatedMeshAppearance(new(identity));
         clothes = engine.Animation.CreateAnimatedMeshAppearance(new(outfit));
+        // Slot zero keeps the original hands, exposed skin and hardware. Both
+        // the fabric selection and the dye factors belong to this appearance.
+        if (fabric is not null)
+            engine.Animation.UpdateAnimatedMeshMaterials(new(clothes, new MeshMaterialBinding[]
+            {
+                new(Outer, fabric), new(Shirt, fabric), new(Legs, fabric),
+            }));
         static MeshMaterialFactors Dye(uint slot, Color tint) =>
             new(slot, false, new Color(1, 1, 1, 1), false, Vector3.Zero, 0, true, tint);
         engine.Animation.UpdateAnimatedMeshMaterialFactors(new(clothes, new[]
