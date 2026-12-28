@@ -209,7 +209,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     isWorldMapOpen: () => world.isOpen(),
     bindings: liveBindings,
   });
-  const applyModalSuspension = (devOpen = developer.isOpen() || layers.developer): void => {
+  const applyModalSuspension = (devOpen = developer.isOpen()): void => {
     // Keep sibling/background modal <dialog>s suspended while Developer Tools, Options, or a blocking travel/loading modal owns the top layer (#11782 R11782-13, #12646).
     const suspended = devOpen || isOptionsOpen() || world.hasEvent() || loading.isOpen();
     screens.setSuspended(suspended);

@@ -1,10 +1,12 @@
 using System.Numerics;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
@@ -157,7 +159,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         ClockSummary: "day=2 06:00",
         ObserverSummary: "mode=OverheadTown",
         ActiveTownSummary: "town=Port Lee",
-        ActiveDebugRoom: "",
+        ActiveDebugRoom: DebugRoomCatalog.HardnessLabId,
         AutosaveSummary: "autosave=on",
         Residents: [new DeveloperResidentRow("abcd1234", "Margot Thibodeau", Followed: true)]);
     IReadOnlyList<DeveloperPage> pages = WanderingDeveloperPages.CreatePages(host, timings, () => snapshot);
@@ -171,17 +173,114 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.That(overlaysDebug.On("people.actors").Succeeded && host.On.Contains("people.actors"), "overlays.on enables named overlay");
     Check.That(overlaysDebug.Off("all").Succeeded && !host.On.Any(), "overlays.off all disables all active overlays");
 
+    // Collect every registered [DebugCommand] name and exact parameter arity (matching DebugCommandCatalogGenerator.cs:329).
+    Dictionary<string, int> registeredCommands = new(StringComparer.Ordinal)
+    {
+        ["craft.world.hour"] = 1, // WorldConditionsDebugModule.Hour(double hour)
+    };
+    foreach (Type moduleType in new[]
+    {
+        typeof(ObserverDebugModule),
+        typeof(TimeDebugModule),
+        typeof(PeopleDebugModule),
+        typeof(DebugRoomDebugModule),
+        typeof(CraftSurvive.Game.Modules.World.MenuDebugModule),
+        typeof(SaveDebugModule),
+        typeof(OverlaysDebugModule),
+        typeof(SlowDebugModule),
+    })
+    {
+        foreach (MethodInfo method in moduleType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (method.GetCustomAttribute<DebugCommandAttribute>() is { } attr)
+                registeredCommands[attr.Name] = method.GetParameters().Length;
+        }
+    }
+
+    static IEnumerable<string> ExtractPageCommands(JsonElement lines)
+    {
+        foreach (JsonElement line in lines.EnumerateArray())
+        {
+            if (line.TryGetProperty("command", out JsonElement cmd) && cmd.ValueKind == JsonValueKind.String)
+                yield return cmd.GetString()!;
+            if (line.TryGetProperty("on", out JsonElement onCmd) && onCmd.ValueKind == JsonValueKind.String)
+                yield return onCmd.GetString()!;
+            if (line.TryGetProperty("off", out JsonElement offCmd) && offCmd.ValueKind == JsonValueKind.String)
+                yield return offCmd.GetString()!;
+            if (line.TryGetProperty("choices", out JsonElement choices) && choices.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement choice in choices.EnumerateArray())
+                {
+                    if (choice.TryGetProperty("command", out JsonElement choiceCmd) && choiceCmd.ValueKind == JsonValueKind.String)
+                        yield return choiceCmd.GetString()!;
+                }
+            }
+        }
+    }
+
     WorldsMenuDebugModule menuDebug = new(() => pages);
     Check.That(menuDebug.List().Succeeded && menuDebug.List().Message.Contains("observe", StringComparison.Ordinal),
         "menu.list lists developer menu pages");
+    List<string> allEmittedCommands = [];
     foreach (string pageName in new[] { "overlays", "observe", "starts", "saving", "slow" })
     {
         DebugCommandResult pageRes = menuDebug.Data(pageName);
         Check.That(pageRes.Succeeded, $"menu.data '{pageName}' succeeds");
         using JsonDocument pageDoc = JsonDocument.Parse(pageRes.Message);
         Check.Equal(pageName, pageDoc.RootElement.GetProperty("page").GetString(), $"menu.data returns requested page '{pageName}'");
-        Check.That(pageDoc.RootElement.GetProperty("lines").GetArrayLength() > 0, $"page '{pageName}' renders non-empty developer lines");
+        JsonElement lines = pageDoc.RootElement.GetProperty("lines");
+        Check.That(lines.GetArrayLength() > 0, $"page '{pageName}' renders non-empty developer lines");
+        allEmittedCommands.AddRange(ExtractPageCommands(lines));
     }
+
+    // Verify R13098-2 (active debug room buttons) and R13098-3 (Observe Inspect town argument) and exact command arity across every page.
+    Check.That(allEmittedCommands.Contains("craft.debugroom.reset"), "Starts active-room Reset emits registered craft.debugroom.reset (R13098-2)");
+    Check.That(allEmittedCommands.Contains("craft.debugroom.leave"), "Starts active-room Return emits registered craft.debugroom.leave (R13098-2)");
+    Check.That(!allEmittedCommands.Any(c => c.StartsWith("craft.room.", StringComparison.Ordinal)), "No nonexistent craft.room.* commands emitted (R13098-2)");
+    string inspectCmd = allEmittedCommands.Single(c => c.StartsWith("craft.people.inspect ", StringComparison.Ordinal));
+    Check.Equal("craft.people.inspect abcd1234 near", inspectCmd, "Observe Inspect emits both person hex and near town argument (R13098-3)");
+
+    foreach (string cmdLine in allEmittedCommands)
+    {
+        if (cmdLine.StartsWith("engine.", StringComparison.Ordinal)) continue;
+        Check.That(DebugCommandLine.TryTokenize(cmdLine, out string[] tokens, out string tokErr) && tokens.Length >= 1,
+            $"developer page command tokenizes cleanly: '{cmdLine}' ({tokErr})");
+        Check.That(registeredCommands.TryGetValue(tokens[0], out int expectedArity),
+            $"developer page command '{tokens[0]}' is registered on a real DebugCommand module (from '{cmdLine}')");
+        Check.Equal(expectedArity, tokens.Length - 1,
+            $"developer page command '{cmdLine}' supplies exact required parameter count ({expectedArity})");
+    }
+
+    // Verify the exact emitted Inspect and active-room commands dispatch cleanly to real PeopleDebugModule and DebugRoomDebugModule.
+    string? inspectedPerson = null, inspectedTown = null;
+    PeopleDebugModule peopleDebug = new(
+        census: _ => "",
+        inspect: (person, town) => { inspectedPerson = person; inspectedTown = town; return $"resident={person}@{town}"; },
+        schedule: (_, _, _) => "",
+        live: _ => "",
+        presence: () => "",
+        notables: () => "",
+        hurt: (_, _) => "",
+        fit: (_, _) => "");
+    Check.That(DebugCommandLine.TryTokenize(inspectCmd, out string[] inspectTokens, out _) && inspectTokens.Length == 3,
+        "emitted Inspect action tokenizes to command + person + town");
+    string inspectOut = peopleDebug.Inspect(inspectTokens[1], inspectTokens[2]);
+    Check.Equal("abcd1234", inspectedPerson, "Inspect action resolves resident hex");
+    Check.Equal("near", inspectedTown, "Inspect action passes near town argument");
+    Check.Equal("resident=abcd1234@near", inspectOut, "PeopleDebugModule.Inspect resolves emitted action cleanly");
+
+    int roomResets = 0, roomLeaves = 0;
+    DebugRoomDebugModule roomDebug = new(
+        listRooms: () => "",
+        enterRoom: _ => "",
+        leaveRoom: () => { roomLeaves++; return "left"; },
+        resetRoom: () => { roomResets++; return "reset"; },
+        readout: () => "",
+        digStrength: _ => "");
+    Check.Equal("reset", roomDebug.ResetRoom(), "craft.debugroom.reset dispatches cleanly");
+    Check.Equal("left", roomDebug.LeaveRoom(), "craft.debugroom.leave dispatches cleanly");
+    Check.Equal(1, roomResets, "reset handler invoked");
+    Check.Equal(1, roomLeaves, "leave handler invoked");
 });
 
 Check.Section("RustyWorlds.Developing.Overlays publishes real OverlayItems through EngineTestHost cleanly (#11665, #13098)", () =>

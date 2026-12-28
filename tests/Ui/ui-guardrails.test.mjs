@@ -582,10 +582,12 @@ test('Button-only skin kit preserves idle and selected Player Menu tab fills (#1
   assert.match(ts, /--skin-chrome-tab-active.*--skin-tab-active-face/, 'skin.ts gates --skin-tab-active-face on --skin-chrome-tab-active');
 });
 
-test('Developer Tools rechecks blocking decisions after catalog fetch and keeps suspended dialogs behind pending travel decisions (#11782 R11782-11, R11782-13)', () => {
+test('Developer Tools rechecks blocking decisions after catalog fetch and keeps suspended dialogs behind pending travel decisions (#11782 R11782-11, R11782-13, #13098 R13098-1)', () => {
   const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
-  assert.match(devSrc, /await menu\.toggle\(\);[\s\S]*?if \(isBlocked\?\.\(\) && \(activeShell\?\.isOpen \|\| layers\.developer\)\) close\(\);/, 'toggle rechecks isBlocked after async catalog fetch');
+  assert.match(devSrc, /await baseLink\.catalog\(\);[\s\S]*?if \(isBlocked\?\.\(\)\) return;[\s\S]*?await menu\.toggle\(\);/, 'toggle gates isBlocked after async catalog fetch BEFORE Worlds mounts or takes focus');
+  assert.match(devSrc, /focusGame:\s*\(\)\s*=>\s*\{[\s\S]*?!shellOpen \|\| \(!layers\.menu/, 'focusGame does not unsuspend modals on outside clicks while the shell stays open');
+  assert.doesNotMatch(devSrc, /focusGame:\s*\(\)\s*=>\s*\{[^}]*onOpenChange/, 'focusGame never clears modal suspension via onOpenChange');
   assert.match(mainSrc, /isDeveloperBlocked\(\)[\s\S]*?developer\.close\(\)/, 'main.ts closes Developer Tools if a blocking modal arrives while active');
   assert.match(mainSrc, /const suspended = devOpen \|\| isOptionsOpen\(\) \|\| world\.hasEvent\(\) \|\| loading\.isOpen\(\)/, 'suspended dialogs stay behind active Options, travel events, and loading modals');
 });

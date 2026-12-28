@@ -23,7 +23,7 @@ try {
   await run('dotnet', ['msbuild', project, '-t:CopyRustyWorldsUi', '-nologo', '-v:quiet'], { cwd: repositoryRoot });
   // Emit into gitignored src/ui/generated/source so unit tests always run against current sources, never stale JS.
   await compileUi(types, { check: false });
-  await run(process.execPath, ['--test', join(repositoryRoot, 'tests', 'Ui', 'ui-guardrails.test.mjs')], { cwd: repositoryRoot });
+  await run(process.execPath, ['--test', join(repositoryRoot, 'tests', 'Ui', 'ui-guardrails.test.mjs'), join(repositoryRoot, 'tests', 'Ui', 'developer-tools.test.mjs')], { cwd: repositoryRoot });
 } catch (error) {
   process.stderr.write(`${error.stdout ?? ''}${error.stderr ?? ''}${error.message}\n`);
   process.exit(1);

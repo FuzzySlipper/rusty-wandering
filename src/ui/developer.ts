@@ -11,7 +11,7 @@ import { mountCasting } from './casting.js';
 import { element, isolateEvents } from './dom.js';
 import { mountHud } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
-import { linkHere } from './worlds/words-line.js';
+import { linkHere, type Catalog, type CommandLink } from './worlds/words-line.js';
 import { mountDeveloperMenu, type MenuShell } from './worlds/worlds-developer.js';
 
 /** Opens and closes the developer tools; Escape closes them too. */
@@ -47,7 +47,22 @@ export function mountDeveloperTools(
   isBlocked?: () => boolean,
 ): DeveloperTools {
   const transport = createLiveDebugHttpTransport();
-  const link = linkHere(transport);
+  const baseLink = linkHere(transport);
+  let nextCatalog: (() => Promise<Catalog>) | null = null;
+  const link: CommandLink = {
+    catalog(signal) {
+      if (nextCatalog !== null) {
+        const read = nextCatalog;
+        nextCatalog = null;
+        return read();
+      }
+      return baseLink.catalog(signal);
+    },
+    execute(command, signal) {
+      return baseLink.execute(command, signal);
+    },
+  };
+
   const host = element('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;');
   host.className = HOST_CLASS;
   // Keep Worlds' floating top-right "Developer" opener tab hidden; Wandering opens Developer Tools
@@ -61,8 +76,16 @@ export function mountDeveloperTools(
   host.append(sheet);
   root.append(host);
 
-  let activeShell: DeveloperShellMount | null = null;
+  let activeShell: MenuShell | null = null;
+  let shellOpen = false;
   let deciding: Promise<void> | null = null;
+
+  /** Modal suspension (#11782) tracks actual developer shell visibility, never transient outside clicks (#13098 R13098-1). */
+  const setShellOpen = (open: boolean): void => {
+    if (shellOpen === open) return;
+    shellOpen = open;
+    onOpenChange?.(open);
+  };
 
   const productPanel = (title: string, fill: (target: HTMLElement) => () => void): DeveloperShellPanel => ({
     kind: 'product',
@@ -92,45 +115,58 @@ export function mountDeveloperTools(
 
   const menu = mountDeveloperMenu<DeveloperShellPanel>(host, {
     mountShell: (shellHost, options): MenuShell => {
-      const shell = mountDeveloperShell(shellHost, {
+      const shell: DeveloperShellMount = mountDeveloperShell(shellHost, {
         panels: options.panels as readonly DeveloperShellPanel[],
         presentation: options.presentation,
         side: options.side,
         transport,
         onClose: () => {
+          setShellOpen(false);
           options.onClose();
-          if (layers.developer) {
-            openLayer('developer', false);
-            onOpenChange?.(false);
-          }
+          openLayer('developer', false);
         },
       });
-      activeShell = shell;
-      return shell;
+      const guarded: MenuShell = {
+        get isOpen() { return shell.isOpen; },
+        open: async () => {
+          if (isBlocked?.()) return;
+          await shell.open();
+          if (shell.isOpen) setShellOpen(true);
+        },
+        close: () => { shell.close(); },
+        dispose: () => {
+          setShellOpen(false);
+          shell.dispose();
+        },
+      };
+      activeShell = guarded;
+      return guarded;
     },
     mountConsole: mountLiveDebugPanel,
     link,
     panels: extraPanels,
     leaveGame: () => {
+      // Never take focus if a blocking modal arrived before the shell opened (#11782 R11782-11, #13098 R13098-1).
+      if (!shellOpen && isBlocked?.()) return;
       openLayer('developer', true);
-      onOpenChange?.(true);
     },
     focusGame: () => {
-      openLayer('developer', false);
-      onOpenChange?.(false);
+      // Clicking outside the panel while the shell remains open must NOT unsuspend game modals (#13098 R13098-1);
+      // only release gameplay input focus when no game modal layer is suspended underneath.
+      if (!shellOpen || (!layers.menu && !layers.screen && !layers.ring && !layers.title)) {
+        openLayer('developer', false);
+      }
     },
   });
 
   const close = (): void => {
     if (activeShell?.isOpen) activeShell.close();
-    if (layers.developer) {
-      openLayer('developer', false);
-      onOpenChange?.(false);
-    }
+    setShellOpen(false);
+    openLayer('developer', false);
   };
 
   const toggle = async (): Promise<void> => {
-    if (activeShell?.isOpen) {
+    if (shellOpen || activeShell?.isOpen) {
       close();
       return;
     }
@@ -138,10 +174,24 @@ export function mountDeveloperTools(
     if (isBlocked?.()) return;
     if (deciding !== null) return deciding;
     deciding = (async () => {
+      // Gate catalog lookup BEFORE Worlds calls leaveGame / mountShell / shell.open so a blocking
+      // confirmation arriving mid-fetch never has its owner disturbed (#11782 R11782-11, #13098 R13098-1).
+      let fetched: Catalog;
+      try {
+        fetched = await baseLink.catalog();
+      } catch (problem: unknown) {
+        if (isBlocked?.()) return;
+        nextCatalog = () => Promise.reject(problem);
+        await menu.toggle();
+        return;
+      }
+      if (isBlocked?.()) return;
+      nextCatalog = () => Promise.resolve(fetched);
       await menu.toggle();
-      // Recheck blocking modals after async catalog fetch so a decision arriving mid-request wins (#11782 R11782-11).
-      if (isBlocked?.() && (activeShell?.isOpen || layers.developer)) close();
-    })().finally(() => { deciding = null; });
+    })().finally(() => {
+      nextCatalog = null;
+      deciding = null;
+    });
     return deciding;
   };
 
@@ -149,7 +199,7 @@ export function mountDeveloperTools(
   const onKey = (event: KeyboardEvent): void => {
     if (event.repeat) return;
     if (event.code === DEVELOPER_KEY && !typing()) {
-      if (!activeShell?.isOpen && isBlocked?.()) return;
+      if (!shellOpen && !activeShell?.isOpen && isBlocked?.()) return;
       event.preventDefault();
       void toggle();
     } else if (event.code === CLOSE_KEY && layers.developer && !event.defaultPrevented) {
@@ -161,11 +211,12 @@ export function mountDeveloperTools(
   window.addEventListener('keydown', onKey, true);
 
   return {
-    isOpen: () => activeShell?.isOpen === true,
+    isOpen: () => shellOpen || activeShell?.isOpen === true,
     toggle,
     close,
     dispose() {
       window.removeEventListener('keydown', onKey, true);
+      setShellOpen(false);
       menu.dispose();
       activeShell = null;
       openLayer('developer', false);

@@ -177,7 +177,7 @@ internal static class WanderingDeveloperPages
                         resident.Followed,
                         [
                             ("Follow", $"debug.observe.follow {resident.ShortHex}"),
-                            ("Inspect", $"craft.people.inspect {resident.ShortHex}"),
+                            ("Inspect", $"craft.people.inspect {resident.ShortHex} near"),
                         ]);
                 }
             }
@@ -190,8 +190,8 @@ internal static class WanderingDeveloperPages
             if (!string.IsNullOrEmpty(snap.ActiveDebugRoom))
             {
                 page.Says($"Active debug room: {snap.ActiveDebugRoom}");
-                page.Button("Reset room", "craft.room.reset", "Reset edits and respawn room fixtures.");
-                page.Button("Return to overworld", "craft.room.leave", "Leave the debug room and return to the overworld.");
+                page.Button("Reset room", "craft.debugroom.reset", "Reset edits and respawn room fixtures.");
+                page.Button("Return to overworld", "craft.debugroom.leave", "Leave the debug room and return to the overworld.");
             }
 
             string? currentGroup = null;
