@@ -1,0 +1,148 @@
+{
+  "id": "m_med_nrw",
+  "collar": "../../fitted-eight/prepared/victor.glb",
+  "fits": [
+    {
+      "file": "greatcoat.glb",
+      "cut": "greatcoat",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "outerFit": {
+        "waist": 1,
+        "room": 0.054,
+        "knee": 0.051,
+        "trail": 0.043
+      }
+    },
+    {
+      "file": "capote.glb",
+      "cut": "capote",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "outerFit": {
+        "waist": 1.02,
+        "room": 0.036,
+        "knee": 0
+      }
+    },
+    {
+      "file": "woodsman.glb",
+      "cut": "woodsman",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "outerFit": {
+        "waist": 1,
+        "room": 0.031,
+        "knee": 0
+      }
+    },
+    {
+      "file": "shearling.glb",
+      "cut": "shearling",
+      "dyeParts": {
+        "outer": [
+          "waistcoat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      }
+    },
+    {
+      "file": "storm.glb",
+      "cut": "storm",
+      "dyeParts": {
+        "outer": [
+          "cloak"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      }
+    },
+    {
+      "file": "wayfarer.glb",
+      "cut": "wayfarer",
+      "dyeParts": {
+        "outer": [
+          "cloak"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      }
+    },
+    {
+      "file": "postrider.glb",
+      "cut": "postrider",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "breeches"
+        ]
+      }
+    },
+    {
+      "file": "duster.glb",
+      "cut": "duster",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "outerFit": {
+        "waist": 1,
+        "room": 0.037,
+        "knee": 0.023,
+        "trail": 0.085
+      }
+    }
+  ]
+}

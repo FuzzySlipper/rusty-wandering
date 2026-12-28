@@ -1,0 +1,140 @@
+{
+  "id": "f_med_nrw",
+  "collar": "../../fitted-botanist/prepared/dress.glb",
+  "fits": [
+    {
+      "file": "hearth.glb",
+      "cut": "hearth",
+      "dyeParts": {
+        "outer": [
+          "poncho"
+        ],
+        "shirt": [
+          "robe"
+        ],
+        "legs": [
+          "boots"
+        ]
+      },
+      "skirt": {
+        "garment": "robe",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94,
+        "beltEase": 0.035,
+        "hemClearance": 0.073
+      }
+    },
+    {
+      "file": "pelisse.glb",
+      "cut": "pelisse",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94,
+        "hemClearance": -0.164,
+        "hemLift": 0.061,
+        "hemBlend": [
+          0.26,
+          0.38
+        ]
+      },
+      "outerFit": {
+        "waist": 1.049,
+        "room": 0.038,
+        "knee": 0.019,
+        "tuck": 0.105
+      }
+    },
+    {
+      "file": "stroll.glb",
+      "cut": "stroll",
+      "dyeParts": {
+        "outer": [
+          "cloak"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94,
+        "hemClearance": -0.121
+      }
+    },
+    {
+      "file": "mantle.glb",
+      "cut": "mantle",
+      "dyeParts": {
+        "outer": [
+          "poncho"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94,
+        "hemClearance": 0.108
+      },
+      "outerFit": {
+        "waist": 1.028,
+        "room": 0.055,
+        "knee": 0.006,
+        "shorten": 0.143
+      }
+    }
+  ]
+}

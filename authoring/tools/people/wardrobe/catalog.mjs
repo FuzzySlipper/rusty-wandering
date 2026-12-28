@@ -13,7 +13,9 @@ const garmentSlots = ["top", "bottom", "cloak"];
 export function fittedLooks(frame, cut) {
   return frame.faces.flatMap((face) =>
     (cut.kits ?? [null]).flatMap((kit) => {
-      const gear = [kit?.hat, kit?.glasses].filter(Boolean).map((id) => "gear/" + face.id + "-" + id + ".glb");
+      const gear = [kit?.hat, kit?.glasses, kit?.neck]
+        .filter(Boolean)
+        .map((id) => "gear/" + face.id + "-" + id + ".glb");
       if (kit?.carry) gear.push("gear/" + kit.carry + ".glb");
       return Object.keys(cut.dyes).map((dye) => {
         const key = [face.id, cut.id, dye, kit?.id].filter(Boolean);

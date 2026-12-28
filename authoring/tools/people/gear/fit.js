@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Vector3, MathUtils } from "three";
 import { open, asset, bind, joint, size, save } from "./part.js";
 import { harness } from "./straps.js";
+import { capelet } from "./capelet.js";
 const json = (path) => JSON.parse(readFileSync(path));
 function headwear(rig, item, face, spec) {
   const g = item.shape,
@@ -23,6 +24,20 @@ function headwear(rig, item, face, spec) {
   } else {
     const [width, height, depth] = spec.size,
       scale = face.scale;
+    // The short fur toque uses the rolled crown of the trapper cap. Trim
+    // the hanging tail before sizing, so it doesn't lower the brow line.
+    if (spec.trimBelow != null) {
+      const indices = g.index.array,
+        keep = [];
+      for (let i = 0; i < indices.length; i += 3) {
+        const tri = indices.subarray(i, i + 3);
+        if (tri.every((v) => g.attributes.position.getY(v) >= spec.trimBelow)) keep.push(...tri);
+      }
+      g.setIndex(keep);
+      for (let i = 0; i < g.attributes.position.count; i++) {
+        if (g.attributes.position.getY(i) < spec.trimBelow) g.attributes.position.setY(i, spec.trimBelow);
+      }
+    }
     size(g, [width * scale, height * scale, depth * scale]);
     const [pitch, yaw, roll] = spec.rotation.map(MathUtils.degToRad);
     g.rotateX(pitch).rotateY(yaw).rotateZ(roll);
@@ -31,19 +46,50 @@ function headwear(rig, item, face, spec) {
   bind(g, joint(rig, "head"));
 }
 
+// Pin the upper fold to the neck. Let the knot and hanging ends rest
+// on the chest, so speech and gaze never swing a scarf through the coat.
+function neckwear(rig, item, face, spec) {
+  const g = item.shape;
+  const [x, eyes, z] = rig.doc.nodes[0].extras.eyeAnchorRest;
+  const [pitch, yaw, roll] = spec.rotation.map(MathUtils.degToRad);
+  g.rotateX(pitch).rotateY(yaw).rotateZ(roll);
+  const dimensions = spec.size.map((n) => n * face.scale);
+  size(g, dimensions);
+  const [width, height] = dimensions;
+  const top = eyes - spec.belowEyes * face.scale;
+  const origin = z + spec.z * face.scale;
+  g.translate(x, top - height / 2, origin);
+  const pos = g.attributes.position;
+  const neck = joint(rig, "neck_01"),
+    chest = joint(rig, "spine_04");
+  bind(g, (i) => {
+    const lower = MathUtils.smoothstep(top - pos.getY(i), 0, height * 0.62);
+    const sides = MathUtils.smoothstep(Math.abs(pos.getX(i) - x), width * 0.26, width * 0.48);
+    const weight = (1 - lower) * (1 - sides) * 0.76;
+    pos.setZ(i, pos.getZ(i) + (spec.fall ?? 0) * lower * face.scale);
+    return [
+      [neck, weight],
+      [chest, 1 - weight],
+    ];
+  });
+}
+
 export function fit(people, source, outfits, dest, filter) {
   const plan = json(source),
     folder = join(people, "parahuman/overlay/wardrobe");
   const paths = new Map(json(join(folder, "index.json")).pieces.map((p) => [p.id, join(folder, p.file)]));
   const take = (id, tint) => asset(paths.get(id), tint);
   mkdirSync(dest, { recursive: true });
-  for (const [id, spec] of Object.entries(plan.headwear)) {
+  for (const [id, spec] of Object.entries({ ...plan.headwear, ...plan.neckwear })) {
     if (filter.length && !filter.includes(id)) continue;
     for (const who of spec.faces) {
       const rig = open(join(people, "fitted", who + "-portrait.glb"));
-      const item = take(id, spec.tint);
-      headwear(rig, item, plan.faces[who], spec);
-      save(join(dest, who + "-" + id + ".glb"), rig, [item]);
+      const item = take(spec.source ?? id, spec.tint);
+      const place = plan.neckwear?.[id] ? neckwear : headwear;
+      place(rig, item, plan.faces[who], spec);
+      const pieces = [item];
+      if (spec.capelet) pieces.push(capelet(rig, spec.capelet));
+      save(join(dest, who + "-" + id + ".glb"), rig, pieces);
     }
   }
   for (const [id, spec] of Object.entries(plan.carry)) {

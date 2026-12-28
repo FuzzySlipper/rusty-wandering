@@ -327,7 +327,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       ${join(
         kits,
         (kit) => `
-      ${kit ? `<div class="kit">${escape([kit.hat, kit.glasses, kit.carry].filter(Boolean).map(human).join(" · "))}</div>` : ""}
+      ${kit ? `<div class="kit">${escape([kit.hat, kit.glasses, kit.neck, kit.carry].filter(Boolean).map(human).join(" · "))}</div>` : ""}
       <div class="colours">${join(
         colours.filter((l) => l.kit?.id === kit?.id),
         (l) =>
@@ -493,7 +493,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       <p>Fabric &nbsp; ${escape(row.name)} · ${escape(human(row.dye))} · ${escape(row.fabric ?? "Original paint")}</p>
       ${
         row.kit
-          ? `<h4>Worn accessories</h4><p>${escape([row.kit.hat, row.kit.glasses, row.kit.carry].filter(Boolean).map(human).join(" · "))}</p>
+          ? `<h4>Worn accessories</h4><p>${escape([row.kit.hat, row.kit.glasses, row.kit.neck, row.kit.carry].filter(Boolean).map(human).join(" · "))}</p>
       <p>Try the same coat without accessories</p><pre>${escape(command({ ...row, recipe: row.recipe.split("/").slice(0, 3).join("/") + "/bare" }))}</pre>`
           : ""
       }

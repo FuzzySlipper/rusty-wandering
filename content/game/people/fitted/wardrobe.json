@@ -422,6 +422,102 @@
             "moss": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
             "russet": {"outer":[1.07,0.56,0.48],"shirt":[1.24,0.86,0.63],"legs":[0.46,0.55,0.6]}
           }
+        },
+        {
+          "id": "greatcoat", "mesh": "greatcoat.glb",
+          "ensemble": "gentry-greatcoat", "profiles": ["townsman-gentry"],
+          "kits": [
+            {"id":"town","hat":"stovepipe-hat","neck":"silk-cravat","glasses":"pince-nez-spectacles"},
+            {"id":"road","hat":"bowler-felt","neck":"oat-wool","carry":"greatcoat-pack","glasses":"round-spectacles"}
+          ],
+          "dyes": {
+            "charcoal": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "bottle": {"outer":[0.72,1.24,0.72],"shirt":[0.85,0.86,0.75],"legs":[0.6,0.78,0.82]}
+          }
+        },
+        {
+          "id": "capote", "mesh": "capote.glb",
+          "ensemble": "winter-capote-fur", "profiles": ["townsman-winter"],
+          "kits": [
+            {"id":"pack","hat":"fur-cap","neck":"berry-wool","carry":"capote-pack"},
+            {"id":"collar","hat":"knit-watchcap","neck":"fur-collar"}
+          ],
+          "dyes": {
+            "fjord": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "lichen": {"outer":[1.08,0.88,0.52],"shirt":[0.81,0.66,0.79],"legs":[1.12,0.82,0.82]}
+          }
+        },
+        {
+          "id": "woodsman", "mesh": "woodsman.glb",
+          "ensemble": "capote-blanket-woodsman", "profiles": ["townsman-woodsman"],
+          "kits": [
+            {"id":"trapline","hat":"coonskin-cap","neck":"oat-wool","carry":"woodsman-pack"},
+            {"id":"hearth","hat":"fur-cap","neck":"navy-wool"}
+          ],
+          "dyes": {
+            "oat": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "cedar": {"outer":[0.66,0.46,0.37],"shirt":[0.87,1.18,1.39],"legs":[0.77,0.64,0.89]}
+          }
+        },
+        {
+          "id": "shearling", "mesh": "shearling.glb",
+          "ensemble": "winter-sheepskin-jerkin", "profiles": ["townsman-winter"],
+          "kits": [
+            {"id":"pouch","hat":"knit-watchcap","neck":"fur-collar","carry":"shearling-bag"},
+            {"id":"snow","hat":"coonskin-cap","neck":"pine-kerchief"}
+          ],
+          "dyes": {
+            "saddle": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "smoke": {"outer":[0.51,0.66,0.76],"shirt":[0.45,1.04,1.25],"legs":[0.74,0.87,0.91]}
+          }
+        },
+        {
+          "id": "storm", "mesh": "storm.glb",
+          "ensemble": "storm-oilskin-boatman", "profiles": ["townsman-dockside"],
+          "kits": [
+            {"id":"watch","hat":"knit-watchcap","neck":"storm-cape"},
+            {"id":"crew","hat":"mariner-cap","neck":"storm-cape"}
+          ],
+          "dyes": {
+            "ochre": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "tar": {"outer":[0.62,0.66,0.86],"shirt":[1.04,0.94,0.65],"legs":[0.76,0.73,0.81]}
+          }
+        },
+        {
+          "id": "wayfarer", "mesh": "wayfarer.glb",
+          "ensemble": "cloaked-wayfarer", "profiles": ["explorer-male"],
+          "kits": [
+            {"id":"shelter","hat":"wide-brim-preacher","neck":"wayfarer-cape","carry":"wayfarer-pack"},
+            {"id":"pass","hat":"knit-watchcap","neck":"wayfarer-cape","carry":"wayfarer-pack","glasses":"round-spectacles"}
+          ],
+          "dyes": {
+            "moss": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "forest": {"outer":[0.66,0.82,0.71],"shirt":[0.8,0.72,1.08],"legs":[0.78,0.86,0.65]}
+          }
+        },
+        {
+          "id": "duster", "mesh": "duster.glb",
+          "ensemble": "oilskin-duster-rider", "profiles": ["explorer-rider"],
+          "kits": [
+            {"id":"pack","hat":"slouch-felt","neck":"rust-kerchief","carry":"duster-pack"},
+            {"id":"dispatch","hat":"wide-brim-preacher","neck":"pine-kerchief","carry":"duster-bag"}
+          ],
+          "dyes": {
+            "umber": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "bark": {"outer":[0.61,0.74,1.06],"shirt":[1.12,0.75,0.85],"legs":[0.85,0.86,0.67]}
+          }
+        },
+        {
+          "id": "postrider", "mesh": "postrider.glb",
+          "ensemble": "postrider-capelet", "profiles": ["explorer-rider"],
+          "kits": [
+            {"id":"mail","hat":"slouch-felt","neck":"rider-cape","carry":"postrider-pack"},
+            {"id":"station","hat":"wide-brim-preacher","neck":"rider-cape"}
+          ],
+          "dyes": {
+            "mire": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "clay": {"outer":[1.22,0.67,0.52],"shirt":[0.72,0.72,0.81],"legs":[0.62,0.73,0.66]}
+          }
         }
       ]
     },
@@ -684,6 +780,54 @@
           "dyes": {
             "fern": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
             "bluebell": {"outer":[0.59,0.75,1.32],"shirt":[1,0.86,0.7],"legs":[0.57,0.67,0.89]}
+          }
+        },
+        {
+          "id": "pelisse", "mesh": "pelisse.glb",
+          "ensemble": "parlor-pelisse", "profiles": ["townswoman-gentry"],
+          "kits": [
+            {"id":"fur","hat":"poke-bonnet","neck":"fur-collar","glasses":"round-spectacles"},
+            {"id":"promenade","hat":"ladies-riding-hat","neck":"oat-wool"}
+          ],
+          "dyes": {
+            "mulberry": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "slate": {"outer":[0.47,0.98,1.13],"shirt":[0.84,0.87,0.93],"legs":[0.7,1.12,0.92]}
+          }
+        },
+        {
+          "id": "hearth", "mesh": "hearth.glb",
+          "ensemble": "hearth-shawl-dress", "profiles": ["townswoman-working","townswoman-frontier"],
+          "kits": [
+            {"id":"fireside","hat":"knit-watchcap","neck":"berry-wool"},
+            {"id":"doorstep","hat":"sun-bonnet"}
+          ],
+          "dyes": {
+            "madder": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "juniper": {"outer":[0.53,0.8,1.18],"shirt":[1.14,0.5,0.72],"legs":[0.75,0.8,0.69]}
+          }
+        },
+        {
+          "id": "stroll", "mesh": "stroll.glb",
+          "ensemble": "shawl-stroll", "profiles": ["townswoman-merchant"],
+          "kits": [
+            {"id":"walk","hat":"poke-bonnet","neck":"walking-wrap"},
+            {"id":"reading","hat":"sun-bonnet","neck":"walking-wrap","glasses":"round-spectacles"}
+          ],
+          "dyes": {
+            "lake": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "harbour": {"outer":[0.54,0.83,1.055],"shirt":[0.97,0.76,0.66],"legs":[0.46,0.73,1.16]}
+          }
+        },
+        {
+          "id": "mantle", "mesh": "mantle.glb",
+          "ensemble": "carriage-mantle", "profiles": ["townswoman-gentry"],
+          "kits": [
+            {"id":"coach","hat":"sun-bonnet","neck":"oat-wool","glasses":"round-spectacles"},
+            {"id":"evening","hat":"poke-bonnet","neck":"berry-wool"}
+          ],
+          "dyes": {
+            "iris": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
+            "wine": {"outer":[1.38,0.59,0.63],"shirt":[0.9,1.07,1.12],"legs":[0.69,0.54,0.82]}
           }
         }
       ]

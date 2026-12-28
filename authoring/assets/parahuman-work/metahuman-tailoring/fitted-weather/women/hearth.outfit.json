@@ -1,0 +1,124 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.accentColor": "#543320",
+    "outfit.armor": "none",
+    "outfit.armorColor": "#9aa3af",
+    "outfit.belt": "none",
+    "outfit.bootCuffHeight": 0.03,
+    "outfit.bootFlare": 0.04,
+    "outfit.bootHeight": 0.38,
+    "outfit.bottom": "none",
+    "outfit.bottomColor": "#783718",
+    "outfit.cloak": "poncho",
+    "outfit.cloakColor": "#9b5233",
+    "outfit.fit": 0.58,
+    "outfit.fullness": 0.475,
+    "outfit.hemFlare": 0.148,
+    "outfit.hemLength": -0.143,
+    "outfit.neckDepth": 0.006,
+    "outfit.neckWidth": -0.018,
+    "outfit.neckline": "v-neck",
+    "outfit.shoeColor": "#553326",
+    "outfit.shoes": "button-boots",
+    "outfit.sleeveLength": 1,
+    "outfit.top": "robe",
+    "outfit.topColor": "#49665f",
+    "style.eyeColor": "#4c3526",
+    "style.facialHair": "none",
+    "style.hairBangs": "none",
+    "style.hairColor": "#442c21",
+    "style.hairLength": 1,
+    "style.hairPart": "left",
+    "style.hairStyle": "low-bun",
+    "style.hairVolume": 0.38,
+    "style.skinTone": "#c18b70",
+    "outfit.clothThickness": 2.8,
+    "outfit.buttons": "brass",
+    "outfit.breast": "single",
+    "outfit.lapels": "notched",
+    "outfit.facing": "self",
+    "outfit.pockets": "none",
+    "outfit.cuffs": "plain",
+    "outfit.outerThickness": 5.5,
+    "outfit.waistcoat": "none"
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 1157,
+    "dials": {
+      "contrast": 1.08,
+      "form": 0.91,
+      "breaks": 1.27,
+      "flush": 0.91,
+      "freckles": 0.67,
+      "age": 0.24,
+      "brows": 0.9,
+      "folds": 1.14,
+      "wear": 0.47,
+      "dirt": 0.1739
+    },
+    "garments": {
+      "poncho": {
+        "print": {
+          "motif": "tartan",
+          "size": 142,
+          "color": "#393d31",
+          "second": "#e5a453"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "all"
+            ],
+            "width": 18,
+            "inset": 0,
+            "color": "#462a24",
+            "second": "#deb976"
+          },
+          {
+            "motif": "lines",
+            "edges": [
+              "hem"
+            ],
+            "width": 38,
+            "inset": 22,
+            "color": "#602d1e",
+            "second": "#deb766"
+          }
+        ]
+      },
+      "bottom": {},
+      "top": {
+        "print": {
+          "motif": "sprig",
+          "size": 56,
+          "color": "#c8c3a1",
+          "second": "#3e4831"
+        },
+        "trims": [
+          {
+            "motif": "lines",
+            "edges": [
+              "hem"
+            ],
+            "width": 31,
+            "inset": 12,
+            "color": "#253335",
+            "second": "#cbb47b"
+          }
+        ]
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "wool",
+    "looseness": 0.7,
+    "layerClearanceMm": 8
+  }
+}

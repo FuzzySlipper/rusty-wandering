@@ -8,14 +8,15 @@ namespace CraftSurvive.Game.Modules.People;
 /// so one named palette can dye wool and tartan differently while keeping brass and skin intact.</summary>
 internal sealed record FittedFace(string Id, float Eyes, string Town, string Portrait);
 internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
-internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Carry)
+internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Neck, string? Carry)
 {
-    internal static readonly FittedKit Bare = new("bare", null, null, null);
+    internal static readonly FittedKit Bare = new("bare", null, null, null, null);
 
     internal IEnumerable<string> Pieces(string face)
     {
         if (Hat != null) yield return $"gear/{face}-{Hat}.glb";
         if (Glasses != null) yield return $"gear/{face}-{Glasses}.glb";
+        if (Neck != null) yield return $"gear/{face}-{Neck}.glb";
         if (Carry != null) yield return $"gear/{Carry}.glb";
     }
 }
@@ -38,7 +39,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
             e.TryGetProperty(field, out var value) ? value.GetString() : null;
         static FittedKit[] Kits(JsonElement cut) => cut.TryGetProperty("kits", out var kits)
             ? [.. kits.EnumerateArray().Select(k => new FittedKit(Text(k, "id"), Optional(k, "hat"),
-                Optional(k, "glasses"), Optional(k, "carry")))] : [];
+                Optional(k, "glasses"), Optional(k, "neck"), Optional(k, "carry")))] : [];
         static Color Tint(JsonElement e, string area)
         {
             JsonElement rgb = e.GetProperty(area);
@@ -158,8 +159,8 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
 /// and let the Engine evaluate the motion. Only the face has expression channels.</summary>
 internal sealed class FittedFigure : IDisposable
 {
-    // Head, clothing, hat, spectacles and one fitted harness.
-    internal const ulong Slots = 5;
+    // Head, clothing, hat, spectacles, neckwear and one fitted harness.
+    internal const ulong Slots = 6;
     private const string Idle = "Standing-Idle";
     private const string Walk = "Walk";
     private const double BlinkInterval = 3.91;

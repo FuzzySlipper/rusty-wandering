@@ -1,0 +1,675 @@
+{
+  "faces": {
+    "victor": {
+      "scale": 1,
+      "width": 0.151,
+      "nose": 0.044
+    },
+    "lorenzo": {
+      "scale": 1.025,
+      "width": 0.154,
+      "nose": 0.044
+    },
+    "vivian": {
+      "scale": 0.959,
+      "width": 0.137,
+      "nose": 0.038
+    }
+  },
+  "headwear": {
+    "coonskin-cap": {
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.246,
+        0.329,
+        0.288
+      ],
+      "rise": 0.052,
+      "z": -0.093,
+      "x": 0,
+      "rotation": [
+        -3,
+        0,
+        0
+      ],
+      "tint": [
+        1.12,
+        0.97,
+        0.84
+      ]
+    },
+    "fur-cap": {
+      "source": "coonskin-cap",
+      "trimBelow": -0.012,
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.246,
+        0.149,
+        0.267
+      ],
+      "rise": 0.108,
+      "x": 0,
+      "z": -0.089,
+      "rotation": [
+        -2,
+        0,
+        1
+      ],
+      "tint": [
+        0.51,
+        0.4,
+        0.35
+      ]
+    },
+    "knit-watchcap": {
+      "faces": [
+        "victor",
+        "lorenzo",
+        "vivian"
+      ],
+      "size": [
+        0.234,
+        0.18,
+        0.269
+      ],
+      "rise": 0.114,
+      "z": -0.085,
+      "x": 0,
+      "rotation": [
+        -1,
+        0,
+        0
+      ],
+      "tint": [
+        0.195,
+        0.323,
+        0.502
+      ]
+    },
+    "stovepipe-hat": {
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.301,
+        0.185,
+        0.336
+      ],
+      "rise": 0.152,
+      "z": -0.077,
+      "x": 0,
+      "rotation": [
+        -1,
+        0,
+        1
+      ],
+      "tint": [
+        0.12,
+        0.097,
+        0.093
+      ]
+    },
+    "sun-bonnet": {
+      "faces": [
+        "vivian"
+      ],
+      "size": [
+        0.297,
+        0.267,
+        0.329
+      ],
+      "rise": 0.04,
+      "z": -0.055,
+      "x": 0,
+      "rotation": [
+        5,
+        -4,
+        -1
+      ],
+      "tint": [
+        0.814,
+        0.56,
+        0.31
+      ]
+    },
+    "wide-brim-preacher": {
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.358,
+        0.172,
+        0.398
+      ],
+      "rise": 0.119,
+      "z": -0.078,
+      "x": 0,
+      "rotation": [
+        -5,
+        0,
+        -2
+      ],
+      "tint": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "neckwear": {
+    "berry-wool": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "victor",
+        "lorenzo",
+        "vivian"
+      ],
+      "size": [
+        0.254,
+        0.214,
+        0.3
+      ],
+      "belowEyes": 0.09,
+      "z": -0.072,
+      "rotation": [
+        -65,
+        -4,
+        -3
+      ],
+      "tint": [
+        1.04,
+        0.31,
+        0.245
+      ],
+      "fall": 0.024
+    },
+    "oat-wool": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "victor",
+        "lorenzo",
+        "vivian"
+      ],
+      "size": [
+        0.246,
+        0.203,
+        0.283
+      ],
+      "belowEyes": 0.091,
+      "z": -0.068,
+      "rotation": [
+        -66,
+        5,
+        2
+      ],
+      "tint": [
+        1.17,
+        1.1,
+        1.05
+      ],
+      "fall": 0.019
+    },
+    "rust-kerchief": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042
+    },
+    "fur-collar": {
+      "source": "fur-trapper-mantle",
+      "faces": [
+        "victor",
+        "lorenzo",
+        "vivian"
+      ],
+      "size": [
+        0.487,
+        0.201,
+        0.335
+      ],
+      "belowEyes": 0.091,
+      "z": -0.072,
+      "rotation": [
+        -1,
+        0,
+        0
+      ],
+      "tint": [
+        1.18,
+        1.04,
+        0.87
+      ],
+      "fall": 0.005
+    },
+    "silk-cravat": {
+      "source": "silk-cravat",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.196,
+        0.157,
+        0.223
+      ],
+      "belowEyes": 0.096,
+      "z": -0.066,
+      "rotation": [
+        -2,
+        21,
+        0
+      ],
+      "tint": [
+        0.68,
+        0.35,
+        0.14
+      ],
+      "fall": 0.024
+    },
+    "navy-wool": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.264,
+        0.214,
+        0.29
+      ],
+      "belowEyes": 0.091,
+      "z": -0.069,
+      "rotation": [
+        -65,
+        3,
+        -2
+      ],
+      "tint": [
+        0.21,
+        0.57,
+        0.96
+      ],
+      "fall": 0.019
+    },
+    "pine-kerchief": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.243,
+        0.217,
+        0.264
+      ],
+      "belowEyes": 0.099,
+      "z": -0.068,
+      "rotation": [
+        1,
+        0,
+        2
+      ],
+      "tint": [
+        0.082,
+        0.202,
+        0.144
+      ],
+      "fall": 0.038
+    },
+    "storm-cape": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.264,
+        0.214,
+        0.29
+      ],
+      "belowEyes": 0.091,
+      "z": -0.069,
+      "rotation": [
+        -65,
+        3,
+        -2
+      ],
+      "tint": [
+        0.21,
+        0.57,
+        0.96
+      ],
+      "fall": 0.019,
+      "capelet": {
+        "height": 1.507,
+        "width": 0.303,
+        "fall": 0.239,
+        "back": 0.216,
+        "load": 0.078,
+        "color": [
+          166,
+          119,
+          53
+        ],
+        "braid": [
+          242,
+          191,
+          103
+        ]
+      }
+    },
+    "wayfarer-cape": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042,
+      "capelet": {
+        "height": 1.507,
+        "width": 0.318,
+        "fall": 0.221,
+        "back": 0.263,
+        "load": 0.259,
+        "color": [
+          69,
+          83,
+          48
+        ],
+        "braid": [
+          217,
+          169,
+          93
+        ]
+      }
+    },
+    "rider-cape": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "victor",
+        "lorenzo"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042,
+      "capelet": {
+        "height": 1.524,
+        "width": 0.321,
+        "fall": 0.228,
+        "back": 0.16,
+        "load": 0.01,
+        "color": [
+          79,
+          73,
+          45
+        ],
+        "braid": [
+          182,
+          124,
+          55
+        ]
+      }
+    },
+    "walking-wrap": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "vivian"
+      ],
+      "size": [
+        0.246,
+        0.203,
+        0.283
+      ],
+      "belowEyes": 0.091,
+      "z": -0.068,
+      "rotation": [
+        -66,
+        5,
+        2
+      ],
+      "tint": [
+        1.17,
+        1.1,
+        1.05
+      ],
+      "fall": 0.019,
+      "capelet": {
+        "height": 1.371,
+        "width": 0.273,
+        "fall": 0.219,
+        "back": 0.193,
+        "load": 0.052,
+        "color": [
+          61,
+          89,
+          112
+        ],
+        "braid": [
+          232,
+          189,
+          122
+        ]
+      }
+    }
+  },
+  "carry": {
+    "capote-pack": {
+      "cut": "capote",
+      "pack": true,
+      "width": 0.044,
+      "leather": [
+        0.154,
+        0.062,
+        0.028
+      ],
+      "centre": [
+        1.268,
+        -0.207
+      ],
+      "scale": 0.965,
+      "covered": false
+    },
+    "greatcoat-pack": {
+      "cut": "greatcoat",
+      "pack": true,
+      "width": 0.044,
+      "leather": [
+        0.154,
+        0.062,
+        0.028
+      ],
+      "centre": [
+        1.273,
+        -0.215
+      ],
+      "scale": 0.985,
+      "covered": false
+    },
+    "woodsman-pack": {
+      "cut": "woodsman",
+      "pack": true,
+      "width": 0.044,
+      "leather": [
+        0.154,
+        0.062,
+        0.028
+      ],
+      "centre": [
+        1.278,
+        -0.21
+      ],
+      "scale": 0.95,
+      "covered": false
+    },
+    "postrider-pack": {
+      "cut": "postrider",
+      "pack": true,
+      "width": 0.044,
+      "leather": [
+        0.154,
+        0.062,
+        0.028
+      ],
+      "centre": [
+        1.171,
+        -0.18
+      ],
+      "scale": 0.86,
+      "covered": false
+    },
+    "duster-pack": {
+      "cut": "duster",
+      "pack": true,
+      "width": 0.044,
+      "leather": [
+        0.154,
+        0.062,
+        0.028
+      ],
+      "centre": [
+        1.272,
+        -0.231
+      ],
+      "scale": 0.938,
+      "covered": false
+    },
+    "wayfarer-pack": {
+      "cut": "wayfarer",
+      "pack": true,
+      "width": 0.044,
+      "leather": [
+        0.154,
+        0.062,
+        0.028
+      ],
+      "centre": [
+        1.191,
+        -0.168
+      ],
+      "scale": 0.774,
+      "covered": true
+    },
+    "duster-bag": {
+      "cut": "duster",
+      "centre": [
+        0.071,
+        0.963,
+        -0.249
+      ],
+      "turn": 179,
+      "size": [
+        0.212,
+        0.204,
+        0.077
+      ],
+      "width": 0.041,
+      "leather": [
+        0.142,
+        0.056,
+        0.023
+      ],
+      "swing": {
+        "peak": 0.266,
+        "span": 0.262,
+        "travel": [
+          -0.021,
+          0.008,
+          -0.049
+        ]
+      }
+    },
+    "shearling-bag": {
+      "cut": "shearling",
+      "centre": [
+        0.074,
+        0.949,
+        -0.202
+      ],
+      "turn": 174,
+      "size": [
+        0.163,
+        0.15,
+        0.06
+      ],
+      "width": 0.039,
+      "leather": [
+        0.085,
+        0.038,
+        0.021
+      ],
+      "tint": [
+        0.64,
+        0.62,
+        0.58
+      ],
+      "swing": {
+        "peak": 0.266,
+        "span": 0.262,
+        "travel": [
+          -0.021,
+          0.008,
+          -0.049
+        ]
+      }
+    }
+  }
+}

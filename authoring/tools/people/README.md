@@ -128,6 +128,38 @@ field for another set, such as `craft.people.fit victor/surveyor/moss/pack inn`,
 `/bare` to see the same coat without equipment. The town trial rolls the kit independently
 of the dye and identity. In **Fabrics & dyes**, each set gets a separate row.
 
+### Weather and travel
+
+Use the same export sequence with `src=authoring/assets/parahuman-work/metahuman-tailoring/fitted-weather`.
+To start from the patterns, extract its `Preparation.zip` in an empty directory and run
+`bash prepare-weather.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio`.
+
+The body layers settle together. For a back cloak, `cape.mjs` seats the Studio sector on
+the shoulders before the brush pass. Its `cape` settings give the length, shoulder width
+per side, depth of the back, edge return and any extra depth over a load in metres. Match
+that depth to the rucksack. A `covered` harness follows the shirt underneath the cloak.
+Other harnesses follow the outer coat. Their `centre` is the pair of vertical and forward
+coordinates in the bind pose and `scale` sizes the roll and moves the two strap ends with it.
+
+For a long outer layer, `outerFit` applies to the actual reduced garment. `coat.mjs`
+allows `room` around the garment below, with additional `knee` clearance. `trail`
+gives a long back panel a continuous weight transition between the two legs. A pelisse
+shares the skirt's gait. `tuck` draws in both layers near the wrists by a fraction of
+their width. `shorten` raises the fall of a mantle in metres. On a skirt, use
+`hemClearance` to move a deep fold out of the path of the moving calf, positive
+toward the front or negative toward the back. `hemLift` raises the bottom edge.
+Both specify distances in metres. The two heights in `hemBlend` fade the adjustment
+out below a long coat so the skirt stays inside its hem. Check the side, front
+opening, boot heels and trailing calf through a full stride after changing these values.
+
+For a scarf, kerchief, cravat or shoulder layer set the kit's `neck` field to an entry
+in `gear.json` under `neckwear`. These pieces are fitted per face. After rotation and
+sizing, `belowEyes` places the upper fold, `z` places its centre relative to the eye
+anchor and `fall` offsets the loose ends toward the front. An optional `capelet`
+adds a separate outer panel with an open throat. Compare the hat crown, scarf and mouth
+in live dialogue, for example `craft.people.fit victor/capote/fjord/pack inn` and
+`craft.people.fit victor/capote/fjord/bare inn`.
+
 ### Fabric variants
 
 For everyday clothing, pass `fitted-everyday/men` and `fitted-everyday/women` separately

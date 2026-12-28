@@ -397,6 +397,15 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         "switching the bag or taking off the kit preserves the survey coat");
     Check.That(body.Resolve(TestWorldSeed, "victor", "reefer", "sea", "pack") == null,
         "a harness can only be worn over a compatible coat");
+    var traveller = body.Resolve(TestWorldSeed, "victor", "wayfarer", "moss", "pass")!;
+    Check.That(traveller.Kit!.Pieces(traveller.Face.Id).SequenceEqual(new[]
+    {
+        "gear/victor-knit-watchcap.glb", "gear/victor-round-spectacles.glb",
+        "gear/victor-wayfarer-cape.glb", "gear/wayfarer-pack.glb"
+    }), "the covered pack, cape, glasses and winter hat share a single recipe");
+    var winter = body.Resolve(TestWorldSeed, "lorenzo", "capote", "fjord", "pack")!;
+    Check.That(winter.Kit!.Neck == "berry-wool" && winter.Kit.Pieces(winter.Face.Id).Contains("gear/lorenzo-berry-wool.glb"),
+        "neckwear is fitted to the chosen face");
     foreach (var frame in frames)
     foreach (var cut in frame.Outfits)
     foreach (var kit in cut.Kits)

@@ -3,7 +3,8 @@
 import { readFileSync as read, writeFileSync as write, mkdirSync as mkdir } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { coveredThighs, fitSkirt, fitApron, updateBounds } from "./skirt.mjs";
+import { coveredThighs, fitSkirt, fitHem, fitApron, updateBounds } from "./skirt.mjs";
+import { fitOuter } from "./coat.mjs";
 const [studioDir, sourceDir, outputDir] = process.argv.slice(2).map((p) => resolve(p));
 const plan = JSON.parse(read(join(sourceDir, "frame.json")));
 const s = studioDir,
@@ -245,7 +246,7 @@ async function fabricAtlas(input, options, base, { id, maps }) {
 }
 const dir = outputDir;
 mkdir(dir, { recursive: true });
-for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, fabrics = [] } of plan.fits) {
+for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, outerFit, fabrics = [] } of plan.fits) {
   const path = join(sourceDir, file);
   const zones = new Map();
   slots.forEach((slot, i) => {
@@ -356,7 +357,9 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, fabrics 
       if (apron) {
         fitApron(src.mesh("garment.apron"), g, out, batches, { ...plan.apron, ...apron }, skirt);
       }
-      if (skirt || apron) updateBounds(g, out);
+      if (outerFit) fitOuter(g, out, batches, outerFit, skirt);
+      if (skirt?.hemClearance) fitHem(out, batches[zones.get("garment." + skirt.garment)], skirt);
+      if (skirt || apron || outerFit) updateBounds(g, out);
       // Material slot order is the contract with FittedFigure.
       const materials = slots.map((name) => ({
         ...structuredClone(g.j.materials[0]),

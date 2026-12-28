@@ -77,6 +77,32 @@ export function fitSkirt(source, mesh, cloth, belt, fit) {
   }
 }
 
+// A deep pleat can settle between the calves. Once the skirt has its walk
+// weights, ease that fold toward the front or back as a continuous sheet.
+// Keep the side folds and the waistband, and fade the extra room at the knee.
+export function fitHem(mesh, cloth, { hemClearance, hemLift = 0, hemBlend = [0.3, 0.51] }) {
+  const pos = mesh.POSITION;
+  const ease = (from, to, v) => smooth(clamp((v - from) / (to - from)));
+  const [low, high] = hemBlend;
+  for (const i of new Set(cloth)) {
+    const p = 3 * i;
+    const x = pos[p],
+      y = pos[p + 1],
+      z = pos[p + 2];
+    const lower = 1 - ease(low, high, y);
+    if (!lower) continue;
+    const centre = 1 - ease(0.098, 0.257, Math.abs(x));
+    const depth = Math.sign(hemClearance) * z;
+    const fold = hemClearance > 0 ? ease(-0.05, 0.04, depth) : ease(-0.184, -0.04, depth);
+    // The outer folds already clear the boots. Move them less as the
+    // distance increases, without reversing the order of adjacent pleats.
+    const falloff = 1 / (1 + (Math.max(0, depth - 0.036) / 0.178) ** 2);
+    pos[p] *= 1 + 0.058 * lower;
+    pos[p + 1] += hemLift * (1 - ease(0.14, 0.35, y));
+    pos[p + 2] += hemClearance * lower * centre * fold * falloff;
+  }
+}
+
 // Studio's apron uses three UV islands. Recover the island from the source,
 // before the light copy rearranges the atlas. The neck loop stays on the torso.
 const band = { start: 0.56, end: 0.68, neck: 0.74, centre: 0.62, along: 0.08, length: 0.84 };

@@ -1,0 +1,119 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.top": "shirt",
+    "outfit.neckline": "folded",
+    "outfit.neckDepth": 0.006,
+    "outfit.neckWidth": 0.004,
+    "outfit.hemLength": -0.028,
+    "outfit.sleeveLength": 1.028,
+    "outfit.hemFlare": 0.018,
+    "outfit.bottom": "trousers",
+    "outfit.armor": "none",
+    "outfit.belt": "none",
+    "outfit.cloak": "waistcoat",
+    "outfit.shoes": "tall-boots",
+    "outfit.topColor": "#9a4332",
+    "outfit.bottomColor": "#65543e",
+    "outfit.shoeColor": "#403128",
+    "outfit.accentColor": "#37271d",
+    "outfit.bootHeight": 1.032,
+    "outfit.bootCuffHeight": 0.068,
+    "outfit.bootFlare": 0.053,
+    "outfit.fit": 0.58,
+    "outfit.fullness": 0.88,
+    "style.skinTone": "#bd815f",
+    "style.eyeColor": "#536052",
+    "style.hairStyle": "side-parted",
+    "style.hairColor": "#48342a",
+    "style.facialHair": "none",
+    "outfit.buttons": "horn",
+    "outfit.lapels": "shawl",
+    "outfit.facing": "self",
+    "outfit.cuffs": "plain",
+    "outfit.breast": "single",
+    "outfit.pockets": "flaps",
+    "outfit.clothThickness": 2,
+    "outfit.outerThickness": 13.5,
+    "outfit.cloakColor": "#805034",
+    "outfit.trouserLegs": "tucked",
+    "style.hairRecede": 0.32,
+    "style.hairVolume": 0.48,
+    "outfit.waistcoat": "none",
+    "outfit.waistcoatLapels": "none",
+    "outfit.waistcoatButtons": "brass",
+    "outfit.waistcoatColor": "#754432"
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 1155,
+    "dials": {
+      "contrast": 1.08,
+      "form": 0.91,
+      "breaks": 1.27,
+      "flush": 0.8,
+      "freckles": 0.2,
+      "age": 1.05,
+      "brows": 0.85,
+      "stubble": 0.5,
+      "folds": 1.14,
+      "wear": 0.68,
+      "dirt": 0.2516
+    },
+    "garments": {
+      "waistcoat": {
+        "trims": [
+          {
+            "motif": "fur",
+            "edges": [
+              "lapel",
+              "front",
+              "hem"
+            ],
+            "width": 45,
+            "inset": 0,
+            "color": "#ddc797",
+            "second": "#fde1bf"
+          },
+          {
+            "motif": "stitch",
+            "edges": [
+              "pocket",
+              "front",
+              "hem"
+            ],
+            "width": 12,
+            "inset": 41,
+            "color": "#412c23",
+            "second": "#e8ceb3"
+          }
+        ]
+      },
+      "bottom": {
+        "print": {
+          "motif": "tweed",
+          "size": 25,
+          "color": "#53412e",
+          "second": "#927349"
+        }
+      },
+      "top": {
+        "print": {
+          "motif": "tartan",
+          "size": 105,
+          "color": "#273831",
+          "second": "#d7a460"
+        }
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "wool",
+    "looseness": 0.625,
+    "layerClearanceMm": 8
+  }
+}

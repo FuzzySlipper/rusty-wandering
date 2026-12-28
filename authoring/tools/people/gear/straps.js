@@ -41,8 +41,8 @@ const grain = leatherGrain();
 
 // Include the lapel and trim in the envelope. Exclude the sleeves so the strap
 // cannot follow an arm instead of lying on the chest as the arm swings.
-function surfaceOf(rig) {
-  const g = geometry(rig, rig.doc.meshes[0].primitives[1]);
+function surfaceOf(rig, layer) {
+  const g = geometry(rig, rig.doc.meshes[0].primitives[layer]);
   const { position, bones, weights } = g.attributes;
   const names = rig.doc.skins[0].joints.map((n) => rig.doc.nodes[n].name);
   const coat = [];
@@ -207,12 +207,16 @@ function pack(rig, spec, take, coat) {
   }
   bag.shape.setIndex(keep);
   size(bag.shape, [0.312, 0.424, 0.362]);
-  bag.shape.rotateY(Math.PI).translate(0, 1.283, -0.199);
+  // A travel cloak covers a compact roll lower on the back. Keep the
+  // straps on the inner garment and both pairs of ends on the pack.
+  const scale = spec.scale ?? 1;
+  const [y, z] = spec.centre ?? [1.283, -0.199];
+  bag.shape.scale(scale, scale, scale).rotateY(Math.PI).translate(0, y, z);
   bind(bag.shape, bone);
   // Back the openings under the removed loops with a dark canvas lining.
   const lining = new CapsuleGeometry(1, 1.4, 5, 18);
   size(lining, [0.26, 0.323, 0.166]);
-  lining.translate(0, 1.235, -0.267);
+  lining.scale(scale, scale, scale).translate(0, y - 0.048 * scale, z - 0.068 * scale);
   bind(lining, bone);
   const items = [bag, { shape: lining, material: surface("Canvas lining", [0.083, 0.052, 0.019]) }],
     leather = surface("Waxed leather", spec.leather);
@@ -229,6 +233,11 @@ function pack(rig, spec, take, coat) {
       [0.182, 1.128, -0.161, 0.63, 0, -0.78],
       [0.122, 1.135, -0.243, 0, 0, -1],
     ];
+    for (const q of [guide[0], guide.at(-1)]) {
+      q[0] *= scale;
+      q[1] = y + (q[1] - 1.283) * scale;
+      q[2] = z + (q[2] + 0.199) * scale;
+    }
     for (let q of guide) {
       q[0] *= side;
       q[3] *= side;
@@ -239,6 +248,6 @@ function pack(rig, spec, take, coat) {
 }
 
 export function harness(rig, spec, take) {
-  const coat = surfaceOf(rig);
+  const coat = surfaceOf(rig, spec.covered ? 2 : 1);
   return spec.pack ? pack(rig, spec, take, coat) : satchel(rig, spec, take, coat);
 }

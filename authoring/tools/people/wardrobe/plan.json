@@ -1,5 +1,17 @@
 {
   "startingFits": {
+    "greatcoat": {"label":"Greatcoat","recipe":"lorenzo/greatcoat/charcoal/town"},
+    "pelisse": {"label":"Fur-trimmed pelisse","recipe":"vivian/pelisse/mulberry/fur"},
+    "capote": {"label":"Winter capote","recipe":"victor/capote/fjord/pack"},
+    "woodsman": {"label":"Blanket capote","recipe":"lorenzo/woodsman/oat/trapline"},
+    "shearling": {"label":"Sheepskin jerkin","recipe":"victor/shearling/saddle/pouch"},
+    "hearth": {"label":"Hearth shawl","recipe":"vivian/hearth/madder/fireside"},
+    "stroll": {"label":"Walking shawl","recipe":"vivian/stroll/lake/walk"},
+    "mantle": {"label":"Carriage mantle","recipe":"vivian/mantle/iris/coach"},
+    "storm": {"label":"Storm oilskin","recipe":"victor/storm/ochre/watch"},
+    "wayfarer": {"label":"Cloaked wayfarer","recipe":"victor/wayfarer/moss/shelter"},
+    "duster": {"label":"Oilskin rider","recipe":"lorenzo/duster/umber/pack"},
+    "postrider": {"label":"Postrider","recipe":"lorenzo/postrider/mire/mail"},
     "reefer": {"label":"Quay reefer","recipe":"victor/reefer/sea/mariner"},
     "warden": {"label":"Harbour warden","recipe":"lorenzo/warden/navy/duty"},
     "merchant": {"label":"Merchant","recipe":"lorenzo/merchant/chestnut/office"},
@@ -67,6 +79,13 @@
     },
     {
       "name": "Weather and travel",
+      "proofs": [
+        ["Weather and travel","parahuman-work/metahuman-tailoring/fitted-weather/Weather.png"],
+        ["Hats and scarves","parahuman-work/metahuman-tailoring/fitted-weather/Portraits.png"],
+        ["Pack details","parahuman-work/metahuman-tailoring/fitted-weather/Packs.png"],
+        ["Under the cloak","parahuman-work/metahuman-tailoring/fitted-weather/Layers.png"],
+        ["Packs in motion","parahuman-work/metahuman-tailoring/fitted-weather/Walking.mp4"]
+      ],
       "goal": "Save the longest or most layered fits for the last pass. Exercise shoulders, packs, crossing legs and trailing hems in motion. Keep the poncho sources available for a separate decision."
     }
   ],
