@@ -102,6 +102,29 @@ test("the outfits CSV preserves commas, quotes, newlines and absent fields", () 
   assert.equal(csv([["a,b", 'say "hi"', undefined, "more\nlines"]]), '"a,b","say ""hi""","","more\nlines"\r\n');
 });
 
+test("each jacket uses the wearer's head fittings and the coat's own harness", () => {
+  const model = catalog(source, []);
+  const shots = new Set();
+  for (const row of model.outfits.filter((o) => o.pass === 3)) {
+    assert.ok(row.fitted.length, row.id);
+    for (const cut of model.fits.filter((f) => f.ensemble === row.id)) {
+      const faces = source.frames.find((f) => f.id === cut.frame).faces;
+      assert.equal(cut.looks.length, faces.length * cut.kits.length * Object.keys(cut.dyes).length);
+      for (const look of cut.looks) {
+        assert.ok(!shots.has(look.photo), look.photo);
+        shots.add(look.photo);
+        assert.ok(look.recipe.endsWith("/" + look.kit.id));
+        assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.hat + ".glb"));
+        if (look.kit.glasses) assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.glasses + ".glb"));
+        if (look.kit.carry) assert.ok(look.gear.includes("gear/" + look.kit.carry + ".glb"));
+      }
+    }
+  }
+  const surveyor = model.fits.find((f) => f.id === "surveyor");
+  assert.ok(surveyor.looks.some((l) => l.kit.carry === "field-pack"));
+  assert.ok(surveyor.looks.some((l) => l.kit.carry === "survey-bag"));
+});
+
 test("everyday fabrics preserve the original ensembles and share the settled garment across dyes", () => {
   const model = catalog(source, []);
   const everyday = model.outfits.filter((o) => o.pass === 2);

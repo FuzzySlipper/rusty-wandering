@@ -168,7 +168,8 @@ export function mountWardrobe(root, db, photos, host = {}) {
     r.frame,
     r.mesh,
     r.ensemble,
-    r.looks?.map((l) => l.recipe),
+    r.kit && Object.values(r.kit),
+    r.looks?.map((l) => [l.recipe, l.gear]),
     r.brief,
     r.tags,
     r.profiles,
@@ -296,7 +297,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       : section === "cuts"
         ? dims(row)
         : section === "fits"
-          ? human(row.face) + " · " + human(row.dye)
+          ? [row.face, row.dye, row.kit?.id].filter(Boolean).map(human).join(" · ")
           : section === "studies"
             ? group(row.group)?.name
             : (group(row.group)?.name ?? "Unassigned");
@@ -320,15 +321,21 @@ export function mountWardrobe(root, db, photos, host = {}) {
   function fabricRow(row) {
     const face = filters.face || row.looks[0].face;
     const colours = row.looks.filter((l) => l.face === face);
+    const kits = row.kits ?? [null];
     return `<section class="clothRow">
       <div><h4>${escape(row.name)}</h4><small>${escape(human(face))} · ${escape(human(row.mesh.replace(".glb", "")))} cut</small></div>
+      ${join(
+        kits,
+        (kit) => `
+      ${kit ? `<div class="kit">${escape([kit.hat, kit.glasses, kit.carry].filter(Boolean).map(human).join(" · "))}</div>` : ""}
       <div class="colours">${join(
-        colours,
+        colours.filter((l) => l.kit?.id === kit?.id),
         (l) =>
           `<button data-key="fits/${escape(l.recipe)}" title="${escape(l.recipe)}">
           <span class="tile">${pic(l.photo + (back ? "-back" : ""), l.recipe)}</span>${escape(human(l.dye))}
         </button>`
-      )}</div>
+      )}</div>`
+      )}
     </section>`;
   }
   function proofLinks(pass) {
@@ -484,6 +491,12 @@ export function mountWardrobe(root, db, photos, host = {}) {
       <p>Town head &nbsp; <code>${escape(row.town)}</code></p><p>Portrait head &nbsp; <code>${escape(row.portrait)}</code></p>
       <p>Shared clothes &nbsp; <code>${escape(row.mesh)}</code></p>
       <p>Fabric &nbsp; ${escape(row.name)} · ${escape(human(row.dye))} · ${escape(row.fabric ?? "Original paint")}</p>
+      ${
+        row.kit
+          ? `<h4>Worn accessories</h4><p>${escape([row.kit.hat, row.kit.glasses, row.kit.carry].filter(Boolean).map(human).join(" · "))}</p>
+      <p>Try the same coat without accessories</p><pre>${escape(command({ ...row, recipe: row.recipe.split("/").slice(0, 3).join("/") + "/bare" }))}</pre>`
+          : ""
+      }
       <button class="link" data-section="fabrics" data-mesh="${escape(row.mesh)}" data-face="${escape(row.face)}">Compare on ${escape(human(row.face))} →</button>
       <details><summary>Material multipliers</summary><pre>${escape(JSON.stringify(row.factors, null, 2))}</pre></details>
       <h4>Eligible profiles</h4>${profileButtons(row.profiles)}

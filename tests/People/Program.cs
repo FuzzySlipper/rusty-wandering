@@ -389,6 +389,24 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     var dayPrints = botanist.Outfits.Where(c => c.Ensemble == "parlor-day-dress").ToArray();
     Check.That(dayPrints.Select(c => c.Mesh).Distinct().Count() == 1 &&
         dayPrints.Select(c => c.Fabric).Distinct().Count() >= 4, "four day-dress fabrics share a single mesh");
+    var satchel = body.Resolve(TestWorldSeed, "victor", "surveyor", "moss")!;
+    var pack = body.Resolve(TestWorldSeed, "victor", "surveyor", "moss", "pack")!;
+    var bare = body.Resolve(TestWorldSeed, "victor", "surveyor", "moss", "bare")!;
+    Check.That(satchel.Key == "victor/surveyor/moss/satchel" && pack.Kit?.Carry == "field-pack" &&
+        satchel.Cut == pack.Cut && pack.Cut == bare.Cut && !bare.Kit!.Pieces(bare.Face.Id).Any(),
+        "switching the bag or taking off the kit preserves the survey coat");
+    Check.That(body.Resolve(TestWorldSeed, "victor", "reefer", "sea", "pack") == null,
+        "a harness can only be worn over a compatible coat");
+    foreach (var frame in frames)
+    foreach (var cut in frame.Outfits)
+    foreach (var kit in cut.Kits)
+    foreach (var face in frame.Faces)
+    {
+        var pieces = kit.Pieces(face.Id).ToArray();
+        Check.That((ulong)pieces.Length + 2 <= FittedFigure.Slots, "accessories stay in their resident's ID range");
+        foreach (string piece in pieces)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + piece), $"missing accessory {piece}");
+    }
     Check.That(frames.All(frame => frame.Resolve(TestWorldSeed, "vivian", "tartan", "hearth") == null &&
         frame.Resolve(TestWorldSeed, "victor", "dress", "field") == null), "a cut cannot cross frames");
     foreach (string part in parts)
@@ -2704,13 +2722,15 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         foreach (FittedFace face in bodyFrame.Faces)
         foreach (FittedCut cut in bodyFrame.Outfits)
         foreach (FittedDye dye in cut.Dyes)
+        foreach (var kit in cut.Kits.Select(k => k.Id).DefaultIfEmpty())
         {
-            FittedLook selected = bodyFrame.Resolve(innKeeper.RecipeSeed, face.Id, cut.Id, dye.Id)!;
+            FittedLook selected = bodyFrame.Resolve(innKeeper.RecipeSeed, face.Id, cut.Id, dye.Id, kit)!;
             presence.Fittings.Assigned[innKeeper.Id] = selected;
             portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
             Check.Equal($"fitted:{selected.Key}:talk", portraitView.Readout, "the portrait uses the wearer's recipe");
             AppearanceFact[] fitted = portraitView.Facts();
-            Check.Equal(2, fitted.Length, "a close-up head and the original outfit share the viewport");
+            Check.Equal(2 + (selected.Kit?.Pieces(face.Id).Count() ?? 0), fitted.Length,
+                "the portrait keeps the same clothes, headwear, glasses and carried gear");
             engine.Graphics.PublishSnapshot(fitted);
             portraitView.AfterAppearanceSnapshot(presence, 0.1);
         }

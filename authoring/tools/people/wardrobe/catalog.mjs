@@ -7,6 +7,30 @@ const unique = (items) => [...new Set(items.filter(Boolean))];
 const fields = (item) => Object.entries(item ?? {});
 const variants = (recipes, field) => unique(recipes.flatMap((r) => Object.values(r[field] ?? {})));
 const garmentSlots = ["top", "bottom", "cloak"];
+
+// Keep both the browser recipe and the files used by its photograph together.
+// Headwear follows a face, while a bag is fitted to one settled coat.
+export function fittedLooks(frame, cut) {
+  return frame.faces.flatMap((face) =>
+    (cut.kits ?? [null]).flatMap((kit) => {
+      const gear = [kit?.hat, kit?.glasses].filter(Boolean).map((id) => "gear/" + face.id + "-" + id + ".glb");
+      if (kit?.carry) gear.push("gear/" + kit.carry + ".glb");
+      return Object.keys(cut.dyes).map((dye) => {
+        const key = [face.id, cut.id, dye, kit?.id].filter(Boolean);
+        return {
+          face: face.id,
+          dye,
+          town: face.town,
+          portrait: face.portrait,
+          kit,
+          gear,
+          photo: "fit-" + key.join("-"),
+          recipe: key.join("/"),
+        };
+      });
+    })
+  );
+}
 const words = (id) =>
   id
     .replace(/^wy[_-]/, "")
@@ -61,16 +85,7 @@ export function catalog(source, records) {
       ...cut,
       frame: frame.id,
       gender: frame.gender,
-      looks: frame.faces.flatMap((face) =>
-        Object.keys(cut.dyes).map((dye) => ({
-          face: face.id,
-          dye,
-          town: face.town,
-          portrait: face.portrait,
-          photo: ["fit", face.id, cut.id, dye].join("-"),
-          recipe: [face.id, cut.id, dye].join("/"),
-        }))
-      ),
+      looks: fittedLooks(frame, cut),
     }))
   );
 

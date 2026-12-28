@@ -2,6 +2,7 @@ import { readFileSync as read, writeFileSync as write, mkdirSync, existsSync } f
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { sampleKey } from "./samples.mjs";
+import { fittedLooks } from "./catalog.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const json = (file) => JSON.parse(read(file));
@@ -38,16 +39,14 @@ export function shots(picks, pack, mesh, studies, wraps) {
   const fitted = join(pack, "../fitted");
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
     for (const cut of frame.outfits) {
-      for (const face of frame.faces) {
-        for (const [name, dye] of Object.entries(cut.dyes)) {
-          const key = ["fit", face.id, cut.id, name].join("-");
-          jobs.push({
-            files: [join(fitted, face.town), join(fitted, cut.mesh)],
-            fabric: cut.fabric && join(fitted, cut.fabric),
-            dye,
-            views: [figure(key), figure(key + "-back", 2.78)],
-          });
-        }
+      for (const look of fittedLooks(frame, cut)) {
+        const key = look.photo;
+        jobs.push({
+          files: [look.town, cut.mesh, ...look.gear].map((file) => join(fitted, file)),
+          fabric: cut.fabric && join(fitted, cut.fabric),
+          dye: cut.dyes[look.dye],
+          views: [figure(key), figure(key + "-back", 2.78)],
+        });
       }
     }
   }

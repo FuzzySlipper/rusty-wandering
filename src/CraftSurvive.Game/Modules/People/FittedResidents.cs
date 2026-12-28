@@ -11,7 +11,7 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
     private sealed class Wearer(ulong index)
     {
         internal ulong Index { get; } = index;
-        internal FittedPlacement Model { get; } = new(ProductIds.FittedResidentBase + 2 * index);
+        internal FittedPlacement Model { get; } = new(ProductIds.FittedResidentBase + FittedFigure.Slots * index);
         internal bool Seen { get; set; }
         internal float Yaw { get; set; }
     }

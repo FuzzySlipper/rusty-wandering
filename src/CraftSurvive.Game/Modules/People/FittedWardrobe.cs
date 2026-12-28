@@ -8,12 +8,24 @@ namespace CraftSurvive.Game.Modules.People;
 /// so one named palette can dye wool and tartan differently while keeping brass and skin intact.</summary>
 internal sealed record FittedFace(string Id, float Eyes, string Town, string Portrait);
 internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
-// A fabric can borrow another cut's mesh and specify a matching painted atlas.
-// The three-part recipe still names a face, a clothed look and one of its dyes.
-internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes, string? Ensemble, string? Fabric);
-internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye)
+internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Carry)
 {
-    internal string Key => $"{Face.Id}/{Cut.Id}/{Dye.Id}";
+    internal static readonly FittedKit Bare = new("bare", null, null, null);
+
+    internal IEnumerable<string> Pieces(string face)
+    {
+        if (Hat != null) yield return $"gear/{face}-{Hat}.glb";
+        if (Glasses != null) yield return $"gear/{face}-{Glasses}.glb";
+        if (Carry != null) yield return $"gear/{Carry}.glb";
+    }
+}
+
+// A fabric can borrow another cut's mesh and specify a matching painted atlas.
+internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes,
+    string? Ensemble, string? Fabric, FittedKit[] Kits);
+internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye, FittedKit? Kit)
+{
+    internal string Key => $"{Face.Id}/{Cut.Id}/{Dye.Id}" + (Kit is null ? "" : "/" + Kit.Id);
 }
 
 internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] Faces, FittedCut[] Outfits)
@@ -22,6 +34,11 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         static string Text(JsonElement e, string field) => e.GetProperty(field).GetString()!;
+        static string? Optional(JsonElement e, string field) =>
+            e.TryGetProperty(field, out var value) ? value.GetString() : null;
+        static FittedKit[] Kits(JsonElement cut) => cut.TryGetProperty("kits", out var kits)
+            ? [.. kits.EnumerateArray().Select(k => new FittedKit(Text(k, "id"), Optional(k, "hat"),
+                Optional(k, "glasses"), Optional(k, "carry")))] : [];
         static Color Tint(JsonElement e, string area)
         {
             JsonElement rgb = e.GetProperty(area);
@@ -38,8 +55,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
                         [.. cut.GetProperty("profiles").EnumerateArray().Select(p => p.GetString()!)],
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
-                        cut.TryGetProperty("ensemble", out var ensemble) ? ensemble.GetString() : null,
-                        cut.TryGetProperty("fabric", out var fabric) ? fabric.GetString() : null))]))];
+                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))]))];
     }
 
     // Keep signature outfits on notables and use only adult frames that fit the resident.
@@ -57,7 +73,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
             {
                 FittedCut[] fabrics = [.. suitable.Where(c => c.Ensemble == id)];
                 if (fabrics.Length > 0)
-                    return (frame with { Outfits = fabrics }).Resolve(person.RecipeSeed, "seed", "seed", "seed");
+                    return (frame with { Outfits = fabrics }).Resolve(person.RecipeSeed, "seed", "seed", "seed", "seed");
             }
             fallback ??= (frame with { Outfits = [.. suitable.Where(c => c.Ensemble is null)] })
                 .Resolve(person.RecipeSeed, "seed", "seed", "seed");
@@ -66,7 +82,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
     }
 
     /// <summary>Independent rolls keep someone's face stable when the outfit selection changes.</summary>
-    internal FittedLook? Resolve(ulong seed, string faceId, string cutId, string dyeId)
+    internal FittedLook? Resolve(ulong seed, string faceId, string cutId, string dyeId, string? kitId = null)
     {
         T? Pick<T>(T[] choices, string id, string purpose, Func<T, string> name) where T : class
         {
@@ -79,7 +95,15 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
         var face = Pick(Faces, faceId, "identity", f => f.Id);
         var cut = Pick(Outfits, cutId, "ensemble", c => c.Id);
         var dye = cut is null ? null : Pick(cut.Dyes, dyeId, "colorway", d => d.Id);
-        return face is null || cut is null || dye is null ? null : new FittedLook(Id, face, cut, dye);
+        if (face is null || cut is null || dye is null) return null;
+        var kit = kitId switch
+        {
+            null => cut.Kits.FirstOrDefault(),
+            "bare" => FittedKit.Bare,
+            _ => Pick(cut.Kits, kitId, "accessories", k => k.Id),
+        };
+        if (kit is null && kitId is not (null or "seed")) return null;
+        return new FittedLook(Id, face, cut, dye, kit);
     }
 }
 
@@ -114,7 +138,8 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     }
 
     internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId) =>
-        new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh), Fabric(look.Cut.Fabric), firstId);
+        new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh),
+            Fabric(look.Cut.Fabric), look.Kit?.Pieces(look.Face.Id).Select(Open) ?? [], firstId);
 
     public void Dispose()
     {
@@ -129,10 +154,12 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     }
 }
 
-/// <summary>The two skinned pieces share a bind frame and clips. Start both on the same snapshot,
+/// <summary>The skinned pieces share a bind frame and clips. Start all on the same snapshot,
 /// and let the Engine evaluate the motion. Only the face has expression channels.</summary>
 internal sealed class FittedFigure : IDisposable
 {
+    // Head, clothing, hat, spectacles and one fitted harness.
+    internal const ulong Slots = 5;
     private const string Idle = "Standing-Idle";
     private const string Walk = "Walk";
     private const double BlinkInterval = 3.91;
@@ -143,10 +170,10 @@ internal sealed class FittedFigure : IDisposable
     private const uint Outer = 1, Shirt = 2, Legs = 3;
     private readonly IEngineContext engine;
     private readonly ulong id;
-    private readonly Appearance face, clothes;
+    private readonly Appearance[] pieces;
     private readonly string[] targets;
     private readonly float[] weights;
-    private AnimationInstance? head, suit;
+    private AnimationInstance[]? instances;
     private string? playing;
     private double elapsed;
 
@@ -154,15 +181,16 @@ internal sealed class FittedFigure : IDisposable
     internal PersonPresenceDebugState Motion => new(true, false, playing is not null, playing, 1f);
 
     internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit,
-        Material? fabric, ulong firstId)
+        Material? fabric, IEnumerable<RenderResource> accessories, ulong firstId)
     {
         this.engine = engine;
         Look = look;
         id = firstId;
         targets = [.. engine.Animation.ReadMorphTargets(identity).ToArray().Select(t => t.Name)];
         weights = new float[targets.Length];
-        face = engine.Animation.CreateAnimatedMeshAppearance(new(identity));
-        clothes = engine.Animation.CreateAnimatedMeshAppearance(new(outfit));
+        Appearance Wear(RenderResource resource) => engine.Animation.CreateAnimatedMeshAppearance(new(resource));
+        var clothes = Wear(outfit);
+        pieces = [Wear(identity), clothes, .. accessories.Select(Wear)];
         // Slot zero keeps the original hands, exposed skin and hardware. Both
         // the fabric selection and the dye factors belong to this appearance.
         if (fabric is not null)
@@ -178,23 +206,23 @@ internal sealed class FittedFigure : IDisposable
         }));
     }
 
-    internal AppearanceFact[] Facts(Transform placement) =>
-    [
-        new(id, false, 0, placement, face, true, RenderLayer.Scene, ShadowCasting.Cast),
-        new(id + 1, false, 0, placement, clothes, true, RenderLayer.Scene, ShadowCasting.Cast),
-    ];
+    internal AppearanceFact[] Facts(Transform placement)
+    {
+        var facts = new AppearanceFact[pieces.Length];
+        for (int i = 0; i < facts.Length; i++)
+            facts[i] = new(id + (ulong)i, false, 0, placement, pieces[i], true, RenderLayer.Scene, ShadowCasting.Cast);
+        return facts;
+    }
 
     internal void Animate(double dt, bool walking, bool talking)
     {
-        head ??= engine.Animation.CreateInstance(new(face, id));
-        suit ??= engine.Animation.CreateInstance(new(clothes, id + 1));
+        instances ??= [.. pieces.Select((piece, i) => engine.Animation.CreateInstance(new(piece, id + (ulong)i)))];
         string clip = walking ? Walk : Idle;
         if (playing != clip)
         {
             void Start(AnimationInstance part) => engine.Animation.SetPlayback(new(
                 part, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Repeat, 1, 1, true, 0, false, 0));
-            Start(head);
-            Start(suit);
+            foreach (var part in instances) Start(part);
             playing = clip;
         }
 
@@ -213,15 +241,14 @@ internal sealed class FittedFigure : IDisposable
             };
         }
 
-        engine.Animation.SetMorphWeights(new(head, weights));
+        engine.Animation.SetMorphWeights(new(instances[0], weights));
     }
 
     public void Dispose()
     {
-        head?.Dispose();
-        suit?.Dispose();
-        face.Dispose();
-        clothes.Dispose();
+        if (instances != null)
+            foreach (var instance in instances) instance.Dispose();
+        foreach (var piece in pieces) piece.Dispose();
     }
 }
 

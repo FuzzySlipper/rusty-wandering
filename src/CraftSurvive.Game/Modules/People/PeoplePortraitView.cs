@@ -25,6 +25,8 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     // The fitted collar and lay of the shoulders are part of the conversation portrait.
     private const float FittedDistance = 0.88f;
     private const float FittedEyeDrop = 0.062f;
+    private const float HattedDistance = 1.105f;
+    private const float HattedEyeDrop = 0.032f;
     private const float FittedKeyIntensity = 1.45f;
     private const float FittedFillIntensity = 0.84f;
     private static readonly Vector3 FittedFillColour = new(0.82f, 0.91f, 1f);
@@ -199,8 +201,9 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private void EnsurePortraitCamera(float eyeHeight)
     {
         bool fittedHead = fitted.Look is not null;
-        float eyeY = StageOrigin.Y + eyeHeight - (fittedHead ? FittedEyeDrop : 0);
-        Vector3 eye = new(StageOrigin.X, eyeY, StageOrigin.Z + (fittedHead ? FittedDistance : PortraitDistance));
+        bool hat = fitted.Look?.Kit?.Hat is not null;
+        float eyeY = StageOrigin.Y + eyeHeight - (hat ? HattedEyeDrop : fittedHead ? FittedEyeDrop : 0);
+        Vector3 eye = new(StageOrigin.X, eyeY, StageOrigin.Z + (hat ? HattedDistance : fittedHead ? FittedDistance : PortraitDistance));
         Vector3 target = new(StageOrigin.X, eyeY, StageOrigin.Z);
         CameraQueries.TryLookAtPose(eye, target, 0f, out CameraPose pose);
         CameraDescriptor descriptor = new(

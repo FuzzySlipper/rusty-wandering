@@ -1,5 +1,12 @@
 {
   "startingFits": {
+    "reefer": {"label":"Quay reefer","recipe":"victor/reefer/sea/mariner"},
+    "warden": {"label":"Harbour warden","recipe":"lorenzo/warden/navy/duty"},
+    "merchant": {"label":"Merchant","recipe":"lorenzo/merchant/chestnut/office"},
+    "surveyor": {"label":"Surveyor","recipe":"victor/surveyor/moss/satchel"},
+    "spencer": {"label":"Town Spencer","recipe":"vivian/spencer/mulberry/clerk"},
+    "habit": {"label":"Riding habit","recipe":"vivian/habit/indigo/plume"},
+    "naturalist": {"label":"Field naturalist","recipe":"vivian/naturalist/fern/field"},
     "deck": {"label":"Deckhand · Chambray","recipe":"victor/deck/harbour"},
     "sailor": {"label":"Deckhand · Ticking","recipe":"victor/sailor/sailcloth"},
     "flannel": {"label":"Crofter · Plaid","recipe":"lorenzo/flannel/madder"},
@@ -50,6 +57,12 @@
     },
     {
       "name": "Town and field jackets",
+      "proofs": [
+        ["Town and field","parahuman-work/metahuman-tailoring/fitted-jackets/Jackets.png"],
+        ["Hats and glasses","parahuman-work/metahuman-tailoring/fitted-jackets/Portraits.png"],
+        ["Strap details","parahuman-work/metahuman-tailoring/fitted-jackets/Gear.png"],
+        ["Bags in motion","parahuman-work/metahuman-tailoring/fitted-jackets/Walking.mp4"]
+      ],
       "goal": "Fit the short jackets and real carrying gear together. Confirm the six named looks individually before letting the town selector reuse them. Check straps from behind and collars, hats and spectacles in dialogue."
     },
     {

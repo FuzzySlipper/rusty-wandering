@@ -1,0 +1,66 @@
+{
+  "id": "m_med_nrw",
+  "collar": "../../fitted-eight/prepared/victor.glb",
+  "fits": [
+    {
+      "file": "reefer.glb",
+      "cut": "reefer",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      }
+    },
+    {
+      "file": "warden.glb",
+      "cut": "warden",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "breeches"
+        ]
+      }
+    },
+    {
+      "file": "merchant.glb",
+      "cut": "merchant",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      }
+    },
+    {
+      "file": "surveyor.glb",
+      "cut": "surveyor",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      }
+    }
+  ]
+}

@@ -13,7 +13,7 @@ public sealed class PeopleDebugModule(
     Func<string, int, string> hurt,
     Func<string, string, string> fit) : IDebugCommandModule
 {
-    [DebugCommand("craft.people.fit", Description = "Try a fitted recipe on a keeper or resident (service, name or ID). Use face/outfit/dye (or seed in any slot), status, seed or off. Use seed town on matching locals.")]
+    [DebugCommand("craft.people.fit", Description = "Try face/outfit/dye[/kit] on a service, name or ID. Use bare for no accessories or seed in any slot. Use status, off or seed town for matching locals.")]
     public string Fit(string recipe = "status", string target = "inn") => fit(recipe, target);
 
     [DebugCommand("craft.people.census", Description = "Deterministic human resident census for a settlement (#11637): households, roles, shadings, traditions and workposts; \"near\" or empty for the nearest/standing town.")]

@@ -95,6 +95,41 @@ patterns, extract `fitted-botanist/Preparation.zip` into an empty directory and 
 `bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
 Use the dress as the collar reference because its neckline exposes more skin.
 
+### Town and field jackets
+
+Run the exporter for the two frames before fitting accessories. From the project root use
+
+```sh
+studio=/absolute/path/to/asset-studio
+src=authoring/assets/parahuman-work/metahuman-tailoring/fitted-jackets
+parts=content/game/people/fitted
+node authoring/tools/people/fitted.mjs "$studio" "$src/men" "$parts"
+node authoring/tools/people/fitted.mjs "$studio" "$src/women" "$parts"
+node authoring/tools/people/gear/build.mjs "$studio" "$src/gear.json" "$parts" "$parts/gear"
+```
+
+For a fresh settle and paint, extract `fitted-jackets/Preparation.zip` into an empty directory
+and run `bash prepare-jackets.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio`.
+The `jacket` settings in the source outfit specify the drop below the waist in metres, the
+hem width relative to the waist and the front opening relative to Studio's coat pattern.
+
+`gear/build.mjs` takes optional piece IDs after the destination. It reuses models from the
+Parahuman wardrobe overlay. Headwear sizes and offsets are in metres relative to the face's
+rest eye anchor, with rotations in degrees. A hat or pair of glasses is fitted separately
+for each listed face. A bag is fitted once per coat. Rebuild its straps whenever the coat
+or town motion changes. The harness follows the reduced coat's torso weights. The ring ends
+and satchel use an extra joint whose `swing` specifies peak and half-width in fractions of
+the Walk cycle and travel in bind-space metres. Inspect the rear, both shoulders and the
+passing wrist. Check the brim, crown and lens height in conversation.
+
+The optional `kits` on a wardrobe entry list compatible combinations of `hat`, `glasses`
+and `carry` IDs. An explicit three-part command uses the first combination. Append a fourth
+field for another set, such as `craft.people.fit victor/surveyor/moss/pack inn`, or use
+`/bare` to see the same coat without equipment. The town trial rolls the kit independently
+of the dye and identity. In **Fabrics & dyes**, each set gets a separate row.
+
+### Fabric variants
+
 For everyday clothing, pass `fitted-everyday/men` and `fitted-everyday/women` separately
 instead of `fitted-eight/prepared`. To settle and paint from the patterns, unpack
 `fitted-everyday/Preparation.zip` in an empty folder and run

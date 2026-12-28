@@ -301,6 +301,12 @@ textarea {
 .clothRow small {
   color: var(--muted);
 }
+.clothRow .kit {
+  font-size: 13px;
+  padding: 7px 14px;
+  color: var(--forest);
+  background: var(--sage);
+}
 .colours {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(109px, 33%), 1fr));

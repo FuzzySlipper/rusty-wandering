@@ -1,0 +1,7 @@
+{
+  "studio": "d3bd97d",
+  "figures": "Medium dressed Drover and Botanist frames from ../fifth-fitting, shared collar references in each frame.json, Firmer paint, existing Dry brush heads.",
+  "patterns": "Each outfit JSON gives the coat its own waist-to-hem drop in metres, sweep as a multiple of half waist width and opening as a multiple of the Studio front gap. The local build overlay in Preparation.zip applies these to the open-coat pattern before sewing and settling. It does not change the skirt, waistcoat or blouse patterns.",
+  "preparation": "Unpack Preparation.zip and run bash prepare-jackets.sh with absolute paths to Wandering and Asset Studio. Alternatively use the prepared men and women directories directly with fitted.mjs, followed by gear/build.mjs.",
+  "accessories": "Source meshes and colours from the game's people/parahuman/overlay/wardrobe. Fits are relative to the head's rest eye anchor, or in the coat's bind pose in metres. The warden uses a scaled satchel as a small pouch. Cut the rucksack's original loops off before building new harnesses over the settled coat. The satchel swing uses the town Walk clip."
+}

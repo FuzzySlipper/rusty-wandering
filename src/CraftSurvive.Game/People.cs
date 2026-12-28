@@ -71,18 +71,18 @@ public sealed partial class CraftSurviveProduct
             return $"{person.FullName} {person.Id.ShortHex} {seeded.Frame} {seeded.Key}";
         }
         string[] parts = recipe.Split('/');
-        if (parts.Length == 3)
+        if (parts.Length is 3 or 4)
         {
             foreach (FittedFrame body in fittedFrames.Value)
             {
                 // An explicit face or cut can preview a different frame on the same actor.
                 if (parts[0] == "seed" && parts[1] == "seed" && body.Gender != person.Gender) continue;
-                if (body.Resolve(person.RecipeSeed, parts[0], parts[1], parts[2]) is not FittedLook look) continue;
+                if (body.Resolve(person.RecipeSeed, parts[0], parts[1], parts[2], parts.ElementAtOrDefault(3)) is not FittedLook look) continue;
                 fittings.Assigned[person.Id] = look;
                 return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key}";
             }
         }
-        return "Choose a compatible face/outfit/dye, e.g. vivian/dress/field or victor/tartan/hearth.";
+        return "Choose face/outfit/dye with an optional accessory set, e.g. vivian/dress/field or victor/surveyor/moss/pack.";
     }
 
     private static TownCulture ReadTownCulture(ProductContent content) =>

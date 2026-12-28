@@ -1,0 +1,90 @@
+{
+  "id": "f_med_nrw",
+  "collar": "../../fitted-botanist/prepared/dress.glb",
+  "fits": [
+    {
+      "file": "spencer.glb",
+      "cut": "spencer",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94
+      }
+    },
+    {
+      "file": "habit.glb",
+      "cut": "habit",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94
+      }
+    },
+    {
+      "file": "naturalist.glb",
+      "cut": "naturalist",
+      "dyeParts": {
+        "outer": [
+          "coat"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94
+      }
+    }
+  ]
+}
