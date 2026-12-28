@@ -173,23 +173,83 @@ internal static class FirearmRuns
             Check.Equal(scatterStart - 2, restoredDouble.ReserveFor(FirearmAmmoPool.ScatterShot),
                 $"{doubleId} restored never double-spends reserve");
 
-            // Firing the paused armory fires ONLY the already-seated barrel 1 (never barrel 2!).
+            // Firing the paused armory fires ONLY the already-seated barrel 1 (never barrel 2!), while preserving
+            // barrel 2's already-paid unrammed charge so resuming with ZERO reserve yields exactly 1 more shot (R12145-4)!
+            armory.SetReserve(FirearmAmmoPool.ScatterShot, 0);
             Check.That(armory.ConsumeShot(doubleId).Fired, $"{doubleId} fires already-seated barrel 1 while barrel 2 was loading");
             Check.Equal(0, armory.LoadedFor(doubleId), $"{doubleId} has 0 ready barrels left after firing barrel 1");
+            Check.That(armory.ReloadFor(doubleId) is { UnitsTarget: 1, UnitsCharged: 1, UnitsReady: 0 },
+                $"{doubleId} preserves barrel 2's paid charge after firing barrel 1 (R12145-4)");
+            Check.That(!armory.CanFire(doubleId, out _),
+                $"{doubleId} cannot fire preserved barrel 2 before ramming & capping finish (R12145-4)");
+            Check.That(armory.BeginReload(doubleId) is null,
+                $"{doubleId} resumes preserved barrel 2 with 0 reserve without another debit (R12145-4)");
+            armory.Step(dSpec.RecoverySeconds + dSpec.SecondsPerUnit + 0.1f);
+            Check.That(!armory.IsReloading, $"{doubleId} finishes preserved barrel 2 cleanly (R12145-4)");
+            Check.Equal(1, armory.LoadedFor(doubleId), $"{doubleId} yields exactly 1 ready shot from preserved charge (R12145-4)");
+            Check.Equal(0, armory.ReserveFor(FirearmAmmoPool.ScatterShot), $"{doubleId} spent zero extra reserve (R12145-4)");
+            Check.That(armory.ConsumeShot(doubleId).Fired, $"{doubleId} fires the resumed barrel 2 shot (R12145-4)");
+            Check.Equal(0, armory.LoadedFor(doubleId), $"{doubleId} is empty after firing both paid charges (R12145-4)");
+            Check.That(armory.BeginReload(doubleId) is not null, $"{doubleId} refuses a 3rd reload with 0 reserve (R12145-4)");
+
+            // Exact R12145-4 repro: empty double-barrel with exactly 2 reserve -> 1.28 cycles -> fire ready barrel
+            // directly while actively reloading -> resume with 0 reserve -> yields exactly 1 more shot (2 charges == 2 shots).
+            armory.SetLoadedAndReserve(doubleId, loaded: 0, reserve: 2);
+            armory.Step(dSpec.RecoverySeconds + 0.05f);
+            Check.That(armory.BeginReload(doubleId) is null, $"{doubleId} 2-reserve reload starts (R12145-4)");
+            armory.Step(perBarrel * 1.28f);
+            Check.Equal(0, armory.ReserveFor(FirearmAmmoPool.ScatterShot), $"{doubleId} spent both charges by 1.28 cycles (R12145-4)");
+            Check.Equal(1, armory.LoadedFor(doubleId), $"{doubleId} has 1 ready barrel by 1.28 cycles (R12145-4)");
+            Check.That(armory.ConsumeShot(doubleId).Fired, $"{doubleId} fires ready barrel mid-reload (R12145-4)");
+            Check.Equal(0, armory.LoadedFor(doubleId), $"{doubleId} ready count drops to 0 after firing ready barrel (R12145-4)");
+            Check.That(armory.ReloadFor(doubleId) is { UnitsTarget: 1, UnitsCharged: 1, UnitsReady: 0 },
+                $"{doubleId} active mid-reload shot preserves barrel 2's paid charge (R12145-4)");
+            // Save/restore right after partial fire preserves the paid unrammed charge too.
+            FirearmArmory restoredAfterPartial = new();
+            restoredAfterPartial.Restore(armory.Save());
+            Check.That(restoredAfterPartial.BeginReload(doubleId) is null,
+                $"{doubleId} restored post-shot resumes barrel 2 with 0 reserve (R12145-4)");
+            restoredAfterPartial.Step(FirearmHandling.RegripSeconds + dSpec.SecondsPerUnit + 0.1f);
+            Check.Equal(1, restoredAfterPartial.LoadedFor(doubleId),
+                $"{doubleId} restored post-shot yields exactly 1 ready shot (R12145-4)");
+            Check.That(armory.BeginReload(doubleId) is null, $"{doubleId} resumes barrel 2 with 0 reserve (R12145-4)");
+            armory.Step(dSpec.RecoverySeconds + FirearmHandling.RegripSeconds + dSpec.SecondsPerUnit + 0.1f);
+            Check.Equal(1, armory.LoadedFor(doubleId), $"{doubleId} finishes with exactly 1 more ready shot (R12145-4)");
+            Check.That(armory.ConsumeShot(doubleId).Fired, $"{doubleId} fires the 2nd paid shot (R12145-4)");
+            Check.Equal(0, armory.LoadedFor(doubleId), $"{doubleId} empty after 2nd paid shot (R12145-4)");
+            Check.That(armory.BeginReload(doubleId) is not null, $"{doubleId} no free 3rd shot with 0 reserve (R12145-4)");
         }
 
-        // Cap-and-ball 6-shot Dragoon revolver: chamber only banks ready after seating & capping (RevolverCapEnd = 92%).
+        // Cap-and-ball 6-shot Dragoon revolver: chamber only banks ready after seating & capping (RevolverCapEnd = 92%),
+        // and firing ready chambers mid-seating preserves the paid unseated chamber with zero reserve (R12145-4).
         armory.RestockAll();
         armory.Handling.EquipImmediate(WeaponCatalog.DragoonRevolverId);
+        FirearmSpec dragSpec = FirearmSpecs.Get(WeaponCatalog.DragoonRevolverId);
         for (int i = 0; i < 6; i++)
             Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, $"dragoon shot #{i + 1}");
         Check.Equal(0, armory.LoadedFor(WeaponCatalog.DragoonRevolverId), "dragoon cylinder empty after 6 shots");
-        Check.That(armory.BeginReload(WeaponCatalog.DragoonRevolverId) is null, "begin 6-chamber dragoon reload");
-        armory.Step(0.50f + (5.70f * 0.45f)); // 2.70 chambers -> 2 chambers fully seated & capped
-        armory.PauseReload();
-        int partialDragoon = armory.LoadedFor(WeaponCatalog.DragoonRevolverId);
-        Check.That(partialDragoon is >= 2 and < 6, $"interrupted dragoon banks fully capped chambers ({partialDragoon}/6)");
-        Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, "partially reloaded dragoon fires immediately");
+        armory.SetReserve(FirearmAmmoPool.RevolverBall, 3);
+        armory.Step(dragSpec.RecoverySeconds + 0.05f);
+        Check.That(armory.BeginReload(WeaponCatalog.DragoonRevolverId) is null, "begin 3-chamber dragoon reload (R12145-4)");
+        armory.Step(dragSpec.SecondsPerUnit * 2.60f); // 2 ready, 3rd mid-seating (SeatBall: 0.48..0.78), 0 reserve
+        Check.Equal(0, armory.ReserveFor(FirearmAmmoPool.RevolverBall), "dragoon committed all 3 revolver charges by 2.60 chambers");
+        Check.Equal(2, armory.LoadedFor(WeaponCatalog.DragoonRevolverId), "dragoon banked 2 fully capped chambers");
+        Check.Equal(FirearmReloadStage.SeatBall, armory.CurrentReload!.Value.StageFor(FirearmReloadFamily.CapAndBallRevolver),
+            "dragoon chamber 3 is actively in SeatBall before partial fire (R12145-4)");
+        Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, "dragoon fires 1st ready chamber mid-seating (R12145-4)");
+        Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, "dragoon fires 2nd ready chamber mid-seating (R12145-4)");
+        Check.Equal(0, armory.LoadedFor(WeaponCatalog.DragoonRevolverId), "dragoon has 0 ready chambers left after firing both ready ones");
+        Check.That(armory.ReloadFor(WeaponCatalog.DragoonRevolverId) is { UnitsTarget: 1, UnitsCharged: 1, UnitsReady: 0 },
+            "dragoon preserves the 3rd paid unseated chamber across both shots (R12145-4)");
+        Check.Equal(FirearmReloadStage.SeatBall, armory.ReloadFor(WeaponCatalog.DragoonRevolverId)!.Value.StageFor(FirearmReloadFamily.CapAndBallRevolver),
+            "preserved dragoon chamber 3 stays at SeatBall stage after firing ready chambers (R12145-4)");
+        Check.That(!armory.CanFire(WeaponCatalog.DragoonRevolverId, out _), "unseated 3rd dragoon chamber cannot fire yet (R12145-4)");
+        Check.That(armory.BeginReload(WeaponCatalog.DragoonRevolverId) is null, "dragoon resumes 3rd paid chamber with 0 reserve (R12145-4)");
+        armory.Step(dragSpec.RecoverySeconds + FirearmHandling.RegripSeconds + dragSpec.SecondsPerUnit + 0.1f);
+        Check.Equal(1, armory.LoadedFor(WeaponCatalog.DragoonRevolverId), "dragoon finishes with exactly 1 more ready chamber (R12145-4)");
+        Check.That(armory.ConsumeShot(WeaponCatalog.DragoonRevolverId).Fired, "dragoon fires the 3rd paid chamber (R12145-4)");
+        Check.Equal(0, armory.LoadedFor(WeaponCatalog.DragoonRevolverId), "dragoon empty after 3 paid shots (R12145-4)");
+        Check.That(armory.BeginReload(WeaponCatalog.DragoonRevolverId) is not null, "dragoon refuses 4th reload with 0 reserve (R12145-4)");
 
         // HandResponse inertia spring: displaces under motion/landing, decays smoothly, and zeroes cleanly in ADS!
         HandResponse spring = new();

@@ -210,8 +210,7 @@ internal sealed class FirearmArmory
             PauseReload();
         }
 
-        // Firing clears any unfinished reload work on that gun (the live barrel/chamber just fired).
-        state.Reload = null;
+        FirearmReloadWork? beforeShot = state.Reload;
         bool usedLeft = false;
         if (spec.IsDoubleBarrel)
         {
@@ -228,6 +227,10 @@ internal sealed class FirearmArmory
         {
             state.Loaded = Math.Max(0, state.Loaded - 1);
         }
+
+        // Preserve any already-paid unrammed/uncapped charge sitting in another barrel or chamber so firing a ready
+        // barrel never deletes reserve that was already poured into the bore (R12145-4).
+        state.Reload = PreservePaidReloadOnShot(spec, state, beforeShot);
 
         Handling.OnShotFired(spec);
         dirty = true;
@@ -563,6 +566,37 @@ internal sealed class FirearmArmory
         }
 
         dirty = false;
+    }
+
+    private FirearmReloadWork? PreservePaidReloadOnShot(FirearmSpec spec, GunState state, FirearmReloadWork? beforeShot)
+    {
+        if (beforeShot is not FirearmReloadWork work)
+            return null;
+
+        int pendingCharged = Math.Max(0, work.UnitsCharged - work.UnitsReady);
+        if (pendingCharged <= 0)
+            return null;
+
+        int originalUnits = Math.Max(1, work.UnitsTarget);
+        float unitSeconds = work.DurationSeconds / originalUnits;
+        int unchargedRemaining = Math.Max(0, (originalUnits - work.UnitsReady) - pendingCharged);
+        int affordableUncharged = Math.Min(unchargedRemaining, ReserveFor(spec.AmmoPool));
+        int maxFit = Math.Max(pendingCharged, spec.Capacity - state.Loaded);
+        int newUnitsTarget = Math.Clamp(pendingCharged + affordableUncharged, pendingCharged, maxFit);
+        float newDuration = MathF.Max(0.15f, unitSeconds * newUnitsTarget);
+        double remainingElapsed = Math.Clamp(
+            work.ElapsedSeconds - (work.UnitsReady * (double)unitSeconds),
+            0d,
+            newDuration);
+
+        return work with
+        {
+            DurationSeconds = newDuration,
+            ElapsedSeconds = remainingElapsed,
+            UnitsTarget = newUnitsTarget,
+            UnitsCharged = pendingCharged,
+            UnitsReady = 0,
+        };
     }
 
     private bool NeedsAmmoBeforeNextCharge(FirearmSpec spec, FirearmReloadWork work)
