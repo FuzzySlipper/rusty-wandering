@@ -69,6 +69,35 @@ test("count a shared cut once, keep its finishes distinct and keep display-only 
   assert.equal(plain.params["outfit.cloak"], "long");
 });
 
+test("linked outfits offer their own frame, profiles and wearable recipes independently of starting fits", () => {
+  const model = catalog(source, []);
+  const linked = model.fits.filter((f) => f.ensemble);
+  for (const cut of linked) {
+    const row = model.outfits.find((o) => o.id === cut.ensemble);
+    assert.ok(row?.fitted.includes(cut.id), cut.id);
+    assert.equal(cut.gender, row.gender);
+    assert.ok(
+      cut.profiles.every((id) => row.profiles.includes(id)),
+      cut.id
+    );
+    assert.ok(
+      cut.looks.some(
+        (l) => l.recipe === model.plan.startingFits[cut.id].recipe && l.portrait && l.town && cut.dyes[l.dye]
+      ),
+      cut.id
+    );
+  }
+  for (const id of ["forge", "butcher", "inn", "market", "pinafore"]) {
+    assert.ok(
+      linked.some((cut) => cut.id === id),
+      id
+    );
+  }
+  const smith = model.outfits.find((o) => o.id === "forge-leather-apron");
+  assert.equal(smith.fitted.includes("forge"), true);
+  assert.equal(smith.fitted.includes("butcher"), false);
+});
+
 test("the outfits CSV preserves commas, quotes, newlines and absent fields", () => {
   assert.equal(csv([["a,b", 'say "hi"', undefined, "more\nlines"]]), '"a,b","say ""hi""","","more\nlines"\r\n');
 });

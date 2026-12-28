@@ -122,6 +122,7 @@ export function catalog(source, records) {
         gender: arch.base.gender,
         tags: e.tags,
         profiles: lookIds,
+        fitted: fits.filter((f) => f.ensemble === key && f.gender === arch.base.gender).map((f) => f.id),
         pins,
         cloth,
         gear,
@@ -136,6 +137,11 @@ export function catalog(source, records) {
     }
 
   const outfitMap = new Map(outfits.map((x) => [x.id, x]));
+  for (const cut of fits.filter((f) => f.ensemble)) {
+    const row = outfitMap.get(cut.ensemble);
+    if (!row?.fitted.includes(cut.id) || !row.profiles.some((p) => cut.profiles.includes(p)))
+      warnings.push("Check the ensemble and profiles on " + cut.id);
+  }
   for (const [id, guide] of fields(plan.startingFits)) {
     if (!fits.some((f) => f.id === id && f.looks.some((l) => l.recipe === guide.recipe)))
       warnings.push("Missing starting fit " + guide.recipe);
@@ -262,6 +268,7 @@ export function sheets(model) {
         "Family",
         "Pass",
         "Starting cut",
+        "Fitted cuts",
         "Preserve",
         "Profiles",
         "Named looks",
@@ -278,6 +285,7 @@ export function sheets(model) {
         o.group,
         o.pass,
         o.base,
+        o.fitted.join(" | "),
         o.brief,
         o.profiles.join(" | "),
         o.pins.map((n) => n.name).join(" | "),

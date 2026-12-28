@@ -1,4 +1,18 @@
-function buildPaper() {
+function buildPaper({
+  db,
+  primary,
+  groups,
+  pic,
+  escape,
+  join,
+  unique,
+  fit,
+  fitName,
+  human,
+  stage,
+  title,
+  installPictures,
+}) {
   const paper = document.createElement("div");
   document.querySelector("#paper")?.remove();
   paper.id = "paper";
@@ -12,16 +26,19 @@ function buildPaper() {
     `<section>
     ${pageHead("Overview", "From outfits to reusable fits")}
     <p>${primary.length} MPFB2 outfits in ${db.archetypes.length} archetypes give us ${db.cuts.length} sampled cuts. Keep the recognizable silhouettes and the reasons for wearing them. Use dye, print and wear for variety before adding another cut.</p>
-    <div class="lineup">${join(db.fits, (f) => figureOnPaper(fit(f.id)?.photo, fitName(f.id)))}</div>
+    <div class="lineup">${join(
+      db.fits.filter((f) => !f.ensemble),
+      (f) => figureOnPaper(fit(f.id)?.photo, fitName(f.id))
+    )}</div>
     <h3>Start with the fitted cuts above</h3>
     <p>Use the same frame for compatible faces, hair and clothing. Settle each stack of garments together. Share the finished mesh between the town and the portrait. Let prints cross seams, use Firmer paint and keep Dry brush hair.</p>
-    <p>The trial currently reaches ${db.profiles.length - gaps.length} of ${db.profiles.length} profiles. To switch the town, resolve a resident’s original ensemble to a compatible fit first. Keep the old outfit where coverage is missing. Protect named looks until individually checked.</p>
+    <p>The trial links ${primary.filter((o) => o.fitted.length).length} outfits to their original ensembles and reaches ${db.profiles.length - gaps.length} of ${db.profiles.length} profiles overall. Keep the original outfit where coverage is missing. Protect named looks until individually checked.</p>
     <div class="rule"><strong>Profiles still needing a trial fit</strong><br>${escape(gaps.map((p) => human(p.id)).join(" · "))}</div>
     <h3>Check the named looks separately</h3>
     <div class="named">${join(named, (n) => `<span><b>${escape(n.name)}</b> · ${escape(n.look)}</span>`)}</div>
     <h3>Build order</h3>
     ${join(db.plan.passes, (p, i) => `<div class="pc"><b>${i + 1}. ${escape(p.name)}</b><span>${primary.filter((o) => o.pass === i + 1).length} outfits</span></div>`)}
-    <p class="fine">Compare the walk from the front, side and back. Check the same person talking. The following pages show original MPFB2 examples and suggested starting fits.</p>
+    <p class="fine">Compare the walk from the front, side and back. Check the same person talking. The following pages show linked fits where available and original MPFB2 examples elsewhere.</p>
     </section>` +
     join(db.plan.passes, (pass, index) => {
       const members = primary.filter((o) => o.pass === index + 1);
@@ -33,8 +50,10 @@ function buildPaper() {
         (g) => `<div class="paperGroup"><h3>${escape(g.name)}</h3><p>${escape(g.make)}</p>
       ${join(
         members.filter((o) => o.group === g.id),
-        (o) => `<div class="entry">${pic(o.photo, title(o))}<span><strong>${escape(title(o))}</strong>
-      <small>${escape(fitName(o.base))}</small><small>${escape(stage(o))}</small></span>
+        (
+          o
+        ) => `<div class="entry">${pic(fit(o.fitted[0])?.photo ?? o.photo, title(o))}<span><strong>${escape(title(o))}</strong>
+      <small>${escape(fit(o.fitted[0])?.recipe ?? fitName(o.base))}</small><small>${escape(stage(o))}</small></span>
       <div>${escape(o.brief)}${o.pins.length ? `<small>★ ${escape(o.pins.map((p) => p.name).join(", "))}</small>` : ""}</div></div>`
       )}</div>`
       )}

@@ -77,6 +77,7 @@ export async function printCatalog(destination, options) {
     await page.pdf({ path: join(destination, "Conversion.pdf"), preferCSSPageSize: true, printBackground: true });
     await page.addStyleTag({ path: join(here, "sheet.css") });
     await page.evaluate(async () => {
+      document.getElementById("source").click();
       document.querySelector("#desc").textContent =
         "Original MPFB2 references   /   Grouped by proposed pattern family   /   ★ Named wearer";
       await Promise.all(

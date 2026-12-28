@@ -1,4 +1,12 @@
-import { readFileSync as read, writeFileSync as write, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  readFileSync as read,
+  writeFileSync as write,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -11,6 +19,7 @@ const string = { type: "string" };
 const { values: args } = parseArgs({
   options: {
     render: { type: "boolean" },
+    fitted: { type: "boolean" },
     print: { type: "boolean" },
     out: string,
     samples: string,
@@ -34,6 +43,7 @@ try {
   const source = readCatalog(people, join(assets, "characters"), join(here, "plan.json"));
   const recipeFile = args.samples ?? join(scratch, "samples.json");
   if (!args.samples) {
+    console.log("Sampling the resident recipes…");
     execFileSync("dotnet", ["run", "--project", "tests/People", "-c", "Release", "--", "wardrobe", recipeFile], {
       cwd: root,
       stdio: "inherit",
@@ -41,7 +51,11 @@ try {
   }
   const records = JSON.parse(read(recipeFile));
   const model = catalog(source, records);
-  if (args.render && !args.three)
+  if (args.fitted && !args.render && args.three) {
+    console.log("Rendering fitted outfits…");
+    await render(shots([], pack, scratch, [], []), pack, photos, args);
+  }
+  if ((args.render || args.fitted) && !args.three)
     console.warn("Pass --three with a Three.js package directory to refresh photographs. Using existing images.");
   if (args.render && args.three) {
     const picks = selectSamples(records, source.archetypes);
@@ -80,6 +94,7 @@ try {
     if (existsSync(file)) pictures[id] = data(file, "webp");
   }
   const missing = ids.size - Object.keys(pictures).length;
+  model.previews = Object.keys(pictures);
   if (missing)
     model.warnings.push(missing + " previews missing. Restore authoring assets or rebuild with --render.");
   for (const piece of model.cloth) {
@@ -89,9 +104,8 @@ try {
   }
   for (const warning of model.warnings) console.warn(warning);
   for (const [name, rows] of Object.entries(sheets(model))) write(join(out, name + ".csv"), csv(rows));
-  write(join(out, "Catalog.json"), JSON.stringify(model, null, 2) + "\n");
   const inline = (key) => read(join(here, key), "utf8");
-  const page = inline("index.html")
+  const page = inline("wardrobe.html")
     .replace("/* STYLE */", () => inline("style.css") + "\n" + inline("print.css"))
     .replace(
       "/* CATALOG */",
@@ -100,7 +114,12 @@ try {
     )
     .replace("/* VIEW */", () => inline("view.js") + "\n" + inline("paper.js"));
   write(join(out, "Wardrobe.html"), page);
+  console.log("Updating the reference sheets…");
   if (args.print) await printCatalog(out, args);
+  // Publish the Hub's index last, once its pictures and downloads are ready.
+  const next = join(out, ".Catalog-" + process.pid + ".json");
+  write(next, JSON.stringify(model, null, 2) + "\n");
+  renameSync(next, join(out, "Catalog.json"));
   console.log("Built", join(out, "Wardrobe.html"));
   console.log(
     model.outfits.length,

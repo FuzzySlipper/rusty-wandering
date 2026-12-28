@@ -110,6 +110,30 @@
   ],
   "toolJobs": [
     {
+      "id": "wardrobe-index",
+      "label": "Wardrobe · Refresh catalog",
+      "command": ["node", "authoring/tools/people/wardrobe/hub-job.mjs", "index"],
+      "lockKey": "wardrobe",
+      "lockMode": "reject",
+      "timeoutSeconds": 600
+    },
+    {
+      "id": "wardrobe-fitted",
+      "label": "Wardrobe · Render fitted looks",
+      "command": ["node", "authoring/tools/people/wardrobe/hub-job.mjs", "fitted"],
+      "lockKey": "wardrobe",
+      "lockMode": "reject",
+      "timeoutSeconds": 1200
+    },
+    {
+      "id": "wardrobe-all",
+      "label": "Wardrobe · Render all previews",
+      "command": ["node", "authoring/tools/people/wardrobe/hub-job.mjs", "all"],
+      "lockKey": "wardrobe",
+      "lockMode": "reject",
+      "timeoutSeconds": 3600
+    },
+    {
       "id": "worldsketch",
       "label": "WorldSketch",
       "command": ["dotnet", "run", "--project", "authoring/tools/WorldSketch", "-c", "Release", "--"],
@@ -468,6 +492,18 @@
       "uiModule": "plugin/culture.mjs",
       "slots": ["tab"],
       "apiProxy": {"service": "wandering-api"}
+    },
+    {
+      "id": "wardrobe",
+      "label": "Wandering Years wardrobe",
+      "tabLabel": "Wardrobe",
+      "group": "People",
+      "uiModule": "authoring/tools/people/wardrobe/plugin.mjs",
+      "slots": ["tab"],
+      "config": {
+        "folder": "authoring/assets/parahuman-work/wardrobe-index",
+        "progress": ".asset-studio/wardrobe-progress.json"
+      }
     },
     {
       "id": "people-census",

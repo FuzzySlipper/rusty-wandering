@@ -1,0 +1,88 @@
+{
+  "id": "m_med_nrw",
+  "collar": "forge.glb",
+  "apron": {
+    "waist": 1.1,
+    "front": 0.165,
+    "panelWidth": 0.154,
+    "gather": 1.075,
+    "ease": 0.027000000000000003,
+    "kneeStart": 0.846,
+    "kneeLength": 0.228,
+    "kneeWidth": 0.142,
+    "taper": 0.131,
+    "lift": 0.0798,
+    "swing": {
+      "startY": 0.915,
+      "centreZ": 0.01,
+      "flareLength": 0.41,
+      "flareX": 0.32,
+      "flareZ": 0.06,
+      "hipBlend": 0.21,
+      "kneeY": 0.49,
+      "kneeBlend": 0.14,
+      "crossWidth": 0.105,
+      "follow": 0.86
+    }
+  },
+  "fits": [
+    {
+      "file": "forge.glb",
+      "cut": "forge",
+      "dyeParts": {
+        "outer": [
+          "apron"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "apron": {
+        "back": 0.146,
+        "width": 0.19
+      }
+    },
+    {
+      "file": "butcher.glb",
+      "cut": "butcher",
+      "dyeParts": {
+        "outer": [
+          "apron"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "apron": {
+        "back": 0.16,
+        "width": 0.19
+      }
+    },
+    {
+      "file": "inn.glb",
+      "cut": "inn",
+      "dyeParts": {
+        "outer": [
+          "apron"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "trousers"
+        ]
+      },
+      "apron": {
+        "back": 0.158,
+        "width": 0.19,
+        "lift": 0.05292
+      }
+    }
+  ]
+}

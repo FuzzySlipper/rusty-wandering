@@ -2,6 +2,22 @@
 
 ## Wardrobe browser
 
+Open [People → Wardrobe](https://asset-studio.dragonden.stream/?p=rusty-wandering&tab=plugin%3Awardrobe)
+in the Wandering project in Asset Studio. **Show originals** switches the outfit grid back to the
+MPFB2 references. Open a card to compare both sides, see the corresponding fitted recipes and
+follow the links to in-game captures for that pass. Copy the browser URL to share the card.
+
+The **Rebuild** menu runs project tools registered in `asset-studio.json`. All three resample the
+resident recipes and share one job lock. **Catalog & sheets** reuses the photographs. **Fitted
+previews** also renders the fitted parts and dyes. **Every preview** additionally assembles and
+photographs the original outfits, studies and material samples. Reopening the tab follows a running
+job. **Reload** rereads the published files. These operations leave the game assets alone.
+
+The Hub supplies `ASSET_STUDIO_ROOT`. The jobs look for Three.js in Studio's Parahuman package,
+the Parahuman release CLI in a sibling checkout or on PATH, and Playwright via its Python or
+Node installation. To use other paths set `WARDROBE_THREE`, `PARAHUMAN_CLI`,
+`WARDROBE_PLAYWRIGHT` (JS entry file) or `WARDROBE_CHROME` in the Hub environment.
+
 From the repository root, run `pnpm wardrobe` with Node 24 and the installed game development
 pair. Open `authoring/assets/parahuman-work/wardrobe-index/Wardrobe.html` directly in a browser.
 The page works offline. The same folder contains `Outfits.csv`, `Pieces.csv`, `Cuts.csv` and
@@ -17,9 +33,12 @@ previews do not enter the counts. Job tags are scoring clues. A named wearer's o
 
 `wardrobe/plan.json` supplies the proposed groupings. Each outfit ID maps to its short name,
 distinguishing details and an optional starting cut overriding the family default. The starting
-cut is a tailoring reference. Stages and proof notes are separate and save locally in the browser.
-Use **Progress & export** to carry them between files or browsers. Import keeps existing notes.
-**Save list** writes the filtered table. **Print full plan** prints all passes with local stages.
+cut is a tailoring reference. Optional pass `proofs` pair link text with a path under
+`authoring/assets/`. The Hub stores notes and stages in the checkout's
+`.asset-studio/wardrobe-progress.json` through the project packs API. The offline page keeps its
+own browser copy. Use **Progress & export** to move notes between them. Import fills empty records.
+**Save list** writes the filtered table. The exported PDF uses the catalog defaults. Printing
+from the offline copy includes its local stages.
 
 Normal builds reuse the photographs. After changing a cut, asset, dye or example selection, run
 the full rebuild with the Parahuman release CLI, the Three.js package from Studio, and Playwright
@@ -32,6 +51,7 @@ pnpm wardrobe --render --print \
   --driver /path/to/playwright/index.mjs
 ```
 
+`--fitted` in place of `--render` skips the original meshes and needs no CLI.
 `--print` can run alone with the driver to refresh the PNG overview and PDF. `--chrome` selects
 a local browser executable. `--out` selects a different output folder. The native CLI assembles
 MPFB2 samples at medium detail. The fitted photographs use the town head and outfit with their
@@ -72,6 +92,16 @@ patterns, extract `fitted-botanist/Preparation.zip` into an empty directory and 
 `bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
 Use the dress as the collar reference because its neckline exposes more skin.
 
+For aprons, pass `fitted-aprons/men` and `fitted-aprons/women` separately in place of
+`fitted-eight/prepared`. To start from the patterns, extract `fitted-aprons/Preparation.zip`
+into an empty directory and run `bash prepare-aprons.sh /absolute/path/to/rusty-wandering
+/absolute/path/to/asset-studio` there. The apron takes the outer slot. The shirt or dress takes
+the shirt slot. Use legs for trousers, skirt or boots. Keep the Studio apron UV islands intact.
+The exporter fits the ties over the upper garment and the front panel over the lower layers.
+Frame-level `apron` values are defaults, overridden per fit. `ease` sets clearance and `lift`
+bridges the knees. Follow the underlying `skirt` weights or supply `swing` over trousers.
+Check the neck loop in dialogue and the ties and hem through a full stride.
+
 An ankle-length cut can opt into the `skirt` settings in its fit. The exporter hides the enclosed
 thighs and fits the reduced panels to the existing walk rig. Distances are bind-space metres.
 `startY` and `hipBlend` fade out the original weights below the bodice. `kneeY` and `kneeBlend`
@@ -88,6 +118,10 @@ dye separately, while her dress takes one dye and her boots take the third. Leav
 hardware and skin in details. Update `wardrobe.json` with the frame's gender, part paths, eye
 heights in metres, eligible look profiles and linear RGB multipliers for each dye.
 The two levels of head detail use the same garment set. Motion names and timing must agree across parts.
+An optional `ensemble` links a cut to the original outfit in both the catalog and the town trial.
+With `seed`, matching frame, profile and ensemble take priority. Only cuts without an ensemble
+can act as shared profile defaults. An explicit recipe such as `craft.people.fit victor/forge/work
+inn` previews the chosen outfit directly.
 
 In a standing town use `craft.people.fit seed town` to try compatible outfits on local residents, or
 `craft.people.fit vivian/skirt/field inn` or `craft.people.fit vivian/dress/field inn` to compare

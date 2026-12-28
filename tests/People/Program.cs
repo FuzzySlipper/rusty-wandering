@@ -355,6 +355,28 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         parts.UnionWith([look.Face.Town, look.Face.Portrait, look.Cut.Mesh]);
     }
     Check.That(keys.Count == 12 && parts.Count == 10, "the two women's outfits share the same town and portrait heads");
+    string[] apronIds = ["forge", "butcher", "inn", "market", "pinafore"];
+    var aprons = frames.SelectMany(f => f.Outfits.Where(c => apronIds.Contains(c.Id))
+        .Select(c => (Frame: f, Cut: c))).ToArray();
+    Check.Equal(apronIds.Length, aprons.Length, "the five apron fits are available");
+    foreach (var (frame, cut) in aprons)
+    {
+        foreach (string profile in cut.Profiles)
+        {
+            var source = people.Looks.Profiles[profile];
+            Check.That(source.Genders.Contains(frame.Gender) && source.PreferredEnsembles.Contains(cut.Ensemble!),
+                $"{cut.Id} follows an existing compatible ensemble");
+        }
+        foreach (var face in frame.Faces)
+        foreach (var dye in cut.Dyes)
+        {
+            FittedLook look = frame.Resolve(TestWorldSeed, face.Id, cut.Id, dye.Id)!;
+            keys.Add(look.Key);
+            parts.UnionWith([look.Face.Town, look.Face.Portrait, look.Cut.Mesh]);
+            Check.That(look.Face == face && look.Cut == cut && look.Dye == dye, "switching aprons uses existing heads");
+        }
+    }
+    Check.That(keys.Count == 28 && parts.Count == 15, "five apron pieces add sixteen looks across the two frames");
     Check.That(frames.All(frame => frame.Resolve(TestWorldSeed, "vivian", "tartan", "hearth") == null &&
         frame.Resolve(TestWorldSeed, "victor", "dress", "field") == null), "a cut cannot cross frames");
     foreach (string part in parts)
@@ -2629,6 +2651,22 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         FittedLook? fieldLook = FittedFrame.ForResident(frames, scholar);
         Check.That(fieldLook?.Face.Id == "vivian" && fieldLook == FittedFrame.ForResident(frames.Reverse(), scholar),
             "the seeded Botanist fits the resident regardless of frame order");
+        foreach (var frameFit in frames)
+        foreach (var trade in frameFit.Outfits.Where(c => c.Ensemble != null))
+        {
+            var worker = dockhand with
+            {
+                Gender = frameFit.Gender,
+                Look = dockhand.Look with { ProfileId = trade.Profiles[0], EnsembleId = trade.Ensemble }
+            };
+            var fittedTrade = FittedFrame.ForResident(frames, worker);
+            Check.That(fittedTrade?.Cut.Id == trade.Id, $"the exact {trade.Ensemble} choice takes priority");
+            var other = worker with { Look = worker.Look with { EnsembleId = null } };
+            Check.That(FittedFrame.ForResident(frames, other)?.Cut.Ensemble is null,
+                "a shared town profile alone cannot select a trade apron");
+            Check.That(FittedFrame.ForResident(frames, worker with { Origin = PersonOriginKind.Notable }) is null,
+                "a mapped ensemble still preserves a notable's own outfit");
+        }
         Check.That(FittedFrame.ForResident(frames, scholar with { Origin = PersonOriginKind.Notable }) == null &&
             FittedFrame.ForResident(frames, scholar with { AgeBand = PersonAgeBand.Child }) == null,
             "the women's frame preserves signature outfits and child looks");

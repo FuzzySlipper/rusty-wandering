@@ -1,5 +1,10 @@
 {
   "startingFits": {
+    "forge": { "label": "Smith’s leather apron", "recipe": "victor/forge/work" },
+    "butcher": { "label": "Butcher’s ticking apron", "recipe": "lorenzo/butcher/work" },
+    "inn": { "label": "Innkeeper’s short apron", "recipe": "lorenzo/inn/work" },
+    "market": { "label": "Market apron", "recipe": "vivian/market/work" },
+    "pinafore": { "label": "Homestead pinafore", "recipe": "vivian/pinafore/work" },
     "tartan": { "label": "Drover · Waistcoat", "recipe": "victor/tartan/hearth", "study": "wy_drover_m" },
     "frock": { "label": "Factor · Frock coat", "recipe": "lorenzo/frock/harbour", "study": "wy_factor_m" },
     "skirt": { "label": "Botanist · Skirt", "recipe": "vivian/skirt/field", "study": "wy_botanist_f" },
@@ -8,6 +13,10 @@
   "passes": [
     {
       "name": "Aprons across trades",
+      "proofs": [
+        ["Walk in Port Lee", "parahuman-work/metahuman-tailoring/fitted-aprons/Aprons.mp4"],
+        ["Standing and dialogue portraits", "parahuman-work/metahuman-tailoring/fitted-aprons/Aprons.png"]
+      ],
       "goal": "Build one rolled workshirt and trouser set with the belt out of the way, then a leather apron and a lighter canvas cut. Try the linen front on both the Botanist’s skirt and day dress. Check long strides, bent elbows and the counter portrait."
     },
     {

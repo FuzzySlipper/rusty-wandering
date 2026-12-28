@@ -107,6 +107,138 @@
             "townsman-merchant",
             "townsman-scholar"
           ]
+        },
+        {
+          "id": "forge",
+          "mesh": "forge.glb",
+          "ensemble": "forge-leather-apron",
+          "profiles": [
+            "townsman-working"
+          ],
+          "dyes": {
+            "work": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "river": {
+              "outer": [
+                0.59,
+                0.66,
+                0.76
+              ],
+              "shirt": [
+                1.6,
+                1.14,
+                0.66
+              ],
+              "legs": [
+                0.76,
+                0.79,
+                0.99
+              ]
+            }
+          }
+        },
+        {
+          "id": "butcher",
+          "mesh": "butcher.glb",
+          "ensemble": "butcher-striped-apron",
+          "profiles": [
+            "townsman-working"
+          ],
+          "dyes": {
+            "work": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "river": {
+              "outer": [
+                0.79,
+                0.95,
+                1.04
+              ],
+              "shirt": [
+                0.55,
+                0.79,
+                0.95
+              ],
+              "legs": [
+                0.98,
+                0.8,
+                0.66
+              ]
+            }
+          }
+        },
+        {
+          "id": "inn",
+          "mesh": "inn.glb",
+          "ensemble": "innkeeper-apron",
+          "profiles": [
+            "townsman-merchant"
+          ],
+          "dyes": {
+            "work": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "river": {
+              "outer": [
+                0.34,
+                1.23,
+                1.79
+              ],
+              "shirt": [
+                0.82,
+                0.94,
+                1.08
+              ],
+              "legs": [
+                0.65,
+                0.88,
+                1.09
+              ]
+            }
+          }
         }
       ]
     },
@@ -209,6 +341,95 @@
             "townswoman-working",
             "townswoman-scholar"
           ]
+        },
+        {
+          "id": "market",
+          "mesh": "market.glb",
+          "ensemble": "market-apron",
+          "profiles": [
+            "townswoman-merchant"
+          ],
+          "dyes": {
+            "work": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "river": {
+              "outer": [
+                0.46,
+                0.64,
+                1.03
+              ],
+              "shirt": [
+                1.35,
+                1.02,
+                0.77
+              ],
+              "legs": [
+                0.8,
+                0.68,
+                0.69
+              ]
+            }
+          }
+        },
+        {
+          "id": "pinafore",
+          "mesh": "pinafore.glb",
+          "ensemble": "homestead-pinafore-dress",
+          "profiles": [
+            "townswoman-working",
+            "townswoman-frontier"
+          ],
+          "dyes": {
+            "work": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "river": {
+              "outer": [
+                0.95,
+                1,
+                1.02
+              ],
+              "shirt": [
+                0.33,
+                1.14,
+                1.75
+              ],
+              "legs": [
+                0.81,
+                0.82,
+                0.81
+              ]
+            }
+          }
         }
       ]
     }

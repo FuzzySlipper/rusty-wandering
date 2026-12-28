@@ -1,0 +1,272 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  color-scheme: light;
+}
+.catalog {
+  height: auto;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.jobbar,
+.commands {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.jobbar {
+  position: relative;
+  z-index: 4;
+  padding: 9px 18px;
+  background: #192620;
+  color: #f5ead1;
+  border-bottom: 1px solid #40524a;
+}
+.jobbar button,
+.jobbar select {
+  width: auto;
+  font-size: 13px;
+  margin: 0;
+  padding: 6px 10px;
+}
+.jobbar button,
+.jobbar select {
+  color: #eee8dc;
+  background: #223b34;
+  border-color: #546961;
+}
+.jobbar button:hover,
+.jobbar select:focus {
+  border-color: #d7af7c;
+}
+.jobbar button.primary {
+  background: #e8bd80;
+  border-color: #e8bd80;
+  color: #162c26;
+  font-weight: 600;
+}
+.commands {
+  flex: none;
+}
+.jobbar button:disabled,
+.jobbar select:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+#notice {
+  color: #c8d9ce;
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-left: 8px;
+  flex: 1;
+}
+#notice.failure {
+  color: #ffb695;
+  white-space: normal;
+}
+.working #notice:before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--rust);
+  border-radius: 50%;
+  margin-right: 7px;
+}
+#files {
+  position: relative;
+  margin: 0;
+}
+#files summary {
+  font-size: 13px;
+  margin: 0;
+  padding: 6px;
+  color: var(--gold);
+}
+#files div {
+  display: grid;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  box-shadow: 0 10px 28px #0002;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 6px;
+}
+#files a {
+  color: var(--ink);
+  padding: 7px 14px;
+  text-decoration: none;
+}
+#files a:hover {
+  background: #edeade;
+}
+.shell {
+  padding-left: 20px;
+  padding-right: 20px;
+  width: 100%;
+}
+header {
+  flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+aside {
+  top: 115px;
+}
+#tools label {
+  margin-bottom: 10px;
+}
+#tools input,
+#tools select {
+  font-size: 13px;
+  padding: 7px 8px;
+}
+#tools #sidebar {
+  margin-top: 10px;
+  padding-top: 12px;
+}
+#actions {
+  flex-wrap: wrap;
+}
+.heading h2 {
+  font-size: 26px;
+}
+.heading p {
+  font-size: 13px;
+}
+.cardInfo {
+  gap: 4px;
+  padding: 11px;
+}
+.cardInfo h4 {
+  font-size: 18px;
+}
+.card:hover .tile {
+  background: radial-gradient(ellipse at 49% 37%, #fff8ea, #f3e2c4);
+}
+.tag.green {
+  background: #ceded5;
+}
+.proofs {
+  display: flex;
+  gap: 5px 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: #e1e9de;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 6px;
+}
+.proofs a {
+  color: var(--ink);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.proofs a:hover {
+  color: var(--rust);
+}
+.top {
+  padding-top: 12px;
+  padding-bottom: 3px;
+}
+.top svg {
+  height: 43px;
+}
+h1 {
+  font-size: 28px;
+}
+.top .over {
+  display: none;
+}
+#summary {
+  gap: 18px;
+}
+#summary .amount {
+  display: inline;
+  font-size: 19px;
+  margin-right: 5px;
+}
+#tracking {
+  font-size: 13px;
+  padding: 7px 10px;
+}
+#workspace {
+  grid-template-columns: 182px minmax(0, 1fr);
+  gap: 21px;
+  padding-top: 20px;
+}
+#items.grid {
+  grid-template-columns: repeat(auto-fill, minmax(174px, 1fr));
+  gap: 12px;
+}
+.card .tile:not(.sq) {
+  height: clamp(218px, 16vw, 290px);
+}
+.sq.card .tile {
+  height: auto;
+}
+@media (max-width: 1120px) {
+  #summary {
+    display: none;
+  }
+  #tracking {
+    margin-left: auto;
+  }
+  .jobbar {
+    flex-wrap: wrap;
+  }
+  #notice {
+    order: 3;
+    flex-basis: 100%;
+    margin: 0;
+  }
+  #files {
+    margin-left: auto;
+  }
+  .heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+@media (max-width: 660px) {
+  .jobbar {
+    padding: 7px 10px;
+  }
+  .jobbar button,
+  .jobbar select {
+    padding: 5px 6px;
+    font-size: 12px;
+  }
+  .commands {
+    gap: 4px;
+  }
+  .shell {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  #items.grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .card .tile:not(.sq) {
+    height: 198px;
+  }
+  .sq.card .tile {
+    height: auto;
+  }
+  .top {
+    gap: 5px;
+  }
+}

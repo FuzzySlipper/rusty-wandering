@@ -3,7 +3,7 @@
 import { readFileSync as read, writeFileSync as write, mkdirSync as mkdir } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { coveredThighs, fitSkirt } from "./skirt.mjs";
+import { coveredThighs, fitSkirt, fitApron, updateBounds } from "./skirt.mjs";
 const [studioDir, sourceDir, outputDir] = process.argv.slice(2).map((p) => resolve(p));
 const plan = JSON.parse(read(join(sourceDir, "frame.json")));
 const s = studioDir,
@@ -195,7 +195,7 @@ for (const { file, cut } of plan.fits) {
 // garment, e.g. the whole dress takes one dye and the sash takes another.
 const slots = ["details", "outer", "shirt", "legs"];
 const defaultDyes = { outer: ["coat", "waistcoat"], shirt: ["shirt"], legs: ["trousers"] };
-const movingCloth = [trouserShell, "garment.skirt", "garment.robe"];
+const movingCloth = [trouserShell, "garment.skirt", "garment.robe", "garment.apron"];
 function index(g, mesh, list) {
   const old = g.j.accessors[mesh.p.indices];
   const data = new mesh.tris.constructor(list);
@@ -207,7 +207,7 @@ function index(g, mesh, list) {
 const decoderOpts = { decode, picture: 2048 };
 const dir = outputDir;
 mkdir(dir, { recursive: true });
-for (const { face: id, file, cut, dyeParts = defaultDyes, skirt } of plan.fits) {
+for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron } of plan.fits) {
   const path = join(sourceDir, file);
   const zones = new Map();
   slots.forEach((slot, i) => {
@@ -296,13 +296,28 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt } of plan.fits) 
         miss,
       );
       if (hasTrousers(src)) {
-        checkTrousers(out.POSITION, batches[3], target, "Use a Studio light-copy builder with keepCovered support.");
+        checkTrousers(
+          out.POSITION,
+          batches[3],
+          target,
+          "Use a Studio light-copy builder with keepCovered support.",
+        );
       }
       // Fit the actual triangles that will move in game. Reducing an already adjusted
       // drape can change both the folds and which triangles remain on the leg.
       if (skirt) {
-        fitSkirt(g, out, batches[zones.get("garment." + skirt.garment)], batches[zones.get("garment.belt")], skirt);
+        fitSkirt(
+          g,
+          out,
+          batches[zones.get("garment." + skirt.garment)],
+          batches[zones.get("garment.belt")],
+          skirt,
+        );
       }
+      if (apron) {
+        fitApron(src.mesh("garment.apron"), g, out, batches, { ...plan.apron, ...apron }, skirt);
+      }
+      if (skirt || apron) updateBounds(g, out);
       // Material slot order is the contract with FittedFigure.
       const materials = slots.map((name) => ({
         ...structuredClone(g.j.materials[0]),

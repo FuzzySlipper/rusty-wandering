@@ -1,7 +1,8 @@
 * {
   box-sizing: border-box;
 }
-:root {
+:root,
+:host {
   --ink: #17332e;
   --forest: #112a27;
   --muted: #586760;

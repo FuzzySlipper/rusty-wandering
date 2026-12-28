@@ -60,7 +60,13 @@
   <script>
     /* CATALOG */
   </script>
-  <script>
+  <script type="module">
     /* VIEW */
+    const offline = mountWardrobe(document, db, photos);
+    window.buildPaper = () => buildPaper(offline.paper);
+    window.onbeforeprint = () => {
+      if (!document.getElementById("paper")) window.buildPaper();
+    };
+    window.onafterprint = () => document.getElementById("paper")?.remove();
   </script>
 </html>

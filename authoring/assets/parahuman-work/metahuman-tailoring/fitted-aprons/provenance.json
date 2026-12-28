@@ -1,0 +1,11 @@
+{
+  "studio": "d3bd97d",
+  "inputs": {
+    "men": "m_med_nrw with the identity from ../fifth-fitting/drover and the skin materials from ../fitted-eight/prepared/victor.glb",
+    "women": "f_med_nrw with the identity from ../fifth-fitting/botanist and the skin materials from ../fitted-botanist/prepared/dress.glb"
+  },
+  "paint": "../brush-locked/brushes.json",
+  "construction": "Use the front apron pattern over a shirt and trousers, a blouse and skirt, or a one-piece dress. Settle each whole outfit without a second belt. Stamp Firmer paint and reuse the existing town and portrait heads with Dry brush hair. The apron, underlayer and lower garment have independent dyes. The pinafore uses the third dye on the button boots.",
+  "preparation": "Extract Preparation.zip into an empty scratch directory and run bash prepare-aprons.sh with absolute paths to Wandering and Studio. The group frame files also accept direct conversion with authoring/tools/people/fitted.mjs and the prepared figures from asset storage.",
+  "selection": "Each garment set carries an original ensemble ID in content/game/people/fitted/wardrobe.json. The town fitting trial matches the exact ensemble, gender and eligible profile before applying the face and colour choice."
+}

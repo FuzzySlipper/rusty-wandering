@@ -1,0 +1,113 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.accentColor": "#543320",
+    "outfit.armor": "none",
+    "outfit.armorColor": "#9aa3af",
+    "outfit.belt": "none",
+    "outfit.bootCuffHeight": 0.03,
+    "outfit.bootFlare": 0.04,
+    "outfit.bootHeight": 0.38,
+    "outfit.bottom": "none",
+    "outfit.bottomColor": "#783718",
+    "outfit.cloak": "apron",
+    "outfit.cloakColor": "#d9c9a9",
+    "outfit.fit": 0.74,
+    "outfit.fullness": 0.71,
+    "outfit.hemFlare": 0.174,
+    "outfit.hemLength": -0.119,
+    "outfit.neckDepth": -0.011,
+    "outfit.neckWidth": -0.018,
+    "outfit.neckline": "square",
+    "outfit.shoeColor": "#553326",
+    "outfit.shoes": "button-boots",
+    "outfit.sleeveLength": 1.02,
+    "outfit.top": "robe",
+    "outfit.topColor": "#7d4633",
+    "style.eyeColor": "#4c3526",
+    "style.facialHair": "none",
+    "style.hairBangs": "none",
+    "style.hairColor": "#442c21",
+    "style.hairLength": 1,
+    "style.hairPart": "left",
+    "style.hairStyle": "low-bun",
+    "style.hairVolume": 0.38,
+    "style.skinTone": "#c18b70",
+    "outfit.clothThickness": 2.8,
+    "outfit.waistcoat": "none",
+    "outfit.pockets": "none",
+    "outfit.outerThickness": 2.8
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 741,
+    "dials": {
+      "contrast": 0.99,
+      "form": 0.76,
+      "breaks": 1.15,
+      "flush": 0.91,
+      "freckles": 0.67,
+      "age": 0.24,
+      "brows": 0.9,
+      "folds": 1.15,
+      "wear": 0.47,
+      "dirt": 0.21
+    },
+    "garments": {
+      "top": {
+        "print": {
+          "motif": "gingham",
+          "size": 42,
+          "color": "#ad7854",
+          "second": "#663625"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "neck",
+              "cuff",
+              "hem"
+            ],
+            "width": 18,
+            "inset": 4,
+            "color": "#59312a",
+            "second": "#e3c594"
+          }
+        ]
+      },
+      "apron": {
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "all"
+            ],
+            "width": 13,
+            "inset": 1,
+            "color": "#957548",
+            "second": "#eee2b9"
+          },
+          {
+            "motif": "scallop",
+            "edges": [
+              "hem"
+            ],
+            "width": 27,
+            "inset": 22,
+            "color": "#bca67a",
+            "second": "#e8d8bb"
+          }
+        ]
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "cotton",
+    "looseness": 0.76
+  }
+}

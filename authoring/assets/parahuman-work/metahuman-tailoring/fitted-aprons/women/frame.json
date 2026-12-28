@@ -1,0 +1,82 @@
+{
+  "id": "f_med_nrw",
+  "collar": "market.glb",
+  "apron": {
+    "waist": 1.021,
+    "front": 0.159,
+    "panelWidth": 0.156,
+    "gather": 1.02,
+    "ease": 0.031,
+    "kneeStart": 0.88,
+    "kneeLength": 0.21,
+    "kneeWidth": 0.18,
+    "taper": 0.139,
+    "lift": 0.042210000000000004
+  },
+  "fits": [
+    {
+      "file": "market.glb",
+      "cut": "market",
+      "dyeParts": {
+        "outer": [
+          "apron"
+        ],
+        "shirt": [
+          "shirt"
+        ],
+        "legs": [
+          "skirt"
+        ]
+      },
+      "skirt": {
+        "garment": "skirt",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94
+      },
+      "apron": {
+        "back": 0.136,
+        "width": 0.18
+      }
+    },
+    {
+      "file": "pinafore.glb",
+      "cut": "pinafore",
+      "dyeParts": {
+        "outer": [
+          "apron"
+        ],
+        "shirt": [
+          "robe"
+        ],
+        "legs": [
+          "boots"
+        ]
+      },
+      "skirt": {
+        "garment": "robe",
+        "startY": 0.81,
+        "centreZ": 0.01,
+        "flareLength": 0.51,
+        "flareX": 0.235,
+        "flareZ": 0.31,
+        "hipBlend": 0.21,
+        "kneeY": 0.51,
+        "kneeBlend": 0.23,
+        "crossWidth": 0.11,
+        "follow": 0.94
+      },
+      "apron": {
+        "back": 0.159,
+        "width": 0.173
+      }
+    }
+  ]
+}

@@ -63,7 +63,14 @@ public sealed partial class CraftSurviveProduct
         PersonRecord? person = FittedResidents.FindTarget(roster, target,
             townPresence.Services.Select(p => p.Service), service => ResolveServiceKeeper(site, service));
         if (person is null) return $"No service keeper or resident matching '{target}' here.";
-        string[] parts = recipe == "seed" ? ["seed", "seed", "seed"] : recipe.Split('/');
+        if (recipe == "seed")
+        {
+            if (FittedFrame.ForResident(fittedFrames.Value, person) is not { } seeded)
+                return $"No fitted outfit for {person.FullName}. Choose a face/outfit/dye to preview one.";
+            fittings.Assigned[person.Id] = seeded;
+            return $"{person.FullName} {person.Id.ShortHex} {seeded.Frame} {seeded.Key}";
+        }
+        string[] parts = recipe.Split('/');
         if (parts.Length == 3)
         {
             foreach (FittedFrame body in fittedFrames.Value)

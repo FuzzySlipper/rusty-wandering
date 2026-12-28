@@ -8,7 +8,7 @@ namespace CraftSurvive.Game.Modules.People;
 /// so one named palette can dye wool and tartan differently while keeping brass and skin intact.</summary>
 internal sealed record FittedFace(string Id, float Eyes, string Town, string Portrait);
 internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
-internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes);
+internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes, string? Ensemble);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye)
 {
     internal string Key => $"{Face.Id}/{Cut.Id}/{Dye.Id}";
@@ -35,21 +35,27 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
                     new FittedCut(Text(cut, "id"), Text(cut, "mesh"),
                         [.. cut.GetProperty("profiles").EnumerateArray().Select(p => p.GetString()!)],
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
-                            new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))]))]))];
+                            new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
+                        cut.TryGetProperty("ensemble", out var ensemble) ? ensemble.GetString() : null))]))];
     }
 
     // Keep signature outfits on notables and use only adult frames that fit the resident.
     internal static FittedLook? ForResident(IEnumerable<FittedFrame> frames, PersonRecord person)
     {
         if (person.Origin != PersonOriginKind.TownSlot || person.AgeBand == PersonAgeBand.Child) return null;
+        // A trade-specific cut follows the resident's original choice. A shared
+        // profile alone must never put the smith's apron on another tradesperson.
+        FittedLook? fallback = null;
         foreach (var frame in frames)
         {
             if (frame.Gender != person.Gender) continue;
-            FittedCut[] suitable = [.. frame.Outfits.Where(c => c.Profiles.Contains(person.Look.ProfileId))];
-            if (suitable.Length == 0) continue;
-            return (frame with { Outfits = suitable }).Resolve(person.RecipeSeed, "seed", "seed", "seed");
+            var suitable = frame.Outfits.Where(c => c.Profiles.Contains(person.Look.ProfileId));
+            if (person.Look.EnsembleId is string id && suitable.FirstOrDefault(c => c.Ensemble == id) is { } exact)
+                return frame.Resolve(person.RecipeSeed, "seed", exact.Id, "seed");
+            fallback ??= (frame with { Outfits = [.. suitable.Where(c => c.Ensemble is null)] })
+                .Resolve(person.RecipeSeed, "seed", "seed", "seed");
         }
-        return null;
+        return fallback;
     }
 
     /// <summary>Independent rolls keep someone's face stable when the outfit selection changes.</summary>
