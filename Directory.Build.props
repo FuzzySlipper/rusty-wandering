@@ -4,8 +4,8 @@
          only `rusty update` changes it. -->
     <RustyEnginePackageVersion>0.1.0-dev.092ba1f80dcf</RustyEnginePackageVersion>
     <!-- The Rusty Worlds release, built for exactly that Engine: the three lines move together, copied from its release page. -->
-    <WorldsVersion>0.1.89-dev</WorldsVersion>
-    <WorldsSha256>043b85c97986742833685b354c3eda2df4b980d43e53c6aa74b0e6d4c435282c</WorldsSha256>
+    <WorldsVersion>0.1.90-dev</WorldsVersion>
+    <WorldsSha256>bcccd2718f6643e9b6a2d2a8801b63a2c51669df72696d54fcb5f0c5f316261a</WorldsSha256>
     <!-- The land is from a newer release than the rest: it needs no Engine. These two lines move together too, copied from its page. -->
     <WorldsLandVersion>0.1.30-dev</WorldsLandVersion>
     <WorldsLandSha256>b9d0d75769c9cc4f62631fbdf4fbf9f915d8f7d03a41442e3277e1f955b4308d</WorldsLandSha256>
