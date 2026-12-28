@@ -1,0 +1,236 @@
+using System.Numerics;
+using System.Text.Json;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Modules.People;
+
+/// <summary>A fitted frame is the unit of compatibility. The colour card belongs to the cut,
+/// so one named palette can dye wool and tartan differently while keeping brass and skin intact.</summary>
+internal sealed record FittedFace(string Id, float Eyes, string Town, string Portrait);
+internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
+internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes);
+internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye)
+{
+    internal string Key => $"{Face.Id}/{Cut.Id}/{Dye.Id}";
+}
+
+internal sealed record FittedFrame(string Id, FittedFace[] Faces, FittedCut[] Outfits)
+{
+    internal static FittedFrame[] Read(string json)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        static string Text(JsonElement e, string field) => e.GetProperty(field).GetString()!;
+        static Color Tint(JsonElement e, string area)
+        {
+            JsonElement rgb = e.GetProperty(area);
+            return new Color(rgb[0].GetSingle(), rgb[1].GetSingle(), rgb[2].GetSingle(), 1);
+        }
+
+        return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
+            new FittedFrame(Text(frame, "id"),
+                [.. frame.GetProperty("faces").EnumerateArray().Select(face =>
+                    new FittedFace(Text(face, "id"), face.GetProperty("eyes").GetSingle(), Text(face, "town"), Text(face, "portrait")))],
+                [.. frame.GetProperty("outfits").EnumerateArray().Select(cut =>
+                    new FittedCut(Text(cut, "id"), Text(cut, "mesh"),
+                        [.. cut.GetProperty("profiles").EnumerateArray().Select(p => p.GetString()!)],
+                        [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
+                            new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))]))]))];
+    }
+
+    // The automatic trial is limited to the authored adult frame. Keep signature outfits on notables.
+    internal static FittedLook? ForResident(IEnumerable<FittedFrame> frames, PersonRecord person)
+    {
+        if (person.Origin != PersonOriginKind.TownSlot || person.Gender != PersonGender.Male ||
+            person.AgeBand == PersonAgeBand.Child) return null;
+        foreach (var frame in frames)
+        {
+            FittedCut[] suitable = [.. frame.Outfits.Where(c => c.Profiles.Contains(person.Look.ProfileId))];
+            if (suitable.Length == 0) continue;
+            return (frame with { Outfits = suitable }).Resolve(person.RecipeSeed, "seed", "seed", "seed");
+        }
+        return null;
+    }
+
+    /// <summary>Independent rolls keep someone's face stable when the outfit selection changes.</summary>
+    internal FittedLook? Resolve(ulong seed, string faceId, string cutId, string dyeId)
+    {
+        T? Pick<T>(T[] choices, string id, string purpose, Func<T, string> name) where T : class
+        {
+            if (id != "seed") return choices.FirstOrDefault(c => name(c) == id);
+            if (choices.Length == 0) return null;
+            double unit = TownPopulation.Unit($"recipe|{seed:x16}|{purpose}");
+            return choices[Math.Min((int)(choices.Length * unit), choices.Length - 1)];
+        }
+
+        var face = Pick(Faces, faceId, "identity", f => f.Id);
+        var cut = Pick(Outfits, cutId, "ensemble", c => c.Id);
+        var dye = cut is null ? null : Pick(cut.Dyes, dyeId, "colorway", d => d.Id);
+        return face is null || cut is null || dye is null ? null : new FittedLook(Id, face, cut, dye);
+    }
+}
+
+/// <summary>Only the fitted pieces are resources. Each wearer owns its playback and material choices.</summary>
+internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
+{
+    internal const string Root = "people/fitted/";
+    internal const string Catalog = Root + "wardrobe.json";
+    private readonly Dictionary<string, RenderResource> pieces = new(StringComparer.Ordinal);
+
+    private RenderResource Open(string name)
+    {
+        if (!pieces.TryGetValue(name, out RenderResource? mesh))
+        {
+            using ContentReference file = engine.Content.OpenReference(new(Root + name));
+            pieces[name] = mesh = engine.Animation.OpenAnimatedMeshFromContent(new(file));
+        }
+        return mesh;
+    }
+
+    internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId) =>
+        new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh), firstId);
+
+    public void Dispose()
+    {
+        foreach (RenderResource mesh in pieces.Values) mesh.Dispose();
+        pieces.Clear();
+    }
+}
+
+/// <summary>The two skinned pieces share a bind frame and clips. Start both on the same snapshot,
+/// and let the Engine evaluate the motion. Only the face has expression channels.</summary>
+internal sealed class FittedFigure : IDisposable
+{
+    private const string Idle = "Standing-Idle";
+    private const string Walk = "Walk";
+    private const double BlinkInterval = 3.91;
+    private const double BlinkLength = 0.22;
+    private const double SyllableRate = 3.6;
+    private const float MouthRange = 0.40f;
+    private const float MouthRound = 0.23f;
+    private const uint Outer = 1, Shirt = 2, Legs = 3;
+    private readonly IEngineContext engine;
+    private readonly ulong id;
+    private readonly Appearance face, clothes;
+    private readonly string[] targets;
+    private readonly float[] weights;
+    private AnimationInstance? head, suit;
+    private string? playing;
+    private double elapsed;
+
+    internal FittedLook Look { get; }
+    internal PersonPresenceDebugState Motion => new(true, false, playing is not null, playing, 1f);
+
+    internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit, ulong firstId)
+    {
+        this.engine = engine;
+        Look = look;
+        id = firstId;
+        targets = [.. engine.Animation.ReadMorphTargets(identity).ToArray().Select(t => t.Name)];
+        weights = new float[targets.Length];
+        face = engine.Animation.CreateAnimatedMeshAppearance(new(identity));
+        clothes = engine.Animation.CreateAnimatedMeshAppearance(new(outfit));
+        static MeshMaterialFactors Dye(uint slot, Color tint) =>
+            new(slot, false, new Color(1, 1, 1, 1), false, Vector3.Zero, 0, true, tint);
+        engine.Animation.UpdateAnimatedMeshMaterialFactors(new(clothes, new[]
+        {
+            Dye(Outer, look.Dye.Outer), Dye(Shirt, look.Dye.Shirt), Dye(Legs, look.Dye.Legs),
+        }));
+    }
+
+    internal AppearanceFact[] Facts(Transform placement) =>
+    [
+        new(id, false, 0, placement, face, true, RenderLayer.Scene, ShadowCasting.Cast),
+        new(id + 1, false, 0, placement, clothes, true, RenderLayer.Scene, ShadowCasting.Cast),
+    ];
+
+    internal void Animate(double dt, bool walking, bool talking)
+    {
+        head ??= engine.Animation.CreateInstance(new(face, id));
+        suit ??= engine.Animation.CreateInstance(new(clothes, id + 1));
+        string clip = walking ? Walk : Idle;
+        if (playing != clip)
+        {
+            void Start(AnimationInstance part) => engine.Animation.SetPlayback(new(
+                part, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Repeat, 1, 1, true, 0, false, 0));
+            Start(head);
+            Start(suit);
+            playing = clip;
+        }
+
+        elapsed += dt;
+        double blinkTime = elapsed % BlinkInterval;
+        float shut = (float)Math.Max(0, 1 - Math.Abs(2 * blinkTime / BlinkLength - 1));
+        float speech = talking ? (float)Math.Max(0, Math.Sin(elapsed * Math.Tau * SyllableRate)) : 0;
+        for (int i = 0; i < targets.Length; i++)
+        {
+            weights[i] = targets[i] switch
+            {
+                "blink_L" or "blink_R" => shut,
+                "mouth_open" => speech * MouthRange,
+                "mouth_oh" => speech * MouthRound,
+                _ => 0,
+            };
+        }
+
+        engine.Animation.SetMorphWeights(new(head, weights));
+    }
+
+    public void Dispose()
+    {
+        head?.Dispose();
+        suit?.Dispose();
+        face.Dispose();
+        clothes.Dispose();
+    }
+}
+
+/// <summary>One scene placement. Keep the previous appearances alive until publication has unbound them.</summary>
+internal sealed class FittedPlacement(ulong firstId) : IDisposable
+{
+    private readonly List<FittedFigure> retired = [];
+    private FittedFigure? figure;
+    private bool published;
+    private Transform placement;
+    private bool walking;
+
+    internal FittedLook? Look => figure?.Look;
+    internal PersonPresenceDebugState Motion => figure?.Motion ?? default;
+
+    internal void Set(FittedWardrobe wardrobe, FittedLook look, Transform transform, bool portrait, bool moving)
+    {
+        if (Look != look)
+        {
+            Clear();
+            figure = wardrobe.Dress(look, portrait, firstId);
+        }
+        placement = transform;
+        walking = moving;
+    }
+
+    internal void Clear()
+    {
+        if (figure is not null) retired.Add(figure);
+        figure = null;
+        published = false;
+    }
+
+    internal AppearanceFact[] Facts()
+    {
+        published = figure is not null;
+        return figure?.Facts(placement) ?? [];
+    }
+
+    internal void AfterSnapshot(double dt, bool talking)
+    {
+        foreach (FittedFigure old in retired) old.Dispose();
+        retired.Clear();
+        if (published) figure?.Animate(dt, walking, talking);
+        published = false;
+    }
+
+    public void Dispose()
+    {
+        Clear();
+        AfterSnapshot(0, false);
+    }
+}

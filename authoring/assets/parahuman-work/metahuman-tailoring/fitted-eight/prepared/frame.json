@@ -1,0 +1,8 @@
+{
+  "id": "m_med_nrw",
+  "collar": "victor.glb",
+  "fits": [
+    { "file": "victor.glb", "face": "victor", "cut": "tartan" },
+    { "file": "lorenzo.glb", "face": "lorenzo", "cut": "frock" }
+  ]
+}

@@ -1,0 +1,113 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Modules.People;
+
+/// <summary>Opt-in fittings on live residents. Keep selection through trips indoors, but release
+/// their instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
+internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vector3> toLocal) : IDisposable
+{
+    private sealed class Wearer(ulong index)
+    {
+        internal ulong Index { get; } = index;
+        internal FittedPlacement Model { get; } = new(ProductIds.FittedResidentBase + 2 * index);
+        internal bool Seen { get; set; }
+        internal float Yaw { get; set; }
+    }
+
+    private readonly PeoplePresence.AppearanceIdPool slots = new(0, ProductIds.PeopleAppearanceLimit);
+    private readonly Dictionary<PersonId, Wearer> visible = [];
+    private readonly List<Wearer> leaving = [];
+    internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
+    internal int Count => visible.Count;
+
+    // ResolveServiceKeeper has a role-based fallback. Only use it for actual counters,
+    // otherwise an ID or a typo could silently dress the first shopkeeper in town.
+    internal static PersonRecord? FindTarget(TownRoster roster, string query,
+        IEnumerable<string> services, Func<string, PersonRecord?> keeper)
+    {
+        string? service = services.FirstOrDefault(s => s.Equals(query, StringComparison.OrdinalIgnoreCase));
+        return service is null ? roster.FindByQuery(query) : keeper(service);
+    }
+
+    internal bool TryRead(PersonId id, out PersonPresenceDebugState state)
+    {
+        if (!visible.TryGetValue(id, out var wearer))
+        {
+            state = default;
+            return false;
+        }
+        state = wearer.Model.Motion;
+        return true;
+    }
+
+    internal void Begin()
+    {
+        foreach (var wearer in visible.Values) wearer.Seen = false;
+    }
+
+    internal bool TryPlace(ActiveTownPersonSnapshot snap)
+    {
+        if (!Assigned.TryGetValue(snap.Person.Id, out var look) ||
+            snap.State is not (TownPersonState.Walking or TownPersonState.Anchored)) return false;
+        if (!visible.TryGetValue(snap.Person.Id, out var wearer))
+        {
+            if (!slots.TryRent(out ulong index)) return false;
+            wearer = new Wearer(index);
+            visible.Add(snap.Person.Id, wearer);
+        }
+
+        wearer.Seen = true;
+        wearer.Yaw = snap.YawRadians;
+        var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, snap.YawRadians);
+        wearer.Model.Set(wardrobe, look, new(toLocal(snap.WorldPos), rotation, Vector3.One),
+            portrait: false, moving: snap.State == TownPersonState.Walking);
+        return true;
+    }
+
+    internal void End()
+    {
+        foreach ((PersonId id, Wearer wearer) in visible)
+        {
+            if (wearer.Seen) continue;
+            visible.Remove(id);
+            leaving.Add(wearer);
+        }
+    }
+
+    internal void ClearVisible()
+    {
+        Begin();
+        End();
+    }
+
+    internal void AddFacts(List<AppearanceFact> facts)
+    {
+        foreach (var wearer in visible.Values) facts.AddRange(wearer.Model.Facts());
+    }
+
+    internal void AfterSnapshot(double dt)
+    {
+        foreach (var wearer in leaving)
+        {
+            wearer.Model.Dispose();
+            slots.Release(wearer.Index);
+        }
+        leaving.Clear();
+        foreach (var wearer in visible.Values) wearer.Model.AfterSnapshot(dt, talking: false);
+    }
+
+    internal string Readout() => Assigned.Count == 0 ? "fitted wardrobe off" :
+        string.Join('\n', Assigned.Select(p =>
+            $"person={p.Key.ShortHex} frame={p.Value.Frame} recipe={p.Value.Key} " +
+            (visible.TryGetValue(p.Key, out var w) && w.Model.Look == p.Value
+                ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2}") : "visible=False")));
+
+    public void Dispose()
+    {
+        ClearVisible();
+        AfterSnapshot(0);
+        Assigned.Clear();
+    }
+}

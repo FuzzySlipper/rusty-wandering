@@ -176,6 +176,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ui = new ProductUiPublisher(context.Engine);
         townContent = TownContent.Read(context.Content);
         townCulture = ReadTownCulture(context.Content);
+        fittedFrames = new(() => Modules.People.FittedFrame.Read(context.Content.ReadText(Modules.People.FittedWardrobe.Catalog)));
         peopleCatalog = Modules.People.PeopleCatalog.Read(context.Content, townCulture);
         town = new TownModule(engine, townContent, ui.PublishTown);
         townCollision = new TownCollision(context.Content);
@@ -827,7 +828,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(new DebugOverlayDebugModule(debugOverlays, () => worldBuilt ? CurrentOverlayContext() : null)));
@@ -1471,7 +1472,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         peoplePresence?.AfterAppearanceSnapshot(
             drawn: watched && (town.Open || !mapOpen || mapView is null),
             deltaSeconds: deltaSeconds > 0d ? deltaSeconds : 1d / 60d);
-        peoplePortrait?.AfterAppearanceSnapshot(peoplePresence);
+        peoplePortrait?.AfterAppearanceSnapshot(peoplePresence, deltaSeconds > 0d ? deltaSeconds : 1d / 60d);
         creatureStyle.AfterAppearanceSnapshot();
         if (mapOpen) mapView?.AfterAppearanceSnapshot();
         EngineClock.Add(System.Diagnostics.Stopwatch.GetTimestamp() - publishing);

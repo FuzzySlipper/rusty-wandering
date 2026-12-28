@@ -218,6 +218,11 @@ internal static class ProductIds
     internal const ulong PeoplePortraitId = 0x9_4800UL;
     internal const ulong PeoplePortraitLightId = 0x9_4801UL;
 
+    // Each fitted placement uses a head and a clothed frame, consecutive in the snapshot.
+    internal const ulong FittedResidentBase = 0x9_5000UL;
+    internal const ulong FittedPortraitFill = 0x9_4802UL;
+    internal const ulong FittedPortraitBase = 0x9_4812UL;
+
     internal const ulong TownServiceBase = 0x9_1000UL;
     internal const ulong TownBlockerBase = 0x9_2000UL;
     internal const ulong TownLightBase = 0x500UL;

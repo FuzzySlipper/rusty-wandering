@@ -26,6 +26,8 @@ public sealed partial class CraftSurviveProduct
 
     private readonly TownCulture townCulture;
     private readonly PeopleCatalog peopleCatalog;
+    private readonly Lazy<FittedFrame[]> fittedFrames;
+
     private TownPeopleSim? townPeople;
     private TrailFolk? trailFolk;
     private Modules.Combat.TownBlows? townBlows;
@@ -34,6 +36,45 @@ public sealed partial class CraftSurviveProduct
     private IReadOnlyList<ResolvedNotable>? worldNotables;
     private TownSite? cachedKeeperSite;
     private TownRoster? cachedKeeperRoster;
+
+    private string FitResident(string recipe, string target)
+    {
+        if (!worldBuilt || peoplePresence is null) return "no world";
+        FittedResidents fittings = peoplePresence.Fittings;
+        if (recipe == "status") return fittings.Readout();
+        if (recipe == "off")
+        {
+            fittings.Assigned.Clear();
+            return "fitted wardrobe off";
+        }
+
+        if (townPresence?.Site is not TownSite site) return "No town stands near.";
+        TownRoster roster = townPeople?.ActiveSite == site && townPeople.ActiveRoster is TownRoster current
+            ? current : ResolvePeople(site);
+        if (recipe == "seed" && target == "town")
+        {
+            fittings.Assigned.Clear();
+            foreach (PersonRecord resident in roster.People)
+                if (FittedFrame.ForResident(fittedFrames.Value, resident) is FittedLook selected)
+                    fittings.Assigned[resident.Id] = selected;
+            return $"seeded {fittings.Assigned.Count} fitted residents in {site.Key}";
+        }
+
+        PersonRecord? person = FittedResidents.FindTarget(roster, target,
+            townPresence.Services.Select(p => p.Service), service => ResolveServiceKeeper(site, service));
+        if (person is null) return $"No service keeper or resident matching '{target}' here.";
+        string[] parts = recipe == "seed" ? ["seed", "seed", "seed"] : recipe.Split('/');
+        if (parts.Length == 3)
+        {
+            foreach (FittedFrame body in fittedFrames.Value)
+            {
+                if (body.Resolve(person.RecipeSeed, parts[0], parts[1], parts[2]) is not FittedLook look) continue;
+                fittings.Assigned[person.Id] = look;
+                return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key}";
+            }
+        }
+        return "Choose a compatible face/outfit/dye, e.g. victor/tartan/hearth or lorenzo/frock/harbour.";
+    }
 
     private static TownCulture ReadTownCulture(ProductContent content) =>
         TownCulture.Read(content.ReadText(CultureCatalogPath));

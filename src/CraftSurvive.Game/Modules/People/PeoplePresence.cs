@@ -195,6 +195,9 @@ internal sealed class PeoplePresence : IDisposable
     }
 
     private readonly IEngineContext engine;
+    internal FittedWardrobe Wardrobe { get; }
+    internal FittedResidents Fittings { get; }
+    internal FittedLook? FittedFor(PersonId id) => Fittings.Assigned.GetValueOrDefault(id);
     private readonly Func<Vector3, Vector3> toLocal;
     private readonly PersonHeldProps heldProps;
     private readonly ParahumanArchetypeCatalog? archetypes;
@@ -230,6 +233,8 @@ internal sealed class PeoplePresence : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
         heldProps = new PersonHeldProps(this.engine);
+        Wardrobe = new FittedWardrobe(this.engine);
+        Fittings = new FittedResidents(Wardrobe, toLocal);
         this.archetypes = archetypes;
         this.animations = animations ?? PeopleAnimationsConfig.Default;
         this.deferredBodies = deferredBodies;
@@ -242,10 +247,10 @@ internal sealed class PeoplePresence : IDisposable
     internal bool ResourcesReady => bundle is not null && clipPack is not null;
     internal bool OverlayLoaded => overlayLoaded;
     internal string? InitError => initError;
-    internal int ActiveBodyCount => residents.Count;
-    internal int ReadyBodyCount => residents.Values.Count(r => r.Ready);
+    internal int ActiveBodyCount => residents.Count + Fittings.Count;
+    internal int ReadyBodyCount => residents.Values.Count(r => r.Ready) + Fittings.Count;
     internal int PreparingBodyCount => residents.Values.Count(r => !r.Ready && !r.Failed);
-    internal int AnimatingCount => residents.Values.Count(r => r.Playing);
+    internal int AnimatingCount => residents.Values.Count(r => r.Playing) + Fittings.Count;
     internal int LayeredCount => residents.Values.Count(r => r.ActiveLayerId is not null);
     internal int LookAtCount => residents.Values.Count(r => r.LookAtApplied);
     internal int FailedBodyCount => residents.Values.Count(r => r.Failed);
@@ -253,6 +258,7 @@ internal sealed class PeoplePresence : IDisposable
     /// <summary>Looks up one resident's live runtime parahuman body and clip playback state for debug inspection (#11668, #11720).</summary>
     internal bool TryGetDebugState(PersonId personId, out PersonPresenceDebugState state)
     {
+        if (!disposed && Fittings.TryRead(personId, out state)) return true;
         if (!disposed && residents.TryGetValue(personId, out ResidentBody? entry))
         {
             state = new PersonPresenceDebugState(
@@ -306,7 +312,7 @@ internal sealed class PeoplePresence : IDisposable
 
         if (townKey is null || visible.Count == 0)
         {
-            if (residents.Count > 0 || activeTownKey is not null)
+            if (residents.Count > 0 || Fittings.Count > 0 || activeTownKey is not null)
                 RetireAll();
             activeTownKey = townKey;
             return;
@@ -318,9 +324,11 @@ internal sealed class PeoplePresence : IDisposable
         if (!EnsureResourcesLoaded())
             return;
 
+        Fittings.Begin();
         seenThisFrame.Clear();
         foreach (ActiveTownPersonSnapshot snap in visible)
         {
+            if (Fittings.TryPlace(snap)) continue;
             seenThisFrame.Add(snap.Person.Id);
             if (!residents.TryGetValue(snap.Person.Id, out ResidentBody? entry))
             {
@@ -341,6 +349,8 @@ internal sealed class PeoplePresence : IDisposable
             if (!entry.Ready && !entry.Failed)
                 PollReady(entry);
         }
+
+        Fittings.End();
 
         // Retire residents who stepped IndoorsOffStage.
         List<PersonId>? gone = null;
@@ -398,7 +408,7 @@ internal sealed class PeoplePresence : IDisposable
     /// <summary>Emits <see cref="AppearanceFact"/> records for every ready visible resident and any attached held prop in the active town.</summary>
     internal AppearanceFact[] Facts(bool visible)
     {
-        if (disposed || !visible || residents.Count == 0)
+        if (disposed || !visible || (residents.Count == 0 && Fittings.Count == 0))
         {
             foreach (ResidentBody entry in residents.Values)
             {
@@ -409,6 +419,7 @@ internal sealed class PeoplePresence : IDisposable
         }
 
         List<AppearanceFact> facts = new(residents.Count * 2);
+        Fittings.AddFacts(facts);
         foreach (ResidentBody entry in residents.Values)
         {
             if (!entry.Ready || entry.Appearance is not Appearance appearance)
@@ -447,6 +458,7 @@ internal sealed class PeoplePresence : IDisposable
         if (!ResourcesReady) return;
 
         double dt = Math.Clamp(deltaSeconds, 0d, 0.25d);
+        Fittings.AfterSnapshot(drawn ? dt : 0);
         if (drawn) animClockSeconds += dt;
 
         float animDistSq = animations.Defaults.AnimateDistanceMetres * animations.Defaults.AnimateDistanceMetres;
@@ -578,13 +590,15 @@ internal sealed class PeoplePresence : IDisposable
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
         $"town={activeTownKey ?? "none"} ready={ReadyBodyCount}/{ActiveBodyCount} preparing={PreparingBodyCount} " +
         $"animating={AnimatingCount} clips={animations.Clips.Length} layered={LayeredCount} lookAt={LookAtCount} " +
-        $"failed={FailedBodyCount} overlay={overlayLoaded} bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
+        $"failed={FailedBodyCount} overlay={overlayLoaded} fitted={Fittings.Count} bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
 
     public void Dispose()
     {
         if (disposed) return;
         RetireAll();
         FlushRetired();
+        Fittings.Dispose();
+        Wardrobe.Dispose();
         heldProps.Dispose();
         idPool.Clear();
         if (bundle is CharacterBundleHandle b)
@@ -923,6 +937,7 @@ internal sealed class PeoplePresence : IDisposable
 
     private void RetireAll()
     {
+        Fittings.ClearVisible();
         foreach (ResidentBody entry in residents.Values)
             RetireEntry(entry);
         residents.Clear();

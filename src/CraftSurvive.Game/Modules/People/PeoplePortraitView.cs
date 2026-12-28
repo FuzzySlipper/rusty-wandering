@@ -22,6 +22,13 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private const float PortraitKeyRange = 4.2f;
     private const float PortraitKeyDecay = 1.6f;
     private const float PortraitDistance = 0.66f;
+    // The fitted collar and lay of the shoulders are part of the conversation portrait.
+    private const float FittedDistance = 0.88f;
+    private const float FittedEyeDrop = 0.062f;
+    private const float FittedKeyIntensity = 1.45f;
+    private const float FittedFillIntensity = 0.84f;
+    private static readonly Vector3 FittedFillColour = new(0.82f, 0.91f, 1f);
+    private static readonly Vector3 FittedFillOffset = new(-0.59f, 0.06f, 0.77f);
     private const float PortraitEyeDrop = 0.14f;
     private const float PortraitFovDegrees = 30f;
     private const float PortraitNear = 0.05f;
@@ -37,8 +44,10 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     // Fallback normalized viewport matching TownPortraitView's 3x window on 1920x1080 when no page reports the anchor.
     private static readonly CameraViewport FallbackViewport = new(409d / 1920d, 87d / 1080d, 381d / 1920d, 381d / 1080d);
 
+    private readonly FittedPlacement fitted = new(ProductIds.FittedPortraitBase);
     private Camera? portraitCamera;
     private Light? keyLight;
+    private Light? fillLight;
     private PersonId? shownPersonId;
     private CharacterBody? body;
     private Appearance? appearance;
@@ -53,9 +62,11 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private RenderResource? retiredMesh;
     private bool disposed;
 
-    internal bool Active => body is not null && appearance is not null;
+    internal bool Active => fitted.Look is not null || (body is not null && appearance is not null);
     internal PersonId? ShownPersonId => shownPersonId;
-    internal string Readout => !Active ? "none" : talking ? "parahuman:talk" : "parahuman:rest";
+    internal string Readout => fitted.Look is FittedLook look
+        ? $"fitted:{look.Key}:{(talking ? "talk" : "rest")}"
+        : !Active ? "none" : talking ? "parahuman:talk" : "parahuman:rest";
 
     /// <summary>Shows <paramref name="person"/>'s 3D <see cref="CharacterLod.Medium"/> portrait in the UI window, or hides if null.</summary>
     internal void Show(
@@ -73,20 +84,30 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
             return;
         }
 
-        if (shownPersonId != person.Id || !Active)
+        FittedLook? selected = presence.FittedFor(person.Id);
+        if (shownPersonId != person.Id || !Active || fitted.Look != selected)
         {
             RetireCurrent();
-            CharacterBody? built = presence.CreatePortraitBody(person, withGarments: true);
-            if (built is not { Ready: true } readyBody)
+            if (selected is not null)
             {
-                Hide(mainCamera);
-                return;
+                fitted.Set(presence.Wardrobe, selected, new Transform(StageOrigin, Quaternion.Identity, Vector3.One),
+                    portrait: true, moving: false);
+                EnsurePortraitCamera(selected.Face.Eyes);
             }
+            else
+            {
+                CharacterBody? built = presence.CreatePortraitBody(person, withGarments: true);
+                if (built is not { Ready: true } readyBody)
+                {
+                    Hide(mainCamera);
+                    return;
+                }
 
-            body = readyBody;
-            appearance = engine.Animation.CreateAnimatedMeshAppearance(new(readyBody.Mesh));
+                body = readyBody;
+                appearance = engine.Animation.CreateAnimatedMeshAppearance(new(readyBody.Mesh));
+                EnsurePortraitCamera(MathF.Max(1.0f, readyBody.Height) - PortraitEyeDrop);
+            }
             shownPersonId = person.Id;
-            EnsurePortraitCamera(readyBody.Height);
         }
 
         bool stateChanged = talking != isTalking || mood != portraitMood;
@@ -126,6 +147,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     /// <summary>Emits the portrait body's <see cref="AppearanceFact"/> at the isolated portrait stage when active.</summary>
     internal AppearanceFact[] Facts()
     {
+        if (fitted.Look is not null) return fitted.Facts();
         if (disposed || appearance is not Appearance look)
         {
             inSnapshot = false;
@@ -138,11 +160,12 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     }
 
     /// <summary>Binds the portrait <see cref="AnimationInstance"/> and applies <c>SetPortrait</c>/<c>SetGaze</c> after snapshot publication.</summary>
-    internal void AfterAppearanceSnapshot(PeoplePresence? presence)
+    internal void AfterAppearanceSnapshot(PeoplePresence? presence, double deltaSeconds = 0)
     {
         if (disposed) return;
         FlushRetired();
 
+        fitted.AfterSnapshot(deltaSeconds, talking);
         if (!inSnapshot || appearance is not Appearance look || presence is null) return;
         if (instance is null)
         {
@@ -156,6 +179,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         if (disposed) return;
         RetireCurrent();
         FlushRetired();
+        fitted.Dispose();
         if (portraitCamera is not null)
         {
             engine.CameraView.SetViewportAnchor(new(portraitCamera, ""));
@@ -163,6 +187,8 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
             portraitCamera = null;
         }
 
+        fillLight?.Dispose();
+        fillLight = null;
         keyLight?.Dispose();
         keyLight = null;
 
@@ -170,10 +196,11 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         disposed = true;
     }
 
-    private void EnsurePortraitCamera(float bodyHeight)
+    private void EnsurePortraitCamera(float eyeHeight)
     {
-        float eyeY = StageOrigin.Y + MathF.Max(1.0f, bodyHeight) - PortraitEyeDrop;
-        Vector3 eye = new(StageOrigin.X, eyeY, StageOrigin.Z + PortraitDistance);
+        bool fittedHead = fitted.Look is not null;
+        float eyeY = StageOrigin.Y + eyeHeight - (fittedHead ? FittedEyeDrop : 0);
+        Vector3 eye = new(StageOrigin.X, eyeY, StageOrigin.Z + (fittedHead ? FittedDistance : PortraitDistance));
         Vector3 target = new(StageOrigin.X, eyeY, StageOrigin.Z);
         CameraQueries.TryLookAtPose(eye, target, 0f, out CameraPose pose);
         CameraDescriptor descriptor = new(
@@ -194,7 +221,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         }
 
         Vector3 lightPos = new(StageOrigin.X + 0.62f, eyeY + 0.34f, StageOrigin.Z + 0.88f);
-        LightDescriptor key = new(LightKind.Point, PortraitKeyColour, PortraitKeyIntensity, true, lightPos, -Vector3.UnitZ,
+        LightDescriptor key = new(LightKind.Point, PortraitKeyColour, fittedHead ? FittedKeyIntensity : PortraitKeyIntensity, true, lightPos, -Vector3.UnitZ,
             true, PortraitKeyRange, PortraitKeyDecay, 0, 0, LightShadowIntent.Disabled, 0, 1, true);
         LightRequest request = new(ProductIds.PeoplePortraitLightId, false, 0, key);
         if (keyLight is null)
@@ -205,10 +232,26 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         {
             engine.Graphics.UpdateLight(new(keyLight, request));
         }
+
+        if (fittedHead)
+        {
+            LightDescriptor fill = new(LightKind.Point, FittedFillColour, FittedFillIntensity, true,
+                target + FittedFillOffset, -Vector3.UnitZ, true, PortraitKeyRange, PortraitKeyDecay, 0, 0,
+                LightShadowIntent.Disabled, 0, 1, true);
+            LightRequest bounce = new(ProductIds.FittedPortraitFill, false, 0, fill);
+            if (fillLight is null) fillLight = engine.Graphics.CreateLight(bounce);
+            else engine.Graphics.UpdateLight(new(fillLight, bounce));
+        }
+        else
+        {
+            fillLight?.Dispose();
+            fillLight = null;
+        }
     }
 
     private void RetireCurrent()
     {
+        fitted.Clear();
         if (instance is not null || appearance is not null || body is not null)
         {
             FlushRetired();

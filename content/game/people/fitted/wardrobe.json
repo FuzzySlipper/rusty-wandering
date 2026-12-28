@@ -1,0 +1,113 @@
+{
+  "frames": [
+    {
+      "id": "m_med_nrw",
+      "faces": [
+        {
+          "id": "victor",
+          "eyes": 1.625,
+          "town": "victor-town.glb",
+          "portrait": "victor-portrait.glb"
+        },
+        {
+          "id": "lorenzo",
+          "eyes": 1.649,
+          "town": "lorenzo-town.glb",
+          "portrait": "lorenzo-portrait.glb"
+        }
+      ],
+      "outfits": [
+        {
+          "id": "tartan",
+          "mesh": "tartan.glb",
+          "dyes": {
+            "hearth": {
+              "outer": [
+                1,
+                1,
+                1
+              ],
+              "shirt": [
+                1,
+                1,
+                1
+              ],
+              "legs": [
+                1,
+                1,
+                1
+              ]
+            },
+            "harbour": {
+              "outer": [
+                0.23,
+                0.92,
+                2.65
+              ],
+              "shirt": [
+                0.77,
+                0.92,
+                1.16
+              ],
+              "legs": [
+                0.64,
+                0.88,
+                1.38
+              ]
+            }
+          },
+          "profiles": [
+            "townsman-working",
+            "townsman-merchant",
+            "townsman-dockside"
+          ]
+        },
+        {
+          "id": "frock",
+          "mesh": "frock.glb",
+          "dyes": {
+            "hearth": {
+              "outer": [
+                1.46,
+                0.52,
+                0.57
+              ],
+              "shirt": [
+                1,
+                0.92,
+                0.83
+              ],
+              "legs": [
+                0.65,
+                0.5,
+                0.45
+              ]
+            },
+            "harbour": {
+              "outer": [
+                0.46,
+                0.88,
+                1.55
+              ],
+              "shirt": [
+                0.83,
+                0.91,
+                1.08
+              ],
+              "legs": [
+                0.94,
+                0.96,
+                1
+              ]
+            }
+          },
+          "profiles": [
+            "townsman-gentry",
+            "townsman-merchant",
+            "townsman-scholar"
+          ]
+        }
+      ]
+    }
+  ]
+}

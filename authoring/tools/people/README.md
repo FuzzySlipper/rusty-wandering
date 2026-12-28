@@ -1,5 +1,35 @@
 # People
 
+## Fitted wardrobe
+
+Restore the authoring sources with `authoring/tools/assets-sync.sh pull`. Use Node 24, ffmpeg and ffprobe
+with an Asset Studio checkout whose Parahuman dependencies are installed. From the Wandering root run
+
+```sh
+node authoring/tools/people/fitted.mjs /absolute/path/to/asset-studio \
+  authoring/assets/parahuman-work/metahuman-tailoring/fitted-eight/prepared \
+  content/game/people/fitted
+```
+
+The input `frame.json` names a set of painted Studio MetaHuman fits sharing one frame, UV layout and
+motion pack. The collar reference is the fit with the most exposed throat. Keep the vertex order of
+the uncompressed Studio body. Supply a face ID to make the town and portrait heads, a cut ID to
+make a clothing set, or both. The head includes the eyes, mouth and hair. The clothing set carries
+the skin exposed by that cut, including hands and forearms, and retains the inner trouser surface.
+
+The Studio light-copy builder handles reduction, atlas gathering and eyelid cleanup. The garment
+material slots are details, outer layer, shirt and legs, in order. Update `wardrobe.json` with the
+part paths, eye heights in metres, eligible look profiles and linear RGB multipliers for each dye.
+The two levels of head detail use the same garment set. Motion names and timing must agree across parts.
+
+In a standing town use `craft.people.fit seed town` to try compatible outfits on local residents, or
+`craft.people.fit victor/tartan/hearth provisioner` for one person. The target can also be a resident
+name or ID. Each of the three fields accepts `seed` separately. A conversation uses the keeper's
+selected recipe. `craft.people.fit status town` lists assignments and `craft.people.fit off town`
+clears them. These test assignments last for the session and never change the save.
+
+## Earlier 2D parts workflow
+
 The town's people are detailed pixel art in the manner of 1990s PC role-playing games (atlas Towns page, "How
 people are shown"). Each person is generated once and rigged as 2D parts with rig-c. The Engine poses both rigs at
 runtime (its parts rigs, `IEngineContext.PartsRigs`): the figure at their door and the bust in the dialogue. Nothing
@@ -8,7 +38,7 @@ parts, idle, bust and packaging: `rig/`, `rig/idle/`, `rig/provbust/`, `runtime/
 `/data/rusty-craftsurvive-old/docs/evidence/human-look/`; bring the scripts into this folder when the next person is made
 (#10742).
 
-## The route
+### The route
 
 1. **Figure.** Krea 2 turbo with the pixel-art card (`provenance.json` holds the exact prompts): the person drawn
    in a stance parts can be cut from (arms clear of the body, feet apart, legs straight), 832x1216. Colour comes

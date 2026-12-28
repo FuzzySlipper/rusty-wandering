@@ -315,6 +315,34 @@ Check.Section("I: the explorers are where they always were, each hour for a mont
 
 if (args is ["record"]) return Check.Finish("People");
 
+Check.Section("Fitted wardrobe resolves the two faces, two cuts and two dyes independently", () =>
+{
+    FittedFrame body = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog)).Single();
+    HashSet<string> keys = [];
+    HashSet<string> parts = [];
+    foreach (string face in new[] { "victor", "lorenzo" })
+    foreach (string cut in new[] { "tartan", "frock" })
+    foreach (string dye in new[] { "hearth", "harbour" })
+    {
+        FittedLook look = body.Resolve(TestWorldSeed, face, cut, dye)!;
+        Check.That(look is not null && look.Key == $"{face}/{cut}/{dye}", "resolve the requested combination");
+        keys.Add(look!.Key);
+        parts.UnionWith([look.Face.Town, look.Face.Portrait, look.Cut.Mesh]);
+        Check.That(look.Face.Town != look.Face.Portrait, "each identity has a separate close-up head");
+        FittedLook swapped = body.Resolve(TestWorldSeed, face, cut, dye == "hearth" ? "harbour" : "hearth")!;
+        Check.That(swapped.Cut == look.Cut && swapped.Face == look.Face && swapped.Dye.Outer != look.Dye.Outer,
+            "changing dye keeps the fit and the face");
+    }
+    Check.That(keys.Count == 8 && parts.Count == 6, "eight recipes share four heads and two garment sets");
+    foreach (string part in parts)
+        Check.That(files.ContainsKey(FittedWardrobe.Root + part), $"missing fitted part {part}");
+
+    FittedLook seeded = body.Resolve(TestWorldSeed, "seed", "seed", "seed")!;
+    Check.That(body.Resolve(TestWorldSeed, "seed", "seed", "seed") == seeded, "re-entering a town keeps the same look");
+    Check.That(body.Resolve(TestWorldSeed, "seed", "frock", "hearth")!.Face == seeded.Face, "changing clothes keeps a seeded identity");
+    Check.That(body.Resolve(TestWorldSeed, "victor", "absent", "hearth") == null, "a missing cut leaves the wearer alone");
+});
+
 Check.Section("people catalogs load and cross-validate cleanly against TownCulture", () =>
 {
     Check.That(people.Roles.Count >= 15, "expected at least 15 defined roles");
@@ -2553,6 +2581,45 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         Check.Equal(1, portraitFacts.Length, "active portrait emits one AppearanceFact");
         engine.Graphics.PublishSnapshot(portraitFacts);
         portraitView.AfterAppearanceSnapshot(presence);
+
+        // Change outfits on a live keeper without changing the resident ID or closing the conversation.
+        FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog));
+        PersonRecord dockhand = innKeeper with
+        {
+            Origin = PersonOriginKind.TownSlot,
+            Gender = PersonGender.Male,
+            AgeBand = PersonAgeBand.Adult,
+            Look = innKeeper.Look with { ProfileId = "townsman-dockside" },
+        };
+        Check.That(FittedFrame.ForResident(frames, dockhand)?.Cut.Id == "tartan", "a dockhand uses a working cut");
+        Check.That(FittedFrame.ForResident(frames, dockhand with { Origin = PersonOriginKind.Notable }) == null,
+            "the automatic trial preserves named outfits");
+        Check.That(FittedFrame.ForResident(frames, dockhand with { Gender = PersonGender.Female }) == null,
+            "the men's frame stays within its fitted group");
+        Check.That(FittedFrame.ForResident(frames, dockhand with { AgeBand = PersonAgeBand.Child }) == null,
+            "a child cannot inherit the adult frame");
+
+        PersonRecord local = portRoster.People.First(p => p.Id != innKeeper.Id);
+        PersonRecord? Select(string query) =>
+            FittedResidents.FindTarget(portRoster, query, ["inn"], _ => innKeeper);
+        Check.That(Select(local.Id.ShortHex)?.Id == local.Id, "a resident ID never falls back to another keeper");
+        Check.That(Select("missing-person") == null, "a typo leaves all residents unchanged");
+        Check.That(Select("INN")?.Id == innKeeper.Id, "an actual service resolves its keeper");
+
+        foreach (FittedFace face in frames[0].Faces)
+        foreach (FittedCut cut in frames[0].Outfits)
+        foreach (FittedDye dye in cut.Dyes)
+        {
+            FittedLook selected = frames[0].Resolve(innKeeper.RecipeSeed, face.Id, cut.Id, dye.Id)!;
+            presence.Fittings.Assigned[innKeeper.Id] = selected;
+            portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
+            Check.Equal($"fitted:{selected.Key}:talk", portraitView.Readout, "the portrait uses the wearer's recipe");
+            AppearanceFact[] fitted = portraitView.Facts();
+            Check.Equal(2, fitted.Length, "a close-up head and the original outfit share the viewport");
+            engine.Graphics.PublishSnapshot(fitted);
+            portraitView.AfterAppearanceSnapshot(presence, 0.1);
+        }
+        presence.Fittings.Assigned.Clear();
 
         // Switch to resting and then hide cleanly.
         portraitView.Show(presence, innKeeper, isTalking: false, mainCamera);
