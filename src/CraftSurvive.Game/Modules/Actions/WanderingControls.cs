@@ -16,18 +16,22 @@ internal static class WanderingControls
     internal const string Climbing = "climbing";
     internal const string Boat = "boat";
     internal const string Aiming = "aiming";
+    internal const string Firearm = "firearm";
     internal const string Building = "building";
     internal const string CombatLab = "combat-lab";
     internal const string MenuOpen = "menu-open";
 
     /// <summary>Every live play context set (excluding menus).</summary>
-    internal static readonly string[] PlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, Building, CombatLab];
+    internal static readonly string[] PlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, Firearm, Building, CombatLab];
 
     /// <summary>Play sets where Digit1..Digit4 select hotbar slots rather than CombatLab weapons.</summary>
-    internal static readonly string[] NonCombatLabPlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, Building];
+    internal static readonly string[] NonCombatLabPlaySets = [Afoot, Swimming, Climbing, Boat, Aiming, Firearm, Building];
+
+    /// <summary>Play sets where firearm-specific reload, bayonet/stock, and gun-melee actions are live (#12145).</summary>
+    internal static readonly string[] FirearmSets = [Firearm, Aiming, CombatLab];
 
     /// <summary>All declared context sets including menus.</summary>
-    internal static readonly string[] AllSets = [Afoot, Swimming, Climbing, Boat, Aiming, Building, CombatLab, MenuOpen];
+    internal static readonly string[] AllSets = [Afoot, Swimming, Climbing, Boat, Aiming, Firearm, Building, CombatLab, MenuOpen];
 
     internal const int HotbarSlotCount = 9;
     internal const int CombatLabWeaponSlots = 4;
@@ -72,6 +76,16 @@ internal static class WanderingControls
 
     internal static readonly InputAction Aim = new("aim", "Aim / Remove piece", PointerButton.Secondary, ControllerButton.Button6)
     { Group = "Combat", Sets = PlaySets, Switching = PlayerActionSwitching.Hold };
+
+    // Firearm context sets (active ONLY while holding a readied firearm, aiming, or in CombatLab; zero clash with Building or Afoot, #12145)
+    internal static readonly InputAction ReloadFirearm = new("reload", "Reload / Resume firearm", KeyboardControl.KeyQ, ControllerButton.Button13)
+    { Group = "Combat", Sets = FirearmSets };
+
+    internal static readonly InputAction FirearmMelee = new("gun-melee", "Bayonet thrust / Buttstock bash", KeyboardControl.KeyZ, ControllerButton.Button15)
+    { Group = "Combat", Sets = FirearmSets };
+
+    internal static readonly InputAction ToggleBayonet = new("bayonet", "Fix bayonet / Attach stock", KeyboardControl.KeyY, ControllerButton.Button11)
+    { Group = "Combat", Sets = FirearmSets };
 
     // Building context set (active ONLY while holding BlacksmithHammer; zero clash with general play controls, #12729)
     internal static readonly InputAction BuildCyclePiece = new("build-cycle-piece", "Cycle build piece", KeyboardControl.KeyQ, ControllerButton.Button13)
@@ -151,6 +165,7 @@ internal static class WanderingControls
         Jump, Crouch, Sprint, Climb, Impulse,
         Use,
         Primary, Aim, ReadyWeapon, Cast,
+        ReloadFirearm, FirearmMelee, ToggleBayonet,
         BuildCyclePiece, BuildCycleMaterial, BuildUndo,
         .. HotbarSlots,
         .. CombatLabWeapons,
@@ -177,11 +192,13 @@ internal static class WanderingControls
         bool climbing,
         bool aboard,
         bool swimming,
-        bool building = false) =>
+        bool building = false,
+        bool firearm = false) =>
         menuOpen ? MenuOpen
         : inCombatLab ? CombatLab
         : building ? Building
         : aiming ? Aiming
+        : firearm ? Firearm
         : climbing ? Climbing
         : aboard ? Boat
         : swimming ? Swimming

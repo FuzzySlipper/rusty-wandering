@@ -181,6 +181,28 @@ SavedForm[] forms =
         PowderSmokeCodec.RecordBytes,
         (left, right) => left.SequenceEqual(right),
         seed => new PowderSmokeCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.FirearmArmory, new FirearmArmoryCodec(identity),
+        new FirearmArmorySnapshot(
+            ReserveFlintlockBall: 19,
+            ReservePercussionBall: 25,
+            ReserveRevolverBall: 30,
+            ReserveScatterShot: 14,
+            ActiveReloadWeaponCode: FirearmSpecs.Get(WeaponCatalog.FlintlockMusketId).Code,
+            Firearms:
+            [
+                new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.FlintlockMusketId).Code, 0, 0, false, true, false,
+                    new FirearmReloadWork(WeaponCatalog.FlintlockMusketId, 5.40f, 2.35d, 1, 1, false)),
+                new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.CoachGunId).Code, 1, 0, true, false, false, null),
+                new SavedFirearmState(FirearmSpecs.Get(WeaponCatalog.DragoonRevolverId).Code, 4, 2, false, false, true, null),
+            ]),
+        FirearmArmoryCodec.RecordBytes,
+        (left, right) => left.ReserveFlintlockBall == right.ReserveFlintlockBall
+            && left.ReservePercussionBall == right.ReservePercussionBall
+            && left.ReserveRevolverBall == right.ReserveRevolverBall
+            && left.ReserveScatterShot == right.ReserveScatterShot
+            && left.ActiveReloadWeaponCode == right.ActiveReloadWeaponCode
+            && left.Firearms.SequenceEqual(right.Firearms),
+        seed => new FirearmArmoryCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------

@@ -325,9 +325,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.GuidelineHud = () => guideline.HudSummary;
         creatures.SelectLineTarget = guideline.SelectAttackTarget;
         creatures.GnawLine = guideline.ApplyGnaw;
-        // First-person melee combat, headless Parahuman FPS arms, and interactive debug-room buttons.
+        // First-person melee combat, headless Parahuman FPS arms, firearm armory, and interactive debug-room buttons.
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
-            new PlayerStrike(player, terrain.Recipe.Contract.Seed, actors, creatures), frame, cues);
+            new PlayerStrike(player, terrain.Recipe.Contract.Seed, actors, creatures), frame, cues,
+            store, terrain.SaveIdentity);
         // Sync equipped gear bonuses (armour, guard, weather protection, main-hand weapon) across modules (#11804).
         inventory.EquipmentChanged += totals =>
         {
@@ -460,6 +461,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         actions.IsHardHeld = () => OnTitle || town.Open || mapOpen || awaitingWeatherReveal || simulationTime.Paused;
         player.WeaponReadyReader = () => combat.WeaponReady;
         player.BuildingToolHeldReader = () => combat.HasBuildToolInHand;
+        player.FirearmHeldReader = () => combat.HasFirearmInHand;
         player.GatherAimCandidates = GatherAimCandidates;
         player.OnPauseRequested = () => SetPaused(true);
         worldBuilt = true;
@@ -824,7 +826,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             bayonet: mode => worldBuilt ? combat.SetBayonetFromCommand(mode) : "no world",
             stock: mode => worldBuilt ? combat.SetShoulderStockFromCommand(mode) : "no world",
             ready: mode => worldBuilt ? combat.SetReadyFromCommand(mode) : "no world",
-            ads: mode => worldBuilt ? combat.SetAdsFromCommand(mode) : "no world")));
+            ads: mode => worldBuilt ? combat.SetAdsFromCommand(mode) : "no world",
+            reload: () => worldBuilt ? combat.ReloadFromCommand() : "no world",
+            armory: () => worldBuilt ? combat.ArmoryFromCommand() : "no world",
+            restock: () => worldBuilt ? combat.RestockFromCommand() : "no world",
+            gunMelee: () => worldBuilt ? combat.GunMeleeFromCommand() : "no world")));
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));

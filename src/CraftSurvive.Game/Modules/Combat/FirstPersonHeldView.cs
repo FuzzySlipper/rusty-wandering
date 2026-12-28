@@ -446,6 +446,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private float recoilStrength;
     private bool wasGrounded = true;
     private float landingElapsed = LandingDurationSeconds;
+    private readonly HandResponse handResponse = new();
+    private bool armoryReloadDriven;
+    private float armoryReloadProgress;
+    private bool manualWeaponClipOverride;
+    private float weaponClipDurationFallback = 2.0f;
 
     private string shownWeaponId = WeaponCatalog.BladeId;
     private string wantedWeaponId = WeaponCatalog.BladeId;
@@ -571,6 +576,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         weaponReloadActive = false;
         weaponReloadClock = 0f;
         weaponReloadFrozenSample = null;
+        armoryReloadDriven = false;
+        armoryReloadProgress = 0f;
+        manualWeaponClipOverride = false;
         if (WeaponCatalog.IsFirearm(weaponId))
         {
             pendingWeaponClip = "idle";
@@ -590,28 +598,102 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    /// <summary>Plays or samples a named lock/ramrod animation clip (`idle`, `cock`, `fire`, `reload_ram`) on the active rigged firearm.</summary>
-    internal bool PlayWeaponClip(string clipName, float? sampleTimeSeconds = null, bool loop = false)
+    /// <summary>Plays or samples a named lock/ramrod animation clip (`idle`, `cock`, `fire`, `fire_left`, `reload_ram`) on the active rigged firearm.</summary>
+    internal bool PlayWeaponClip(string clipName, float? sampleTimeSeconds = null, bool loop = false, bool fromCommand = false)
     {
         if (!WeaponCatalog.IsFirearm(wantedWeaponId) && !WeaponCatalog.IsFirearm(shownWeaponId))
             return false;
+        manualWeaponClipOverride = fromCommand;
         pendingWeaponClip = clipName;
         pendingWeaponSampleTime = sampleTimeSeconds;
         pendingWeaponLoop = loop;
         activeWeaponClip = clipName;
         if (string.Equals(clipName, "reload_ram", StringComparison.OrdinalIgnoreCase))
         {
+            armoryReloadDriven = false;
             weaponReloadActive = true;
             weaponReloadClock = 0f;
             weaponReloadFrozenSample = sampleTimeSeconds;
         }
         else
         {
+            armoryReloadDriven = false;
             weaponReloadActive = false;
             weaponReloadClock = 0f;
             weaponReloadFrozenSample = null;
         }
         return true;
+    }
+
+    /// <summary>Feeds post-collision player body displacement and landing speed into the critically damped grip inertia spring (#12145).</summary>
+    internal void PushMotionImpulse(float landingSpeed, Vector3 displacement, Vector3 forward) =>
+        handResponse.Impulse(landingSpeed, displacement, forward);
+
+    /// <summary>Feeds a melee/shot contact impulse into the grip inertia spring (#12145).</summary>
+    internal void PushContactImpulse(Vector3 impulse, Vector3 forward, bool loose) =>
+        handResponse.Contact(impulse, forward, loose);
+
+    /// <summary>
+    /// Synchronizes first-person arm and mechanical firearm clip playback with <see cref="FirearmArmory"/>'s
+    /// resumable reload timeline and spent-hammer resting pose (#12145).
+    /// </summary>
+    internal void SyncArmoryReload(
+        bool reloading,
+        float progressNormalized,
+        string? mechanicalClip,
+        float mechanicalNormalized,
+        bool emptySpentHammer,
+        bool swinging)
+    {
+        if (manualWeaponClipOverride)
+            return;
+
+        if (reloading)
+        {
+            armoryReloadDriven = true;
+            armoryReloadProgress = Math.Clamp(progressNormalized, 0f, 1f);
+            weaponReloadActive = true;
+            weaponReloadFrozenSample = null;
+
+            if (!swinging && !string.IsNullOrEmpty(mechanicalClip))
+            {
+                float clipDuration = string.Equals(mechanicalClip, "cock", StringComparison.OrdinalIgnoreCase)
+                    ? 0.40f
+                    : weaponClipDurationFallback;
+                float sampleSec = string.Equals(mechanicalClip, "idle", StringComparison.OrdinalIgnoreCase)
+                    ? 0f
+                    : Math.Clamp(mechanicalNormalized, 0f, 0.98f) * clipDuration;
+                pendingWeaponClip = mechanicalClip;
+                pendingWeaponSampleTime = sampleSec;
+                pendingWeaponLoop = false;
+                activeWeaponClip = mechanicalClip;
+            }
+            return;
+        }
+
+        if (armoryReloadDriven)
+        {
+            armoryReloadDriven = false;
+            weaponReloadActive = false;
+            weaponReloadClock = 0f;
+            weaponReloadFrozenSample = null;
+            if (!swinging && WeaponCatalog.IsFirearm(shownWeaponId))
+            {
+                pendingWeaponClip = emptySpentHammer ? "fire" : "idle";
+                pendingWeaponSampleTime = emptySpentHammer ? 0.35f : null;
+                pendingWeaponLoop = !emptySpentHammer;
+                activeWeaponClip = pendingWeaponClip;
+            }
+        }
+        else if (!swinging && emptySpentHammer && WeaponCatalog.IsFirearm(shownWeaponId)
+            && string.Equals(activeWeaponClip, "idle", StringComparison.OrdinalIgnoreCase))
+        {
+            // Keep the hammer visibly down in its struck pose while the chamber/barrel is spent.
+            pendingWeaponClip = "fire";
+            pendingWeaponSampleTime = 0.35f;
+            pendingWeaponLoop = false;
+            activeWeaponClip = "fire";
+        }
     }
 
     internal void SetOffHandItem(string? itemId) => activeOffHandId = string.IsNullOrWhiteSpace(itemId) ? null : itemId;
@@ -649,8 +731,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         wasGrounded = grounded;
         if (landingElapsed < LandingDurationSeconds)
             landingElapsed = MathF.Min(LandingDurationSeconds, landingElapsed + deltaSeconds);
+        handResponse.Step(deltaSeconds);
 
-        if (weaponReloadActive && weaponReloadFrozenSample is null)
+        if (weaponReloadActive && !armoryReloadDriven && weaponReloadFrozenSample is null)
         {
             MeleeAnimProfile relProfile = ProfileForWeapon(shownWeaponId);
             weaponReloadClock += deltaSeconds;
@@ -767,8 +850,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
         else if (playingReload && profile.ReloadClip is string relClip)
         {
-            float relSec = weaponReloadFrozenSample ?? weaponReloadClock;
-            float relNorm = Math.Clamp(relSec / profile.ReloadSeconds, 0f, 1f);
+            float relNorm = armoryReloadDriven
+                ? armoryReloadProgress
+                : Math.Clamp((weaponReloadFrozenSample ?? weaponReloadClock) / profile.ReloadSeconds, 0f, 1f);
             frame = new ArmClipFrame(relClip, relNorm, Fade: 0.12f);
         }
         else if (inAds && profile.AdsIdleClip is string adsIdle)
@@ -799,7 +883,8 @@ internal sealed class FirstPersonHeldView : IDisposable
             (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
             (Vector3 landMove, Vector3 landTurn) = SampleLanding();
-            arms.Carry = ClipCarry + profileCarry + swayMove + recoilMove + swapMove + holsterMove + landMove;
+            Vector3 inertiaMove = handResponse.CarryOffset(adsSmooth, cameraMotionScale);
+            arms.Carry = ClipCarry + profileCarry + swayMove + inertiaMove + recoilMove + swapMove + holsterMove + landMove;
             arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn);
             ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim()) : null;
         }

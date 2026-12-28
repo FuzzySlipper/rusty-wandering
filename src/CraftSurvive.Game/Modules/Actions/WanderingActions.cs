@@ -29,6 +29,7 @@ internal sealed class WanderingActionBindings
     internal Func<string?>? IsHeld { get; init; }
     internal Func<bool>? HasPickaxeInHand { get; init; }
     internal Func<bool>? HasBuildToolInHand { get; init; }
+    internal Func<bool>? HasFirearmInHand { get; init; }
     internal Func<bool>? IsSwingBusy { get; init; }
     internal Func<bool>? IsPackUseBusy { get; init; }
     internal Func<string>? PackUseBusyReason { get; init; }
@@ -55,6 +56,9 @@ internal sealed class WanderingActionBindings
     internal Func<string?, string?>? UseFaced { get; init; }
     internal Action? Climb { get; init; }
     internal Action? ReadyWeapon { get; init; }
+    internal Func<string?>? ReloadFirearm { get; init; }
+    internal Func<string?>? FirearmMelee { get; init; }
+    internal Func<string?>? ToggleFirearmAttachment { get; init; }
     internal Action<bool>? SetAiming { get; init; }
     internal Func<bool>? IsAimSwitched { get; init; }
     internal Action? Cast { get; init; }
@@ -102,6 +106,7 @@ internal sealed class WanderingActions : IDisposable
 
     internal const string NeedPickaxeRefusal = "You need a pickaxe in your hand.";
     internal const string NeedBuildToolRefusal = "You need a build tool in your hand.";
+    internal const string NeedFirearmRefusal = "You need a firearm in your hand.";
     internal const string NothingToDigRefusal = "Nothing within reach to dig.";
     internal const string NoTorchRefusal = "Carrying no torch.";
     internal const string NothingForTorchRefusal = "Nothing within reach to place the torch on.";
@@ -137,6 +142,9 @@ internal sealed class WanderingActions : IDisposable
     private readonly PlayerKey aimKey = PlayerKey.While(new Asked("aim-start"), new Asked("aim-end"));
     private readonly PlayerKey climbKey = PlayerKey.Once(new Asked("climb"));
     private readonly PlayerKey readyWeaponKey = PlayerKey.Once(new Asked("ready-weapon"));
+    private readonly PlayerKey reloadKey = PlayerKey.Once(new Asked("reload"));
+    private readonly PlayerKey firearmMeleeKey = PlayerKey.Once(new Asked("gun-melee"));
+    private readonly PlayerKey bayonetKey = PlayerKey.Once(new Asked("bayonet"));
     private readonly PlayerKey castKey = PlayerKey.Once(new Asked("cast"));
     private readonly PlayerKey hotbarUseKey = PlayerKey.Once(new Asked("hotbar-use"));
     private readonly PlayerKey radialKey = PlayerKey.Once(new Asked("radial"));
@@ -339,6 +347,53 @@ internal sealed class WanderingActions : IDisposable
             Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
                 ? null
                 : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+        });
+
+        catalog.Add(new WorldPlayerAction("reload", "Reload or pause/resume reloading your firearm", _ =>
+        {
+            lastWordOutcome = bindings.ReloadFirearm?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasFirearmInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedFirearmRefusal);
+            },
+        });
+
+        catalog.Add(new WorldPlayerAction("gun-melee", "Strike close-quarters with bayonet, buttstock, or pistol grip", _ =>
+        {
+            lastWordOutcome = bindings.FirearmMelee?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                if (bindings.HasFirearmInHand?.Invoke() != true)
+                    return new Refusal(RefusalKind.AgainstTheRules, NeedFirearmRefusal);
+                if (bindings.IsSwingBusy?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
+                return null;
+            },
+        });
+
+        catalog.Add(new WorldPlayerAction("bayonet", "Fix or unfix a bayonet, or attach/detach a revolver shoulder stock", _ =>
+        {
+            lastWordOutcome = bindings.ToggleFirearmAttachment?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.HasFirearmInHand?.Invoke() == true
+                    ? null
+                    : new Refusal(RefusalKind.AgainstTheRules, NeedFirearmRefusal);
+            },
         });
 
         catalog.Add(new WorldPlayerAction("place", "Place a building piece where you look", asked =>
@@ -751,6 +806,24 @@ internal sealed class WanderingActions : IDisposable
         if (ev.Action == WanderingControls.ReadyWeapon)
         {
             presses.Take(readyWeaponKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.ReloadFirearm)
+        {
+            presses.Take(reloadKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.FirearmMelee)
+        {
+            presses.Take(firearmMeleeKey, ev.Edge);
+            return;
+        }
+
+        if (ev.Action == WanderingControls.ToggleBayonet)
+        {
+            presses.Take(bayonetKey, ev.Edge);
             return;
         }
 

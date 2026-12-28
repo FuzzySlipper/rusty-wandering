@@ -106,7 +106,11 @@ internal static class SaveManifest
     internal static SaveKey PowderSmoke { get; } =
         new("combat/powder-smoke", "combat/powder-smoke.backup", "PowderSmokeModule", 0x4B4D_5350, 1);
 
+    /// <summary>Per-firearm loaded chambers/barrels, reserves, bayonets/stocks, and resumable reload work (#12145).</summary>
+    internal static SaveKey FirearmArmory { get; } =
+        new("combat/firearm-armory", "combat/firearm-armory.backup", "CombatModule", 0x4D52_4146, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerSurvival, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory];
 }

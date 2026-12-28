@@ -1,0 +1,271 @@
+namespace CraftSurvive.Game.Modules.Combat;
+
+/// <summary>Named mechanical work stage during a resumable firearm reload (#12145, adapted from worlds-chaos GunReload).</summary>
+internal enum FirearmReloadStage
+{
+    Charge = 0,
+    Ram = 1,
+    ReturnRod = 2,
+    OpenBreech = 3,
+    InsertCartridge = 4,
+    CloseBreech = 5,
+    HalfCock = 6,
+    LoadChamber = 7,
+    SeatBall = 8,
+    Prime = 9,
+    ClosePan = 10,
+    Cap = 11,
+    Cock = 12,
+    Recover = 13,
+}
+
+/// <summary>
+/// One firearm's resumable reload progress along its authored stage timeline (#12145).
+/// Pausing by stowing, swapping weapons, delivering a melee bash, or saving/reloading preserves exact elapsed
+/// time and already-charged barrels/chambers so work resumes without double-spending powder or restarting from zero.
+/// </summary>
+internal readonly record struct FirearmReloadWork(
+    string WeaponId,
+    float DurationSeconds,
+    double ElapsedSeconds = 0d,
+    int UnitsTarget = 1,
+    int UnitsCharged = 0,
+    bool Latched = false)
+{
+    // Normalized stage thresholds within a single unit's cycle (0..1).
+    internal const float FlintChargeEnd = 0.22f;
+    internal const float FlintRamEnd = 0.50f;
+    internal const float FlintRodEnd = 0.68f;
+    internal const float FlintPrimeEnd = 0.80f;
+    internal const float FlintClosePanEnd = 0.89f;
+    internal const float FlintCockEnd = 0.95f;
+
+    internal const float PercChargeEnd = 0.24f;
+    internal const float PercRamEnd = 0.56f;
+    internal const float PercRodEnd = 0.76f;
+    internal const float PercCapEnd = 0.88f;
+    internal const float PercCockEnd = 0.95f;
+
+    internal const float BreechOpenEnd = 0.22f;
+    internal const float BreechInsertEnd = 0.48f;
+    internal const float BreechCloseEnd = 0.68f;
+    internal const float BreechCapEnd = 0.85f;
+    internal const float BreechCockEnd = 0.94f;
+
+    internal const float RevolverHalfCockEnd = 0.14f;
+    internal const float RevolverLoadEnd = 0.48f;
+    internal const float RevolverSeatEnd = 0.78f;
+    internal const float RevolverCapEnd = 0.92f;
+
+    internal float Progress => DurationSeconds > 0f ? Math.Clamp((float)(ElapsedSeconds / DurationSeconds), 0f, 1f) : 1f;
+
+    /// <summary>How many discrete barrels/chambers have crossed their irreversible powder/ball charge point by <paramref name="progress"/>.</summary>
+    internal int ChargedUnitsAt(FirearmReloadFamily family, float progress)
+    {
+        int total = Math.Max(1, UnitsTarget);
+        float scaled = Math.Clamp(progress, 0f, 1f) * total;
+        int whole = (int)MathF.Floor(scaled);
+        float frac = scaled - whole;
+        float commitThreshold = family switch
+        {
+            FirearmReloadFamily.FlintlockMuzzle => FlintChargeEnd,
+            FirearmReloadFamily.PercussionMuzzle or FirearmReloadFamily.DoublePercussion => PercChargeEnd,
+            FirearmReloadFamily.FallingBlockBreech => BreechInsertEnd,
+            FirearmReloadFamily.CapAndBallRevolver => RevolverSeatEnd,
+            _ => PercChargeEnd,
+        };
+        int reached = whole + (frac >= commitThreshold ? 1 : 0);
+        return Math.Clamp(reached, 0, total);
+    }
+
+    internal FirearmReloadStage StageFor(FirearmReloadFamily family)
+    {
+        int total = Math.Max(1, UnitsTarget);
+        float scaled = Progress * total;
+        float u = scaled >= total ? 1f : scaled - MathF.Floor(scaled);
+
+        return family switch
+        {
+            FirearmReloadFamily.FlintlockMuzzle =>
+                u < FlintChargeEnd ? FirearmReloadStage.Charge
+                : u < FlintRamEnd ? FirearmReloadStage.Ram
+                : u < FlintRodEnd ? FirearmReloadStage.ReturnRod
+                : u < FlintPrimeEnd ? FirearmReloadStage.Prime
+                : u < FlintClosePanEnd ? FirearmReloadStage.ClosePan
+                : u < FlintCockEnd ? FirearmReloadStage.Cock
+                : FirearmReloadStage.Recover,
+
+            FirearmReloadFamily.PercussionMuzzle or FirearmReloadFamily.DoublePercussion =>
+                u < PercChargeEnd ? FirearmReloadStage.Charge
+                : u < PercRamEnd ? FirearmReloadStage.Ram
+                : u < PercRodEnd ? FirearmReloadStage.ReturnRod
+                : u < PercCapEnd ? FirearmReloadStage.Cap
+                : u < PercCockEnd ? FirearmReloadStage.Cock
+                : FirearmReloadStage.Recover,
+
+            FirearmReloadFamily.FallingBlockBreech =>
+                u < BreechOpenEnd ? FirearmReloadStage.OpenBreech
+                : u < BreechInsertEnd ? FirearmReloadStage.InsertCartridge
+                : u < BreechCloseEnd ? FirearmReloadStage.CloseBreech
+                : u < BreechCapEnd ? FirearmReloadStage.Cap
+                : u < BreechCockEnd ? FirearmReloadStage.Cock
+                : FirearmReloadStage.Recover,
+
+            FirearmReloadFamily.CapAndBallRevolver =>
+                u < RevolverHalfCockEnd ? FirearmReloadStage.HalfCock
+                : u < RevolverLoadEnd ? FirearmReloadStage.LoadChamber
+                : u < RevolverSeatEnd ? FirearmReloadStage.SeatBall
+                : u < RevolverCapEnd ? FirearmReloadStage.Cap
+                : FirearmReloadStage.Recover,
+
+            _ => FirearmReloadStage.Recover,
+        };
+    }
+
+    internal string LabelFor(FirearmReloadFamily family) => StageFor(family) switch
+    {
+        FirearmReloadStage.Charge => "charging",
+        FirearmReloadStage.Ram => "ramming",
+        FirearmReloadStage.ReturnRod => "returning rod",
+        FirearmReloadStage.OpenBreech => "opening breech",
+        FirearmReloadStage.InsertCartridge => "inserting cartridge",
+        FirearmReloadStage.CloseBreech => Latched ? "checking breech" : "closing breech",
+        FirearmReloadStage.HalfCock => "half-cocking",
+        FirearmReloadStage.LoadChamber => "charging chamber",
+        FirearmReloadStage.SeatBall => "seating ball",
+        FirearmReloadStage.Prime => "priming pan",
+        FirearmReloadStage.ClosePan => "closing pan",
+        FirearmReloadStage.Cap => "capping",
+        FirearmReloadStage.Cock => "cocking",
+        _ => "recovering",
+    };
+
+    /// <summary>
+    /// Maps this reload stage onto the rigged firearm's baked mechanical clip (<c>reload_ram</c> or <c>cock</c>)
+    /// and a normalized [0..1] sample point so ramrod, breech block, loading lever, and hammer track the reload timeline.
+    /// </summary>
+    internal (string ClipName, float NormalizedSample) MechanicalClipFor(FirearmReloadFamily family)
+    {
+        FirearmReloadStage stage = StageFor(family);
+        int total = Math.Max(1, UnitsTarget);
+        float scaled = Progress * total;
+        float u = scaled >= total ? 1f : scaled - MathF.Floor(scaled);
+
+        if (stage == FirearmReloadStage.Cock)
+        {
+            return ("cock", 0.85f);
+        }
+
+        if (stage == FirearmReloadStage.Recover)
+        {
+            return ("idle", 0f);
+        }
+
+        return ("reload_ram", Math.Clamp(u, 0f, 0.98f));
+    }
+}
+
+/// <summary>
+/// Draw, post-shot recoil recovery, and post-pause regrip gates for first-person firearm handling
+/// (#12145, adapted from worlds-chaos WeaponHandling). Steps purely on simulation time with no renderer dependency.
+/// </summary>
+internal sealed class FirearmHandling
+{
+    internal const float LowerSeconds = 0.14f;
+    internal const float RaiseSeconds = 0.22f;
+    internal const float RegripSeconds = 0.14f;
+
+    private float recoveryRemaining;
+    private float regripRemaining;
+    private float lowered;
+    private string? pendingWeaponId;
+
+    internal string ShowingWeaponId { get; private set; } = WeaponCatalog.BladeId;
+    internal float Lowered => lowered;
+    internal bool Drawn => pendingWeaponId is null && lowered <= 0.0001f;
+    internal bool CanReload => Drawn && recoveryRemaining <= 0.0001f;
+    internal float Grip => RegripSeconds > 0f ? 1f - Math.Clamp(regripRemaining / RegripSeconds, 0f, 1f) : 1f;
+    internal float RecoveryRemaining => recoveryRemaining;
+
+    internal void EquipImmediate(string weaponId)
+    {
+        ShowingWeaponId = weaponId;
+        pendingWeaponId = null;
+        lowered = 0f;
+        recoveryRemaining = 0f;
+        regripRemaining = 0f;
+    }
+
+    internal void Switch(string weaponId)
+    {
+        if (string.Equals(weaponId, ShowingWeaponId, StringComparison.OrdinalIgnoreCase))
+        {
+            pendingWeaponId = null;
+            return;
+        }
+
+        pendingWeaponId = weaponId;
+    }
+
+    internal void OnShotFired(FirearmSpec spec)
+    {
+        recoveryRemaining = MathF.Max(recoveryRemaining, spec.RecoverySeconds);
+    }
+
+    internal void StartReload(bool resuming)
+    {
+        regripRemaining = resuming ? RegripSeconds : 0f;
+    }
+
+    /// <summary>
+    /// Advances draw/recovery/regrip gates by <paramref name="deltaSeconds"/> and returns the portion of the step
+    /// during which the hands are free to progress active reload work.
+    /// </summary>
+    internal float Step(float deltaSeconds)
+    {
+        if (deltaSeconds <= 0f)
+            return 0f;
+
+        float wait = MathF.Min(recoveryRemaining, deltaSeconds);
+        recoveryRemaining = MathF.Max(0f, recoveryRemaining - deltaSeconds);
+        float left = deltaSeconds - wait;
+
+        if (pendingWeaponId is not null)
+        {
+            float toLower = (1f - lowered) * LowerSeconds;
+            if (left < toLower)
+            {
+                lowered = MathF.Min(1f, lowered + (left / LowerSeconds));
+                return 0f;
+            }
+
+            left -= toLower;
+            ShowingWeaponId = pendingWeaponId;
+            pendingWeaponId = null;
+            recoveryRemaining = 0f;
+            lowered = 1f;
+        }
+
+        if (lowered > 0f)
+        {
+            float toRaise = lowered * RaiseSeconds;
+            if (left < toRaise)
+            {
+                lowered = MathF.Max(0f, lowered - (left / RaiseSeconds));
+                return 0f;
+            }
+
+            left -= toRaise;
+            lowered = 0f;
+        }
+
+        if (regripRemaining > 0f)
+        {
+            float consume = MathF.Min(regripRemaining, left);
+            regripRemaining -= consume;
+            left -= consume;
+        }
+
+        return MathF.Max(0f, left);
+    }
+}

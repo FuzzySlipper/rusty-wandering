@@ -18,6 +18,10 @@ public sealed class CombatDebugModule : IDebugCommandModule
     private readonly Func<string, string>? stock;
     private readonly Func<string, string>? ready;
     private readonly Func<string, string>? ads;
+    private readonly Func<string>? reload;
+    private readonly Func<string>? armory;
+    private readonly Func<string>? restock;
+    private readonly Func<string>? gunMelee;
 
     internal CombatDebugModule(
         Func<string> status,
@@ -32,7 +36,11 @@ public sealed class CombatDebugModule : IDebugCommandModule
         Func<string, string>? bayonet = null,
         Func<string, string>? stock = null,
         Func<string, string>? ready = null,
-        Func<string, string>? ads = null)
+        Func<string, string>? ads = null,
+        Func<string>? reload = null,
+        Func<string>? armory = null,
+        Func<string>? restock = null,
+        Func<string>? gunMelee = null)
     {
         this.status = status ?? throw new ArgumentNullException(nameof(status));
         this.weapon = weapon ?? throw new ArgumentNullException(nameof(weapon));
@@ -47,6 +55,10 @@ public sealed class CombatDebugModule : IDebugCommandModule
         this.stock = stock;
         this.ready = ready;
         this.ads = ads;
+        this.reload = reload;
+        this.armory = armory;
+        this.restock = restock;
+        this.gunMelee = gunMelee;
     }
 
     [DebugCommand("craft.combat.status", Description = "Reads the equipped weapon, swing state, headless Parahuman arms status, and active combat arena targets/AI mode.")]
@@ -87,4 +99,16 @@ public sealed class CombatDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.combat.ads", Description = "Holds or releases Aim Down Sights on the equipped firearm (on, off, toggle).")]
     public string Ads(string mode = "toggle") => ads is not null ? ads(mode) : "unavailable";
+
+    [DebugCommand("craft.combat.reload", Description = "Starts, pauses, or resumes staged reloading on the equipped firearm.")]
+    public string Reload() => reload is not null ? reload() : "unavailable";
+
+    [DebugCommand("craft.combat.armory", Description = "Reports loaded rounds, chamber/barrel index, reserves, attachments, and paused reload state for the equipped firearm.")]
+    public string Armory() => armory is not null ? armory() : "unavailable";
+
+    [DebugCommand("craft.combat.restock", Description = "Reloads all 18 firearms to full capacity and refills expedition black-powder ammunition reserves.")]
+    public string Restock() => restock is not null ? restock() : "unavailable";
+
+    [DebugCommand("craft.combat.gunmelee", Description = "Delivers a close-quarters bayonet thrust, buttstock bash, or pistol whip with the equipped firearm without losing paused reload work.")]
+    public string GunMelee() => gunMelee is not null ? gunMelee() : "unavailable";
 }

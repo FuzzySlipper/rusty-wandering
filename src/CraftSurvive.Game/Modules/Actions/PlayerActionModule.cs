@@ -261,6 +261,7 @@ internal sealed class PlayerActionModule : IDisposable
     {
         HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
         HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
+        HasFirearmInHand = () => combat?.HasFirearmInHand == true,
         IsSwingBusy = () => combat?.Swing.Busy == true,
         IsPackUseBusy = () => PackUses.IsBusy,
         PackUseBusyReason = () => PackUses.BusyReason,
@@ -289,6 +290,9 @@ internal sealed class PlayerActionModule : IDisposable
         UseFaced = _ => player.UseFacedNow(),
         Climb = () => player.RequestClimb(),
         ReadyWeapon = () => combat?.ToggleWeaponReady(),
+        ReloadFirearm = () => combat?.ToggleReloadFromAction(),
+        FirearmMelee = () => combat?.BeginFirearmMelee(),
+        ToggleFirearmAttachment = () => combat?.ToggleFirearmAttachmentFromAction(),
         SetAiming = held => combat?.SetAimHeld(held),
         IsAimSwitched = () => player.InputState.IsAimSwitched,
         Cast = () =>
