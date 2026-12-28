@@ -8,6 +8,7 @@ import { mapTexels } from "@studio/paint/texels";
 import { encodePng } from "@studio/skin/png";
 import { bind, joint, open, save } from "./part.js";
 import { hair } from "./groom.js";
+import { bonnet, cap, capSeat } from "./millinery.js";
 
 const json = (file) => JSON.parse(readFileSync(file));
 const rgb = (hex) => new Color(hex).getRGB(new Color(), "srgb").toArray();
@@ -53,16 +54,16 @@ function straw(skull, spec, map, rgba) {
   }
 }
 
-async function felt(skull, parts, spec) {
-  const surfaces = parts.slice(0, 2).map((part, i) => ({
+async function paintHat(skull, parts, spec) {
+  const surfaces = parts.slice(0, spec.peak ? 3 : 2).map((part, i) => ({
     id: part.name,
-    kind: "cloth",
+    kind: i === 2 ? "leather" : "cloth",
     formed: true,
-    slot: "hat",
+    slot: i === 0 ? "hat" : "trim",
     positions: part.positions,
     uv: part.uvs,
     index: part.indices,
-    color: rgb(i ? spec.band : spec.cloth),
+    color: rgb([spec.cloth, spec.band, spec.peak][i]),
   }));
   const { eyeY, size, high } = skull,
     crownY = eyeY + high;
@@ -81,7 +82,7 @@ async function felt(skull, parts, spec) {
   // Deposit the brush on a grid in rest space. Keep the ribbon finer
   // than the crown so the narrow edge binding and bow stay legible.
   surfaces.forEach((s, i) => {
-    const map = mapTexels(s, figure.reliefs[i], edge);
+    const map = mapTexels(s, figure.reliefs[i], s.kind === "leather" ? edge / 2 : edge);
     const pitch = (i ? 0.002 : spec.straw ? 0.00175 : 0.0045) * size;
     for (let k = 0; k < map.pos.length; k++) map.pos[k] = pitch * (Math.floor(map.pos[k] / pitch) + 0.5);
     figure.maps.set(s.id, map);
@@ -90,6 +91,7 @@ async function felt(skull, parts, spec) {
     schema: "parahuman-paint/1",
     style: "oil",
     seed: spec.seed,
+    garments: spec.print && { hat: { print: spec.print } },
     dials: { size: 0.74, contrast: 1.06, form: 0.93, breaks: 1.11, wear: 0.68, folds: 0.94, dirt: 0.18 },
   });
   const painted = await paintFigure(figure, settings, { wearSize: edge, sliceMs: 5000 });
@@ -152,9 +154,9 @@ function plume(rig, skull, spec, ribbon) {
   };
 }
 
-async function hat(rig, skull, spec) {
-  const parts = buildHat(skull, spec);
-  const pictures = await felt(skull, parts, spec);
+async function hat(rig, skull, spec, locks) {
+  const parts = locks ? bonnet(skull, locks, spec) : spec.peak ? cap(skull, spec) : buildHat(skull, spec);
+  const pictures = await paintHat(skull, parts, spec);
   const items = parts.map((part, i) => {
     const shape = new BufferGeometry();
     shape.setAttribute("position", new BufferAttribute(part.positions, 3));
@@ -164,19 +166,30 @@ async function hat(rig, skull, spec) {
     shape.setIndex(Array.from(part.indices));
     bind(shape, joint(rig, "head"));
     const picture = pictures[i];
+    const smooth = part.name === "brass" || part.name === "peak";
+    const tint = part.tint ? [...new Color(part.tint).toArray(), 1] : [0.025, 0.017, 0.012, 1];
     const material = {
       name: part.name,
       doubleSided: true,
       pbrMetallicRoughness: {
-        metallicFactor: 0,
-        roughnessFactor: i === 0 ? (spec.roughness ?? 0.92) : 0.95,
-        ...(picture ? { baseColorTexture: { index: 0 } } : { baseColorFactor: [0.025, 0.017, 0.012, 1] }),
+        metallicFactor: part.name === "brass" ? 0.45 : 0,
+        roughnessFactor: smooth ? 0.57 : i === 0 ? (spec.roughness ?? 0.92) : 0.95,
+        ...(picture ? { baseColorTexture: { index: 0 } } : { baseColorFactor: tint }),
       },
     };
     return { shape, material, picture };
   });
   if (spec.plume) items.push(plume(rig, skull, spec, parts[1]));
   return items;
+}
+
+function hairPoints(source) {
+  const points = [];
+  for (const { shape } of hair(source)) {
+    const p = shape.attributes.position;
+    for (let i = 0; i < p.count; i++) points.push([p.getX(i), p.getY(i), p.getZ(i)]);
+  }
+  return points;
 }
 
 export async function exportHats(plan, folder, fitted, outfits, destination, filter) {
@@ -186,20 +199,34 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
   mkdirSync(destination, { recursive: true });
   mkdirSync(groomDir, { recursive: true });
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
-    const hats = frame.blockedHats;
-    for (const { id } of frame.faces) {
-      const selected = hats.filter((h) => !filter.length || filter.includes(id) || filter.includes(h));
-      if (!selected.length) continue;
+    const { blockedHats, bonnets } = frame;
+    for (const { id, hair: stylesForFace } of frame.faces) {
+      const wanted = (h) => !filter.length || filter.includes(id) || filter.includes(h);
+      const selected = blockedHats.filter(wanted);
+      const sewn = bonnets.filter(wanted);
+      if (!selected.length && !sewn.length) continue;
       const rig = open(join(fitted, id + "-portrait.glb"));
       const { styles } = grooming.find((g) => g.id === id);
       const source = open(join(figures, Object.values(styles)[0].file));
       const skull = measure(source);
+      if (sewn.length) {
+        for (const style of stylesForFace) {
+          const locks = hairPoints(open(join(figures, styles[style].file)));
+          for (const name of sewn) {
+            const parts = await hat(rig, skull, plan.bonnets[name], locks);
+            save(join(destination, id + "-" + name + "-" + style + ".glb"), rig, parts);
+          }
+        }
+      }
+      if (!selected.length) continue;
       for (const name of selected) {
         save(join(destination, id + "-" + name + ".glb"), rig, await hat(rig, skull, plan.blocks[name]));
       }
       // One pressed copy per haircut clears the lowest and closest band
       // offered on this frame. Never flatten the uncovered hairstyle.
-      const seats = hats.map((h) => hatRoom(skull, plan.blocks[h]));
+      const seats = blockedHats.map((h) =>
+        plan.blocks[h].peak ? capSeat(skull) : hatRoom(skull, plan.blocks[h])
+      );
       const min = (k) => Math.min(...seats.map((s) => s[k]));
       const seat = { front: min("front"), back: min("back"), room: min("room") };
       for (const [style, { file, brush, wrap }] of Object.entries(styles)) {

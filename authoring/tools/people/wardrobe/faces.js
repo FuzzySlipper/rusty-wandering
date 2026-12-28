@@ -18,6 +18,10 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
     "wide-brim-preacher": "Wide brim",
     "ladies-riding-hat": "Riding hat",
     "straw-sunhat": "Straw sunhat",
+    "mariner-cap": "Mariner’s cap",
+    "forage-kepi": "Forage kepi",
+    "poke-bonnet": "Poke bonnet",
+    "sun-bonnet": "Sunbonnet",
   };
   const label = (key) => escape(titles[key] ?? human(key));
   const choose = (face, state) =>

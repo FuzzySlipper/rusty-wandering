@@ -1,0 +1,7 @@
+{
+  "studio": "45ba84c",
+  "source": "The fitted heads and dry brush hairstyles in ../fitted-faces supply the skull and hair measurements. Wandering builds the panels with authoring/tools/people/gear/millinery.js and Asset Studio's skull, cloth and paint tools. Each hat follows the head joint.",
+  "patterns": "The poke bonnet and calico sunbonnet have gathered backs cut to each hairstyle. Braids can hang below the hem or fall forward over a shoulder wrap. The mariner's cap and forage kepi share the bowler band fit and a separate pressed copy of each haircut.",
+  "build": "Use ../fitted-hats/gear.json and the Brimmed hats instructions in authoring/tools/people/README.md. Both the wardrobe plugin and the game choose pieces from content/game/people/fitted/wardrobe.json.",
+  "proofs": "Bonnets.png and the first row of Caps.png compare the new patterns with the original meshes in inspection light. The other images on Caps.png and Portraits.png come from conversation in Port Lee. Town.png and Walking.mp4 use the street camera. The walk repeats each sampled stride at normal and half speed. Port-Lee.zip holds the captures, recipes, actor details and frame numbers. Checks.zip holds the fit probes and the scripts used to assemble the comparisons."
+}

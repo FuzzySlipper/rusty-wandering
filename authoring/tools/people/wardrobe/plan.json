@@ -1,6 +1,10 @@
 {
   "portraits": {
     "proofs": [
+      ["Buns and braids","parahuman-work/metahuman-tailoring/fitted-bonnets/Bonnets.png"],
+      ["Bonnets in dialogue","parahuman-work/metahuman-tailoring/fitted-bonnets/Portraits.png"],
+      ["Peaked caps","parahuman-work/metahuman-tailoring/fitted-bonnets/Caps.png"],
+      ["Bonnets and caps in motion","parahuman-work/metahuman-tailoring/fitted-bonnets/Walking.mp4"],
       ["Old and new hats","parahuman-work/metahuman-tailoring/fitted-hats/Hatter.png"],
       ["Hats in dialogue","parahuman-work/metahuman-tailoring/fitted-hats/Portraits.png"],
       ["Hats in motion","parahuman-work/metahuman-tailoring/fitted-hats/Walking.mp4"],

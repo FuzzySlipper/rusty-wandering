@@ -15,8 +15,9 @@ function grooming(frame, face, kit, hair = face.hair[0], beard = face.beards[0])
   return [part(hair), ...(beard === "none" ? [] : [part(beard)])];
 }
 
-function accessories(face, kit) {
-  const gear = [kit?.hat, kit?.glasses, kit?.neck]
+function accessories(frame, face, kit, hair = face.hair[0]) {
+  const hat = frame.bonnets.includes(kit?.hat) ? kit.hat + "-" + hair : kit?.hat;
+  const gear = [hat, kit?.glasses, kit?.neck]
     .filter(Boolean)
     .map((id) => "gear/" + face.id + "-" + id + ".glb");
   if (kit?.carry) gear.push("gear/" + kit.carry + ".glb");
@@ -33,7 +34,7 @@ export function portraits(frame) {
       (l) => l.face === face.id && l.dye === dye && l.kit.id === kitId
     );
     const variants = [];
-    const hats = unique([look.kit.hat, ...frame.blockedHats]);
+    const hats = unique([look.kit.hat, ...frame.blockedHats, ...frame.bonnets]);
     for (const hair of face.hair)
       for (const beard of face.beards)
         for (const hat of [null, ...hats]) {
@@ -54,7 +55,7 @@ export function portraits(frame) {
               face.portrait,
               cut.mesh,
               ...grooming(frame, face, kit, hair, beard),
-              ...accessories(face, kit),
+              ...accessories(frame, face, kit, hair),
             ],
           });
         }
@@ -79,7 +80,7 @@ export function portraits(frame) {
 export function fittedLooks(frame, cut) {
   return frame.faces.flatMap((face) =>
     (cut.kits ?? [null]).flatMap((kit) => {
-      const gear = accessories(face, kit);
+      const gear = accessories(frame, face, kit);
       return Object.keys(cut.dyes).map((dye) => {
         const key = [face.id, cut.id, dye, kit?.id].filter(Boolean);
         return {

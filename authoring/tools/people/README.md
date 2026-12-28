@@ -166,16 +166,21 @@ of the dye and identity. In **Fabrics & dyes**, each set gets a separate row.
 
 ### Brimmed hats
 
-The `blockedHats` list on a frame in `wardrobe.json` names the hats shaped to each head.
-Add `+hat-id` to a kit to try another of them, for example
-`craft.people.fit isaiah/greatcoat/bottle/road+stovepipe-hat butcher`.
-Use `bare+bowler-felt` to wear just that hat with the clothing.
+A frame in `wardrobe.json` lists `blockedHats` fitted to the head and `bonnets`
+fitted to each hairstyle. Add `+hat-id` to a kit to try another hat. For example,
+`craft.people.fit isaiah/greatcoat/bottle/road+mariner-cap butcher` keeps the
+spectacles. Try `craft.people.fit zuri+low-bun+none/stroll/lake/reading+poke-bonnet inn`
+and swap `low-bun` for `two-braids` to compare the gathered backs. Use
+`bare+bowler-felt` to wear just that hat with the clothing.
 
 After exporting the faces, run the hat build from the game root. This reads the
 high-detail painted heads and dry brush maps under `fitted-faces` and uses the
 Studio hatter and formed-cloth painter. See `docs/parahuman/hats.md` in Asset Studio
-for block dimensions. `crown` and `brim` scale the chosen block. `cloth` and `band`
-are the starting paint colours. The straw courses and riding plume are project details.
+for block dimensions. On a full brim, `crown` and `brim` scale the chosen block.
+For Wandering's peaked caps and bonnets, `gear/millinery.js` builds panels in
+bind space. Here `brim` measures the forward projection in metres on a reference
+head and `drop` lowers the cap peak. `cloth` and `band` are the starting colours.
+The optional `print` applies to the main fabric.
 
 ```sh
 studio=/absolute/path/to/asset-studio
@@ -184,10 +189,12 @@ parts=content/game/people/fitted
 node authoring/tools/people/gear/build.mjs "$studio" "$src/gear.json" "$parts" "$parts/gear"
 ```
 
-The build accepts optional hat or face IDs. Each hairstyle gets a single `-hat`
+The build accepts optional hat or face IDs. For blocked hats each hairstyle gets a single `-hat`
 copy fitted to the closest band on its frame, including a `-wrap-hat` copy when
-braids need extra room over neckwear. Rebuild these when a block or hairstyle
-changes. Leave the IDs of blocked hats out of the scaled accessory lists in
+braids need extra room over neckwear. A bonnet uses the unpressed hair and a
+`<face>-<bonnet>-<hair>.glb` shell measured around it. The normal and wrapped
+braids share the same bonnet. Rebuild the affected faces when a hat or hairstyle
+changes. Leave these hat IDs out of the scaled accessory lists in
 the other `gear.json` files. Check both hairstyles from the side and back, then
 refresh **Fitted previews** for the portable page and Hub.
 

@@ -1,6 +1,15 @@
 {
   "figures": "../fitted-faces",
+  "bonnets": {
+    "poke-bonnet": { "style": "poke", "brim": 0.160, "cloth": "#b18145", "band": "#733632", "trim": "#edc785", "seed": 101 },
+    "sun-bonnet": {
+      "style": "sun", "brim": 0.136, "cloth": "#e6cdac", "band": "#516b79", "trim": "#456375", "seed": 162,
+      "print": { "motif": "sprig", "size": 29, "color": "#49657d", "second": "#86855d" }
+    }
+  },
   "blocks": {
+    "mariner-cap": { "style": "mariner", "brim": 0.061, "drop": 0.022, "cloth": "#485a72", "band": "#293b50", "peak": "#382c29", "trim": "#bd9657", "seed": 37 },
+    "forage-kepi": { "style": "kepi", "brim": 0.053, "drop": 0.016, "cloth": "#41495a", "band": "#532e29", "peak": "#42302a", "trim": "#d9a651", "seed": 62 },
     "stovepipe-hat": { "style": "top-hat", "crown": 0.95, "brim": 0.94, "cloth": "#423c40", "band": "#231f26", "roughness": 0.55, "seed": 14 },
     "bowler-felt": { "style": "bowler", "crown": 0.96, "brim": 1.04, "cloth": "#524237", "band": "#322322", "seed": 42 },
     "slouch-felt": { "style": "slouch", "crown": 0.89, "brim": 1.04, "cloth": "#886644", "band": "#523626", "seed": 87 },

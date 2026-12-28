@@ -398,6 +398,22 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     var uncovered = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "bare")!;
     Check.That(wrapped.Hair == uncovered.Hair && wrapped.HairMesh != uncovered.HairMesh &&
         files.ContainsKey(FittedWardrobe.Root + wrapped.HairMesh), "the same braids clear the shawl");
+    Check.That(wrapped.Headwear == HatFit.Bonnet && wrapped.HairMesh == "groom/zuri-two-braids-wrap.glb" &&
+        wrapped.Accessories().First() == "gear/zuri-poke-bonnet-two-braids.glb",
+        "a gathered bonnet fits around the original braids, including the separate shawl fit");
+    foreach (var face in botanist.Faces)
+    foreach (string bonnet in botanist.Bonnets)
+    foreach (string hair in face.Hair)
+    {
+        var bonnetLook = botanist.Resolve(TestWorldSeed, $"{face.Id}+{hair}+none", "stroll", "lake", $"reading+{bonnet}")!;
+        var bareLook = botanist.Resolve(TestWorldSeed, $"{face.Id}+{hair}+none", "stroll", "lake", "bare")!;
+        var accessories = bonnetLook.Accessories().ToArray();
+        Check.That(bonnetLook.Headwear == HatFit.Bonnet && bonnetLook.Face == bareLook.Face &&
+            bonnetLook.Hair == bareLook.Hair && !bonnetLook.HairMesh.EndsWith("-hat.glb", StringComparison.Ordinal) &&
+            accessories[0] == $"gear/{face.Id}-{bonnet}-{hair}.glb" &&
+            accessories.Contains($"gear/{face.Id}-round-spectacles.glb") &&
+            files.ContainsKey(FittedWardrobe.Root + accessories[0]), $"bonnet and glasses follow {face.Id} with {hair}");
+    }
     var brim = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "walk+straw-sunhat")!;
     Check.That(brim.HairMesh == "groom/zuri-two-braids-wrap-hat.glb" && brim.Kit?.Neck == wrapped.Kit?.Neck &&
         brim.Kit?.Hat == "straw-sunhat" && brim.Hair == wrapped.Hair,
@@ -420,8 +436,8 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     {
         var cut = frame.Outfits[0];
         var worn = frame.Resolve(TestWorldSeed, $"{face.Id}+{hair}+none", cut.Id, cut.Dyes[0].Id, $"bare+{hat}")!;
-        Check.That(worn.PressedHair && files.ContainsKey(FittedWardrobe.Root + worn.HairMesh) &&
-            files.ContainsKey(FittedWardrobe.Root + worn.Kit!.Pieces(face.Id).Single()),
+        Check.That(worn.Headwear == HatFit.Blocked && files.ContainsKey(FittedWardrobe.Root + worn.HairMesh) &&
+            files.ContainsKey(FittedWardrobe.Root + worn.Accessories().Single()),
             $"both hair and hat pieces exist for {worn.Key}");
     }
     Check.That(body.Resolve(TestWorldSeed, "mateo+short+full", "frock", "hearth") == null &&
@@ -443,25 +459,25 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     var pack = body.Resolve(TestWorldSeed, "victor", "surveyor", "moss", "pack")!;
     var bare = body.Resolve(TestWorldSeed, "victor", "surveyor", "moss", "bare")!;
     Check.That(satchel.Key == "victor/surveyor/moss/satchel" && pack.Kit?.Carry == "field-pack" &&
-        satchel.Cut == pack.Cut && pack.Cut == bare.Cut && !bare.Kit!.Pieces(bare.Face.Id).Any(),
+        satchel.Cut == pack.Cut && pack.Cut == bare.Cut && !bare.Accessories().Any(),
         "switching the bag or taking off the kit preserves the survey coat");
     Check.That(body.Resolve(TestWorldSeed, "victor", "reefer", "sea", "pack") == null,
         "a harness can only be worn over a compatible coat");
     var traveller = body.Resolve(TestWorldSeed, "victor", "wayfarer", "moss", "pass")!;
-    Check.That(traveller.Kit!.Pieces(traveller.Face.Id).SequenceEqual(new[]
+    Check.That(traveller.Accessories().SequenceEqual(new[]
     {
         "gear/victor-knit-watchcap.glb", "gear/victor-round-spectacles.glb",
         "gear/victor-wayfarer-cape.glb", "gear/wayfarer-pack.glb"
     }), "the covered pack, cape, glasses and winter hat share a single recipe");
     var winter = body.Resolve(TestWorldSeed, "lorenzo", "capote", "fjord", "pack")!;
-    Check.That(winter.Kit!.Neck == "berry-wool" && winter.Kit.Pieces(winter.Face.Id).Contains("gear/lorenzo-berry-wool.glb"),
+    Check.That(winter.Kit!.Neck == "berry-wool" && winter.Accessories().Contains("gear/lorenzo-berry-wool.glb"),
         "neckwear is fitted to the chosen face");
     foreach (var frame in frames)
     foreach (var cut in frame.Outfits)
     foreach (var kit in cut.Kits)
     foreach (var face in frame.Faces)
     {
-        var pieces = kit.Pieces(face.Id).ToArray();
+        var pieces = frame.Resolve(TestWorldSeed, face.Id, cut.Id, cut.Dyes[0].Id, kit.Id)!.Accessories().ToArray();
         Check.That((ulong)pieces.Length + 4 <= FittedFigure.Slots, "grooming and accessories stay in the resident's ID range");
         foreach (string piece in pieces)
             Check.That(files.ContainsKey(FittedWardrobe.Root + piece), $"missing accessory {piece}");
@@ -2788,7 +2804,7 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
             Check.Equal($"fitted:{selected.Key}:talk", portraitView.Readout, "the portrait uses the wearer's recipe");
             AppearanceFact[] fitted = portraitView.Facts();
-            Check.Equal(3 + (selected.BeardMesh is null ? 0 : 1) + (selected.Kit?.Pieces(face.Id).Count() ?? 0), fitted.Length,
+            Check.Equal(3 + (selected.BeardMesh is null ? 0 : 1) + selected.Accessories().Count(), fitted.Length,
                 "the portrait keeps the same grooming, clothes, headwear, glasses and carried gear");
             engine.Graphics.PublishSnapshot(fitted);
             portraitView.AfterAppearanceSnapshot(presence, 0.1);

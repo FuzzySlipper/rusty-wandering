@@ -21,21 +21,16 @@ internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs
 internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Neck, string? Carry)
 {
     internal static readonly FittedKit Bare = new("bare", null, null, null, null);
-
-    internal IEnumerable<string> Pieces(string face)
-    {
-        if (Hat != null) yield return $"gear/{face}-{Hat}.glb";
-        if (Glasses != null) yield return $"gear/{face}-{Glasses}.glb";
-        if (Neck != null) yield return $"gear/{face}-{Neck}.glb";
-        if (Carry != null) yield return $"gear/{Carry}.glb";
-    }
 }
+
+// A stiff band presses the hair. A gathered bonnet fits around the hairstyle.
+internal enum HatFit { Standard, Blocked, Bonnet }
 
 // A fabric can borrow another cut's mesh and specify a matching painted atlas.
 internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes,
     string? Ensemble, string? Fabric, FittedKit[] Kits);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye, FittedKit? Kit,
-    string Hair, string Beard, bool PressedHair)
+    string Hair, string Beard, HatFit Headwear)
 {
     private string Identity => Hair == Face.Hair[0] && Beard == Face.Beards[0]
         ? Face.Id : $"{Face.Id}+{Hair}+{Beard}";
@@ -45,14 +40,27 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
         get
         {
             string wrap = Face.WrapHair == Hair && Kit?.Neck != null ? "-wrap" : "";
-            string hat = PressedHair ? "-hat" : "";
+            string hat = Headwear == HatFit.Blocked ? "-hat" : "";
             return $"groom/{Face.Id}-{Hair}{wrap}{hat}.glb";
         }
     }
     internal string? BeardMesh => Beard == "none" ? null : $"groom/{Face.Id}-{Beard}.glb";
+
+    internal IEnumerable<string> Accessories()
+    {
+        if (Kit == null) yield break;
+        if (Kit.Hat != null)
+        {
+            string crown = Headwear == HatFit.Bonnet ? "-" + Hair : "";
+            yield return $"gear/{Face.Id}-{Kit.Hat}{crown}.glb";
+        }
+        if (Kit.Glasses != null) yield return $"gear/{Face.Id}-{Kit.Glasses}.glb";
+        if (Kit.Neck != null) yield return $"gear/{Face.Id}-{Kit.Neck}.glb";
+        if (Kit.Carry != null) yield return $"gear/{Kit.Carry}.glb";
+    }
 }
 
-internal sealed record FittedFrame(string Id, PersonGender Gender, string[] BlockedHats,
+internal sealed record FittedFrame(string Id, PersonGender Gender, string[] BlockedHats, string[] Bonnets,
     FittedFace[] Faces, FittedCut[] Outfits)
 {
     internal static FittedFrame[] Read(string json)
@@ -75,7 +83,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
             new FittedFrame(Text(frame, "id"),
                 PeopleCatalog.ParseGender(Text(frame, "gender"), FittedWardrobe.Catalog),
-                Names(frame, "blockedHats"),
+                Names(frame, "blockedHats"), Names(frame, "bonnets"),
                 [.. frame.GetProperty("faces").EnumerateArray().Select(face =>
                     new FittedFace(Text(face, "id"), face.GetProperty("eyes").GetSingle(), Text(face, "town"), Text(face, "portrait"),
                         Text(face, "age"), Names(face, "hair"), Names(face, "beards"), Tint(face, "skin"), Optional(face, "wrapHair")))],
@@ -144,7 +152,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         if (kit is null && kitName is not (null or "seed")) return null;
         if (accessory is [_, string hat])
         {
-            if (kit is null || !BlockedHats.Contains(hat)) return null;
+            if (kit is null || !(BlockedHats.Contains(hat) || Bonnets.Contains(hat))) return null;
             if (kit.Hat != hat) kit = kit with { Id = $"{kit.Id}+{hat}", Hat = hat };
         }
         string? Style(string[] choices, int index, string purpose) =>
@@ -152,8 +160,13 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                 Pick(choices, parts.Length == 1 ? "seed" : parts[index], purpose, name => name);
         string? hair = Style(face.Hair, 1, "hair"), beard = Style(face.Beards, 2, "beard");
         if (hair is null || beard is null) return null;
-        return new FittedLook(Id, face, cut, dye, kit, hair, beard,
-            kit?.Hat is string worn && BlockedHats.Contains(worn));
+        var fit = kit?.Hat switch
+        {
+            string name when Bonnets.Contains(name) => HatFit.Bonnet,
+            string name when BlockedHats.Contains(name) => HatFit.Blocked,
+            _ => HatFit.Standard,
+        };
+        return new FittedLook(Id, face, cut, dye, kit, hair, beard, fit);
     }
 }
 
@@ -190,7 +203,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId) =>
         new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh),
             Fabric(look.Cut.Fabric), Open(look.HairMesh), look.BeardMesh is string file ? Open(file) : null,
-            look.Kit?.Pieces(look.Face.Id).Select(Open) ?? [], firstId);
+            look.Accessories().Select(Open), firstId);
 
     public void Dispose()
     {

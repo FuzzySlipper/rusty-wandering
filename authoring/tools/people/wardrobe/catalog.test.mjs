@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
@@ -105,19 +106,35 @@ test("the outfits CSV preserves commas, quotes, newlines and absent fields", () 
   );
 });
 
+test("each fitted hat has one pattern and cannot be replaced by a scaled mesh on rebuild", () => {
+  const plans = project + "authoring/assets/parahuman-work/metahuman-tailoring/";
+  const gear = (name) => JSON.parse(readFileSync(plans + "fitted-" + name + "/gear.json"));
+  const patterns = gear("hats");
+  const overlays = ["jackets", "weather", "faces"].map((name) => gear(name).headwear);
+  for (const { blockedHats, bonnets } of source.frames) {
+    for (const id of [...blockedHats, ...bonnets]) {
+      assert.ok(!overlays.some((pieces) => pieces[id]), id);
+      assert.equal(Boolean(patterns.blocks[id]), blockedHats.includes(id), id);
+      assert.equal(Boolean(patterns.bonnets[id]), bonnets.includes(id), id);
+      assert.ok(!(blockedHats.includes(id) && bonnets.includes(id)), id);
+    }
+  }
+});
+
 test("each outerwear recipe uses the wearer's head and neck fittings and the coat's own harness", () => {
   const model = catalog(source, []);
   const shots = new Set();
   for (const row of model.outfits.filter((o) => o.pass === 3 || o.pass === 4)) {
     assert.ok(row.fitted.length, row.id);
     for (const cut of model.fits.filter((f) => f.ensemble === row.id)) {
-      const faces = source.frames.find((f) => f.id === cut.frame).faces;
+      const { faces, bonnets } = source.frames.find((f) => f.id === cut.frame);
       assert.equal(cut.looks.length, faces.length * cut.kits.length * Object.keys(cut.dyes).length);
       for (const look of cut.looks) {
         assert.ok(!shots.has(look.photo), look.photo);
         shots.add(look.photo);
         assert.ok(look.recipe.endsWith("/" + look.kit.id));
-        assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.hat + ".glb"));
+        const fit = bonnets.includes(look.kit.hat) ? "-" + faces.find((f) => f.id === look.face).hair[0] : "";
+        assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.hat + fit + ".glb"));
         if (look.kit.neck) assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.neck + ".glb"));
         if (look.kit.glasses)
           assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.glasses + ".glb"));
@@ -162,8 +179,8 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
     const look = fit.looks.find((l) => l.recipe === face.id + "/" + face.preview);
     assert.equal(fit.frame, face.frame);
     assert.deepEqual(look.skin, face.skin);
-    const blocked = source.frames.find((f) => f.id === face.frame).blockedHats;
-    assert.deepEqual(face.hats, [...new Set([look.kit.hat, ...blocked])]);
+    const { blockedHats, bonnets } = source.frames.find((f) => f.id === face.frame);
+    assert.deepEqual(face.hats, [...new Set([look.kit.hat, ...blockedHats, ...bonnets])]);
     assert.equal(face.variants.length, face.hair.length * face.beards.length * (1 + face.hats.length));
     assert.equal(face.photo, face.variants[0].photo);
     for (const option of face.variants) {
@@ -178,10 +195,9 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
       const [id, hair = face.hair[0], beard = face.beards[0]] = token.split("+");
       assert.deepEqual([id, hair, beard], [face.id, option.hair, option.beard]);
       const wrap = face.wrapHair === hair && option.dressed && face.kit.neck;
-      const pressed = blocked.includes(option.hat);
-      const gear = look.gear.map((path) =>
-        path === `gear/${id}-${face.kit.hat}.glb` ? `gear/${id}-${option.hat}.glb` : path
-      );
+      const pressed = blockedHats.includes(option.hat);
+      const crown = bonnets.includes(option.hat) ? "-" + hair : "";
+      const gear = [`gear/${id}-${option.hat}${crown}.glb`, ...look.gear.slice(1)];
       assert.deepEqual(option.files, [
         face.portrait,
         fit.mesh,
