@@ -1,13 +1,15 @@
 {
   "frame": "m_med_nrw",
-  "studio": "a939ea6",
+  "studio": "ab42a5f",
+  "lightCopyStudio": "d3bd97d",
   "source": "../brush-locked/provenance.json",
   "paint": "../brush-locked/brushes.json",
   "inputs": {
-    "victor": "Fifth-fitting Drover on the medium narrow body with Firmer skin and tartan, using the selected dry lock paint.",
-    "lorenzo": "Fifth-fitting Factor face with the same medium narrow body as Victor. Use coat/identity.character.json, coat/atelier.outfit.json and the fresh NeDO settlement. The second outfit uses the trial wool and leather settings from ../brush-locked/factor-finish.json. Use the Factor's eye texture and eye UVs from the approved fitting."
+    "victor": "Use the Drover identity and outfit from ../fifth-fitting/drover/ on the medium narrow body. The fitted wardrobe's NeDO settlement is in tartan/settled.json.gz.",
+    "lorenzo": "Use coat/identity.character.json and coat/atelier.outfit.json on the same medium narrow body as Victor. The NeDO settlement is in coat/settled.json.gz. The wool and leather settings come from ../brush-locked/factor-finish.json."
   },
-  "parts": "Run authoring/tools/people/fitted.mjs on prepared/frame.json's directory. It cuts both heads at the same skin island, builds separately skinned clothing sets including exposed hands and arms, and reduces the faces at two levels of detail. Each garment set exposes independent outer, shirt and trouser dye slots. Garment ink, shoes, hardware and lining come from the settled set.",
+  "preparation": "Preparation.zip contains prepare-sources.sh. Settle both outfits with shared trouser seam weights, repaint the garments and footwear with Firmer, then carry over the approved Firmer skin, eye textures and UVs, and Dry brush hair from the prepared figures.",
+  "parts": "Run authoring/tools/people/fitted.mjs on prepared/frame.json's directory. It cuts both heads at the same skin island, builds separately skinned clothing sets including exposed hands and arms, and reduces the faces at two levels of detail. Each garment set exposes independent outer, shirt and trouser dye slots. Keep the outer garment.trousers surface under the coat with keepCovered. The lining is removed.",
   "selection": "content/game/people/fitted/wardrobe.json supplies the two identities, their eye heights, two garment sets, profile eligibility and linear dye factors. Runtime selection and the dialogue view share the same fitted look.",
   "storage": "Restore prepared art with authoring/tools/assets-sync.sh pull. The prepared source figures stay under authoring. Only the split pieces and wardrobe catalog ship."
 }

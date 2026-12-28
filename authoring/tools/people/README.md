@@ -15,7 +15,19 @@ The input `frame.json` names a set of painted Studio MetaHuman fits sharing one 
 motion pack. The collar reference is the fit with the most exposed throat. Keep the vertex order of
 the uncompressed Studio body. Supply a face ID to make the town and portrait heads, a cut ID to
 make a clothing set, or both. The head includes the eyes, mouth and hair. The clothing set carries
-the skin exposed by that cut, including hands and forearms, and retains the inner trouser surface.
+the skin exposed by that cut, including hands and forearms.
+
+To refit the two outfits, unpack `fitted-eight/Preparation.zip` into an empty directory and run
+`bash prepare-sources.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
+Use Studio with shared trouser seam weights and the light-copy option `keepCovered`. The script settles and paints
+both recipes from scratch, keeps the approved skin, eyes and hair, and writes only the clothing
+parts to `parts/`. Keep the original face IDs in the authoring copy of `prepared/frame.json`.
+
+The exporter checks the outer trousers before reducing any outfit. Welding the UV seams should
+leave three openings, one at the waist and one at each hem. If a fourth appears, check the cut and
+settle it again. The light-copy builder drops the lining and simplifies the outer trousers within
+the usual triangle budget. It keeps fabric behind the coat because the legs move into view during
+a stride. The exporter checks the same three openings on the reduced legs before writing the cut.
 
 The Studio light-copy builder handles reduction, atlas gathering and eyelid cleanup. The garment
 material slots are details, outer layer, shirt and legs, in order. Update `wardrobe.json` with the

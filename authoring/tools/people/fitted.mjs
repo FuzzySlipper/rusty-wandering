@@ -123,12 +123,79 @@ const readJPEG = (bytes) => {
 };
 const decode = (bytes, mime) => (mime === "image/jpeg" ? readJPEG(bytes) : decodePng(bytes));
 const key = (p, i) => p.slice(i * 3, i * 3 + 3).join(",");
+const trouserShell = "garment.trousers";
+const hasTrousers = (src) => src.j.nodes.some((n) => n.name === trouserShell && n.mesh !== undefined);
+
+// A stale settle can leave a slit hidden by the lining. A reducer trimming hidden
+// triangles can cut a new opening when the coat swings away from the inner leg.
+function checkTrousers(positions, tris, file, remedy) {
+  // Weld the two sides of UV seams by position, at 0.01 mm in metre coordinates.
+  const points = new Map();
+  const vertices = Array.from({ length: positions.length / 3 }, (_, i) => {
+    const point = Array.from(positions.subarray(i * 3, i * 3 + 3), (x) => Math.round(x * 100000)).join(",");
+    if (!points.has(point)) points.set(point, points.size);
+    return points.get(point);
+  });
+
+  const edges = new Map();
+  for (let i = 0; i < tris.length; i++) {
+    const a = vertices[tris[i]];
+    const b = vertices[tris[i % 3 === 2 ? i - 2 : i + 1]];
+    if (a === b) continue;
+    const id = Math.min(a, b) * points.size + Math.max(a, b);
+    const edge = edges.get(id);
+    if (edge) edge.count++;
+    else edges.set(id, { a, b, count: 1 });
+  }
+
+  const boundary = new Map();
+  function connect(a, b) {
+    if (!boundary.has(a)) boundary.set(a, []);
+    boundary.get(a).push(b);
+  }
+  for (const { a, b, count } of edges.values()) {
+    if (count !== 1) continue;
+    connect(a, b);
+    connect(b, a);
+  }
+
+  const loops = [];
+  let closed = true;
+  for (const start of boundary.keys()) {
+    const pending = [start];
+    let length = 0;
+    while (pending.length) {
+      const v = pending.pop();
+      const next = boundary.get(v);
+      if (!next) continue;
+      if (next.length !== 2) closed = false;
+      boundary.delete(v);
+      pending.push(...next);
+      length++;
+    }
+    loops.push(length);
+  }
+  console.log(file, "outer trouser boundary lengths", loops);
+  if (!closed || loops.length !== 3) {
+    throw new Error(`${file}: expected a waist and two hems. ${remedy}`);
+  }
+}
+
+// Check the whole batch first so a torn second outfit cannot leave a partially refreshed wardrobe.
+for (const { file, cut } of plan.fits) {
+  if (!cut) continue;
+  const src = open(join(sourceDir, file));
+  if (!hasTrousers(src)) continue;
+  const { POSITION, tris } = src.mesh(trouserShell);
+  checkTrousers(POSITION, tris, file, "Check the outer trouser seams and settle again before reducing.");
+}
+
 const group = (n) =>
   /^garment\.(coat|waistcoat)(\.pieces)?$/.test(n)
     ? 1
     : /^garment\.shirt(\.pieces)?$/.test(n)
       ? 2
-      : n === "garment.trousers"
+      : n === trouserShell
         ? 3
         : 0;
 function index(g, mesh, list) {
@@ -181,11 +248,6 @@ for (const { face: id, file, cut } of plan.fits) {
             zone = group(n.name.replace(".lining", ""));
           classAt.set(pt, zone);
         }
-      // Keep the inner trouser surface at the fork. Other linings may be culled as usual.
-      if (n.name === "garment.trousers.lining") {
-        n.name = "garment.trousers.inner";
-        j.meshes[n.mesh].name = n.name;
-      }
     }
     const input = src.save();
     for (const [tier, triangles] of head
@@ -198,13 +260,16 @@ for (const { face: id, file, cut } of plan.fits) {
       const { glb, report } = await makeLightCopy(input, {
         ...decoderOpts,
         triangles,
+        // A swinging coat can expose the inner thighs between the reducer's sampled poses.
+        keepCovered: head ? undefined : [trouserShell],
         picture: head && tier === "town" ? 1024 : 2048,
       });
-      write(target, glb);
-
       console.log(target, report.triangles, report.cleaned, report.shapes, report.notes);
-      if (head) continue;
-      const g = open(target);
+      if (head) {
+        write(target, glb);
+        continue;
+      }
+      const g = open(Buffer.from(glb));
       const node = g.j.nodes.find((n) => g.j.meshes[n.mesh]?.name === "figure"),
         out = g.mesh(node.name);
       const batches = [[], [], [], []];
@@ -226,6 +291,9 @@ for (const { face: id, file, cut } of plan.fits) {
         "unmatched",
         miss,
       );
+      if (hasTrousers(src)) {
+        checkTrousers(out.POSITION, batches[3], target, "Use a Studio light-copy builder with keepCovered support.");
+      }
       // Material slot order is the contract with FittedFigure.
       const materials = ["details", "outer", "shirt", "legs"].map((name) => ({
         ...structuredClone(g.j.materials[0]),
