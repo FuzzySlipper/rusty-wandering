@@ -9,7 +9,7 @@ import { whiskers } from "./whiskers.js";
 
 const png = (bytes) => ({ mimeType: "image/png", bytes });
 
-function hair(source, brush, wrap) {
+export function hair(source, brush, wrap) {
   const { doc } = source;
   const pieces = [];
   for (const node of doc.nodes) {

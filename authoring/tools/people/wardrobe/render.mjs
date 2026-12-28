@@ -20,7 +20,7 @@ const item = (id, slot, mode = "cloth") => ({
 
 export function portraitShots(faces, fitted) {
   return faces.flatMap((face) =>
-    face.variants.map(({ photo, files, dressed }) => ({
+    face.variants.map(({ photo, files, hat }) => ({
       files: files.map((file) => join(fitted, file)),
       fabric: face.fabric && join(fitted, face.fabric),
       dye: face.dye,
@@ -33,7 +33,7 @@ export function portraitShots(faces, fitted) {
         width: 384,
         height: 384,
         eyes: face.eyes,
-        radius: dressed ? (face.kit.hat === "stovepipe-hat" ? 0.294 : 0.247) : 0.204,
+        radius: hat ? (hat === "stovepipe-hat" ? 0.294 : 0.247) : 0.204,
       })),
     }))
   );

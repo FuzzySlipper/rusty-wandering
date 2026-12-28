@@ -162,7 +162,9 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
     const look = fit.looks.find((l) => l.recipe === face.id + "/" + face.preview);
     assert.equal(fit.frame, face.frame);
     assert.deepEqual(look.skin, face.skin);
-    assert.equal(face.variants.length, face.hair.length * face.beards.length * 2);
+    const blocked = source.frames.find((f) => f.id === face.frame).blockedHats;
+    assert.deepEqual(face.hats, [...new Set([look.kit.hat, ...blocked])]);
+    assert.equal(face.variants.length, face.hair.length * face.beards.length * (1 + face.hats.length));
     assert.equal(face.photo, face.variants[0].photo);
     for (const option of face.variants) {
       assert(!images.has(option.photo));
@@ -170,16 +172,22 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
       const [token, cut, dye, kit] = option.recipe.split("/");
       assert.equal(cut, fit.id);
       assert.ok(fit.dyes[dye]);
-      assert.equal(kit, option.dressed ? face.kit.id : "bare");
+      const swapped = option.hat && option.hat !== face.kit.hat;
+      const kitName = swapped ? face.kit.id + "+" + option.hat : face.kit.id;
+      assert.equal(kit, option.dressed ? kitName : "bare");
       const [id, hair = face.hair[0], beard = face.beards[0]] = token.split("+");
       assert.deepEqual([id, hair, beard], [face.id, option.hair, option.beard]);
       const wrap = face.wrapHair === hair && option.dressed && face.kit.neck;
+      const pressed = blocked.includes(option.hat);
+      const gear = look.gear.map((path) =>
+        path === `gear/${id}-${face.kit.hat}.glb` ? `gear/${id}-${option.hat}.glb` : path
+      );
       assert.deepEqual(option.files, [
         face.portrait,
         fit.mesh,
-        `groom/${id}-${hair}${wrap ? "-wrap" : ""}.glb`,
+        `groom/${id}-${hair}${wrap ? "-wrap" : ""}${pressed ? "-hat" : ""}.glb`,
         ...(beard === "none" ? [] : [`groom/${id}-${beard}.glb`]),
-        ...(option.dressed ? look.gear : []),
+        ...(option.dressed ? gear : []),
       ]);
     }
     assert.deepEqual(face.variants[1].files, [look.portrait, fit.mesh, ...look.groom, ...look.gear]);

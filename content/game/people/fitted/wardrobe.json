@@ -3,6 +3,7 @@
     {
       "id": "m_med_nrw",
       "gender": "male",
+      "blockedHats": ["bowler-felt", "stovepipe-hat", "slouch-felt", "wide-brim-preacher"],
       "faces": [
         {
           "id": "victor",
@@ -622,6 +623,7 @@
     {
       "id": "f_med_nrw",
       "gender": "female",
+      "blockedHats": ["ladies-riding-hat", "straw-sunhat"],
       "faces": [
         {
           "id": "vivian",

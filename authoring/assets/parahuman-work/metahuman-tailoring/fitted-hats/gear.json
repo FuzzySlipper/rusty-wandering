@@ -1,0 +1,11 @@
+{
+  "figures": "../fitted-faces",
+  "blocks": {
+    "stovepipe-hat": { "style": "top-hat", "crown": 0.95, "brim": 0.94, "cloth": "#423c40", "band": "#231f26", "roughness": 0.55, "seed": 14 },
+    "bowler-felt": { "style": "bowler", "crown": 0.96, "brim": 1.04, "cloth": "#524237", "band": "#322322", "seed": 42 },
+    "slouch-felt": { "style": "slouch", "crown": 0.89, "brim": 1.04, "cloth": "#886644", "band": "#523626", "seed": 87 },
+    "wide-brim-preacher": { "style": "wide-brim", "crown": 1.05, "brim": 1.04, "cloth": "#434341", "band": "#261f20", "seed": 91 },
+    "straw-sunhat": { "style": "wide-brim", "crown": 0.79, "straw": true, "brim": 1.24, "cloth": "#dcb778", "band": "#783d2f", "seed": 61 },
+    "ladies-riding-hat": { "style": "bowler", "crown": 0.83, "plume": true, "brim": 1.31, "cloth": "#345545", "band": "#20352e", "seed": 73 }
+  }
+}

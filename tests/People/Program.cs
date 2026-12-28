@@ -397,6 +397,32 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     var uncovered = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "bare")!;
     Check.That(wrapped.Hair == uncovered.Hair && wrapped.HairMesh != uncovered.HairMesh &&
         files.ContainsKey(FittedWardrobe.Root + wrapped.HairMesh), "the same braids clear the shawl");
+    var brim = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "walk+straw-sunhat")!;
+    Check.That(brim.HairMesh == "groom/zuri-two-braids-wrap-hat.glb" && brim.Kit?.Neck == wrapped.Kit?.Neck &&
+        brim.Kit?.Hat == "straw-sunhat" && brim.Hair == wrapped.Hair,
+        "the hat fit preserves the braids' shawl clearance and kit");
+    var bowler = body.Resolve(TestWorldSeed, "isaiah", "greatcoat", "bottle", "road")!;
+    var silk = body.Resolve(TestWorldSeed, "isaiah", "greatcoat", "bottle", "road+stovepipe-hat")!;
+    var coatOnly = body.Resolve(TestWorldSeed, "isaiah", "greatcoat", "bottle", "bare")!;
+    Check.That(bowler.HairMesh == silk.HairMesh && silk.HairMesh != coatOnly.HairMesh &&
+        silk.Face == coatOnly.Face && silk.Hair == coatOnly.Hair && silk.BeardMesh == coatOnly.BeardMesh &&
+        silk.Kit!.Glasses == bowler.Kit!.Glasses && silk.Kit.Carry == bowler.Kit.Carry &&
+        silk.Key == "isaiah/greatcoat/bottle/road+stovepipe-hat",
+        "switching hats keeps the same resident, glasses and pack and removing them releases the hair");
+    Check.That(body.Resolve(TestWorldSeed, "isaiah", "greatcoat", "bottle", "road+unfitted") == null &&
+        botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "walk+bowler-felt") == null,
+        "hat overrides require an actual fitting on the chosen frame");
+    foreach (var frame in frames)
+    foreach (var face in frame.Faces)
+    foreach (string hat in frame.BlockedHats)
+    foreach (string hair in face.Hair)
+    {
+        var cut = frame.Outfits[0];
+        var worn = frame.Resolve(TestWorldSeed, $"{face.Id}+{hair}+none", cut.Id, cut.Dyes[0].Id, $"bare+{hat}")!;
+        Check.That(worn.PressedHair && files.ContainsKey(FittedWardrobe.Root + worn.HairMesh) &&
+            files.ContainsKey(FittedWardrobe.Root + worn.Kit!.Pieces(face.Id).Single()),
+            $"both hair and hat pieces exist for {worn.Key}");
+    }
     Check.That(body.Resolve(TestWorldSeed, "mateo+short+full", "frock", "hearth") == null &&
         botanist.Resolve(TestWorldSeed, "aera+short+none", "skirt", "field") == null,
         "only styles fitted to the chosen head can be selected");

@@ -18,4 +18,10 @@ const result = await build({
 const { fit } = await import(
   "data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
 );
-fit(resolve(here, "../../../../content/game/people"), resolve(source), resolve(outfits), resolve(output), pieces);
+await fit(
+  resolve(here, "../../../../content/game/people"),
+  resolve(source),
+  resolve(outfits),
+  resolve(output),
+  pieces
+);

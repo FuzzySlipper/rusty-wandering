@@ -8,10 +8,19 @@ const fields = (item) => Object.entries(item ?? {});
 const variants = (recipes, field) => unique(recipes.flatMap((r) => Object.values(r[field] ?? {})));
 const garmentSlots = ["top", "bottom", "cloak"];
 
-export function grooming(face, kit, hair = face.hair[0], beard = face.beards[0]) {
+function grooming(frame, face, kit, hair = face.hair[0], beard = face.beards[0]) {
   const part = (name) => "groom/" + face.id + "-" + name + ".glb";
   if (face.wrapHair === hair && kit?.neck) hair += "-wrap";
+  if (frame.blockedHats.includes(kit?.hat)) hair += "-hat";
   return [part(hair), ...(beard === "none" ? [] : [part(beard)])];
+}
+
+function accessories(face, kit) {
+  const gear = [kit?.hat, kit?.glasses, kit?.neck]
+    .filter(Boolean)
+    .map((id) => "gear/" + face.id + "-" + id + ".glb");
+  if (kit?.carry) gear.push("gear/" + kit.carry + ".glb");
+  return gear;
 }
 
 // Every fitting uses an authored outfit for the shoulders. Switching
@@ -24,25 +33,28 @@ export function portraits(frame) {
       (l) => l.face === face.id && l.dye === dye && l.kit.id === kitId
     );
     const variants = [];
+    const hats = unique([look.kit.hat, ...frame.blockedHats]);
     for (const hair of face.hair)
       for (const beard of face.beards)
-        for (const dressed of [false, true]) {
-          const kit = dressed ? look.kit : null;
+        for (const hat of [null, ...hats]) {
+          const kit = hat ? { ...look.kit, hat } : null;
+          const override = hat && hat !== look.kit.hat ? "+" + hat : "";
           const defaultStyle = face.hair[0] === hair && face.beards[0] === beard;
           const token = defaultStyle ? face.id : [face.id, hair, beard].join("+");
-          const recipe = [token, cut.id, dye, kit?.id ?? "bare"].join("/");
+          const recipe = [token, cut.id, dye, (kit?.id ?? "bare") + override].join("/");
           const photo = "portrait-" + recipe.replaceAll("/", "-").replaceAll("+", "-");
           variants.push({
             hair,
             beard,
-            dressed,
+            hat,
+            dressed: !!hat,
             recipe,
             photo,
             files: [
               face.portrait,
               cut.mesh,
-              ...grooming(face, kit, hair, beard),
-              ...(dressed ? look.gear : []),
+              ...grooming(frame, face, kit, hair, beard),
+              ...accessories(face, kit),
             ],
           });
         }
@@ -55,6 +67,7 @@ export function portraits(frame) {
       dye: cut.dyes[dye],
       fabric: cut.fabric,
       kit: look.kit,
+      hats,
       variants,
       photo: variants[0].photo,
     };
@@ -66,10 +79,7 @@ export function portraits(frame) {
 export function fittedLooks(frame, cut) {
   return frame.faces.flatMap((face) =>
     (cut.kits ?? [null]).flatMap((kit) => {
-      const gear = [kit?.hat, kit?.glasses, kit?.neck]
-        .filter(Boolean)
-        .map((id) => "gear/" + face.id + "-" + id + ".glb");
-      if (kit?.carry) gear.push("gear/" + kit.carry + ".glb");
+      const gear = accessories(face, kit);
       return Object.keys(cut.dyes).map((dye) => {
         const key = [face.id, cut.id, dye, kit?.id].filter(Boolean);
         return {
@@ -77,7 +87,7 @@ export function fittedLooks(frame, cut) {
           dye,
           town: face.town,
           portrait: face.portrait,
-          groom: grooming(face, kit),
+          groom: grooming(frame, face, kit),
           skin: face.skin,
           kit,
           gear,

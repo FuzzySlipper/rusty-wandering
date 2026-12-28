@@ -1,0 +1,8 @@
+{
+  "studio": "45ba84c",
+  "source": "The Wardrobe plugin uses Asset Studio's head blocks, band measurements and formed-cloth painter from packages/parahuman, with the two existing MetaHuman frames in ../fitted-faces. The same high-detail painted head supplies the block for the town and conversation meshes.",
+  "blocks": "Use gear.json for colours, crown and brim factors. The stovepipe, bowler, slouch and preacher share the four Studio blocks. The riding hat uses a lower bowler block with a project-made plume. The sunhat uses a wide brim with a straw weave. Each face keeps its own hat meshes.",
+  "hair": "Press a separate copy of each groom to the closest band on its frame. Retain the wrap clearance of Zuri's braids. The normal, uncovered hair is unchanged.",
+  "build": "Restore authoring assets and follow Brimmed hats in authoring/tools/people/README.md. The fitted frame lists in content/game/people/fitted/wardrobe.json determine the selectable shapes.",
+  "proofs": "Hatter.png compares the earlier Wandering image-to-mesh hats with the new fittings in inspection lighting. The in-game captures use the Port Lee conversation and street views. Walking.mp4 pairs front and side views at matched simulation steps, with repeated strides at normal and half speed. Checks.zip contains the geometry probes and the presentation scripts."
+}

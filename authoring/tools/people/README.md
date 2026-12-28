@@ -83,6 +83,8 @@ and forearms. The skin material takes a linear multiplier from the selected face
 
 In Studio open **Wardrobe → Faces & hair** (`/faces`). Filter by style or beard to compare
 the same choice across compatible faces. **Show headwear** adds each face's example kit.
+Use the **Hat** filter to compare one brim across faces. The headwear buttons inside a
+portrait change hats on the example kit, keeping its glasses, scarf and bag together.
 Open a portrait to switch styles, drag through twelve angles, or select a front-facing blink
 or mouth pose. The turntable uses the portrait head and fitted game pieces in inspection
 lighting. Rebuild **Fitted previews** after changing a fit. The offline page uses the same views.
@@ -156,11 +158,38 @@ and satchel use an extra joint whose `swing` specifies peak and half-width in fr
 the Walk cycle and travel in bind-space metres. Inspect the rear, both shoulders and the
 passing wrist. Check the brim, crown and lens height in conversation.
 
-The optional `kits` on a wardrobe entry list compatible combinations of `hat`, `glasses`
-and `carry` IDs. An explicit three-part command uses the first combination. Append a fourth
+The optional `kits` on a wardrobe entry list compatible combinations of `hat`, `glasses`,
+`neck` and `carry` IDs. An explicit three-part command uses the first combination. Append a fourth
 field for another set, such as `craft.people.fit victor/surveyor/moss/pack inn`, or use
 `/bare` to see the same coat without equipment. The town trial rolls the kit independently
 of the dye and identity. In **Fabrics & dyes**, each set gets a separate row.
+
+### Brimmed hats
+
+The `blockedHats` list on a frame in `wardrobe.json` names the hats shaped to each head.
+Add `+hat-id` to a kit to try another of them, for example
+`craft.people.fit isaiah/greatcoat/bottle/road+stovepipe-hat butcher`.
+Use `bare+bowler-felt` to wear just that hat with the clothing.
+
+After exporting the faces, run the hat build from the game root. This reads the
+high-detail painted heads and dry brush maps under `fitted-faces` and uses the
+Studio hatter and formed-cloth painter. See `docs/parahuman/hats.md` in Asset Studio
+for block dimensions. `crown` and `brim` scale the chosen block. `cloth` and `band`
+are the starting paint colours. The straw courses and riding plume are project details.
+
+```sh
+studio=/absolute/path/to/asset-studio
+src=authoring/assets/parahuman-work/metahuman-tailoring/fitted-hats
+parts=content/game/people/fitted
+node authoring/tools/people/gear/build.mjs "$studio" "$src/gear.json" "$parts" "$parts/gear"
+```
+
+The build accepts optional hat or face IDs. Each hairstyle gets a single `-hat`
+copy fitted to the closest band on its frame, including a `-wrap-hat` copy when
+braids need extra room over neckwear. Rebuild these when a block or hairstyle
+changes. Leave the IDs of blocked hats out of the scaled accessory lists in
+the other `gear.json` files. Check both hairstyles from the side and back, then
+refresh **Fitted previews** for the portable page and Hub.
 
 ### Weather and travel
 

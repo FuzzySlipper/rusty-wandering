@@ -35,16 +35,25 @@ internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string
 internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes,
     string? Ensemble, string? Fabric, FittedKit[] Kits);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye, FittedKit? Kit,
-    string Hair, string Beard)
+    string Hair, string Beard, bool PressedHair)
 {
     private string Identity => Hair == Face.Hair[0] && Beard == Face.Beards[0]
         ? Face.Id : $"{Face.Id}+{Hair}+{Beard}";
     internal string Key => $"{Identity}/{Cut.Id}/{Dye.Id}" + (Kit is null ? "" : "/" + Kit.Id);
-    internal string HairMesh => $"groom/{Face.Id}-{Hair}{(Face.WrapHair == Hair && Kit?.Neck != null ? "-wrap" : "")}.glb";
+    internal string HairMesh
+    {
+        get
+        {
+            string wrap = Face.WrapHair == Hair && Kit?.Neck != null ? "-wrap" : "";
+            string hat = PressedHair ? "-hat" : "";
+            return $"groom/{Face.Id}-{Hair}{wrap}{hat}.glb";
+        }
+    }
     internal string? BeardMesh => Beard == "none" ? null : $"groom/{Face.Id}-{Beard}.glb";
 }
 
-internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] Faces, FittedCut[] Outfits)
+internal sealed record FittedFrame(string Id, PersonGender Gender, string[] BlockedHats,
+    FittedFace[] Faces, FittedCut[] Outfits)
 {
     internal static FittedFrame[] Read(string json)
     {
@@ -66,6 +75,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
         return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
             new FittedFrame(Text(frame, "id"),
                 PeopleCatalog.ParseGender(Text(frame, "gender"), FittedWardrobe.Catalog),
+                Names(frame, "blockedHats"),
                 [.. frame.GetProperty("faces").EnumerateArray().Select(face =>
                     new FittedFace(Text(face, "id"), face.GetProperty("eyes").GetSingle(), Text(face, "town"), Text(face, "portrait"),
                         Text(face, "age"), Names(face, "hair"), Names(face, "beards"), Tint(face, "skin"), Optional(face, "wrapHair")))],
@@ -121,19 +131,29 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, FittedFace[] 
         var cut = Pick(Outfits, cutId, "ensemble", c => c.Id);
         var dye = cut is null ? null : Pick(cut.Dyes, dyeId, "colorway", d => d.Id);
         if (face is null || cut is null || dye is null) return null;
-        var kit = kitId switch
+        // A wardrobe preview can change just the hat on an existing kit.
+        // Ordinary residents keep the hat authored for their occupation.
+        string[]? accessory = kitId?.Split('+', 2);
+        string? kitName = accessory?[0];
+        var kit = kitName switch
         {
             null => cut.Kits.FirstOrDefault(),
             "bare" => FittedKit.Bare,
-            _ => Pick(cut.Kits, kitId, "accessories", k => k.Id),
+            _ => Pick(cut.Kits, kitName, "accessories", k => k.Id),
         };
-        if (kit is null && kitId is not (null or "seed")) return null;
+        if (kit is null && kitName is not (null or "seed")) return null;
+        if (accessory is [_, string hat])
+        {
+            if (kit is null || !BlockedHats.Contains(hat)) return null;
+            if (kit.Hat != hat) kit = kit with { Id = $"{kit.Id}+{hat}", Hat = hat };
+        }
         string? Style(string[] choices, int index, string purpose) =>
             parts.Length == 1 && faceId != "seed" ? choices.FirstOrDefault() :
                 Pick(choices, parts.Length == 1 ? "seed" : parts[index], purpose, name => name);
         string? hair = Style(face.Hair, 1, "hair"), beard = Style(face.Beards, 2, "beard");
         if (hair is null || beard is null) return null;
-        return new FittedLook(Id, face, cut, dye, kit, hair, beard);
+        return new FittedLook(Id, face, cut, dye, kit, hair, beard,
+            kit?.Hat is string worn && BlockedHats.Contains(worn));
     }
 }
 

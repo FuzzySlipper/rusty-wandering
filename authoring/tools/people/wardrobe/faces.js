@@ -12,21 +12,26 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
     "two-braids": "Twin braids",
     "side-parted": "Side part",
     bare: "Uncovered",
-    kit: "Headwear",
+    "slouch-felt": "Slouch",
+    "stovepipe-hat": "Stovepipe",
+    "bowler-felt": "Bowler",
+    "wide-brim-preacher": "Wide brim",
+    "ladies-riding-hat": "Riding hat",
+    "straw-sunhat": "Straw sunhat",
   };
   const label = (key) => escape(titles[key] ?? human(key));
   const choose = (face, state) =>
     face.variants.find(
-      (v) => v.hair === state.hair && v.beard === state.beard && v.dressed === state.dressed
+      (v) => v.hair === state.hair && v.beard === state.beard && (v.hat ?? "bare") === state.hat
     );
   const initial = (face, filters, dressed) => ({
     hair: filters.hairstyle || face.hair[0],
     beard: filters.whiskers || face.beards[0],
-    dressed,
+    hat: dressed ? filters.hat || face.kit.hat : "bare",
   });
   function card(face, filters, dressed) {
     const v = choose(face, initial(face, filters, dressed));
-    const details = [v.hair, face.beards.length > 1 ? v.beard : null].filter(Boolean);
+    const details = [v.hair, face.beards.length > 1 ? v.beard : null, v.hat].filter(Boolean);
     return `<button class="card identity" data-key="${escape(face.key)}">
       <span class="tile">${pic(v.photo, face.name)}</span>
       <span class="cardInfo"><span class="identityName">${escape(face.name)}
@@ -61,7 +66,7 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
         <h2>${escape(face.name)}</h2>
         ${group("hair", "Hair", face.hair)}
         ${face.beards.length > 1 ? group("beard", "Facial hair", face.beards) : ""}
-        ${group("accessories", "Accessories", ["bare", "kit"])}
+        ${group("hat", "Headwear", ["bare", ...face.hats])}
         <p id="kitText"></p>
         ${group("pose", "Expression · front view", Object.keys(poses))}
         <div class="gameKey"><div class="over">Try in game</div><code id="fitKey"></code>
@@ -80,7 +85,7 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
     const portrait = get("portrait"),
       slider = get("angle");
     const state = { ...initial(face, filters, dressed), pose: "rest", angle: 0 };
-    const pieces = [face.kit.hat, face.kit.glasses, face.kit.neck, face.kit.carry].filter(Boolean).map(human);
+    const pieces = [face.kit.glasses, face.kit.neck, face.kit.carry].filter(Boolean).map(human);
     function draw() {
       const v = choose(face, state);
       const suffix = state.pose !== "rest" ? "-" + state.pose : state.angle ? "-" + state.angle : "";
@@ -96,12 +101,11 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
       slider.setAttribute("aria-valuetext", state.angle * 30 + " degrees");
       for (const button of panel.querySelectorAll("[data-choice]")) {
         const { part, choice } = button.dataset;
-        const value = part === "accessories" ? (state.dressed ? "kit" : "bare") : state[part];
-        button.setAttribute("aria-pressed", value === choice);
+        button.setAttribute("aria-pressed", state[part] === choice);
       }
       for (const button of panel.querySelectorAll("[data-angle]"))
         button.setAttribute("aria-pressed", Number(button.dataset.angle) === state.angle);
-      get("kitText").textContent = state.dressed ? pieces.join(" · ") : fitName(face.cut);
+      get("kitText").textContent = v.dressed ? [fitName(face.cut), ...pieces].join(" · ") : fitName(face.cut);
       get("fitKey").textContent =
         "craft.people.fit " + v.recipe + (face.gender === "male" ? " butcher" : " inn");
       get("copyFit").textContent = "Copy command";
@@ -118,8 +122,7 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
       if (step) return turn(state.angle + Number(step));
       if (angle != null) return turn(Number(angle));
       if (!part) return;
-      if (part === "accessories") state.dressed = choice === "kit";
-      else state[part] = choice;
+      state[part] = choice;
       if (part === "pose") state.angle = 0;
       draw();
     };

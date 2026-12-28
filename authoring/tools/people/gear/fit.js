@@ -5,6 +5,7 @@ import { open, asset, bind, joint, size, save } from "./part.js";
 import { harness } from "./straps.js";
 import { capelet } from "./capelet.js";
 import { exportGrooming } from "./groom.js";
+import { exportHats } from "./hats.js";
 const json = (path) => JSON.parse(readFileSync(path));
 function headwear(rig, item, face, spec) {
   const g = item.shape,
@@ -75,9 +76,10 @@ function neckwear(rig, item, face, spec) {
   });
 }
 
-export function fit(people, source, outfits, dest, filter) {
+export async function fit(people, source, outfits, dest, filter) {
   const plan = json(source),
     folder = join(people, "parahuman/overlay/wardrobe");
+  if (plan.blocks) return exportHats(plan, dirname(source), join(people, "fitted"), outfits, dest, filter);
   const paths = new Map(json(join(folder, "index.json")).pieces.map((p) => [p.id, join(folder, p.file)]));
   const take = (id, tint) => asset(paths.get(id), tint);
   mkdirSync(dest, { recursive: true });

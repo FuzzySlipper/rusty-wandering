@@ -1,6 +1,10 @@
 {
   "portraits": {
     "proofs": [
+      ["Old and new hats","parahuman-work/metahuman-tailoring/fitted-hats/Hatter.png"],
+      ["Hats in dialogue","parahuman-work/metahuman-tailoring/fitted-hats/Portraits.png"],
+      ["Hats in motion","parahuman-work/metahuman-tailoring/fitted-hats/Walking.mp4"],
+      ["Town hat fits","parahuman-work/metahuman-tailoring/fitted-hats/Town.png"],
       ["Town portraits","parahuman-work/metahuman-tailoring/fitted-faces/Portraits.png"],
       ["Beard comparison","parahuman-work/metahuman-tailoring/fitted-faces/Beards.png"],
       ["Talking portraits","parahuman-work/metahuman-tailoring/fitted-faces/Talking.mp4"],

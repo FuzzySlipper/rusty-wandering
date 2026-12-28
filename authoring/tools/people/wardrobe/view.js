@@ -248,10 +248,11 @@ export function mountWardrobe(root, db, photos, host = {}) {
     age: ["Age", (r) => [r.age], portraits?.label],
     hairstyle: ["Hairstyle", (r) => r.hair, portraits?.label],
     whiskers: ["Facial hair", (r) => r.beards, portraits?.label],
+    hat: ["Hat", (r) => r.hats, portraits?.label],
   };
   const controls = {
     outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
-    faces: ["gender", "age", "hairstyle", "whiskers", "stage"],
+    faces: ["gender", "age", "hairstyle", "whiskers", "hat", "stage"],
     fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
@@ -702,6 +703,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   };
   $("filters").onchange = (e) => {
     filters[e.target.dataset.filter] = e.target.value;
+    if (section === "faces" && e.target.dataset.filter === "hat") dressed = !!filters.hat;
     if (section === "fabrics" && e.target.dataset.filter === "pass")
       host.navigate?.("/fabrics" + (filters.pass ? "/" + filters.pass : ""), { replace: true });
     paint();
@@ -792,7 +794,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   const restore = host.restore;
   selectSection(lists[restore?.section] ? restore.section : "outfits");
   if (restore) {
-    ({ filters, originals, back, query } = restore);
+    ({ filters, originals, back, query, dressed = false } = restore);
     $("search").value = query;
     controlsForSection();
     paint();
@@ -801,7 +803,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   goTo(host.route);
   return {
     goTo,
-    position: () => ({ section, filters, originals, back, query, scroll: host.scroller?.scrollTop }),
+    position: () => ({ section, filters, originals, back, query, dressed, scroll: host.scroller?.scrollTop }),
     paper: {
       db,
       primary,
