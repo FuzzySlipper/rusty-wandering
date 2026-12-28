@@ -39,6 +39,21 @@ function picture(group, meshes, view) {
       mode === "figure" ||
       (mode === "piece" ? material === slot : material.startsWith("garment/") && zone === slot);
     if (!mesh.visible) continue;
+    if (view.eyes) {
+      // Use the same deltas on the beard and the face. Frame by eye
+      // height to keep the jaw still on screen when a hat is toggled.
+      if (mesh.morphTargetInfluences) {
+        const weights = {
+          blink_L: +(view.pose === "blink"),
+          blink_R: +(view.pose === "blink"),
+          mouth_open: view.pose === "open" ? 0.4 : 0,
+          mouth_oh: view.pose === "round" ? 0.23 : 0,
+        };
+        for (const [name, i] of Object.entries(mesh.morphTargetDictionary))
+          mesh.morphTargetInfluences[i] = weights[name] ?? 0;
+      }
+      continue;
+    }
     // A combined clothing buffer has a separate index list per material.
     const geo = mesh.geometry;
     const v = new T.Vector3();
@@ -50,10 +65,13 @@ function picture(group, meshes, view) {
       box.expandByPoint(v.applyMatrix4(mesh.matrixWorld));
     }
   }
-  if (box.isEmpty()) return null;
+  if (!view.eyes && box.isEmpty()) return null;
   const center = box.getCenter(new T.Vector3());
   const size = box.getSize(new T.Vector3());
-  const half = Math.max(size.y + Math.abs(tilt) * size.z, (size.x * height) / width) * 0.535;
+  const half = view.eyes
+    ? (view.radius ?? 0.203)
+    : Math.max(size.y + Math.abs(tilt) * size.z, (size.x * height) / width) * 0.535;
+  if (view.eyes) center.set(0, view.eyes - (half > 0.27 ? 0 : 0.039), 0);
   camera.top = half;
   camera.bottom = -half;
   camera.right = (half * width) / height;
@@ -70,53 +88,69 @@ let townIdle;
 window.installClips = async (bytes) => {
   townIdle = (await load(bytes)).animations.find((a) => a.name === "idle");
 };
-window.photograph = async ({ sources, views, dye, fabric }) => {
-  const group = new T.Group(),
-    meshes = [],
-    pictures = {},
-    resources = new Set();
-  try {
-    const atlas = fabric && (await new T.TextureLoader().loadAsync(fabric));
-    if (atlas) {
-      atlas.flipY = false;
-      atlas.colorSpace = T.SRGBColorSpace;
-      resources.add(atlas);
-    }
-    for (const src of sources) {
-      const { scene: figure, animations } = await load(src);
-      group.add(figure);
-      const idle = animations.find((a) => a.name === "Standing-Idle") ?? townIdle;
-      const player = new T.AnimationMixer(figure);
-      player.clipAction(idle).play();
-      player.setTime(0.15);
-      figure.updateMatrixWorld(true);
-      figure.traverse((o) => {
-        if (o.isSkinnedMesh) o.skeleton.update();
-        if (!o.isMesh) return;
-        const mat = o.material;
-        if (dye?.[mat.name]) {
-          if (atlas) {
-            if (mat.map) resources.add(mat.map);
-            mat.map = atlas;
-          }
-          mat.color.multiply(new T.Color(...dye[mat.name]));
-        }
-        o.frustumCulled = false;
-        meshes.push(o);
-        resources.add(o.geometry);
-        resources.add(mat);
-        if (o.skeleton) resources.add(o.skeleton);
-        for (const x of Object.values(mat)) if (x?.isTexture) resources.add(x);
-      });
-    }
-    scene.add(group);
-    for (const v of views) pictures[v.id] = picture(group, meshes, v);
-    return pictures;
-  } finally {
-    group.removeFromParent();
-    for (const resource of resources) {
+const mounted = new Map();
+let fabric, atlas;
+async function assemble({ file, bytes }) {
+  if (mounted.has(file)) return mounted.get(file);
+  const { scene: figure, animations } = await load(bytes);
+  const idle = animations.find((a) => a.name === "Standing-Idle") ?? townIdle;
+  const player = new T.AnimationMixer(figure);
+  player.clipAction(idle).play();
+  player.setTime(0.15);
+  figure.updateMatrixWorld(true);
+  const resources = new Set(),
+    parts = [];
+  figure.traverse((o) => {
+    if (o.isSkinnedMesh) o.skeleton.update();
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    parts.push({ mesh: o, map: o.material.map, color: o.material.color.clone() });
+    resources.add(o.geometry);
+    resources.add(o.material);
+    if (o.skeleton) resources.add(o.skeleton);
+    for (const x of Object.values(o.material)) if (x?.isTexture) resources.add(x);
+  });
+  const entry = { figure, parts, resources };
+  mounted.set(file, entry);
+  return entry;
+}
+window.photograph = async (request) => {
+  const { sources, views, dye, skin } = request;
+  for (const [file, piece] of mounted) {
+    if (sources.some((s) => s.file === file)) continue;
+    for (const resource of piece.resources) {
       resource.dispose();
       if (resource.isTexture) resource.image?.close?.();
     }
+    mounted.delete(file);
   }
+  if (fabric !== request.fabric) {
+    atlas?.dispose();
+    fabric = request.fabric;
+    atlas = request.atlas && (await new T.TextureLoader().loadAsync(request.atlas));
+    if (atlas) {
+      atlas.flipY = false;
+      atlas.colorSpace = T.SRGBColorSpace;
+    }
+  }
+  const group = new T.Group(),
+    meshes = [],
+    pictures = {};
+  for (const source of sources) {
+    const { figure, parts } = await assemble(source);
+    group.add(figure);
+    for (const { mesh, color, map } of parts) {
+      const mat = mesh.material;
+      const tint = mat.name === "skin" ? skin : dye?.[mat.name];
+      mat.map = dye?.[mat.name] && atlas ? atlas : map;
+      mat.color.copy(color);
+      if (tint) mat.color.multiply(new T.Color(...tint));
+      meshes.push(mesh);
+    }
+  }
+  scene.add(group);
+  for (const view of views) pictures[view.id] = picture(group, meshes, view);
+  group.removeFromParent();
+  group.clear();
+  return pictures;
 };

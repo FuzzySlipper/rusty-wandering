@@ -75,8 +75,42 @@ node authoring/tools/people/fitted.mjs /absolute/path/to/asset-studio \
 The input `frame.json` names a set of painted Studio MetaHuman fits sharing one frame, UV layout and
 motion pack. The collar reference is the fit with the most exposed throat. Keep the vertex order of
 the uncompressed Studio body. Supply a face ID to make the town and portrait heads, a cut ID to
-make a clothing set, or both. The head includes the eyes, mouth and hair. The clothing set carries
-the skin exposed by that cut, including hands and forearms.
+make a clothing set, or both. The head includes the eyes, mouth and brows. Hair and facial hair
+are separate skinned pieces. The clothing carries the skin exposed by that cut, including hands
+and forearms. The skin material takes a linear multiplier from the selected face.
+
+### Faces and hair
+
+In Studio open **Wardrobe → Faces & hair** (`/faces`). Filter by style or beard to compare
+the same choice across compatible faces. **Show headwear** adds each face's example kit.
+Open a portrait to switch styles, drag through twelve angles, or select a front-facing blink
+or mouth pose. The turntable uses the portrait head and fitted game pieces in inspection
+lighting. Rebuild **Fitted previews** after changing a fit. The offline page uses the same views.
+
+For example, `craft.people.fit walter+side-parted+whiskers/woodsman/oat/trapline butcher`
+selects a face, hair, facial hair, clothing, dye and accessories. A plain face ID uses the first
+hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes
+accessories and keeps hair and facial hair. `craft.people.fit seed town` picks age-compatible
+identities and uses separate seeded choices for hair and beard. The trial remains opt-in.
+
+To rebuild heads and grooming from the saved Studio fits, restore the authoring assets and run
+
+```sh
+studio=/absolute/path/to/asset-studio
+src=authoring/assets/parahuman-work/metahuman-tailoring/fitted-faces
+parts=content/game/people/fitted
+node authoring/tools/people/fitted.mjs "$studio" "$src/men" "$parts"
+node authoring/tools/people/fitted.mjs "$studio" "$src/women" "$parts"
+node authoring/tools/people/gear/build.mjs "$studio" "$src/gear.json" "$parts" "$parts/gear"
+```
+
+The `grooming` rows in `gear.json` name Studio sources and lock maps relative to that file.
+The optional `wrap` fit clears bulky neckwear on a style named in `wrapHair`. Facial settings
+locate the mouth and chin in bind-space metres. Check the upper lip and nose in profile.
+The lock roots take the speaking deltas of the skin triangle they grow from. Keep the head's
+morph target names and order on the beard. Inspect open and rounded lips in conversation as
+well as the resting mesh. To rebuild from the character recipes, unpack `Preparation.zip` into
+an empty folder and run `bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio`.
 
 To refit the men's outfits, unpack `fitted-eight/Preparation.zip` into an empty directory and run
 `bash prepare-sources.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.
@@ -199,10 +233,10 @@ that blends the two legs. `follow` sets their share of the motion, with the rest
 sides when changing these values, especially at the back of the knee.
 
 The Studio light-copy builder handles reduction, atlas gathering and eyelid cleanup. The garment
-material slots are details, outer, shirt and legs, in order. A fit's `dyeParts` can assign different
-garments to the last three slots. The Botanist's belt takes the outer dye. Her blouse and skirt
-dye separately, while her dress takes one dye and her boots take the third. Leave the soles,
-hardware and skin in details. Update `wardrobe.json` with the frame's gender, part paths, eye
+material slots are details, outer, shirt, legs and skin, in order. A fit's `dyeParts` can assign different
+garments to the three cloth slots. The Botanist's belt takes the outer dye. Her blouse and skirt
+dye separately, while her dress takes one dye and her boots take the third. Leave the soles and
+hardware in details. Update `wardrobe.json` with the frame's gender, part paths, eye
 heights in metres, eligible look profiles and linear RGB multipliers for each dye.
 The two levels of head detail use the same garment set. Motion names and timing must agree across parts.
 An optional `ensemble` links a cut to the original outfit in both the catalog and the town trial.

@@ -1,4 +1,12 @@
 {
+  "portraits": {
+    "proofs": [
+      ["Town portraits","parahuman-work/metahuman-tailoring/fitted-faces/Portraits.png"],
+      ["Beard comparison","parahuman-work/metahuman-tailoring/fitted-faces/Beards.png"],
+      ["Talking portraits","parahuman-work/metahuman-tailoring/fitted-faces/Talking.mp4"],
+      ["In town","parahuman-work/metahuman-tailoring/fitted-faces/Residents.png"]
+    ]
+  },
   "startingFits": {
     "greatcoat": {"label":"Greatcoat","recipe":"lorenzo/greatcoat/charcoal/town"},
     "pelisse": {"label":"Fur-trimmed pelisse","recipe":"vivian/pelisse/mulberry/fur"},

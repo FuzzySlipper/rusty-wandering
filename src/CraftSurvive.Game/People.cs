@@ -82,7 +82,7 @@ public sealed partial class CraftSurviveProduct
                 return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key}";
             }
         }
-        return "Choose face/outfit/dye with an optional accessory set, e.g. vivian/dress/field or victor/surveyor/moss/pack.";
+        return "Choose face/outfit/dye with an optional accessory set, e.g. vivian/dress/field or walter+short+full/woodsman/oat/trapline.";
     }
 
     private static TownCulture ReadTownCulture(ProductContent content) =>

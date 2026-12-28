@@ -62,7 +62,7 @@
   </script>
   <script type="module">
     /* VIEW */
-    const offline = mountWardrobe(document, db, photos);
+    const offline = mountWardrobe(document, db, photos, { faceBook });
     window.buildPaper = () => buildPaper(offline.paper);
     window.onbeforeprint = () => {
       if (!document.getElementById("paper")) window.buildPaper();

@@ -8,6 +8,59 @@ const fields = (item) => Object.entries(item ?? {});
 const variants = (recipes, field) => unique(recipes.flatMap((r) => Object.values(r[field] ?? {})));
 const garmentSlots = ["top", "bottom", "cloak"];
 
+export function grooming(face, kit, hair = face.hair[0], beard = face.beards[0]) {
+  const part = (name) => "groom/" + face.id + "-" + name + ".glb";
+  if (face.wrapHair === hair && kit?.neck) hair += "-wrap";
+  return [part(hair), ...(beard === "none" ? [] : [part(beard)])];
+}
+
+// Every fitting uses an authored outfit for the shoulders. Switching
+// headwear keeps the same fabric, skin, pose and painted identity.
+export function portraits(frame) {
+  return frame.faces.flatMap((face) => {
+    const [cutId, dye, kitId] = face.preview.split("/");
+    const cut = frame.outfits.find((c) => c.id === cutId);
+    const look = fittedLooks(frame, cut).find(
+      (l) => l.face === face.id && l.dye === dye && l.kit.id === kitId
+    );
+    const variants = [];
+    for (const hair of face.hair)
+      for (const beard of face.beards)
+        for (const dressed of [false, true]) {
+          const kit = dressed ? look.kit : null;
+          const defaultStyle = face.hair[0] === hair && face.beards[0] === beard;
+          const token = defaultStyle ? face.id : [face.id, hair, beard].join("+");
+          const recipe = [token, cut.id, dye, kit?.id ?? "bare"].join("/");
+          const photo = "portrait-" + recipe.replaceAll("/", "-").replaceAll("+", "-");
+          variants.push({
+            hair,
+            beard,
+            dressed,
+            recipe,
+            photo,
+            files: [
+              face.portrait,
+              cut.mesh,
+              ...grooming(face, kit, hair, beard),
+              ...(dressed ? look.gear : []),
+            ],
+          });
+        }
+    return {
+      ...face,
+      name: face.id[0].toUpperCase() + face.id.slice(1),
+      frame: frame.id,
+      gender: frame.gender,
+      cut: cut.id,
+      dye: cut.dyes[dye],
+      fabric: cut.fabric,
+      kit: look.kit,
+      variants,
+      photo: variants[0].photo,
+    };
+  });
+}
+
 // Keep both the browser recipe and the files used by its photograph together.
 // Headwear follows a face, while a bag is fitted to one settled coat.
 export function fittedLooks(frame, cut) {
@@ -24,6 +77,8 @@ export function fittedLooks(frame, cut) {
           dye,
           town: face.town,
           portrait: face.portrait,
+          groom: grooming(face, kit),
+          skin: face.skin,
           kit,
           gear,
           photo: "fit-" + key.join("-"),
@@ -106,7 +161,12 @@ export function catalog(source, records) {
         .map(([id]) => id);
       const pins = notables
         .filter((p) => p.ensemble === key && profiles[p.lookProfile]?.archetype === arch.id)
-        .map((p) => ({ id: p.id, name: p.givenName + " " + p.surname, role: p.role, profile: p.lookProfile }));
+        .map((p) => ({
+          id: p.id,
+          name: p.givenName + " " + p.surname,
+          role: p.role,
+          profile: p.lookProfile,
+        }));
       const proposed = assignments.get(key);
       if (!proposed) warnings.push("Unassigned outfit " + key);
       if (proposed && !fits.some((f) => f.id === proposed.base && f.gender === arch.base.gender))
@@ -163,7 +223,8 @@ export function catalog(source, records) {
     if (!fits.some((f) => f.id === id && f.looks.some((l) => l.recipe === guide.recipe)))
       warnings.push("Missing starting fit " + guide.recipe);
   }
-  for (const key of assignments.keys()) if (!outfitMap.has(key)) warnings.push("Retired or missing outfit " + key);
+  for (const key of assignments.keys())
+    if (!outfitMap.has(key)) warnings.push("Retired or missing outfit " + key);
   for (const p of notables)
     if (p.ensemble && !outfits.some((o) => o.pins.some((n) => n.id === p.id)))
       warnings.push("Unresolved named look " + p.id);
@@ -257,6 +318,7 @@ export function catalog(source, records) {
     cloth,
     gear,
     fits,
+    faces: frames.flatMap(portraits),
     profiles: profilesById,
     studies: references,
     plan,
@@ -266,7 +328,12 @@ export function catalog(source, records) {
       colorways: a.colorways,
       pools: a.wardrobePools,
     })),
-    roles: fields(roles).map(([id, r]) => ({ id, name: r.name, tags: r.wardrobeTags, profiles: r.lookProfiles })),
+    roles: fields(roles).map(([id, r]) => ({
+      id,
+      name: r.name,
+      tags: r.wardrobeTags,
+      profiles: r.lookProfiles,
+    })),
     sampleCount: records.reduce((n, r) => n + r.recipes.length, 0),
   };
 }

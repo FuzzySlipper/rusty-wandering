@@ -348,7 +348,7 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     {
         FittedLook look = botanist.Resolve(TestWorldSeed, "vivian", cut, dye)!;
         Check.Equal($"vivian/{cut}/{dye}", look.Key, "the Botanist can wear either cut in either palette");
-        FittedLook changed = botanist.Resolve(TestWorldSeed, "seed", cut, dye == "field" ? "orchard" : "field")!;
+        FittedLook changed = botanist.Resolve(TestWorldSeed, "vivian", cut, dye == "field" ? "orchard" : "field")!;
         Check.That(changed.Face == look.Face && changed.Cut == look.Cut && changed.Dye.Shirt != look.Dye.Shirt,
             "the dye changes the blouse or dress on the same fitted mesh");
         keys.Add(look.Key);
@@ -376,7 +376,29 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
             Check.That(look.Face == face && look.Cut == cut && look.Dye == dye, "switching aprons uses existing heads");
         }
     }
-    Check.That(keys.Count == 28 && parts.Count == 15, "five apron pieces add sixteen looks across the two frames");
+    int apronLooks = aprons.Sum(a => a.Frame.Faces.Length * a.Cut.Dyes.Length);
+    Check.That(keys.Count == 12 + apronLooks && parts.Count == 4 + aprons.Length + frames.Sum(f => 2 * f.Faces.Length),
+        "each apron is shared by every face and dye in its frame");
+    foreach (var frame in frames)
+    foreach (var face in frame.Faces)
+    foreach (var hair in face.Hair)
+    foreach (var beard in face.Beards)
+    {
+        var cut = frame.Outfits[0];
+        var chosen = frame.Resolve(TestWorldSeed, $"{face.Id}+{hair}+{beard}", cut.Id, cut.Dyes[0].Id)!;
+        Check.That(chosen.Face == face && chosen.Hair == hair && chosen.Beard == beard,
+            "changing hair and beard keeps the same identity");
+        Check.That(files.ContainsKey(FittedWardrobe.Root + chosen.HairMesh) &&
+            (chosen.BeardMesh is not string piece || files.ContainsKey(FittedWardrobe.Root + piece)),
+            $"the selected grooming exists for {chosen.Key}");
+    }
+    var wrapped = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "walk")!;
+    var uncovered = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "bare")!;
+    Check.That(wrapped.Hair == uncovered.Hair && wrapped.HairMesh != uncovered.HairMesh &&
+        files.ContainsKey(FittedWardrobe.Root + wrapped.HairMesh), "the same braids clear the shawl");
+    Check.That(body.Resolve(TestWorldSeed, "mateo+short+full", "frock", "hearth") == null &&
+        botanist.Resolve(TestWorldSeed, "aera+short+none", "skirt", "field") == null,
+        "only styles fitted to the chosen head can be selected");
     // A fabric variant shares a settled garment. The swatch changes only the
     // appearance that wears it, including the close-up used in dialogue.
     foreach (var frame in frames)
@@ -412,7 +434,7 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
     foreach (var face in frame.Faces)
     {
         var pieces = kit.Pieces(face.Id).ToArray();
-        Check.That((ulong)pieces.Length + 2 <= FittedFigure.Slots, "accessories stay in their resident's ID range");
+        Check.That((ulong)pieces.Length + 4 <= FittedFigure.Slots, "grooming and accessories stay in the resident's ID range");
         foreach (string piece in pieces)
             Check.That(files.ContainsKey(FittedWardrobe.Root + piece), $"missing accessory {piece}");
     }
@@ -2688,8 +2710,8 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             Look = dockhand.Look with { ProfileId = "townswoman-scholar" },
         };
         FittedLook? fieldLook = FittedFrame.ForResident(frames, scholar);
-        Check.That(fieldLook?.Face.Id == "vivian" && fieldLook == FittedFrame.ForResident(frames.Reverse(), scholar),
-            "the seeded Botanist fits the resident regardless of frame order");
+        Check.That(fieldLook?.Face.Fits(scholar.AgeBand) == true && fieldLook == FittedFrame.ForResident(frames.Reverse(), scholar),
+            "the scholar keeps an age-compatible identity regardless of frame order");
         foreach (var frameFit in frames)
         foreach (var trade in frameFit.Outfits.Where(c => c.Ensemble != null))
         {
@@ -2713,7 +2735,7 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             Look = scholar.Look with { ProfileId = "townswoman-working", EnsembleId = "parlor-day-dress" }
         })).ToArray();
         Check.That(dayLooks.All(l => l?.Cut.Ensemble == "parlor-day-dress") &&
-            dayLooks.Select(l => l!.Key).Distinct().Count() == frames.SelectMany(f => f.Outfits)
+            dayLooks.Select(l => (l!.Cut.Id, l.Dye.Id)).Distinct().Count() == frames.SelectMany(f => f.Outfits)
                 .Where(c => c.Ensemble == "parlor-day-dress").Sum(c => c.Dyes.Length),
             "the seeded dress trial reaches every print and palette without selecting another outfit");
         Check.That(FittedFrame.ForResident(frames, scholar with { Origin = PersonOriginKind.Notable }) == null &&
@@ -2738,8 +2760,8 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
             Check.Equal($"fitted:{selected.Key}:talk", portraitView.Readout, "the portrait uses the wearer's recipe");
             AppearanceFact[] fitted = portraitView.Facts();
-            Check.Equal(2 + (selected.Kit?.Pieces(face.Id).Count() ?? 0), fitted.Length,
-                "the portrait keeps the same clothes, headwear, glasses and carried gear");
+            Check.Equal(3 + (selected.BeardMesh is null ? 0 : 1) + (selected.Kit?.Pieces(face.Id).Count() ?? 0), fitted.Length,
+                "the portrait keeps the same grooming, clothes, headwear, glasses and carried gear");
             engine.Graphics.PublishSnapshot(fitted);
             portraitView.AfterAppearanceSnapshot(presence, 0.1);
         }

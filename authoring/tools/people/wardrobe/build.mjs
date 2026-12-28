@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
 import { selectSamples, exportSamples, displayWraps } from "./samples.mjs";
-import { render, shots, printCatalog } from "./render.mjs";
+import { render, shots, printCatalog, portraitShots } from "./render.mjs";
 
 const string = { type: "string" };
 const { values: args } = parseArgs({
@@ -86,6 +86,7 @@ try {
       ...model.cuts.flatMap((c) => c.examples.map((e) => e.photo)),
       ...[...model.gear, ...model.cloth].flatMap((p) => [p.photo, p.sample]),
       ...model.studies.map((s) => s.photo),
+      ...portraitShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
       ...model.fits.flatMap((f) => f.looks.flatMap((l) => [l.photo, l.photo + "-back"])),
     ].filter(Boolean)
   );
@@ -112,7 +113,7 @@ try {
       () =>
         "const { db, photos } = " + JSON.stringify({ db: model, photos: pictures }).replaceAll("<", "\\u003c") + ";"
     )
-    .replace("/* VIEW */", () => inline("view.js") + "\n" + inline("paper.js"));
+    .replace("/* VIEW */", () => ["faces.js", "view.js", "paper.js"].map(inline).join("\n"));
   write(join(out, "Wardrobe.html"), page);
   console.log("Updating the reference sheets…");
   if (args.print) await printCatalog(out, args);

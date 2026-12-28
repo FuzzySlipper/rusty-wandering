@@ -137,7 +137,7 @@ export function save(path, rig, items, swing) {
     images = [],
     materials = [];
   const slots = new Map();
-  const primitives = items.map(({ shape, material, picture }) => {
+  const primitives = items.map(({ shape, material, picture, normalMap }) => {
     if (!slots.has(material)) {
       slots.set(material, materials.length);
       const copy = structuredClone(material);
@@ -145,6 +145,11 @@ export function save(path, rig, items, swing) {
         copy.pbrMetallicRoughness.baseColorTexture.index = textures.length;
         textures.push({ source: images.length });
         images.push({ mimeType: picture.mimeType, bufferView: out.bytes(picture.bytes) });
+      }
+      if (normalMap) {
+        copy.normalTexture.index = textures.length;
+        textures.push({ source: images.length });
+        images.push({ mimeType: normalMap.mimeType, bufferView: out.bytes(normalMap.bytes) });
       }
       materials.push(copy);
     }
@@ -155,10 +160,18 @@ export function save(path, rig, items, swing) {
         POSITION: put(a.position.array, "VEC3", true),
         NORMAL: put(a.normal.array, "VEC3"),
         ...(a.uv ? { TEXCOORD_0: put(a.uv.array, "VEC2") } : {}),
-        JOINTS_0: put(a.bones.array, "VEC4"),
+        ...(a.color ? { COLOR_0: put(a.color.array, "VEC" + a.color.itemSize) } : {}),
+        // Studio reads attributes as floats. glTF joint indices must stay
+        // unsigned integers, including when reusing the sculpted hair weights.
+        JOINTS_0: put(Uint16Array.from(a.bones.array), "VEC4"),
         WEIGHTS_0: put(a.weights.array, "VEC4"),
       },
       indices: out.put(shape.index.array, "SCALAR", { index: true }),
+      ...(shape.morphAttributes.position && {
+        targets: shape.morphAttributes.position.map((delta) => ({
+          POSITION: put(delta.array, "VEC3", true),
+        })),
+      }),
       material: slots.get(material),
     };
   });
@@ -170,7 +183,16 @@ export function save(path, rig, items, swing) {
     scenes: doc.scenes,
     skins: [{ ...skin, inverseBindMatrices }],
     animations,
-    meshes: [{ name: "equipment", primitives }],
+    meshes: [
+      {
+        name: "equipment",
+        primitives,
+        ...(primitives[0].targets && {
+          weights: primitives[0].targets.map(() => 0),
+          extras: { targetNames: items[0].shape.morphAttributes.position.map((d) => d.name) },
+        }),
+      },
+    ],
     materials,
     textures,
     images,

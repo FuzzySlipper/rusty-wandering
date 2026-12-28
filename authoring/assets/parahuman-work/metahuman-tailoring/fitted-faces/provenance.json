@@ -1,0 +1,8 @@
+{
+  "studio": "d3bd97d",
+  "frames": "Original medium narrow builds. Shared collar geometry from fitted-eight and fitted-botanist. Every identity is a MetaHuman character study on its assigned frame. The six new faces use the Firmer skin brush, with fitted eye paint from the original studies. Walter uses painted brows alone.",
+  "hair": "The two Studio scalp styles per face are exported as separate pieces. Preserve the original mask. The Dry brush colour and normal maps use 32 by 52 cells, five paint steps and split highlights. Zuri has extra clearance over a wrap.",
+  "whiskers": "Fitted brush strokes sampled on the joined face. Position targets follow that character’s blink and mouth deltas. The old sculpted mesh is used only in the comparison. Styles and pigment settings are in gear.json.",
+  "prepare": "Extract Preparation.zip into an empty folder, then run bash prepare.sh with absolute paths to Wandering and Studio. The men and women folders here can also be exported directly using fitted.mjs followed by gear/build.mjs.",
+  "examples": "In-game views from Port Lee with the same heads and clothes at both detail levels. Beards.png and the interactive portrait turntable use Studio light."
+}

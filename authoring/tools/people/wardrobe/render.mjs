@@ -2,13 +2,42 @@ import { readFileSync as read, writeFileSync as write, mkdirSync, existsSync } f
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { sampleKey } from "./samples.mjs";
-import { fittedLooks } from "./catalog.mjs";
+import { fittedLooks, portraits } from "./catalog.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const json = (file) => JSON.parse(read(file));
 const glb = (file) => read(file).toString("base64");
 const figure = (id, angle = 0.32) => ({ id, mode: "figure", angle, tilt: 0, width: 362, height: 560 });
-const item = (id, slot, mode = "cloth") => ({ id, mode, slot, angle: 0.43, tilt: 0.12, width: 288, height: 288 });
+const item = (id, slot, mode = "cloth") => ({
+  id,
+  mode,
+  slot,
+  angle: 0.43,
+  tilt: 0.12,
+  width: 288,
+  height: 288,
+});
+
+export function portraitShots(faces, fitted) {
+  return faces.flatMap((face) =>
+    face.variants.map(({ photo, files, dressed }) => ({
+      files: files.map((file) => join(fitted, file)),
+      fabric: face.fabric && join(fitted, face.fabric),
+      dye: face.dye,
+      skin: face.skin,
+      views: [
+        ...Array.from({ length: 12 }, (_, i) => figure(i ? photo + "-" + i : photo, (Math.PI * i) / 6)),
+        ...["blink", "open", "round"].map((pose) => ({ ...figure(photo + "-" + pose, 0), pose })),
+      ].map((view) => ({
+        ...view,
+        width: 384,
+        height: 384,
+        eyes: face.eyes,
+        radius: dressed ? (face.kit.hat === "stovepipe-hat" ? 0.294 : 0.247) : 0.204,
+      })),
+    }))
+  );
+}
 
 export function shots(picks, pack, mesh, studies, wraps) {
   const jobs = [],
@@ -38,13 +67,15 @@ export function shots(picks, pack, mesh, studies, wraps) {
   }
   const fitted = join(pack, "../fitted");
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
+    jobs.push(...portraitShots(portraits(frame), fitted));
     for (const cut of frame.outfits) {
       for (const look of fittedLooks(frame, cut)) {
         const key = look.photo;
         jobs.push({
-          files: [look.town, cut.mesh, ...look.gear].map((file) => join(fitted, file)),
+          files: [look.town, cut.mesh, ...look.groom, ...look.gear].map((file) => join(fitted, file)),
           fabric: cut.fabric && join(fitted, cut.fabric),
           dye: cut.dyes[look.dye],
+          skin: look.skin,
           views: [figure(key), figure(key + "-back", 2.78)],
         });
       }
@@ -64,7 +95,12 @@ async function browserFor(options) {
   const { chromium } = await import(options.driver ? pathToFileURL(resolve(options.driver)) : "playwright");
   return chromium.launch({
     executablePath: options.chrome,
-    args: ["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader", "--disable-dev-shm-usage"],
+    args: [
+      "--enable-unsafe-swiftshader",
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--disable-dev-shm-usage",
+    ],
   });
 }
 
@@ -74,7 +110,11 @@ export async function printCatalog(destination, options) {
     const page = await browser.newPage({ viewport: { width: 2048, height: 1280 } });
     await page.goto(pathToFileURL(join(destination, "Wardrobe.html")).href);
     await page.evaluate(() => buildPaper());
-    await page.pdf({ path: join(destination, "Conversion.pdf"), preferCSSPageSize: true, printBackground: true });
+    await page.pdf({
+      path: join(destination, "Conversion.pdf"),
+      preferCSSPageSize: true,
+      printBackground: true,
+    });
     await page.addStyleTag({ path: join(here, "sheet.css") });
     await page.evaluate(async () => {
       document.getElementById("source").click();
@@ -117,18 +157,25 @@ export async function render(jobs, pack, destination, options) {
     await page.goto("http://wardrobe.local/");
     await page.waitForFunction(() => !!window.photograph);
     await page.evaluate((input) => window.installClips(input), glb(join(pack, "townsfolk.clips.glb")));
-    for (const { files, views, dye, fabric } of jobs) {
+    // Consecutive recipes often change only the dye. Keep common pieces on
+    // the turntable instead of transferring and skinning them again.
+    let previous = new Set();
+    for (const { files, views, dye, fabric, skin } of jobs) {
       const missing = [...files, fabric].find((file) => file && !existsSync(file));
       if (missing) {
         console.warn("Missing preview source", missing);
         continue;
       }
       const pictures = await page.evaluate((input) => window.photograph(input), {
-        sources: files.map(glb),
-        fabric: fabric && "data:image/png;base64," + read(fabric).toString("base64"),
+        sources: files.map((file) => ({ file, bytes: previous.has(file) ? null : glb(file) })),
+        fabric,
+        atlas:
+          fabric && !previous.has(fabric) ? "data:image/png;base64," + read(fabric).toString("base64") : null,
         views,
         dye,
+        skin,
       });
+      previous = new Set([...files, fabric]);
       for (const [id, data] of Object.entries(pictures)) {
         if (data) write(join(destination, id + ".webp"), Buffer.from(data, "base64"));
         else console.warn("No geometry", id);

@@ -1,0 +1,26 @@
+{
+  "id": "m_med_nrw",
+  "collar": "victor.glb",
+  "fits": [
+    {
+      "face": "walter",
+      "file": "walter.glb"
+    },
+    {
+      "face": "isaiah",
+      "file": "isaiah.glb"
+    },
+    {
+      "face": "mateo",
+      "file": "mateo.glb"
+    },
+    {
+      "face": "victor",
+      "file": "victor.glb"
+    },
+    {
+      "face": "lorenzo",
+      "file": "lorenzo.glb"
+    }
+  ]
+}

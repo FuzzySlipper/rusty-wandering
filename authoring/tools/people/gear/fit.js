@@ -1,9 +1,10 @@
-import { readFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, mkdirSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Vector3, MathUtils } from "three";
 import { open, asset, bind, joint, size, save } from "./part.js";
 import { harness } from "./straps.js";
 import { capelet } from "./capelet.js";
+import { exportGrooming } from "./groom.js";
 const json = (path) => JSON.parse(readFileSync(path));
 function headwear(rig, item, face, spec) {
   const g = item.shape,
@@ -80,10 +81,12 @@ export function fit(people, source, outfits, dest, filter) {
   const paths = new Map(json(join(folder, "index.json")).pieces.map((p) => [p.id, join(folder, p.file)]));
   const take = (id, tint) => asset(paths.get(id), tint);
   mkdirSync(dest, { recursive: true });
+  if (plan.grooming) exportGrooming(plan.grooming, dirname(source), join(outfits, "groom"), filter);
   for (const [id, spec] of Object.entries({ ...plan.headwear, ...plan.neckwear })) {
     if (filter.length && !filter.includes(id)) continue;
     for (const who of spec.faces) {
-      const rig = open(join(people, "fitted", who + "-portrait.glb"));
+      const head = who + "-portrait.glb";
+      const rig = open(join(existsSync(join(outfits, head)) ? outfits : join(people, "fitted"), head));
       const item = take(spec.source ?? id, spec.tint);
       const place = plan.neckwear?.[id] ? neckwear : headwear;
       place(rig, item, plan.faces[who], spec);

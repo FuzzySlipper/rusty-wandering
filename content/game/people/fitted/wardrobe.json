@@ -6,15 +6,113 @@
       "faces": [
         {
           "id": "victor",
-          "eyes": 1.625,
+          "eyes": 1.62531,
           "town": "victor-town.glb",
-          "portrait": "victor-portrait.glb"
+          "portrait": "victor-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "moustache",
+            "trim"
+          ],
+          "skin": [
+            1,
+            1,
+            1
+          ],
+          "preview": "capote/fjord/pack"
         },
         {
           "id": "lorenzo",
-          "eyes": 1.649,
+          "eyes": 1.64947,
           "town": "lorenzo-town.glb",
-          "portrait": "lorenzo-portrait.glb"
+          "portrait": "lorenzo-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "whiskers",
+            "trim"
+          ],
+          "skin": [
+            1,
+            1,
+            1
+          ],
+          "preview": "greatcoat/charcoal/town"
+        },
+        {
+          "id": "walter",
+          "eyes": 1.62059,
+          "town": "walter-town.glb",
+          "portrait": "walter-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "full",
+            "whiskers",
+            "none"
+          ],
+          "skin": [
+            1,
+            1.133,
+            1.329
+          ],
+          "preview": "woodsman/oat/trapline"
+        },
+        {
+          "id": "isaiah",
+          "eyes": 1.62397,
+          "town": "isaiah-town.glb",
+          "portrait": "isaiah-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "trim",
+            "none",
+            "moustache"
+          ],
+          "skin": [
+            0.514,
+            0.422,
+            0.299
+          ],
+          "preview": "greatcoat/bottle/road"
+        },
+        {
+          "id": "mateo",
+          "eyes": 1.62431,
+          "town": "mateo-town.glb",
+          "portrait": "mateo-portrait.glb",
+          "age": "young",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "moustache",
+            "none",
+            "trim"
+          ],
+          "skin": [
+            1.011,
+            1,
+            0.978
+          ],
+          "preview": "duster/umber/pack"
         }
       ],
       "outfits": [
@@ -527,9 +625,84 @@
       "faces": [
         {
           "id": "vivian",
-          "eyes": 1.492,
+          "eyes": 1.4917,
           "town": "vivian-town.glb",
-          "portrait": "vivian-portrait.glb"
+          "portrait": "vivian-portrait.glb",
+          "age": "young",
+          "hair": [
+            "low-bun",
+            "one-braid"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1,
+            1,
+            1
+          ],
+          "preview": "pelisse/mulberry/fur"
+        },
+        {
+          "id": "grace",
+          "eyes": 1.48843,
+          "town": "grace-town.glb",
+          "portrait": "grace-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "low-bun",
+            "one-braid"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.099,
+            1.107,
+            1.056
+          ],
+          "preview": "hearth/madder/fireside"
+        },
+        {
+          "id": "zuri",
+          "wrapHair": "two-braids",
+          "eyes": 1.49184,
+          "town": "zuri-town.glb",
+          "portrait": "zuri-portrait.glb",
+          "age": "young",
+          "hair": [
+            "two-braids",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            0.538,
+            0.37,
+            0.275
+          ],
+          "preview": "stroll/lake/walk"
+        },
+        {
+          "id": "aera",
+          "eyes": 1.48841,
+          "town": "aera-town.glb",
+          "portrait": "aera-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "one-braid",
+            "loose"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.043,
+            1.045,
+            0.858
+          ],
+          "preview": "pelisse/slate/promenade"
         }
       ],
       "outfits": [

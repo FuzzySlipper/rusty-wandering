@@ -1,0 +1,1004 @@
+{
+  "faces": {
+    "walter": {
+      "scale": 1.005,
+      "width": 0.154,
+      "nose": 0.044
+    },
+    "isaiah": {
+      "scale": 1.02,
+      "width": 0.153,
+      "nose": 0.041
+    },
+    "mateo": {
+      "scale": 1.005,
+      "width": 0.153,
+      "nose": 0.043
+    },
+    "grace": {
+      "scale": 0.965,
+      "width": 0.14,
+      "nose": 0.04
+    },
+    "zuri": {
+      "scale": 0.974,
+      "width": 0.14,
+      "nose": 0.04
+    },
+    "aera": {
+      "scale": 0.966,
+      "width": 0.137,
+      "nose": 0.04
+    }
+  },
+  "carry": {},
+  "headwear": {
+    "mariner-cap": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.256,
+        0.151,
+        0.313
+      ],
+      "rise": 0.122,
+      "z": -0.079,
+      "x": 0,
+      "rotation": [
+        4,
+        0,
+        0
+      ],
+      "tint": [
+        0.21,
+        0.3,
+        0.55
+      ]
+    },
+    "forage-kepi": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.217,
+        0.161,
+        0.305
+      ],
+      "rise": 0.114,
+      "z": -0.045,
+      "x": 0,
+      "rotation": [
+        -4,
+        0,
+        0
+      ],
+      "tint": [
+        0.85,
+        1,
+        1.32
+      ]
+    },
+    "slouch-felt": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.357,
+        0.161,
+        0.404
+      ],
+      "rise": 0.11900000000000001,
+      "z": -0.096,
+      "x": 0,
+      "rotation": [
+        -3,
+        0,
+        2
+      ],
+      "tint": [
+        0.71,
+        0.46,
+        0.285
+      ]
+    },
+    "bowler-felt": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.28,
+        0.163,
+        0.312
+      ],
+      "rise": 0.11,
+      "z": -0.079,
+      "x": 0,
+      "rotation": [
+        -8,
+        0,
+        0
+      ],
+      "tint": [
+        0.158,
+        0.115,
+        0.094
+      ]
+    },
+    "ladies-riding-hat": {
+      "faces": [
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.305,
+        0.16,
+        0.313
+      ],
+      "rise": 0.10300000000000001,
+      "z": -0.07,
+      "x": 0,
+      "rotation": [
+        -9,
+        0,
+        -5
+      ],
+      "tint": [
+        1,
+        1,
+        1
+      ]
+    },
+    "poke-bonnet": {
+      "faces": [
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.28500000000000003,
+        0.23500000000000001,
+        0.307
+      ],
+      "rise": 0.033,
+      "z": -0.073,
+      "x": 0.002,
+      "rotation": [
+        13,
+        32,
+        0
+      ],
+      "tint": [
+        1,
+        1,
+        1
+      ]
+    },
+    "straw-sunhat": {
+      "faces": [
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.387,
+        0.151,
+        0.41500000000000004
+      ],
+      "rise": 0.113,
+      "z": -0.091,
+      "x": 0,
+      "rotation": [
+        -5,
+        0,
+        -3
+      ],
+      "tint": [
+        1,
+        1,
+        1
+      ]
+    },
+    "round-spectacles": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo",
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "width": 0.947,
+      "depth": 0.165,
+      "bridge": -0.003,
+      "tint": [
+        1.48,
+        1.32,
+        1.04
+      ]
+    },
+    "pince-nez-spectacles": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo",
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "width": 0.87,
+      "depth": 0.024,
+      "bridge": -0.008,
+      "tint": [
+        1.42,
+        1.27,
+        1.03
+      ]
+    },
+    "coonskin-cap": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.246,
+        0.329,
+        0.288
+      ],
+      "rise": 0.052,
+      "z": -0.093,
+      "x": 0,
+      "rotation": [
+        -3,
+        0,
+        0
+      ],
+      "tint": [
+        1.12,
+        0.97,
+        0.84
+      ]
+    },
+    "fur-cap": {
+      "source": "coonskin-cap",
+      "trimBelow": -0.012,
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.246,
+        0.149,
+        0.267
+      ],
+      "rise": 0.108,
+      "x": 0,
+      "z": -0.089,
+      "rotation": [
+        -2,
+        0,
+        1
+      ],
+      "tint": [
+        0.51,
+        0.4,
+        0.35
+      ]
+    },
+    "knit-watchcap": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo",
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.234,
+        0.18,
+        0.269
+      ],
+      "rise": 0.114,
+      "z": -0.085,
+      "x": 0,
+      "rotation": [
+        -1,
+        0,
+        0
+      ],
+      "tint": [
+        0.195,
+        0.323,
+        0.502
+      ]
+    },
+    "stovepipe-hat": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.301,
+        0.185,
+        0.336
+      ],
+      "rise": 0.152,
+      "z": -0.077,
+      "x": 0,
+      "rotation": [
+        -1,
+        0,
+        1
+      ],
+      "tint": [
+        0.12,
+        0.097,
+        0.093
+      ]
+    },
+    "sun-bonnet": {
+      "faces": [
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.297,
+        0.267,
+        0.329
+      ],
+      "rise": 0.04,
+      "z": -0.055,
+      "x": 0,
+      "rotation": [
+        5,
+        -4,
+        -1
+      ],
+      "tint": [
+        0.814,
+        0.56,
+        0.31
+      ]
+    },
+    "wide-brim-preacher": {
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.358,
+        0.172,
+        0.398
+      ],
+      "rise": 0.119,
+      "z": -0.078,
+      "x": 0,
+      "rotation": [
+        -5,
+        0,
+        -2
+      ],
+      "tint": [
+        1,
+        1,
+        1
+      ]
+    }
+  },
+  "neckwear": {
+    "berry-wool": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo",
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.254,
+        0.214,
+        0.3
+      ],
+      "belowEyes": 0.09,
+      "z": -0.072,
+      "rotation": [
+        -65,
+        -4,
+        -3
+      ],
+      "tint": [
+        1.04,
+        0.31,
+        0.245
+      ],
+      "fall": 0.024
+    },
+    "oat-wool": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo",
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.246,
+        0.203,
+        0.283
+      ],
+      "belowEyes": 0.091,
+      "z": -0.068,
+      "rotation": [
+        -66,
+        5,
+        2
+      ],
+      "tint": [
+        1.17,
+        1.1,
+        1.05
+      ],
+      "fall": 0.019
+    },
+    "rust-kerchief": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042
+    },
+    "fur-collar": {
+      "source": "fur-trapper-mantle",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo",
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.487,
+        0.201,
+        0.335
+      ],
+      "belowEyes": 0.091,
+      "z": -0.072,
+      "rotation": [
+        -1,
+        0,
+        0
+      ],
+      "tint": [
+        1.18,
+        1.04,
+        0.87
+      ],
+      "fall": 0.005
+    },
+    "silk-cravat": {
+      "source": "silk-cravat",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.196,
+        0.157,
+        0.223
+      ],
+      "belowEyes": 0.096,
+      "z": -0.066,
+      "rotation": [
+        -2,
+        21,
+        0
+      ],
+      "tint": [
+        0.68,
+        0.35,
+        0.14
+      ],
+      "fall": 0.024
+    },
+    "navy-wool": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.264,
+        0.214,
+        0.29
+      ],
+      "belowEyes": 0.091,
+      "z": -0.069,
+      "rotation": [
+        -65,
+        3,
+        -2
+      ],
+      "tint": [
+        0.21,
+        0.57,
+        0.96
+      ],
+      "fall": 0.019
+    },
+    "pine-kerchief": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.243,
+        0.217,
+        0.264
+      ],
+      "belowEyes": 0.099,
+      "z": -0.068,
+      "rotation": [
+        1,
+        0,
+        2
+      ],
+      "tint": [
+        0.082,
+        0.202,
+        0.144
+      ],
+      "fall": 0.038
+    },
+    "storm-cape": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.264,
+        0.214,
+        0.29
+      ],
+      "belowEyes": 0.091,
+      "z": -0.069,
+      "rotation": [
+        -65,
+        3,
+        -2
+      ],
+      "tint": [
+        0.21,
+        0.57,
+        0.96
+      ],
+      "fall": 0.019,
+      "capelet": {
+        "height": 1.507,
+        "width": 0.303,
+        "fall": 0.239,
+        "back": 0.216,
+        "load": 0.078,
+        "color": [
+          166,
+          119,
+          53
+        ],
+        "braid": [
+          242,
+          191,
+          103
+        ]
+      }
+    },
+    "wayfarer-cape": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042,
+      "capelet": {
+        "height": 1.507,
+        "width": 0.318,
+        "fall": 0.221,
+        "back": 0.263,
+        "load": 0.259,
+        "color": [
+          69,
+          83,
+          48
+        ],
+        "braid": [
+          217,
+          169,
+          93
+        ]
+      }
+    },
+    "rider-cape": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "walter",
+        "isaiah",
+        "mateo"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042,
+      "capelet": {
+        "height": 1.524,
+        "width": 0.321,
+        "fall": 0.228,
+        "back": 0.16,
+        "load": 0.01,
+        "color": [
+          79,
+          73,
+          45
+        ],
+        "braid": [
+          182,
+          124,
+          55
+        ]
+      }
+    },
+    "walking-wrap": {
+      "source": "wool-muffler-scarf",
+      "faces": [
+        "grace",
+        "zuri",
+        "aera"
+      ],
+      "size": [
+        0.246,
+        0.203,
+        0.283
+      ],
+      "belowEyes": 0.091,
+      "z": -0.068,
+      "rotation": [
+        -66,
+        5,
+        2
+      ],
+      "tint": [
+        1.17,
+        1.1,
+        1.05
+      ],
+      "fall": 0.019,
+      "capelet": {
+        "height": 1.371,
+        "width": 0.273,
+        "fall": 0.219,
+        "back": 0.193,
+        "load": 0.052,
+        "color": [
+          61,
+          89,
+          112
+        ],
+        "braid": [
+          232,
+          189,
+          122
+        ]
+      }
+    }
+  },
+  "grooming": [
+    {
+      "id": "victor",
+      "styles": {
+        "side-parted": {
+          "file": "men/victor.glb"
+        },
+        "short": {
+          "file": "victor-alt/atelier.glb",
+          "brush": "victor-alt"
+        }
+      },
+      "facial": {
+        "id": "victor",
+        "lipDepth": 0.128,
+        "mouthY": 1.560071685842723,
+        "chinY": 1.5069702124218394,
+        "upperLipY": 1.5744285059492293,
+        "eyes": 1.62531,
+        "seed": 198339,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.206,
+          0.084,
+          0.04
+        ],
+        "file": "men/victor.glb",
+        "brush": "victor-alt",
+        "styles": [
+          "moustache",
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "lorenzo",
+      "styles": {
+        "side-parted": {
+          "file": "men/lorenzo.glb"
+        },
+        "short": {
+          "file": "lorenzo-alt/atelier.glb",
+          "brush": "lorenzo-alt"
+        }
+      },
+      "facial": {
+        "id": "lorenzo",
+        "lipDepth": 0.119,
+        "mouthY": 1.575041668724665,
+        "chinY": 1.5229866350245207,
+        "upperLipY": 1.5920828073736517,
+        "eyes": 1.64947,
+        "seed": 197569,
+        "sheen": false,
+        "silver": 0.22,
+        "tint": [
+          0.126,
+          0.088,
+          0.059
+        ],
+        "file": "men/lorenzo.glb",
+        "brush": "lorenzo-alt",
+        "styles": [
+          "whiskers",
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "walter",
+      "styles": {
+        "short": {
+          "file": "men/walter.glb",
+          "brush": "walter"
+        },
+        "side-parted": {
+          "file": "walter-alt/atelier.glb",
+          "brush": "walter-alt"
+        }
+      },
+      "facial": {
+        "id": "walter",
+        "lipDepth": 0.119,
+        "mouthY": 1.5422285795211792,
+        "chinY": 1.5001185956437093,
+        "upperLipY": 1.5520659685134888,
+        "eyes": 1.62059,
+        "seed": 198416,
+        "sheen": false,
+        "silver": 0.52,
+        "tint": [
+          0.287,
+          0.207,
+          0.149
+        ],
+        "file": "men/walter.glb",
+        "brush": "walter",
+        "styles": [
+          "full",
+          "whiskers"
+        ]
+      }
+    },
+    {
+      "id": "isaiah",
+      "styles": {
+        "short": {
+          "file": "men/isaiah.glb",
+          "brush": "isaiah"
+        },
+        "side-parted": {
+          "file": "isaiah-alt/atelier.glb",
+          "brush": "isaiah-alt"
+        }
+      },
+      "facial": {
+        "id": "isaiah",
+        "lipDepth": 0.142,
+        "mouthY": 1.5484106540679932,
+        "chinY": 1.5042836314747334,
+        "upperLipY": 1.556003212928772,
+        "eyes": 1.62397,
+        "seed": 197338,
+        "sheen": true,
+        "silver": 0.02,
+        "tint": [
+          0.147,
+          0.085,
+          0.056
+        ],
+        "file": "men/isaiah.glb",
+        "brush": "isaiah",
+        "styles": [
+          "trim",
+          "moustache"
+        ]
+      }
+    },
+    {
+      "id": "mateo",
+      "styles": {
+        "side-parted": {
+          "file": "men/mateo.glb",
+          "brush": "mateo"
+        },
+        "short": {
+          "file": "mateo-alt/atelier.glb",
+          "brush": "mateo-alt"
+        }
+      },
+      "facial": {
+        "id": "mateo",
+        "lipDepth": 0.132,
+        "mouthY": 1.545826518058777,
+        "chinY": 1.5039310999407556,
+        "upperLipY": 1.556470513343811,
+        "eyes": 1.62431,
+        "seed": 197646,
+        "sheen": true,
+        "silver": 0.02,
+        "tint": [
+          0.181,
+          0.087,
+          0.041
+        ],
+        "file": "men/mateo.glb",
+        "brush": "mateo",
+        "styles": [
+          "moustache",
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "vivian",
+      "styles": {
+        "low-bun": {
+          "file": "women/vivian.glb"
+        },
+        "one-braid": {
+          "file": "vivian-alt/atelier.glb",
+          "brush": "vivian-alt"
+        }
+      }
+    },
+    {
+      "id": "grace",
+      "styles": {
+        "low-bun": {
+          "file": "women/grace.glb",
+          "brush": "grace"
+        },
+        "one-braid": {
+          "file": "grace-alt/atelier.glb",
+          "brush": "grace-alt"
+        }
+      }
+    },
+    {
+      "id": "zuri",
+      "styles": {
+        "two-braids": {
+          "file": "women/zuri.glb",
+          "brush": "zuri"
+        },
+        "low-bun": {
+          "file": "zuri-alt/atelier.glb",
+          "brush": "zuri-alt"
+        },
+        "two-braids-wrap": {
+          "file": "women/zuri.glb",
+          "brush": "zuri",
+          "wrap": {
+            "top": 1.445,
+            "blend": 0.136,
+            "forward": 0.055,
+            "lift": 0.011
+          }
+        }
+      }
+    },
+    {
+      "id": "aera",
+      "styles": {
+        "one-braid": {
+          "file": "women/aera.glb",
+          "brush": "aera"
+        },
+        "loose": {
+          "file": "aera-alt/atelier.glb",
+          "brush": "aera-alt"
+        }
+      }
+    }
+  ]
+}

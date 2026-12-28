@@ -1,0 +1,22 @@
+{
+  "id": "f_med_nrw",
+  "collar": "vivian.glb",
+  "fits": [
+    {
+      "face": "grace",
+      "file": "grace.glb"
+    },
+    {
+      "face": "zuri",
+      "file": "zuri.glb"
+    },
+    {
+      "face": "aera",
+      "file": "aera.glb"
+    },
+    {
+      "face": "vivian",
+      "file": "vivian.glb"
+    }
+  ]
+}

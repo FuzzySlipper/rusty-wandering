@@ -813,3 +813,71 @@ pre {
     right: 5px;
   }
 }
+
+/* Heads use a square crop centred on the eye line at both body heights. */
+.identities {
+  display:grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap:16px;
+  align-content:start;
+}
+.identities .identity {max-width:350px}
+#items .identity .tile,.portrait {
+  height:auto;
+  aspect-ratio:1;
+  background:radial-gradient(ellipse at 51% 38%, #eff0dc, #d0d7c6 74%, #b2bfad);
+}
+#items .identity .tile:before {display:none}
+.identityName {
+  display:flex;
+  justify-content:space-between;
+  gap:4px;
+  align-items:baseline;
+  font:23px Georgia,serif;
+  flex-wrap:wrap;
+}
+.identityName small {
+  color:var(--muted);
+  font:12px system-ui,sans-serif;
+}
+.identityCaption {display:block;color:var(--rust);margin-top:4px;font-size:13px}
+.faceDetail {
+  display:grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap:24px;
+  align-items:start;
+}
+.faceDetail>div {min-width:0}
+.portrait {
+  cursor:grab;
+  touch-action:pan-y;
+  user-select:none;
+  border-radius:8px;
+  overflow:hidden;
+  display:grid;
+  place-items:center;
+}
+.portrait:active {cursor:grabbing}
+.portrait img {display:block;width:100%;height:auto}
+.turn {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin:12px 0}
+.turn input {accent-color:var(--rust);width:100%;padding:0;margin:0}
+.choices {display:flex;flex-wrap:wrap;gap:6px}
+.choices.views {justify-content:center}
+.choices button,.turn button,#copyFit {padding:6px 10px;font-size:13px}
+.choices button[aria-pressed=true],#headwear[aria-pressed=true] {
+  color:var(--paper);
+  border-color:var(--forest);
+  background:var(--forest);
+}
+.styling h2 {margin-top:6px}
+.styling fieldset {border:0;min-width:0;margin:12px 0 0;padding:0}
+.styling legend {font-weight:600;padding:0;margin:0 0 5px}
+#kitText {min-height:1.5em;font-size:12px}
+.gameKey {background:var(--sage);padding:13px;border-radius:6px;margin:16px 0}
+.gameKey code {display:block;font-size:13px;margin:8px 0;user-select:all;overflow-wrap:anywhere}
+@media(max-width:720px){
+ .faceDetail {grid-template-columns:1fr;gap:12px}
+ .faceDetail>div:first-child {width:min(100%,350px);margin:auto}
+ .identities {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .identityName {font-size:19px}
+}

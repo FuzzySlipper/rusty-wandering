@@ -207,7 +207,7 @@ for (const { file, cut } of plan.fits) {
 
 // The three dye slots are fixed at runtime. A cut can give each one a different
 // garment, e.g. the whole dress takes one dye and the sash takes another.
-const slots = ["details", "outer", "shirt", "legs"];
+const slots = ["details", "outer", "shirt", "legs", "skin"];
 const defaultDyes = { outer: ["coat", "waistcoat"], shirt: ["shirt"], legs: ["trousers"] };
 const movingCloth = [trouserShell, "garment.skirt", "garment.robe", "garment.apron"];
 function index(g, mesh, list) {
@@ -276,7 +276,10 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, outerFit
     }
     for (const n of j.nodes.filter((n) => n.mesh !== undefined)) {
       const isHead = /^(hair\.|eye|teeth)/.test(n.name);
-      if (n.name !== "Character" && isHead !== head) {
+      // Brows stay with the eyes. Scalp locks and facial hair can be
+      // selected independently without re-baking the speaking face.
+      const groom = n.name.startsWith("hair.") && n.name !== "hair.eyebrows";
+      if (n.name !== "Character" && (isHead !== head || groom)) {
         delete n.mesh;
         delete n.skin;
         delete n.weights;
@@ -285,7 +288,7 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, outerFit
       const m = n.name === "Character" ? body : src.mesh(n.name);
       // The light-copy builder retains bind positions. Map them back to the coloured cloth.
       if (!head) {
-        const zone = zones.get(n.name.replace(/\.(lining|pieces)$/, "")) ?? 0;
+        const zone = n.name === "Character" ? slots.indexOf("skin") : zones.get(n.name.replace(/\.(lining|pieces)$/, "")) ?? 0;
         for (let v = 0; v < m.POSITION.length / 3; v++) {
           classAt.set(key(m.POSITION, v), zone);
         }

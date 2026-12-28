@@ -1,4 +1,5 @@
 import { mountWardrobe } from "./view.js";
+import { faceBook } from "./faces.js";
 
 // Studio supplies the current project's API and module roots, including worktrees.
 const asset = (name) => new URL(name, import.meta.url);
@@ -174,6 +175,7 @@ export async function mount(container, ctx) {
       content.append(template.querySelector(section).cloneNode(true));
     scroller.replaceChildren(shell);
     page = mountWardrobe(content, result, pictures, {
+      faceBook,
       navigate,
       route,
       restore,

@@ -33,7 +33,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   } catch {
     local = false;
   }
-  const initialStage = (row) => (row.fitted?.length ? "In game" : STAGES[0]);
+  const initialStage = (row) => (row.fitted?.length || row.section === "faces" ? "In game" : STAGES[0]);
   const stage = (row) => records[row.key]?.stage ?? initialStage(row);
   function persist() {
     host.save?.(records);
@@ -70,6 +70,13 @@ export function mountWardrobe(root, db, photos, host = {}) {
     primary,
     "Select an outfit to compare the original, its fitted version and the layers still to make."
   );
+  if (host.faceBook && db.faces?.length)
+    add(
+      "faces",
+      "Faces & hair",
+      db.faces,
+      "Open a portrait to turn the head, change hair and whiskers, try headwear or check a speaking pose."
+    );
   const cutCount = unique(db.fits.map((f) => f.mesh)).length;
   const fabrics = db.fits.map((f) => {
     const source = primary.find((o) => o.id === f.ensemble);
@@ -101,7 +108,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   );
   add(
     "hair",
-    "Hair & beards",
+    "Original hair",
     db.gear.filter(isHair),
     "Identity choices shared by the old archetypes. Keep these with the face when changing clothes."
   );
@@ -142,7 +149,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     db.studies,
     "Earlier standalone character recipes from authoring assets. These are reference looks, separate from the selectable town outfits."
   );
-  const tracked = ["outfits", "cloth", "gear", "hair"].flatMap((s) => lists[s].rows);
+  const tracked = ["outfits", "cloth", "gear", "hair", "faces"].flatMap((s) => lists[s]?.rows ?? []);
   const outfit = (id) => byId.get("outfits/" + id);
   const part = (id) => byId.get("cloth/" + id) ?? byId.get("gear/" + id) ?? byId.get("hair/" + id);
   const fit = (id) =>
@@ -161,6 +168,9 @@ export function mountWardrobe(root, db, photos, host = {}) {
   const itemTags = (r) => [
     r.label,
     r.name,
+    r.age,
+    r.hair,
+    r.beards,
     r.id,
     r.archetype,
     r.kind,
@@ -197,6 +207,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   function installPictures(node) {
     for (const image of node.querySelectorAll("img[data-photo]")) image.src = photos[image.dataset.photo];
   }
+  const portraits = host.faceBook?.({ escape, human, pic, join, photos, fitName });
   const mini = (row) =>
     row
       ? `<button class="mini" data-key="${escape(row.key)}">${pic(preview(row), "")}<span>${escape(title(row))}</span></button>`
@@ -207,7 +218,10 @@ export function mountWardrobe(root, db, photos, host = {}) {
       : "";
   const person = (gender) => (gender === "female" ? "Women" : "Men");
   const stageTag = (r) =>
-    label(stage(r), ["Checked", "In game"].includes(stage(r)) ? "green" : stage(r) === "Planned" ? "" : "red");
+    label(
+      stage(r),
+      ["Checked", "In game"].includes(stage(r)) ? "green" : stage(r) === "Planned" ? "" : "red"
+    );
   const dims = (c) =>
     ["top", "bottom", "cloak"]
       .map((k) => c.dimensions[k])
@@ -231,9 +245,13 @@ export function mountWardrobe(root, db, photos, host = {}) {
     cut: ["Fabric", (r) => [r.cut], fitName],
     mesh: ["Shared cut", (r) => [r.mesh], (name) => human(name.replace(".glb", ""))],
     face: ["Wearer", (r) => unique(r.looks?.map((l) => l.face) ?? [r.face]), human],
+    age: ["Age", (r) => [r.age], portraits?.label],
+    hairstyle: ["Hairstyle", (r) => r.hair, portraits?.label],
+    whiskers: ["Facial hair", (r) => r.beards, portraits?.label],
   };
   const controls = {
     outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
+    faces: ["gender", "age", "hairstyle", "whiskers", "stage"],
     fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
@@ -259,11 +277,13 @@ export function mountWardrobe(root, db, photos, host = {}) {
         .every((term) => matchText(r).includes(term))) &&
     Object.entries(filters).every(([key, value]) => !value || projection[key][1](r).includes(value));
   const progress = () => db.outfits.filter((o) => stage(o) === "Checked").length;
+  let dressed = false;
   function selectSection(id, family = "") {
     section = id;
     filters = family ? { group: family } : {};
     query = "";
     back = false;
+    dressed = false;
     $("search").value = "";
     $("tabs").innerHTML = join(
       Object.entries(lists),
@@ -288,6 +308,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     });
   }
   function card(row) {
+    if (section === "faces") return portraits.card(row, filters, dressed);
     const asset = ["cloth", "gear", "hair"].includes(section);
     const linked = !originals && row.fitted?.length ? fit(row.fitted[0]) : null;
     const front = linked && photos[linked.photo] ? linked.photo : preview(row);
@@ -306,7 +327,11 @@ export function mountWardrobe(root, db, photos, host = {}) {
         ? stageTag(row) + swatches(row.colors.map((c) => c.slots.cloak ?? c.slots.top))
         : asset
           ? stageTag(row) +
-            (row.status === "Sampled" ? (row.tintable ? label("Dyeable", "green") : "") : label(row.status, "red"))
+            (row.status === "Sampled"
+              ? row.tintable
+                ? label("Dyeable", "green")
+                : ""
+              : label(row.status, "red"))
           : section === "fits"
             ? label("In game", "green")
             : section === "studies"
@@ -353,7 +378,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     <p>Separate hat, hair and glasses checks from the clothing fit. Check wrists, straps, boot clearance and hems on a full walk. Check the collar and hairline in the same wearer’s live portrait.</p>
     <div class="rule">${cutCount} fitted cuts · ${fabrics.length} fabrics · ${lists.fits.rows.length} trial combinations · ${progress()} of ${db.outfits.length} source outfits marked checked</div>
     <p>The town trial looks for a matching ensemble on the resident’s frame and profile first. Otherwise it tries a shared cut for that profile. Named people and children keep their own clothes.</p>
-    <p>Protect the signature details of the named looks. Apply Firmer to skin and cloth and Dry brush to the hair. Add further faces before filling whole towns from one frame.</p>
+    <p>Protect the signature details of the named looks. Apply Firmer to skin and cloth and Dry brush to hair and whiskers. Check collars, hats and mouth movement in Faces &amp; hair.</p>
     <details><summary>Profile coverage · ${coverage.length} of ${db.profiles.length} have a trial fit</summary>
     <div class="coverage">${join(
       db.profiles,
@@ -387,6 +412,9 @@ export function mountWardrobe(root, db, photos, host = {}) {
       tab.name + " · " + rows.length + (rows.length !== tab.rows.length ? " of " + tab.rows.length : "");
     $("desc").textContent = tab.description;
     $("actions").innerHTML =
+      (section === "faces"
+        ? `<button id="headwear" aria-pressed="${dressed}">${dressed ? "Remove headwear" : "Show headwear"}</button>`
+        : "") +
       (section === "outfits"
         ? `<button id="source" aria-pressed="${originals}">${originals ? "Show fitted" : "Show originals"}</button>`
         : "") +
@@ -397,11 +425,20 @@ export function mountWardrobe(root, db, photos, host = {}) {
         ? `<button id="print">${host.plan ? "Plan PDF" : "Print plan"}</button>`
         : '<button id="export">Save list</button>');
     $("sidebar").innerHTML =
-      proofLinks(db.plan.passes[filters.pass - 1]) +
-      `<h4>Conversion</h4><p>${db.outfits.filter((r) => r.fitted?.length).length} of ${db.outfits.length} outfits linked to in-game fits · ${progress()} marked checked.</p>
+      section === "faces"
+        ? `<h4>Fitted portraits</h4><p>Choose a hairstyle or beard to preview it across compatible faces. Open a card and drag to rotate.</p>${proofLinks(db.plan.portraits)}<p>${link("hair", "Original hair & beards →")}</p>`
+        : proofLinks(db.plan.passes[filters.pass - 1]) +
+          `<h4>Conversion</h4><p>${db.outfits.filter((r) => r.fitted?.length).length} of ${db.outfits.length} outfits linked to in-game fits · ${progress()} marked checked.</p>
     <p>${link("plan", "Open conversion plan →")}</p><p>★ &nbsp; Named look or ingredient</p>
     <p>${host.save ? "Notes and stages save with this Hub project." : "Progress is kept in this browser. Export a copy to move your notes."}</p>`;
-    $("items").className = section === "plan" ? "list" : section === "fabrics" ? "clothBook" : "grid";
+    $("items").className =
+      section === "plan"
+        ? "list"
+        : section === "fabrics"
+          ? "clothBook"
+          : section === "faces"
+            ? "identities"
+            : "grid";
     $("items").innerHTML =
       section === "plan"
         ? planView(rows)
@@ -428,6 +465,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     <p id="saveNote">${host.save ? "Notes and stages save with this Hub project." : local ? "Changes save in this browser. Export progress for a portable copy." : "Browser storage unavailable. Export progress before closing."}</p></div>`;
   }
   function drawDetails(row) {
+    if (row.section === "faces") return portraits.details(row) + proofLinks(db.plan.portraits) + track(row);
     const ref = fit(row.base),
       groupInfo = group(row.group);
     const heading = `<div class="over">${escape(lists[row.section].name)} &nbsp; / &nbsp; ${escape(row.archetype || row.frame || row.kind || row.gender)}</div>
@@ -488,6 +526,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       ${proofLinks(db.plan.passes[outfit(row.ensemble)?.pass - 1])}
       <h3>${escape(row.recipe)}</h3><p>Try this on a service keeper with a town loaded. Use the same keeper in conversation.</p>
       <pre>${escape(command(row))}</pre>
+      ${lists.faces ? `<button class="link" data-key="faces/${escape(row.face)}">View ${escape(human(row.face))} in Faces &amp; hair →</button>` : ""}
       <p>Town head &nbsp; <code>${escape(row.town)}</code></p><p>Portrait head &nbsp; <code>${escape(row.portrait)}</code></p>
       <p>Shared clothes &nbsp; <code>${escape(row.mesh)}</code></p>
       <p>Fabric &nbsp; ${escape(row.name)} · ${escape(human(row.dye))} · ${escape(row.fabric ?? "Original paint")}</p>
@@ -555,6 +594,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     if (!navigating) host.navigate?.("/" + row.key);
     $("previous").style.visibility = historyStack.length ? "visible" : "hidden";
     article.innerHTML = drawDetails(row);
+    if (row.section === "faces") portraits.mount(article, row, filters, dressed);
     installPictures(article);
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
@@ -639,7 +679,8 @@ export function mountWardrobe(root, db, photos, host = {}) {
           added++;
         }
         persist();
-        $("message").textContent = `Imported ${added} entries. Existing notes kept. Close to see the updated list.`;
+        $("message").textContent =
+          `Imported ${added} entries. Existing notes kept. Close to see the updated list.`;
       } catch {
         $("message").textContent = "Choose a progress JSON exported from the wardrobe.";
       }
@@ -690,12 +731,21 @@ export function mountWardrobe(root, db, photos, host = {}) {
     if (!button) return;
     const { key, section: dest, group, profile, mesh, face, pass } = button.dataset;
     if (key) return open(byId.get(key));
+    if (button.id === "headwear") {
+      dressed = !dressed;
+      paint();
+    }
     if (dest || profile) {
       if (dialog.open) dialog.close();
       selectSection(dest ?? "outfits", group);
       host.navigate?.("/" + section + (pass ? "/" + pass : ""));
       if (dest === "fabrics") {
         filters = { mesh, face, pass };
+        controlsForSection();
+        paint();
+      }
+      if (button.dataset.wearer) {
+        filters.face = button.dataset.wearer;
         controlsForSection();
         paint();
       }
@@ -752,6 +802,20 @@ export function mountWardrobe(root, db, photos, host = {}) {
   return {
     goTo,
     position: () => ({ section, filters, originals, back, query, scroll: host.scroller?.scrollTop }),
-    paper: { db, primary, groups, pic, escape, join, unique, fit, fitName, human, stage, title, installPictures },
+    paper: {
+      db,
+      primary,
+      groups,
+      pic,
+      escape,
+      join,
+      unique,
+      fit,
+      fitName,
+      human,
+      stage,
+      title,
+      installPictures,
+    },
   };
 }

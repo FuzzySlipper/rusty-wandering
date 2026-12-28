@@ -99,7 +99,10 @@ test("linked outfits offer their own frame, profiles and wearable recipes indepe
 });
 
 test("the outfits CSV preserves commas, quotes, newlines and absent fields", () => {
-  assert.equal(csv([["a,b", 'say "hi"', undefined, "more\nlines"]]), '"a,b","say ""hi""","","more\nlines"\r\n');
+  assert.equal(
+    csv([["a,b", 'say "hi"', undefined, "more\nlines"]]),
+    '"a,b","say ""hi""","","more\nlines"\r\n'
+  );
 });
 
 test("each outerwear recipe uses the wearer's head and neck fittings and the coat's own harness", () => {
@@ -116,7 +119,8 @@ test("each outerwear recipe uses the wearer's head and neck fittings and the coa
         assert.ok(look.recipe.endsWith("/" + look.kit.id));
         assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.hat + ".glb"));
         if (look.kit.neck) assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.neck + ".glb"));
-        if (look.kit.glasses) assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.glasses + ".glb"));
+        if (look.kit.glasses)
+          assert.ok(look.gear.includes("gear/" + look.face + "-" + look.kit.glasses + ".glb"));
         if (look.kit.carry) assert.ok(look.gear.includes("gear/" + look.kit.carry + ".glb"));
       }
     }
@@ -147,4 +151,37 @@ test("everyday fabrics preserve the original ensembles and share the settled gar
   const day = model.fits.filter((f) => f.ensemble === "parlor-day-dress");
   assert.equal(new Set(day.map((f) => f.mesh)).size, 1);
   assert.ok(new Set(day.map((f) => f.fabric)).size >= 4);
+});
+
+test("a portrait uses its own head, skin and grooming with the same shoulder layers as town", () => {
+  const model = catalog(source, []);
+  const images = new Set();
+  assert.equal(model.faces.length, source.frames.flatMap((f) => f.faces).length);
+  for (const face of model.faces) {
+    const fit = model.fits.find((f) => f.id === face.cut);
+    const look = fit.looks.find((l) => l.recipe === face.id + "/" + face.preview);
+    assert.equal(fit.frame, face.frame);
+    assert.deepEqual(look.skin, face.skin);
+    assert.equal(face.variants.length, face.hair.length * face.beards.length * 2);
+    assert.equal(face.photo, face.variants[0].photo);
+    for (const option of face.variants) {
+      assert(!images.has(option.photo));
+      images.add(option.photo);
+      const [token, cut, dye, kit] = option.recipe.split("/");
+      assert.equal(cut, fit.id);
+      assert.ok(fit.dyes[dye]);
+      assert.equal(kit, option.dressed ? face.kit.id : "bare");
+      const [id, hair = face.hair[0], beard = face.beards[0]] = token.split("+");
+      assert.deepEqual([id, hair, beard], [face.id, option.hair, option.beard]);
+      const wrap = face.wrapHair === hair && option.dressed && face.kit.neck;
+      assert.deepEqual(option.files, [
+        face.portrait,
+        fit.mesh,
+        `groom/${id}-${hair}${wrap ? "-wrap" : ""}.glb`,
+        ...(beard === "none" ? [] : [`groom/${id}-${beard}.glb`]),
+        ...(option.dressed ? look.gear : []),
+      ]);
+    }
+    assert.deepEqual(face.variants[1].files, [look.portrait, fit.mesh, ...look.groom, ...look.gear]);
+  }
 });
