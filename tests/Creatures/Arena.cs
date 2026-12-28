@@ -252,7 +252,11 @@ internal sealed class Arena : IDisposable
                 bool there = Vector2.Distance(new Vector2(near.At.X, near.At.Z), PlayerAt) <= from;
                 held.Clear();
                 if (!there) held.Add(WalkKeys[0]);
-                else if (!Combat.Swing.Busy) pressed.Add(KeyboardControl.KeyJ);
+                else if (!Combat.Swing.Busy)
+                {
+                    if (WeaponCatalog.IsFirearm(Combat.Swing.Equipped.Id)) Combat.Armory.RestockAll();
+                    pressed.Add(KeyboardControl.KeyJ);
+                }
             }
 
             Advance();
@@ -273,6 +277,7 @@ internal sealed class Arena : IDisposable
     /// <summary>One blow or shot at the nearest creature of a kind from where the player stands, watched to its end or until something is so.</summary>
     internal void Strike(string? kind = null, Func<bool>? until = null)
     {
+        if (WeaponCatalog.IsFirearm(Combat.Swing.Equipped.Id)) Combat.Armory.RestockAll();
         if (Nearest(kind) is CreatureModule.SeenCreature near) LookAt(near);
         Advance();
         pressed.Add(KeyboardControl.KeyJ);
@@ -286,6 +291,7 @@ internal sealed class Arena : IDisposable
     /// <summary>One blow or shot at a point, so far over the hall's floor, from where the player stands, watched to its end.</summary>
     internal void StrikeAt(float x, float up, float z)
     {
+        if (WeaponCatalog.IsFirearm(Combat.Swing.Equipped.Id)) Combat.Armory.RestockAll();
         LookAt(space.At(x, z) + (up * Vector3.UnitY));
         Advance();
         pressed.Add(KeyboardControl.KeyJ);
