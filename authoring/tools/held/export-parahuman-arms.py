@@ -883,8 +883,9 @@ def steady_long_gun_shots(glb_path: Path) -> None:
 # Where an aimed long gun's sights go, in metres above the view's centre line. The front sight is the aim: nothing else
 # marks it once the crosshair is gone. The eye stays a little over the breech, so the barrel is seen from above.
 LONG_GUN_SIGHTS_UP = {"rear": -0.026, "front": -0.002}
-# The revolving rifle's hammer stands so far back that the camera's near plane slices it, so it is held further out.
-LONG_GUN_FORWARD_M = {"revolving_rifle": 0.035}
+# The two centred-hammer revolvers' hammers stand far enough behind the sights that the camera's near plane slices them
+# at standard musket depth, so both are held 35 mm further forward while preserving cheekward ADS draw-in from ready.
+LONG_GUN_FORWARD_M = {"revolving_rifle": 0.035, "dragoon_revolver": 0.035}
 LONG_GUN_AIMS = ("FPS_Rifle_Ads", "FPS_Rifle_Ads_Fire", "FPS_HeavyLongarm_Ads_Fire")
 
 
@@ -899,6 +900,9 @@ def sight_long_guns(glb_path: Path, out_pack: Path) -> Path:
     fitted = []
     for weapon in [*LONG_GUNS, STOCKED]:
         rig = load_rig(weapon)
+        # Weapons imported via --import-fits (e.g. percussion_rifle) already carry their own fitted grip and support solve.
+        if rig.get("support"):
+            continue
         # The stocked revolver already has copies of its own to start from.
         source = {c: clips.get(f"{c}@{weapon}" if weapon == STOCKED else c) for c in LONG_GUN_AIMS}
         aim = ClipPoser(g, bd, source["FPS_Rifle_Ads"])
@@ -943,7 +947,7 @@ def refit_clip(g: dict, bd: bytearray, anim: dict, was: dict, now: dict, name: s
         turn = _q_to_mat(np.array(rig["socket"]["quaternion"]))
         point, sights = np.array(rig["parts"]["primaryGrip"]["point"], dtype=float), rig["parts"].get("sights")
         if sights:
-            point = np.array([sights["rear"][0], point[1], sights["rear"][2]])
+            point = np.array(sights["rear"], dtype=float)
         return turn, np.array(rig["socket"]["position"]) + turn @ (point * rig["socket"].get("scale", 1.0))
 
     (turn_was, point_was), (turn_now, point_now) = held(was), held(now)

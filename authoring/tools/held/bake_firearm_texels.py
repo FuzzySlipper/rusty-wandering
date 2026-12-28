@@ -34,6 +34,9 @@ STEEL = ("honed_steel", "forged_iron")
 HUB_RADIUS = 0.014
 SPUR_ROOT = 0.009
 LONGARM_SPUR_HEIGHT = 0.074
+# Cap percussion longarm full-cock travel so side hammers never swing inside the 50 mm first-person near plane
+# during aimed hold or recoil while keeping full-cock clearly distinct from half-cock idle (-22..-24 deg).
+LONGARM_PERCUSSION_MAX_COCK_DEG = 36.0
 
 
 def fit_side_hammer(points, normals, pivot, flintlock, pistol):
@@ -301,11 +304,95 @@ def pack(tiles):
     return atlas
 
 
+def cap_percussion_hammer_cock(gltf, data, max_cock_deg=LONGARM_PERCUSSION_MAX_COCK_DEG):
+    """Remap hammer rotation keys deeper than half-cock idle into [-max_cock_deg, idle_deg].
+
+    Preserves half-cock idle, strike angle, and sear-latch overshoot while keeping percussion longarm
+    side hammers clear of the 50 mm first-person camera near plane through cock and aimed recoil.
+    """
+    nodes = gltf.get("nodes", [])
+    bone_names = {n.get("name", "") for n in nodes}
+    if "bone_frizzen" in bone_names:
+        return
+    hammer_nodes = {i for i, n in enumerate(nodes) if n.get("name") in ("bone_hammer", "bone_hammer_l")}
+    if not hammer_nodes:
+        return
+
+    def qmul(a, b):
+        x1, y1, z1, w1 = a
+        x2, y2, z2, w2 = b
+        return np.array([
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        ], dtype=float)
+
+    def read_quats(anim, ch):
+        acc = gltf["accessors"][anim["samplers"][ch["sampler"]]["output"]]
+        bv = gltf["bufferViews"][acc["bufferView"]]
+        start = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        return start, np.frombuffer(data, "<f4", acc["count"] * 4, start).reshape(-1, 4).copy()
+
+    def rel_angle_deg(q0, q):
+        q0_inv = np.array([-q0[0], -q0[1], -q0[2], q0[3]], dtype=float)
+        qr = qmul(q0_inv, q)
+        if qr[3] < 0:
+            qr = -qr
+        return float(np.degrees(2.0 * np.arctan2(qr[0], qr[3])))
+
+    def write_rel_angle(q0, deg):
+        half = np.radians(deg) * 0.5
+        q_rel = np.array([np.sin(half), 0.0, 0.0, np.cos(half)], dtype=float)
+        out = qmul(q0, q_rel)
+        out /= np.linalg.norm(out)
+        return out.astype("<f4")
+
+    idle_deg = {}
+    min_deg = {}
+    for anim in gltf.get("animations", []):
+        for ch in anim.get("channels", []):
+            ni = ch["target"].get("node")
+            if ni not in hammer_nodes or ch["target"].get("path") != "rotation":
+                continue
+            q0 = np.array(nodes[ni].get("rotation", [0.0, 0.0, 0.0, 1.0]), dtype=float)
+            _, qs = read_quats(anim, ch)
+            angs = [rel_angle_deg(q0, q) for q in qs]
+            if anim["name"] == "idle":
+                idle_deg[ni] = angs[0]
+            min_deg[ni] = min(min_deg.get(ni, 0.0), min(angs))
+
+    for anim in gltf.get("animations", []):
+        for ch in anim.get("channels", []):
+            ni = ch["target"].get("node")
+            if ni not in hammer_nodes or ch["target"].get("path") != "rotation":
+                continue
+            idle = idle_deg.get(ni, -22.0)
+            deepest = min_deg.get(ni, idle)
+            if deepest >= -max_cock_deg - 1e-3 or deepest >= idle - 1e-3:
+                continue
+            q0 = np.array(nodes[ni].get("rotation", [0.0, 0.0, 0.0, 1.0]), dtype=float)
+            start, qs = read_quats(anim, ch)
+            changed = False
+            for idx, q in enumerate(qs):
+                ang = rel_angle_deg(q0, q)
+                if ang < idle - 1e-4:
+                    t = (ang - idle) / (deepest - idle)
+                    new_ang = idle + t * (-max_cock_deg - idle)
+                    qs[idx] = write_rel_angle(q0, new_ang)
+                    changed = True
+            if changed:
+                raw = qs.tobytes()
+                data[start:start + len(raw)] = raw
+
+
 def bake(master, out_dir):
     name = master.stem
     gltf, data = read_glb(master)
     pistol = name in PISTOLS
     scale_firearm(gltf, data, PISTOL_SCALE if pistol else LONGARM_SCALE)
+    if not pistol:
+        cap_percussion_hammer_cock(gltf, data)
     texture = gltf["images"][0]
     view = gltf["bufferViews"][texture["bufferView"]]
     start = view["byteOffset"]

@@ -14,8 +14,8 @@ For each weapon, in the clips the game picks for it (its own `<clip>@<weapon>`, 
   - no pistol's handle runs through the thumb that should cross over it;
   - an aimed pistol's sleeve stays out of the view;
   - a gun at the hip points loosely ahead with its muzzle low, not at the crosshair;
-  - an aimed gun points down the view with its front sight on the middle of the view;
-  - the camera's near plane never slices an aimed gun open, held still or kicking.
+  - an aimed gun points down the view with its front sight on the middle of the view and draws cheekward from ready;
+  - the camera's near plane never slices an aimed gun open, held still, cocked, or kicking, including moving hammers.
 
 It reads the shipped GLB and the weapon rigs, needs only the standard library, and runs in scripts/check-product.sh.
 """
@@ -102,7 +102,7 @@ class Place:
         return out
 
 
-class Arms:
+class Rig:
     def __init__(self, path):
         raw = path.read_bytes()
         size = struct.unpack("<I", raw[12:16])[0]
@@ -121,7 +121,10 @@ class Arms:
         acc = self.gltf["accessors"][index]
         view = self.gltf["bufferViews"][acc["bufferView"]]
         start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
-        return array("f", self.data[start:start + 16 * acc["count"]])
+        width = {"VEC3": 3, "VEC4": 4, "MAT4": 16}[acc["type"]]
+        values = array({5121: "B", 5123: "H", 5126: "f"}[acc["componentType"]])
+        values.frombytes(self.data[start:start + values.itemsize * width * acc["count"]])
+        return values
 
     def frames(self, clip):
         return max(len(t) // 4 for t in self.clips[clip].values())
@@ -145,6 +148,44 @@ class Arms:
 def degrees_apart(a, b):
     size = math.sqrt(dot(a, a) * dot(b, b))
     return math.degrees(2 * math.acos(min(1.0, abs(dot(a, b)) / size)))
+
+
+def hammer_sweep(path):
+    """Points swept out by the rigid hammers, from the gun's own clips.
+
+    The mesh at bind pose does not include even the half-cock turn played at idle.
+    Each hammer rotates about a fixed pivot. glTF stores its inverse bind matrix
+    column first, taking a mesh point into the joint's local space.
+    """
+    gun = Rig(path)
+    skins = gun.gltf.get("skins", [])
+    if not skins:
+        return
+    skin = skins[0]
+    matrices = gun.read(skin["inverseBindMatrices"])
+    for joint, node in enumerate(skin["joints"]):
+        name = gun.nodes[node]["name"]
+        if name not in ("bone_hammer", "bone_hammer_l"):
+            continue
+        inv = matrices[16 * joint:16 * (joint + 1)]
+        points = set()
+        for prim in gun.gltf["meshes"][0]["primitives"]:
+            attrs = prim["attributes"]
+            positions = gun.read(attrs["POSITION"])
+            for i, bone in enumerate(gun.read(attrs["JOINTS_0"])[::4]):
+                if bone == joint:
+                    p = positions[3 * i:3 * i + 3]
+                    points.add(tuple(dot(inv[k:12:4], p) + inv[12 + k] for k in range(3)))
+        turns = set()
+        for clip in ("idle", "cock", "fire", "fire_left"):
+            if clip not in gun.clips:
+                continue
+            for frame in range(gun.frames(clip)):
+                turn = tuple(gun.turn(clip, frame, node))
+                if turn not in turns:
+                    turns.add(turn)
+                    pose = gun.place(clip, frame, name)
+                    yield name, clip, frame, [pose.point(p) for p in points]
 
 
 def wood(path, all_parts=False):
@@ -217,7 +258,7 @@ def sleeve_top(view, clip, elbow, wrist):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arms", type=Path, default=HELD / "parahuman-traveler.glb")
-    arms = Arms(ap.parse_args().arms)
+    arms = Rig(ap.parse_args().arms)
     context = json.loads((ROOT / "authoring/motion/fps-context.json").read_text())
     eye, offsets, tilts = context["camera"]["eyeAnchorM"], context["clipOffsets"], context["clipTilts"]
     rigs = {p.name.removesuffix(".weapon-rig.json"): json.loads(p.read_text()) for p in (HELD / "rigs").glob("*.weapon-rig.json")}
@@ -365,18 +406,38 @@ def main():
             if past > WRIST_DEG:
                 problems.append(f"{reload}: {side} wrist exceeds the playable range by {past:.1f}°")
 
-    # An aimed gun is right under the eye, and a kick straight back pushes its lock through the camera's near plane.
+    # An aimed gun is right under the eye: preserve cheekward draw-in from ready, and ensure neither the fixed body
+    # nor any moving hammer (idle half-cock, full-cock, or firing through recoil) crosses the 50 mm near plane.
     for weapon, shot in [*((w, "FPS_Pistol_Ads_Fire") for w in FAMILIES["pistol"]),
                          *((w, "FPS_HeavyLongarm_Ads_Fire" if w in HEAVY_SHOTS else "FPS_Rifle_Ads_Fire") for w in [*LONG_GUNS, STOCKED])]:
         rig = rigs[weapon]
         socket = Place(rig["socket"]["position"], rig["socket"]["quaternion"], [rig["socket"].get("scale", 1)] * 3)
         gun = wood(HELD / f"{weapon}.glb", all_parts=True)
+        vertices = {p for t in gun for p in t}
+        hammers = list(hammer_sweep(HELD / f"{weapon}.glb"))
+        ready_clip = "FPS_Pistol_Idle" if "Pistol" in shot else "FPS_Rifle_Idle"
+        ads_clip = "FPS_Pistol_Ads" if "Pistol" in shot else "FPS_Rifle_Ads"
+        if "Pistol" not in shot:
+            ready_played = f"{ready_clip}@{weapon}" if f"{ready_clip}@{weapon}" in arms.clips else ready_clip
+            ads_played = f"{ads_clip}@{weapon}" if f"{ads_clip}@{weapon}" in arms.clips else ads_clip
+            rear_ready_z = view(ready_clip, arms.place(ready_played, 0, "hand_r").then(socket).point(rig["parts"]["sights"]["rear"]))[2]
+            rear_ads_z = view(ads_clip, arms.place(ads_played, 0, "hand_r").then(socket).point(rig["parts"]["sights"]["rear"]))[2]
+            if rear_ads_z >= rear_ready_z - 0.01:
+                problems.append(f"{weapon}: ADS does not draw cheekward from ready (rear sight {1000 * rear_ready_z:.0f} mm -> {1000 * rear_ads_z:.0f} mm)")
         half = NEAR_M * math.tan(math.radians((AIM_FOV_DEG if "Pistol" in shot else context["camera"]["fovDeg"]) / 2))
-        for clip in ("FPS_Pistol_Ads" if "Pistol" in shot else "FPS_Rifle_Ads", shot):
+        for clip in (ads_clip, shot):
             played = f"{clip}@{weapon}" if f"{clip}@{weapon}" in arms.clips else clip
             for frame in range(arms.frames(played)):
                 held = arms.place(played, frame, "hand_r").then(socket)
-                seen = {p: view(clip, held.point(p)) for p in {p for t in gun for p in t}}
+                # Check moving hammer vertices across idle, cock, and fire poses using exact view() (respecting clipTilts).
+                closest = min(((min(view(clip, held.point(p))[2] for p in points), name, action, key)
+                               for name, action, key, points in hammers), default=None)
+                if closest and closest[0] < NEAR_M:
+                    depth, name, action, key = closest
+                    problems.append(f"{weapon} in {played} frame {frame}: {name} reaches {1000 * depth:.0f} mm "
+                                    f"during {action} key {key}, inside the {1000 * NEAR_M:.0f} mm near plane")
+                    break
+                seen = {p: view(clip, held.point(p)) for p in vertices}
                 if any(sliced([seen[p] for p in t], half, half * context["camera"]["aspect"]) for t in gun):
                     problems.append(f"{weapon} in {played}: the camera's near plane slices the gun open in view at frame {frame}")
                     break
