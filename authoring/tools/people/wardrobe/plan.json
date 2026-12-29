@@ -10,7 +10,13 @@
       ["Face adjustments", "parahuman-work/metahuman-tailoring/age-study/Faces.png"],
       ["Side views", "parahuman-work/metahuman-tailoring/age-study/Profiles.png"],
       ["Four younger faces", "parahuman-work/metahuman-tailoring/age-study/Youngest.png"],
-      ["Walking at three heights", "parahuman-work/metahuman-tailoring/age-study/Walking.mp4"]
+      ["Walking at three heights", "parahuman-work/metahuman-tailoring/age-study/Walking.mp4"],
+      ["Ages 6–8 · revised faces", "parahuman-work/metahuman-tailoring/young-study/Younger.png"],
+      ["Ages 6–8 · three-quarter views", "parahuman-work/metahuman-tailoring/young-study/Angles.png"],
+      ["Ages 6–8 · shapes and paint", "parahuman-work/metahuman-tailoring/young-study/Passes.png"],
+      ["Ages 6–8 · blink and speech", "parahuman-work/metahuman-tailoring/young-study/Expression.png"],
+      ["Ages 6–8 · standing", "parahuman-work/metahuman-tailoring/young-study/Lineup.png"],
+      ["Ages 6–8 · quicker walk", "parahuman-work/metahuman-tailoring/young-study/Walk.mp4"]
     ],
     "frames": {
       "m_med_nrw": { "gender": "male", "centreCm": 175, "statureM": 1.7404140800237657 },

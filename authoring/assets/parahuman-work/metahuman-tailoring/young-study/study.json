@@ -1,0 +1,107 @@
+{
+  "description": "Ages 6–8. Same four source identities at 124 cm, clothed in freshly settled outfits. The earlier references come from age-study. These are inspection exports, outside the approved adult library.",
+  "changes": "The paint pass softens socket shadows. The full-cheek trial was discarded. The revised fit smooths cheek and jaw transitions while leaving the eyelid rims and lip line intact. The neck and its bind centres move together. Both eyes use matching game iris paint.",
+  "motion": "Studio Motion Builder walk derived from docs/motion/specs/walk.motion.json. A 0.867 second cycle with reduced leg swing and a half-cycle offset between feet. The same rig wears both clips in Walk.mp4. Sampled 120 instants per loop. Ankle gap is the mean of the peak forward separations on both sides. This is an in-place measurement.",
+  "models": [
+    {
+      "id": "trey",
+      "prior": "try-m-6-8",
+      "eyes": "brown",
+      "source": "Trey",
+      "frame": "m_srt_unw",
+      "earlier": {
+        "duration": 1.067,
+        "cadence": 112,
+        "ankleGap": 421,
+        "travel": 456,
+        "bob": 48,
+        "floorMin": -2,
+        "floorMax": 2
+      },
+      "revised": {
+        "duration": 0.867,
+        "cadence": 138,
+        "ankleGap": 314,
+        "travel": 337,
+        "bob": 45,
+        "floorMin": -1,
+        "floorMax": 1
+      }
+    },
+    {
+      "id": "vivian",
+      "prior": "try-f-6-8",
+      "eyes": "green",
+      "source": "Vivian",
+      "frame": "f_srt_unw",
+      "earlier": {
+        "duration": 1.067,
+        "cadence": 112,
+        "ankleGap": 423,
+        "travel": 453,
+        "bob": 51,
+        "floorMin": -2,
+        "floorMax": 3
+      },
+      "revised": {
+        "duration": 0.867,
+        "cadence": 138,
+        "ankleGap": 316,
+        "travel": 334,
+        "bob": 52,
+        "floorMin": -1,
+        "floorMax": 1
+      }
+    },
+    {
+      "id": "mateo",
+      "prior": "alt-m-6-8",
+      "eyes": "dark-brown",
+      "source": "Mateo",
+      "frame": "m_srt_unw",
+      "earlier": {
+        "duration": 1.067,
+        "cadence": 112,
+        "ankleGap": 421,
+        "travel": 456,
+        "bob": 48,
+        "floorMin": -2,
+        "floorMax": 2
+      },
+      "revised": {
+        "duration": 0.867,
+        "cadence": 138,
+        "ankleGap": 314,
+        "travel": 337,
+        "bob": 45,
+        "floorMin": -1,
+        "floorMax": 1
+      }
+    },
+    {
+      "id": "aera",
+      "prior": "alt-f-6-8",
+      "eyes": "dark-brown",
+      "source": "Aera",
+      "frame": "f_srt_unw",
+      "earlier": {
+        "duration": 1.067,
+        "cadence": 112,
+        "ankleGap": 427,
+        "travel": 458,
+        "bob": 51,
+        "floorMin": -2,
+        "floorMax": 3
+      },
+      "revised": {
+        "duration": 0.867,
+        "cadence": 138,
+        "ankleGap": 319,
+        "travel": 338,
+        "bob": 52,
+        "floorMin": -1,
+        "floorMax": 1
+      }
+    }
+  ]
+}

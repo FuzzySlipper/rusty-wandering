@@ -144,6 +144,33 @@ The resulting clothed GLBs contain idle, walk and conversation clips.
 skinned boot soles. The cycle timing stays the same across builds for
 comparison. These GLBs are inspection assets and have no spawn weights.
 
+#### Ages 6–8
+
+The follow-up examples are in the adjacent `young-study` folder. Each
+entry in `study.json` identifies its earlier reference. The four recipes
+use the optional `youngFace` pass after the lower-face adjustment. It
+shapes the cheeks and chin, softens facial planes around the mouth and
+moves the neck surface and bind centres together. Omit `youngFace` to
+keep the previous fit. The texture settings and matching iris paint
+are independent of this shape pass.
+
+Use the same extraction procedure with `young-study/Preparation.zip`
+and a key such as `trey`. The new `Walk` is editable in Studio Motion
+Builder as `young.motion.json`. After changing just the motion, rebake
+against each original clothed GLB from the preparation folder. For example,
+with `tools` set to the absolute `authoring/tools/people/age-study` path
+and `study` set to the absolute `young-study` path, run
+
+```sh
+node "$tools/bake-walk.mjs" "$studio" "$study/young.motion.json" models trey
+node "$tools/ground.mjs" "$studio" models new-trey
+```
+
+Keep the original in `models/trey.glb` for comparison. The second file,
+`models/new-trey.glb`, retains idle and conversation. Compare at the same
+playback speed. The forward ankle separation in the study is measured
+on an in-place cycle, so it does not prescribe world travel speed.
+
 ### Named characters
 
 **Wardrobe → Notables** (`/notables`) pairs each signature outfit with its

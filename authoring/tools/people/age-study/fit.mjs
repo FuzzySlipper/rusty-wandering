@@ -2,6 +2,7 @@ import { createExternalBodyKernel } from "@src/kernel/external-body-kernel";
 import { DEFAULT_PARAMS } from "@src/params";
 import { joined } from "@study/character";
 import { eyePositions } from "@study/game-rig";
+import { smoothDelta } from "@study/../gnm-anatomy/geometry";
 import { Vector3 } from "three";
 
 // Adapt Character Study's joined rest mesh to Parahuman's
@@ -74,12 +75,16 @@ export function resize(body, head, points, chin, overrides) {
     eyeL: eye(0, pack.eyeL),
     eyeR: eye(1, pack.eyeR),
   });
-  // lowerFace is the one project-specific control in the study.
-  const { lowerFace, ...controls } = overrides;
+  // These two options belong to the age study, outside the adult controls.
+  const { lowerFace, youngFace, ...controls } = overrides;
   const params = { ...DEFAULT_PARAMS, ...controls };
   const morph = kernel.evaluateMorph(params);
   const fitted = kernel.fitSkeleton(morph, params);
   if (lowerFace) shortenLowerFace(morph.skinPositions, n, head, chin, lowerFace);
+  if (youngFace) {
+    shapeFeatures(morph.skinPositions, n, head, chin, youngFace);
+    softenJaw(morph.skinPositions, n, head, chin, pack.skinTri, fitted);
+  }
   body.surface = { points: morph.skinPositions.slice(0, n * 3), bones: fitted.bones };
   for (let i = 0; i < extra; i++)
     vertex
@@ -114,5 +119,80 @@ function shortenLowerFace(v, start, head, chin, fraction) {
     const keep = smooth((h + 0.35) / 0.35) * (1 - smooth((h - 1.19) / 0.81));
     const shift = 0.3 - Math.max(0, Math.min(1, h / 0.86));
     v[i] += length * fraction * shift * keep;
+  }
+}
+
+const ease = (a, b, v) => {
+  const s = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return s * s * (3 - 2 * s);
+};
+const bell = (x) => Math.exp(-x * x);
+function softenJaw(v, start, head, chin, triangles, rig) {
+  const centre = head.anatomy.eyes.map((e) => v[3 * (start + e.joint) + 1]);
+  const level = (centre[0] + centre[1]) / 2,
+    nose = v[3 * (start + head.anatomy.nose) + 2];
+  const depth = level - v[3 * (start + chin) + 1];
+  const smooth = v.slice(0, start * 3);
+  smoothDelta(smooth, triangles, 18);
+  // Keep eyelids, ears, nostrils and the mouth line. Let broader planes
+  // take some of the fine structure out of the jaw and lower cheek.
+  const change = new Float32Array(start * 3);
+  for (let i = 0; i < 3 * head.count; i += 3) {
+    const side = Math.abs(v[i]) / depth,
+      h = (level - v[i + 1]) / depth;
+    const mask = ease(0.08, 0.29, h) * ease(1.31, 0.98, h) * ease(0.13, 0.055, nose - v[i + 2]);
+    const rim = ease(0.19, 0.34, side);
+    const jaw = ease(0.73, 0.94, h);
+    const amount = mask * Math.max(rim, jaw) * 0.84;
+    for (let a = 0; a < 3; a++) change[i + a] = amount * (smooth[i + a] - v[i + a]);
+  }
+  const low = level - depth * 1.96,
+    high = level - depth * 0.88;
+  const neckDrop = (y) => 0.014 * ease(low, high, y) * ease(level + depth * 1.19, level + depth * 0.4, y);
+  for (let i = 0; i < v.length; i += 3) {
+    const j = i < start * 3 ? i : i - 3 * (start + head.offset);
+    const x = v[i],
+      y = v[i + 1],
+      z = v[i + 2],
+      h = (level - y) / depth,
+      side = Math.abs(x) / depth;
+    if (y < low) continue;
+    if (j >= 0 && j < head.count * 3) for (let a = 0; a < 3; a++) v[i + a] += change[j + a];
+    const front = ease(0.095, 0.036, nose - z);
+    const pad = bell((side - 0.34) / 0.243) * bell((h - 0.285) / 0.155);
+    const lip = bell((h - 0.63) / 0.094) * bell((side - 0.22) / 0.13);
+    v[i + 1] -= neckDrop(y);
+    v[i + 1] += front * lip * 0.00095;
+    v[i + 2] +=
+      front *
+      (0.0017 * pad - 0.0015 * bell(h - 0.65) * bell(side / 0.24) * ease(0, 0.25, h) * ease(1.18, 0.96, h));
+  }
+  // Move the bind centres with the surface. Eye pivots are taken directly
+  // from the transformed face by the game exporter.
+  for (const b of rig.bones) b.world[13] -= neckDrop(b.world[13]);
+}
+
+// Shape in the joined head's rest coordinates, with all attachments present.
+function shapeFeatures(vertices, start, head, chin, strength) {
+  const level = head.anatomy.eyes.reduce((s, e) => s + vertices[3 * (start + e.joint) + 1] / 2, 0);
+  const depth = vertices[3 * (start + head.anatomy.nose) + 2];
+  const length = level - vertices[3 * (start + chin) + 1];
+
+  for (let i = 0; i < vertices.length; i += 3) {
+    const x = vertices[i],
+      y = vertices[i + 1],
+      z = vertices[i + 2];
+    const h = (level - y) / length,
+      side = Math.abs(x) / length;
+    if (h < -0.93 || h > 1.57) continue;
+    const amount = strength * ease(0.115, 0.047, depth - z);
+    const orbit = ease(-0.93, -0.24, h) * (1 - ease(0.17, 0.89, h));
+    const lower = ease(0.2, 1.04, h) * (1 - ease(1, 1.57, h));
+    const pad = bell((side - 0.42) / 0.32) * bell((h - 0.52) / 0.37);
+    const corner = bell((side - 0.24) / 0.11) * bell((h - 0.63) / 0.105);
+    const tip = bell(side / 0.16) * bell((h - 0.315) / 0.19);
+    vertices[i] += amount * x * (0.018 * pad - 0.041 * lower);
+    vertices[i + 1] += amount * length * (0.048 * lower - 0.034 * orbit + 0.014 * corner);
+    vertices[i + 2] += amount * length * (0.013 * pad - 0.014 * tip - 0.022 * lower);
   }
 }
