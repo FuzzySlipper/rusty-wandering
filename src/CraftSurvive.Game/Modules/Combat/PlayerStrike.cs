@@ -67,15 +67,16 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         if (striker == met) return true;
         if (things is IRosterBreakables breakables && breakables.IsShutBowerHolding(met, player.WorldFeetPosition)) return true;
         if (!actors.Roster.TryGet(met, out Actor? actor)) return true;
-        if (actor.TryGet(out RosterCombatTarget? target) && target.IsBystander)
-        {
-            // #12612 bystander rule: spare townsfolk unless aimed directly at them and nobody else was struck first.
-            if (struckSoFar > 0) return true;
-            Vector3 dir = aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ;
-            StrikeReach reach = new(player.WorldEyePosition, dir, player.WorldFeetPosition);
-            if (!actor.TryGet(out Strikable? strikable) || strikable.Find(reach) is null)
-                return true;
-        }
+
+        // Honor every actor's Strikable eligibility gate (submerged wildlife, out-of-space creatures, off-aim bystanders, #13109 R13109-4).
+        Vector3 dir = aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ;
+        StrikeReach reach = new(player.WorldEyePosition, dir, player.WorldFeetPosition);
+        if (!actor.TryGet(out Strikable? strikable) || strikable.Find(reach) is null)
+            return true;
+
+        if (actor.TryGet(out RosterCombatTarget? target) && target.IsBystander && struckSoFar > 0)
+            return true;
+
         return false;
     }
 
@@ -91,6 +92,21 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
                 MissReason: "not-target",
                 MissSummary: string.Empty,
                 TargetReels: WanderingFighting.DefaultCreatureReels);
+        }
+
+        // Defense-in-depth eligibility check matching ShouldSpare (R13109-4).
+        Vector3 dir = aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ;
+        StrikeReach reach = new(player.WorldEyePosition, dir, player.WorldFeetPosition);
+        if (!actor.TryGet(out Strikable? strikable) || strikable.Find(reach) is null)
+        {
+            return new LiveBlowPlan(
+                Allowed: false,
+                Hit: false,
+                Critical: false,
+                Damage: 0,
+                MissReason: "ineligible",
+                MissSummary: string.Empty,
+                TargetReels: target.Reels);
         }
 
         AttackProfile attack = weapon.AttackFor(player.Sheet.Attributes, player.Sheet.Unarmed);
@@ -180,6 +196,53 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
             Kills: taken.Ended ? 1 : 0,
             Missed: taken.Landed ? 0 : 1,
             Summary: taken.Words));
+    }
+
+    /// <summary>
+    /// Finds an awake non-bower roster actor currently seizing/holding the player (<see cref="StrikeTarget.Holds"/>),
+    /// returning its <see cref="ActorId"/>, planar aim vector toward it, and distance from the player so live
+    /// <see cref="Strikes"/> melee swings target the captor first regardless of facing or weapon reach (#13109 R13109-5).
+    /// Shut bowers are excluded because their enclosing membrane is resolved via <see cref="IRosterBreakables"/>.
+    /// </summary>
+    internal bool TryFindHoldingActor(out ActorId holderId, out Vector3 towardHolder, out float holderDistance)
+    {
+        Vector3 forward = player.AimForward;
+        Vector3 dir = forward.LengthSquared() > 1e-6f ? Vector3.Normalize(forward) : -Vector3.UnitZ;
+        Vector3 playerFeet = player.WorldFeetPosition;
+        StrikeReach reach = new(player.WorldEyePosition, dir, playerFeet);
+        IRosterBreakables? breakables = things as IRosterBreakables;
+
+        foreach (ActorId who in actors.Roster.Awake)
+        {
+            if (who == actors.Player) continue;
+            if (breakables is not null && breakables.IsShutBowerHolding(who, playerFeet)) continue;
+            if (!actors.Roster.TryGet(who, out Actor? actor)
+                || !actor.TryGet(out Strikable? one)
+                || one.Find(reach) is not { Holds: true } held)
+            {
+                continue;
+            }
+
+            holderId = who;
+            Vector3 holderAt = actors.Roster.StandingOf(who).Middle;
+            holderDistance = Vector3.Distance(playerFeet, holderAt);
+            Vector3 planar = new(holderAt.X - playerFeet.X, 0f, holderAt.Z - playerFeet.Z);
+            if (planar.LengthSquared() > 1e-6f)
+            {
+                towardHolder = Vector3.Normalize(planar);
+            }
+            else
+            {
+                Vector3 toPoint = held.Point - player.WorldEyePosition;
+                towardHolder = toPoint.LengthSquared() > 1e-6f ? Vector3.Normalize(toPoint) : dir;
+            }
+            return true;
+        }
+
+        holderId = default;
+        towardHolder = default;
+        holderDistance = 0f;
+        return false;
     }
 
     /// <summary>

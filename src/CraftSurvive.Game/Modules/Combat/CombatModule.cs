@@ -8,6 +8,7 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Interaction;
+using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -19,6 +20,7 @@ namespace CraftSurvive.Game.Modules.Combat;
 internal sealed class CombatModule : IProductModule
 {
     private const float NoticeDurationSeconds = 3.2f;
+    private const float HoldingTargetReachSlackMetres = 1.0f;
 
     private static readonly (string KindId, Vector3 RoomFeet)[] DefaultArenaPack =
     [
@@ -181,7 +183,15 @@ internal sealed class CombatModule : IProductModule
             heldView.BayonetFixed,
             heldView.ShoulderStockAttached);
         Vector3 meleeAim = player.ResolveShotAim(player.AimForward);
-        if (!fighting.BeginSwing(profile, meleeAim, useStrikes: true))
+        ActorId? holderTarget = null;
+        float? holderReach = null;
+        if (strike.TryFindHoldingActor(out ActorId holderId, out Vector3 towardHolder, out float holderDist))
+        {
+            meleeAim = towardHolder;
+            holderTarget = holderId;
+            holderReach = holderDist + HoldingTargetReachSlackMetres;
+        }
+        if (!fighting.BeginSwing(profile, meleeAim, useStrikes: true, targetActor: holderTarget, reachOverride: holderReach))
             return "busy";
 
         activeMeleeOverride = profile;
@@ -894,7 +904,15 @@ internal sealed class CombatModule : IProductModule
         }
 
         Vector3 swingAim = player.ResolveShotAim(player.AimForward);
-        if (!fighting.BeginSwing(overrideWeapon: null, aim: swingAim, useStrikes: !isFirearm))
+        ActorId? holderTarget = null;
+        float? holderReach = null;
+        if (!isFirearm && strike.TryFindHoldingActor(out ActorId holderId, out Vector3 towardHolder, out float holderDist))
+        {
+            swingAim = towardHolder;
+            holderTarget = holderId;
+            holderReach = holderDist + HoldingTargetReachSlackMetres;
+        }
+        if (!fighting.BeginSwing(overrideWeapon: null, aim: swingAim, useStrikes: !isFirearm, targetActor: holderTarget, reachOverride: holderReach))
             return false;
         activeMeleeOverride = null;
         struckThisSwing.Clear();

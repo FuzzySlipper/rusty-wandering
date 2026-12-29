@@ -238,6 +238,8 @@ internal sealed class WanderingFighting : IStrikeRules
     private WeaponDefinition equipped = WeaponCatalog.Blade;
     private WeaponDefinition activeSwingWeapon = WeaponCatalog.Blade;
     private Vector3 activeSwingAim = -Vector3.UnitZ;
+    private ActorId? activeSwingTarget;
+    private float? activeSwingReachOverride;
     private bool strikesOwnsActiveSwing;
     private int struckActorsThisSwing;
     private int swingCount;
@@ -401,27 +403,40 @@ internal sealed class WanderingFighting : IStrikeRules
     /// and <paramref name="useStrikes"/> is true, drives the swing through <see cref="Strikes.Begin"/> so <see cref="Strikes"/>
     /// owns the player actor's <see cref="Doing"/> clock, interruption, and hit resolution (#13109 R13109-1).
     /// </summary>
-    internal bool BeginSwing(WeaponDefinition? overrideWeapon = null, Vector3? aim = null, bool useStrikes = true)
+    internal bool BeginSwing(
+        WeaponDefinition? overrideWeapon = null,
+        Vector3? aim = null,
+        bool useStrikes = true,
+        ActorId? targetActor = null,
+        float? reachOverride = null)
     {
         EnsureStrikesBound();
         if (Busy) return false;
         WeaponDefinition profile = overrideWeapon ?? equipped;
         activeSwingWeapon = profile;
         activeSwingAim = aim is Vector3 dir && dir.LengthSquared() > 1e-6f ? Vector3.Normalize(dir) : -Vector3.UnitZ;
+        activeSwingTarget = targetActor;
+        activeSwingReachOverride = reachOverride;
         pendingStrikePlans.Clear();
         struckActorsThisSwing = 0;
         hitAnyThisSwing = false;
 
         if (useStrikes && strikes is not null && playerId is ActorId pid && TryGetRosterActor(pid, out _))
         {
-            if (!strikes.Begin(pid, profile.Id, activeSwingAim))
+            if (!strikes.Begin(pid, profile.Id, activeSwingAim, at: targetActor))
+            {
+                activeSwingTarget = null;
+                activeSwingReachOverride = null;
                 return false;
+            }
             playerGuard.Swings();
             strikesOwnsActiveSwing = true;
             swingCount++;
             return true;
         }
 
+        activeSwingTarget = null;
+        activeSwingReachOverride = null;
         BlowTimes times = new(
             Back: MathF.Max(0.01f, profile.WindupSeconds),
             Strike: MathF.Max(0.01f, profile.ActiveSeconds),
@@ -449,6 +464,8 @@ internal sealed class WanderingFighting : IStrikeRules
         guardPressed = false;
         guardBreath = MaxGuardBreath;
         strikesOwnsActiveSwing = false;
+        activeSwingTarget = null;
+        activeSwingReachOverride = null;
         struckActorsThisSwing = 0;
         pendingStrikePlans.Clear();
         hitAnyThisSwing = false;
@@ -472,7 +489,7 @@ internal sealed class WanderingFighting : IStrikeRules
             return new FightingStepOutcome(false, false, Vector3.Zero, false, false);
 
         EnsureStrikesBound();
-        if (aim is Vector3 liveAim && liveAim.LengthSquared() > 1e-6f)
+        if (!activeSwingTarget.HasValue && aim is Vector3 liveAim && liveAim.LengthSquared() > 1e-6f)
             activeSwingAim = Vector3.Normalize(liveAim);
 
         playerPressure.Step(deltaSeconds);
@@ -503,6 +520,8 @@ internal sealed class WanderingFighting : IStrikeRules
             // Guarding during early windup or recovery cleanly breaks off the swing.
             activeDoingBefore.Stops();
             strikesOwnsActiveSwing = false;
+            activeSwingTarget = null;
+            activeSwingReachOverride = null;
             pendingStrikePlans.Clear();
             hitAnyThisSwing = false;
         }
@@ -512,7 +531,7 @@ internal sealed class WanderingFighting : IStrikeRules
         bool wasStrikesOwned = strikesOwnsActiveSwing;
         if (strikes is not null)
         {
-            if (strikesOwnsActiveSwing && playerId is ActorId pid)
+            if (strikesOwnsActiveSwing && playerId is ActorId pid && !activeSwingTarget.HasValue)
                 strikes.Aim(pid, activeSwingAim);
             strikes.Step(deltaSeconds);
         }
@@ -535,6 +554,8 @@ internal sealed class WanderingFighting : IStrikeRules
             if (afterPhase is DoingIs.Free or DoingIs.Guard or DoingIs.Down)
             {
                 strikesOwnsActiveSwing = false;
+                activeSwingTarget = null;
+                activeSwingReachOverride = null;
                 pendingStrikePlans.Clear();
             }
         }
@@ -1166,16 +1187,24 @@ internal sealed class WanderingFighting : IStrikeRules
             ? activeSwingWeapon
             : WeaponCatalog.Find(deed);
         if (def is null) return null;
+        bool forcedBreakFree = who == playerId && activeSwingTarget.HasValue;
+        float reach = forcedBreakFree && activeSwingReachOverride is float forcedReach
+            ? MathF.Max(def.ReachMetres, forcedReach)
+            : def.ReachMetres;
+        float halfArc = forcedBreakFree
+            ? MathF.PI
+            : MathF.Max(MinimumHalfArcRadians, def.ArcHalfAngleDegrees * DegreesToRadians);
+        int most = forcedBreakFree ? 1 : def.MaxTargetsPerSwing;
         return new Attack(
             def.Id,
-            def.ReachMetres,
+            reach,
             MathF.Max(0.01f, def.WindupSeconds),
             MathF.Max(0.01f, def.RecoverySeconds))
         {
             Starts = DefaultAttackStartHeightShare,
             Lasts = MathF.Max(0.01f, def.ActiveSeconds),
-            HalfArc = MathF.Max(MinimumHalfArcRadians, def.ArcHalfAngleDegrees * DegreesToRadians),
-            Most = def.MaxTargetsPerSwing,
+            HalfArc = halfArc,
+            Most = most,
             Way = Vector3.UnitZ,
             Push = def.KnockbackMetres,
             Heavy = def.KnockbackMetres >= HeavyPushThresholdMetres,
@@ -1211,6 +1240,7 @@ internal sealed class WanderingFighting : IStrikeRules
 
     public bool Spares(ActorId who, ActorId met) =>
         who == met
+        || (who == playerId && activeSwingTarget is ActorId forcedTarget && met != forcedTarget)
         || (LiveMelee?.ShouldSpare(who, met, activeSwingWeapon, activeSwingAim, struckActorsThisSwing) ?? false);
 
     public ReelValues ReelsOf(ActorId who, Actor actor) =>

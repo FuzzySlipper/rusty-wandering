@@ -8,6 +8,7 @@ using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
@@ -892,5 +893,212 @@ internal static class FirearmRuns
             }
         }
         Check.That(laterBiteLanded, "recovered hunter lands a subsequent bite after stagger ends (R13109-2)");
+
+        // --- R13109-5: Live Strikes melee preserves Holds targeting for seizing fixtures (behind aim & beyond short weapon reach) ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, false, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 22.5f)));
+            p.ProbePlayer.LookTo(0d, 0d); // Facing -Z (180 degrees away from seizing unfolder behind at z=25.05!)
+            // Place niche-unfolder 2.55 m behind player: within unfolder's 2.9 m grab reach, BEYOND Bowie Knife's 2.05 m normal reach!
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "niche-unfolder", room.ToSession(new Vector3(16.5f, 2f, 25.05f)), 1, "default");
+            Check.Equal(1, spawned, "spawned niche-unfolder 2.55 m behind player (R13109-5)");
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BowieId);
+        });
+
+        bool seizedByUnfolder = false;
+        for (int i = 0; i < 180; i++)
+        {
+            harness.Update();
+            if (harness.Product.ProbePlayer.Hazards.SeizedBy is not null)
+            {
+                seizedByUnfolder = true;
+                break;
+            }
+        }
+        Check.That(seizedByUnfolder, "niche-unfolder 2.55 m behind player seized them (R13109-5)");
+
+        // Place a closer gaunt directly in front of player's nose (1.4 m ahead) so only Holds priority chooses the unfolder behind!
+        (Creature unfolder, Creature frontGaunt) = harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            Vector3 feetNow = p.ProbePlayer.WorldFeetPosition;
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", new Vector3(feetNow.X, feetNow.Y, feetNow.Z - 1.4f), 1, "default");
+            Check.Equal(1, spawned, "spawned closer gaunt directly in front of seized player (R13109-5)");
+            Creature? foundUnfolder = null;
+            Creature? foundGaunt = null;
+            foreach (RustyWorlds.Actors.ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who == p.ProbeActors.Player) continue;
+                if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor) && actor.TryGet(out Creature? c))
+                {
+                    if (c.Hunter.Kind.Id == "niche-unfolder") foundUnfolder = c;
+                    else if (c.Hunter.Kind.Id == "gaunt") foundGaunt = c;
+                }
+            }
+            return (foundUnfolder!, foundGaunt!);
+        });
+        harness.Update(); // sync Roster positions
+
+        int unfolderHpBefore = unfolder.HealthLeft;
+        int frontGauntHpBefore = frontGaunt.HealthLeft;
+        bool sawStrikesOwnBreakFree = false;
+        for (int attempt = 0; attempt < 6 && harness.Product.ProbePlayer.Hazards.SeizedBy is not null; attempt++)
+        {
+            harness.Call(p => p.ProbePlayer.LookTo(0d, 0d)); // Keep facing 180° away from unfolder!
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            if (harness.Product.ProbeCombat.Swing.StrikesOwnsActiveSwing) sawStrikesOwnBreakFree = true;
+            for (int f = 0; f < 30; f++) harness.Update();
+        }
+        Check.That(sawStrikesOwnBreakFree, "break-free Bowie swing runs through live RustyWorlds.Actors.Strikes (R13109-5)");
+        Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy is null,
+            "live Strikes Bowie swing facing 180° away broke niche-unfolder's hold beyond normal weapon reach (R13109-5)");
+        Check.That(unfolder.HealthLeft < unfolderHpBefore,
+            $"seizing niche-unfolder behind player took melee damage ({unfolderHpBefore} -> {unfolder.HealthLeft}, R13109-5)");
+        Check.Equal(frontGauntHpBefore, frontGaunt.HealthLeft,
+            "closer gaunt directly in front took zero damage while Holds targeted the seizing unfolder (R13109-5)");
+
+        // Also verify shut folding-bower membrane cuts open under live Strikes melee regardless of horizontal aim.
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 22.5f)));
+            p.ProbePlayer.LookTo(0d, 0d);
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "folding-bower", room.ToSession(new Vector3(16.5f, 2f, 22.5f)), 1, "default");
+            Check.Equal(1, spawned, "spawned folding-bower at player feet for live Strikes melee check (R13109-5)");
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BladeId);
+        });
+        bool HasBowerHold() => harness.Call(p =>
+        {
+            StrikeReach r = new(p.ProbePlayer.WorldEyePosition, p.ProbePlayer.AimForward, p.ProbePlayer.WorldFeetPosition);
+            foreach (RustyWorlds.Actors.ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor)
+                    && actor.TryGet(out Strikable? one)
+                    && one.Find(r) is { Holds: true })
+                    return true;
+            }
+            return false;
+        });
+        bool meleeBowerShut = false;
+        for (int i = 0; i < 240; i++)
+        {
+            harness.Update();
+            if (HasBowerHold())
+            {
+                meleeBowerShut = true;
+                break;
+            }
+        }
+        Check.That(meleeBowerShut, "folding-bower closed around player for live Strikes melee test (R13109-5)");
+        for (int cut = 0; cut < 3; cut++)
+        {
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            Check.That(harness.Product.ProbeCombat.Swing.StrikesOwnsActiveSwing, "shut bower melee swing runs through live Strikes (R13109-5)");
+            for (int f = 0; f < 45; f++) harness.Update();
+        }
+        Check.That(!HasBowerHold(), "3 live Strikes melee swings cut shut folding-bower membrane open (R13109-5)");
+
+        // --- R13109-4: Live Strikes melee skips invisible submerged wildlife (no damage, no target slot consumed) and hits once surfaced ---
+        harness.Call(p =>
+        {
+            p.ProbePlayer.ReturnFromSeparateSpace();
+            p.ProbeWildlife.SleepAll();
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BowieId); // MaxTargetsPerSwing == 1!
+        });
+        harness.Update();
+
+        (RustyWorlds.Actors.ActorId subId, WildlifeMember subMember, RustyWorlds.Actors.ActorId surfId, WildlifeMember surfMember) = harness.Call(p =>
+        {
+            string spawnedText = p.ProbeWildlife.Spawn("giant-beaver", east: 0, south: -1.6, size: 2, pressed: PressedResponse.Stand);
+            Check.That(!spawnedText.Contains("sanctuary", StringComparison.OrdinalIgnoreCase) && !spawnedText.Contains("no kind", StringComparison.OrdinalIgnoreCase),
+                $"spawned 2 calm giant beavers in overworld ({spawnedText}, R13109-4)");
+            List<(RustyWorlds.Actors.ActorId Id, WildlifeMember Member)> beavers = [];
+            foreach (RustyWorlds.Actors.ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor) && actor.TryGet(out WildlifeMember? m))
+                    beavers.Add((who, m));
+            }
+            Check.Equal(2, beavers.Count, "2 giant beavers registered in live Roster (R13109-4)");
+            Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+            // Place submerged beaver closer (1.2 m ahead) and surfaced beaver behind it (1.75 m ahead), both inside Bowie's 2.05 m reach!
+            Vector2 subPos = new(feet.X, feet.Z - 1.2f);
+            Vector2 surfPos = new(feet.X, feet.Z - 1.75f);
+            beavers[0].Member.Position = subPos;
+            beavers[0].Member.Under = true;
+            beavers[0].Member.Struck = false;
+            p.ProbeActors.Roster.Walk(beavers[0].Id, new Vector3(subPos.X, feet.Y, subPos.Y), 0f);
+            beavers[1].Member.Position = surfPos;
+            beavers[1].Member.Under = false;
+            beavers[1].Member.Struck = false;
+            p.ProbeActors.Roster.Walk(beavers[1].Id, new Vector3(surfPos.X, feet.Y, surfPos.Y), 0f);
+            p.ProbePlayer.LookTo(0d, 0d);
+            return (beavers[0].Id, beavers[0].Member, beavers[1].Id, beavers[1].Member);
+        });
+        harness.Update();
+
+        double BeaverHp(RustyWorlds.Actors.ActorId id) => harness.Call(p =>
+            p.ProbeActors.Roster.TryGet(id, out Rusty.Engine.Entities.Actor? a) ? GameActors.HealthOf(a).Current : 0d);
+
+        double subHpInitial = BeaverHp(subId);
+        double surfHpInitial = BeaverHp(surfId);
+        Check.That(subHpInitial > 0d && surfHpInitial > 0d, "both giant beavers start alive with positive health (R13109-4)");
+
+        // Swing single-target Bowie (MaxTargetsPerSwing=1) with submerged beaver closer in front ->
+        // submerged beaver MUST take zero damage and MUST NOT consume the 1 target slot, so surfaced beaver behind it IS struck!
+        bool surfHitThroughSubmerged = false;
+        for (int attempt = 0; attempt < 6 && !surfHitThroughSubmerged; attempt++)
+        {
+            harness.Call(p =>
+            {
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                Vector2 subPos = new(feet.X, feet.Z - 1.2f);
+                Vector2 surfPos = new(feet.X, feet.Z - 1.75f);
+                subMember.Position = subPos;
+                subMember.Under = true;
+                p.ProbeActors.Roster.Walk(subId, new Vector3(subPos.X, feet.Y, subPos.Y), 0f);
+                surfMember.Position = surfPos;
+                surfMember.Under = false;
+                p.ProbeActors.Roster.Walk(surfId, new Vector3(surfPos.X, feet.Y, surfPos.Y), 0f);
+                p.ProbePlayer.LookTo(0d, 0d);
+            });
+            harness.Update();
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            Check.That(harness.Product.ProbeCombat.Swing.StrikesOwnsActiveSwing, "overworld wildlife Bowie swing runs through live Strikes (R13109-4)");
+            for (int f = 0; f < 30; f++) harness.Update();
+            if (BeaverHp(surfId) < surfHpInitial)
+                surfHitThroughSubmerged = true;
+        }
+        Check.Equal(subHpInitial, BeaverHp(subId), "submerged giant beaver takes zero damage from live Strikes melee (R13109-4)");
+        Check.That(!subMember.Struck, "submerged giant beaver is never marked Struck by live Strikes melee (R13109-4)");
+        Check.That(surfHitThroughSubmerged,
+            $"surfaced giant beaver behind closer submerged beaver still receives single-target Bowie blow ({surfHpInitial} -> {BeaverHp(surfId)}, R13109-4)");
+
+        // Now surface the first beaver (Under = false) -> live Strikes melee CAN strike and harm it normally!
+        bool surfacedNowHit = false;
+        for (int attempt = 0; attempt < 6 && !surfacedNowHit; attempt++)
+        {
+            harness.Call(p =>
+            {
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                Vector2 subPos = new(feet.X, feet.Z - 1.2f);
+                subMember.Position = subPos;
+                subMember.Under = false;
+                p.ProbeActors.Roster.Walk(subId, new Vector3(subPos.X, feet.Y, subPos.Y), 0f);
+                p.ProbePlayer.LookTo(0d, 0d);
+            });
+            harness.Update();
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int f = 0; f < 30; f++) harness.Update();
+            if (BeaverHp(subId) < subHpInitial)
+                surfacedNowHit = true;
+        }
+        Check.That(surfacedNowHit, $"once surfaced (Under=false), giant beaver is struck normally by live Strikes melee ({subHpInitial} -> {BeaverHp(subId)}, R13109-4)");
     }
 }
