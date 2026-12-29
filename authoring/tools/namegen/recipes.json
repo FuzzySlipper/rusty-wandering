@@ -1,0 +1,121 @@
+{
+  "recipes": {
+    "halden_east_lead": {
+      "label": "Halden — Eastern Electorate (English / Anglo-Scots lead)",
+      "description": "The surging eastern kingdom and Leeward trade gateway: northern European English/Scots base with light HRE continental shading.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 11,
+      "corpora": {
+        "anglo_scots_places": 0.75,
+        "hre_german_places": 0.25
+      }
+    },
+    "halden_east_french": {
+      "label": "Halden — Eastern Sister Electorate (French / Acadian)",
+      "description": "French/Acadian maritime electorate feeding Leeward settlers.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 11,
+      "corpora": {
+        "french_acadian_places": 0.8,
+        "hre_german_places": 0.2
+      }
+    },
+    "halden_east_spanish": {
+      "label": "Halden — Eastern Sister Electorate (Spanish / Iberian)",
+      "description": "Iberian/Atlantic-Spanish electorate feeding Leeward settlers and architecture.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 11,
+      "corpora": {
+        "spanish_iberian_places": 0.85,
+        "french_acadian_places": 0.15
+      }
+    },
+    "halden_imperial_west": {
+      "label": "Halden — Imperial Capital & Western Rival Kingdoms",
+      "description": "Sprawling HRE-electoral heartland, court-wizard megalopolis, and bickering western rivals.",
+      "order": 2,
+      "min_len": 6,
+      "max_len": 12,
+      "corpora": {
+        "hre_german_places": 0.65,
+        "anglo_scots_places": 0.35
+      }
+    },
+    "beryl_isles_han": {
+      "label": "The Beryl Isles — Imperial Han Maritime Ports & Prefectures",
+      "description": "Primary linguistic layer of the Beryl Isles: Old Imperial China / Ming Treasure Fleet ports, prefectures, and princely seats.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 10,
+      "corpora": {
+        "han_imperial_places": 1.0
+      }
+    },
+    "beryl_isles_blend": {
+      "label": "The Beryl Isles — Han / Khmer Strait Polities",
+      "description": "Blended Han imperial linguistics with Khmer maritime temple-city phonetics for archipelago principalities and strait ports.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 10,
+      "corpora": {
+        "han_imperial_places": 0.65,
+        "khmer_se_asia_places": 0.35
+      }
+    },
+    "beryl_isles_khmer": {
+      "label": "The Beryl Isles — Outer Khmer Temple-Quays & Islands",
+      "description": "Khmer/SE Asian maritime phonetic layer for older island seats, temple-quays, and outer archipelagos.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 11,
+      "corpora": {
+        "khmer_se_asia_places": 1.0
+      }
+    },
+    "breakaways": {
+      "label": "The Breakaways — Mid-Ocean Staging Ports & Isles",
+      "description": "Cold rocky North Atlantic staging harbors and fishing stations halfway across the Crossing.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 11,
+      "corpora": {
+        "north_atlantic_islands": 0.7,
+        "anglo_scots_places": 0.3
+      }
+    },
+    "sluicers": {
+      "label": "The Sluicers — Caucasus / Central Asian Homelands & Holds",
+      "description": "Extant subterranean-engineers' proper Old-Country names, highland holds, and clan seats.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 10,
+      "corpora": {
+        "caucasus_central_asia_places": 1.0
+      }
+    },
+    "sun_main_redreach": {
+      "label": "The Sun Main & Redreach — Arid Southern Ports & Polities",
+      "description": "Warm, dry southern trade ports, ochre-coast crossroads, and caravan basins.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 10,
+      "corpora": {
+        "arid_southern_places": 1.0
+      }
+    },
+    "fernland": {
+      "label": "Fernland — Tropical Coast & River-Delta Ports",
+      "description": "Lush green canopy-island ports, mangrove estuaries, and river-mouth settlements.",
+      "order": 2,
+      "min_len": 5,
+      "max_len": 10,
+      "corpora": {
+        "tropical_fern_places": 0.75,
+        "spanish_iberian_places": 0.25
+      }
+    }
+  }
+}
