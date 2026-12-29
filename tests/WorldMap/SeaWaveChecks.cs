@@ -171,6 +171,26 @@ internal static class SeaWaveChecks
         Check.That(coast.ShareAt(96, 80) == 0f && coast.BedAt(96, 80) > 0f,
             $"deep elevated lake touching window border stays share=0 and positive bed ({coast.ShareAt(96, 80):F2}, bed={coast.BedAt(96, 80):F1})");
 
+        // 4b. Common sea-vs-flood ownership rule (OceanCoast.EffectiveSeaShare, #12715 R12715-1):
+        //     FindSea gives dry coastal beaches (0 <= bed < RunsUp) share == 1 for wave run-up,
+        //     but a winning flood or raised inland surface owns the column (effective share == 0) until recession.
+        Check.That(coast.ShareAt(10, -40) >= 0.99f && coast.BedAt(10, -40) > 0f,
+            $"dry coastal bank at x=10 carries full static beach run-up share ({coast.ShareAt(10, -40):F2}, bed={coast.BedAt(10, -40):F2})");
+        Check.Equal(1f, OceanCoast.EffectiveSeaShare(1f, WaterBody.Sea, WaterRules.SeaSurface, 0.5, frozen: false),
+            "open sea keeps full ocean ownership");
+        Check.Equal(0.65f, OceanCoast.EffectiveSeaShare(0.65f, WaterBody.River, WaterRules.SeaSurface, 1.0, frozen: false),
+            "sea-level river mouth keeps smooth ocean share blending");
+        Check.Equal(0f, OceanCoast.EffectiveSeaShare(1f, WaterBody.River, 3.5, 2.5, frozen: false),
+            "flooded full-share coastal bank (Y=2.5, flood=3.5) yields to flood (share=0, R12715-1)");
+        Check.Equal(0f, OceanCoast.EffectiveSeaShare(1f, WaterBody.River, 2.08, 2.05, frozen: false),
+            "shallow flood on dry coastal bank above calm sea yields to flood (share=0, R12715-1)");
+        Check.Equal(0f, OceanCoast.EffectiveSeaShare(1f, WaterBody.River, 3.5, 1.0, frozen: false),
+            "raised flood over wet coastal seabed yields to flood rather than sea level (share=0, R12715-1)");
+        Check.Equal(0f, OceanCoast.EffectiveSeaShare(1f, WaterBody.Lake, 12.0, 0.0, frozen: false),
+            "elevated lake yields to inland surface (share=0, R12715-1)");
+        Check.Equal(0f, OceanCoast.EffectiveSeaShare(1f, WaterBody.Sea, WaterRules.SeaSurface, 0.5, frozen: true),
+            "frozen ice never yields to liquid ocean");
+
         // 5. Window planning: regional world is whole-world; continent snaps to 256 m and recenters past 512 m.
         CoastWindow regional = OceanCoast.PlanWindow(4096, 300, -500, 1664);
         Check.That(regional.WholeWorld && regional.CornerX == -2048 && regional.CornerZ == -2048 && regional.Width == 513

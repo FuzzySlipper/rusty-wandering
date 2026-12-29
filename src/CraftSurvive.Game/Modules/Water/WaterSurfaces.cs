@@ -70,7 +70,7 @@ internal sealed class WaterSurfaces : IDisposable
 
     /// <summary>A drawn tile; its ice, if any, as triangles over vertices relative to the corner.</summary>
     private sealed record Tile(ulong Id, MeshResource Mesh, Appearance Look, Vector3 Corner, int Quads, int IceQuads, Vector3[] IceVertices, Triangle[] IceTriangles,
-        int RibbonQuads = 0, int CoveredCells = 0, int Strips = 0);
+        int RibbonQuads = 0, int CoveredCells = 0, int Strips = 0, float MinY = float.NaN, float MaxY = float.NaN);
 
     /// <param name="ice">The ice's look (#11276), shared with the caves and the far field: frozen cells draw as its lake sheet.</param>
     /// <param name="seaShare">Returns the Engine sea's share (0..1) at a world coordinate when <c>engine.Ocean</c> is active (#12715); null or 0 draws calm sea here.</param>
@@ -94,6 +94,28 @@ internal sealed class WaterSurfaces : IDisposable
     internal AppearanceFact[] Facts => [.. tiles.Values.OfType<Tile>().Select(tile =>
         new AppearanceFact(tile.Id, false, 0, new Transform(frame.ToLocal(tile.Corner.X, tile.Corner.Y, tile.Corner.Z), Quaternion.Identity, Vector3.One),
             tile.Look, true, RenderLayer.Scene, ShadowCasting.None))];
+
+    /// <summary>Min and max drawn vertex elevations across active near-water tiles, or null when no tiles are drawn.</summary>
+    internal (float MinY, float MaxY)? DrawnElevationRange()
+    {
+        float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+        foreach (Tile tile in tiles.Values.OfType<Tile>())
+        {
+            if (float.IsFinite(tile.MinY)) minY = MathF.Min(minY, tile.MinY);
+            if (float.IsFinite(tile.MaxY)) maxY = MathF.Max(maxY, tile.MaxY);
+        }
+
+        return float.IsFinite(minY) ? (minY, maxY) : null;
+    }
+
+    /// <summary>Min and max drawn vertex elevations of the near-water tile containing (<paramref name="worldX"/>, <paramref name="worldZ"/>), or null when that tile draws no mesh.</summary>
+    internal (float MinY, float MaxY)? DrawnElevationRangeAt(double worldX, double worldZ)
+    {
+        (long X, long Z) key = ((long)Math.Floor(worldX / TileMetres), (long)Math.Floor(worldZ / TileMetres));
+        return tiles.TryGetValue(key, out Tile? tile) && tile is not null && float.IsFinite(tile.MinY)
+            ? (tile.MinY, tile.MaxY)
+            : null;
+    }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
         $"waterTiles={tiles.Count} drawn={tiles.Values.Count(t => t is not null)} quads={tiles.Values.OfType<Tile>().Sum(t => t.Quads)} ribbons={(ribbons ? "on" : "off")} strips={tiles.Values.OfType<Tile>().Sum(t => t.Strips)} ribbonQuads={tiles.Values.OfType<Tile>().Sum(t => t.RibbonQuads)} coveredCells={tiles.Values.OfType<Tile>().Sum(t => t.CoveredCells)} iceQuads={tiles.Values.OfType<Tile>().Sum(t => t.IceQuads)} built={built} refreshed={refreshed} sunkCorners={sunkCorners} retired={retired} stale={sampled.Values.Count(s => s.Staged && s.Revision != revision)} outer={outerMetres:F0} radiusTiles={TileRadius(outerMetres)} visual={visual?.Mode ?? "flow"} {flowStudy.Readout()}");
@@ -313,8 +335,10 @@ internal sealed class WaterSurfaces : IDisposable
     /// <summary>Two currents closer than this (m/s) draw the same on a ribbon.</summary>
     private const double CurrentResolution = 0.01;
 
-    /// <summary>What a sample draws, for a tile's signature: its top to a resolution, and its ice; nothing where it is dry.</summary>
-    private static long Drawn(WaterSample sample) => sample.Wet ? ((long)Math.Round(sample.Top / TopResolution) * 2) + (sample.Ice ? 1 : 0) : long.MinValue;
+    /// <summary>What a sample draws, for a tile's signature: its top to a resolution, its ice, and its water body; nothing where it is dry.</summary>
+    private static long Drawn(WaterSample sample) => sample.Wet
+        ? ((((long)Math.Round(sample.Top / TopResolution) * 2) + (sample.Ice ? 1 : 0)) * 4) + (int)sample.Body
+        : long.MinValue;
 
     private const int Side = Cells + 1;
 
@@ -389,8 +413,9 @@ internal sealed class WaterSurfaces : IDisposable
         WaterSample[] samples = sampledTile.Samples;
         if (!sampledTile.AnyWet) return null;
 
-        // Where engine.Ocean draws the sea (share >= 1 on liquid water), omit sea quads here to avoid z-fighting;
-        // at river mouths (0.9 < share < 1), dip the river surface smoothly under the ocean's waves (#12715).
+        // Where engine.Ocean owns the sea (effective share >= 1 after respecting winning floods and raised inland
+        // surfaces via OceanCoast.EffectiveSeaShare), omit sea quads here to avoid z-fighting; at river mouths
+        // (0.9 < effective share < 1), dip the river surface smoothly under the ocean's waves (#12715, R12715-1).
         float[] share = new float[side * side];
         bool[] seaCovered = new bool[side * side];
         bool[] drawnWet = new bool[side * side];
@@ -401,7 +426,13 @@ internal sealed class WaterSurfaces : IDisposable
             for (int i = 0; i < side; i++)
             {
                 int v = (j * side) + i;
-                float s = seaShare(x0 + (i * Step), z0 + (j * Step));
+                float raw = seaShare(x0 + (i * Step), z0 + (j * Step));
+                float s = OceanCoast.EffectiveSeaShare(
+                    raw,
+                    samples[v].Body,
+                    samples[v].Top,
+                    samples[v].Bed + TerrainConstants.GroundTopFace,
+                    samples[v].Ice);
                 share[v] = s;
                 seaCovered[v] = samples[v].Wet && !samples[v].Ice && s >= 1f;
                 drawnWet[v] = samples[v].Wet && !seaCovered[v];
@@ -527,11 +558,19 @@ internal sealed class WaterSurfaces : IDisposable
             (iceVertices, iceTriangles) = Collision(positions, iceIndices);
         }
 
+        float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+        for (int p = 0; p < positions.Count; p++)
+        {
+            float py = positions[p].Y;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+        }
+
         MeshResource mesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(positions.ToArray(), normals.ToArray(), uvs.ToArray(),
             colours.ToArray(), indices.Concat(iceIndices).ToArray(), groups.ToArray(), bindings.ToArray()));
         built++;
         return new(NextId(), mesh, engine.Graphics.CreateMeshAppearance(mesh), new(x0, 0, z0), latticeQuads + ribbonQuads, iceIndices.Count / 6, iceVertices, iceTriangles,
-            ribbonQuads, coveredCells, sampledTile.Streams.Strips.Length);
+            ribbonQuads, coveredCells, sampledTile.Streams.Strips.Length, minY, maxY);
     }
 
     private const ushort WaterSlot = 0, IceSlot = 1;

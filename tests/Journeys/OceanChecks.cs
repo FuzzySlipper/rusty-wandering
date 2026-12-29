@@ -43,6 +43,7 @@ internal static class OceanChecks
             host.Call(real =>
             {
                 CheckLiveOceanCoastSamplingRebaseAndFallback(real);
+                CheckCoastalBankFloodAndRecession(real);
                 CheckStreamingCoastWindowInlandToCoast(real);
                 CheckOceanRefusalGracefulFallback(real);
                 CheckDayNightSkyNativeOceanUnderwater(real);
@@ -192,6 +193,136 @@ internal static class OceanChecks
         Check.That(terrain.Ocean.IsActive && terrain.Ocean.IsShown, "SeaWavesEnabled=true restores engine.Ocean");
         for (int i = 0; i < 40; i++) terrain.SynchronizeAround(new VoxelAddress((long)SeaX, 3, (long)SeaZ));
         Check.Equal(0, terrain.WaterFacts.Length, "re-enabling engine.Ocean clears calm sea quads again");
+    }
+
+    /// <summary>
+    /// Regression check for R12715-1: a full-share coastal bank (above calm sea within <see cref="OceanCoast.RunsUp"/>)
+    /// and adjacent coastal shallow must flood visibly at their staged flood level in near water, far field, and WaveState,
+    /// then return cleanly to <c>engine.Ocean</c> coverage after recession.
+    /// </summary>
+    private static void CheckCoastalBankFloodAndRecession(IEngineContext engine)
+    {
+        WorldMap map = CreateCoastalMapWithLake();
+        WorldFrame frame = new();
+        ProductStore store = new(engine);
+        ProductUiPublisher ui = new(engine);
+        ProductContent content = BuildContent(engine);
+        using TerrainWorld terrain = new(engine, content, map.Configuration, frame, store, ui, map);
+        terrain.Start();
+
+        // Find a real dry coastal bank column (2.2 <= drawnGround <= 3.0) that FindSea gave full static share == 1,
+        // and an adjacent wet coastal shallow column (drawnGround < 1.8, ocean wet, share == 1).
+        double bankX = double.NaN, bankDrawn = double.NaN;
+        double shallowX = double.NaN;
+        for (int x = -140; x <= 40; x++)
+        {
+            double drawn = terrain.Recipe.ContinuousHeightAt(x, 0) + TerrainConstants.GroundTopFace;
+            float share = terrain.Ocean.ShareAt(x, 0);
+            if (double.IsNaN(shallowX) && drawn < WaterRules.SeaSurface - 0.3 && share >= 0.99f)
+                shallowX = x;
+            if (double.IsNaN(bankX) && drawn >= WaterRules.SeaSurface + 0.25 && drawn <= WaterRules.SeaSurface + 1.0 && share >= 0.99f)
+            {
+                bankX = x;
+                bankDrawn = drawn;
+            }
+        }
+
+        Check.That(!double.IsNaN(bankX) && !double.IsNaN(shallowX),
+            $"found full-share coastal bank (x={bankX:F0}, drawn={bankDrawn:F2}) and wet coastal shallow (x={shallowX:F0}, R12715-1)");
+        terrain.Sea.HeldWind = 4;
+        terrain.AdvanceSea(0.1, 0, 0.2, Vector2.UnitX, new Vector3((float)bankX, 4f, 0f));
+
+        // 1. Before flood: near WaterSurfaces omits ocean & dry bank on the coastal bank tile; FarField keeps bank dry and sea omitted for engine.Ocean.
+        void SyncAllTiles()
+        {
+            for (int i = 0; i < 160; i++)
+            {
+                terrain.SynchronizeAround(new VoxelAddress((long)bankX, 4, 0));
+                string r = terrain.WaterReadout();
+                if (r.Contains("waterTiles=25 ", StringComparison.Ordinal) && r.Contains("stale=0 ", StringComparison.Ordinal))
+                    break;
+            }
+        }
+
+        SyncAllTiles();
+        int baselineTiles = terrain.WaterFacts.Length;
+        Check.That(terrain.WaterTileElevationRangeAt(bankX, 0) is null && terrain.WaterTileElevationRangeAt(shallowX, 0) is null,
+            $"before flood, coastal bank and shallow tiles draw no near-water mesh under engine.Ocean ({terrain.WaterReadout()}, R12715-1)");
+        var farBankBefore = terrain.SampleFarWaterColumn(bankX, 0);
+        var farShallowBefore = terrain.SampleFarWaterColumn(shallowX, 0);
+        Check.That(farBankBefore is { } fb0 && fb0.WaterTop <= fb0.Ground && !fb0.OceanSea,
+            $"FarField sees calm dry coastal bank before flood (ground={farBankBefore?.Ground:F2}, top={farBankBefore?.WaterTop:F2}, R12715-1)");
+        Check.That(farShallowBefore is { } fs0 && fs0.OceanSea && double.IsNegativeInfinity(fs0.WaterTop),
+            $"FarField omits calm coastal shallow for engine.Ocean before flood (oceanSea={farShallowBefore?.OceanSea}, R12715-1)");
+
+        // 2. Flood the coastal bank and adjacent shallow to FloodLevel = 3.5 (> bank ~2.5 and calm sea 2.0).
+        const double FloodLevel = 3.5d;
+        double minX = Math.Min(shallowX, bankX) - 48d;
+        double maxX = Math.Max(shallowX, bankX) + 48d;
+        CoastalFloodStage floodStage = new(minX, maxX, -48d, 48d) { FloodLevel = FloodLevel };
+        WaterBounds floodBounds = new(minX, -48d, maxX, 48d);
+        terrain.Water.Stages = floodStage;
+        terrain.RefreshWater([floodBounds]);
+
+        WaterSample bankFlood = terrain.Water.Sample(bankX, 0);
+        Check.That(bankFlood.Wet && bankFlood.Body == WaterBody.River && Math.Abs(bankFlood.Top - FloodLevel) < 1e-6,
+            $"WaterModel.Sample returns winning river flood at {FloodLevel:F1} m on coastal bank (wet={bankFlood.Wet}, body={bankFlood.Body}, top={bankFlood.Top:F2}, R12715-1)");
+
+        // Near water: WaterSurfaces MUST visibly draw the flooded coastal bank at ~3.5 m!
+        SyncAllTiles();
+        (float MinY, float MaxY)? bankTileRange = terrain.WaterTileElevationRangeAt(bankX, 0);
+        Check.That(terrain.WaterFacts.Length > baselineTiles && bankTileRange is { } range && MathF.Abs(range.MaxY - (float)FloodLevel) < 0.05f,
+            $"WaterSurfaces draws coastal bank flood visibly at staged {FloodLevel:F1} m (tiles={terrain.WaterFacts.Length}, bankTile={bankTileRange?.MinY:F2}..{bankTileRange?.MaxY:F2}, R12715-1)");
+
+        // Far field: FarField MUST keep winning FloodLevel=3.5 on both bank and flooded coastal shallow!
+        var farBankFlood = terrain.SampleFarWaterColumn(bankX, 0);
+        var farShallowFlood = terrain.SampleFarWaterColumn(shallowX, 0);
+        Check.That(farBankFlood is { } fb1 && !fb1.OceanSea && Math.Abs(fb1.WaterTop - FloodLevel) < 1e-4,
+            $"FarField retains winning flood at {FloodLevel:F1} m on full-share coastal bank (top={farBankFlood?.WaterTop:F2}, oceanSea={farBankFlood?.OceanSea}, R12715-1)");
+        Check.That(farShallowFlood is { } fs1 && !fs1.OceanSea && Math.Abs(fs1.WaterTop - FloodLevel) < 1e-4,
+            $"FarField retains winning flood at {FloodLevel:F1} m on coastal shallow (top={farShallowFlood?.WaterTop:F2}, oceanSea={farShallowFlood?.OceanSea}, R12715-1)");
+
+        // WaveState & PlayerWaterProbe: never drag the 3.5 m flood down to sea level 2.0 on bank OR wet coastal shallow!
+        (double bankLift, _, _, float bankShare) = terrain.WaveState(bankX, FloodLevel, 0, bankFlood);
+        Check.That(bankLift == 0d && bankShare == 0f,
+            $"WaveState keeps full-share bank flood at staged level with share=0 (lift={bankLift:F2}, share={bankShare:F2}, R12715-1)");
+
+        WaterSample shallowFlood = terrain.Water.Sample(shallowX, 0);
+        WorldOceanSample shallowOcean = terrain.Ocean.SampleAt(shallowX, WaterRules.SeaSurface, 0);
+        Check.That(shallowOcean.Active && shallowOcean.Wet && shallowOcean.Share >= 0.99f,
+            $"ocean is actively wet on coastal shallow (wet={shallowOcean.Wet}, y={shallowOcean.SurfaceWorldY:F2}, share={shallowOcean.Share:F2})");
+        (double shallowLift, _, _, float shallowShare) = terrain.WaveState(shallowX, FloodLevel, 0, shallowFlood);
+        Check.That(shallowLift == 0d && shallowShare == 0f && Math.Abs((shallowFlood.Top + shallowLift) - FloodLevel) < 1e-6,
+            $"WaveState does not replace raised {FloodLevel:F1} m flood with sea level on wet coastal shallow (lift={shallowLift:F2}, share={shallowShare:F2}, R12715-1)");
+
+        PlayerWaterProbe probe = new(engine);
+        PlayerWorldPosition wadingBank = PlayerWorldPosition.FromWorld(bankX, bankDrawn + 0.1 + PlayerBody.EyeOffset(CharacterStance.Standing), 0);
+        bool inFlood = probe.TrySwim(terrain.Session, wadingBank, frame.ToLocal((float)wadingBank.WorldX, (float)wadingBank.WorldY, (float)wadingBank.WorldZ),
+            CharacterStance.Standing, out _, terrain.Water, terrain.WaveState);
+        Check.That(inFlood && Math.Abs(probe.LastCheck.Surface - FloodLevel) < 0.01 && probe.LastOceanShare == 0f,
+            $"player wading in flooded coastal bank gets staged flood surface {FloodLevel:F1} m and oceanShare=0 (inWater={inFlood}, surface={probe.LastCheck.Surface:F2}, share={probe.LastOceanShare:F2}, R12715-1)");
+
+        // 3. After flood recedes: coastal bank & shallow tiles retire their flood meshes and return to engine.Ocean coverage!
+        floodStage.FloodLevel = null;
+        terrain.RefreshWater([floodBounds]);
+        SyncAllTiles();
+        Check.That(terrain.WaterTileElevationRangeAt(bankX, 0) is null
+            && terrain.WaterTileElevationRangeAt(shallowX, 0) is null
+            && terrain.WaterFacts.Length == baselineTiles,
+            $"after flood recession, WaterSurfaces clears flood mesh and returns to engine.Ocean coverage (tiles={terrain.WaterFacts.Length}, baseline={baselineTiles}, {terrain.WaterReadout()}, R12715-1)");
+        var farBankAfter = terrain.SampleFarWaterColumn(bankX, 0);
+        var farShallowAfter = terrain.SampleFarWaterColumn(shallowX, 0);
+        Check.That(farBankAfter is { } fb2 && fb2.WaterTop <= fb2.Ground && !fb2.OceanSea,
+            $"FarField returns coastal bank to dry ground after recession (top={farBankAfter?.WaterTop:F2}, R12715-1)");
+        Check.That(farShallowAfter is { } fs2 && fs2.OceanSea && double.IsNegativeInfinity(fs2.WaterTop),
+            $"FarField returns coastal shallow to engine.Ocean coverage after recession (oceanSea={farShallowAfter?.OceanSea}, R12715-1)");
+
+        WaterSample shallowAfter = terrain.Water.Sample(shallowX, 0);
+        (_, _, _, float shallowShareAfter) = terrain.WaveState(shallowX, shallowAfter.Top, 0, shallowAfter);
+        Check.That(shallowAfter.Body == WaterBody.Sea && shallowShareAfter >= 0.99f,
+            $"coastal shallow returns to full engine.Ocean wave coverage after recession (body={shallowAfter.Body}, share={shallowShareAfter:F2}, R12715-1)");
+
+        terrain.Water.Stages = null;
     }
 
     private static void CheckStreamingCoastWindowInlandToCoast(IEngineContext engine)
@@ -358,6 +489,16 @@ internal static class OceanChecks
     {
         public ReachStage? At(int reach) => null;
         public bool LakeIce(Lake lake) => lake.Id == lakeId;
+    }
+
+    private sealed class CoastalFloodStage(double minX, double maxX, double minZ, double maxZ) : IWaterStage
+    {
+        internal double? FloodLevel { get; set; }
+        public ReachStage? At(int reach) => null;
+        public bool LakeIce(Lake lake) => false;
+        public bool Floodable(double x, double z) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+        public (double Level, int Reach)? FloodAt(double x, double z) =>
+            FloodLevel is double level && Floodable(x, z) ? (level, 1) : null;
     }
 }
 

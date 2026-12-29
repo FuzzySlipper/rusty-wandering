@@ -168,6 +168,28 @@ internal sealed class OceanCoast
     internal static float MouthDip(float share) =>
         share <= MouthDipStartShare ? 0f : MouthDipMetres * (float)Ease(MouthDipStartShare, 1.0d, share);
 
+    /// <summary>
+    /// Common sea-vs-inland ownership rule (#12715 R12715-1): returns how much of the liquid water at one column
+    /// belongs to <c>engine.Ocean</c> (0..1) after respecting any winning overbank flood or raised inland surface.
+    /// <para>
+    /// <see cref="FindSea"/> assigns full static share onto dry coastal beaches (<c>0 &lt;= bed &lt; RunsUp</c>) so ocean
+    /// waves can run up the shore. When an overbank flood, raised river stage, or elevated lake stands above the
+    /// river-mouth sea allowance (or wins on a coastal bank at or above calm sea level), the raised inland surface
+    /// owns the column (<c>0</c>) so <see cref="WaterSurfaces"/>, <see cref="FarField"/>, and
+    /// <see cref="TerrainWorld.WaveState"/> never omit, dip, or replace it with sea level. Once the flood recedes,
+    /// normal sea and mouth coverage resumes.
+    /// </para>
+    /// </summary>
+    internal static float EffectiveSeaShare(float rawShare, WaterBody body, double waterTop, double drawnGround, bool frozen)
+    {
+        if (frozen || rawShare <= 0f || body == WaterBody.None) return 0f;
+        if (body == WaterBody.Sea) return rawShare;
+        if (waterTop > WaterRules.SeaSurface + RiverMouthLevelAllowance) return 0f;
+        if (body == WaterBody.Lake && waterTop > WaterRules.SeaSurface) return 0f;
+        if (drawnGround >= WaterRules.SeaSurface && waterTop > WaterRules.SeaSurface) return 0f;
+        return rawShare;
+    }
+
     /// <summary>Builds a coast grid for a live <see cref="TerrainRecipe"/> over <paramref name="window"/>.</summary>
     internal static OceanCoast Build(TerrainRecipe recipe, CoastWindow window)
     {

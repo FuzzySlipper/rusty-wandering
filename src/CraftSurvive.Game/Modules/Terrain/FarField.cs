@@ -278,6 +278,10 @@ internal sealed class FarField : IDisposable
     /// <summary>Invalidates every tile in the current ring (e.g. when <c>engine.Ocean</c> activates or falls back to calm sea, #12715).</summary>
     internal void InvalidateAll() => InvalidateAround(focus, (radiusChunks + 1) * (double)ChunkMetres);
 
+    /// <summary>Evaluates one world column through the live far-field water ownership rules (used by regression tests, #12715 R12715-1).</summary>
+    internal (double Ground, double WaterTop, bool OceanSea, bool Frozen) SampleWaterColumn(double x, double z) =>
+        sampler.SampleColumnWater(x, z);
+
     private void InvalidateAround((double X, double Z) centre, double extent)
     {
         if (heightfield is null || double.IsNaN(centre.X)) return;
@@ -303,6 +307,81 @@ internal sealed class FarField : IDisposable
         {
             get => Volatile.Read(ref frame);
             set => Volatile.Write(ref frame, value);
+        }
+
+        internal (double Ground, double WaterTop, bool OceanSea, bool Frozen) SampleColumnWater(double x, double z)
+        {
+            if (Math.Abs(x) > recipe.Radius || Math.Abs(z) > recipe.Radius)
+                return (double.NaN, double.NegativeInfinity, false, false);
+            double drawnGround = recipe.ContinuousHeightAt((long)Math.Floor(x), (long)Math.Floor(z)) + FarGround.GroundTopFace;
+            MapSample geo = recipe.Geography(x, z);
+            (double top, bool isOceanSea, bool isFrozen) = ResolveColumnWater(x, z, drawnGround, geo, inNearSquare: false);
+            return (drawnGround, top, isOceanSea, isFrozen);
+        }
+
+        private (double WaterTop, bool OceanSea, bool Frozen) ResolveColumnWater(double x, double z, double drawnGround, MapSample geo, bool inNearSquare)
+        {
+            if (inNearSquare) return (double.NegativeInfinity, false, false);
+            double usualTop = FarGround.WaterTop(geo);
+            double floodTop = waters.FloodLevel(x, z);
+            bool flooded = floodTop > drawnGround && floodTop > usualTop;
+            double top = Math.Max(usualTop, floodTop);
+            bool isFrozen = false;
+            WaterBody body = WaterBody.None;
+
+            // The stage's ice and dry beds (#9878): a dry bed draws as ground, frozen water as ice;
+            // frozen water is never overwritten by an overbank flood, matching WaterModel.Sample.
+            if (top > drawnGround)
+            {
+                (bool ice, bool dry) = waters.State(geo, x, z);
+                if (usualTop > drawnGround && ice)
+                {
+                    top = usualTop;
+                    isFrozen = true;
+                    flooded = false;
+                    body = WaterRules.Body(geo, drawnGround - FarGround.GroundTopFace);
+                }
+                else if (flooded)
+                {
+                    body = WaterBody.River;
+                }
+                else if (dry)
+                {
+                    top = double.NegativeInfinity;
+                }
+                else
+                {
+                    body = WaterRules.Body(geo, drawnGround - FarGround.GroundTopFace);
+                }
+            }
+
+            // A stream the near water draws as a ribbon (#10191) is too narrow for the far cells: its deepest water met
+            // a vertex here and there and drew as separate squares (#11387), so it is left out of the far field.
+            if (!flooded && geo.InRiver && top > drawnGround && top == geo.RiverSurface
+                && waters.ReachWidth(geo.RiverReach) < Water.StreamRibbons.WidestMetres)
+            {
+                top = double.NegativeInfinity;
+                body = WaterBody.None;
+            }
+
+            // Where engine.Ocean owns the sea (#12715, R12715-1), apply the common EffectiveSeaShare rule so winning
+            // floods and raised inland surfaces on coastal banks stay visible instead of being hidden or dipped.
+            bool isOceanSea = false;
+            if (seaShare is not null && !isFrozen && top > drawnGround)
+            {
+                float share = Water.OceanCoast.EffectiveSeaShare(seaShare(x, z), body, top, drawnGround, isFrozen);
+                if (share >= 1f)
+                {
+                    isOceanSea = true;
+                    top = double.NegativeInfinity;
+                }
+                else if (share > Water.OceanCoast.MouthDipStartShare)
+                {
+                    top -= Water.OceanCoast.MouthDip(share);
+                }
+            }
+
+            return (top, isOceanSea, isFrozen);
         }
 
         public void Sample(HeightfieldTileRequest tile, HeightfieldTileSamples samples)
@@ -334,35 +413,7 @@ internal sealed class FarField : IDisposable
                 // Inside the near water's square the near surfaces draw the water (#9877): here only the bed.
                 // A flood (#9880) stands over its floodplain beyond the near square as well.
                 inNear[at] = !double.IsNaN(now.SinkCentre.X) && Water.NearWaterSquare.CoversInside(now.SinkCentre, now.Outer, x, z);
-                waterTop[at] = inNear[at] ? double.NegativeInfinity : Math.Max(FarGround.WaterTop(geography[at]), waters.FloodLevel(x, z));
-                // The stage's ice and dry beds (#9878): a dry bed draws as ground, frozen water as ice.
-                if (waterTop[at] > ground[at])
-                {
-                    (bool ice, bool dry) = waters.State(geography[at], x, z);
-                    if (dry) waterTop[at] = double.NegativeInfinity;
-                    frozen[at] = ice;
-                }
-
-                // A stream the near water draws as a ribbon (#10191) is too narrow for the far cells: its deepest water met
-                // a vertex here and there and drew as separate squares (#11387), so it is left out of the far field.
-                if (geography[at].InRiver && waterTop[at] > ground[at] && waterTop[at] == geography[at].RiverSurface
-                    && waters.ReachWidth(geography[at].RiverReach) < Water.StreamRibbons.WidestMetres) waterTop[at] = double.NegativeInfinity;
-
-                // Where engine.Ocean owns the sea (#12715), omit heightfield sea water (share >= 1) and dip river mouths
-                // smoothly under the sea so there is no z-fighting or step where rivers meet the ocean.
-                if (seaShare is not null && !frozen[at] && waterTop[at] > ground[at])
-                {
-                    float share = seaShare(x, z);
-                    if (share >= 1f)
-                    {
-                        oceanSea[at] = true;
-                        waterTop[at] = double.NegativeInfinity;
-                    }
-                    else if (share > Water.OceanCoast.MouthDipStartShare)
-                    {
-                        waterTop[at] -= Water.OceanCoast.MouthDip(share);
-                    }
-                }
+                (waterTop[at], oceanSea[at], frozen[at]) = ResolveColumnWater(x, z, ground[at], geography[at], inNear[at]);
             }
 
             bool[] traced = new bool[span * span];
@@ -374,7 +425,12 @@ internal sealed class FarField : IDisposable
                 {
                     int at = At(i, j);
                     if (!traced[at] || frozen[at]) continue;
-                    float share = seaShare(tile.SampleX(i), tile.SampleZ(j));
+                    float share = Water.OceanCoast.EffectiveSeaShare(
+                        seaShare(tile.SampleX(i), tile.SampleZ(j)),
+                        WaterBody.River,
+                        waterTop[at],
+                        ground[at],
+                        frozen[at]);
                     if (share >= 1f)
                     {
                         oceanSea[at] = true;

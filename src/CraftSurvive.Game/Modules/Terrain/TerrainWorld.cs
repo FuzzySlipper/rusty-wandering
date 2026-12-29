@@ -289,21 +289,38 @@ internal sealed class TerrainWorld : IDisposable
     }
 
     /// <summary>
-    /// Blends the rest water sample with <see cref="Ocean"/> where <c>engine.Ocean</c> owns a share of the water (#12715):
+    /// Blends the rest water sample with <see cref="Ocean"/> where <c>engine.Ocean</c> owns a share of the water (#12715, R12715-1):
     /// returns wave lift above rest level, blended horizontal current (ocean orbital carry + river flow), and ocean share.
-    /// Frozen ice, inland lakes/rivers, and fallback calm sea keep zero lift and their rest current.
+    /// Frozen ice, winning overbank floods, raised inland surfaces, and fallback calm sea keep zero lift and their rest current.
     /// </summary>
     internal (double Lift, double CurrentX, double CurrentZ, float OceanShare) WaveState(double x, double y, double z, Water.WaterSample sample)
     {
-        if (sample.Ice || !Ocean.IsActive) return (0d, sample.CurrentX, sample.CurrentZ, 0f);
+        if (sample.Ice || !sample.Wet || !Ocean.IsActive) return (0d, sample.CurrentX, sample.CurrentZ, 0f);
         Water.WorldOceanSample ocean = Ocean.SampleAt(x, y, z);
         if (!ocean.Active || !ocean.Wet || ocean.Share <= 0f) return (0d, sample.CurrentX, sample.CurrentZ, 0f);
-        float share = ocean.Share;
+        float share = Modules.Water.OceanCoast.EffectiveSeaShare(
+            ocean.Share,
+            sample.Body,
+            sample.Top,
+            sample.Bed + TerrainConstants.GroundTopFace,
+            sample.Ice);
+        if (share <= 0f) return (0d, sample.CurrentX, sample.CurrentZ, 0f);
         double lift = (ocean.SurfaceWorldY - sample.Top) * share;
         double currentX = (sample.CurrentX * (1d - share)) + (ocean.Velocity.X * share);
         double currentZ = (sample.CurrentZ * (1d - share)) + (ocean.Velocity.Z * share);
         return (lift, currentX, currentZ, share);
     }
+
+    /// <summary>Min and max drawn vertex elevations across active near-water tiles, or null when no tiles are drawn.</summary>
+    internal (float MinY, float MaxY)? WaterElevationRange() => waterSurfaces.DrawnElevationRange();
+
+    /// <summary>Min and max drawn vertex elevations of the near-water tile containing (<paramref name="worldX"/>, <paramref name="worldZ"/>), or null when that tile draws no mesh.</summary>
+    internal (float MinY, float MaxY)? WaterTileElevationRangeAt(double worldX, double worldZ) =>
+        waterSurfaces.DrawnElevationRangeAt(worldX, worldZ);
+
+    /// <summary>Evaluates one column through the live far-field water ownership rules (for tests, #12715 R12715-1).</summary>
+    internal (double Ground, double WaterTop, bool OceanSea, bool Frozen)? SampleFarWaterColumn(double x, double z) =>
+        farField?.SampleWaterColumn(x, z);
 
     /// <summary>How far the Engine's sea stands over the water's rest level at a point now (#9902, #12715), given its sample.</summary>
     internal double WaveLift(double x, double z, Water.WaterSample sample) => WaveState(x, sample.Top, z, sample).Lift;
