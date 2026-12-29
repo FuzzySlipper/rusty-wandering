@@ -45,9 +45,13 @@ topics:
     parent: globe
     overview: wiki/globe/halden.md
   - name: beryl-isles
-    description: The Beryl Isles — Khmer/Han maritime hegemon, Liujing, and Treasure Fleets
+    description: The Beryl Isles — Khmer-architecture / Han human maritime hegemon, Liujing, and Treasure Fleets
     parent: globe
     overview: wiki/globe/beryl-isles.md
+  - name: sun-main
+    description: The Sun Main — arid southern continent of prosperous, disconnected coastal city-states
+    parent: globe
+    overview: wiki/globe/sun-main.md
   - name: leeward-march
     description: The Leeward March (the Lee) — 1820-1865 pre-rail North American frontier peninsula
     parent: world

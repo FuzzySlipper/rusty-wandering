@@ -4,10 +4,10 @@ title: Outer Lands, Straits & Hazards
 type: region
 status: active
 topic: globe
-aliases: [The Great Wrack, The Wrack, The Divide, The Breakaways, The Cinder Chain, The Sun Main, Cape Clear, Redreach, Fernland]
+aliases: [The Great Wrack, The Wrack, The Divide, The Breakaways, The Cinder Chain, Redreach, Fernland]
 tags: [canon, globe, naming]
-summary: The wider landmasses and ocean features framing the globe — the Great Wrack, the Divide, the Breakaways, the Cinder Chain, the Sun Main, Redreach, and Fernland.
-related: [globe-overview, halden, beryl-isles, leeward-march, frontier-threats-and-cultivation]
+summary: The wider landmasses and ocean features framing the globe — the Great Wrack, the Divide, the Breakaways, the Cinder Chain, Redreach, and Fernland.
+related: [globe-overview, halden, beryl-isles, sun-main, leeward-march, frontier-threats-and-cultivation]
 pinned: false
 updated: 2026-12-28
 ---
@@ -30,8 +30,8 @@ Beyond [[halden|Halden]], [[beryl-isles|the Beryl Isles]], and [[leeward-march|t
 
 ## Southern & western horizons
 
-- **The Sun Main & Cape Clear:** A vast, east–west arid southern continent with a green southern rim, mirroring the Great Wrack so the globe does not read as Eurasia and Africa. **Cape Clear**, its eastern turning point, marks the landmark bend on the 150-day [[globe-overview|Pale Sea]] voyage from western Halden to **Liujing**.
+- **[[sun-main|The Sun Main & Cape Clear]]:** A vast, east–west arid southern continent of disconnected, prosperous coastal city-states (now documented on its own overview page, [[sun-main]], with appearance and dress cues on [[sun-main-peoples]]).
 - **Redreach:** A large arid/savanna island off Halden's south-west coast, sitting along the western approach into the Pale Sea.
-  - *Curated Redreach & Sun Main port/basin pool (use as needed):* **Mostarrah**, **Seiyah**, **Muktun**, **Tiffar**, **Qunfujah**, **Kilongehr**, **Dongehr**, **Muharah**, **Shuwakra**, **Saoudhar**, **Tarrah**, **Sijizwa**, **Khofalba**, **Khorah**.
+  - *Curated Redreach port/basin pool (use as needed):* **Mostarrah**, **Seiyah**, **Muktun**, **Tiffar**, **Qunfujah**, **Kilongehr**, **Dongehr**, **Muharah**, **Shuwakra**, **Saoudhar**, **Tarrah**, **Sijizwa**, **Khofalba**, **Khorah**.
 - **Fernland:** A lush tropical/savanna lesser continent below Halden's southern tip.
   - *Curated Fernland coastal & river-delta pool (use as needed):* **Samana**, **Macanda**, **Sanguaya**, **Tarabas**, **Paridore**, **Lendara**, **Martinda**, **Sangao**, **Dundwip**, **Kiena**, **Madhan**, **Paratia**, **Tukana**.

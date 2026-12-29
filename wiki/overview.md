@@ -27,12 +27,14 @@ This is the in-repo lore reference for **Wandering Years**, built for Asset Stud
 
 - **[[globe-overview|The Globe & Crossings]]** — Macro-geography, oceans, sea lanes, and settled gazetteer.
   - **[[halden|Halden (the Old Crowns)]]** — Fractured China-scale empire in European/HRE electoral trappings: **Brugheim**, **Heilsruck**, the surging eastern electorates (**Calder** / **Breck**, **Verres**, **Tolivera**), and **Lifswick**.
-  - **[[beryl-isles|The Beryl Isles]]** — Khmer-architecture / Old Imperial Han maritime Treasure Fleet hegemon: **Liujing**, **Hefenzhou**, **Shangzhong**, **Taibinzhou**, and outer strait polities.
-  - **[[outer-lands|Outer Lands & Straits]]** — **The Great Wrack**, **The Divide**, **The Breakaways**, **The Cinder Chain**, **The Sun Main**, **Cape Clear**, **Redreach**, and **Fernland**.
+  - **[[beryl-isles|The Beryl Isles]]** — Human Khmer-architecture / Old Imperial Han maritime Treasure Fleet hegemon: **Liujing**, **Hefenzhou**, **Shangzhong**, **Taibinzhou**, and outer strait polities.
+  - **[[sun-main|The Sun Main]]** — Arid southern continent of disconnected, prosperous, stable coastal city-states along the trade lanes around **Cape Clear**.
+  - **[[outer-lands|Outer Lands & Straits]]** — **The Great Wrack**, **The Divide**, **The Breakaways**, **The Cinder Chain**, **Redreach**, and **Fernland**.
 - **[[leeward-march|The Leeward March (the Lee)]]** — **Port Lee** *(working)*, **the Keld**, settlement naming gradient, and frontier technology boundaries.
-- **[[peoples-overview|Peoples & Visual References]]** — Cultural, dress, and architectural briefs for art and character work:
-  - [[leeward-settlers|Leeward Settlers (English, French & Spanish shadings)]]
+- **[[peoples-overview|Peoples & Visual References]]** — Cultural, physical, dress, and architectural briefs for character art:
+  - [[leeward-settlers|Leeward Settlers (Calder/Breck, Verres & Tolivera shadings)]]
   - [[beryl-envoys|People of the Beryl Isles (Leeward Contingent & Treasure Fleets)]]
+  - [[sun-main-peoples|People of the Sun Main (Coastal City-States)]]
   - [[sazur-sluicers|The Sazur (Sluicers)]]
   - [[primaries|The Primaries (Prime)]]
 - **[[institutions-overview|Institutions, Religion & Cultivation]]** — [[reckoning-house|The Reckoning House]], [[religion-and-folkways|Religion, Folkways & Procedural Culture]], and [[frontier-threats-and-cultivation|Frontier Threats & Mesmeric Cultivation Lexicon]].

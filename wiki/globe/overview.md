@@ -7,7 +7,7 @@ topic: globe
 aliases: [The Globe, World Gazetteer, The Crossing, The Pale Sea, The Foul Belt]
 tags: [canon, globe, naming]
 summary: Macro-geography, ocean routes, the Foul Belt, and the settled world gazetteer for Wandering Years.
-related: [wandering-years-lore, halden, beryl-isles, outer-lands, leeward-march]
+related: [wandering-years-lore, halden, beryl-isles, sun-main, outer-lands, leeward-march]
 pinned: false
 updated: 2026-12-28
 ---
@@ -44,7 +44,7 @@ The game stays rooted in [[leeward-march|the Leeward March]], but the wider glob
 | Magical storm barrier | **The Foul Belt** | **the Foul** | Unpredictable ocean storm-belt, same phenomenon as cave foul-sumps ([[reckoning-house]]). |
 | Eastern ocean | **The Crossing** | **the Crossing** | Open ocean between Halden and the Leeward March / Great Wrack. |
 | Vast western ocean | **The Pale Sea** / **Pale Ocean** | **the Pale** | The long western route around the globe to Cape Clear and the Beryls. |
-| Southern arid continent | **The Sun Main** | **the Sun Main** | Long east–west arid continent with a green southern rim ([[outer-lands]]). |
-| Sun Main eastern turning point | **Cape Clear** | **Cape Clear** | Landmark cape on the long western trade route ([[outer-lands]]). |
+| Southern arid continent | **The Sun Main** | **the Sun Main** | Vast E–W arid continent of disconnected, prosperous coastal city-states ([[sun-main]]). |
+| Sun Main eastern turning point | **Cape Clear** | **Cape Clear** | Landmark cape on the long western trade route ([[sun-main]]). |
 | Arid isle SW of Halden | **Redreach** | **Redreach** | Warm arid/savanna island south-west of Halden ([[outer-lands]]). |
 | Tropical continent S of Halden | **Fernland** | **Fernland** | Lush tropical/savanna landmass below Halden ([[outer-lands]]). |
