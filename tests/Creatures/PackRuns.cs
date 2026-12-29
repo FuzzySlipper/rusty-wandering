@@ -15,7 +15,8 @@ internal static class PackRuns
         ("drift-runner", 4, "C072ACFFF2D1E1A3"),
         ("draft-hound", 3, "618ABF0B8272E911"),
         ("seep-rat", 5, "0E0FC419DB62EC36"),
-        ("stilt-pack", 4, "AE45F21979493C18"),
+        // #13182 (Rusty Worlds v0.1.105-dev #12954): closer stilt-pack attacker takes MeleeCircle slot from farther unarrived holder at step 839.
+        ("stilt-pack", 4, "8DAACA50A3442877"),
     ];
 
     internal static void Run(Grounds grounds, string kind, int count, string always)

@@ -37,7 +37,8 @@ internal static class SoloRuns
         ("wall-runner", "40222EA6E21A02FD"),
         ("channel-sifter", "90B8DB362A400419"),
         ("stilt-pack", "EBB22E01F79BB18E"),
-        ("brood-bearer", "50E7E87666D871E4"),
+        // #13182 (Rusty Worlds v0.1.105-dev #12954): closer hatched brood-skitterer takes MeleeCircle slot from farther unarrived holder at step 764.
+        ("brood-bearer", "82BAA302E2E839A0"),
         ("mender", "B2D8C5E041BEA7C7"),
         ("chime-grazer", "B4042DD9456EE2E9"),
         ("brood-skitterer", "948F801327045560"),
