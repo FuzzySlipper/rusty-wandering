@@ -146,7 +146,24 @@ export function fitApron(pattern, source, mesh, batches, fit, skirt) {
       panel.push(i);
       const along = ease((fit.waist + 0.03 - y) / 0.23);
       const across = ((u - centreU) / widthU) * fit.panelWidth;
-      pos[p] += along * 0.77 * (across - pos[p]);
+      if (fit.spreadPanel) {
+        // On the short pinafores the settling pose can double the panel
+        // back on itself. Redistribute the gathers by their pattern width
+        // below the bib and let the usual clearance pass follow the dress.
+        // The bib narrows at v=0.33 and meets the neck loop at 0.48.
+        const spread = 1 - ease((v - 0.39) / 0.085);
+        const bib = ease((v - 0.3) / 0.04);
+        const flat = across * (1 + 0.28 * bib);
+        pos[p] += spread * (flat - pos[p]);
+        const curve = Math.sqrt(Math.max(0, 1 - (flat / fit.width) ** 2));
+        const depth = fit.front * curve + 0.026 + 0.024 * along;
+        pos[p + 2] += spread * (depth - pos[p + 2]);
+        normal[p] += spread * (flat / fit.width - normal[p]);
+        normal[p + 1] *= 1 - spread;
+        normal[p + 2] += spread * (curve - normal[p + 2]);
+      } else {
+        pos[p] += along * 0.77 * (across - pos[p]);
+      }
 
       const h = 1 - ease((Math.abs(y - fit.waist) - 0.024) / 0.119);
       if (!h) continue;
@@ -167,7 +184,7 @@ export function fitApron(pattern, source, mesh, batches, fit, skirt) {
       x = pos[p],
       y = pos[p + 1],
       z = pos[p + 2];
-    if (y > edge + 0.075 || z <= 0.063) continue;
+    if (y > edge + 0.075 || (!fit.spreadPanel && z <= 0.063)) continue;
     const blend = ease((edge + 0.075 - y) / 0.155);
     let surface = 0;
     for (const k of under) {

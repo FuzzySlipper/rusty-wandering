@@ -27,7 +27,7 @@ internal sealed record ChildBand(string Id, int HeightCm, float WalkSpeed, doubl
 
 /// <summary>Each settled collar is specific to the child's neck and bind pose.
 /// Vary the dye and eye paint independently without borrowing adult meshes.</summary>
-internal sealed record ChildFit(FittedFace Face, FittedCut Clothes)
+internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts)
 {
     private static readonly Color Original = new(1, 1, 1, 1);
     private static readonly FittedDye[] Dyes =
@@ -38,20 +38,50 @@ internal sealed record ChildFit(FittedFace Face, FittedCut Clothes)
         new("rose", Original, new Color(1.12f, 0.57f, 0.71f, 1), Original),
     ];
 
-    internal static ChildFit Read(string id, string band, float eyes, string hair) => new(
-        new(id, eyes, $"{id}-town.glb", $"{id}-portrait.glb", band, [hair], ["none"], Original, null, null),
-        new(id, $"{id}-clothes.glb", [ChildBand.Role], Dyes, null, null, []));
+    internal static ChildFit Read(string id, string source, string band, float eyes, string[] hair, string[] cuts) => new(
+        source, new(id, eyes, $"{id}-town.glb", $"{id}-portrait.glb", band, hair, ["none"], Original, null, null),
+        [.. cuts.Select((cut, i) => new FittedCut(cut, $"{id}-{(i == 0 ? "clothes" : cut)}.glb",
+            [ChildBand.Role], Dyes, null, null, []))]);
 
-    internal static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord child)
+    private static ChildFit[] Options(IEnumerable<FittedFrame> frames, PersonRecord child) =>
+        [.. frames.Where(f => f.Gender == child.Gender).SelectMany(f => f.Children)
+            .Where(f => f.Face.Age == child.Look.Childhood?.Id)
+            .OrderBy(f => TownPopulation.Hash($"child-face|{child.RecipeSeed:x16}|{f.Source}"))];
+
+    internal static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord child) =>
+        Options(frames, child).FirstOrDefault()?.Dress(child, [], []);
+
+    internal static void Cast(FittedFrame[] frames, IEnumerable<PersonRecord> children, Dictionary<PersonId, FittedLook> result)
     {
-        if (child.Look.Childhood is not { } band) return null;
-        var fits = frames.Where(f => f.Gender == child.Gender).SelectMany(f => f.Children)
-            .Where(f => f.Face.Age == band.Id).ToArray();
-        if (fits.Length == 0) return null;
-        int Pick(int count, string purpose) =>
-            (int)(TownPopulation.Unit($"recipe|{child.RecipeSeed:x16}|{purpose}") * count);
-        var fit = fits[Pick(fits.Length, "identity")];
-        return new(fit.Face.Id, fit.Face, fit.Clothes, Dyes[Pick(Dyes.Length, "colorway")], null,
-            fit.Face.Hair[0], "none", HatFit.Standard, new(band.Id, band.HeightCm, 1f));
+        var eligible = children.ToDictionary(p => p, p => Options(frames, p));
+        var choices = eligible.Where(pair => pair.Value.Length > 0)
+            .ToDictionary(pair => pair.Key, pair => pair.Value.Select(f => f.Source).ToArray());
+        Dictionary<string, int> hair = [], clothes = [];
+        FittedFrame.AssignDistinct(choices, (person, source) =>
+        {
+            var fit = eligible[person].First(f => f.Source == source);
+            result[person.Id] = fit.Dress(person, hair, clothes);
+        });
+    }
+
+    private FittedLook Dress(PersonRecord child, Dictionary<string, int> hairstyles, Dictionary<string, int> outfits)
+    {
+        // Spread the available styles across town. Each choice still comes
+        // from this exact head and uses its own keyed roll to break ties.
+        string Pick(IEnumerable<string> options, string purpose, Dictionary<string, int> counts)
+        {
+            string id = options.OrderBy(counts.GetValueOrDefault)
+                .ThenBy(k => TownPopulation.Hash($"child-{purpose}|{child.RecipeSeed:x16}|{k}")).First();
+            counts[id] = counts.GetValueOrDefault(id) + 1;
+            return id;
+        }
+
+        string hair = Pick(Face.Hair, "hair", hairstyles);
+        string design = Pick(Cuts.Select(c => c.Id), "outfit", outfits);
+        var cut = Cuts.First(c => c.Id == design);
+        int dye = (int)(TownPopulation.Unit($"recipe|{child.RecipeSeed:x16}|colorway") * Dyes.Length);
+        var band = child.Look.Childhood!;
+        return new(Face.Id, Face, cut, Dyes[dye], null, hair, "none", HatFit.Standard,
+            new(band.Id, band.HeightCm, 1f), child.Look.EyeColour);
     }
 }

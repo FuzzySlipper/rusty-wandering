@@ -123,7 +123,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                         Optional(n, "kit"), Optional(n, "glasses"), Text(n, "build"), n.GetProperty("heightCm").GetInt32())))
             {
                 Children = [.. frame.GetProperty("children").EnumerateArray().Select(c =>
-                    ChildFit.Read(Text(c, "id"), Text(c, "band"), c.GetProperty("eyes").GetSingle(), Text(c, "hair")))]
+                    ChildFit.Read(Text(c, "id"), Text(c, "source"), Text(c, "band"), c.GetProperty("eyes").GetSingle(),
+                        Names(c, "hair"), Names(c, "cuts")))]
             })];
     }
 
@@ -147,11 +148,11 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     internal static Dictionary<PersonId, FittedLook> ForTown(FittedFrame[] frames, IEnumerable<PersonRecord> roster,
         SettlementKind kind = SettlementKind.Town)
     {
-        var residents = roster.Select(p => (Person: p, Look: ForResident(frames, p)))
+        var people = roster.ToArray();
+        var residents = people.Where(p => p.AgeBand != PersonAgeBand.Child).Select(p => (Person: p, Look: ForResident(frames, p)))
             .Where(item => item.Look != null).ToArray();
         var result = residents.ToDictionary(item => item.Person.Id, item => item.Look!);
-        foreach (var group in residents.Where(item => item.Person.Origin == PersonOriginKind.TownSlot
-                     && item.Person.AgeBand != PersonAgeBand.Child)
+        foreach (var group in residents.Where(item => item.Person.Origin == PersonOriginKind.TownSlot)
                      .GroupBy(item => (item.Look!.Frame, item.Look.Face.TownPool)))
         {
             var frame = frames.Single(f => f.Id == group.Key.Frame);
@@ -159,25 +160,6 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                 .Where(f => f.TownPool == group.Key.TownPool && f.Fits(item.Person.AgeBand))
                 .OrderByDescending(f => f == item.Look!.Face)
                 .ThenBy(f => TownPopulation.Hash($"face|{item.Person.RecipeSeed:x16}|{f.Id}")).ToArray());
-            var owner = new Dictionary<FittedFace, PersonRecord>();
-            var overflow = new List<PersonRecord>();
-
-            // Try unused heads first. If only a flexible wearer stands in
-            // the way of a unique fit, move that wearer to another choice.
-            bool Match(PersonRecord person, HashSet<FittedFace> tried)
-            {
-                foreach (var face in choices[person].OrderBy(owner.ContainsKey))
-                {
-                    if (!tried.Add(face)) continue;
-                    if (owner.TryGetValue(face, out var other) && !Match(other, tried)) continue;
-                    owner[face] = person;
-                    return true;
-                }
-                return false;
-            }
-            foreach (var person in choices.Keys.OrderBy(p => choices[p].Length).ThenBy(p => p.Id.Value))
-                if (!Match(person, [])) overflow.Add(person);
-
             void Assign(PersonRecord person, FittedFace face)
             {
                 var look = result[person.Id];
@@ -187,16 +169,44 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                     single.Resolve(person.RecipeSeed, "seed", look.Cut.Id, look.Dye.Id, look.Kit?.Id) ?? look;
                 result[person.Id] = changed with { EyeColour = look.EyeColour, Body = body };
             }
-            foreach (var (face, person) in owner) Assign(person, face);
-            var uses = owner.Keys.ToDictionary(f => f, _ => 1);
-            foreach (var person in overflow)
-            {
-                var face = choices[person].MinBy(f => uses[f])!;
-                uses[face]++;
-                Assign(person, face);
-            }
+            AssignDistinct(choices, Assign);
         }
+        ChildFit.Cast(frames, people.Where(p => p.AgeBand == PersonAgeBand.Child), result);
         return result;
+    }
+
+    // Adults compete within a regional pool. Children compete across ages
+    // by source identity, even when the two meshes have different names.
+    internal static void AssignDistinct<T>(Dictionary<PersonRecord, T[]> choices, Action<PersonRecord, T> assign)
+        where T : notnull
+    {
+        var owner = new Dictionary<T, PersonRecord>();
+        var overflow = new List<PersonRecord>();
+
+        // Try unused heads first. If only a flexible wearer stands in
+        // the way of a unique fit, move that wearer to another choice.
+        bool Match(PersonRecord person, HashSet<T> tried)
+        {
+            foreach (var face in choices[person].OrderBy(owner.ContainsKey))
+            {
+                if (!tried.Add(face)) continue;
+                if (owner.TryGetValue(face, out var other) && !Match(other, tried)) continue;
+                owner[face] = person;
+                return true;
+            }
+            return false;
+        }
+        foreach (var person in choices.Keys.OrderBy(p => choices[p].Length).ThenBy(p => p.Id.Value))
+            if (!Match(person, [])) overflow.Add(person);
+
+        foreach (var (face, person) in owner) assign(person, face);
+        var uses = owner.Keys.ToDictionary(f => f, _ => 1);
+        foreach (var person in overflow)
+        {
+            var face = choices[person].MinBy(f => uses[f])!;
+            uses[face]++;
+            assign(person, face);
+        }
     }
 
     private static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord person)

@@ -2785,9 +2785,14 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         var localChildren = portRoster.People.Where(p => p.AgeBand == PersonAgeBand.Child).ToArray();
         Check.That(localChildren.Select(c => c.Look.Childhood).ToHashSet().SetEquals(ChildBand.All),
             "the seed-19 Port Lee families exercise all three age bands");
+        var sources = frames.SelectMany(f => f.Children).ToDictionary(f => f.Face.Id, f => f.Source);
+        Check.Equal(localChildren.Length, localChildren.Select(p => sources[mainCast[p.Id].Face.Id]).Distinct().Count(),
+            "different ages of the same source are still a repeat in Port Lee");
+        var reversedChildren = FittedFrame.ForTown(frames, localChildren.Reverse());
         foreach (var child in localChildren)
         {
             var look = mainCast[child.Id];
+            Check.Equal(look, reversedChildren[child.Id], "roster ordering never reshuffles children");
             var home = portRoster.Households.Single(h => h.Id == child.HouseholdId);
             Check.That(home.Members.Contains(child.Id) && home.Surname == child.Surname &&
                 home.Members.Any(id => portRoster.Find(id)?.AgeBand != PersonAgeBand.Child),
@@ -2802,11 +2807,27 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         foreach (var band in ChildBand.All)
         {
             var options = childFrame.Children.Where(c => c.Face.Age == band.Id).ToArray();
-            Check.That(options.Length > 0, $"each gender has a fit for {band.Id}");
+            Check.That(options.Select(f => f.Source).Distinct().Count() >= 3, $"at least three faces per gender for {band.Id}");
+            var crowd = Enumerable.Range(1, options.Length * 2 + 1).Select(n => localChildren[0] with
+            {
+                Gender = childFrame.Gender,
+                Id = new PersonId((ulong)n),
+                RecipeSeed = (ulong)n,
+                Look = localChildren[0].Look with { Childhood = band },
+            }).ToArray();
+            var looks = FittedFrame.ForTown(frames, crowd).Values;
+            var counts = looks.GroupBy(l => l.Face.Id).Select(g => g.Count()).ToArray();
+            Check.That(counts.Length == options.Length && counts.Max() - counts.Min() <= 1,
+                "balance repeats when there are more children than heads");
+            Check.That(looks.Select(l => l.Hair).Distinct().Count() > 1 && looks.Select(l => l.Cut.Id).Distinct().Count() > 1,
+                "crowds change hair and garments as well as dyes");
             foreach (var option in options)
             {
                 var head = option.Face;
-                string[] pieces = [head.Town, head.Portrait, option.Clothes.Mesh, $"groom/{head.Id}-{head.Hair[0]}.glb", head.Id + ".clips.glb"];
+                Check.That(head.Hair.Distinct().Count() >= 2 && option.Cuts.Select(c => c.Id).Distinct().Count() >= 2,
+                    "each child's head can change both outfit and hair");
+                string[] pieces = [head.Town, head.Portrait, head.Id + ".clips.glb",
+                    .. option.Cuts.Select(c => c.Mesh), .. head.Hair.Select(style => $"groom/{head.Id}-{style}.glb")];
                 foreach (string file in pieces)
                     Check.That(files.ContainsKey(FittedWardrobe.Root + file), "child piece staged: " + file);
             }

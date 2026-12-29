@@ -149,13 +149,29 @@ below. Keep them out of the shipping content.
 
 After restoring the authoring assets, run
 `node authoring/tools/people/age-study/wardrobe.mjs /absolute/path/to/asset-studio`.
-This takes the 6–8 entries from `skull-study/Models.zip` and the 9–12 and
-13–15 entries from `age-study/Models.zip`. It writes the two head detail
-levels, hair, clothing and matching reaction clips under `people/fitted`.
-Each child's collar, grooming and walking clips share a bind pose. Keep
-these parts together even when a different band uses the same source head.
-Use the printed rows to update `children` under the corresponding gender
-in `wardrobe.json` if the roster, eye lines or cuts change.
+This takes the original 6–8 entries from `skull-study/Models.zip`, the
+older entries from `age-study/Models.zip` and the additional fittings
+listed in `child-variety/study.json`. It writes the two head detail levels,
+hair, clothing and matching reaction clips under `people/fitted`. Append
+one or more piece names such as `child-9-12-tuya-frock` to rebuild only
+those fittings. A primary cut ends in `-clothes` and exports both head
+levels. Each extra cut supplies a second outfit and another hairstyle.
+
+To change an additional fitting, extract `child-variety/Preparation.zip`
+in a clean directory and edit its three JSON files under `recipes`.
+Run `bash bake.sh /absolute/game /absolute/asset-studio child-9-12-tuya-other`
+using the key in `cast.json`. Copy the result from `ready/` to the matching
+file in `child-variety/` before running the split. Rebuild all cuts sharing
+a head when changing its geometry. Keep their bind poses, collar, skin paint
+and walk aligned. A hairstyle can be worn with either cut on its own frame.
+
+In the corresponding gender's `children` rows in `wardrobe.json`, keep
+`source` identical across ages of one face, even though the fitted IDs
+differ. The town assigns distinct sources before repeating one. Set `eyes`
+from the printed head row. List the base design first in `cuts`, then
+the suffix of each extra mesh. The names in `hair` are the grooming file
+suffixes. Use the same name for the same style across heads so the town
+can spread it among the residents.
 
 Use `craft.people.live all` and `craft.people.fit status town` to match
 the person to the fitted pieces. With a town conversation open, run
