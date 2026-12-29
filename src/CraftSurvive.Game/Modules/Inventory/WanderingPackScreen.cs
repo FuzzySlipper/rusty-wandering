@@ -127,6 +127,7 @@ internal sealed class WanderingPackScreen :
 
     private readonly EntityStore screenStore = new();
     private readonly InventoryStore mirrorInventory = new();
+    private readonly ItemMarks mirrorMarks = new();
     private readonly ItemContainers mirrorContainers;
     private readonly MirrorPackContainer mirrorPack;
     private readonly Container mirrorSled;
@@ -185,8 +186,8 @@ internal sealed class WanderingPackScreen :
     private bool disposed;
 
     // Change-tracking watermark for zero-work idle syncs (keeps KeptPart revision steady on cursor moves).
-    private (ulong StoreRev, ulong WornRev, long HotbarRev, int StolenCount, ulong PurseCopper, string? OpenId, int OpenHash) syncedWatermark =
-        (ulong.MaxValue, ulong.MaxValue, -1L, -1, ulong.MaxValue, null, 0);
+    private (ulong StoreRev, ulong WornRev, long HotbarRev, ulong MarksRev, ulong PurseCopper, string? OpenId, int OpenHash) syncedWatermark =
+        (ulong.MaxValue, ulong.MaxValue, -1L, ulong.MaxValue, ulong.MaxValue, null, 0);
 
     internal WanderingPackScreen(
         ISpatialService spatial,
@@ -216,7 +217,7 @@ internal sealed class WanderingPackScreen :
         this.onChanged = onChanged;
 
         screenStore.Register(EngineComponentTypes.Transform);
-        mirrorContainers = new ItemContainers(mirrorInventory, id => MirrorDefinitions[id]);
+        mirrorContainers = new ItemContainers(mirrorInventory, id => MirrorDefinitions[id], marks: mirrorMarks);
 
         EntityId packOwner = screenStore.Create();
         EntityId sledOwner = screenStore.Create();
@@ -542,6 +543,7 @@ internal sealed class WanderingPackScreen :
                 SyncFromTruth(force: false);
                 bool wasOpen = search.IsOpen;
                 List<SlotContents> beforeSlots = SnapshotMirrorPackSlots();
+                Dictionary<int, Mark> beforeMarks = SnapshotMirrorPackMarks();
                 truthMutatedInCall = false;
 
                 bool acted = packPage.Do(search, ev, out Refusal? refused);
@@ -570,9 +572,10 @@ internal sealed class WanderingPackScreen :
                         ClearActiveShop();
                         arranging.Close();
                     }
-                    else if (!SlotsEqual(beforeSlots, SnapshotMirrorPackSlots()))
+                    else if (!SlotsEqual(beforeSlots, SnapshotMirrorPackSlots())
+                        || !MarksEqual(beforeMarks, SnapshotMirrorPackMarks()))
                     {
-                        CommitPackMirrorToHoldings("moved stack", beforeSlots);
+                        CommitPackMirrorToHoldings("moved stack");
                     }
                 }
                 else
@@ -587,6 +590,7 @@ internal sealed class WanderingPackScreen :
                 EnsureReady();
                 SyncFromTruth(force: false);
                 List<SlotContents> beforeSlots = SnapshotMirrorPackSlots();
+                Dictionary<int, Mark> beforeMarks = SnapshotMirrorPackMarks();
                 Dictionary<int, Asked> bindingsBefore = CaptureMirrorHotbarExplicitBindings();
 
                 bool acted = hotbarPage.Do(arranging, ev, out Refusal? refused);
@@ -603,11 +607,12 @@ internal sealed class WanderingPackScreen :
                 }
                 else
                 {
-                    bool packMoved = !SlotsEqual(beforeSlots, SnapshotMirrorPackSlots());
+                    bool packMoved = !SlotsEqual(beforeSlots, SnapshotMirrorPackSlots())
+                        || !MarksEqual(beforeMarks, SnapshotMirrorPackMarks());
                     Dictionary<int, Asked> bindingsAfter = CaptureMirrorHotbarExplicitBindings();
                     bool bindingsChanged = !BindingsEqual(bindingsBefore, bindingsAfter);
                     if (packMoved)
-                        CommitPackMirrorToHoldings("arranged hotbar", beforeSlots);
+                        CommitPackMirrorToHoldings("arranged hotbar");
                     if (bindingsChanged)
                         actions.ApplyExplicitBindings(bindingsAfter);
                     if (packMoved || bindingsChanged)
@@ -678,6 +683,7 @@ internal sealed class WanderingPackScreen :
         if (arranging.IsOpen)
         {
             List<SlotContents> beforeSlots = SnapshotMirrorPackSlots();
+            Dictionary<int, Mark> beforeMarks = SnapshotMirrorPackMarks();
             Dictionary<int, Asked> bindingsBefore = CaptureMirrorHotbarExplicitBindings();
 
             switch (op)
@@ -702,10 +708,11 @@ internal sealed class WanderingPackScreen :
             }
             else
             {
-                bool packMoved = !SlotsEqual(beforeSlots, SnapshotMirrorPackSlots());
+                bool packMoved = !SlotsEqual(beforeSlots, SnapshotMirrorPackSlots())
+                    || !MarksEqual(beforeMarks, SnapshotMirrorPackMarks());
                 Dictionary<int, Asked> bindingsAfter = CaptureMirrorHotbarExplicitBindings();
                 bool bindingsChanged = !BindingsEqual(bindingsBefore, bindingsAfter);
-                if (packMoved) CommitPackMirrorToHoldings("arranged hotbar", beforeSlots);
+                if (packMoved) CommitPackMirrorToHoldings("arranged hotbar");
                 if (bindingsChanged) actions.ApplyExplicitBindings(bindingsAfter);
                 if (packMoved || bindingsChanged)
                 {
@@ -721,6 +728,7 @@ internal sealed class WanderingPackScreen :
         }
 
         List<SlotContents> packBefore = SnapshotMirrorPackSlots();
+        Dictionary<int, Mark> marksBefore = SnapshotMirrorPackMarks();
         truthMutatedInCall = false;
 
         switch (op)
@@ -769,9 +777,9 @@ internal sealed class WanderingPackScreen :
             if (search.IsOpen) search.Update();
             EnsureOpenWorldContainerStillExists();
         }
-        else if (!SlotsEqual(packBefore, SnapshotMirrorPackSlots()))
+        else if (!SlotsEqual(packBefore, SnapshotMirrorPackSlots()) || !MarksEqual(marksBefore, SnapshotMirrorPackMarks()))
         {
-            CommitPackMirrorToHoldings(op == "sort" ? "sorted pack" : "moved stack", packBefore);
+            CommitPackMirrorToHoldings(op == "sort" ? "sorted pack" : "moved stack");
         }
 
         onChanged?.Invoke();
@@ -856,10 +864,10 @@ internal sealed class WanderingPackScreen :
             return $"{sellTag} · {baseAbout}";
         }
 
-        if (trade is not null && !wearing.IsWorn(line.Lot))
+        if (trade is not null)
         {
-            int slot = SlotOfMirrorLot(line.Lot);
-            if (InventorySlots.IsSlot(slot) && trade.IsPackSlotNotYours(slot))
+            Mark lotMark = MirrorMarkOf(line.Lot);
+            if (trade.IsMarkNotYours(lotMark))
                 return $"Not yours · {baseAbout}";
         }
 
@@ -1258,8 +1266,9 @@ internal sealed class WanderingPackScreen :
 
             CatalogItem item = ItemCatalog.Of(takingLot.Item);
             int count = (int)Math.Clamp(search.Many, 1UL, (ulong)int.MaxValue);
+            Mark sledLineMark = openThing == SledThingId ? MirrorMarkOf(takingLot) : RustyWorlds.Containers.Mark.None;
             (int moved, string outcome) = openThing == SledThingId
-                ? TakeFromSled(item, count, targetSlot)
+                ? TakeFromSled(item, count, targetSlot, sledLineMark)
                 : openThing == ShopCounterThingId
                     ? BuyFromShop(item, count, targetSlot)
                 : worldThings is not null && activeWorldContainerId is not null
@@ -1324,9 +1333,9 @@ internal sealed class WanderingPackScreen :
         }
     }
 
-    private (int Moved, string Outcome) TakeFromSled(CatalogItem item, int count, int targetSlot)
+    private (int Moved, string Outcome) TakeFromSled(CatalogItem item, int count, int targetSlot, Mark preferredMark)
     {
-        string outcome = inventory.TransferFromSledToSlot(item, count, targetSlot, out int moved);
+        string outcome = inventory.TransferFromSledToSlot(item, count, targetSlot, out int moved, preferredMark);
         return (moved, outcome);
     }
 
@@ -1457,9 +1466,11 @@ internal sealed class WanderingPackScreen :
                 return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
             }
 
+            Mark wornMark = holdings.WornMarkOf(eqSlot);
             string? failed = holdings.Change(edit =>
             {
-                edit.Add(holdings.Sled, item.DefinitionId, 1UL, WhenFull.RefuseAll);
+                edit.Add(holdings.Sled, item.DefinitionId, 1UL, WhenFull.RefuseAll,
+                    mark: wornMark == RustyWorlds.Containers.Mark.None ? null : wornMark);
                 return null;
             });
             if (failed is not null)
@@ -1469,6 +1480,7 @@ internal sealed class WanderingPackScreen :
             }
 
             holdings.Wear(eqSlot, null);
+            holdings.SetWornMark(eqSlot, RustyWorlds.Containers.Mark.None);
             inventory.RefreshAfterExternalTransfer();
             holdings.Save();
             truthMutatedInCall = true;
@@ -1512,8 +1524,8 @@ internal sealed class WanderingPackScreen :
             : null;
         int openHash = ComputeOpenSideHash(openId);
         ulong purseCopper = trade?.PurseCopper ?? 0UL;
-        int stolenCount = trade?.StolenPackSlotCount() ?? 0;
-        var current = (holdings.Store.Revision, holdings.WornRevision, actions.HotbarRevision, stolenCount, purseCopper, openId, openHash);
+        ulong marksRev = holdings.MarksRevision;
+        var current = (holdings.Store.Revision, holdings.WornRevision, actions.HotbarRevision, marksRev, purseCopper, openId, openHash);
         if (!force && current == syncedWatermark)
             return false;
 
@@ -1522,24 +1534,31 @@ internal sealed class WanderingPackScreen :
         uniqueToEquipSlot.Clear();
         uniqueToCatalog.Clear();
 
-        // 1. Rebuild mirrorPack from Holdings.Held() + Holdings.Worn.
+        // 1. Rebuild mirrorPack from Holdings.Held() + Holdings.Worn, carrying exact ownership marks (#13113 R13113-3).
         List<InventoryStack> packStacks = [];
         List<ItemState> packUniques = [];
         List<EquipmentAssignment> wornAssignments = [];
+        List<(InventoryStackId Id, Mark Mark)> packStackMarks = [];
+        List<(EntityId Id, Mark Mark)> packUniqueMarks = [];
 
         foreach (SlotContents slot in holdings.Held())
         {
             if (slot.Count <= 0) continue;
+            Mark slotMark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(slot.Slot)));
             if (slot.Item.IsWearable)
             {
                 EntityId id = StablePackUniqueId(slot.Slot, slot.Item.Code);
                 packUniques.Add(new ItemState(id, MirrorDefinitions[slot.Item.DefinitionId]));
                 uniqueToPackSlot[id] = slot.Slot;
                 uniqueToCatalog[id] = slot.Item;
+                packUniqueMarks.Add((id, slotMark));
             }
             else
             {
-                packStacks.Add(new InventoryStack(InventorySlots.Stack(slot.Slot), slot.Item.DefinitionId, (ulong)slot.Count));
+                InventoryStackId stackId = InventorySlots.Stack(slot.Slot);
+                packStacks.Add(new InventoryStack(stackId, slot.Item.DefinitionId, (ulong)slot.Count));
+                if (slotMark != RustyWorlds.Containers.Mark.None)
+                    packStackMarks.Add((stackId, slotMark));
             }
         }
 
@@ -1550,9 +1569,14 @@ internal sealed class WanderingPackScreen :
             wornAssignments.Add(new EquipmentAssignment(ToEquipmentSlotId(entry.Slot), id));
             uniqueToEquipSlot[id] = entry.Slot;
             uniqueToCatalog[id] = entry.Item;
+            packUniqueMarks.Add((id, holdings.WornMarkOf(entry.Slot)));
         }
 
         ReplaceContainerContents(mirrorPack, new ContainerContents(packStacks, packUniques) { Worn = wornAssignments }, []);
+        foreach ((InventoryStackId stackId, Mark mark) in packStackMarks)
+            mirrorMarks.Set(new StackPlace(mirrorPack.Owner, stackId), mark);
+        foreach ((EntityId uid, Mark mark) in packUniqueMarks)
+            mirrorMarks.Set(uid, mark);
         IReadOnlyList<Lot> restoredLots = playerPack.Lots;
         int[] savedPlaces = new int[restoredLots.Count];
         for (int i = 0; i < restoredLots.Count; i++)
@@ -1567,26 +1591,41 @@ internal sealed class WanderingPackScreen :
         }
         packLayout.Restore(playerPack, savedPlaces);
 
-        // 2. Rebuild mirrorSled from Holdings.SledGoods.
+        // 2. Rebuild mirrorSled directly from Holdings.Sled stacks so marked & honest stacks stay distinct (#13113 R13113-2).
         List<InventoryStack> sledStacks = [];
-        int sledSeq = 0;
-        foreach (ItemCount entry in holdings.SledGoods)
-        {
-            if (entry.Count <= 0 || entry.Item.IsWearable) continue;
-            sledStacks.Add(new InventoryStack(InventoryStackId.Parse($"sled.{entry.Item.Code}.{++sledSeq}"), entry.Item.DefinitionId, (ulong)entry.Count));
-        }
         List<ItemState> sledUniques = [];
-        foreach (ItemCount entry in holdings.SledGoods)
+        List<(InventoryStackId Id, Mark Mark)> sledStackMarks = [];
+        List<(EntityId Id, Mark Mark)> sledUniqueMarks = [];
+        int sledSeq = 0;
+        int sledWearableSeq = 0;
+        foreach (InventoryStack stack in holdings.Store.View(holdings.Sled.Owner).Stacks)
         {
-            if (entry.Count <= 0 || !entry.Item.IsWearable) continue;
-            for (int i = 0; i < entry.Count; i++)
+            if (stack.Quantity == 0 || FrontierCurrency.IsCoin(stack.Definition)) continue;
+            CatalogItem item = ItemCatalog.Of(stack.Definition);
+            Mark stackMark = holdings.Marks.Of(new StackPlace(holdings.Sled.Owner, stack.Id));
+            if (item.IsWearable)
             {
-                EntityId id = StablePackUniqueId(10_000 + (entry.Item.Code * 32) + i, entry.Item.Code);
-                sledUniques.Add(new ItemState(id, MirrorDefinitions[entry.Item.DefinitionId]));
-                uniqueToCatalog[id] = entry.Item;
+                for (ulong i = 0; i < stack.Quantity; i++)
+                {
+                    EntityId id = StablePackUniqueId(10_000 + (++sledWearableSeq), item.Code);
+                    sledUniques.Add(new ItemState(id, MirrorDefinitions[item.DefinitionId]));
+                    uniqueToCatalog[id] = item;
+                    sledUniqueMarks.Add((id, stackMark));
+                }
+            }
+            else
+            {
+                InventoryStackId mirrorId = InventoryStackId.Parse($"sled.{item.Code}.{++sledSeq}");
+                sledStacks.Add(new InventoryStack(mirrorId, item.DefinitionId, stack.Quantity));
+                if (stackMark != RustyWorlds.Containers.Mark.None)
+                    sledStackMarks.Add((mirrorId, stackMark));
             }
         }
         ReplaceContainerContents(mirrorSled, new ContainerContents(sledStacks, sledUniques), []);
+        foreach ((InventoryStackId stackId, Mark mark) in sledStackMarks)
+            mirrorMarks.Set(new StackPlace(mirrorSled.Owner, stackId), mark);
+        foreach ((EntityId uid, Mark mark) in sledUniqueMarks)
+            mirrorMarks.Set(uid, mark);
 
         // 3. Rebuild active world container mirror if a cache/chest/ground bag is open.
         List<InventoryStack> worldStacks = [];
@@ -1694,11 +1733,54 @@ internal sealed class WanderingPackScreen :
         return true;
     }
 
-    private void CommitPackMirrorToHoldings(string outcome, List<SlotContents> beforeSlots)
+    private Mark MirrorMarkOf(in Lot lot)
+    {
+        if (lot.Unique is EntityId uid)
+            return mirrorMarks.Of(uid);
+        if (lot.Stack is InventoryStackId stackId)
+        {
+            Mark packMark = mirrorMarks.Of(new StackPlace(mirrorPack.Owner, stackId));
+            if (packMark != RustyWorlds.Containers.Mark.None) return packMark;
+            return mirrorMarks.Of(new StackPlace(mirrorSled.Owner, stackId));
+        }
+        return RustyWorlds.Containers.Mark.None;
+    }
+
+    private Dictionary<int, Mark> SnapshotMirrorPackMarks()
+    {
+        Dictionary<int, Mark> result = [];
+        IReadOnlyList<Lot?> places = playerPack.Places;
+        int limit = Math.Min(InventorySlots.Count, places.Count);
+        for (int s = 0; s < limit; s++)
+        {
+            if (places[s] is not Lot lot || lot.Count == 0 || wearing.IsWorn(lot)) continue;
+            Mark mark = lot.Unique is EntityId uid
+                ? mirrorMarks.Of(uid)
+                : lot.Stack is InventoryStackId stackId
+                    ? mirrorMarks.Of(new StackPlace(mirrorPack.Owner, stackId))
+                    : RustyWorlds.Containers.Mark.None;
+            if (mark != RustyWorlds.Containers.Mark.None)
+                result[s] = mark;
+        }
+        return result;
+    }
+
+    private static bool MarksEqual(Dictionary<int, Mark> a, Dictionary<int, Mark> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (KeyValuePair<int, Mark> kv in a)
+        {
+            if (!b.TryGetValue(kv.Key, out Mark other) || !Equals(kv.Value, other))
+                return false;
+        }
+        return true;
+    }
+
+    private void CommitPackMirrorToHoldings(string outcome)
     {
         List<SlotContents> nextLayout = SnapshotMirrorPackSlots();
-        Dictionary<int, Mark>? preservedMarks = PreservePackMarks(beforeSlots, nextLayout);
-        if (inventory.CommitPackLayout(nextLayout, outcome, preservedMarks) is string failed)
+        Dictionary<int, Mark> exactMarks = SnapshotMirrorPackMarks();
+        if (inventory.CommitPackLayout(nextLayout, outcome, exactMarks) is string failed)
         {
             lastSaid = failed;
         }
@@ -1710,49 +1792,6 @@ internal sealed class WanderingPackScreen :
         SyncFromTruth(force: true);
         if (search.IsOpen) search.Update();
         arranging.Update();
-    }
-
-    private Dictionary<int, Mark>? PreservePackMarks(List<SlotContents> beforeSlots, List<SlotContents> nextLayout)
-    {
-        Dictionary<int, Mark> oldMarks = [];
-        foreach (SlotContents sc in beforeSlots)
-        {
-            Mark mark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(sc.Slot)));
-            if (mark != RustyWorlds.Containers.Mark.None) oldMarks[sc.Slot] = mark;
-        }
-
-        if (oldMarks.Count == 0) return null;
-
-        Dictionary<int, SlotContents> beforeBySlot = beforeSlots.ToDictionary(s => s.Slot);
-        Dictionary<int, Mark> nextMarks = [];
-        List<(CatalogItem Item, Mark Mark)> displaced = [];
-
-        foreach (KeyValuePair<int, Mark> kv in oldMarks)
-        {
-            SlotContents oldSlot = beforeBySlot[kv.Key];
-            SlotContents? stillThere = nextLayout.FirstOrDefault(s => s.Slot == kv.Key && s.Item == oldSlot.Item) is { Count: > 0 } same ? same : null;
-            if (stillThere is not null && stillThere.Value.Count == oldSlot.Count)
-            {
-                nextMarks[kv.Key] = kv.Value;
-            }
-            else
-            {
-                displaced.Add((oldSlot.Item, kv.Value));
-            }
-        }
-
-        foreach ((CatalogItem item, Mark mark) in displaced)
-        {
-            SlotContents? target = nextLayout.FirstOrDefault(s =>
-                s.Item == item
-                && !nextMarks.ContainsKey(s.Slot)
-                && (!beforeBySlot.TryGetValue(s.Slot, out SlotContents prev) || prev.Item != item || prev.Count != s.Count)) is { Count: > 0 } moved ? moved : null;
-            target ??= nextLayout.FirstOrDefault(s => s.Item == item && !nextMarks.ContainsKey(s.Slot)) is { Count: > 0 } fallback ? fallback : null;
-            if (target is SlotContents dest)
-                nextMarks[dest.Slot] = mark;
-        }
-
-        return nextMarks;
     }
 
     private void EnsureOpenWorldContainerStillExists()

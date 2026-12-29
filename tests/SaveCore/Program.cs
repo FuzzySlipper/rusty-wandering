@@ -260,12 +260,22 @@ SavedForm[] forms =
             [
                 new FlowState("restock:town:Brackwater/goods", 30.0d, null),
                 new FlowState("restock:town:Port Lee/provisioner", 54.0d, 78.0d),
+            ],
+            WornMarks:
+            [
+                new SavedWornMark(EquipmentSlot.Head, "town:Brackwater/goods", Leave.No),
+            ],
+            SledMarks:
+            [
+                new SavedSledMark(ItemCatalog.Bandage.Code, 2, "town:Port Lee/goods", Leave.No),
             ]),
         TradeStateCodec.RecordBytes,
         (left, right) => left.PurseCrowns == right.PurseCrowns
             && left.PurseSilvers == right.PurseSilvers
             && left.PurseCoppers == right.PurseCoppers
             && left.PackMarks.SequenceEqual(right.PackMarks)
+            && (left.WornMarks ?? []).SequenceEqual(right.WornMarks ?? [])
+            && (left.SledMarks ?? []).SequenceEqual(right.SledMarks ?? [])
             && left.Flows.SequenceEqual(right.Flows)
             && left.Shops.Count == right.Shops.Count
             && left.Shops.Zip(right.Shops).All(pair =>

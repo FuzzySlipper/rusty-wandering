@@ -1965,12 +1965,48 @@ Check.Section("goods and trade: Pricing, BackAndForth zero-arbitrage, Money chan
                 Check.That(restocked.TillCopper >= TradeCatalog.MinimumDailyTillCopper(port.Settlement.Kind, port.Plan.Wealth, port.Plan.Fortune),
                     $"daily Flow restored minimum till float ({restocked.TillCopper} copper)");
 
-                // Save both Holdings and Trade state cleanly for reload check.
-                Check.That(holdings.Save() && trade.SaveNow(), "Holdings and WanderingTradeModule save cleanly");
+                // Save both Holdings and Trade state cleanly via SaveIfUnsaved (proving mark-only moves dirty Trade, #13113 R13113-1 & R13113-2).
+                // 1) Steal a second item (Hat), wear it carrying its ownership mark, and stow 1 stolen bandage on the sled alongside 1 honest bandage!
+                TradeOutcome stolenHat = trade.Steal(port, TradeCatalog.GoodsService, ItemCatalog.Hat, 1);
+                Check.That(stolenHat.Succeeded, $"stealing waxed field hat succeeds ({stolenHat.Message})");
+                int stolenHatSlot = holdings.Held().First(s => s.Item == ItemCatalog.Hat && trade.IsPackSlotNotYours(s.Slot)).Slot;
+                RustyWorlds.Containers.Mark hatMark = holdings.Marks.Of(new RustyWorlds.Containers.StackPlace(holdings.Pack.Owner, InventorySlots.Stack(stolenHatSlot)));
+                Check.That(!trade.Unsaved, "trade.Unsaved is false right after steal saved cleanly (R13113-1)");
+
+                // Equip stolen hat into Holdings.Worn carrying its mark (mirrors InventoryModule.Equip) -> dirties trade.Unsaved!
+                holdings.Change(edit => { holdings.Take(edit, new SlotChange(stolenHatSlot, ItemCatalog.Hat, 1)); return null; });
+                holdings.Marks.Set(new RustyWorlds.Containers.StackPlace(holdings.Pack.Owner, InventorySlots.Stack(stolenHatSlot)), RustyWorlds.Containers.Mark.None);
+                holdings.Wear(EquipmentSlot.Head, ItemCatalog.Hat);
+                holdings.SetWornMark(EquipmentSlot.Head, hatMark);
+                Check.That(trade.IsWornSlotNotYours(EquipmentSlot.Head), "equipped stolen hat retains its ownership mark on Holdings.Worn (R13113-2)");
+                Check.That(trade.Unsaved, "moving ownership mark to worn gear marks WanderingTradeModule.Unsaved (R13113-1)");
+
+                // Stow 1 of the 2 stolen bandages onto the sled via ContainerEdit.MoveStack alongside 1 honest bandage!
+                holdings.Change(edit =>
+                {
+                    edit.Add(holdings.Sled, ItemCatalog.Bandage.DefinitionId, 1UL, RustyWorlds.Containers.WhenFull.RefuseAll);
+                    edit.MoveStack(holdings.Pack, holdings.Sled, InventorySlots.Stack(stolenSlot), 1UL, RustyWorlds.Containers.WhenFull.RefuseAll);
+                    return null;
+                });
+                Check.That(trade.Unsaved, "stowing stolen bandage on sled keeps WanderingTradeModule.Unsaved (R13113-1, R13113-2)");
+
+                // Move remaining stolen bandage to a different empty pack slot and save ONLY via SaveIfUnsaved (NO SaveNow)!
+                int movedStolenDest = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+                RustyWorlds.Containers.Mark bandageMark = holdings.Marks.Of(new RustyWorlds.Containers.StackPlace(holdings.Pack.Owner, InventorySlots.Stack(stolenSlot)));
+                holdings.Change(edit =>
+                {
+                    edit.Rearrange(holdings.Pack, InventorySlots.Stack(stolenSlot), InventorySlots.Stack(movedStolenDest), 1UL, swaps: true);
+                    return null;
+                });
+                Check.That(holdings.Marks.Of(new RustyWorlds.Containers.StackPlace(holdings.Pack.Owner, InventorySlots.Stack(movedStolenDest))) == bandageMark,
+                    "MoveStack carries bandage mark to movedStolenDest");
+                Check.That(holdings.SaveIfUnsaved() && trade.SaveIfUnsaved(),
+                    "Holdings.SaveIfUnsaved and WanderingTradeModule.SaveIfUnsaved persist moved pack, worn, and sled marks (R13113-1, R13113-2)");
+                Check.That(!trade.Unsaved, "trade.Unsaved clears after SaveIfUnsaved writes updated marks");
             });
         }
 
-        // Reload in a brand-new host/store: purse, stolen pack mark, shop stock (including player-sold claws!), till, and flows all survive!
+        // Reload in a brand-new host/store: purse, moved stolen pack mark, worn gear mark, sled mark, shop stock, till, and flows all survive!
         using (EngineTestHost reloadHost = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tradeDir }))
         {
             reloadHost.Call(engine =>
@@ -1982,10 +2018,19 @@ Check.Section("goods and trade: Pricing, BackAndForth zero-arbitrage, Money chan
                 trade.Start();
 
                 Check.That(trade.Readout().Contains("restore=restored", StringComparison.OrdinalIgnoreCase), $"trade state restored cleanly ({trade.Readout()})");
-                Check.That(trade.StolenPackSlotCount() >= 1, "stolen pack slot mark survived save/reload");
+                Check.That(trade.StolenPackSlotCount() >= 1, "moved stolen pack slot mark survived SaveIfUnsaved + reload (R13113-1)");
                 int stolenSlot = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
                 Check.That(!trade.Sell(port, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: stolenSlot).Succeeded,
-                    "reloaded stolen bandages remain unsellable");
+                    "reloaded moved stolen bandage remains unsellable (R13113-1)");
+                Check.That(trade.IsWornSlotNotYours(EquipmentSlot.Head),
+                    "reloaded worn stolen hat retains its ownership mark (R13113-2)");
+                Check.Equal(2, holdings.OnSled(ItemCatalog.Bandage), "reloaded sled still holds 1 honest + 1 stolen bandage");
+                int unstowed = holdings.Unstow(ItemCatalog.Bandage, 2);
+                Check.Equal(2, unstowed, "unstowing both bandages from sled succeeds");
+                int stolenAfterUnstow = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
+                int honestAfterUnstow = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
+                Check.Equal(2, stolenAfterUnstow, "sled stolen bandage stayed marked not yours after save/reload/unstow (R13113-2)");
+                Check.Equal(1, honestAfterUnstow, "sled honest bandage stayed honest and separate from stolen stack (R13113-2)");
                 Check.That(trade.TryGetShopInfo(port, TradeCatalog.ProvisionerService, out ShopCounterInfo reloadedShop), "reloaded shop opens cleanly");
                 Check.Equal(2, reloadedShop.Items.First(i => i.Item == ItemCatalog.Claw).Count, "player-sold claws on shelf survived save/reload");
                 Check.That(reloadedShop.TillCopper >= TradeCatalog.MinimumDailyTillCopper(port.Settlement.Kind, port.Plan.Wealth, port.Plan.Fortune),

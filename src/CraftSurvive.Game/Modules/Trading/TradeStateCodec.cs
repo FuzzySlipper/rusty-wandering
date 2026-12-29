@@ -12,6 +12,12 @@ namespace CraftSurvive.Game.Modules.Trading;
 /// <summary>One persisted ownership mark on a stack in the player's pack (#13113).</summary>
 internal readonly record struct SavedPackMark(int Slot, string OwnerGroup, Leave Leave);
 
+/// <summary>One persisted ownership mark on a worn equipment slot (#13113 R13113-2).</summary>
+internal readonly record struct SavedWornMark(EquipmentSlot Slot, string OwnerGroup, Leave Leave);
+
+/// <summary>One persisted ownership mark on goods stowed on the expedition sled (#13113 R13113-2).</summary>
+internal readonly record struct SavedSledMark(int ItemCode, int Count, string OwnerGroup, Leave Leave);
+
 /// <summary>One persisted item stack on a shop counter shelf (#13113).</summary>
 internal readonly record struct SavedShopItem(int ItemCode, int Count, string OwnerGroup = "");
 
@@ -30,7 +36,9 @@ internal sealed record TradeSaveSnapshot(
     ulong PurseCoppers,
     IReadOnlyList<SavedPackMark> PackMarks,
     IReadOnlyList<SavedShopState> Shops,
-    IReadOnlyList<FlowState> Flows);
+    IReadOnlyList<FlowState> Flows,
+    IReadOnlyList<SavedWornMark>? WornMarks = null,
+    IReadOnlyList<SavedSledMark>? SledMarks = null);
 
 /// <summary>
 /// Deterministic fixed-record binary codec for <see cref="TradeSaveSnapshot"/> under
@@ -43,15 +51,20 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
     private const byte ShopRecordKind = 2;
     private const byte ShopItemRecordKind = 3;
     private const byte FlowRecordKind = 4;
+    private const byte WornMarkRecordKind = 5;
+    private const byte SledMarkRecordKind = 6;
 
     private const byte FlagFlowWaiting = 1 << 0;
 
     private const int MaxPackMarks = InventorySlots.Count;
+    private const int MaxWornMarks = 16;
+    private const int MaxSledMarks = 256;
     private const int MaxShops = 1_024;
     private const int MaxShopItems = 16_384;
     private const int MaxFlows = 2_048;
 
     private const int MaxOwnerBytes = 72;
+    private const int MaxSledOwnerBytes = 64;
     private const int MaxShopKeyBytes = 52;
     private const int MaxShopItemOwnerBytes = 60;
     private const int MaxFlowNameBytes = 56;
@@ -60,7 +73,7 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
     internal const int RecordBytes = 80;
 
     internal static SaveBounds Bounds { get; } = new(
-        MaximumRecords: 1 + MaxPackMarks + MaxShops + MaxShopItems + MaxFlows,
+        MaximumRecords: 1 + MaxPackMarks + MaxWornMarks + MaxSledMarks + MaxShops + MaxShopItems + MaxFlows,
         RecordBytes);
 
     private static SaveKey Key => SaveManifest.TownTrade;
@@ -76,16 +89,20 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
         ArgumentNullException.ThrowIfNull(state);
 
         SavedPackMark[] marks = [.. state.PackMarks.OrderBy(m => m.Slot)];
+        SavedWornMark[] wornMarks = state.WornMarks is null ? [] : [.. state.WornMarks.OrderBy(m => (int)m.Slot)];
+        SavedSledMark[] sledMarks = state.SledMarks is null
+            ? []
+            : [.. state.SledMarks.OrderBy(m => m.ItemCode).ThenBy(m => m.OwnerGroup, StringComparer.Ordinal).ThenBy(m => (int)m.Leave)];
         SavedShopState[] shops = [.. state.Shops.OrderBy(s => s.ShopKey, StringComparer.Ordinal)];
         FlowState[] flows = [.. state.Flows.OrderBy(f => f.Name, StringComparer.Ordinal)];
 
-        Validate(state, marks, shops, flows);
+        Validate(state, marks, wornMarks, sledMarks, shops, flows);
 
         int itemRecords = 0;
         for (int i = 0; i < shops.Length; i++)
             itemRecords += shops[i].Stock.Count;
 
-        int recordCount = 1 + marks.Length + shops.Length + itemRecords + flows.Length;
+        int recordCount = 1 + marks.Length + wornMarks.Length + sledMarks.Length + shops.Length + itemRecords + flows.Length;
         byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, recordCount);
         SaveFingerprint fingerprint = SaveFingerprint.Start(identity.Seed);
         int cursor = SaveEnvelope.HeaderBytes;
@@ -109,6 +126,35 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
             rec[2] = (byte)mark.Slot;
             rec[3] = (byte)ownerUtf8.Length;
             ownerUtf8.CopyTo(rec[4..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
+        // Worn-gear ownership mark records (#13113 R13113-2)
+        foreach (SavedWornMark mark in wornMarks)
+        {
+            byte[] ownerUtf8 = EncodeText(mark.OwnerGroup, MaxOwnerBytes, "worn mark owner");
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = WornMarkRecordKind;
+            rec[1] = (byte)mark.Leave;
+            rec[2] = (byte)mark.Slot;
+            rec[3] = (byte)ownerUtf8.Length;
+            ownerUtf8.CopyTo(rec[4..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
+        // Sled-cargo ownership mark records (#13113 R13113-2)
+        foreach (SavedSledMark mark in sledMarks)
+        {
+            byte[] ownerUtf8 = EncodeText(mark.OwnerGroup, MaxSledOwnerBytes, "sled mark owner");
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = SledMarkRecordKind;
+            rec[1] = (byte)mark.Leave;
+            rec[2] = (byte)ownerUtf8.Length;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[4..], mark.ItemCode);
+            BinaryPrimitives.WriteInt32LittleEndian(rec[8..], mark.Count);
+            ownerUtf8.CopyTo(rec[12..]);
             MixRecord(ref fingerprint, rec);
             cursor += RecordBytes;
         }
@@ -191,6 +237,9 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
 
         List<SavedPackMark> marks = [];
         HashSet<int> seenMarkSlots = [];
+        List<SavedWornMark> wornMarks = [];
+        HashSet<EquipmentSlot> seenWornSlots = [];
+        List<SavedSledMark> sledMarks = [];
         List<(string Key, ulong Crowns, ulong Silvers, ulong Coppers, List<SavedShopItem> Stock)> shops = [];
         HashSet<string> seenShopKeys = new(StringComparer.Ordinal);
         List<FlowState> flows = [];
@@ -216,6 +265,33 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
                     throw new InvalidOperationException($"{Key.Key} pack mark owner length {ownerLen} is invalid.");
                 string owner = Encoding.UTF8.GetString(rec.Slice(4, ownerLen));
                 marks.Add(new SavedPackMark(slot, owner, (Leave)leaveRaw));
+            }
+            else if (kind == WornMarkRecordKind)
+            {
+                byte leaveRaw = rec[1];
+                if (!Enum.IsDefined((Leave)leaveRaw))
+                    throw new InvalidOperationException($"{Key.Key} worn mark has unknown Leave {leaveRaw}.");
+                EquipmentSlot eqSlot = (EquipmentSlot)rec[2];
+                if (!EquipmentSlots.IsValid(eqSlot) || !seenWornSlots.Add(eqSlot))
+                    throw new InvalidOperationException($"{Key.Key} worn mark slot {eqSlot} is invalid or duplicated.");
+                int ownerLen = rec[3];
+                if (ownerLen < 1 || ownerLen > MaxOwnerBytes)
+                    throw new InvalidOperationException($"{Key.Key} worn mark owner length {ownerLen} is invalid.");
+                string owner = Encoding.UTF8.GetString(rec.Slice(4, ownerLen));
+                wornMarks.Add(new SavedWornMark(eqSlot, owner, (Leave)leaveRaw));
+            }
+            else if (kind == SledMarkRecordKind)
+            {
+                byte leaveRaw = rec[1];
+                if (!Enum.IsDefined((Leave)leaveRaw))
+                    throw new InvalidOperationException($"{Key.Key} sled mark has unknown Leave {leaveRaw}.");
+                int ownerLen = rec[2];
+                int code = BinaryPrimitives.ReadInt32LittleEndian(rec[4..]);
+                int count = BinaryPrimitives.ReadInt32LittleEndian(rec[8..]);
+                if (ownerLen < 1 || ownerLen > MaxSledOwnerBytes || !ItemCatalog.TryFind(code, out _) || count <= 0)
+                    throw new InvalidOperationException($"{Key.Key} invalid sled mark record (code={code}, count={count}, ownerLen={ownerLen}).");
+                string owner = Encoding.UTF8.GetString(rec.Slice(12, ownerLen));
+                sledMarks.Add(new SavedSledMark(code, count, owner, (Leave)leaveRaw));
             }
             else if (kind == ShopRecordKind)
             {
@@ -271,10 +347,16 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
         foreach (var s in shops)
             builtShops.Add(new SavedShopState(s.Key, s.Crowns, s.Silvers, s.Coppers, s.Stock));
 
-        return new TradeSaveSnapshot(purseCrowns, purseSilvers, purseCoppers, marks, builtShops, flows);
+        return new TradeSaveSnapshot(purseCrowns, purseSilvers, purseCoppers, marks, builtShops, flows, wornMarks, sledMarks);
     }
 
-    private static void Validate(TradeSaveSnapshot state, SavedPackMark[] marks, SavedShopState[] shops, FlowState[] flows)
+    private static void Validate(
+        TradeSaveSnapshot state,
+        SavedPackMark[] marks,
+        SavedWornMark[] wornMarks,
+        SavedSledMark[] sledMarks,
+        SavedShopState[] shops,
+        FlowState[] flows)
     {
         ValidateCoinCounts("purse", state.PurseCrowns, state.PurseSilvers, state.PurseCoppers);
         HashSet<int> markSlots = [];
@@ -286,6 +368,29 @@ internal sealed class TradeStateCodec(SaveIdentity identity) : IProductStateCode
                 throw new InvalidOperationException($"Unknown Leave value {mark.Leave}.");
             if (string.IsNullOrEmpty(mark.OwnerGroup))
                 throw new InvalidOperationException("Pack mark OwnerGroup must not be empty.");
+        }
+
+        HashSet<EquipmentSlot> wornSlots = [];
+        foreach (SavedWornMark mark in wornMarks)
+        {
+            if (!EquipmentSlots.IsValid(mark.Slot) || !wornSlots.Add(mark.Slot))
+                throw new InvalidOperationException($"Invalid or duplicate worn mark slot {mark.Slot}.");
+            if (!Enum.IsDefined(mark.Leave))
+                throw new InvalidOperationException($"Unknown Leave value {mark.Leave}.");
+            if (string.IsNullOrEmpty(mark.OwnerGroup))
+                throw new InvalidOperationException("Worn mark OwnerGroup must not be empty.");
+        }
+
+        if (sledMarks.Length > MaxSledMarks)
+            throw new InvalidOperationException($"Too many sled marks ({sledMarks.Length} > {MaxSledMarks}).");
+        foreach (SavedSledMark mark in sledMarks)
+        {
+            if (!ItemCatalog.TryFind(mark.ItemCode, out _) || mark.Count <= 0)
+                throw new InvalidOperationException($"Invalid sled mark code={mark.ItemCode} count={mark.Count}.");
+            if (!Enum.IsDefined(mark.Leave))
+                throw new InvalidOperationException($"Unknown Leave value {mark.Leave}.");
+            if (string.IsNullOrEmpty(mark.OwnerGroup))
+                throw new InvalidOperationException("Sled mark OwnerGroup must not be empty.");
         }
 
         HashSet<string> shopKeys = new(StringComparer.Ordinal);

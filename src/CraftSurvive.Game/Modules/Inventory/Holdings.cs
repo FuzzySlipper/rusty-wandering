@@ -34,10 +34,12 @@ internal sealed class Holdings
     private readonly Container pack;
     private readonly Container sled = new(new EntityId(ProductIds.SledObject));
     private readonly Dictionary<EquipmentSlot, CatalogItem> worn = [];
+    private readonly Dictionary<EquipmentSlot, Mark> wornMarks = [];
     private readonly ProductSaveSlot<CarriedItems> slot;
     private bool started;
     private SurvivalState survival = SurvivalState.Fresh;
     private (ulong Goods, ulong Worn, SavedSurvival Survival) saved;
+    private ulong wornMarksRevision;
     private IReadOnlyList<ItemCount> sledGoods = [];
     private ulong? sledGoodsAt;
 
@@ -53,6 +55,152 @@ internal sealed class Holdings
 
     /// <summary>Shared ownership marks attached to <see cref="Containers"/> (<see cref="RustyWorlds.Handling.Ownership"/>, #13113).</summary>
     internal ItemMarks Marks => marks;
+
+    /// <summary>
+    /// Authoritative 64-bit fingerprint covering every ownership mark across pack slots, sled stacks, and worn gear (#13113 R13113-1, R13113-2).
+    /// Changes automatically whenever any mark is added, cleared, split, or moved — even through <see cref="ContainerEdit"/> directly.
+    /// </summary>
+    internal ulong MarksRevision
+    {
+        get
+        {
+            const ulong OffsetBasis = 14695981039346656037UL;
+            const ulong Prime = 1099511628211UL;
+            ulong hash = OffsetBasis;
+
+            static ulong Mix(ulong h, ulong value) => (h ^ value) * Prime;
+            static ulong MixString(ulong h, string? text)
+            {
+                if (string.IsNullOrEmpty(text)) return Mix(h, 0UL);
+                for (int i = 0; i < text.Length; i++)
+                    h = Mix(h, text[i]);
+                return Mix(h, (ulong)text.Length);
+            }
+
+            if (store.TryGetInventory(pack.Owner, out _))
+            {
+                foreach (InventoryStack stack in store.View(pack.Owner).Stacks.OrderBy(s => InventorySlots.SlotOf(s.Id)))
+                {
+                    Mark mark = marks.Of(new StackPlace(pack.Owner, stack.Id));
+                    if (mark == Mark.None) continue;
+                    hash = Mix(hash, 1UL);
+                    hash = Mix(hash, (ulong)InventorySlots.SlotOf(stack.Id));
+                    hash = Mix(hash, stack.Quantity);
+                    hash = Mix(hash, (ulong)(mark.With ?? Leave.No));
+                    hash = MixString(hash, mark.Of.Group);
+                }
+            }
+
+            if (store.TryGetInventory(sled.Owner, out _))
+            {
+                foreach (InventoryStack stack in store.View(sled.Owner).Stacks.OrderBy(s => s.Id.Value, StringComparer.Ordinal))
+                {
+                    Mark mark = marks.Of(new StackPlace(sled.Owner, stack.Id));
+                    if (mark == Mark.None) continue;
+                    hash = Mix(hash, 2UL);
+                    hash = Mix(hash, (ulong)ItemCatalog.Of(stack.Definition).Code);
+                    hash = Mix(hash, stack.Quantity);
+                    hash = Mix(hash, (ulong)(mark.With ?? Leave.No));
+                    hash = MixString(hash, mark.Of.Group);
+                }
+            }
+
+            foreach (EquipmentSlot eqSlot in EquipmentSlots.All)
+            {
+                if (!wornMarks.TryGetValue(eqSlot, out Mark mark) || mark == Mark.None) continue;
+                hash = Mix(hash, 3UL);
+                hash = Mix(hash, (ulong)eqSlot);
+                hash = Mix(hash, (ulong)(mark.With ?? Leave.No));
+                hash = MixString(hash, mark.Of.Group);
+            }
+
+            return unchecked(hash ^ wornMarksRevision);
+        }
+    }
+
+    /// <summary>Ownership mark carried by the item currently worn in <paramref name="where"/>, or <see cref="Mark.None"/> (#13113 R13113-2).</summary>
+    internal Mark WornMarkOf(EquipmentSlot where) => wornMarks.TryGetValue(where, out Mark mark) ? mark : Mark.None;
+
+    /// <summary>Sets or clears the ownership mark carried by worn gear in <paramref name="where"/> (#13113 R13113-2).</summary>
+    internal void SetWornMark(EquipmentSlot where, Mark mark)
+    {
+        Mark existing = WornMarkOf(where);
+        if (Equals(existing, mark)) return;
+        if (mark == Mark.None) wornMarks.Remove(where);
+        else wornMarks[where] = mark;
+        wornMarksRevision++;
+    }
+
+    /// <summary>Clears all worn-gear ownership marks (used on restart and before save restore, #13113 R13113-2).</summary>
+    internal void ClearWornMarks()
+    {
+        if (wornMarks.Count == 0) return;
+        wornMarks.Clear();
+        wornMarksRevision++;
+    }
+
+    /// <summary>Returns a pack <see cref="Container"/> honouring <paramref name="keepFree"/> reserved hotbar slots.</summary>
+    internal Container PackFor(IReadOnlySet<int>? keepFree) =>
+        keepFree is null || keepFree.Count == 0 ? pack : new PackContainer(keepFree);
+
+    /// <summary>
+    /// Splits restored unmarked sled stacks to reconstruct saved marked stacks without changing total sled counts (#13113 R13113-2).
+    /// </summary>
+    internal void ApplyRestoredSledMarks(IEnumerable<(CatalogItem Item, int Count, Mark Mark)> markedGoods)
+    {
+        ArgumentNullException.ThrowIfNull(markedGoods);
+        ulong prevRev = store.Revision;
+        bool wasGoodsUnsaved = GoodsUnsaved;
+
+        Dictionary<CatalogItem, int> remaining = [];
+        foreach (InventoryStack stack in store.View(sled.Owner).Stacks)
+        {
+            if (stack.Quantity == 0) continue;
+            CatalogItem item = ItemCatalog.Of(stack.Definition);
+            remaining[item] = remaining.TryGetValue(item, out int prev) ? prev + (int)stack.Quantity : (int)stack.Quantity;
+        }
+
+        List<InventoryStack> nextStacks = [];
+        List<(InventoryStackId Id, Mark Mark)> stackMarks = [];
+        int seq = 0;
+
+        foreach ((CatalogItem item, int count, Mark mark) in markedGoods)
+        {
+            if (count <= 0 || mark == Mark.None || !remaining.TryGetValue(item, out int avail) || avail <= 0)
+                continue;
+            int take = Math.Min(count, avail);
+            remaining[item] = avail - take;
+            for (int left = take; left > 0;)
+            {
+                int chunk = (int)Math.Min((ulong)left, item.MaxStack);
+                InventoryStackId stackId = InventoryStackId.Parse($"stack.{++seq}");
+                nextStacks.Add(new InventoryStack(stackId, item.DefinitionId, (ulong)chunk));
+                stackMarks.Add((stackId, mark));
+                left -= chunk;
+            }
+        }
+
+        foreach (KeyValuePair<CatalogItem, int> entry in remaining.OrderBy(kv => kv.Key.Code))
+        {
+            for (int left = entry.Value; left > 0;)
+            {
+                int chunk = (int)Math.Min((ulong)left, entry.Key.MaxStack);
+                InventoryStackId stackId = InventoryStackId.Parse($"stack.{++seq}");
+                nextStacks.Add(new InventoryStack(stackId, entry.Key.DefinitionId, (ulong)chunk));
+                left -= chunk;
+            }
+        }
+
+        if (store.TryGetInventory(sled.Owner, out _))
+            containers.Retire(sled);
+        containers.Restore(sled, new ContainerContents(nextStacks, []), SledLimits);
+        foreach ((InventoryStackId id, Mark mark) in stackMarks)
+            marks.Set(new StackPlace(sled.Owner, id), mark);
+        sledGoodsAt = null;
+
+        if (!wasGoodsUnsaved && saved.Goods == prevRev)
+            saved = (store.Revision, saved.Worn, saved.Survival);
+    }
 
     private static ItemDefinition ResolveDefinition(ItemDefinitionId item) =>
         Trading.FrontierCurrency.TryGetDefinition(item, out ItemDefinition coin) ? coin : ItemCatalog.Of(item).Definition;
@@ -207,7 +355,10 @@ internal sealed class Holdings
             Give(edit, new SlotChange(tool.Slot, tool.Item, tool.Count));
         }
         edit.Publish();
+        for (int s = 0; s < InventorySlots.Count; s++)
+            marks.Set(new StackPlace(pack.Owner, InventorySlots.Stack(s)), Mark.None);
         worn.Clear();
+        ClearWornMarks();
         Wear(EquipmentSlot.MainHand, ItemCatalog.Blade);
     }
 

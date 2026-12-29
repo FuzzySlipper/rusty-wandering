@@ -406,6 +406,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (source is not SlotContents existing)
             return (0, "It isn't there any more.");
 
+        // Placed chests do not persist per-stack ownership marks; prevent laundering stolen goods into chests (#13113 R13113-2).
+        if (holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(sourcePackSlot))) != RustyWorlds.Containers.Mark.None)
+            return (0, "You cannot stash goods that aren't yours in a chest.");
+
         int amount = Math.Min(count, existing.Count);
         string? failed = holdings.Change(edit =>
         {

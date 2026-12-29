@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine.Mechanics;
 using RustyWorlds.Containers;
 
 namespace CraftSurvive.Game.Modules.Inventory;
@@ -429,6 +430,9 @@ internal sealed class InventoryModule : IProductModule
             return false;
         }
 
+        if (fromThere && !Held().Any(s => s.Slot == fromSlot && s.Count > 0))
+            holdings.Marks.Set(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(fromSlot)), Mark.None);
+
         Publish();
         return true;
     }
@@ -458,12 +462,18 @@ internal sealed class InventoryModule : IProductModule
         }
 
         int amount = count <= 0 ? dropping.Count : Math.Min(count, dropping.Count);
+        StackPlace dropPlace = new(holdings.Pack.Owner, InventorySlots.Stack(slot));
+        Mark dropMark = holdings.Marks.Of(dropPlace);
         if (Apply([new SlotChange(slot, dropping.Item, amount)], []) is string failed)
         {
             return Refuse($"discard refused: {failed}");
         }
 
-        if (OnDropToWorld is not null && OnDropToWorld(dropping.Item, amount))
+        if (!Held().Any(s => s.Slot == slot && s.Count > 0))
+            holdings.Marks.Set(dropPlace, Mark.None);
+
+        // Do not spawn an unmarked persistent ground bag for goods marked not yours (#13113 R13113-2).
+        if (dropMark == Mark.None && OnDropToWorld is not null && OnDropToWorld(dropping.Item, amount))
         {
             last = $"dropped {amount} {dropping.Item.Id}";
         }
@@ -644,9 +654,13 @@ internal sealed class InventoryModule : IProductModule
 
         string? failed = holdings.Change(edit =>
         {
-            holdings.Take(edit, new SlotChange(fromSlot, item, amount));
-            edit.Add(holdings.Sled, item.DefinitionId, (ulong)amount, WhenFull.RefuseAll);
-            return null;
+            ContainerMove move = edit.MoveStack(
+                holdings.Pack,
+                holdings.Sled,
+                InventorySlots.Stack(fromSlot),
+                (ulong)amount,
+                WhenFull.RefuseAll);
+            return move.Moved == (ulong)amount ? null : "The sled is full.";
         });
         if (failed is not null)
             return "The sled is full.";
@@ -662,9 +676,10 @@ internal sealed class InventoryModule : IProductModule
     }
 
     /// <summary>
-    /// Moves up to <paramref name="count"/> from the sled into <paramref name="targetSlot"/> (or auto-fills when -1, #13110).
+    /// Moves up to <paramref name="count"/> from the sled into <paramref name="targetSlot"/> (or auto-fills when -1, #13110),
+    /// preserving ownership marks and refusing mixed-owner merges (#13113 R13113-2).
     /// </summary>
-    internal string TransferFromSledToSlot(CatalogItem item, int count, int targetSlot, out int moved)
+    internal string TransferFromSledToSlot(CatalogItem item, int count, int targetSlot, out int moved, Mark? preferredMark = null)
     {
         moved = 0;
         if (count <= 0)
@@ -680,26 +695,90 @@ internal sealed class InventoryModule : IProductModule
         if (byWeight <= 0)
             return "The pack is full.";
 
+        List<(InventoryStack Stack, Mark Mark)> sledStacks =
+        [
+            .. holdings.Store.View(holdings.Sled.Owner).Stacks
+                .Where(s => s.Definition == item.DefinitionId && s.Quantity > 0)
+                .Select(s => (s, holdings.Marks.Of(new StackPlace(holdings.Sled.Owner, s.Id)))),
+        ];
+
         if (InventorySlots.IsSlot(targetSlot))
         {
             SlotContents? existing = Held().FirstOrDefault(c => c.Slot == targetSlot) is { Count: > 0 } found ? found : null;
             int slotRoom = existing is null
                 ? (int)item.MaxStack
                 : existing.Value.Item == item ? Math.Max(0, (int)item.MaxStack - existing.Value.Count) : 0;
-            int amount = Math.Min(byWeight, slotRoom);
-            if (amount <= 0)
+            if (slotRoom <= 0)
                 return existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.";
 
+            Mark chosenMark;
+            if (existing is not null)
+            {
+                Mark targetMark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(targetSlot)));
+                if (preferredMark is Mark pref && !Equals(pref, targetMark))
+                    return "Goods with different owners cannot be stacked together.";
+                if (!sledStacks.Any(s => Equals(s.Mark, targetMark)))
+                    return "Goods with different owners cannot be stacked together.";
+                chosenMark = targetMark;
+            }
+            else if (preferredMark is Mark pref && sledStacks.Any(s => Equals(s.Mark, pref)))
+            {
+                chosenMark = pref;
+            }
+            else if (sledStacks.Count > 0)
+            {
+                chosenMark = sledStacks[0].Mark;
+            }
+            else
+            {
+                return "It isn't there any more.";
+            }
+
+            List<InventoryStack> matching = [.. sledStacks.Where(s => Equals(s.Mark, chosenMark)).Select(s => s.Stack)];
+            int matchingTotal = matching.Sum(s => (int)s.Quantity);
+            int amount = Math.Min(Math.Min(byWeight, slotRoom), matchingTotal);
+            if (amount <= 0)
+                return "That stack is full.";
+
+            InventoryStackId onto = InventorySlots.Stack(targetSlot);
             string? failed = holdings.Change(edit =>
             {
-                edit.Use(holdings.Sled, item.DefinitionId, (ulong)amount);
-                holdings.Give(edit, new SlotChange(targetSlot, item, amount));
-                return null;
+                int left = amount;
+                for (int i = 0; i < matching.Count && left > 0; i++)
+                {
+                    ulong take = (ulong)Math.Min(left, (int)matching[i].Quantity);
+                    ContainerMove move = edit.MoveStack(holdings.Sled, holdings.Pack, matching[i].Id, take, WhenFull.RefuseAll, onto: onto);
+                    if (move.Moved != take) return "The pack is full.";
+                    left -= (int)move.Moved;
+                }
+                return left == 0 ? null : "The pack is full.";
             });
             if (failed is not null)
-                return "The pack is full.";
+                return failed;
 
             moved = amount;
+        }
+        else if (preferredMark is Mark pref && sledStacks.Any(s => Equals(s.Mark, pref)))
+        {
+            List<InventoryStack> matching = [.. sledStacks.Where(s => Equals(s.Mark, pref)).Select(s => s.Stack)];
+            Container dest = holdings.PackFor(ReservedHotbarSlots?.Invoke());
+            int totalMoved = 0;
+            holdings.Change(edit =>
+            {
+                int left = byWeight;
+                for (int i = 0; i < matching.Count && left > 0; i++)
+                {
+                    ulong take = (ulong)Math.Min(left, (int)matching[i].Quantity);
+                    ContainerMove move = edit.MoveStack(holdings.Sled, dest, matching[i].Id, take, WhenFull.MoveWhatFits);
+                    totalMoved += (int)move.Moved;
+                    left -= (int)move.Moved;
+                    if (move.Moved < take) break;
+                }
+                return totalMoved > 0 ? null : "The pack is full.";
+            });
+            if (totalMoved <= 0)
+                return "The pack is full.";
+            moved = totalMoved;
         }
         else
         {
@@ -755,14 +834,19 @@ internal sealed class InventoryModule : IProductModule
             return Refuse($"equip refused: {candidate.Item.Name} fits {EquipmentSlots.Label(gear.Slot)}, not {EquipmentSlots.Label(expected)}");
         }
 
-        // Gear is one to a slot, so what was worn goes where the new piece came from.
+        // Gear is one to a slot, so what was worn goes where the new piece came from along with its ownership mark (#13113 R13113-2).
         holdings.Worn.TryGetValue(gear.Slot, out CatalogItem? previous);
+        StackPlace slotPlace = new(holdings.Pack.Owner, InventorySlots.Stack(slot));
+        Mark incomingMark = holdings.Marks.Of(slotPlace);
+        Mark previousWornMark = previous is not null ? holdings.WornMarkOf(gear.Slot) : Mark.None;
         if (Apply([new SlotChange(slot, candidate.Item, 1)], previous is null ? [] : [new SlotChange(slot, previous, 1)]) is string failed)
         {
             return Refuse($"equip refused: {failed}");
         }
 
         holdings.Wear(gear.Slot, candidate.Item);
+        holdings.SetWornMark(gear.Slot, incomingMark);
+        holdings.Marks.Set(slotPlace, previousWornMark);
         last = previous is not null
             ? $"equipped {candidate.Item.Name} (stowed {previous.Name})"
             : $"equipped {candidate.Item.Name}";
@@ -793,6 +877,7 @@ internal sealed class InventoryModule : IProductModule
             return Refuse($"unequip refused: nothing is equipped in {EquipmentSlots.Label(equipSlot)}");
         }
 
+        Mark wornMark = holdings.WornMarkOf(equipSlot);
         IReadOnlyList<SlotContents> held = Held();
         if (targetSlot >= 0)
         {
@@ -806,6 +891,8 @@ internal sealed class InventoryModule : IProductModule
             {
                 if (swapping.Item.Gear?.Slot == equipSlot && swapping.Count == 1)
                 {
+                    StackPlace swapPlace = new(holdings.Pack.Owner, InventorySlots.Stack(targetSlot));
+                    Mark incomingMark = holdings.Marks.Of(swapPlace);
                     if (Apply([new SlotChange(targetSlot, swapping.Item, 1)], [new SlotChange(targetSlot, worn, 1)]) is string swapFailed)
                     {
                         return Refuse($"unequip refused: {swapFailed}");
@@ -813,6 +900,8 @@ internal sealed class InventoryModule : IProductModule
 
                     placedSlot = targetSlot;
                     holdings.Wear(equipSlot, swapping.Item);
+                    holdings.SetWornMark(equipSlot, incomingMark);
+                    holdings.Marks.Set(swapPlace, wornMark);
                     last = $"equipped {swapping.Item.Name} (stowed {worn.Name})";
                     EquipmentChanged?.Invoke(Totals);
                     Publish();
@@ -847,6 +936,9 @@ internal sealed class InventoryModule : IProductModule
         }
 
         holdings.Wear(equipSlot, null);
+        holdings.SetWornMark(equipSlot, Mark.None);
+        if (wornMark != Mark.None)
+            holdings.Marks.Set(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(placedSlot)), wornMark);
         last = $"unequipped {worn.Name}";
         EquipmentChanged?.Invoke(Totals);
         Publish();

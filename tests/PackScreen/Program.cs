@@ -578,16 +578,154 @@ host.Call(engine =>
         // Stealing marks goods "Not yours", keeps mark across pack slot move, and refuses sale onto counter.
         TradeOutcome stolen = trade.Steal(portSite, TradeCatalog.GoodsService, ItemCatalog.Bandage, 2);
         Check(stolen.Succeeded, "10.8 Steal adds marked bandages to pack");
+        Check(!trade.Unsaved, "10.8b Trade is clean right after steal saves immediately (R13113-1)");
         int stolenSlot = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
         int emptyDest = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
         string movedOutcome = inventory.Move(stolenSlot, emptyDest, 0);
         Check(movedOutcome.StartsWith("moved ", StringComparison.Ordinal), $"10.9 Moving stolen stack to empty slot succeeds ({movedOutcome})");
         Check(!trade.IsPackSlotNotYours(stolenSlot) && trade.IsPackSlotNotYours(emptyDest),
             "10.10 Ownership mark moves with the stolen stack (no slot-move laundering)");
+        Check(trade.Unsaved, "10.10b Moving stolen stack dirties WanderingTradeModule.Unsaved (R13113-1)");
+        Check(holdings.SaveIfUnsaved() && trade.SaveIfUnsaved(),
+            "10.10c SaveIfUnsaved persists moved pack slot ownership mark (R13113-1)");
+
+        // Reload check for R13113-1 (verifying SaveIfUnsaved saved the moved slot, NOT the old slot!)
+        {
+            Holdings reloadedHoldings = new(engine, store, terrain.SaveIdentity);
+            using WanderingTradeModule reloadedTrade = new(engine, store, terrain.SaveIdentity, reloadedHoldings, () => tradeHours);
+            reloadedHoldings.Start();
+            reloadedTrade.Start();
+            Check(!reloadedTrade.IsPackSlotNotYours(stolenSlot) && reloadedTrade.IsPackSlotNotYours(emptyDest),
+                "10.10d Reloaded moved stack keeps mark on emptyDest and leaves old stolenSlot clean (R13113-1)");
+            Check(!reloadedTrade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: emptyDest).Succeeded,
+                "10.10e Reloaded moved stolen stack remains unsellable (R13113-1)");
+        }
+
         Check(screen.OpenShop(portSite, TradeCatalog.GoodsService) is null, "10.11 Reopen Goods counter");
         string stolenPackJson = WritePackJson();
         Check(stolenPackJson.Contains("Not yours", StringComparison.Ordinal),
             "10.12 PackPage shows 'Not yours' ownership warning on stolen pack stack");
+
+        // =========================================================================
+        // 11. Ownership preservation on half-stack splits, mixed-owner protection, sled, and worn gear (#13113 R13113-2, R13113-3)
+        // =========================================================================
+        // Ensure we have 2 honest bandages in a separate slot alongside our 2 stolen bandages in emptyDest!
+        Check(screen.OpenPack() is null, "11.1 Open Pack for half-stack & mixed-owner ownership navigation");
+        int honestBandageSlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+        holdings.Change(edit => { holdings.Give(edit, new SlotChange(honestBandageSlot, ItemCatalog.Bandage, 2)); return null; });
+        Check(!trade.IsPackSlotNotYours(honestBandageSlot), "11.2 Honest bandages start unmarked");
+
+        // Helper to move Pack cursor via ordinary HandlePackNav("go") steps onto a target pack slot (9 columns per row).
+        void NavigatePackCursorTo(int targetSlot)
+        {
+            if (!screen.Search.OnOwn)
+                screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
+            for (int guard = 0; guard < 40 && screen.Search.Chosen != targetSlot; guard++)
+            {
+                int cur = Math.Max(0, screen.Search.Chosen);
+                int curRow = cur / 9, curCol = cur % 9;
+                int dstRow = targetSlot / 9, dstCol = targetSlot % 9;
+                int dx = Math.Sign(dstCol - curCol);
+                int dy = dx == 0 ? Math.Sign(dstRow - curRow) : 0;
+                screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Size1: dx, Size2: dy, Name: "go"));
+            }
+            Check(screen.Search.OnOwn && screen.Search.Chosen == targetSlot,
+                $"Pack cursor reached slot {targetSlot} (chosen={screen.Search.Chosen})");
+        }
+
+        // R13113-3a: Pick up HALF of the 2 stolen bandages via Pack navigation and put it in an empty pack slot!
+        int splitTargetSlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "open-pack"));
+        NavigatePackCursorTo(emptyDest);
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 1)) is null,
+            "11.3 PickUp(half: true) picks up half of the 2 stolen bandages via Pack navigation (R13113-3)");
+        NavigatePackCursorTo(splitTargetSlot);
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 0)) is null,
+            "11.4 Putting down half of stolen bandages into empty slot succeeds via Pack navigation (R13113-3)");
+        Check(holdings.Held().Any(s => s.Slot == emptyDest && s.Item == ItemCatalog.Bandage && s.Count == 1),
+            "11.5 Source slot retains 1 stolen bandage after half-stack split (R13113-3)");
+        Check(holdings.Held().Any(s => s.Slot == splitTargetSlot && s.Item == ItemCatalog.Bandage && s.Count == 1),
+            "11.6 Destination slot holds 1 stolen bandage after half-stack split (R13113-3)");
+        Check(trade.IsPackSlotNotYours(emptyDest) && trade.IsPackSlotNotYours(splitTargetSlot),
+            "11.7 BOTH halves of split stolen bandages remain marked not yours (R13113-3)");
+        Check(!trade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: emptyDest).Succeeded
+            && !trade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: splitTargetSlot).Succeeded,
+            "11.8 BOTH halves of split stolen bandages are refused at the shop counter (R13113-3)");
+
+        // R13113-3b: Dropping a stolen bandage onto an honest bandage stack through Pack navigation NEVER merges unlike owners!
+        NavigatePackCursorTo(splitTargetSlot);
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 0)) is null,
+            "11.9 Pick up 1 stolen bandage from splitTargetSlot");
+        NavigatePackCursorTo(honestBandageSlot);
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 0));
+        int totalStolenBandages = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
+        int totalHonestBandages = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
+        Check(totalStolenBandages == 2 && totalHonestBandages == 2,
+            $"11.10 Dropping stolen onto honest never merges or taints owners (stolen={totalStolenBandages}, honest={totalHonestBandages}, R13113-3)");
+
+        // Also test partial-stack drop of stolen bandage onto honest bandage -> refused cleanly!
+        int stolenSlotNow = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
+        int otherStolenSlot = holdings.Held().Last(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
+        // Rejoin the two stolen halves (same owner!) into one stack of 2 first.
+        inventory.Move(otherStolenSlot, stolenSlotNow, 0);
+        int honestSlotNow = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Slot;
+        NavigatePackCursorTo(stolenSlotNow);
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 1)) is null,
+            "11.11 Pick up half of rejoined 2 stolen bandages");
+        NavigatePackCursorTo(honestSlotNow);
+        string? mixedRefusal = screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 0));
+        Check(mixedRefusal is not null, $"11.12 Dropping half-stack of stolen bandage onto honest stack is refused ({mixedRefusal ?? "none"}, R13113-3)");
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "back")); // let go of carried half
+        Check(holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count) == 2
+            && holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count) == 2,
+            "11.13 Both stacks remain intact and unmerged after mixed-owner refusal (R13113-3)");
+
+        // R13113-2a & R13113-2b: Stow stolen bandages on sled AND steal+equip wearable Hat -> SaveIfUnsaved -> reload -> take from sled & unequip -> BOTH remain unsellable!
+        string stowMsg = inventory.TransferSlotToSled(stolenSlotNow, ItemCatalog.Bandage, 2, out int stowedCount);
+        Check(stowedCount == 2, $"11.14 TransferSlotToSled stowed 2 stolen bandages ({stowMsg}, R13113-2)");
+        Check(trade.Unsaved, "11.15 Stowing stolen bandages dirties WanderingTradeModule.Unsaved (R13113-1, R13113-2)");
+
+        TradeOutcome stolenHat = trade.Steal(portSite, TradeCatalog.GoodsService, ItemCatalog.Hat, 1);
+        Check(stolenHat.Succeeded, $"11.16 Steal Waxed Field Hat succeeds ({stolenHat.Message})");
+        int stolenHatSlot = holdings.Held().First(s => s.Item == ItemCatalog.Hat && trade.IsPackSlotNotYours(s.Slot)).Slot;
+        string equipMsg = inventory.Equip(stolenHatSlot, EquipmentSlot.Head);
+        Check(holdings.Worn.TryGetValue(EquipmentSlot.Head, out CatalogItem? wornHat) && wornHat == ItemCatalog.Hat,
+            $"11.17 Equipping stolen hat moves it to Head slot ({equipMsg}, R13113-2)");
+        Check(trade.IsWornSlotNotYours(EquipmentSlot.Head) && !trade.IsPackSlotNotYours(stolenHatSlot),
+            "11.18 Ownership mark moves from pack slot onto worn Head slot (R13113-2)");
+        Check(trade.Unsaved, "11.19 Equipping stolen hat dirties WanderingTradeModule.Unsaved (R13113-1, R13113-2)");
+        Check(holdings.SaveIfUnsaved() && trade.SaveIfUnsaved(),
+            "11.20 SaveIfUnsaved persists both sled and worn ownership marks (R13113-1, R13113-2)");
+
+        int returnSledSlot = Enumerable.Range(0, InventorySlots.Count).First(i => i != stolenSlotNow && !holdings.Held().Any(s => s.Slot == i));
+        {
+            Holdings reloadedHoldings = new(engine, store, terrain.SaveIdentity);
+            using WanderingTradeModule reloadedTrade = new(engine, store, terrain.SaveIdentity, reloadedHoldings, () => tradeHours);
+            using InventoryModule reloadedInventory = new(reloadedHoldings, 987654321UL, player, discovery, survival, ui, new Cues());
+            reloadedHoldings.Start();
+            reloadedInventory.Start();
+            reloadedTrade.Start();
+
+            // Trying to take stolen sled bandages onto occupied honest bandage slot MUST be refused!
+            string mixSledMsg = reloadedInventory.TransferFromSledToSlot(ItemCatalog.Bandage, 1, honestSlotNow, out int mixSledMoved);
+            Check(mixSledMoved == 0, $"11.21 Taking stolen sled bandages onto honest pack stack is refused ({mixSledMsg}, R13113-2)");
+
+            string takeSledMsg = reloadedInventory.TransferFromSledToSlot(ItemCatalog.Bandage, 2, returnSledSlot, out int takenSledCount);
+            Check(takenSledCount == 2, $"11.22 Taking stolen bandages back from sled into empty slot {returnSledSlot} succeeds ({takeSledMsg}, R13113-2)");
+            Check(reloadedTrade.IsPackSlotNotYours(returnSledSlot),
+                "11.23 Stolen bandages returned from sled after save/reload remain marked not yours (R13113-2)");
+            Check(!reloadedTrade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: returnSledSlot).Succeeded,
+                "11.24 Stolen bandages returned from sled after save/reload remain unsellable (R13113-2)");
+
+            Check(reloadedTrade.IsWornSlotNotYours(EquipmentSlot.Head),
+                "11.25 Reloaded worn stolen hat keeps its ownership mark (R13113-2)");
+            string unequipMsg = reloadedInventory.Unequip(EquipmentSlot.Head, -1, out int unequippedSlot);
+            Check(unequippedSlot >= 0, $"11.26 Unequipping stolen hat succeeds ({unequipMsg}, slot={unequippedSlot}, R13113-2)");
+            Check(!reloadedTrade.IsWornSlotNotYours(EquipmentSlot.Head) && reloadedTrade.IsPackSlotNotYours(unequippedSlot),
+                "11.27 Unequipped stolen hat carries ownership mark back to pack slot (R13113-2)");
+            Check(!reloadedTrade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.Hat, 1, sourcePackSlot: unequippedSlot).Succeeded,
+                "11.28 Unequipped stolen hat remains unsellable after equip/save/reload/unequip (R13113-2)");
+        }
     }
     finally
     {

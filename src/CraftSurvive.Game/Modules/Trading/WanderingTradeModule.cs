@@ -103,6 +103,7 @@ internal sealed class WanderingTradeModule :
     private bool dirty;
     private bool disposed;
     private ulong nextShopContainerOffset;
+    private ulong savedMarksRevision;
     private double lastSettledHours = double.NegativeInfinity;
 
     internal WanderingTradeModule(
@@ -165,8 +166,8 @@ internal sealed class WanderingTradeModule :
     /// <summary>Notifies shared <c>WanderingNoticingModule</c> when a shop counter restocks via daily <c>Flows</c> so missing-goods traces mend (#13112).</summary>
     internal Action<string>? OnShopRestocked { get; set; }
 
-    /// <summary>Whether unsaved trade, purse, or ownership changes are pending.</summary>
-    internal bool Unsaved => dirty;
+    /// <summary>Whether unsaved trade, purse, or pack/worn/sled ownership mark changes are pending (#13113 R13113-1).</summary>
+    internal bool Unsaved => dirty || holdings.MarksRevision != savedMarksRevision;
 
     /// <summary>Current total value of coins in the player's purse (in copper).</summary>
     internal ulong PurseCopper => started ? FrontierCurrency.Money.In(purseHolder.Lots) : 0UL;
@@ -257,6 +258,14 @@ internal sealed class WanderingTradeModule :
         RestoreCoinContainer(shop.TillContainer, crowns, silvers, coppers, $"till.{shop.ShopKey}");
         dirty = true;
     }
+
+    /// <summary>True when <paramref name="mark"/> represents goods owned by someone other than the player (#13113).</summary>
+    internal bool IsMarkNotYours(Mark mark) =>
+        started && mark != Mark.None && !ownership.IsTheirs(playerActor, mark.Of);
+
+    /// <summary>True when the item currently worn in <paramref name="equipSlot"/> carries an unowned/stolen mark (#13113 R13113-2).</summary>
+    internal bool IsWornSlotNotYours(EquipmentSlot equipSlot) =>
+        started && IsMarkNotYours(holdings.WornMarkOf(equipSlot));
 
     /// <summary>True when the stack in player pack slot <paramref name="slot"/> carries an unowned/stolen mark.</summary>
     internal bool IsPackSlotNotYours(int slot)
@@ -647,18 +656,19 @@ internal sealed class WanderingTradeModule :
         return moved;
     }
 
-    /// <summary>Saves player purse, pack ownership marks, opened shops, and daily restock flows atomically.</summary>
+    /// <summary>Saves player purse, pack/worn/sled ownership marks, opened shops, and daily restock flows atomically.</summary>
     internal bool SaveNow()
     {
         if (!started) return true;
         TradeSaveSnapshot snapshot = BuildSnapshot();
         if (!slot.Save(snapshot)) return false;
         dirty = false;
+        savedMarksRevision = holdings.MarksRevision;
         return true;
     }
 
     /// <summary>Saves trade state only when modified since last save.</summary>
-    internal bool SaveIfUnsaved() => !dirty || SaveNow();
+    internal bool SaveIfUnsaved() => !Unsaved || SaveNow();
 
     /// <summary>Builds a deterministic <see cref="TradeSaveSnapshot"/> of current purse, marks, shops, and flows.</summary>
     internal TradeSaveSnapshot BuildSnapshot()
@@ -673,6 +683,33 @@ internal sealed class WanderingTradeModule :
             if (mark != Mark.None && mark.Of.Group is string group && group.Length > 0)
                 packMarks.Add(new SavedPackMark(sc.Slot, group, mark.With ?? Leave.No));
         }
+
+        List<SavedWornMark> wornMarks = [];
+        foreach (EquippedItem worn in holdings.Equipped())
+        {
+            Mark mark = holdings.WornMarkOf(worn.Slot);
+            if (mark != Mark.None && mark.Of.Group is string group && group.Length > 0)
+                wornMarks.Add(new SavedWornMark(worn.Slot, group, mark.With ?? Leave.No));
+        }
+
+        Dictionary<(int Code, string Owner, Leave Leave), int> sledMarkedCounts = [];
+        foreach (InventoryStack stack in holdings.Store.View(holdings.Sled.Owner).Stacks)
+        {
+            if (stack.Quantity == 0 || FrontierCurrency.IsCoin(stack.Definition)) continue;
+            Mark mark = holdings.Marks.Of(new StackPlace(holdings.Sled.Owner, stack.Id));
+            if (mark == Mark.None || mark.Of.Group is not string group || group.Length == 0) continue;
+            CatalogItem item = ItemCatalog.Of(stack.Definition);
+            var key = (item.Code, group, mark.With ?? Leave.No);
+            sledMarkedCounts[key] = sledMarkedCounts.TryGetValue(key, out int prev) ? prev + (int)stack.Quantity : (int)stack.Quantity;
+        }
+        List<SavedSledMark> sledMarks =
+        [
+            .. sledMarkedCounts
+                .OrderBy(kv => kv.Key.Code)
+                .ThenBy(kv => kv.Key.Owner, StringComparer.Ordinal)
+                .ThenBy(kv => (int)kv.Key.Leave)
+                .Select(kv => new SavedSledMark(kv.Key.Code, kv.Value, kv.Key.Owner, kv.Key.Leave)),
+        ];
 
         Dictionary<string, SavedShopState> mergedShops = new(savedShops, StringComparer.Ordinal);
         foreach (ShopCounter shop in shops.Values)
@@ -706,7 +743,9 @@ internal sealed class WanderingTradeModule :
             coppers,
             packMarks,
             [.. mergedShops.Values.OrderBy(s => s.ShopKey, StringComparer.Ordinal)],
-            [.. mergedFlows.Values.OrderBy(f => f.Name, StringComparer.Ordinal)]);
+            [.. mergedFlows.Values.OrderBy(f => f.Name, StringComparer.Ordinal)],
+            wornMarks,
+            sledMarks);
     }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
@@ -1065,6 +1104,7 @@ internal sealed class WanderingTradeModule :
         {
             RestoreCoinContainer(purseContainer, restored.PurseCrowns, restored.PurseSilvers, restored.PurseCoppers, "purse");
             ClearAllPackMarks();
+            holdings.ClearWornMarks();
             InventoryView packView = holdings.Store.View(holdings.Pack.Owner);
             HashSet<InventoryStackId> presentStacks = [.. packView.Stacks.Select(s => s.Id)];
             foreach (SavedPackMark mark in restored.PackMarks)
@@ -1073,16 +1113,37 @@ internal sealed class WanderingTradeModule :
                 if (presentStacks.Contains(stackId))
                     holdings.Marks.Set(new StackPlace(holdings.Pack.Owner, stackId), new Mark(Owner.Of(mark.OwnerGroup), mark.Leave, playerActor));
             }
+            if (restored.WornMarks is not null)
+            {
+                foreach (SavedWornMark wornMark in restored.WornMarks)
+                {
+                    if (holdings.Worn.ContainsKey(wornMark.Slot))
+                        holdings.SetWornMark(wornMark.Slot, new Mark(Owner.Of(wornMark.OwnerGroup), wornMark.Leave, playerActor));
+                }
+            }
+            if (restored.SledMarks is { Count: > 0 })
+            {
+                List<(CatalogItem Item, int Count, Mark Mark)> sledToRestore = [];
+                foreach (SavedSledMark sm in restored.SledMarks)
+                {
+                    if (ItemCatalog.TryFind(sm.ItemCode, out CatalogItem item) && sm.Count > 0)
+                        sledToRestore.Add((item, sm.Count, new Mark(Owner.Of(sm.OwnerGroup), sm.Leave, playerActor)));
+                }
+                if (sledToRestore.Count > 0)
+                    holdings.ApplyRestoredSledMarks(sledToRestore);
+            }
             foreach (SavedShopState shop in restored.Shops)
                 savedShops[shop.ShopKey] = shop;
             foreach (FlowState flow in restored.Flows)
                 savedFlows[flow.Name] = flow;
             dirty = false;
+            savedMarksRevision = holdings.MarksRevision;
         }
         else
         {
             RestorePurse(FrontierCurrency.StartingPurseCopper);
             dirty = false;
+            savedMarksRevision = holdings.MarksRevision;
         }
     }
 
