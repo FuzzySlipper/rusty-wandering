@@ -118,6 +118,14 @@
       "timeoutSeconds": 600
     },
     {
+      "id": "wardrobe-bodies",
+      "label": "Wardrobe · Publish bodies to game",
+      "command": ["node", "authoring/tools/people/wardrobe/hub-job.mjs", "bodies"],
+      "lockKey": "wardrobe",
+      "lockMode": "reject",
+      "timeoutSeconds": 1200
+    },
+    {
       "id": "wardrobe-fitted",
       "label": "Wardrobe · Render fitted looks",
       "command": ["node", "authoring/tools/people/wardrobe/hub-job.mjs", "fitted"],

@@ -1,0 +1,5 @@
+{
+  "source": "Live Port Lee with the published Body Library and the default town casting. The six people in Residents.png were photographed on arrival. The resident IDs and automatic recipes are in world/assignments.json.",
+  "comparisons": "Builds.png and Profiles.png use two garden workers previewing the eight builds at a fixed height per frame. Heights.png uses the average templates. Portraits.png uses the inn and butcher conversations. Studio and game previews use the same body targets. The dialogue camera uses the native eye height.",
+  "motion": "Walking.mp4 compares 16-step walks at normal and half speed on real town routes. The four cuts show a heavy man, a stout woman, a strong man and a heavy man, in that order. The original frames, command results and comparison scripts are in Port-Lee.zip."
+}

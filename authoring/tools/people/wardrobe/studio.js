@@ -35,6 +35,10 @@ function picture(group, meshes, view) {
   group.updateMatrixWorld(true);
   const box = new T.Box3();
   for (const mesh of meshes) {
+    if (view.build && mesh.morphTargetDictionary?.[view.build] !== undefined) {
+      mesh.morphTargetInfluences.fill(0);
+      mesh.morphTargetInfluences[mesh.morphTargetDictionary[view.build]] = 1;
+    }
     const material = mesh.material.name;
     if (view.iris && material === "eyes") mesh.material.map = irises.get(view.iris);
     const target = material.split("/")[1]?.split(":")[0];

@@ -326,8 +326,26 @@ if (args is ["record"]) return Check.Finish("People");
 
 Check.Section("Fitted wardrobe resolves each frame independently", () =>
 {
-    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog));
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
     FittedFrame body = frames.Single(frame => frame.Id == "m_med_nrw");
+    foreach (var frame in frames)
+    {
+        var urban = Enumerable.Range(0, 4096).Select(i => frame.Bodies.Pick((ulong)i, SettlementKind.Port)).ToArray();
+        var rural = Enumerable.Range(0, 4096).Select(i => frame.Bodies.Pick((ulong)i, SettlementKind.Farmstead)).ToArray();
+        var other = frames.Single(f => f != frame);
+        Check.That(urban.Average(b => b.HeightCm) < rural.Average(b => b.HeightCm),
+            "the farm draw is taller on average without excluding shorter residents");
+        Check.That(urban.Count(b => b.Key.EndsWith("-lean")) > rural.Count(b => b.Key.EndsWith("-lean")),
+            "the town draw favours leaner builds");
+        Check.That(urban.Select(b => b.Key).Distinct().Count() == 8 && rural.Select(b => b.Key).Distinct().Count() == 8,
+            "both settlement mixes can draw every approved build");
+        foreach (var roll in urban.Distinct())
+        {
+            Check.That(frame.Bodies.Preview(roll.Key, roll.HeightCm) == roll &&
+                other.Bodies.Preview(roll.Key, roll.HeightCm) is null,
+                "explicit builds resolve only against the right frame and reproduce the same scale");
+        }
+    }
     var custom = body.Faces[0] with { Id = "custom", TownPool = null };
     var limited = body with { Faces = [custom, body.Faces[1]] };
     Check.That(limited.Resolve(TestWorldSeed, custom.Id, "tartan", "hearth")?.Face == custom &&
@@ -2738,7 +2756,23 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         portraitView.AfterAppearanceSnapshot(presence);
 
         // Change outfits on a live keeper without changing the resident ID or closing the conversation.
-        FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog));
+        FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+        Lazy<FittedFrame[]> wardrobeFrames = new(() => frames);
+        presence.Fittings.Cast(portRoster, wardrobeFrames);
+        var keeperFit = presence.FittedFor(innKeeper.Id)!;
+        Check.That(keeperFit.Body == frames.Single(f => f.Id == keeperFit.Frame).Bodies.Pick(innKeeper.RecipeSeed, portRoster.Kind),
+            "the regular Port Lee keeper gets a stable body from the urban mix");
+        portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
+        Check.Equal($"fitted:{keeperFit.Key}:talk", portraitView.Readout, "a normal conversation uses the town casting");
+        engine.Graphics.PublishSnapshot(portraitView.Facts());
+        portraitView.AfterAppearanceSnapshot(presence);
+        presence.Fittings.Assigned.Clear();
+        presence.Fittings.Cast(portRoster, wardrobeFrames);
+        Check.That(presence.Fittings.Assigned.Count == 0, "off survives the next frame");
+        presence.Fittings.Cast(portRoster, wardrobeFrames, reset: true);
+        Check.Equal(keeperFit, presence.FittedFor(innKeeper.Id)!, "seeding again restores the same build, grooming and outfit");
+        presence.Fittings.Cast(null, wardrobeFrames);
+        Check.That(presence.Fittings.Assigned.Count == 0, "leaving releases the cast");
         PersonRecord dockhand = innKeeper with
         {
             Origin = PersonOriginKind.TownSlot,

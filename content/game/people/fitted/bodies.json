@@ -1,0 +1,156 @@
+{
+  "frames": {
+    "m_med_nrw": {
+      "statureM": 1.7404140800237657,
+      "centreCm": 175,
+      "builds": [
+        {
+          "key": "m-slight",
+          "urban": 3,
+          "mixed": 2,
+          "rural": 1
+        },
+        {
+          "key": "m-lean",
+          "urban": 23,
+          "mixed": 16,
+          "rural": 10
+        },
+        {
+          "key": "m-average",
+          "urban": 46,
+          "mixed": 44,
+          "rural": 42
+        },
+        {
+          "key": "m-soft",
+          "urban": 14,
+          "mixed": 14,
+          "rural": 13
+        },
+        {
+          "key": "m-firm",
+          "urban": 10,
+          "mixed": 18,
+          "rural": 25
+        },
+        {
+          "key": "m-strong",
+          "urban": 1,
+          "mixed": 2,
+          "rural": 3
+        },
+        {
+          "key": "m-stout",
+          "urban": 1,
+          "mixed": 3,
+          "rural": 5
+        },
+        {
+          "key": "m-heavy",
+          "urban": 2,
+          "mixed": 1,
+          "rural": 1
+        }
+      ]
+    },
+    "f_med_nrw": {
+      "statureM": 1.5979413372278213,
+      "centreCm": 163,
+      "builds": [
+        {
+          "key": "f-slight",
+          "urban": 3,
+          "mixed": 2,
+          "rural": 1
+        },
+        {
+          "key": "f-lean",
+          "urban": 23,
+          "mixed": 16,
+          "rural": 10
+        },
+        {
+          "key": "f-average",
+          "urban": 46,
+          "mixed": 44,
+          "rural": 42
+        },
+        {
+          "key": "f-soft",
+          "urban": 14,
+          "mixed": 14,
+          "rural": 13
+        },
+        {
+          "key": "f-firm",
+          "urban": 10,
+          "mixed": 18,
+          "rural": 25
+        },
+        {
+          "key": "f-strong",
+          "urban": 1,
+          "mixed": 2,
+          "rural": 3
+        },
+        {
+          "key": "f-stout",
+          "urban": 1,
+          "mixed": 3,
+          "rural": 5
+        },
+        {
+          "key": "f-heavy",
+          "urban": 2,
+          "mixed": 1,
+          "rural": 1
+        }
+      ]
+    }
+  },
+  "heights": [
+    {
+      "offsetCm": -14,
+      "urban": 5,
+      "mixed": 2,
+      "rural": 1
+    },
+    {
+      "offsetCm": -9,
+      "urban": 12,
+      "mixed": 9,
+      "rural": 6
+    },
+    {
+      "offsetCm": -5,
+      "urban": 24,
+      "mixed": 20,
+      "rural": 16
+    },
+    {
+      "offsetCm": 0,
+      "urban": 36,
+      "mixed": 38,
+      "rural": 36
+    },
+    {
+      "offsetCm": 5,
+      "urban": 16,
+      "mixed": 20,
+      "rural": 24
+    },
+    {
+      "offsetCm": 9,
+      "urban": 6,
+      "mixed": 9,
+      "rural": 12
+    },
+    {
+      "offsetCm": 14,
+      "urban": 1,
+      "mixed": 2,
+      "rural": 5
+    }
+  ]
+}

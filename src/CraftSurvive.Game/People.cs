@@ -53,9 +53,7 @@ public sealed partial class CraftSurviveProduct
             ? current : ResolvePeople(site);
         if (recipe == "seed" && target == "town")
         {
-            fittings.Assigned.Clear();
-            foreach (var (id, selected) in FittedFrame.ForTown(fittedFrames.Value, roster.People))
-                fittings.Assigned[id] = selected;
+            fittings.Cast(roster, fittedFrames, reset: true);
             return $"seeded {fittings.Assigned.Count} fitted residents in {site.Key}";
         }
 
@@ -64,12 +62,13 @@ public sealed partial class CraftSurviveProduct
         if (person is null) return $"No service keeper or resident matching '{target}' here.";
         if (recipe == "seed")
         {
-            if (!FittedFrame.ForTown(fittedFrames.Value, roster.People).TryGetValue(person.Id, out var seeded))
+            if (!FittedFrame.ForTown(fittedFrames.Value, roster.People, roster.Kind).TryGetValue(person.Id, out var seeded))
                 return $"No fitted outfit for {person.FullName}. Choose a face/outfit/dye to preview one.";
             fittings.Assigned[person.Id] = seeded;
             return $"{person.FullName} {person.Id.ShortHex} {seeded.Frame} {seeded.Key}";
         }
-        string[] preview = recipe.Split('@', 2);
+        string[] build = recipe.Split('~', 2);
+        string[] preview = build[0].Split('@', 2);
         string iris = person.Look.EyeColour;
         if (preview.Length == 2)
         {
@@ -85,8 +84,17 @@ public sealed partial class CraftSurviveProduct
                 // An explicit face or cut can preview a different frame on the same actor.
                 if (parts[0] == "seed" && parts[1] == "seed" && body.Gender != person.Gender) continue;
                 if (body.Resolve(person.RecipeSeed, parts[0], parts[1], parts[2], parts.ElementAtOrDefault(3)) is not FittedLook look) continue;
-                fittings.Assigned[person.Id] = look with { EyeColour = iris };
-                return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key} eyes={iris}";
+                FittedBody shape = body.Bodies.Pick(person.RecipeSeed, roster.Kind);
+                if (build.Length == 2)
+                {
+                    var choice = build[1].Split(':', 2);
+                    if (choice.Length != 2 || !int.TryParse(choice[1], out int cm) ||
+                        body.Bodies.Preview(choice[0], cm) is not FittedBody chosen)
+                        return $"Choose an approved build and height for {body.Id}, e.g. ~{shape.Key}:{shape.HeightCm}.";
+                    shape = chosen;
+                }
+                fittings.Assigned[person.Id] = look with { EyeColour = iris, Body = shape };
+                return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key} eyes={iris} body={shape.Key} heightCm={shape.HeightCm}";
             }
         }
         return "Choose face/outfit/dye with an optional accessory set, e.g. vivian/dress/field or walter+short+full/woodsman/oat/trapline.";
@@ -254,6 +262,7 @@ public sealed partial class CraftSurviveProduct
                 ? townVisible
                 : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
             string? presenceKey = townPeople.ActiveSite?.Key ?? (combined.Count > 0 ? TrailPresenceKey : null);
+            peoplePresence?.Fittings.Cast(townPeople.ActiveRoster, fittedFrames);
             peoplePresence?.Sync(presenceKey, combined, player.WorldFeetPosition);
         }
 

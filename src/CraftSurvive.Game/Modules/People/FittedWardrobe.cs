@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.People;
@@ -30,7 +31,7 @@ internal enum HatFit { Standard, Blocked, Bonnet }
 internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes,
     string? Ensemble, string? Fabric, FittedKit[] Kits);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye, FittedKit? Kit,
-    string Hair, string Beard, HatFit Headwear, string? EyeColour = null)
+    string Hair, string Beard, HatFit Headwear, FittedBody Body, string? EyeColour = null)
 {
     private string Identity => Hair == Face.Hair[0] && Beard == Face.Beards[0]
         ? Face.Id : $"{Face.Id}+{Hair}+{Beard}";
@@ -62,11 +63,12 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
 }
 
 internal sealed record FittedFrame(string Id, PersonGender Gender, string[] BlockedHats, string[] Bonnets,
-    FittedFace[] Faces, FittedCut[] Outfits, IReadOnlyDictionary<string, double> TownWeights)
+    FittedFace[] Faces, FittedCut[] Outfits, IReadOnlyDictionary<string, double> TownWeights, FittedBodies Bodies)
 {
-    internal static FittedFrame[] Read(string json)
+    internal static FittedFrame[] Read(string json, string builds)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
+        using JsonDocument bodies = JsonDocument.Parse(builds);
         static string Text(JsonElement e, string field) => e.GetProperty(field).GetString()!;
         static string[] Names(JsonElement e, string field) =>
             [.. e.GetProperty(field).EnumerateArray().Select(name => name.GetString()!)];
@@ -102,7 +104,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                         Names(cut, "profiles"),
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
-                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))], weights))];
+                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))], weights,
+                new FittedBodies(bodies.RootElement, Text(frame, "id"))))];
     }
 
     // Keep signature outfits on notables and use only adult frames that fit the resident.
@@ -111,7 +114,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
 
     // A town is cast together. Keep the regional draw, outfit and eye colour,
     // but use as many distinct eligible heads as the roster permits.
-    internal static Dictionary<PersonId, FittedLook> ForTown(FittedFrame[] frames, IEnumerable<PersonRecord> roster)
+    internal static Dictionary<PersonId, FittedLook> ForTown(FittedFrame[] frames, IEnumerable<PersonRecord> roster,
+        SettlementKind kind = SettlementKind.Town)
     {
         var residents = roster.Select(p => (Person: p, Look: ForResident(frames, p)))
             .Where(item => item.Look != null).ToArray();
@@ -145,10 +149,11 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             void Assign(PersonRecord person, FittedFace face)
             {
                 var look = result[person.Id];
-                if (look.Face == face) return;
+                var body = frame.Bodies.Pick(person.RecipeSeed, kind);
                 var single = frame with { Faces = [face] };
-                var changed = single.Resolve(person.RecipeSeed, "seed", look.Cut.Id, look.Dye.Id, look.Kit?.Id);
-                if (changed != null) result[person.Id] = changed with { EyeColour = look.EyeColour };
+                var changed = look.Face == face ? look :
+                    single.Resolve(person.RecipeSeed, "seed", look.Cut.Id, look.Dye.Id, look.Kit?.Id) ?? look;
+                result[person.Id] = changed with { EyeColour = look.EyeColour, Body = body };
             }
             foreach (var (face, person) in owner) Assign(person, face);
             var uses = owner.Keys.ToDictionary(f => f, _ => 1);
@@ -245,7 +250,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             string name when BlockedHats.Contains(name) => HatFit.Blocked,
             _ => HatFit.Standard,
         };
-        return new FittedLook(Id, face, cut, dye, kit, hair, beard, fit);
+        return new FittedLook(Id, face, cut, dye, kit, hair, beard, fit, Bodies.Pick(seed, SettlementKind.Town));
     }
 }
 
@@ -254,6 +259,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
 {
     internal const string Root = "people/fitted/";
     internal const string Catalog = Root + "wardrobe.json";
+    internal const string Bodies = Root + "bodies.json";
     private const float ClothRoughness = 0.9f, EyeRoughness = 0.69f;
     private readonly Dictionary<string, RenderResource> pieces = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (RenderResource Texture, Material Material)> paints = new(StringComparer.Ordinal);
@@ -319,6 +325,7 @@ internal sealed class FittedFigure : IDisposable
     private readonly Appearance[] pieces;
     private readonly string[] targets;
     private readonly float[] weights;
+    private readonly List<(int Slot, float[] Weights)> shapes = [];
     private AnimationInstance[]? instances;
     private string? playing;
     private double elapsed;
@@ -336,9 +343,21 @@ internal sealed class FittedFigure : IDisposable
         weights = new float[targets.Length];
         Appearance Wear(RenderResource resource) => engine.Animation.CreateAnimatedMeshAppearance(new(resource));
         var clothes = Wear(outfit);
+        var gear = accessories.ToArray();
         pieces = beard is null
-            ? [Wear(identity), clothes, Wear(hair), .. accessories.Select(Wear)]
-            : [Wear(identity), clothes, Wear(hair), Wear(beard), .. accessories.Select(Wear)];
+            ? [Wear(identity), clothes, Wear(hair), .. gear.Select(Wear)]
+            : [Wear(identity), clothes, Wear(hair), Wear(beard), .. gear.Select(Wear)];
+        void BindShape(int slot, RenderResource mesh)
+        {
+            var names = engine.Animation.ReadMorphTargets(mesh).Span;
+            if (names.Length == 0) return; // Hats and spectacles stay with the head.
+            float[] shape = new float[names.Length];
+            for (int i = 0; i < names.Length; i++)
+                if (names[i].Name == look.Body.Key) shape[i] = 1;
+            shapes.Add((slot, shape));
+        }
+        BindShape(1, outfit);
+        for (int i = 0; i < gear.Length; i++) BindShape(pieces.Length - gear.Length + i, gear[i]);
         if (iris is not null)
             engine.Animation.UpdateAnimatedMeshMaterials(new(pieces[0], new MeshMaterialBinding[] { new(Eyes, iris) }));
         // Exposed hands and neck share the face's complexion.
@@ -373,6 +392,7 @@ internal sealed class FittedFigure : IDisposable
             void Start(AnimationInstance part) => engine.Animation.SetPlayback(new(
                 part, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Repeat, 1, 1, true, 0, false, 0));
             foreach (var part in instances) Start(part);
+            foreach (var (slot, shape) in shapes) engine.Animation.SetMorphWeights(new(instances[slot], shape));
             playing = clip;
         }
 

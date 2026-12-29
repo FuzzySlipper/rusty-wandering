@@ -71,6 +71,32 @@ export function eyeShots(faces, fitted, palette) {
   }));
 }
 
+// Hold the face, outfit, dye and camera constant across a frame. Only
+// the named target on the game cut changes. Clay uses Studio's export.
+export function bodyShots(bodies, frames, fitted, masters) {
+  return bodies.flatMap((body) => {
+    const frame = frames.find((f) => f.id === body.frame);
+    const [id, name, dye] = body.gender === "male" ? ["flannel", "hugh", "madder"] : ["day", "elsie", "heather"];
+    const cut = frame.outfits.find((c) => c.id === id);
+    const look = fittedLooks(frame, cut).find((l) => l.face === name && l.dye === dye);
+    const shot = (pose, angle) => ({
+      ...figure(body.views[pose], angle), heightM: 1.9, height: 920, width: 440, build: body.id,
+    });
+    return [{
+      files: [look.town, cut.mesh, ...look.groom].map((file) => join(fitted, file)),
+      fabric: cut.fabric && join(fitted, cut.fabric),
+      skin: look.skin,
+      dye: cut.dyes[dye],
+      views: [shot("front", 0.055), shot("turn", 0.68), shot("side", Math.PI / 2), shot("back", Math.PI - 0.21)],
+    }, {
+      files: [join(masters, body.id + ".glb")],
+      views: [shot("form", 0), shot("profile", Math.PI / 2)].map((v) => ({
+        ...v, width: 524, rest: true, clay: true,
+      })),
+    }];
+  });
+}
+
 export function shots(picks, pack, mesh, studies, wraps) {
   const jobs = [],
     cloth = new Set(),

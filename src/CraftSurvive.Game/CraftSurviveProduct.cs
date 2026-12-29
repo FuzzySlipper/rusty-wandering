@@ -196,7 +196,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ui = new ProductUiPublisher(context.Engine);
         townContent = TownContent.Read(context.Content);
         townCulture = ReadTownCulture(context.Content);
-        fittedFrames = new(() => Modules.People.FittedFrame.Read(context.Content.ReadText(Modules.People.FittedWardrobe.Catalog)));
+        fittedFrames = new(() => Modules.People.FittedFrame.Read(
+            context.Content.ReadText(Modules.People.FittedWardrobe.Catalog),
+            context.Content.ReadText(Modules.People.FittedWardrobe.Bodies)));
         peopleCatalog = Modules.People.PeopleCatalog.Read(context.Content, townCulture);
         town = new TownModule(engine, townContent, ui.PublishTown);
         townCollision = new TownCollision(context.Content);

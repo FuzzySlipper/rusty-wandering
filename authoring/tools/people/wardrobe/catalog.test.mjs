@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
 import { selectSamples, displayWraps } from "./samples.mjs";
-import { eyeShots, studyShots } from "./render.mjs";
+import { bodyShots, eyeShots, studyShots } from "./render.mjs";
 import { open } from "../fit-glb.mjs";
 import { townLimits, townShape } from "../town-faces.mjs";
 
@@ -260,6 +260,44 @@ test("withdrawing a Studio body removes it from Wardrobe and identifies the miss
   const { bodies, warnings } = catalog({ ...source, library }, []);
   assert.ok(!bodies.some((b) => b.id === "m-soft"));
   assert.ok(warnings.some((w) => w.includes("m-soft")));
+});
+
+test("each published build can move every cut, strap and neck layer on its frame", () => {
+  const { bodies, plan } = catalog(source, []);
+  const root = project + "content/game/people/fitted/";
+  const game = JSON.parse(readFileSync(root + "bodies.json"));
+  assert.deepEqual(game.heights, plan.bodies.heights);
+  for (const frame of source.frames) {
+    const builds = bodies.filter((b) => b.frame === frame.id);
+    const keys = builds.map((b) => b.id);
+    const sizes = game.frames[frame.id];
+    assert.equal(sizes.statureM, builds[0].statureM);
+    assert.equal(sizes.centreCm, builds[0].centreCm);
+    assert.deepEqual(sizes.builds, builds.map((b) => {
+      const { urban, mixed, rural } = plan.bodies.builds.find((row) => row.id === b.kind);
+      return { key: b.id, urban, mixed, rural };
+    }));
+    const pieces = new Set(frame.outfits.map((c) => c.mesh));
+    for (const kit of frame.outfits.flatMap((c) => c.kits ?? [])) {
+      if (kit.carry) pieces.add("gear/" + kit.carry + ".glb");
+      if (kit.neck) for (const face of frame.faces) pieces.add("gear/" + face.id + "-" + kit.neck + ".glb");
+    }
+    for (const path of pieces) {
+      const file = open(root + path);
+      for (const mesh of file.j.meshes) {
+        assert.deepEqual(mesh.extras?.targetNames, keys, path);
+        for (const part of mesh.primitives) {
+          assert.equal(part.targets.length, keys.length, path);
+          const count = file.j.accessors[part.attributes.POSITION].count;
+          for (const target of part.targets) assert.equal(file.j.accessors[target.POSITION].count, count, path);
+        }
+      }
+    }
+  }
+  for (const job of bodyShots(bodies, source.frames, root, "masters").filter((job) => !job.views[0].rest)) {
+    const mesh = open(job.files[1]).j.meshes[0];
+    for (const view of job.views) assert.ok(mesh.extras.targetNames.includes(view.build));
+  }
 });
 
 test("the town and portrait heads bind both eyes to the same paint slot", () => {

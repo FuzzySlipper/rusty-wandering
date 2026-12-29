@@ -13,13 +13,15 @@ env.PATH = [env.PATH, dotnet, join(homedir(), ".local/bin")].join(delimiter);
 
 const args = [fileURLToPath(new URL("build.mjs", import.meta.url))];
 const full = mode === "all";
-if (full || mode === "fitted") {
+if (full || mode === "fitted" || mode === "bodies") {
   const three = env.WARDROBE_THREE || (studio && join(studio, "packages/parahuman/node_modules/three"));
   if (!three || !existsSync(three)) {
     console.error("No Three.js package found. Set ASSET_STUDIO_ROOT or WARDROBE_THREE on the Hub.");
     process.exit(1);
   }
-  args.push(full ? "--render" : "--fitted", "--three", three);
+  if (mode === "bodies") args.push("--bodies", studio);
+  else args.push(full ? "--render" : "--fitted");
+  args.push("--three", three);
   if (full) {
     const built = studio && resolve(studio, "../rusty-parahuman/target/release/parahuman");
     args.push("--cli", env.PARAHUMAN_CLI || (built && existsSync(built) ? built : "parahuman"));
@@ -68,7 +70,7 @@ if (report)
     "--project",
     "rusty-craftsurvive",
     "--purpose",
-    full ? "Rebuild all wardrobe previews" : "Refresh fitted looks",
+    full ? "Rebuild all wardrobe previews" : mode === "bodies" ? "Publish town bodies" : "Refresh fitted looks",
     "--"
   );
 console.log("Refreshing wardrobe in", env.ASSET_STUDIO_PROJECT || process.cwd());

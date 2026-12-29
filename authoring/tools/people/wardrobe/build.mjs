@@ -15,13 +15,14 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
 import { selectSamples, exportSamples, displayWraps } from "./samples.mjs";
-import { render, shots, printCatalog, portraitShots, studyShots, eyeShots } from "./render.mjs";
+import { render, shots, printCatalog, portraitShots, studyShots, eyeShots, bodyShots } from "./render.mjs";
 
 const string = { type: "string" };
 const { values: args } = parseArgs({
   options: {
     render: { type: "boolean" },
     fitted: { type: "boolean" },
+    bodies: string,
     print: { type: "boolean" },
     out: string,
     samples: string,
@@ -53,6 +54,13 @@ try {
   }
   const records = JSON.parse(read(recipeFile));
   const model = catalog(source, records);
+  if (args.bodies) {
+    const masters = join(scratch, "masters");
+    execFileSync("python3", [join(here, "../publish_bodies.py"), args.bodies, "--masters", masters], {
+      cwd: root, stdio: "inherit",
+    });
+    await render(bodyShots(model.bodies, source.frames, join(people, "fitted"), masters), pack, photos, args);
+  }
   if (args.fitted && !args.render && args.three) {
     console.log("Rendering fitted outfits…");
     await render(shots([], pack, scratch, [], []), pack, photos, args);

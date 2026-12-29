@@ -353,7 +353,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     return `<h4>${human(bodyMix)} casting</h4>
       <p>Each card shows the share of that build within its frame. Height is drawn separately.</p>
       <p>${chosen[bodyMix]}% at this height. Every build can appear at all ${heights.length} heights.</p>
-      <p>Studio studies for future casting. The game still uses the original two fits.</p>
+      <p>After saving edits in Body Library, rebuild “Publish bodies to game” before committing the fitted meshes and body list.</p>
       ${proofLinks(db.plan.bodies)}`;
   }
   function card(row) {

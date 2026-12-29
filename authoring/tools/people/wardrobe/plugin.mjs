@@ -112,6 +112,7 @@ export async function mount(container, ctx) {
   tools.innerHTML = `<div class="commands">
       <select aria-label="Rebuild scope" id="scope">
         <option value="index">Catalog &amp; sheets</option>
+        <option value="bodies">Publish bodies to game</option>
         <option value="fitted">Fitted previews</option>
         <option value="all">Every preview</option>
       </select><button class="primary" id="run">Rebuild</button>

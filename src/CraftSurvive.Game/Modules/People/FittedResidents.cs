@@ -4,7 +4,7 @@ using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Opt-in fittings on live residents. Keep selection through trips indoors, but release
+/// <summary>Town fittings on live residents. Keep selection through trips indoors, but release
 /// their instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
 internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vector3> toLocal) : IDisposable
 {
@@ -21,6 +21,17 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
     private readonly List<Wearer> leaving = [];
     internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
     internal int Count => visible.Count;
+    private TownRoster? current;
+
+    internal void Cast(TownRoster? roster, Lazy<FittedFrame[]> frames, bool reset = false)
+    {
+        if (!reset && ReferenceEquals(roster, current)) return;
+        current = roster;
+        Assigned.Clear();
+        if (roster == null) return;
+        foreach (var (id, look) in FittedFrame.ForTown(frames.Value, roster.People, roster.Kind))
+            Assigned[id] = look;
+    }
 
     // ResolveServiceKeeper has a role-based fallback. Only use it for actual counters,
     // otherwise an ID or a typo could silently dress the first shopkeeper in town.
@@ -61,7 +72,7 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         wearer.Seen = true;
         wearer.Yaw = snap.YawRadians;
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, snap.YawRadians);
-        wearer.Model.Set(wardrobe, look, new(toLocal(snap.WorldPos), rotation, Vector3.One),
+        wearer.Model.Set(wardrobe, look, new(toLocal(snap.WorldPos), rotation, new Vector3(look.Body.Scale)),
             portrait: false, moving: snap.State == TownPersonState.Walking);
         return true;
     }
@@ -103,7 +114,7 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
             $"person={p.Key.ShortHex} frame={p.Value.Frame} recipe={p.Value.Key} " +
             (visible.TryGetValue(p.Key, out var w) && w.Model.Look == p.Value
                 ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2}") : "visible=False") +
-            $" eyes={p.Value.EyeColour}"));
+            $" eyes={p.Value.EyeColour} body={p.Value.Body.Key} heightCm={p.Value.Body.HeightCm}"));
 
     public void Dispose()
     {

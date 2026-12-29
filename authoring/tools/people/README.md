@@ -79,7 +79,7 @@ make a clothing set, or both. The head includes the eyes, mouth and brows. Hair 
 are separate skinned pieces. The clothing carries the skin exposed by that cut, including hands
 and forearms. The skin material takes a linear multiplier from the selected face.
 
-### Body studies
+### Publishing bodies
 
 Use **Wardrobe → Bodies** (`/bodies`) to compare the same clothes at a
 common scale. Switch to the mannequin for the underlying shape. Open a
@@ -88,23 +88,33 @@ The height control scales the card preview only. The project root's
 `parahuman-bodies.json` owns the approved custom bodies. Save changes in
 Studio's **Body Library** and keep each fit on its specified medium frame.
 
-`wardrobe/plan.json` pairs the keys by build and describes the sampling
-weights for future casting. For a chosen frame and mix, draw a build
-and a height offset independently from the two percentage columns for
-that mix. Resolve the key against the approved list. Apply one scale
+After saving changes in **Body Library**, select **Wardrobe → Publish bodies
+to game → Rebuild**. This also refreshes the six views per build. For a
+game-only build run `python3 authoring/tools/people/publish_bodies.py /absolute/asset-studio`
+from the game root with NumPy, SciPy and the prepared Studio body data.
+Commit the Studio project file and generated changes under
+`content/game/people/fitted/` together. The game reads the staged
+`bodies.json` and mesh targets when a world loads. It does not contact
+Studio. Run the same step after replacing any neutral cuts or gear.
+
+`wardrobe/plan.json` pairs the keys by build. New keys need a row here.
+The publisher compares the exported vertices of each approved key with
+its neutral Studio frame. A shared displacement field moves exposed skin,
+settled clothes, straps and neckwear together, preserving paint, seams and
+the walk rig. It transfers an existing drape without a fresh cloth solve.
+Inspect large edits and refit the source cut if needed. Hands, clothes and
+gear use the same named morph in town and in dialogue.
+
+Ports and towns use the urban weights, farmsteads, hamlets and villages
+use rural weights, and other settlements use the mixed column. The
+game draws build and height independently per resident. Apply one scale
 `(centreCm + offsetCm) / (100 * statureM)` to the entire dressed figure
 about the soles. The denominator comes from the Studio export index.
-Never apply a height offset to individual bones. A build needs its own
-clothing fits even when the underlying frame ID is shared. These studies
-do not assign the existing in-game wardrobe to new bodies.
-
-After changing a recipe, regenerate the comparisons before relying on the
-photos. Restore authoring assets, extract `Preparation.zip` from
-`parahuman-work/metahuman-tailoring/body-study` into a clean work folder,
-then run `bash make.sh /absolute/game /absolute/asset-studio` there.
-Inspect the plates and copy the selected photos using the publish block
-at the end of the script. Refresh **Catalog & sheets** in the Hub to
-include them. The normal fitted preview job uses the runtime fits.
+Never apply a height offset to individual bones. Portraits frame each
+build at its native eye height so taller residents stay in the crop.
+Use `craft.people.fit hugh/flannel/madder@green~m-stout:175 butcher` to
+preview a specific approved build and height. Without the suffix the
+wearer keeps the seeded choices for that frame.
 
 ### Faces and hair
 
@@ -146,7 +156,8 @@ For example, `craft.people.fit walter+side-parted+whiskers/woodsman/oat/trapline
 selects a face, hair, facial hair, clothing, dye and accessories. A plain face ID uses the first
 hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes
 accessories and keeps hair and facial hair. `craft.people.fit seed town` picks age-compatible
-identities and uses separate seeded choices for hair and beard. The trial remains opt-in.
+identities and uses separate seeded choices for hair and beard. Eligible adult residents
+wear fitted clothes automatically. Children and named visitors keep their own looks.
 
 **Eye colour** changes the close-up and the game command. The turntable
 keeps its reference eyes. Append a colour to the recipe, for example
@@ -234,7 +245,7 @@ passing wrist. Check the brim, crown and lens height in conversation.
 The optional `kits` on a wardrobe entry list compatible combinations of `hat`, `glasses`,
 `neck` and `carry` IDs. An explicit three-part command uses the first combination. Append a fourth
 field for another set, such as `craft.people.fit victor/surveyor/moss/pack inn`, or use
-`/bare` to see the same coat without equipment. The town trial rolls the kit independently
+`/bare` to see the same coat without equipment. The town generator rolls the kit independently
 of the dye and identity. In **Fabrics & dyes**, each set gets a separate row.
 
 ### Brimmed hats
@@ -356,17 +367,17 @@ dye separately, while her dress takes one dye and her boots take the third. Leav
 hardware in details. Update `wardrobe.json` with the frame's gender, part paths, eye
 heights in metres, eligible look profiles and linear RGB multipliers for each dye.
 The two levels of head detail use the same garment set. Motion names and timing must agree across parts.
-An optional `ensemble` links a cut to the original outfit in both the catalog and the town trial.
+An optional `ensemble` links a cut to the original outfit in both the catalog and the town generator.
 With `seed`, matching frame, profile and ensemble take priority. Only cuts without an ensemble
 can act as shared profile defaults. An explicit recipe such as `craft.people.fit victor/forge/work
 inn` previews the chosen outfit directly.
 
-In a standing town use `craft.people.fit seed town` to try compatible outfits on local residents, or
+In a standing town use `craft.people.fit seed town` to restore the default cast, or
 `craft.people.fit vivian/skirt/field inn` or `craft.people.fit vivian/dress/field inn` to compare
 the Botanist's outfits on one keeper. The target can also be a resident
 name or ID. Each of the three fields accepts `seed` separately. A conversation uses the keeper's
 selected recipe. `craft.people.fit status town` lists assignments and `craft.people.fit off town`
-clears them. These test assignments last for the session and never change the save.
+clears them. Preview assignments last until the active roster changes and never change the save.
 
 ## Earlier 2D parts workflow
 
