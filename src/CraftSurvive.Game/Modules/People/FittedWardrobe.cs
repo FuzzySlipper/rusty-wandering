@@ -20,7 +20,8 @@ internal sealed record FittedFace(string Id, float Eyes, string Town, string Por
     };
 }
 internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
-internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Neck, string? Carry)
+internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Neck, string? Carry,
+    float BeardDrape = 0)
 {
     internal static readonly FittedKit Bare = new("bare", null, null, null, null);
 }
@@ -46,7 +47,9 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
             return $"groom/{Face.Id}-{Hair}{wrap}{hat}.glb";
         }
     }
-    internal string? BeardMesh => Beard == "none" ? null : $"groom/{Face.Id}-{Beard}.glb";
+    internal string? BeardMesh => Beard is "none" or "shadow" ? null : $"groom/{Face.Id}-{Beard}.glb";
+    internal string? FacePaint(bool portrait) => Beard == "shadow"
+        ? $"groom/{Face.Id}-shadow-{(portrait ? "portrait" : "town")}.png" : null;
     internal string? EyePaint => EyeColour is null ? null : $"eyes/{EyeColour[1..]}.png";
 
     internal IEnumerable<string> Accessories()
@@ -83,7 +86,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             e.TryGetProperty(field, out var value) ? value.GetString() : null;
         static FittedKit[] Kits(JsonElement cut) => cut.TryGetProperty("kits", out var kits)
             ? [.. kits.EnumerateArray().Select(k => new FittedKit(Text(k, "id"), Optional(k, "hat"),
-                Optional(k, "glasses"), Optional(k, "neck"), Optional(k, "carry")))] : [];
+                Optional(k, "glasses"), Optional(k, "neck"), Optional(k, "carry"),
+                k.TryGetProperty("beardDrape", out var amount) ? amount.GetSingle() : 0))] : [];
         static Color Tint(JsonElement e, string area)
         {
             JsonElement rgb = e.GetProperty(area);
@@ -309,7 +313,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     internal const string Root = "people/fitted/";
     internal const string Catalog = Root + "wardrobe.json";
     internal const string Bodies = Root + "bodies.json";
-    private const float ClothRoughness = 0.9f, EyeRoughness = 0.69f;
+    private const float ClothRoughness = 0.9f, EyeRoughness = 0.69f, FaceRoughness = 0.88f;
     private const string MotionSource = "Wandering fitted reactions";
     private const string MotionCredit = "UAL1 Standard";
     private readonly Dictionary<string, RenderResource> reactions = new(StringComparer.Ordinal);
@@ -347,7 +351,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     {
         RenderResource Piece(string name) => Open(name, look.Frame);
         return new(engine, look, Piece(portrait ? look.Face.Portrait : look.Face.Town), Piece(look.Cut.Mesh),
-            Paint(look.Cut.Fabric, ClothRoughness), Paint(look.EyePaint, EyeRoughness),
+            Paint(look.Cut.Fabric, ClothRoughness), Paint(look.EyePaint, EyeRoughness), Paint(look.FacePaint(portrait), FaceRoughness),
             Piece(look.HairMesh), look.BeardMesh is string file ? Piece(file) : null,
             look.Accessories().Select(Piece), firstId);
     }
@@ -383,12 +387,11 @@ internal sealed class FittedFigure : IDisposable
     private const float MouthRange = 0.40f;
     private const float MouthRound = 0.23f;
     private const uint Outer = 1, Shirt = 2, Legs = 3, Skin = 4;
-    private const uint Eyes = 1;
+    private const uint Face = 0, Eyes = 1;
     private readonly IEngineContext engine;
     private readonly ulong id;
     private readonly Appearance[] pieces;
-    private readonly string[] targets;
-    private readonly float[] weights;
+    private readonly List<(int Slot, string[] Targets, float[] Weights)> expressions = [];
     private readonly List<(int Slot, float[] Weights)> shapes = [];
     private AnimationInstance[]? instances;
     private string? playing;
@@ -398,13 +401,21 @@ internal sealed class FittedFigure : IDisposable
     internal PersonPresenceDebugState Motion => new(true, false, playing is not null, playing, 1f);
 
     internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit,
-        Material? fabric, Material? iris, RenderResource hair, RenderResource? beard, IEnumerable<RenderResource> accessories, ulong firstId)
+        Material? fabric, Material? iris, Material? facePaint, RenderResource hair, RenderResource? beard,
+        IEnumerable<RenderResource> accessories, ulong firstId)
     {
         this.engine = engine;
         Look = look;
         id = firstId;
-        targets = [.. engine.Animation.ReadMorphTargets(identity).ToArray().Select(t => t.Name)];
-        weights = new float[targets.Length];
+        // Beards share the speech channels. Only longer cuts also carry a
+        // collar shape, so each animated piece needs its own weight array.
+        void BindExpression(int slot, RenderResource mesh)
+        {
+            string[] targets = [.. engine.Animation.ReadMorphTargets(mesh).ToArray().Select(t => t.Name)];
+            expressions.Add((slot, targets, new float[targets.Length]));
+        }
+        BindExpression(0, identity);
+        if (beard != null) BindExpression(BeardIndex, beard);
         Appearance Wear(RenderResource resource) => engine.Animation.CreateAnimatedMeshAppearance(new(resource));
         var clothes = Wear(outfit);
         var gear = accessories.ToArray();
@@ -422,8 +433,13 @@ internal sealed class FittedFigure : IDisposable
         }
         BindShape(1, outfit);
         for (int i = 0; i < gear.Length; i++) BindShape(pieces.Length - gear.Length + i, gear[i]);
-        if (iris is not null)
-            engine.Animation.UpdateAnimatedMeshMaterials(new(pieces[0], new MeshMaterialBinding[] { new(Eyes, iris) }));
+        if (facePaint != null || iris != null)
+        {
+            List<MeshMaterialBinding> paint = [];
+            if (facePaint != null) paint.Add(new(Face, facePaint));
+            if (iris != null) paint.Add(new(Eyes, iris));
+            engine.Animation.UpdateAnimatedMeshMaterials(new(pieces[0], paint.ToArray()));
+        }
         // Exposed hands and neck share the face's complexion.
         if (fabric is not null)
             engine.Animation.UpdateAnimatedMeshMaterials(new(clothes, new MeshMaterialBinding[]
@@ -472,19 +488,19 @@ internal sealed class FittedFigure : IDisposable
         double blinkTime = elapsed % BlinkInterval;
         float shut = (float)Math.Max(0, 1 - Math.Abs(2 * blinkTime / BlinkLength - 1));
         float speech = talking ? (float)Math.Max(0, Math.Sin(elapsed * Math.Tau * SyllableRate)) : 0;
-        for (int i = 0; i < targets.Length; i++)
+        foreach (var (slot, targets, weights) in expressions)
         {
-            weights[i] = targets[i] switch
-            {
-                "blink_L" or "blink_R" => shut,
-                "mouth_open" => speech * MouthRange,
-                "mouth_oh" => speech * MouthRound,
-                _ => 0,
-            };
+            for (int i = 0; i < targets.Length; i++)
+                weights[i] = targets[i] switch
+                {
+                    "blink_L" or "blink_R" => shut,
+                    "mouth_open" => speech * MouthRange,
+                    "mouth_oh" => speech * MouthRound,
+                    "beard_drape" => Look.Kit?.BeardDrape ?? 0,
+                    _ => 0,
+                };
+            engine.Animation.SetMorphWeights(new(instances[slot], weights));
         }
-
-        engine.Animation.SetMorphWeights(new(instances[0], weights));
-        if (Look.Beard != "none") engine.Animation.SetMorphWeights(new(instances[BeardIndex], weights));
     }
 
     public void Dispose()

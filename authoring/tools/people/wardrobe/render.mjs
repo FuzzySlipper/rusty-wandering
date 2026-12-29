@@ -36,8 +36,9 @@ export function studyShots(faces, fitted) {
 
 export function portraitShots(faces, fitted) {
   return faces.flatMap((face) =>
-    face.variants.map(({ photo, files, hat }) => ({
+    face.variants.map(({ photo, files, hat, dressed, facePaint }) => ({
       files: files.map((file) => join(fitted, file)),
+      facePaint: facePaint && join(fitted, facePaint),
       fabric: face.fabric && join(fitted, face.fabric),
       dye: face.dye,
       skin: face.skin,
@@ -49,6 +50,7 @@ export function portraitShots(faces, fitted) {
         width: 384,
         height: 384,
         eyes: face.eyes,
+        beardDrape: dressed ? face.kit.beardDrape : 0,
         radius: hat ? (hat === "stovepipe-hat" ? 0.294 : 0.247) : 0.204,
       })),
     }))
@@ -239,22 +241,24 @@ export async function render(jobs, pack, destination, options) {
     // Consecutive recipes often change only the dye. Keep common pieces on
     // the turntable instead of transferring and skinning them again.
     let previous = new Set();
-    for (const { files, views, dye, fabric, skin } of jobs) {
-      const missing = [...files, fabric].find((file) => file && !existsSync(file));
+    for (const { files, views, dye, fabric, skin, facePaint } of jobs) {
+      const missing = [...files, fabric, facePaint].find((file) => file && !existsSync(file));
       if (missing) {
         console.warn("Missing preview source", missing);
         continue;
       }
+      const image = (path) => path && !previous.has(path) ? "data:image/png;base64," + glb(path) : null;
       const pictures = await page.evaluate((input) => window.photograph(input), {
         sources: files.map((file) => ({ file, bytes: previous.has(file) ? null : glb(file) })),
         fabric,
-        atlas:
-          fabric && !previous.has(fabric) ? "data:image/png;base64," + read(fabric).toString("base64") : null,
+        atlas: image(fabric),
+        facePaint,
+        complexion: image(facePaint),
         views,
         dye,
         skin,
       });
-      previous = new Set([...files, fabric]);
+      previous = new Set([...files, fabric, facePaint]);
       for (const [id, data] of Object.entries(pictures)) {
         if (data) write(join(destination, id + ".webp"), Buffer.from(data, "base64"));
         else console.warn("No geometry", id);

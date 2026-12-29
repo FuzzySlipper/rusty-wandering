@@ -44,7 +44,8 @@
             "none",
             "moustache",
             "trim",
-            "swept"
+            "swept",
+            "bushy"
           ],
           "skin": [
             1,
@@ -67,7 +68,8 @@
             "none",
             "whiskers",
             "trim",
-            "van-dyke"
+            "van-dyke",
+            "long"
           ],
           "skin": [
             1,
@@ -90,7 +92,8 @@
             "full",
             "whiskers",
             "none",
-            "chin-curtain"
+            "chin-curtain",
+            "long"
           ],
           "skin": [
             1,
@@ -113,7 +116,8 @@
             "trim",
             "none",
             "moustache",
-            "full"
+            "full",
+            "bushy"
           ],
           "skin": [
             0.514,
@@ -135,7 +139,9 @@
           "beards": [
             "moustache",
             "none",
-            "trim"
+            "trim",
+            "shadow",
+            "stubble"
           ],
           "skin": [
             1.011,
@@ -157,7 +163,9 @@
           "beards": [
             "none",
             "trim",
-            "whiskers"
+            "whiskers",
+            "shadow",
+            "stubble"
           ],
           "skin": [
             0.285,
@@ -180,7 +188,8 @@
             "none",
             "whiskers",
             "full",
-            "mutton-chops"
+            "mutton-chops",
+            "bushy"
           ],
           "skin": [
             0.646,
@@ -203,7 +212,8 @@
             "none",
             "moustache",
             "chin-curtain",
-            "swept"
+            "swept",
+            "long"
           ],
           "skin": [
             1.207,
@@ -226,7 +236,8 @@
             "none",
             "trim",
             "mutton-chops",
-            "moustache"
+            "moustache",
+            "bushy"
           ],
           "skin": [
             0.904,
@@ -249,7 +260,8 @@
             "none",
             "whiskers",
             "full",
-            "chin-curtain"
+            "chin-curtain",
+            "bushy"
           ],
           "skin": [
             1.033,
@@ -272,7 +284,8 @@
             "none",
             "full",
             "van-dyke",
-            "trim"
+            "trim",
+            "long"
           ],
           "skin": [
             1.421,
@@ -294,7 +307,9 @@
           "beards": [
             "none",
             "whiskers",
-            "moustache"
+            "moustache",
+            "shadow",
+            "stubble"
           ],
           "skin": [
             1.124,
@@ -317,7 +332,8 @@
             "none",
             "trim",
             "van-dyke",
-            "swept"
+            "swept",
+            "long"
           ],
           "skin": [
             0.978,
@@ -340,7 +356,8 @@
             "none",
             "moustache",
             "mutton-chops",
-            "full"
+            "full",
+            "bushy"
           ],
           "skin": [
             0.904,
@@ -363,7 +380,9 @@
             "none",
             "full",
             "swept",
-            "whiskers"
+            "whiskers",
+            "bushy",
+            "long"
           ],
           "skin": [
             0.384,
@@ -386,7 +405,8 @@
             "none",
             "trim",
             "full",
-            "mutton-chops"
+            "mutton-chops",
+            "bushy"
           ],
           "skin": [
             1.256,
@@ -408,7 +428,9 @@
           "beards": [
             "none",
             "moustache",
-            "chin-curtain"
+            "chin-curtain",
+            "shadow",
+            "stubble"
           ],
           "skin": [
             1.357,
@@ -431,7 +453,8 @@
             "none",
             "full",
             "trim",
-            "van-dyke"
+            "van-dyke",
+            "long"
           ],
           "skin": [
             1.183,
@@ -454,7 +477,8 @@
             "none",
             "whiskers",
             "swept",
-            "van-dyke"
+            "van-dyke",
+            "bushy"
           ],
           "skin": [
             0.853,
@@ -476,7 +500,9 @@
           "beards": [
             "none",
             "trim",
-            "moustache"
+            "moustache",
+            "shadow",
+            "stubble"
           ],
           "skin": [
             1.171,
@@ -499,7 +525,8 @@
             "none",
             "moustache",
             "chin-curtain",
-            "trim"
+            "trim",
+            "bushy"
           ],
           "skin": [
             0.784,
@@ -522,7 +549,8 @@
             "none",
             "whiskers",
             "mutton-chops",
-            "moustache"
+            "moustache",
+            "bushy"
           ],
           "skin": [
             0.894,
@@ -545,7 +573,8 @@
             "none",
             "trim",
             "whiskers",
-            "full"
+            "full",
+            "long"
           ],
           "skin": [
             1.195,
@@ -568,7 +597,8 @@
             "none",
             "full",
             "chin-curtain",
-            "van-dyke"
+            "van-dyke",
+            "long"
           ],
           "skin": [
             1.067,
@@ -591,7 +621,8 @@
             "none",
             "trim",
             "moustache",
-            "swept"
+            "swept",
+            "long"
           ],
           "skin": [
             0.925,
@@ -614,7 +645,9 @@
             "none",
             "full",
             "trim",
-            "mutton-chops"
+            "mutton-chops",
+            "bushy",
+            "long"
           ],
           "skin": [
             0.506,
@@ -1034,8 +1067,8 @@
           "id": "greatcoat", "mesh": "greatcoat.glb",
           "ensemble": "gentry-greatcoat", "profiles": ["townsman-gentry"],
           "kits": [
-            {"id":"town","hat":"stovepipe-hat","neck":"silk-cravat","glasses":"pince-nez-spectacles"},
-            {"id":"road","hat":"bowler-felt","neck":"oat-wool","carry":"greatcoat-pack","glasses":"round-spectacles"}
+            {"id":"town","hat":"stovepipe-hat","neck":"silk-cravat","beardDrape":0.73,"glasses":"pince-nez-spectacles"},
+            {"id":"road","hat":"bowler-felt","neck":"oat-wool","beardDrape":0.48,"carry":"greatcoat-pack","glasses":"round-spectacles"}
           ],
           "dyes": {
             "charcoal": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1046,8 +1079,8 @@
           "id": "capote", "mesh": "capote.glb",
           "ensemble": "winter-capote-fur", "profiles": ["townsman-winter"],
           "kits": [
-            {"id":"pack","hat":"fur-cap","neck":"berry-wool","carry":"capote-pack"},
-            {"id":"collar","hat":"knit-watchcap","neck":"fur-collar"}
+            {"id":"pack","hat":"fur-cap","neck":"berry-wool","beardDrape":0.48,"carry":"capote-pack"},
+            {"id":"collar","hat":"knit-watchcap","neck":"fur-collar","beardDrape":0.8}
           ],
           "dyes": {
             "fjord": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1058,8 +1091,8 @@
           "id": "woodsman", "mesh": "woodsman.glb",
           "ensemble": "capote-blanket-woodsman", "profiles": ["townsman-woodsman"],
           "kits": [
-            {"id":"trapline","hat":"coonskin-cap","neck":"oat-wool","carry":"woodsman-pack"},
-            {"id":"hearth","hat":"fur-cap","neck":"navy-wool"}
+            {"id":"trapline","hat":"coonskin-cap","neck":"oat-wool","beardDrape":0.48,"carry":"woodsman-pack"},
+            {"id":"hearth","hat":"fur-cap","neck":"navy-wool","beardDrape":0.48}
           ],
           "dyes": {
             "oat": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1070,8 +1103,8 @@
           "id": "shearling", "mesh": "shearling.glb",
           "ensemble": "winter-sheepskin-jerkin", "profiles": ["townsman-winter"],
           "kits": [
-            {"id":"pouch","hat":"knit-watchcap","neck":"fur-collar","carry":"shearling-bag"},
-            {"id":"snow","hat":"coonskin-cap","neck":"pine-kerchief"}
+            {"id":"pouch","hat":"knit-watchcap","neck":"fur-collar","beardDrape":0.8,"carry":"shearling-bag"},
+            {"id":"snow","hat":"coonskin-cap","neck":"pine-kerchief","beardDrape":1}
           ],
           "dyes": {
             "saddle": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1082,8 +1115,8 @@
           "id": "storm", "mesh": "storm.glb",
           "ensemble": "storm-oilskin-boatman", "profiles": ["townsman-dockside"],
           "kits": [
-            {"id":"watch","hat":"knit-watchcap","neck":"storm-cape"},
-            {"id":"crew","hat":"mariner-cap","neck":"storm-cape"}
+            {"id":"watch","hat":"knit-watchcap","neck":"storm-cape","beardDrape":0.2},
+            {"id":"crew","hat":"mariner-cap","neck":"storm-cape","beardDrape":0.2}
           ],
           "dyes": {
             "ochre": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1094,8 +1127,8 @@
           "id": "wayfarer", "mesh": "wayfarer.glb",
           "ensemble": "cloaked-wayfarer", "profiles": ["explorer-male"],
           "kits": [
-            {"id":"shelter","hat":"wide-brim-preacher","neck":"wayfarer-cape","carry":"wayfarer-pack"},
-            {"id":"pass","hat":"knit-watchcap","neck":"wayfarer-cape","carry":"wayfarer-pack","glasses":"round-spectacles"}
+            {"id":"shelter","hat":"wide-brim-preacher","neck":"wayfarer-cape","beardDrape":0.2,"carry":"wayfarer-pack"},
+            {"id":"pass","hat":"knit-watchcap","neck":"wayfarer-cape","beardDrape":0.2,"carry":"wayfarer-pack","glasses":"round-spectacles"}
           ],
           "dyes": {
             "moss": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1106,8 +1139,8 @@
           "id": "duster", "mesh": "duster.glb",
           "ensemble": "oilskin-duster-rider", "profiles": ["explorer-rider"],
           "kits": [
-            {"id":"pack","hat":"slouch-felt","neck":"rust-kerchief","carry":"duster-pack"},
-            {"id":"dispatch","hat":"wide-brim-preacher","neck":"pine-kerchief","carry":"duster-bag"}
+            {"id":"pack","hat":"slouch-felt","neck":"rust-kerchief","beardDrape":1,"carry":"duster-pack"},
+            {"id":"dispatch","hat":"wide-brim-preacher","neck":"pine-kerchief","beardDrape":1,"carry":"duster-bag"}
           ],
           "dyes": {
             "umber": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -1118,8 +1151,8 @@
           "id": "postrider", "mesh": "postrider.glb",
           "ensemble": "postrider-capelet", "profiles": ["explorer-rider"],
           "kits": [
-            {"id":"mail","hat":"slouch-felt","neck":"rider-cape","carry":"postrider-pack"},
-            {"id":"station","hat":"wide-brim-preacher","neck":"rider-cape"}
+            {"id":"mail","hat":"slouch-felt","neck":"rider-cape","beardDrape":0.2,"carry":"postrider-pack"},
+            {"id":"station","hat":"wide-brim-preacher","neck":"rider-cape","beardDrape":0.2}
           ],
           "dyes": {
             "mire": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},

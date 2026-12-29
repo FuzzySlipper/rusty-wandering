@@ -12,7 +12,7 @@ function grooming(frame, face, kit, hair = face.hair[0], beard = face.beards[0])
   const part = (name) => "groom/" + face.id + "-" + name + ".glb";
   if (face.wrapHair === hair && kit?.neck) hair += "-wrap";
   if (frame.blockedHats.includes(kit?.hat)) hair += "-hat";
-  return [part(hair), ...(beard === "none" ? [] : [part(beard)])];
+  return [part(hair), ...(["none", "shadow"].includes(beard) ? [] : [part(beard)])];
 }
 
 function accessories(frame, face, kit, hair = face.hair[0]) {
@@ -62,6 +62,7 @@ export function portraits(frame) {
           variants.push({
             hair,
             beard,
+            facePaint: beard === "shadow" ? `groom/${face.id}-shadow-portrait.png` : undefined,
             hat,
             dressed: !!hat,
             recipe,

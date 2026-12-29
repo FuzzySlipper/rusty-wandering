@@ -418,7 +418,21 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         Check.That(files.ContainsKey(FittedWardrobe.Root + chosen.HairMesh) &&
             (chosen.BeardMesh is not string piece || files.ContainsKey(FittedWardrobe.Root + piece)),
             $"the selected grooming exists for {chosen.Key}");
+        if (beard == "shadow")
+        {
+            Check.That(chosen.BeardMesh == null && chosen.FacePaint(true) != chosen.FacePaint(false) &&
+                files.ContainsKey(FittedWardrobe.Root + chosen.FacePaint(true)) &&
+                files.ContainsKey(FittedWardrobe.Root + chosen.FacePaint(false)),
+                "the shadow uses each head's own texture layout and no beard attachment");
+        }
+        else Check.That(chosen.FacePaint(true) == null && chosen.FacePaint(false) == null &&
+            (chosen.BeardMesh == null) == (beard == "none"), "clean skin and separate whiskers keep the original paint");
     }
+    var loose = body.Resolve(TestWorldSeed, "walter+short+long", "woodsman", "oat", "bare")!;
+    var scarf = body.Resolve(TestWorldSeed, "walter+short+long", "woodsman", "oat", "trapline")!;
+    Check.That(loose.BeardMesh != null && loose.BeardMesh == scarf.BeardMesh &&
+        loose.Kit!.BeardDrape == 0 && scarf.Kit!.BeardDrape is > 0 and <= 1,
+        "a scarf lifts the same long beard worn over an open shirt");
     var wrapped = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "walk")!;
     var uncovered = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "bare")!;
     Check.That(wrapped.Hair == uncovered.Hair && wrapped.HairMesh != uncovered.HairMesh &&

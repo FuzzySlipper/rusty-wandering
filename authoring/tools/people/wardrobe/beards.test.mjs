@@ -56,8 +56,9 @@ const mouths = [
 const catalog = json(join(styles, "wardrobe.json"));
 for (const frame of catalog.frames) {
   for (const face of [...frame.faces, ...frame.notables]) {
-    const beards = face.beards.filter((s) => s !== "none");
-    if (!beards.length) continue;
+    const beards = face.beards.filter((s) => s !== "none" && s !== "shadow");
+    const painted = face.beards.includes("shadow");
+    if (!beards.length && !painted) continue;
     test(`fitted facial hair follows ${face.id}'s speaking head without masking the mouth`, () => {
       const raw = open(originals.get(face.id));
       const skin = beardSurface({ doc: raw.j, read: raw.get });
@@ -65,6 +66,12 @@ for (const frame of catalog.frames) {
         const head = open(join(styles, face[tier] ?? face.id + "-" + tier + ".glb"));
         const names = head.j.meshes.find((m) => m.name === "face").extras.targetNames;
         assert.deepEqual(names, skin.targets, tier);
+        if (painted) {
+          const shadow = readFileSync(join(styles, "groom", face.id + "-shadow-" + tier + ".png"));
+          const clean = head.image(0);
+          assert.deepEqual(shadow.subarray(0, 24), clean.subarray(0, 24), tier + " atlas size");
+          assert.ok(!shadow.equals(clean), tier + " needs its own brushwork");
+        }
       }
       const aperture = Array.from({ length: 53 }, (_, i) => {
         const x = i * 2 - 52;
@@ -74,13 +81,24 @@ for (const frame of catalog.frames) {
         const file = open(join(styles, "groom", face.id + "-" + name + ".glb"));
         const piece = file.mesh("Character");
         assert.equal(piece.mat.name, name);
-        assert.deepEqual(file.j.meshes[piece.node.mesh].extras.targetNames, skin.targets);
+        const draped = name === "long" || name === "bushy";
+        const expected = draped ? [...skin.targets, "beard_drape"] : skin.targets;
+        assert.deepEqual(file.j.meshes[piece.node.mesh].extras.targetNames, expected);
         const deltas = piece.p.targets.map((t) => file.get(t.POSITION));
+        if (draped) {
+          const lift = deltas.at(-1);
+          assert.ok(lift.every(Number.isFinite) && lift.some((v) => v > 0));
+          const seam = skin.sample(0, 575).skin.y;
+          for (let i = 0; i < lift.length; i += 3) {
+            if (piece.POSITION[i + 1] >= seam - 0.02)
+              assert.equal(Math.hypot(lift[i], lift[i + 1], lift[i + 2]), 0, "neckwear moved the mouth");
+          }
+        }
         const jaw = skin.targets.indexOf("mouth_open"),
           lips = skin.targets.indexOf("mouth_oh");
         assert.ok(
           deltas[jaw].some((v) => v !== 0),
-          name,
+          name
         );
         for (const [opening, round] of mouths) {
           const p = piece.POSITION.map((x, i) => x + opening * deltas[jaw][i] + round * deltas[lips][i]);

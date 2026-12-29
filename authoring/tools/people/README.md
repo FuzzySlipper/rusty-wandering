@@ -344,6 +344,17 @@ The `facial` entry in `gear.json` supplies the joined head, dry brush, colour an
 The fitter samples the face half of the Studio UV atlas for each root's position, normal
 and speech motion. Keep the head's morph target names and order on the beard.
 
+The `bushy` and `long` cuts append a `beard_drape` shape to the speech channels.
+Set `beardDrape` on an outfit kit to lift the lower locks over neckwear. Zero leaves
+them hanging freely and one fits the high kerchief. Check the side view as well as
+the front when tuning a kit.
+
+For very short growth, `stubble` adds individual bristles and `shadow` applies brushwork
+to the head's skin without adding a mesh. Rebuild grooming after changing the head
+or its skin. The shadow exporter matches jaw vertices to the joined head and paints
+the town and portrait atlases separately because each has its own UV layout. It reads
+the fitted heads in the output directory first, then the game copies.
+
 To rebuild only facial hair with the paths above, run
 
 ```sh

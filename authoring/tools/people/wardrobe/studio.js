@@ -61,6 +61,7 @@ function picture(group, meshes, view) {
           blink_R: +(view.pose === "blink"),
           mouth_open: view.pose === "open" ? 0.4 : 0,
           mouth_oh: view.pose === "round" ? 0.23 : 0,
+          beard_drape: view.beardDrape ?? 0,
         };
         for (const [name, i] of Object.entries(mesh.morphTargetDictionary))
           mesh.morphTargetInfluences[i] = name === view.build ? 1 : weights[name] ?? 0;
@@ -105,7 +106,23 @@ window.installClips = async (bytes) => {
   townIdle = (await load(bytes)).animations.find((a) => a.name === "idle");
 };
 const mounted = new Map();
-let fabric, atlas;
+// Consecutive views usually reuse both textures. Reset each independently
+// when changing the outfit or toggling the painted shaving shadow.
+function paintSlot() {
+  let file, map;
+  return async (next, image) => {
+    if (file === next) return map;
+    map?.dispose();
+    file = next;
+    map = image && (await new T.TextureLoader().loadAsync(image));
+    if (map) {
+      map.flipY = false;
+      map.colorSpace = T.SRGBColorSpace;
+    }
+    return map;
+  };
+}
+const clothPaint = paintSlot(), facePaint = paintSlot();
 async function assemble({ file, bytes }, rest) {
   if (mounted.has(file)) return mounted.get(file);
   const { scene: figure, animations } = await load(bytes);
@@ -142,15 +159,8 @@ window.photograph = async (request) => {
     }
     mounted.delete(file);
   }
-  if (fabric !== request.fabric) {
-    atlas?.dispose();
-    fabric = request.fabric;
-    atlas = request.atlas && (await new T.TextureLoader().loadAsync(request.atlas));
-    if (atlas) {
-      atlas.flipY = false;
-      atlas.colorSpace = T.SRGBColorSpace;
-    }
-  }
+  const atlas = await clothPaint(request.fabric, request.atlas);
+  const complexion = await facePaint(request.facePaint, request.complexion);
   const group = new T.Group(),
     meshes = [],
     pictures = {};
@@ -160,7 +170,8 @@ window.photograph = async (request) => {
     for (const { mesh, color, map } of parts) {
       const mat = mesh.material;
       const tint = mat.name === "skin" ? skin : dye?.[mat.name];
-      mat.map = dye?.[mat.name] && atlas ? atlas : map;
+      if (source === sources[0] && mat.name === "figure" && complexion) mat.map = complexion;
+      else mat.map = dye?.[mat.name] && atlas ? atlas : map;
       mat.color.copy(color);
       if (tint) mat.color.multiply(new T.Color(...tint));
       meshes.push(mesh);

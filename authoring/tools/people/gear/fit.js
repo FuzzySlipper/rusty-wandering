@@ -89,10 +89,11 @@ export async function fit(people, source, outfits, dest, filter) {
     // The game catalog owns the cuts offered on each resident, including
     // the private outfits. Keep older Studio recipes useful as source art.
     const { frames } = json(join(people, "fitted/wardrobe.json"));
-    const beards = new Map(frames.flatMap(f => [...f.faces, ...f.notables]).map(f => [f.id, f.beards]));
+    const heads = new Map(frames.flatMap(f => [...f.faces, ...f.notables]).map(f => [f.id, f]));
     const facialOnly = filter.includes("--beards");
     const ids = filter.filter(name => name !== "--beards");
-    exportGrooming(plan.grooming, dirname(source), join(outfits, "groom"), ids, beards, facialOnly);
+    const headFile = (file) => join(existsSync(join(outfits, file)) ? outfits : join(people, "fitted"), file);
+    exportGrooming(plan.grooming, dirname(source), join(outfits, "groom"), ids, heads, facialOnly, headFile);
     if (facialOnly) return;
   }
   for (const [id, spec] of Object.entries({ ...plan.headwear, ...plan.neckwear })) {

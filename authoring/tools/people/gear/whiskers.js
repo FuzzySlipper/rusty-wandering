@@ -4,7 +4,7 @@ import { BufferAttribute, BufferGeometry, Vector3 } from "three";
 import { bind, joint } from "./part.js";
 
 const clamp = (x) => Math.max(0, Math.min(1, x));
-function smooth(a, b, x) {
+export function smooth(a, b, x) {
   const t = clamp((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 }
@@ -85,7 +85,7 @@ const point = [
   [110, 671],
 ];
 
-function outline(style, x) {
+export function outline(style, x) {
   let top = curve(cheek, x),
     bottom = curve(jaw, x);
   if (style === "whiskers") {
@@ -101,8 +101,8 @@ function outline(style, x) {
           [298, 563],
           [314, 514],
         ],
-        x,
-      ),
+        x
+      )
     );
   } else if (style === "mutton-chops") {
     top = x < 278 ? curve(chops, x) : top;
@@ -116,8 +116,8 @@ function outline(style, x) {
           [230, 694],
           [300, 666],
         ],
-        x,
-      ),
+        x
+      )
     );
   } else if (style === "chin-curtain") {
     top = Math.max(top, curve(curtain, x));
@@ -131,7 +131,7 @@ function outline(style, x) {
         [93, 689],
         [110, 674],
       ],
-      x,
+      x
     );
   }
   return [top, bottom];
@@ -141,9 +141,19 @@ export function whiskers(rig, profile, style, brush, face) {
   // A misspelled cut would otherwise produce an ordinary beard with the
   // wrong name, silently replacing a distinct style in the wardrobe.
   if (
-    !["trim", "full", "whiskers", "moustache", "van-dyke", "swept", "mutton-chops", "chin-curtain"].includes(
-      style,
-    )
+    ![
+      "trim",
+      "full",
+      "whiskers",
+      "moustache",
+      "van-dyke",
+      "swept",
+      "mutton-chops",
+      "chin-curtain",
+      "long",
+      "bushy",
+      "stubble",
+    ].includes(style)
   )
     throw Error("Unknown beard style: " + style);
   let state = profile.seed;
@@ -151,7 +161,9 @@ export function whiskers(rig, profile, style, brush, face) {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 4294967296;
   }
-  const full = style === "full",
+  const long = style === "long",
+    grown = long || style === "bushy";
+  const full = style === "full" || grown,
     pointed = style === "van-dyke";
   const broad = style === "mutton-chops",
     narrow = style === "whiskers";
@@ -244,6 +256,19 @@ export function whiskers(rig, profile, style, brush, face) {
     const p = new Vector3().copy(data.skin).addScaledVector(n, lift);
     p.x += sweep;
     p.y -= fall;
+    if (grown) {
+      // Grow from the existing chin, leaving the cheeks and lip line seated.
+      // The second contour gathers to a point or spreads round the jaw.
+      const mantle = rim * smooth(582, 686, y) * (1 - smooth(205, 302, a));
+      const front = 1 - smooth(35, 235, a);
+      const flow = wave(x, y * 0.33);
+      const tail = long ? 0.025 + 0.035 * front : 0.032 - 0.016 * front;
+      p.y -= mantle * (tail + 0.004 * flow);
+      p.x += mantle * (long ? -0.09 * p.x : 0.011 * sign * (1 - centre));
+      p.z += mantle * (0.006 + 0.01 * front + 0.003 * flow);
+      n.y *= 1 - mantle * 0.85;
+      n.normalize();
+    }
     return { motion: data.motion, normal: n, p, y };
   }
 
@@ -265,7 +290,7 @@ export function whiskers(rig, profile, style, brush, face) {
   // The overlapping tapered locks give the grain depth at portrait distance.
   function sheet(left, right, lip) {
     const cols = Math.ceil((right - left) / (lip ? 5 : 8));
-    const rows = lip ? 5 : 13;
+    const rows = lip ? 5 : grown ? 19 : 13;
     for (let j = 0; j <= rows; j++) {
       for (let i = 0; i <= cols; i++) {
         const x = left + ((right - left) * i) / cols,
@@ -288,21 +313,27 @@ export function whiskers(rig, profile, style, brush, face) {
     const chin = 1 - smooth(0, 140, a),
       bottom = smooth(590, 710, y);
     const flow = wave(x, y);
-    const width = (lip ? 0.0024 : 0.0039) * (fringe ? 0.36 : 1) * (0.72 + rand() * 0.54);
+    const width = (lip ? 0.0024 : grown ? 0.0051 : 0.0039) * (fringe ? 0.36 : 1) * (0.72 + rand() * 0.54);
     const bulk = full || pointed || broad || curtain;
     const length =
       (lip
         ? 0.0038 + 0.005 * smooth(0, 65, a)
-        : (bulk ? 0.022 : 0.012) + (full || pointed ? 0.007 * bottom * chin : 0)) *
+        : (bulk ? 0.022 : 0.012) +
+          (full || pointed ? 0.007 * bottom * chin : 0) +
+          (grown ? (long ? 0.022 : 0.009) * bottom : 0)) *
       (0.63 + 0.53 * rand()) *
       (0.88 + flow * 0.21);
     const move = lip
       ? new Vector3(
           side * (0.74 + smooth(0, 48, a) * 1.24),
           -1 + smooth(56, 108, a) * (swept ? 1.9 : 0.23),
-          -0.2,
+          -0.2
         )
       : new Vector3(-side * (broad ? 0.44 : 0.28) * (1 - chin) + 0.19 * flow, -1, 0.16 + 0.16 * flow);
+    if (grown && !lip) {
+      move.x += side * bottom * (long ? -0.12 : 0.08) * (1 - chin);
+      move.z -= 0.11 * bottom;
+    }
     move.normalize();
     const across = n.clone().cross(move).normalize();
     const offset = 0.001 + rand() * (lip ? 0.00235 : 0.0038);
@@ -313,7 +344,7 @@ export function whiskers(rig, profile, style, brush, face) {
       v = rand() * 0.28,
       base = positions.length / 3;
     for (const h of [0, 0.47, 1]) {
-      const height = -0.00025 + offset * Math.sin(h * 2.5);
+      const height = -0.00025 + offset * Math.sin(h * 2.5) * (grown && !lip ? 1.8 : 1);
       const c = p
         .clone()
         .addScaledVector(n, height)
@@ -338,26 +369,64 @@ export function whiskers(rig, profile, style, brush, face) {
           u + sign * 0.01,
           v + h * 0.45,
           tone * (h === 0 ? 0.48 : h === 1 ? 0.77 : 1),
-          silver,
+          silver
         );
       }
     }
     quad(base, base + 1, base + 2, base + 3);
     quad(base + 2, base + 3, base + 4, base + 5);
   }
-  for (const sign of [-1, 1]) {
-    if (!single) {
-      sheet(sign < 0 ? -end : start, sign < 0 ? -start : end, false);
-      for (let u = start + 2; u < end; u += 6.7) {
-        const [top, base] = outline(style, u);
-        const count = Math.ceil((base - top) / 17);
-        for (let i = 0; i < count; i++) lock(sign * (u + rand() * 4 - 2), (i + rand()) / count, false);
+  function stubble() {
+    // Individual short bristles, with gaps on the cheeks and a slightly
+    // heavier growth under the jaw. Leave the skin visible between them.
+    for (let x = -301; x < 301; x += 6) {
+      const a = Math.abs(x);
+      const [top, base] = outline("trim", a);
+      function fleck(y, lip) {
+        const at = face.sample(x + 5 * rand(), y);
+        const n = new Vector3().copy(at.normal).normalize();
+        const p = new Vector3().copy(at.skin).addScaledVector(n, 0.0006);
+        const v = new Vector3((lip ? 0.65 : -0.25) * Math.sign(x) + 0.45 * (rand() - 0.5), -1, 0);
+        v.addScaledVector(n, 0.55 - n.dot(v)).normalize();
+        const cross = n
+          .clone()
+          .cross(v)
+          .normalize()
+          .multiplyScalar(0.00046 + 0.00044 * rand());
+        const tip = p.clone().addScaledVector(v, (lip ? 0.0016 : 0.0022) * (0.7 + 0.8 * rand()));
+        const i = positions.length / 3,
+          u = rand(),
+          tone = 0.7 + 0.6 * rand();
+        vertex(at, p.clone().sub(cross), n, u, 0, tone, false);
+        vertex(at, p.clone().add(cross), n, u + 0.01, 0, tone, false);
+        vertex(at, tip, n, u, 0.1, tone, false);
+        indices.push(i, i + 2, i + 1);
       }
+      for (let y = top + 7; y < base - 9; y += 7) {
+        const falloff = smooth(top, top + 27, y) * smooth(base, base - 24, y);
+        const density = 0.58 + 0.2 * wave(x, y) + 0.23 * smooth(155, 20, a);
+        if (rand() < density * falloff) fleck(y + 6 * rand(), false);
+      }
+      if (a < 92) for (let y = 534; y < 552; y += 6) fleck(y + 6 * rand(), true);
     }
-    if (!narrow && !broad && !curtain) {
-      sheet(sign < 0 ? -111 : 0, sign < 0 ? 0 : 111, true);
-      for (let u = 1; u < 111; u += 3.1)
-        for (let i = 0; i < 3; i++) lock(sign * (u + rand() * 2 - 1), (i + rand()) / 3, true);
+  }
+  if (style === "stubble") {
+    stubble();
+  } else {
+    for (const sign of [-1, 1]) {
+      if (!single) {
+        sheet(sign < 0 ? -end : start, sign < 0 ? -start : end, false);
+        for (let u = start + 2; u < end; u += 6.7) {
+          const [top, base] = outline(style, u);
+          const count = Math.ceil((base - top) / 17);
+          for (let i = 0; i < count; i++) lock(sign * (u + rand() * 4 - 2), (i + rand()) / count, false);
+        }
+      }
+      if (!narrow && !broad && !curtain) {
+        sheet(sign < 0 ? -111 : 0, sign < 0 ? 0 : 111, true);
+        for (let u = 1; u < 111; u += 3.1)
+          for (let i = 0; i < 3; i++) lock(sign * (u + rand() * 2 - 1), (i + rand()) / 3, true);
+      }
     }
   }
   const shape = new BufferGeometry();
@@ -372,6 +441,22 @@ export function whiskers(rig, profile, style, brush, face) {
     a.name = face.targets[i];
     return a;
   });
+  if (grown) {
+    // A heavy kerchief supports the ends, while an open shirt lets them
+    // hang free. The kit sets the amount of lift independently of speech.
+    const lip = face.sample(0, 575).skin;
+    const chin = face.sample(0, 665).skin;
+    const lift = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+      const drop = lip.y - positions[i + 1];
+      const bend = smooth(0.023, 0.112, drop);
+      lift[i + 1] = bend * 0.013;
+      lift[i + 2] = bend * (0.174 - chin.z - 0.013 * smooth(0.12, 0.18, drop));
+    }
+    const drape = new BufferAttribute(lift, 3);
+    drape.name = "beard_drape";
+    shape.morphAttributes.position.push(drape);
+  }
   bind(shape, joint(rig, "head"));
   return {
     shape,

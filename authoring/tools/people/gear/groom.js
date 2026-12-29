@@ -1,12 +1,13 @@
 // Keep the scalp, form and colour variation of each Studio cut. The dry
 // brush changes the strokes in the lock maps, leaving the cutout mask alone.
-import { readFileSync as read, mkdirSync } from "node:fs";
+import { readFileSync as read, writeFileSync as write, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { BufferAttribute } from "three";
 import { decodePng, encodePng } from "@studio/skin/png";
 import { open, geometry, save } from "./part.js";
 import { beardSurface } from "./beard-surface.js";
 import { whiskers } from "./whiskers.js";
+import { paintShadow } from "./stubble.js";
 
 const png = (bytes) => ({ mimeType: "image/png", bytes });
 
@@ -62,7 +63,7 @@ export function hair(source, brush, wrap) {
   return pieces;
 }
 
-export function exportGrooming(plan, folder, destination, filter, beards, facialOnly) {
+export function exportGrooming(plan, folder, destination, filter, heads, facialOnly, headFile) {
   mkdirSync(destination, { recursive: true });
   for (const { id, styles, facial } of plan) {
     if (filter.length && !filter.includes(id)) continue;
@@ -78,8 +79,16 @@ export function exportGrooming(plan, folder, destination, filter, beards, facial
     const rig = open(join(folder, facial.file));
     const strokes = read(join(folder, facial.brush, "dry.png"));
     const surface = beardSurface(rig);
-    for (const style of beards.get(id) ?? facial.styles) {
+    const head = heads.get(id);
+    for (const style of head?.beards ?? facial.styles) {
       if (style === "none") continue;
+      if (style === "shadow") {
+        for (const tier of ["town", "portrait"]) {
+          const fitted = open(headFile(head[tier] ?? id + "-" + tier + ".glb"));
+          write(join(destination, id + "-shadow-" + tier + ".png"), paintShadow(rig, fitted, facial));
+        }
+        continue;
+      }
       const item = whiskers(rig, facial, style, strokes, surface);
       save(join(destination, id + "-" + style + ".glb"), rig, [item]);
     }

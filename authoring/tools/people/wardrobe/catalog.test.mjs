@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
 import { selectSamples, displayWraps } from "./samples.mjs";
-import { bodyShots, eyeShots, studyShots, notableShots } from "./render.mjs";
+import { bodyShots, eyeShots, studyShots, notableShots, portraitShots } from "./render.mjs";
 import { open } from "../fit-glb.mjs";
 import { townLimits, townShape } from "../town-faces.mjs";
 
@@ -416,14 +416,29 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
       const pressed = blockedHats.includes(option.hat);
       const crown = bonnets.includes(option.hat) ? "-" + hair : "";
       const gear = [`gear/${id}-${option.hat}${crown}.glb`, ...look.gear.slice(1)];
+      assert.equal(option.facePaint, beard === "shadow" ? `groom/${id}-shadow-portrait.png` : undefined);
       assert.deepEqual(option.files, [
         face.portrait,
         fit.mesh,
         `groom/${id}-${hair}${wrap ? "-wrap" : ""}${pressed ? "-hat" : ""}.glb`,
-        ...(beard === "none" ? [] : [`groom/${id}-${beard}.glb`]),
+        ...(["none", "shadow"].includes(beard) ? [] : [`groom/${id}-${beard}.glb`]),
         ...(option.dressed ? gear : []),
       ]);
     }
     assert.deepEqual(face.variants[1].files, [look.portrait, fit.mesh, ...look.groom, ...look.gear]);
+  }
+});
+
+test("portrait turns and speech poses use the selected skin and collar", () => {
+  const { faces } = catalog(source, []);
+  const root = project + "content/game/people/fitted/";
+  for (const face of faces) {
+    const jobs = portraitShots([face], root);
+    for (const [i, option] of face.variants.entries()) {
+      const job = jobs[i];
+      assert.equal(job.facePaint, option.facePaint && root + option.facePaint);
+      const drape = option.dressed ? (face.kit.beardDrape ?? 0) : 0;
+      assert.ok(job.views.every(v => (v.beardDrape ?? 0) === drape), option.recipe);
+    }
   }
 });
