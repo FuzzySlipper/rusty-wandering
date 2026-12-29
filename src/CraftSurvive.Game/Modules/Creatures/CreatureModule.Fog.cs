@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
 
@@ -56,7 +57,21 @@ internal sealed partial class CreatureModule
     /// </summary>
     private void Listen(Vector3 playerFeet, CreatureSpace? here, double seconds)
     {
-        lastLoudness = FogRules.Loudness(player.TakeBodySounds(), player.Sprinting, player.AttackRequested);
+        BodySound bodySounds = player.TakeBodySounds();
+        lastLoudness = FogRules.Loudness(bodySounds, player.Sprinting, player.AttackRequested);
+        if (Noticing is not null && here is not null && (bodySounds != BodySound.None || player.AttackRequested))
+        {
+            Noticing.ReportPlayerBodySounds(
+                footstep: bodySounds.HasFlag(BodySound.Footstep),
+                sprinting: player.Sprinting,
+                jump: bodySounds.HasFlag(BodySound.Jump),
+                land: bodySounds.HasFlag(BodySound.Land),
+                hardLanding: bodySounds.HasFlag(BodySound.HardLanding),
+                splash: bodySounds.HasFlag(BodySound.Splash),
+                swung: player.AttackRequested,
+                localPos: here.ToLocal(playerFeet),
+                worldPos: playerFeet);
+        }
         foreach (Creature creature in about)
         {
             Hunter hunter = creature.Hunter;

@@ -768,6 +768,8 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Whether the player is sprinting: asking to, and moving.</summary>
     internal bool Sprinting => input.LastFrame.IsSprinting;
 
+    internal bool Crouched => motion.Stance == CharacterStance.Crouched;
+
     /// <summary>What the player's body has done that can be heard since the creatures last asked (#10985: fog foes hunt by sound).</summary>
     private BodySound heardSinceTaken;
 

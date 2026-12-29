@@ -100,6 +100,10 @@ internal sealed class Arena : IDisposable
 
     internal GameActors Actors => actors;
 
+    internal void Call(Action<IEngineContext> call) => grounds.Call(call);
+
+    internal Vector3 SpaceAt(float x, float z) => space.At(x, z);
+
     /// <summary>What a town heard of the player's blows at its people: whether each landed.</summary>
     internal List<bool> TownHeard { get; } = [];
 

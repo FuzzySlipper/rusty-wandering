@@ -69,7 +69,8 @@ internal static class WanderingDeveloperPages
         Timings timings,
         Func<DeveloperObserveSnapshot> readSnapshot,
         Func<StrikeLog?>? readStrikeLog = null,
-        Func<string>? readGoodsSummary = null)
+        Func<string>? readGoodsSummary = null,
+        Func<string>? readNoticingSummary = null)
     {
         ArgumentNullException.ThrowIfNull(overlays);
         ArgumentNullException.ThrowIfNull(timings);
@@ -87,6 +88,8 @@ internal static class WanderingDeveloperPages
             pages.Add(EveryGamesPages.Blows(readStrikeLog));
         if (readGoodsSummary is not null)
             pages.Add(GoodsPage(readGoodsSummary));
+        if (readNoticingSummary is not null)
+            pages.Add(NoticingPage(readNoticingSummary));
         return pages;
     }
 
@@ -236,6 +239,14 @@ internal static class WanderingDeveloperPages
             page.Says(readGoodsSummary());
             page.Button("Read purse & shops", "craft.trade.purse", "Reports player coin purse, stolen-item marks, and active shop counters.");
             page.Button("Settle daily restock", "craft.trade.restock", "Settles RustyWorlds.Trading.Flows for open town shop counters to the current clock.");
+        });
+
+    private static DeveloperPage NoticingPage(Func<string> readNoticingSummary) =>
+        new("noticing", "Noticing", page =>
+        {
+            page.Says(readNoticingSummary());
+            page.Button("Read noticing status", "craft.noticing.status", "Reports active watchers, suspicion counts, traces, and witness knowledge.");
+            page.Button("List active traces", "craft.noticing.traces", "Lists active traces and how much remains after weather wear.");
         });
 
     private static string SpeedLabel(double scale) =>

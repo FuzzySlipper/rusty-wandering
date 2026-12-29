@@ -16,7 +16,10 @@ using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
+using RustyWorlds.Between;
 using RustyWorlds.Developing;
+using RustyWorlds.Noticing;
+using RustyWorlds.Playing;
 using RustyWorlds.Walking;
 using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
 
@@ -176,6 +179,11 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.Equal(7, withGoods.Count, "WanderingDeveloperPages adds Goods & Trade page when supplied (#13113)");
     Check.Equal("goods", withGoods[^1].Name, "Goods & Trade developer page uses slug 'goods' (#13113)");
 
+    IReadOnlyList<DeveloperPage> withNoticing = WanderingDeveloperPages.CreatePages(
+        host, timings, () => snapshot, () => sampleFighting.Log, () => "Purse: 2 silver 6 copper", () => "watchers=4 traces=1");
+    Check.Equal(8, withNoticing.Count, "WanderingDeveloperPages adds Noticing page when supplied (#13112)");
+    Check.Equal("noticing", withNoticing[^1].Name, "Noticing developer page uses slug 'noticing' (#13112)");
+
     BlowsDebugModule blowsDebug = new(() => sampleFighting.Log);
     Check.That(blowsDebug.List().Succeeded, "blows.list succeeds cleanly (#13109)");
     Check.That(blowsDebug.Data().Succeeded, "blows.data returns JSON cleanly (#13109)");
@@ -187,6 +195,25 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.That(blastsOverlayHost.On.Contains("blasts"), "BlastsOverlay toggles under shared Overlays (#13111)");
     Check.That(WanderingDeveloperPages.DescribeOverlaysJson(blastsOverlayHost).Contains("\"group\":\"Blasts\"", StringComparison.Ordinal),
         "DescribeOverlaysJson categorizes blasts overlay under Blasts group (#13111)");
+
+    // #13112: NoticingOverlay registers cleanly under shared Overlays with name "noticing" and group "Noticing".
+    using (EngineTestHost noticingHost = EngineTestHost.Create(new EngineTestHostOptions()))
+    {
+        noticingHost.Call(engine =>
+        {
+            SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            Knowledge knowledge = new(new StubKnowingRules());
+            Noticing sharedNoticing = new(new StubNoticingRules(), new Barriers(engine.Spatial, session), knowledge);
+            NoticingOverlay noticingOverlay = new(sharedNoticing);
+            Overlays noticingOverlayHost = new(_ => { }, _ => { });
+            noticingOverlayHost.Are([noticingOverlay]);
+            Check.Equal("noticing", noticingOverlay.Name, "NoticingOverlay registers under name 'noticing' (#13112)");
+            noticingOverlayHost.Switch("noticing", true);
+            Check.That(noticingOverlayHost.On.Contains("noticing"), "NoticingOverlay toggles under shared Overlays (#13112)");
+            Check.That(WanderingDeveloperPages.DescribeOverlaysJson(noticingOverlayHost).Contains("\"group\":\"Noticing\"", StringComparison.Ordinal),
+                "DescribeOverlaysJson categorizes noticing overlay under Noticing group (#13112)");
+        });
+    }
 
     OverlaysDebugModule overlaysDebug = new(host);
     Check.That(overlaysDebug.List().Succeeded && overlaysDebug.List().Message.Contains("creatures.labels", StringComparison.Ordinal),
@@ -211,6 +238,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         typeof(SlowDebugModule),
         typeof(BlowsDebugModule),
         typeof(CraftSurvive.Game.Modules.Trading.TradeDebugModule),
+        typeof(CraftSurvive.Game.Modules.Noticing.NoticingDebugModule),
     })
     {
         foreach (MethodInfo method in moduleType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
@@ -265,6 +293,17 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         JsonElement goodsLines = goodsDoc.RootElement.GetProperty("lines");
         Check.That(goodsLines.GetArrayLength() > 0, "Goods & Trade page renders non-empty lines (#13113)");
         allEmittedCommands.AddRange(ExtractPageCommands(goodsLines));
+    }
+
+    // Verify Noticing developer page emits valid registered NoticingDebugModule commands (#13112).
+    WorldsMenuDebugModule noticingMenuDebug = new(() => withNoticing);
+    DebugCommandResult noticingRes = noticingMenuDebug.Data("noticing");
+    Check.That(noticingRes.Succeeded, "menu.data 'noticing' succeeds (#13112)");
+    using (JsonDocument noticingDoc = JsonDocument.Parse(noticingRes.Message))
+    {
+        JsonElement noticingLines = noticingDoc.RootElement.GetProperty("lines");
+        Check.That(noticingLines.GetArrayLength() > 0, "Noticing page renders non-empty lines (#13112)");
+        allEmittedCommands.AddRange(ExtractPageCommands(noticingLines));
     }
 
     // Verify R13098-2 (active debug room buttons) and R13098-3 (Observe Inspect town argument) and exact command arity across every page.
@@ -2075,4 +2114,33 @@ sealed class TestOverlay(string name, string shows, Action<Drawing> draw, Action
     public string Shows { get; } = shows;
     public void Draw(Drawing on) => draw(on);
     public void Off() => onOff?.Invoke();
+}
+
+sealed class StubKnowingRules : IKnowingRules
+{
+    public double Lasts(string holder, Learned learned) => 3600d;
+    public Sure Trusts(string holder, string from, Account account, How how) => Sure.Fairly;
+    public int Most(string holder) => 30;
+    public float Weighs(string holder, Learned learned) => 1f;
+    public float Moves(Account account) => 0f;
+    public float Blurs(Account account) => 10f;
+    public string Name(string id) => id;
+    public string Time(double at) => "00:00:00";
+    public string Say(Account account) => account.What;
+}
+
+sealed class StubNoticingRules : INoticingRules
+{
+    public ReadOnlyMemory<LightDescriptor> Lights => ReadOnlyMemory<LightDescriptor>.Empty;
+    public void Watchers(List<Watcher> watchers) { }
+    public void Subjects(List<Subject> subjects) { }
+    public float Lit(in Subject subject, float luminance) => 1f;
+    public bool Minds(in Watcher watcher, in Subject subject) => false;
+    public void Sees(in Watcher watcher, in Subject subject, float metres, Influences influences) { }
+    public void Hears(in Watcher watcher, in Sound sound, float metres, Influences influences) { }
+    public Account Knows(in Watcher watcher, in Subject subject, double at) => new("test", "seen");
+    public Account Saw(in Watcher watcher, in Subject subject, Account act, bool known) => act;
+    public Spot? SpotOf(in Thing thing) => null;
+    public float? Round(Vector3 from, Vector3 to, float within) => null;
+    public Taking By(string watcher) => new();
 }

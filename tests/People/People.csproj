@@ -15,6 +15,8 @@
     <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Land/RustyWorlds.Land.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Actors/ActorChanges.cs;$(ProductModules)Actors/ComingAndGoing.cs" LinkBase="Product/Actors" />
     <Compile Include="$(ProductModules)People/*.cs" Exclude="$(ProductModules)People/PeopleDebugModule.cs" LinkBase="Product/People" />
+    <Compile Include="$(ProductModules)Noticing/WanderingNoticingIds.cs;$(ProductModules)Noticing/WanderingKnowingRules.cs;$(ProductModules)Noticing/NoticingStateCodec.cs;$(ProductModules)Noticing/WanderingNoticingModule.cs" LinkBase="Product/Noticing" />
+    <Compile Include="$(ProductModules)Things/WorldBarriers.cs" LinkBase="Product/Things" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
     <Compile Include="$(ProductModules)WorldGen/**/*.cs" LinkBase="Product/WorldGen" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />

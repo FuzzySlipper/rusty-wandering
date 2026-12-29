@@ -127,6 +127,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Unified black-powder smoke, muzzle flash, spark, and flash-light owner (#12436).</summary>
     internal PowderSmokeModule? PowderSmoke { get; set; }
 
+    /// <summary>Notifies shared <c>WanderingNoticingModule</c> when the player fires a black-powder firearm (#13112): (localPos, worldPos, powderGrams, weaponId).</summary>
+    internal Action<Vector3, Vector3, float, string>? OnFirearmDischarged { get; set; }
+
     /// <summary>Physical musket ball and pellet ballistics owner (#12145).</summary>
     internal BallisticsModule? Ballistics { get; set; }
 
@@ -573,7 +576,10 @@ internal sealed class CombatModule : IProductModule
     internal string StrikeNearest()
     {
         if (WeaponCatalog.IsFirearm(fighting.Equipped.Id))
+        {
             PowderSmoke?.FirePlayerWeapon(fighting.Equipped.Id, heldView.IsAimingDownSights);
+            NotifyFirearmDischarged(fighting.Equipped.Id);
+        }
         StrikeResult result = strike.Swing(fighting.Equipped, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
         Struck(result);
         return result.Summary.Length > 0 ? result.Summary : "nobody in reach";
@@ -922,6 +928,7 @@ internal sealed class CombatModule : IProductModule
             string shotClip = receipt.UsedLeftBarrel ? "fire_left" : "fire";
             heldView.PlayWeaponClip(shotClip, loop: false);
             PowderSmoke?.FirePlayerWeapon(fighting.Equipped.Id, heldView.IsAimingDownSights);
+            NotifyFirearmDischarged(fighting.Equipped.Id);
             if (Ballistics is not null && FirearmSpecs.TryGet(fighting.Equipped.Id, out FirearmSpec firearmSpec))
             {
                 Ballistics.QueuePlayerShot(firearmSpec, fighting.Equipped, heldView.IsAimingDownSights);
@@ -929,6 +936,15 @@ internal sealed class CombatModule : IProductModule
         }
         cues.Raise(Cue.Swing);
         return true;
+    }
+
+    private void NotifyFirearmDischarged(string weaponId)
+    {
+        if (OnFirearmDischarged is null) return;
+        float grams = PowderWeaponSpecs.TryGet(weaponId, out PowderWeaponSpec spec) ? spec.PanGrams + spec.BarrelGrams : 8f;
+        Vector3 world = player.WorldEyePosition;
+        Vector3 local = player.InSeparateSpace ? world : frame.ToLocal(world);
+        OnFirearmDischarged(local, world, grams, weaponId);
     }
 
     private void SyncAttachmentsForActiveWeapon()

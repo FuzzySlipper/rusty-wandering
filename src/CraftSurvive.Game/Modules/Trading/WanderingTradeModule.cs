@@ -159,6 +159,12 @@ internal sealed class WanderingTradeModule :
     /// <summary>Callback invoked whenever a trade or free allotment modifies the player's pack or purse.</summary>
     internal Action? OnTradeMutated { get; set; }
 
+    /// <summary>Notifies shared <c>WanderingNoticingModule</c> when goods are stolen from a shop counter (#13112): (shopKey, shopLabel, worldPos, itemName, count).</summary>
+    internal Action<string, string, Vector3, string, int>? OnGoodsStolen { get; set; }
+
+    /// <summary>Notifies shared <c>WanderingNoticingModule</c> when a shop counter restocks via daily <c>Flows</c> so missing-goods traces mend (#13112).</summary>
+    internal Action<string>? OnShopRestocked { get; set; }
+
     /// <summary>Whether unsaved trade, purse, or ownership changes are pending.</summary>
     internal bool Unsaved => dirty;
 
@@ -609,6 +615,8 @@ internal sealed class WanderingTradeModule :
         // Ensure stolen stack carries the shop owner mark in Holdings.Marks even if moved from fungible shelf stack.
         EnsureStolenMarkApplied(item, count, stolenMark);
 
+        Vector3 counterWorld = new((float)site.Frame.X, (float)site.Frame.Y, (float)site.Frame.Z);
+        OnGoodsStolen?.Invoke(shop.ShopKey, shop.PlaceName, counterWorld, item.Name, count);
         CommitTradeMutation();
         return new TradeOutcome(true, $"Took {count} {item.Name.ToLowerInvariant()} without paying (not yours).", null, count);
     }
@@ -956,7 +964,11 @@ internal sealed class WanderingTradeModule :
             shop.FlowName,
             Flow.EachDay(TradeCatalog.DailyRestockHour, day: 24d),
             _ => 1UL,
-            _ => BuildRestockDeal(shop, baseStock, minDailyTill));
+            _ =>
+            {
+                OnShopRestocked?.Invoke(shop.ShopKey);
+                return BuildRestockDeal(shop, baseStock, minDailyTill);
+            });
 
         flows.Add(restock, now, restoredFlow);
     }

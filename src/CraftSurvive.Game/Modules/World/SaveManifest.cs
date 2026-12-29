@@ -114,7 +114,11 @@ internal static class SaveManifest
     internal static SaveKey TownTrade { get; } =
         new("towns/trade", "towns/trade.backup", "WanderingTradeModule", 0x4452_5457, 1);
 
+    /// <summary>Shared perception &amp; witness state (#13112): Knowledge, pruned Traces, and active Noticers.</summary>
+    internal static SaveKey WorldNoticing { get; } =
+        new("world/noticing", "world/noticing.backup", "WanderingNoticingModule", 0x4354_4E57, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing];
 }

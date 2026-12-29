@@ -6,6 +6,7 @@ using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Sky;
@@ -16,6 +17,7 @@ using Rusty.Engine;
 using Rusty.Engine.Entities;
 using Rusty.Engine.Mechanics;
 using RustyWorlds.Actors;
+using RustyWorlds.Walking;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Wildlife;
@@ -125,7 +127,13 @@ internal sealed partial class WildlifeModule : IProductModule
         };
         actors.Died += (_, actor) =>
         {
-            if (actor.TryGet(out WildlifeMember? animal)) Fell(animal);
+            if (actor.TryGet(out WildlifeMember? animal))
+            {
+                int slash = animal.Name.LastIndexOf('/');
+                string herdKey = slash > 0 ? animal.Name[..slash] : animal.Name;
+                Noticing?.ForgetHolder(WanderingNoticingIds.WildlifeId(herdKey, animal.Number));
+                Fell(animal);
+            }
         };
         // Whoever goes for good takes their body along.
         actors.Left += (who, _) => ForgetFallen(body => bodies[body.Member].Who == who);
@@ -445,6 +453,54 @@ internal sealed partial class WildlifeModule : IProductModule
 
     /// <summary>A hostile animal's home has come near (#10615): the creature rules take it from here, and are told on every wake pass.</summary>
     internal Action<HerdRecord, WildlifeKind, Vector2, int>? HunterNear { get; set; }
+
+    /// <summary>Shared Rusty Worlds Noticing owner (#13112): receives awake grazing herds and startles herds on loud sounds.</summary>
+    internal WanderingNoticingModule? Noticing { get; set; }
+
+    /// <summary>Gathers awake grazing herd animals in the walking session for shared <see cref="WanderingNoticingModule"/> (#13112).</summary>
+    internal void GatherNoticingEntries(List<NoticingWildlifeEntry> into)
+    {
+        if (!started || !walking.Live) return;
+        foreach (WildlifeHerd herd in awake)
+        {
+            WildlifeCapsule cap = CapsuleOf(herd.Kind);
+            foreach (WildlifeMember member in herd.Members)
+            {
+                if (!bodies.TryGetValue(member, out MemberBody? body)) continue;
+                Vector3 worldFeet = new(member.Position.X, body.Feet, member.Position.Y);
+                Vector3 localFeet = frame.ToLocal(worldFeet);
+                Vector2 facing = WildlifeRules.Facing(member.Yaw);
+                into.Add(new NoticingWildlifeEntry(
+                    HerdKey: herd.Key,
+                    Number: member.Number,
+                    KindId: herd.Kind.Id,
+                    ActorId: body.Who,
+                    LocalFeet: localFeet,
+                    WorldFeet: worldFeet,
+                    Forward: new Vector3(facing.X, 0f, facing.Y),
+                    Body: new BodySize(cap.Radius, cap.Height),
+                    NoticeMetres: (float)herd.Kind.Senses.NoticeMetres,
+                    ActMetres: (float)herd.Kind.Senses.ActMetres,
+                    IsAlert: member.Stage >= Wariness.Look));
+            }
+        }
+    }
+
+    /// <summary>Startles a grazing herd member that heard a gunshot or black-powder blast via shared Noticing (#13112).</summary>
+    internal void StartleFromNoticing(string herdKey, int number, Vector3 soundWorld)
+    {
+        if (!started) return;
+        WildlifeHerd? herd = awake.Find(h => string.Equals(h.Key, herdKey, StringComparison.Ordinal));
+        if (herd is null) return;
+        WildlifeMember? member = herd.Members.FirstOrDefault(m => m.Number == number);
+        if (member is null || member.Hold is { Frozen: true } or { Stage: not null }) return;
+        if (member.Stage < Wariness.Respond)
+            member.Enter(Wariness.Respond);
+        Vector2 away = herd.Centre - new Vector2(soundWorld.X, soundWorld.Z);
+        if (away.LengthSquared() > 1e-4f)
+            herd.FleeHeading = Vector2.Normalize(away);
+        lastEvent = $"{herd.Key} startled by loud sound";
+    }
 
     /// <summary>
     /// Whether a cave home could start a route (#10924 review R10924-1): ok, UNROUTABLE (why) or pending (why), as the creature

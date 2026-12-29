@@ -4,9 +4,11 @@ using System.Numerics;
 using System.Text;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
@@ -4719,6 +4721,67 @@ Check.Section("TownPeopleNavigation decouples water updates, keeps town box stab
 
     Check.Equal(revAfterFirstDeferred + 1, deferredNav.PublishRevision,
         "second deferred collision revision installs cleanly without self-cancelling");
+});
+
+Check.Section("shared Noticing routes town violence, gunshots, and witness knowledge through WorldBarriers (#13112)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, 0, 0, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+        TownActors actors = new();
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        WorldBarriers barriers = new(engine.Spatial, () => session, () => session);
+        double clockSeconds = 11.25 * (WorldClock.DaySeconds / 24d);
+        TownPeopleSim sim = null!;
+        WanderingNoticingModule noticing = new(
+            barriers: barriers,
+            clockSeconds: () => clockSeconds,
+            isOverworld: () => true,
+            isNight: () => false,
+            weatherAir: () => default,
+            worldToLocal: w => w - origin,
+            localToWorld: l => l + origin)
+        {
+            ReadPlayer = () => new NoticingPlayerSnapshot("land", arrival - origin, arrival, 1.5f, false, 1f, false, false, false),
+            GatherPeople = list => sim.GatherNoticingEntries(list, w => w - origin),
+            OnPersonFrightened = (shortHex, _, _) => sim.FrightenFromNoticing(shortHex),
+        };
+        sim = new TownPeopleSim(towns, people, nav, Flat, actors.Folk)
+        {
+            Noticing = noticing,
+            WorldToLocal = w => w - origin,
+        };
+        noticing.Start();
+
+        WorldTime midday = new(6, 11.25 / 24d);
+        EnvironmentChannels clear = new(0, 0.1, 0.1, 0.1, 0, 0);
+        sim.Update(site, _ => roster, midday, clear, arrival, 0.1, 1);
+        sim.Update(site, _ => roster, midday, clear, arrival, 0.1, 2);
+
+        Townsperson[] outdoors = [.. actors.Townspeople().Where(IsOut)];
+        Check.That(outdoors.Length >= 2, $"village has outdoors residents at midday ({outdoors.Length})");
+        Townsperson struck = outdoors[0];
+        sim.Struck(struck, landed: true);
+        sim.Update(site, _ => roster, midday, clear, arrival, 0.2, 3);
+        Check.That(IsAfraid(struck), "struck resident takes fright via shared Noticing");
+        string inspectLine = noticing.InspectPersonLines(struck.Person.Id);
+        Check.That(inspectLine.Contains("struck", StringComparison.OrdinalIgnoreCase),
+            $"InspectPersonLines reports witness memory after town blow: {inspectLine}");
+
+        // Gunshot near the town frightens outdoor residents who hear it and leaves a shot trace.
+        long shotId = noticing.ReportGunshot(struck.WorldPos - origin, struck.WorldPos, 10f, "flintlock-musket");
+        Check.That(shotId > 0 && noticing.ReadoutTraces().Contains(WanderingNoticingIds.TraceShot, StringComparison.Ordinal),
+            "gunshot in town leaves a shot trace in shared Traces");
+        noticing.Dispose();
+    });
 });
 
 return Check.Finish("People");

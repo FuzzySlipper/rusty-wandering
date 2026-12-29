@@ -144,6 +144,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>Shared shut-door barriers and character obstacles over <see cref="RustyWorlds.Walking.Barriers"/> (#13108).</summary>
     private WorldBarriers worldBarriers = null!;
 
+    /// <summary>Shared Rusty Worlds Noticing owner: unified sight, hearing, suspicion, traces, and witness knowledge (#13112).</summary>
+    private Modules.Noticing.WanderingNoticingModule? noticing;
+
     /// <summary>Unified interactive world things: swinging doors, one-way gates, partial caches, ground drop bags, and <c>E</c> prompts (#13108).</summary>
     private WorldThingsModule worldThings = null!;
     private TowerGates towerGates = null!;
@@ -255,6 +258,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             if (!mapOpen) weather.PrepareForJump();
             trade?.SettleFlows((conditions.Time.Day + conditions.Time.DayFraction) * 24d);
+            noticing?.OnClockJumped((conditions.Time.Day + conditions.Time.DayFraction) * WorldClock.DaySeconds);
         };
         snow = new SnowModule(context.Engine, store, terrain.SaveIdentity, weather.Field, () => weather.Hours, () => player.WorldPosition,
             () => weather.Here, depth =>
@@ -519,12 +523,73 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         combat.PowderSmoke = powderSmoke;
         creatures.FilterSeeingBySmoke = powderSmoke.FilterSeeingBySmoke;
         creatures.SmokeBlocksSight = powderSmoke.BlocksSight;
-        blast.ChargeDetonated += powderSmoke.FireOverworldCharge;
+        noticing = new Modules.Noticing.WanderingNoticingModule(
+            barriers: worldBarriers,
+            clockSeconds: () => (conditions.Time.Day + conditions.Time.DayFraction) * WorldClock.DaySeconds,
+            isOverworld: () => !player.InSeparateSpace,
+            isNight: () => conditions.IsNight,
+            weatherAir: () => weather.Bridge.CurrentAir,
+            worldToLocal: world => player.InSeparateSpace ? world : frame.ToLocal(world),
+            localToWorld: local => player.InSeparateSpace ? local : frame.ToWorld(local),
+            smokeVisibility: (fromLocal, toLocal) =>
+            {
+                ActiveSmokeSpace space = ResolveActiveSmokeSpace();
+                return powderSmoke.VisibilityAlong(space.Session, space.IsOverworld, fromLocal, toLocal);
+            },
+            doorSealedBetween: creatures.IsDoorSealedBetween,
+            sideAttitude: (a, b) => actors.Sides.Of(a, b),
+            frame: frame,
+            engine: context.Engine,
+            store: store,
+            saveIdentity: terrain.SaveIdentity)
+        {
+            ReadPlayer = () =>
+            {
+                System.Numerics.Vector3 worldFeet = player.WorldFeetPosition;
+                System.Numerics.Vector3 localFeet = player.InSeparateSpace ? worldFeet : frame.ToLocal(worldFeet);
+                float baseLight = conditions.IsNight
+                    ? Modules.Noticing.WanderingNoticingIds.NightAmbientLight
+                    : (float)Math.Clamp(WorldClock.Daylight(conditions.Time.DayFraction), Modules.Noticing.WanderingNoticingIds.NightAmbientLight, 1d);
+                if (dungeons.LanternState.Carried && dungeons.LanternState.Phase != Modules.Dungeons.LanternPhase.Out)
+                    baseLight = MathF.Max(baseLight, Modules.Noticing.WanderingNoticingIds.LanternPlayerLight);
+                System.Numerics.Vector3 vel = player.Velocity;
+                float planarSpeed = MathF.Sqrt((vel.X * vel.X) + (vel.Z * vel.Z));
+                return new Modules.Noticing.NoticingPlayerSnapshot(
+                    Place: actors.PlayerSpace is { } sp ? actors.PlaceOf(sp) : Modules.Actors.GameActors.Land,
+                    LocalFeet: localFeet,
+                    WorldFeet: worldFeet,
+                    SpeedMetresPerSecond: planarSpeed,
+                    Crouched: player.Crouched,
+                    Light: baseLight,
+                    SporeMarked: player.Hazards.Spores.Marked,
+                    InMist: inAnyMist(worldFeet),
+                    Hidden: player.Vitals.IsDown);
+            },
+            GatherCreatures = creatures.GatherNoticingEntries,
+            GatherWildlife = wildlife.GatherNoticingEntries,
+            GatherPeople = list => townPeople?.GatherNoticingEntries(list, world => player.InSeparateSpace ? world : frame.ToLocal(world)),
+            OnCreatureAlerted = creatures.AlertFromNoticing,
+            OnWildlifeStartled = wildlife.StartleFromNoticing,
+            OnPersonFrightened = (shortHex, _, _) => townPeople?.FrightenFromNoticing(shortHex),
+        };
+        creatures.Noticing = noticing;
+        wildlife.Noticing = noticing;
+        combat.OnFirearmDischarged = (localPos, worldPos, grams, weaponId) =>
+            noticing.ReportGunshot(localPos, worldPos, grams, weaponId);
+        trade.OnGoodsStolen = (shopKey, shopLabel, worldPos, itemName, count) =>
+            noticing.ReportShopTheft(shopKey, shopLabel, frame.ToLocal(worldPos), worldPos, itemName, count);
+        trade.OnShopRestocked = shopKey => noticing.MendShopTraces(shopKey);
+        blast.ChargeDetonated += (localPos, radius) =>
+        {
+            powderSmoke.FireOverworldCharge(localPos, radius);
+            noticing.ReportBlast(localPos, frame.ToWorld(localPos), radius);
+        };
         dungeons.BlastBeforeCarve += (space, point, normal, radius) =>
             blast.DetonateSeparateSpace(actors.PlaceOf(space), point, normal, radius, actors.Player);
         dungeons.BlastDetonated += (session, pos, radius, voxelSize, bounds) =>
         {
             powderSmoke.FireSeparateSpaceCharge(session, pos, radius, voxelSize, bounds);
+            noticing.ReportBlast(pos, pos, radius);
             cues.RaiseAt(Cue.Blast, pos);
         };
         dungeons.SpaceClosing += OnSeparateSpaceClosing;
@@ -565,7 +630,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, creatures, wildlife, noticing, birds, parties, chemistry, indoorSmoke];
         interactionModules = [discovery, inventory, trade, blast, build, pieces, entityStore, lamps, casting, worldThings];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -654,6 +719,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ok &= holdings.SaveIfUnsaved();
         ok &= trade.SaveIfUnsaved();
         ok &= worldThings.SaveIfUnsaved();
+        if (noticing is not null) ok &= noticing.SaveIfUnsaved();
         ok &= player.SaveContinuationNow();
         ok &= conditions.SaveNow();
         ok &= actors.Save();
@@ -710,7 +776,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             updateTimings,
             ReadDeveloperObserveSnapshot,
             readStrikeLog: () => worldBuilt ? combat.Fighting.Log : null,
-            readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world");
+            readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world",
+            readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world");
 
     private DeveloperObserveSnapshot ReadDeveloperObserveSnapshot()
     {
@@ -834,6 +901,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             worldThings.CreateOverlay(),
             combat.Fighting.CreateOverlay(),
             combat.Fighting.CreateBlastsOverlay(),
+            .. noticing is not null ? new IOverlay[] { noticing.CreateOverlay() } : [],
             new Overlay(
                 "debug.rooms",
                 "Labels and zone outlines inside artificial debug testing rooms.",
@@ -1313,6 +1381,18 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.Trading.TradeDebugModule(
             TradePurseReadout, TradeShopReadout, TradePriceReadout, TradeBuyCommand, TradeSellCommand,
             TradeSwapCommand, TradeStealCommand, TradeRestockCommand)));
+        RequireRegistration(registrar.Register(new Modules.Noticing.NoticingDebugModule(
+            status: () => worldBuilt && noticing is not null ? noticing.ReadoutStatus() : "no active world",
+            knows: holder => worldBuilt && noticing is not null ? noticing.TellKnowledge(holder) : "no active world",
+            why: (watcher, subject) => worldBuilt && noticing is not null ? noticing.ExplainWhy(watcher, subject) : "no active world",
+            follow: id => Modules.Noticing.WanderingNoticingModule.FormatFollowCommand(worldBuilt ? noticing : null, id),
+            traces: () => worldBuilt && noticing is not null ? noticing.ReadoutTraces() : "no active world",
+            sound: (metres, label) => Modules.Noticing.WanderingNoticingModule.FormatSoundCommand(
+                worldBuilt ? noticing : null,
+                worldBuilt ? (player.InSeparateSpace ? player.WorldEyePosition : frame.ToLocal(player.WorldEyePosition)) : System.Numerics.Vector3.Zero,
+                worldBuilt ? player.WorldFeetPosition : System.Numerics.Vector3.Zero,
+                metres,
+                label))));
         RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));

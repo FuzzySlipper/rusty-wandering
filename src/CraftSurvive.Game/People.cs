@@ -151,7 +151,11 @@ public sealed partial class CraftSurviveProduct
             incrementalWater: true);
         TownFolk folk = new(actors.Ledger, () => actors.Roster, GameActors.Land);
         actors.Folk = folk;
-        TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk, maxRoutePlansPerUpdate: 1);
+        TownPeopleSim people = new(townContent, peopleCatalog, nav, TownGroundAt, folk, maxRoutePlansPerUpdate: 1)
+        {
+            Noticing = noticing,
+            WorldToLocal = world => frame.ToLocal(world),
+        };
         townPeople = people;
         TrailFolk trail = new(
             folk,
@@ -536,6 +540,7 @@ public sealed partial class CraftSurviveProduct
             ? body
             : null;
         string liveLines = PeopleDebugOverlays.FormatLiveInspectLines(liveState, presenceState);
+        string noticingLine = noticing is not null ? $"\n{noticing.InspectPersonLines(person.Id)}" : string.Empty;
 
         return string.Create(CultureInfo.InvariantCulture,
             $"id={person.Id.ShortHex} origin={person.Origin} town={person.SettlementKey} slot={person.SlotKey}\n" +
@@ -547,6 +552,6 @@ public sealed partial class CraftSurviveProduct
             $"height={person.Look.HeightMetres:F3}m ageParam={person.Look.AgeParam:F3} muscle={person.Look.MuscleParam:F3} fat={person.Look.FatParam:F3}\n" +
             $"colours=(skin={person.Look.SkinTone}, hair={person.Look.HairColour}, eyes={person.Look.EyeColour}, palette={person.Look.PaletteId}:{person.Look.AccentColour})\n" +
             $"garments=[{garments}] tags=[{string.Join(", ", person.Look.WardrobeTags)}] recipeSeed={person.RecipeSeed:x16}\n" +
-            $"{liveLines}");
+            $"{liveLines}{noticingLine}");
     }
 }

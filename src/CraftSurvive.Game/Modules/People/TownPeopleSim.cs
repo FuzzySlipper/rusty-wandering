@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Weather;
 using Rusty.Engine;
+using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -231,13 +233,66 @@ internal sealed class TownPeopleSim
         return (dx * dx) + (dz * dz) <= reach * reach;
     }
 
+    /// <summary>Shared Rusty Worlds Noticing owner (#13112): routes town blows, gunshots, blasts, and witness knowledge through Barriers.</summary>
+    internal WanderingNoticingModule? Noticing { get; set; }
+
+    /// <summary>Maps world coordinates into the walking session's local coordinates when <see cref="Noticing"/> is bound.</summary>
+    internal Func<Vector3, Vector3>? WorldToLocal { get; set; }
+
+    /// <summary>Gathers active town residents for shared <see cref="WanderingNoticingModule"/> (#13112).</summary>
+    internal void GatherNoticingEntries(List<NoticingPersonEntry> into, Func<Vector3, Vector3> toLocal)
+    {
+        if (activeSite is null || people.Count == 0) return;
+        for (int i = 0; i < people.Count; i++)
+        {
+            Townsperson p = people[i];
+            bool indoors = p.State == TownPersonState.IndoorsOffStage;
+            bool down = p.State is TownPersonState.Down or TownPersonState.Rising;
+            Vector3 worldFeet = indoors
+                ? new Vector3((float)p.DoorAnchor.WorldPos.X, (float)p.DoorAnchor.WorldPos.Y, (float)p.DoorAnchor.WorldPos.Z)
+                : p.WorldPos;
+            Vector3 forward = new(MathF.Sin(p.YawRadians), 0f, MathF.Cos(p.YawRadians));
+            bool isKeeper = p.Person.Work is not null && p.TargetAnchor.Kind == TownAnchorKind.Counter;
+            into.Add(new NoticingPersonEntry(
+                PersonId: p.Person.Id,
+                FullName: p.Person.FullName,
+                ActorId: p.Who,
+                LocalFeet: toLocal(worldFeet),
+                WorldFeet: worldFeet,
+                Forward: forward,
+                Body: new BodySize(TownPeopleNavigation.HumanCapsuleRadius, (float)p.Person.Look.HeightMetres),
+                Indoors: indoors,
+                Down: down,
+                IsKeeper: isKeeper,
+                IsAfraid: nowSeconds < p.AfraidUntil));
+        }
+    }
+
+    /// <summary>Marks one resident afraid after witnessing or hearing a blow, gunshot, or blast via shared Noticing (#13112).</summary>
+    internal void FrightenFromNoticing(string shortHex)
+    {
+        Townsperson? live = people.Find(one => string.Equals(one.Person.Id.ShortHex, shortHex, StringComparison.OrdinalIgnoreCase));
+        if (live is null || live.State is not (TownPersonState.Anchored or TownPersonState.Walking)) return;
+        live.AfraidUntil = Math.Max(live.AfraidUntil, nowSeconds + AfraidForSeconds);
+        stirred = true;
+    }
+
     /// <summary>
-    /// The player has struck at one of them, and landed or not (#12612): whoever is near and out of doors runs in, by the way
-    /// they shelter from rain, and so does the one struck if they still can.
+    /// The player has struck at one of them, and landed or not (#12612): when shared <see cref="Noticing"/> is bound (#13112),
+    /// eyewitness sight and wall/door-attenuated hearing through <see cref="Things.WorldBarriers"/> decide who takes fright and
+    /// what each witness knows; without Noticing (offline unit tests), falls back to the 20 m open-air circle.
     /// </summary>
     internal void Struck(Townsperson struck, bool landed)
     {
         if (landed && struck.State is TownPersonState.Anchored or TownPersonState.Walking) struck.Flinch = 1f;
+        if (Noticing is WanderingNoticingModule noticing)
+        {
+            Vector3 local = WorldToLocal?.Invoke(struck.WorldPos) ?? struck.WorldPos;
+            noticing.ReportTownBlow(struck.Person.Id, struck.Person.FullName, local, struck.WorldPos, landed);
+            stirred = true;
+            return;
+        }
+
         foreach (Townsperson one in people)
         {
             if (one.State is TownPersonState.Anchored or TownPersonState.Walking && HorizontalDistance(one.WorldPos, struck.WorldPos) <= AfraidWithinMetres)

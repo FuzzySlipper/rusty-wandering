@@ -5,6 +5,7 @@ using System.Text;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
@@ -13,6 +14,7 @@ using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
+using RustyWorlds.Walking;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Modules.Creatures;
@@ -143,6 +145,7 @@ internal sealed partial class CreatureModule : IProductModule
             if (actor.TryGet(out Creature? creature))
             {
                 Fighting?.ReleaseCreature(creature.Id);
+                Noticing?.ForgetHolder(WanderingNoticingIds.CreatureId(creature.Id));
                 Fell(creature);
             }
         };
@@ -151,6 +154,7 @@ internal sealed partial class CreatureModule : IProductModule
             if (actor.TryGet(out Creature? creature) && about.Remove(creature))
             {
                 Fighting?.ReleaseCreature(creature.Id);
+                Noticing?.ForgetHolder(WanderingNoticingIds.CreatureId(creature.Id));
                 LoseFoe(creature);
             }
         };
@@ -454,8 +458,22 @@ internal sealed partial class CreatureModule : IProductModule
         }
         // A pack hunts as one: what one sees they all come for, though a bite still needs its own sight. One still lying at
         // rest calls nothing (#10878): it must wake first, at its own wake range, which a draft shortens from downwind.
+        HashSet<string>? existingPackAlarms = Noticing is not null ? [.. packAlarms.Keys] : null;
         HashSet<int> alerted = IsSpacePassive(here) ? [] : HunterRules.Alerted(seeing, [.. about.Select(creature => (creature.Id, creature.Hunter))], packAlarms, time.ElapsedSeconds,
             id => TryGet(id, out Creature? creature) && InOwnSight(creature, playerWorld) && creature.Behavior.State != CreatureState.Resting);
+        if (Noticing is not null && here is not null && existingPackAlarms is not null)
+        {
+            foreach (string alarmKey in packAlarms.Keys)
+            {
+                if (existingPackAlarms.Contains(alarmKey)) continue;
+                Creature? caller = about.Find(c => c.Awake && c.Space == here && c.Hunter.Record.Key == alarmKey && seeing.Contains(c.Id));
+                if (caller is not null && caller.Hunter.Kind.Hunt?.Pack is { } pack)
+                {
+                    Vector3 worldFeet = Feet(caller);
+                    Noticing.ReportPackCall(caller.Id, here.ToLocal(worldFeet), worldFeet, (float)pack.AlarmMetres);
+                }
+            }
+        }
         // A player marked by a sifter's spores (#10971) draws the ruin hunters about them, seen or not.
         if (!IsSpacePassive(here)) DrawToMark(alerted, player.WorldFeetPosition, here);
         (lastSeeing, lastAlerted) = (seeing, alerted);
@@ -736,6 +754,77 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>Wildlife, which places and draws hostile animals (#10615). The product root joins the two.</summary>
     internal WildlifeModule? Wildlife { get; set; }
+
+    /// <summary>Shared Rusty Worlds Noticing owner (#13112): unified sight, hearing, suspicion, traces, and witness knowledge.</summary>
+    internal WanderingNoticingModule? Noticing { get; set; }
+
+    /// <summary>Gathers awake creatures in the player's active space for shared <see cref="WanderingNoticingModule"/> (#13112).</summary>
+    internal void GatherNoticingEntries(List<NoticingCreatureEntry> into)
+    {
+        CreatureSpace? here = PlayerSpace;
+        if (!started || here is null) return;
+        string place = actors.PlaceOf(here);
+        foreach (Creature creature in about)
+        {
+            if (!creature.Awake || creature.HealthLeft <= 0 || creature.Space != here) continue;
+            Hunter hunter = creature.Hunter;
+            WildlifeMember member = hunter.Member;
+            float floor = StandingAt(creature);
+            Vector3 worldFeet = new(creature.Position.X, floor, creature.Position.Y);
+            Vector3 localFeet = here.ToLocal(worldFeet);
+            Vector3 localEye = CrawlerEye(creature) ?? here.ToLocal(creature.Position.X, floor + EyeHeightMetres, creature.Position.Y);
+            Vector3 forward = new(MathF.Sin(member.Yaw), 0f, -MathF.Cos(member.Yaw));
+            CharacterControllerConfig cap = CapsuleOf(creature);
+            bool isPuzzle = hunter.Floats
+                || hunter.Kind.Hunt?.Rest?.DownwindShare is not null
+                || hunter.Kind.Hunt?.Fixture is not null
+                || hunter.Kind.Hunt?.Tends == true
+                || hunter.Kind.Hunt?.Marks is not null
+                || hunter.Kind.Hunt?.Drinks is not null;
+            into.Add(new NoticingCreatureEntry(
+                CreatureId: creature.Id,
+                ActorId: creature.Who,
+                KindId: hunter.Kind.Id,
+                Place: place,
+                LocalFeet: localFeet,
+                LocalEye: localEye,
+                WorldFeet: worldFeet,
+                Forward: forward,
+                Body: new BodySize(cap.Shape.Radius, cap.Shape.StandingHeight),
+                Looks: !hunter.Floats && creature.Behavior.State != CreatureState.Dead,
+                Keen: creature.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking,
+                IsResting: creature.Behavior.State == CreatureState.Resting,
+                IsFogFoe: hunter.Floats,
+                IsPuzzle: isPuzzle,
+                TakesSides: creature.TakesSides,
+                SightRange: (float)creature.Kind.Tuning.SightRange,
+                WakeRange: (float)creature.Kind.Tuning.WakeRange,
+                Upwind: hunter.Record.Upwind,
+                DownwindShare: (float)(hunter.Kind.Hunt?.Rest?.DownwindShare ?? 1d)));
+        }
+    }
+
+    /// <summary>Returns true when a whole mender door seal stands between <paramref name="creatureId"/> and <paramref name="targetWorld"/>.</summary>
+    internal bool IsDoorSealedBetween(int creatureId, Vector3 targetWorld) =>
+        seals.Count > 0 && TryGet(creatureId, out Creature? creature) && SealedOff(creature, targetWorld);
+
+    /// <summary>Alerts an awake creature that heard a loud sound (gunshot, blast, sprinting) via shared Noticing (#13112).</summary>
+    internal void AlertFromNoticing(int creatureId, Vector3 heardWorldPos, string what)
+    {
+        if (!started || !TryGet(creatureId, out Creature? creature)) return;
+        if (!creature.Awake || creature.HealthLeft <= 0 || Rooted(creature) || Frozen(creature) || HeldToRest(creature)) return;
+        if (IsSpacePassive(SpaceOf(creature))) return;
+        if (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking) return;
+
+        long searchTicks = Math.Max(creature.Kind.Tuning.SearchTicks, (long)(10d * HunterRules.StepsPerSecond));
+        creature.LastSeen = heardWorldPos;
+        creature.Behavior = creature.Behavior with
+        {
+            State = CreatureState.Searching,
+            SearchUntilTick = step + searchTicks,
+        };
+        lastEvent = string.Create(CultureInfo.InvariantCulture, $"{creature.Kind.Name} {creature.Id} heard {what} and searches");
+    }
 
     /// <summary>Shared Rusty Worlds fighting road (<see cref="Combat.WanderingFighting"/>: Guard, HitSteps, Pressure, MeleeCircle, StrikeLog, #13109).</summary>
     private Combat.WanderingFighting? fighting;
@@ -1680,6 +1769,7 @@ internal sealed partial class CreatureModule : IProductModule
             new PerceptionTarget(ProductIds.PlayerEntity, here.ToLocal(playerWorld)),
             new PerceptionTarget(ProductIds.PlayerEyes, here.ToLocal(player.WorldEyePosition)),
         ];
+        ReadOnlyMemory<SpatialEntityCollider> shutDoors = ExtraSightColliders?.Invoke(here.Session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
         try
         {
             uint cursor = 0;
@@ -1689,7 +1779,7 @@ internal sealed partial class CreatureModule : IProductModule
             while (true)
             {
                 PerceptionReadoutResult page = engine.Perception.QueryVisibility(new PerceptionQueryRequest(
-                    here.Session, observers, targets, ReadOnlyMemory<SpatialEntityCollider>.Empty,
+                    here.Session, observers, targets, shutDoors,
                     cursor, (uint)(observers.Length * targets.Length)));
                 foreach (PerceptionPair pair in page.Pairs.Span)
                 {

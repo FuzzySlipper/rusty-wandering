@@ -10,6 +10,7 @@ using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Places;
@@ -27,6 +28,7 @@ using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
 using RustyWorlds.Hotbars;
+using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
 using RustyWorlds.Trading;
 
@@ -273,6 +275,53 @@ SavedForm[] forms =
                 && pair.First.TillCoppers == pair.Second.TillCoppers
                 && pair.First.Stock.SequenceEqual(pair.Second.Stock)),
         seed => new TradeStateCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.WorldNoticing, new NoticingStateCodec(identity),
+        new NoticingSaveData(
+            Knowledge: new KnowledgeState(4,
+            [
+                new Knows("person:abcd1234",
+                [
+                    new Learned(
+                        new Account("shot:1", "shot")
+                        {
+                            Number = 1,
+                            Began = "person:abcd1234",
+                            Happening = 1,
+                            By = "player",
+                            At = 1234.5,
+                            Where = new Spot("land", new Vector3(12.5f, 10f, -4.25f)),
+                            Within = 18f,
+                            Sure = Sure.Certain,
+                        },
+                        How.Heard,
+                        1235.0) { Fresh = 1235.0 },
+                ]),
+            ]),
+            Traces: new TracesState(2,
+            [
+                new Trace(1, "missing-goods", 1200.0, new Spot("land", new Vector3(4f, 10f, 8f))) { Happening = 2, On = "shop:town:Port Lee/provisioner" },
+            ]),
+            Noticers:
+            [
+                new Noticer("person:abcd1234", 42, [],
+                [
+                    new Dawns("player", new Account("blow:3", "struck") { Happening = 3, At = 1240.0, Sure = Sure.Fairly }, How.Heard, 1240.5),
+                ]),
+            ],
+            NextHappening: 5),
+        1,
+        (left, right) => left.NextHappening == right.NextHappening
+            && left.Knowledge.Count == right.Knowledge.Count
+            && left.Knowledge.Holders.Count == right.Knowledge.Holders.Count
+            && left.Knowledge.Holders[0].Holder == right.Knowledge.Holders[0].Holder
+            && left.Knowledge.Holders[0].Learned.SequenceEqual(right.Knowledge.Holders[0].Learned)
+            && left.Traces.Count == right.Traces.Count
+            && left.Traces.Each.SequenceEqual(right.Traces.Each)
+            && left.Noticers.Count == right.Noticers.Count
+            && left.Noticers[0].Who == right.Noticers[0].Who
+            && left.Noticers[0].Looked == right.Noticers[0].Looked
+            && left.Noticers[0].Dawns.SequenceEqual(right.Noticers[0].Dawns),
+        seed => new NoticingStateCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------

@@ -43,7 +43,9 @@ internal sealed partial class CreatureModule
             if (!puff.Burst && (step - puff.Began) / HunterRules.StepsPerSecond >= marking.BurstSeconds)
             {
                 long until = step + (long)Math.Ceiling(marking.CloudSeconds * HunterRules.StepsPerSecond);
-                clouds.Add(new SporeCloud(creature.Id, SpaceOf(creature), new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), until, marking));
+                Vector3 burstFeet = new(creature.Position.X, StandingAt(creature), creature.Position.Y);
+                clouds.Add(new SporeCloud(creature.Id, SpaceOf(creature), burstFeet, until, marking));
+                Noticing?.ReportSporeCloud(creature.Id, burstFeet);
                 creature.Puff = puff with { Burst = true };
                 puffsBurst++;
                 lastMark = $"sifter {creature.Id} puffed: its cloud hangs {marking.CloudSeconds:F0} s";
