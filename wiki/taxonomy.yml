@@ -1,0 +1,62 @@
+version: 1
+
+types:
+  - name: overview
+    description: Topic hub or regional index page
+  - name: region
+    description: Continent, archipelago, landmass, sea, or macro-geographic feature
+  - name: polity
+    description: Kingdom, electorate, principality, or major city/port
+  - name: people
+    description: Cultural group, diaspora, or visual/dress reference for people art
+  - name: institution
+    description: Order, guild, observatory, or frontier institution
+  - name: concept
+    description: World rule, phenomenon, naming framework, religion, or tone guardrail
+  - name: reference
+    description: Technical, tooling, or evidence reference document
+
+tags:
+  - name: canon
+    description: Settled design grounded in Patch's direction and den-wiki
+  - name: working
+    description: Contains open or provisional names/details awaiting tuning
+  - name: visual-ref
+    description: Includes concrete dress, silhouette, palette, or architectural cues for art
+  - name: naming
+    description: Naming rules, lexicons, gazetteer entries, or Markov candidate pools
+  - name: globe
+    description: Wider-world geography, crossings, sea lanes, and foreign powers
+  - name: leeward-march
+    description: Peninsula-level setting, settlements, and frontier life
+  - name: religion
+    description: Syncretic religion, folkways, shrines, and setting tone
+
+topics:
+  - name: world
+    description: Top-level Wandering Years lore and setting bible
+    overview: wiki/overview.md
+  - name: globe
+    description: Continents, oceans, trade lanes, and foreign powers across the globe
+    parent: world
+    overview: wiki/globe/overview.md
+  - name: halden
+    description: Halden (the Old Crowns) — Brugheim, eastern electorates, and western rivals
+    parent: globe
+    overview: wiki/globe/halden.md
+  - name: beryl-isles
+    description: The Beryl Isles — Khmer/Han maritime hegemon, Liujing, and Treasure Fleets
+    parent: globe
+    overview: wiki/globe/beryl-isles.md
+  - name: leeward-march
+    description: The Leeward March (the Lee) — 1820-1865 pre-rail North American frontier peninsula
+    parent: world
+    overview: wiki/leeward-march/overview.md
+  - name: peoples
+    description: Peoples, cultural shadings, and visual/dress references for character art
+    parent: world
+    overview: wiki/peoples/overview.md
+  - name: institutions
+    description: Frontier institutions, threat triad, religion, folkways, and cultivation lexicon
+    parent: world
+    overview: wiki/institutions/overview.md
