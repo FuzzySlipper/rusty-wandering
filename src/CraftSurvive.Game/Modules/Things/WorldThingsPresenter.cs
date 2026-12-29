@@ -10,16 +10,22 @@ namespace CraftSurvive.Game.Modules.Things;
 internal readonly record struct DrawnWorldThing(
     DrawnWorldThingKind Kind,
     Vector3 LocalPosition,
-    Quaternion Rotation);
+    Quaternion Rotation,
+    Vector3 Scale)
+{
+    internal DrawnWorldThing(DrawnWorldThingKind kind, Vector3 localPosition, Quaternion rotation)
+        : this(kind, localPosition, rotation, Vector3.One) { }
+}
 
 /// <summary>Distinct mesh silhouettes for interactive world things.</summary>
 internal enum DrawnWorldThingKind : byte
 {
     PieceDoorLeaf = 0,
     BlockDoorLeaf = 1,
-    CacheStocked = 2,
-    CacheEmpty = 3,
-    GroundBag = 4,
+    TowerGateLeaf = 2,
+    CacheStocked = 3,
+    CacheEmpty = 4,
+    GroundBag = 5,
 }
 
 /// <summary>
@@ -33,6 +39,7 @@ internal sealed class WorldThingsPresenter : IDisposable
     // Frontier palette aligned with wiki/wandering-years/towns-and-explorers.md (Spanish brown timber,
     // weathered crate wood, canvas pack bundle).
     private static readonly Color DoorLeafColor = new(0.36f, 0.23f, 0.16f, 1f);
+    private static readonly Color TowerGateLeafColor = new(0.30f, 0.29f, 0.27f, 1f);
     private static readonly Color CacheStockedColor = new(0.46f, 0.34f, 0.20f, 1f);
     private static readonly Color CacheEmptyColor = new(0.28f, 0.24f, 0.20f, 1f);
     private static readonly Color GroundBagColor = new(0.58f, 0.49f, 0.36f, 1f);
@@ -46,6 +53,9 @@ internal sealed class WorldThingsPresenter : IDisposable
     /// <summary>Door leaf dimensions for a voxel <c>BlockEntityKind.Door</c> cell (1.0 m × 2.0 m).</summary>
     internal const float BlockDoorWidth = 0.96f;
     internal const float BlockDoorHeight = 1.96f;
+
+    /// <summary>Ancient tower gate leaf thickness (unit width × unit height mesh scaled to each tower's shell, R13108-7).</summary>
+    internal const float TowerGateLeafThickness = 0.22f;
 
     /// <summary>Supply cache / placed chest box size.</summary>
     internal static readonly Vector3 CacheSize = new(0.84f, 0.54f, 0.56f);
@@ -68,6 +78,10 @@ internal sealed class WorldThingsPresenter : IDisposable
             engine,
             new PieceBox(new Vector3(BlockDoorWidth * 0.5f, BlockDoorHeight * 0.5f, 0f), new Vector3(BlockDoorWidth * 0.5f, BlockDoorHeight * 0.5f, DoorLeafThickness * 0.5f)),
             DoorLeafColor);
+        visuals[DrawnWorldThingKind.TowerGateLeaf] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(0.5f, 0.5f, 0f), new Vector3(0.5f, 0.5f, TowerGateLeafThickness * 0.5f)),
+            TowerGateLeafColor);
         visuals[DrawnWorldThingKind.CacheStocked] = BuildBox(
             engine,
             new PieceBox(new Vector3(0f, CacheSize.Y * 0.5f, 0f), CacheSize * 0.5f),
@@ -95,7 +109,7 @@ internal sealed class WorldThingsPresenter : IDisposable
                 ProductIds.WorldThingsAppearanceBase + (ulong)i,
                 false,
                 0,
-                new Transform(item.LocalPosition, item.Rotation, Vector3.One),
+                new Transform(item.LocalPosition, item.Rotation, item.Scale),
                 look,
                 Visible: true,
                 RenderLayer.Scene);

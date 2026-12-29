@@ -88,6 +88,18 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
         return [.. shell.Cells.Select(c => new TerrainVoxelEdit(c, TerrainConstants.EmptyMaterial))];
     }
 
+    /// <summary>Returns whether any masonry cell of <paramref name="tower"/>'s gate shell is still solid in terrain (#13108 R13108-7).</summary>
+    internal bool IsShellClosed(PlannedUnderground.PlacedTower tower, Func<VoxelAddress, ushort> materialAt)
+    {
+        Shell shell = ShellOf(tower);
+        foreach (VoxelAddress cell in shell.Cells)
+        {
+            if (materialAt(cell) != TerrainConstants.EmptyMaterial)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Attempts to open the tower gate shell containing <paramref name="target"/> via Use (<c>KeyE</c> / controller <c>X</c>).
     /// Returns true if <paramref name="target"/> belongs to a tower gate shell (whether opened or refused);

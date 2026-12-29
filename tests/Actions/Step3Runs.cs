@@ -149,9 +149,16 @@ internal static class Step3Runs
         using ProductHarness harness = new();
 
         int useCalls = 0;
+        bool prevUseDown = false;
         harness.Call(p =>
         {
-            p.ProbePlayer.UseDungeonHandler = () => { useCalls++; return null; };
+            Action<bool, float, Vector3, Vector3, Func<IReadOnlyList<UseOffer>>>? inner = p.ProbePlayer.OnUseKeyStep;
+            p.ProbePlayer.OnUseKeyStep = (down, dt, eyes, fwd, gather) =>
+            {
+                if (down && !prevUseDown) useCalls++;
+                prevUseDown = down;
+                inner?.Invoke(down, dt, eyes, fwd, gather);
+            };
             p.ProbeUi.PublishDungeon(new DungeonUiFacts("outside", 0, "Old Crypt", true, false, ""));
         });
 

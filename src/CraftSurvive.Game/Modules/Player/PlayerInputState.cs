@@ -41,6 +41,12 @@ internal sealed class PlayerInputState : IDisposable
     /// <summary>Wheel travel not yet a whole step, so a touchpad's many small scrolls make steps at a mouse's rate (#8605).</summary>
     private float wheelTravel;
 
+    /// <summary>
+    /// Returns true while <see cref="Things.WorldThingsModule"/>'s multi-use hold list is open (#13108 R13108-2):
+    /// wheel, arrow up/down, and controller D-pad/bumper presses then step the hold list instead of the hotbar.
+    /// </summary>
+    internal Func<bool>? HoldListActive { get; set; }
+
     internal PlayerInputState(IEngineContext engine)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -156,12 +162,18 @@ internal sealed class PlayerInputState : IDisposable
 
     internal PlayerInputFrame Consume(ReadOnlySpan<ProductInputEvent> events, float lookDeltaSeconds)
     {
+        bool holdListActive = HoldListActive?.Invoke() == true;
         int hotbarSteps = 0;
-        foreach (ProductInputEvent input in events)
+        int holdListSteps = 0;
+        List<ProductInputEvent>? filteredForControls = null;
+
+        for (int i = 0; i < events.Length; i++)
         {
+            ProductInputEvent input = events[i];
             if (input.Kind == InputEventKind.Clear)
             {
                 ClearAnalogAndWheel();
+                filteredForControls?.Add(input);
                 continue;
             }
 
@@ -171,16 +183,45 @@ internal sealed class PlayerInputState : IDisposable
                 while (MathF.Abs(wheelTravel) >= PlayerConstants.WheelStep)
                 {
                     int step = wheelTravel > 0f ? 1 : -1;
-                    hotbarSteps += step;
+                    if (holdListActive)
+                        holdListSteps += step;
+                    else
+                        hotbarSteps += step;
                     wheelTravel -= step * PlayerConstants.WheelStep;
                 }
 
+                filteredForControls?.Add(input);
+                continue;
+            }
+
+            if (holdListActive && input.Kind == InputEventKind.Key && input.Edge == InputEdge.Pressed
+                && input.Keyboard is KeyboardControl.ArrowUp or KeyboardControl.ArrowDown)
+            {
+                holdListSteps += input.Keyboard == KeyboardControl.ArrowUp ? -1 : 1;
+                if (filteredForControls is null)
+                {
+                    filteredForControls = new List<ProductInputEvent>(events.Length);
+                    for (int j = 0; j < i; j++) filteredForControls.Add(events[j]);
+                }
+                continue;
+            }
+
+            if (holdListActive && input.Kind == InputEventKind.ControllerButton && input.Edge == InputEdge.Pressed
+                && input.ControllerButton is ControllerButton.Button12 or ControllerButton.Button13 or ControllerButton.Button4 or ControllerButton.Button5)
+            {
+                holdListSteps += input.ControllerButton is ControllerButton.Button12 or ControllerButton.Button4 ? -1 : 1;
+                if (filteredForControls is null)
+                {
+                    filteredForControls = new List<ProductInputEvent>(events.Length);
+                    for (int j = 0; j < i; j++) filteredForControls.Add(events[j]);
+                }
                 continue;
             }
 
             if (input.Kind == InputEventKind.PointerDelta)
             {
                 pendingLookDelta += new Vector2(input.X, input.Y);
+                filteredForControls?.Add(input);
                 continue;
             }
 
@@ -188,9 +229,11 @@ internal sealed class PlayerInputState : IDisposable
             {
                 ApplyControllerAxis(input.ControllerAxis, input.X);
             }
+
+            filteredForControls?.Add(input);
         }
 
-        controls.Consume(events);
+        controls.Consume(filteredForControls is not null ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(filteredForControls) : events);
         lastGameplayOnController = controls.OnController;
 
         if (controls.IsSwitched(WanderingControls.Crouch))
@@ -305,10 +348,10 @@ internal sealed class PlayerInputState : IDisposable
             ClimbRequested: controls.Pressed(WanderingControls.Climb),
             ClimbHeld: controls.Held(WanderingControls.Climb),
             ClimbReleased: controls.Released(WanderingControls.Climb),
-            HotbarPick: hotbarPick,
-            HotbarSteps: hotbarSteps,
-            HotbarUseRequested: controls.Pressed(WanderingControls.HotbarUse),
-            HotbarUseHeld: controls.Held(WanderingControls.HotbarUse),
+            HotbarPick: holdListActive ? -1 : hotbarPick,
+            HotbarSteps: holdListActive ? 0 : hotbarSteps,
+            HotbarUseRequested: !holdListActive && controls.Pressed(WanderingControls.HotbarUse),
+            HotbarUseHeld: !holdListActive && controls.Held(WanderingControls.HotbarUse),
             HotbarUseReleased: controls.Released(WanderingControls.HotbarUse),
             UseRequested: controls.Pressed(WanderingControls.Use),
             UseHeld: controls.Held(WanderingControls.Use),
@@ -322,7 +365,8 @@ internal sealed class PlayerInputState : IDisposable
             RadialRequested: controls.Pressed(WanderingControls.Radial) || controls.Pressed(WanderingControls.RadialSelect),
             CombatWeaponPick: combatWeaponPick,
             MouseLookDelta: mouseLook,
-            ControllerLookDelta: controllerLookDelta);
+            ControllerLookDelta: controllerLookDelta,
+            HoldListSteps: holdListSteps);
 
         pendingLookDelta = Vector2.Zero;
         LastFrame = frame;
@@ -425,7 +469,8 @@ internal readonly record struct PlayerInputFrame(
     bool RadialRequested = false,
     int CombatWeaponPick = -1,
     Vector2 MouseLookDelta = default,
-    Vector2 ControllerLookDelta = default)
+    Vector2 ControllerLookDelta = default,
+    int HoldListSteps = 0)
 {
     /// <summary>Whether this frame represents active sprinting (sprint held with non-zero movement intent).</summary>
     internal bool IsSprinting => SprintRequested && PlanarIntent != Vector2.Zero;

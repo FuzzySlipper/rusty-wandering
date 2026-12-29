@@ -108,6 +108,60 @@ internal sealed class WorldBarriers
         return cachedObstacles;
     }
 
+    /// <summary>Padding around a shut door's collider when mapping to local navigation columns so thin leaves never leak diagonally (#13108 R13108-1).</summary>
+    private const double DoorNavigationPaddingMetres = 0.05d;
+
+    /// <summary>
+    /// Navigation columns closed by shut swinging doors in <paramref name="session"/> (#13108 R13108-1):
+    /// each shut door collider's local X/Z cells at its floor height, matching <c>CreatureNavigation.Closures</c>.
+    /// </summary>
+    internal IReadOnlyList<(long X, long Z, float Floor)> ClosedCellsFor(SpatialSession session, double cell)
+    {
+        if (cell <= 0d || !EqualityComparer<SpatialSession>.Default.Equals(session, walkingSession()))
+            return [];
+
+        ReadOnlySpan<SpatialEntityCollider> colliders = Shut.Colliders.Span;
+        if (colliders.Length == 0)
+            return [];
+
+        List<(long X, long Z, float Floor)> closed = [];
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            SpatialEntityCollider door = colliders[i];
+            long minX = (long)Math.Floor((door.Min.X - DoorNavigationPaddingMetres) / cell);
+            long maxX = (long)Math.Floor((door.Max.X + DoorNavigationPaddingMetres) / cell);
+            long minZ = (long)Math.Floor((door.Min.Z - DoorNavigationPaddingMetres) / cell);
+            long maxZ = (long)Math.Floor((door.Max.Z + DoorNavigationPaddingMetres) / cell);
+            float floor = door.Min.Y;
+            for (long x = minX; x <= maxX; x++)
+            for (long z = minZ; z <= maxZ; z++)
+                closed.Add((x, z, floor));
+        }
+
+        return closed;
+    }
+
+    /// <summary>
+    /// Casts straight down in the active <see cref="SpatialSession"/> from <paramref name="fromLocal"/> to locate
+    /// actual standing support beneath roofs, cave ceilings, ledges, or separate-space floors (#13108 R13108-4).
+    /// Returns null when no resident collision lies within <paramref name="maxDistance"/> metres.
+    /// </summary>
+    internal float? CastSupportDown(Vector3 fromLocal, float maxDistance)
+    {
+        if (maxDistance <= 0f) return null;
+        SpatialSession live = currentSession();
+        SpatialHit hit = spatial.CastRay(new SpatialRaycastRequest(
+            live,
+            fromLocal,
+            -Vector3.UnitY,
+            maxDistance,
+            new SpatialQueryFilter(Terrain.TerrainConstants.CollisionGroupAll, Terrain.TerrainConstants.CollisionMaskAll),
+            ShutCollidersFor(live),
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        return hit.Present ? fromLocal.Y - (float)hit.Distance : null;
+    }
+
     /// <summary>Whether a wall, floor, or shut door stands between <paramref name="from"/> and <paramref name="to"/> in the active session.</summary>
     internal bool Stops(Reaching kind, Vector3 from, Vector3 to) => Current.Stops(kind, from, to);
 

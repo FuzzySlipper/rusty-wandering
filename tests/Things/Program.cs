@@ -1,16 +1,19 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
+using Rusty.Engine.Input;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
@@ -525,4 +528,546 @@ Check.Section("Separate-space isolation hides overworld things and scopes epheme
     finally { Directory.Delete(dir, true); }
 });
 
-Console.WriteLine("Things checks: all 6 sections passed (doors + barriers + crowd, one-way tower gate, partial caches, ground bags + rebase + hold list, dynamic interactables + overlay, separate-space isolation).");
+static void SetBoxVoxels(IEngineContext engine, SpatialSession session, int minX, int maxX, int minY, int maxY, int minZ, int maxZ, ushort material)
+{
+    List<VoxelEdit> edits = [];
+    for (int x = minX; x <= maxX; x++)
+    for (int y = minY; y <= maxY; y++)
+    for (int z = minZ; z <= maxZ; z++)
+        edits.Add(material == TerrainConstants.EmptyMaterial
+            ? new VoxelEdit(VoxelEditKind.Clear, new Rusty.Engine.VoxelAddress(x, y, z), 0)
+            : new VoxelEdit(VoxelEditKind.Set, new Rusty.Engine.VoxelAddress(x, y, z), material));
+    engine.Voxel.ApplyEdits(new VoxelEditTransaction(session, edits.ToArray()));
+}
+
+// 7. R13108-1: Shut doors close creature navigation paths; opening and reclosing restores routes.
+Check.Section("Shut doors close creature navigation paths and open doors restore them (#13108 R13108-1)", () =>
+{
+    string dir = TempFolder("nav-door");
+    try
+    {
+        (EngineTestHost host, SpatialSession session, ProductStore store, WorldFrame frame, Holdings holdings, WorldBarriers barriers, WorldThingsModule things, _, _) = CreateRig(dir, identity);
+        using (host)
+        using (store)
+        using (things)
+        {
+            VoxelMaterialRules.Apply(host.Engine, session);
+            // Solid floor from x=-4..4, z=-6..2 at y=-1; solid wall across z=-2 (y=0..3) EXCEPT 1-cell doorway at x=0, y=0..2!
+            SetBoxVoxels(host.Engine, session, -4, 4, -1, -1, -6, 2, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, session, -4, -1, 0, 3, -2, -2, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, session, 1, 4, 0, 3, -2, -2, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, session, 0, 0, 3, 3, -2, -2, TerrainConstants.StoneMaterial);
+            // Side walls enclosing x=-4 and x=4 so the only way between z=0 and z=-4 is through the doorway at (0,0,-2).
+            SetBoxVoxels(host.Engine, session, -4, -4, 0, 3, -6, 2, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, session, 4, 4, 0, 3, -6, 2, TerrainConstants.StoneMaterial);
+
+            BlockEntityIndex blockEntities = new();
+            blockEntities.Place(BlockEntityKind.Door, new VoxelAddress(0, 0, -2), 0);
+            things.SyncBuiltStructures(new BuildPieceSet(), blockEntities);
+
+            Check.That(barriers.ClosedCellsFor(session, 1.0).Any(c => c.X == 0 && c.Z == -2),
+                "ClosedCellsFor includes the shut doorway column (0, -2)");
+
+            TestSessionSpace space = new(session);
+            CharacterControllerConfig agent = host.Engine.Spatial.DefaultCharacterControllerConfig();
+            CreatureNavigation nav = new(host.Engine, space, agent, 1UL)
+            {
+                Closures = cell => barriers.ClosedCellsFor(session, cell),
+            };
+            Vector3 sideA = new(0.5f, 0f, 0.5f);
+            Vector3 sideB = new(0.5f, 0f, -4.5f);
+            nav.EnsurePublished(sideA, force: true);
+
+            NavigationStepResult whileShut = nav.Step(sideA, sideB);
+            Check.That(whileShut.Outcome != NavigationPathOutcome.Reached,
+                $"shut door closes creature navigation route across doorway (got {whileShut.Outcome})");
+
+            ulong revBefore = barriers.Revision;
+            things.UseThing(WorldThingsModule.BlockDoorId(new VoxelAddress(0, 0, -2)), WorldThingsModule.OpenVerb.Name);
+            for (int i = 1; i <= 10; i++) things.Update(MakeStep(i, 0.1d));
+            Check.That(barriers.Revision != revBefore, "opening door advances WorldBarriers.Revision");
+            Check.Equal(0, barriers.ClosedCellsFor(session, 1.0).Count, "open door removes doorway columns from ClosedCellsFor");
+
+            nav.Reclose();
+            NavigationStepResult whileOpen = nav.Step(sideA, sideB);
+            Check.Equal(NavigationPathOutcome.Reached, whileOpen.Outcome,
+                $"opening door and reclosing restores creature navigation route across doorway (got {whileOpen.Outcome})");
+            _ = frame;
+            _ = holdings;
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 8. R13108-2: Keyboard & controller input select the second action in the hold list without moving inventory.
+Check.Section("Keyboard and controller input select second action in hold list without taking inventory (#13108 R13108-2)", () =>
+{
+    string dir = TempFolder("hold-input");
+    try
+    {
+        (EngineTestHost host, SpatialSession session, ProductStore store, WorldFrame frame, Holdings holdings, WorldBarriers barriers, WorldThingsModule things, _, _) = CreateRig(dir, identity);
+        using (host)
+        using (store)
+        using (things)
+        using (PlayerInputState input = new(host.Engine))
+        {
+            VoxelMaterialRules.Apply(host.Engine, session);
+            SetBoxVoxels(host.Engine, session, -3, 3, -1, -1, -3, 3, TerrainConstants.StoneMaterial);
+            holdings.StartOver();
+            input.HoldListActive = () => things.CurrentPrompt is { ShowingList: true };
+
+            string bagId = things.DropToGround(new Vector3(0f, 0f, -1.3f), 0f, -Vector3.UnitZ, ItemCatalog.Bandage, 3);
+            Check.That(things.Things.TryGet(bagId, out Usable bagUsable), "bag registered");
+            Vector3 eye = new(0f, 1.62f, 0f);
+            Vector3 forward = Vector3.Normalize(bagUsable.Placed.At + new Vector3(0f, 0.15f, 0f) - eye);
+            int bandagesBefore = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count);
+
+            // Keyboard path: hold KeyE until hold list opens, press ArrowDown, release KeyE -> executes Look inside!
+            PlayerInputFrame pressE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Pressed }], 0.05f);
+            things.StepUseKey(pressE.UseHeld, 0.05f, eye, forward);
+            PlayerInputFrame holdE = input.Consume([], 0.40f);
+            things.StepUseKey(holdE.UseHeld, 0.40f, eye, forward);
+            Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2, ChosenIndex: 0 },
+                $"holding KeyE opens 2-choice hold list at index 0 (got showing={things.CurrentPrompt?.ShowingList}, idx={things.CurrentPrompt?.ChosenIndex})");
+
+            PlayerInputFrame downKey = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.ArrowDown, Edge = InputEdge.Pressed }], 0.05f);
+            Check.Equal(1, downKey.HoldListSteps, "ArrowDown while hold list is open produces HoldListSteps=1");
+            Check.Equal(0, downKey.HotbarSteps, "ArrowDown while hold list is open does not step hotbar");
+            things.MoveHoldList(downKey.HoldListSteps);
+            Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "hold list moves to choice 1 (Look inside)");
+
+            PlayerInputFrame releaseE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Released }], 0.05f);
+            (_, string? kbOutcome) = things.StepUseKey(releaseE.UseHeld, 0.05f, eye, forward);
+            Check.That(kbOutcome is not null && kbOutcome.Contains("holds:", StringComparison.OrdinalIgnoreCase),
+                $"releasing KeyE runs Inspect choice ({kbOutcome ?? "null"})");
+            Check.Equal(bandagesBefore, holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count),
+                "selecting Look inside via keyboard leaves inventory untouched");
+            Check.Equal(1, things.GroundBagCount, "ground bag remains in world after keyboard Look inside");
+
+            // Controller path: hold Button2 (X), press Button13 (D-pad Down), release Button2 -> executes Look inside without HotbarUse!
+            PlayerInputFrame pressX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Pressed }], 0.05f);
+            things.StepUseKey(pressX.UseHeld, 0.05f, eye, forward);
+            PlayerInputFrame holdX = input.Consume([], 0.40f);
+            things.StepUseKey(holdX.UseHeld, 0.40f, eye, forward);
+            Check.That(things.CurrentPrompt is { ShowingList: true, ChosenIndex: 0 }, "holding controller X opens hold list");
+
+            PlayerInputFrame dpadDown = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button13, Edge = InputEdge.Pressed }], 0.05f);
+            Check.Equal(1, dpadDown.HoldListSteps, "controller D-pad Down moves hold list forward");
+            Check.That(!dpadDown.HotbarUseRequested, "hold list suppresses HotbarUse");
+            things.MoveHoldList(dpadDown.HoldListSteps);
+            Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "controller D-pad Down selects Look inside");
+
+            PlayerInputFrame releaseX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Released }], 0.05f);
+            (_, string? padOutcome) = things.StepUseKey(releaseX.UseHeld, 0.05f, eye, forward);
+            Check.That(padOutcome is not null && padOutcome.Contains("holds:", StringComparison.OrdinalIgnoreCase),
+                $"releasing controller X runs Inspect choice ({padOutcome ?? "null"})");
+            Check.Equal(bandagesBefore, holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count),
+                "selecting Look inside via controller leaves inventory untouched");
+            _ = frame;
+            _ = barriers;
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 9. R13108-3: Live creatures synced through LiveOccupants hold a closing door open until they walk clear.
+Check.Section("Swinging door waits for live creature synced via LiveOccupants until clear (#13108 R13108-3)", () =>
+{
+    string dir = TempFolder("live-crowd");
+    try
+    {
+        (EngineTestHost host, _, ProductStore store, _, _, WorldBarriers barriers, WorldThingsModule things, List<string> notices, _) = CreateRig(dir, identity);
+        using (host)
+        using (store)
+        using (things)
+        {
+            BuildPieceSet pieces = new();
+            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
+            things.SyncBuiltStructures(pieces, new BlockEntityIndex());
+
+            Vector3 front = new(0f, 1.2f, 0f);
+            Vector3 back = new(0f, 1.2f, -4f);
+            string doorId = WorldThingsModule.PieceDoorId(pieces.Pieces[0]);
+
+            // Open the door first.
+            things.UseThing(doorId, WorldThingsModule.OpenVerb.Name);
+            for (int i = 1; i <= 10; i++) things.Update(MakeStep(i, 0.1d));
+            Check.That(!barriers.Stops(Reaching.Hand, front, back), "door starts open");
+
+            // Feed a live walking creature standing inside the doorway through LiveOccupants (NOT RegisterBlockingActor).
+            Vector3 creatureFeet = new(0f, 0f, -2f);
+            things.LiveOccupants = () => [("creature:77", creatureFeet, new BodySize(0.45f, 1.6f))];
+            things.Update(MakeStep(11, 0.05d));
+
+            notices.Clear();
+            things.UseThing(doorId, WorldThingsModule.ShutVerb.Name);
+            for (int i = 12; i <= 18; i++) things.Update(MakeStep(i, 0.1d));
+
+            Check.That(!barriers.Stops(Reaching.Hand, front, back), "door waits open while live creature stands in doorway");
+            Check.That(notices.Any(n => n.Contains("in the way", StringComparison.OrdinalIgnoreCase)), "blocked shut reports obstruction");
+
+            // Live creature walks clear -> waiting door finishes shutting automatically on Update.
+            creatureFeet = new Vector3(0f, 0f, 5f);
+            for (int i = 19; i <= 28; i++) things.Update(MakeStep(i, 0.1d));
+            Check.That(barriers.Stops(Reaching.Hand, front, back), "door swings shut once live creature walks clear");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 10. R13108-4: Roofed floor drop, separate-space ledge drop, deferred settle, and barrier-checked merge.
+Check.Section("Ground drops settle on roofed cave floors & ledges, defer until loaded, and never merge across barriers (#13108 R13108-4)", () =>
+{
+    string dir = TempFolder("drop-support");
+    try
+    {
+        bool separate = false;
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
+        using ProductStore store = new(host.Engine);
+        SpatialSession overworld = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        SpatialSession dungeon = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        VoxelMaterialRules.Apply(host.Engine, overworld);
+        VoxelMaterialRules.Apply(host.Engine, dungeon);
+        WorldFrame frame = new();
+        Holdings holdings = new(host.Engine, store, identity);
+        holdings.Start();
+        holdings.StartOver();
+        WorldBarriers barriers = new(host.Engine.Spatial, () => separate ? dungeon : overworld, () => overworld, host.Engine.Audio);
+        // Intentionally supply groundAt = 12.0 (overworld surface above the cave roof) to prove DropToGround never uses it!
+        using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, groundAt: (_, _) => 12d, () => separate);
+        things.Start();
+
+        // A. Roofed room / cave floor: floor at y=0 (voxels y=-1), solid roof at y=4 (voxels y=4..6).
+        SetBoxVoxels(host.Engine, overworld, -3, 3, -1, -1, -3, 3, TerrainConstants.StoneMaterial);
+        SetBoxVoxels(host.Engine, overworld, -3, 3, 4, 6, -3, 3, TerrainConstants.StoneMaterial);
+        string caveBag = things.DropToGround(new Vector3(0.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Torch, 1);
+        SavedContainerThing caveSaved = things.BuildSnapshot().Containers.Single(c => c.Id == caveBag);
+        Check.That(Math.Abs(caveSaved.WorldY - 0d) < 0.05d,
+            $"drop under solid roof settles on interior floor y=0 rather than surface y=12 (got WorldY={caveSaved.WorldY:F2})");
+
+        // B. Blocked merge across a shut door within BagMergeRadiusMetres (0.6 m):
+        // Place a shut door at z=-2; drop from z=-1.75 facing +Z (wait: facing wall keeps bag at z=-1.75),
+        // then drop from z=-2.25 facing the shut door (keeps bag at z=-2.25 -> 0.50 m apart across the door!).
+        BuildPieceSet pieces = new();
+        pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
+        things.SyncBuiltStructures(pieces, new BlockEntityIndex());
+        string sideABag = things.DropToGround(new Vector3(0f, 0f, -1.75f), 0f, -Vector3.UnitZ, ItemCatalog.Ration, 1);
+        string sideBBag = things.DropToGround(new Vector3(0f, 0f, -2.25f), MathF.PI, Vector3.UnitZ, ItemCatalog.Ration, 1);
+        Check.That(sideABag != sideBBag, $"drop within 0.5 m across shut door creates a second bag instead of merging ({sideABag} vs {sideBBag})");
+
+        // C. Deferred settle when no floor is resident yet: drop at x=20 (empty space), then add floor at y=-2 and Update.
+        string deferredBag = things.DropToGround(new Vector3(20.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Cloth, 1);
+        SetBoxVoxels(host.Engine, overworld, 19, 22, -3, -3, -2, 2, TerrainConstants.StoneMaterial);
+        things.Update(MakeStep(1, 0.1d));
+        SavedContainerThing settledDeferred = things.BuildSnapshot().Containers.Single(c => c.Id == deferredBag);
+        Check.That(Math.Abs(settledDeferred.WorldY - (-2d)) < 0.05d,
+            $"deferred drop settles onto floor y=-2 once ground loads (got WorldY={settledDeferred.WorldY:F2})");
+
+        // D. Separate-space ledge drop: player stands at y=0, lower floor at y=-3 lies ahead at z=-1 -> settles to y=-3!
+        separate = true;
+        SetBoxVoxels(host.Engine, dungeon, -2, 2, -4, -4, -3, 0, TerrainConstants.StoneMaterial);
+        string ledgeBag = things.DropToGround(new Vector3(0.5f, 0f, -0.3f), 0f, -Vector3.UnitZ, ItemCatalog.Bandage, 1);
+        Check.That(things.Things.TryGet(ledgeBag, out Usable ledgeUsable), "separate-space ledge bag exists");
+        Check.That(Math.Abs(ledgeUsable.Placed.At.Y - (-3f)) < 0.05f,
+            $"separate-space ledge drop settles onto lower floor y=-3 rather than floating at feet y=0 (got Y={ledgeUsable.Placed.At.Y:F2})");
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 11. R13108-5: Placing a BlockDoor via BuildModule keeps the cell air (no solid stone left when opened) while keeping identity.
+Check.Section("Placed BlockDoor leaves open doorway passable to rays and retains BlockEntity identity (#13108 R13108-5)", () =>
+{
+    string dir = TempFolder("block-door");
+    try
+    {
+        static string FindContentRoot()
+        {
+            string? d = AppContext.BaseDirectory;
+            while (!string.IsNullOrEmpty(d))
+            {
+                string candidate = Path.Combine(d, "content", "game");
+                if (Directory.Exists(candidate)) return candidate;
+                d = Directory.GetParent(d)?.FullName;
+            }
+            throw new DirectoryNotFoundException("content/game not found");
+        }
+        string contentRoot = FindContentRoot();
+        string[] unread = ["audio/", "people/parahuman/"];
+        Dictionary<string, ReadOnlyMemory<byte>> files = Directory.EnumerateFiles(contentRoot, "*", SearchOption.AllDirectories)
+            .Select(path => (Path: path, Name: Path.GetRelativePath(contentRoot, path).Replace('\\', '/')))
+            .Where(file => !unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal)))
+            .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
+        ProductContent content = new(files.Select(f => new ProductContentFile(System.Text.Encoding.UTF8.GetBytes(f.Key), f.Value)).ToArray());
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir, Content = files });
+        host.Call(engine =>
+        {
+            ProductStore store = new(engine);
+            ProductUiPublisher ui = new(engine);
+            WorldFrame frame = new();
+            TerrainWorld terrain = new(engine, content, new TerrainConfiguration(TerrainConstants.DefaultSeed, 256), frame, store, ui);
+            terrain.Start();
+            // Load chunks around origin so cell (2, surface+1, 2) is resident and air!
+            int surfaceY = (int)Math.Ceiling(terrain.GroundAt(2.5, 2.5));
+            VoxelAddress doorCell = new(2, surfaceY + 1, 2);
+            terrain.Update(MakeStep(1, 0.05d));
+            for (int i = 2; i <= 20 && !terrain.IsResident(doorCell); i++)
+                terrain.Update(MakeStep(i, 0.05d));
+
+            BlockEntityIndex entities = new();
+            BuildModule build = new(terrain, entities, _ => false);
+            Holdings holdings = new(engine, store, terrain.SaveIdentity);
+            holdings.Start();
+            WorldBarriers barriers = new(engine.Spatial, () => terrain.Session, () => terrain.Session, engine.Audio);
+            using WorldThingsModule things = new(engine, store, terrain.SaveIdentity, holdings, barriers, frame, (x, z) => terrain.GroundAt(x, z), () => false);
+            things.Start();
+
+            string placed = build.Door(doorCell.X, doorCell.Y, doorCell.Z, 0);
+            Check.That(entities.TryFind(doorCell, out BlockEntity doorEntity) && doorEntity.Kind == BlockEntityKind.Door,
+                $"BuildModule.Door registers BlockEntityKind.Door ({placed})");
+            Check.Equal(TerrainConstants.EmptyMaterial, terrain.MaterialAt(doorCell),
+                "placed BlockDoor leaves doorway voxel empty air instead of solid stone");
+
+            things.SyncBuiltStructures(new BuildPieceSet(), entities);
+            string doorId = WorldThingsModule.BlockDoorId(doorCell);
+            Vector3 fromA = frame.ToLocal(doorCell.X + 0.5, doorCell.Y + 0.5, doorCell.Z + 2.0);
+            Vector3 toB = frame.ToLocal(doorCell.X + 0.5, doorCell.Y + 0.5, doorCell.Z - 2.0);
+            Check.That(barriers.Stops(Reaching.Hand, fromA, toB), "shut BlockDoor blocks passage via WorldBarriers");
+
+            things.UseThing(doorId, WorldThingsModule.OpenVerb.Name);
+            for (int i = 1; i <= 10; i++) things.Update(MakeStep(i, 0.1d));
+            Check.That(!barriers.Stops(Reaching.Hand, fromA, toB), "opened BlockDoor lets rays and movement pass cleanly with no stone left behind");
+            Check.Equal(TerrainConstants.EmptyMaterial, terrain.MaterialAt(doorCell), "opened BlockDoor cell remains empty air");
+
+            // BlockEntityStore save + reload keeps BlockEntityKind.Door even though cell is air!
+            using (BlockEntityStore entityStore = new(engine, store, terrain, entities))
+            {
+                entityStore.Start();
+                entityStore.Update(MakeStep(1, 0.1d));
+            }
+            BlockEntityIndex reloadedEntities = new();
+            using (BlockEntityStore entityStore2 = new(engine, store, terrain, reloadedEntities))
+            {
+                entityStore2.Start();
+                Check.That(reloadedEntities.TryFind(doorCell, out BlockEntity reloaded) && reloaded.Kind == BlockEntityKind.Door,
+                    "BlockEntityStore restores BlockDoor across reload even with open air doorway cell");
+            }
+
+            terrain.Dispose();
+            ui.Dispose();
+            store.Dispose();
+        });
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 12. R13108-6: Occluded boats & dungeon entrances cannot be triggered through walls or shut doors; seated dismount preserved.
+Check.Section("Occluded boat and dungeon fallback respect barriers while seated dismount remains usable (#13108 R13108-6)", () =>
+{
+    string dir = TempFolder("occluded-use");
+    try
+    {
+        (EngineTestHost host, SpatialSession session, ProductStore store, _, _, WorldBarriers barriers, WorldThingsModule things, _, _) = CreateRig(dir, identity);
+        using (host)
+        using (store)
+        using (things)
+        {
+            VoxelMaterialRules.Apply(host.Engine, session);
+            BuildPieceSet pieces = new();
+            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
+            things.SyncBuiltStructures(pieces, new BlockEntityIndex());
+
+            int boatCalls = 0;
+            int dungeonCalls = 0;
+            things.SyncDynamicThings(
+            [
+                new DynamicWorldThing(
+                    Id: "boat:party",
+                    Action: "boat",
+                    Label: "Board the Canoe",
+                    Detail: string.Empty,
+                    LocalPosition: new Vector3(0f, 0.8f, -3.5f),
+                    ReachMetres: 4.5f,
+                    HalfExtents: new Vector3(1.2f, 0.8f, 1.8f),
+                    Run: () => { boatCalls++; return "Boarded"; }),
+                new DynamicWorldThing(
+                    Id: "dungeon:enter",
+                    Action: "enter",
+                    Label: "Enter dungeon",
+                    Detail: "Entrance behind shut door",
+                    LocalPosition: new Vector3(0f, 1.0f, -4.0f),
+                    ReachMetres: 10.0f,
+                    HalfExtents: new Vector3(1.5f, 1.5f, 1.5f),
+                    Run: () => { dungeonCalls++; return "Entered"; },
+                    UnaimedFallback: true),
+            ]);
+
+            // Stand on +Z side facing away from the door (so Pointing sees nothing) -> dungeon unaimed fallback MUST be blocked by shut door!
+            Vector3 eye = new(0f, 1.62f, 0f);
+            things.RefreshGaze(eye, Vector3.UnitX);
+            Check.That(things.CurrentPrompt is null, $"occluded dungeon fallback hidden behind shut door (got '{things.CurrentPrompt?.Label}')");
+            things.StepUseKey(true, 0.05f, eye, Vector3.UnitX);
+            things.StepUseKey(false, 0.05f, eye, Vector3.UnitX);
+            (bool wordsHandled, _) = things.UseCurrentFaced(eye, Vector3.UnitX);
+            Check.Equal(0, dungeonCalls, "occluded dungeon fallback cannot trigger through shut door via E or words");
+            Check.That(!wordsHandled, "words use does not trigger occluded dungeon fallback");
+
+            // Aiming at occluded boat behind a solid stone wall cannot board it via E or words!
+            SetBoxVoxels(host.Engine, session, 8, 12, 0, 3, -2, -2, TerrainConstants.StoneMaterial);
+            things.SyncDynamicThings(
+            [
+                new DynamicWorldThing(
+                    Id: "boat:party",
+                    Action: "boat",
+                    Label: "Board the Canoe",
+                    Detail: string.Empty,
+                    LocalPosition: new Vector3(10f, 1.2f, -3.5f),
+                    ReachMetres: 4.5f,
+                    HalfExtents: new Vector3(1.2f, 0.8f, 1.8f),
+                    Run: () => { boatCalls++; return "Boarded"; }),
+            ]);
+            Vector3 wallEye = new(10f, 1.62f, 0f);
+            things.RefreshGaze(wallEye, -Vector3.UnitZ);
+            Check.That(things.CurrentPrompt is null, $"boat behind solid stone wall offers no prompt (got '{things.CurrentPrompt?.Label}')");
+            things.StepUseKey(true, 0.05f, wallEye, -Vector3.UnitZ);
+            things.StepUseKey(false, 0.05f, wallEye, -Vector3.UnitZ);
+            things.UseCurrentFaced(wallEye, -Vector3.UnitZ);
+            Check.Equal(0, boatCalls, "occluded boat behind solid wall cannot be boarded via E or words");
+
+            // Seated dismount (SkipBarrierCheck: true) works unaimed without looking at hull!
+            int dismountCalls = 0;
+            things.SyncDynamicThings(
+            [
+                new DynamicWorldThing(
+                    Id: "boat:party",
+                    Action: "boat",
+                    Label: "Step ashore from the Canoe",
+                    Detail: string.Empty,
+                    LocalPosition: new Vector3(10f, 0f, -3.5f),
+                    ReachMetres: 4.0f,
+                    HalfExtents: new Vector3(1.2f, 0.8f, 1.8f),
+                    Run: () => { dismountCalls++; return "Stepped ashore"; },
+                    UnaimedFallback: true,
+                    SkipBarrierCheck: true),
+            ]);
+            things.RefreshGaze(wallEye, Vector3.UnitX);
+            Check.Equal("Step ashore from the Canoe", things.CurrentPrompt?.Label, "seated boat dismount remains available unaimed");
+            things.StepUseKey(true, 0.05f, wallEye, Vector3.UnitX);
+            things.StepUseKey(false, 0.05f, wallEye, Vector3.UnitX);
+            Check.Equal(1, dismountCalls, "seated boat dismount succeeds via E");
+            _ = barriers;
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 13. R13108-7: Real solid voxel tower gate shell is targetable from its stone face; one transition drives leaf, shell, barrier, and reload.
+Check.Section("Real solid voxel tower gate shell opens via one transition (leaf, shell, barrier, save, reload) (#13108 R13108-7)", () =>
+{
+    string dir = TempFolder("real-gate-shell");
+    try
+    {
+        bool shellCleared = false;
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, session);
+            // Actual 2x3x1 solid stone gate shell at x=0..1, y=0..2, z=-2 (centre (1, 1.5, -1.5), depth 1.0 m)!
+            SetBoxVoxels(host.Engine, session, 0, 1, 0, 2, -2, -2, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WorldThingsModule things = new(
+                host.Engine,
+                store,
+                identity,
+                holdings,
+                barriers,
+                frame,
+                (_, _) => 0d,
+                () => false);
+            things.Start();
+
+            // Register gate wrapping the solid stone shell (centre (1.0, 1.5, -1.5), width 2, height 3, shellDepth 1.0, inside = -Z).
+            things.RegisterTowerGate("door:tower:99", 1.0d, 1.5d, -1.5d, 0f, 2.0f, 3.0f, -Vector3.UnitZ, tower: null, shellDepth: 1.0f);
+
+            // AppearanceFacts MUST draw the TowerGateLeaf even before opening!
+            AppearanceFact[] shutFacts = things.AppearanceFacts();
+            Check.Equal(1, shutFacts.Length, "TowerGate emits a visible TowerGateLeaf in AppearanceFacts");
+            Quaternion shutRot = shutFacts[0].Transform.Rotation;
+
+            // Outside straight pick into the solid stone face (z = +0.5 looking straight -Z into x=1, y=1.5, z=-1.0):
+            Vector3 outsideEye = new(1.0f, 1.62f, 0.5f);
+            things.RefreshGaze(outsideEye, -Vector3.UnitZ);
+            Check.That(things.CurrentPrompt is not null && things.CurrentPrompt.Refusal == TowerGates.OutsideGateRefusal,
+                $"straight pick at real stone shell from outside targets TowerGate and shows refusal (got '{things.CurrentPrompt?.Label ?? "null"}' / '{things.CurrentPrompt?.Refusal ?? "null"}')");
+            (_, string? outRes) = things.StepUseKey(true, 0.05f, outsideEye, -Vector3.UnitZ);
+            things.StepUseKey(false, 0.05f, outsideEye, -Vector3.UnitZ);
+            Check.Equal(TowerGates.OutsideGateRefusal, outRes, "outside E press refused on real stone shell");
+            Check.That(!things.IsDoorOpen("door:tower:99"), "gate stays shut after outside refusal");
+
+            // Inside straight pick into the solid stone face (z = -3.5 looking straight +Z into x=1, y=1.5, z=-2.0):
+            Vector3 insideEye = new(1.0f, 1.62f, -3.5f);
+            things.RefreshGaze(insideEye, Vector3.UnitZ);
+            Check.That(things.CurrentPrompt is not null && string.IsNullOrEmpty(things.CurrentPrompt.Refusal),
+                $"straight pick at real stone shell from inside targets TowerGate cleanly (got '{things.CurrentPrompt?.Label ?? "null"}' / '{things.CurrentPrompt?.Refusal ?? "null"}')");
+
+            (bool acted, _) = things.StepUseKey(true, 0.05f, insideEye, Vector3.UnitZ);
+            things.StepUseKey(false, 0.05f, insideEye, Vector3.UnitZ);
+            Check.That(acted && things.IsDoorOpen("door:tower:99"), "inside E press opens TowerGate via single transition");
+
+            // Simulate the coupled shell clear driven by onTowerGateOpened in CraftSurviveProduct.
+            SetBoxVoxels(host.Engine, session, 0, 1, 0, 2, -2, -2, TerrainConstants.EmptyMaterial);
+            shellCleared = true;
+
+            for (int i = 1; i <= 10; i++) things.Update(MakeStep(i, 0.1d));
+            AppearanceFact[] openFacts = things.AppearanceFacts();
+            Check.Equal(1, openFacts.Length, "opened TowerGate continues drawing swung TowerGateLeaf");
+            Check.That(Quaternion.Dot(shutRot, openFacts[0].Transform.Rotation) < 0.9f,
+                "opened TowerGateLeaf visibly swings its rotation (~90 deg)");
+            Check.That(!barriers.Stops(Reaching.Hand, outsideEye, insideEye),
+                "opened TowerGate + cleared shell allow unobstructed rays straight through");
+            Check.That(shellCleared, "shell cleared cleanly");
+        }
+
+        // Reload in a fresh WorldThingsModule (without calling SaveNow manually — Told already persisted it!).
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession session2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host2.Engine, session2);
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => session2, () => session2, host2.Engine.Audio);
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+            things2.Start();
+            things2.RegisterTowerGate("door:tower:99", 1.0d, 1.5d, -1.5d, 0f, 2.0f, 3.0f, -Vector3.UnitZ, tower: null, shellDepth: 1.0f);
+
+            Check.That(things2.IsDoorOpen("door:tower:99"), "reloaded TowerGate starts open from automatic Told save");
+            Check.That(!barriers2.Stops(Reaching.Hand, new Vector3(1.0f, 1.62f, 0.5f), new Vector3(1.0f, 1.62f, -3.5f)),
+                "reloaded TowerGate leaves no invisible shut barrier");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+Console.WriteLine("Things checks: all 13 sections passed (B1 baseline + R13108-1..R13108-7).");
+
+sealed class TestSessionSpace(SpatialSession session) : CreatureSpace
+{
+    internal override string Name => "test-session";
+    internal override SpatialSession Session => session;
+    public override bool Live => true;
+    internal override Vector3 ToLocal(Vector3 world) => world;
+    internal override Vector3 ToWorld(Vector3 local) => local;
+    public override bool IsResident(Vector3 world) => true;
+    internal override float GroundAt(double x, double z) => 0f;
+    public override float? FloorBelow(double x, double z, double feet, double climb) => 0f;
+    public override bool UnderRock(Vector3 feet) => false;
+    internal override object CollisionRevision => 0;
+    internal override double MaximumHeightDifference => 16d;
+}

@@ -209,6 +209,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Cancels any pending <see cref="RustyWorlds.Handling.UseKey"/> hold when the Use control is dropped mid-frame (#12727 R12727-6).</summary>
     internal Action? OnUseKeyCancel { get; set; }
 
+    /// <summary>Moves selection up or down in the open multi-use hold list (#13108 R13108-2).</summary>
+    internal Action<int>? OnHoldListMove { get; set; }
+
     /// <summary>Invoked when <see cref="WanderingControls.Pause"/> is pressed during live gameplay (#12727 R12727-1).</summary>
     internal Action? OnPauseRequested { get; set; }
 
@@ -533,6 +536,12 @@ internal sealed partial class PlayerController : IDisposable
         }
 
         // Use what you face (KeyE / controller X, #11308): driven through the real RustyWorlds.Handling.UseKey inside WanderingActions.
+        // Deliver hold-list selection steps before UseKey release edges so choosing a second action and releasing in one update executes the chosen item (#13108 R13108-2).
+        if (frame.HoldListSteps != 0)
+        {
+            OnHoldListMove?.Invoke(frame.HoldListSteps);
+        }
+
         // Deliver ordered transitions from Happened (advancing hold time at most once per update) so same-update Pressed+Released taps act once and leave no hold (R12727-6).
         float stepDt = checked((float)step.ElapsedSeconds);
         Vector3 eyePos = EyePosition();

@@ -268,6 +268,21 @@ internal sealed partial class CreatureModule : IProductModule
         .Where(creature => creature.Awake && CreatureSimulation.PlanarDistance(creature.Position, world) <= metres)
         .Select(creature => (creature.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y)));
 
+    /// <summary>
+    /// Live walking-space creature bodies within <paramref name="metres"/> of <paramref name="world"/> (#13108 R13108-3),
+    /// reported with their real capsule radius and standing height for doorway crowd checks.
+    /// </summary>
+    internal IEnumerable<(int Id, Vector3 WorldFeet, float Radius, float Height)> WalkingBodiesWithin(Vector3 world, double metres)
+    {
+        foreach (Creature creature in about)
+        {
+            if (!creature.Awake || creature.HealthLeft <= 0 || SpaceOf(creature) != walking) continue;
+            if (CreatureSimulation.PlanarDistance(creature.Position, world) > metres) continue;
+            CharacterControllerConfig body = CapsuleOf(creature);
+            yield return (creature.Id, new Vector3(creature.Position.X, StandingAt(creature), creature.Position.Y), body.Shape.Radius, body.Shape.StandingHeight);
+        }
+    }
+
     /// <summary>How many points along its body an awake creature stirs a mist at (#10993): its head, middle and tail.</summary>
     internal const int BodyPoints = 3;
 
@@ -453,6 +468,7 @@ internal sealed partial class CreatureModule : IProductModule
         // A tender's errand (#10961) has it search its way somewhere of its own.
         SteerErrands(playerFeet);
         TendPassiveWanderers(time.ElapsedSeconds);
+        SyncExtraDoorClosures();
         if (time.AdmittedSteps > 0) Route(player.WorldFeetPosition, here);
         // Wall runners (#10975) route over their space's surface grid, derived on the Engine's workers.
         TendSurfaceGrids(player.WorldFeetPosition, here);

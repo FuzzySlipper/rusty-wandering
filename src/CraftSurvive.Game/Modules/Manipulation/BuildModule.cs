@@ -216,10 +216,15 @@ internal sealed class BuildModule : IProductModule
             return Readout();
         }
 
-        // A light is a lamp, which glows; every other block entity stands in a stone cell.
-        ushort material = kind == BlockEntityKind.Light ? (ushort)BlockId.Lamp : TerrainConstants.StoneMaterial;
-        TerrainWorldEditResult result = terrain.TryEditCells(
-            [cell], TerrainEditKind.Set, material, occupiedByPlayer);
+        // A door leaves its voxel cell open air so its swinging leaf and WorldBarriers collider own solidity (R13108-5);
+        // a light is a lamp, which glows; every other block entity stands in a stone cell.
+        TerrainWorldEditResult result = kind == BlockEntityKind.Door
+            ? terrain.TryEditCells([cell], TerrainEditKind.Clear, TerrainConstants.EmptyMaterial, null)
+            : terrain.TryEditCells(
+                [cell],
+                TerrainEditKind.Set,
+                kind == BlockEntityKind.Light ? (ushort)BlockId.Lamp : TerrainConstants.StoneMaterial,
+                occupiedByPlayer);
         Feedback = BuildFeedback.FromEdit(result, $"Placed the {name}.");
         if (result is not (TerrainWorldEditApplied or TerrainWorldEditNoChanges))
         {

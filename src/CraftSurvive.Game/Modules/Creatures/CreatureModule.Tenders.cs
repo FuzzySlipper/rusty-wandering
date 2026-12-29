@@ -420,6 +420,36 @@ internal sealed partial class CreatureModule
     /// <summary>Extra dynamic body obstacles (such as shut swinging doors from <c>WorldBarriers</c>, #13108).</summary>
     internal Func<SpatialSession, ReadOnlyMemory<CharacterObstacle>>? ExtraDoorObstacles { get; set; }
 
+    /// <summary>Extra navigation cell closures from shut swinging doors (<c>WorldBarriers.ClosedCellsFor</c>, #13108 R13108-1).</summary>
+    internal Func<SpatialSession, double, IReadOnlyList<(long X, long Z, float Floor)>>? ExtraDoorClosures { get; set; }
+
+    /// <summary>Monotonic revision of <see cref="ExtraDoorClosures"/> so grids reclose and cached routes refresh when doors open or shut (#13108 R13108-1).</summary>
+    internal Func<ulong>? ExtraDoorRevision { get; set; }
+
+    private ulong? lastExtraDoorRevision;
+
+    /// <summary>Recloses walking navigation grids and clears cached creature routes whenever shut-door revision moves (#13108 R13108-1).</summary>
+    internal void SyncExtraDoorClosures()
+    {
+        if (ExtraDoorRevision is null) return;
+        ulong rev = ExtraDoorRevision();
+        if (lastExtraDoorRevision == rev) return;
+        lastExtraDoorRevision = rev;
+
+        foreach (CreatureNavigation navigation in NavigationsIn(walking))
+            navigation.Reclose();
+
+        foreach (Creature creature in about)
+        {
+            if (SpaceOf(creature) != walking) continue;
+            creature.Waypoint = null;
+            creature.Path = null;
+            creature.PathIndex = 0;
+            creature.BackoffUntil = 0;
+            creature.RoutedFrom = null;
+        }
+    }
+
     /// <summary>
     /// The colliders whole seals and shut doors stand as in a session (#10961, #13108): every character's step there meets them,
     /// the player's and the creatures'.
@@ -453,6 +483,12 @@ internal sealed partial class CreatureModule
             for (long x = (long)Math.Floor((local.X + min.X - cell) / cell); x <= (long)Math.Floor((local.X + max.X + cell) / cell) - 1; x++)
             for (long z = (long)Math.Floor((local.Z + min.Z - cell) / cell); z <= (long)Math.Floor((local.Z + max.Z + cell) / cell) - 1; z++)
                 cells.Add((x, z, local.Y));
+        }
+
+        if (ExtraDoorClosures?.Invoke(space.Session, cell) is IReadOnlyList<(long X, long Z, float Floor)> doorCells)
+        {
+            for (int i = 0; i < doorCells.Count; i++)
+                cells.Add(doorCells[i]);
         }
 
         return cells;

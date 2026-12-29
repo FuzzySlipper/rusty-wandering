@@ -144,6 +144,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     /// <summary>Unified interactive world things: swinging doors, one-way gates, partial caches, ground drop bags, and <c>E</c> prompts (#13108).</summary>
     private WorldThingsModule worldThings = null!;
+    private TowerGates towerGates = null!;
     private readonly List<DynamicWorldThing> dynamicWorldThings = [];
 
     /// <summary>The light placed lamps give, from a pool of Engine lights.</summary>
@@ -268,6 +269,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.Barriers = creatures.Barriers;
         creatures.ExtraSightColliders = worldBarriers.ShutCollidersFor;
         creatures.ExtraDoorObstacles = worldBarriers.ObstaclesFor;
+        creatures.ExtraDoorClosures = worldBarriers.ClosedCellsFor;
+        creatures.ExtraDoorRevision = () => worldBarriers.Revision;
         wildlife.Seals = creatures.SealFacts;
         creatures.Wildlife = wildlife;
         wildlife.HunterNear = creatures.AdmitHunter;
@@ -293,10 +296,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // An assisted hold (craft.tower, craft.cave.resume) waits on the walking update: it says so while that rests (#11291).
         dungeons.WalkingRests = WalkingRests;
         // An ancient tower's gate (#11260) and Ancient masonry hardness (#11289): tower walls, ruin stone, and sealed
-        // gate shells carry unbreakable hardness; from inside a tower with an underway, its gate opens cleanly.
-        TowerGates gates = new(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
-        terrain.Unyielding = gates.Unyielding;
-        terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves);
+        // gate shells carry unbreakable hardness; from inside a tower with an underway, its gate opens cleanly through
+        // WorldThingsModule as one unified transition (leaf swing, shell clear, barrier, and saved state, R13108-7).
+        towerGates = new TowerGates(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
+        terrain.Unyielding = towerGates.Unyielding;
+        terrain.MaterialHardnessOverride = (cell, slot) => towerGates.HardnessOverride(cell, slot, terrain.Recipe.Caves);
         worldThings = new WorldThingsModule(
             context.Engine,
             store,
@@ -314,8 +318,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             onNotice: notice => player.PublishNotice(notice),
             onTowerGateOpened: placed =>
             {
-                IReadOnlyList<TerrainVoxelEdit> gateEdits = gates.GateOpenEdits(placed);
-                if (gateEdits.Count > 0)
+                IReadOnlyList<TerrainVoxelEdit> gateEdits = towerGates.GateOpenEdits(placed);
+                if (gateEdits.Count > 0 && towerGates.IsShellClosed(placed, terrain.MaterialAt))
                 {
                     terrain.OpenGateShell(gateEdits);
                     cues.Raise(Cue.Portal);
@@ -323,6 +327,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             })
         {
             OnRefused = _ => cues.Raise(Cue.Refused),
+            LiveOccupants = GatherDoorwayOccupants,
         };
         inventory.OnDropToWorld = (item, count) =>
         {
@@ -338,21 +343,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         };
         frame.Rebased += OnWorldThingsRebased;
         player.OnInputCleared += OnPlayerInputClearedForThings;
-        player.UseGateHandler = target =>
-        {
-            if (!gates.TryUseGate(target, out IReadOnlyList<TerrainVoxelEdit> gateEdits, out string gateMessage))
-                return (false, null);
-            if (gateEdits.Count > 0)
-            {
-                terrain.OpenGateShell(gateEdits);
-                cues.Raise(Cue.Portal);
-            }
-            else
-            {
-                cues.Raise(Cue.Refused);
-            }
-            return (true, gateMessage);
-        };
+        player.UseGateHandler = null;
         player.ExternalFooting = (feet, inSeparateSpace) => PlayerFooting.FromWalkingExternal(
             dungeons.FootingAt(feet, inSeparateSpace),
             inSeparateSpace,
@@ -423,6 +414,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
         actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat, context.Engine, store, terrain.SaveIdentity);
+        playerInput.HoldListActive = () => worldThings.CurrentPrompt is { ShowingList: true };
+        player.OnHoldListMove = delta =>
+        {
+            worldThings.MoveHoldList(delta);
+            ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+        };
         player.OnUseKeyCancel = () =>
         {
             actions.Unified.UseKey.LetGo();
@@ -433,17 +430,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             SyncLiveWorldThings();
             (bool acted, string? outcome) = worldThings.StepUseKey(isDown, elapsed, eyes, forward);
-            if (acted)
-            {
-                if (!string.IsNullOrEmpty(outcome))
-                    player.PublishNotice(outcome);
-            }
-            else if (worldThings.CurrentPrompt is null)
-            {
-                (bool fallbackActed, string? fallbackOutcome) = actions.Unified.UseKey.Update(isDown, elapsed, eyes, forward, gatherOffers);
-                if (fallbackActed && !string.IsNullOrEmpty(fallbackOutcome))
-                    player.PublishNotice(fallbackOutcome);
-            }
+            if (acted && !string.IsNullOrEmpty(outcome))
+                player.PublishNotice(outcome);
             ui.PublishThingsPrompt(worldThings.CurrentPrompt);
         };
         player.UseWorldThingHandler = () =>
@@ -451,7 +439,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             SyncLiveWorldThings();
             (bool handled, string? outcome) = worldThings.UseCurrentFaced(player.LocalEyePosition, player.AimForward);
             ui.PublishThingsPrompt(worldThings.CurrentPrompt);
-            return (handled, outcome);
+            // Always handle within WorldThingsModule so words `use` never bypasses WorldBarriers to occluded boats/dungeons (R13108-6).
+            return (true, handled ? outcome : "Nothing in front of you to use.");
         };
         feedback = new FeedbackModule(cues, new SoundPlayer(context.Engine), new BurstEmitter(context.Engine),
             () => new Surroundings(player.InSeparateSpace, player.HeadSubmerged, WorldClock.Daylight(conditions.Time.DayFraction)),
@@ -962,11 +951,23 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         return "Stand closer to the boat.";
     }
 
+    private IEnumerable<(string Key, System.Numerics.Vector3 LocalFeet, RustyWorlds.Walking.BodySize Body)> GatherDoorwayOccupants()
+    {
+        if (!worldBuilt || player.InSeparateSpace) yield break;
+        foreach ((int id, System.Numerics.Vector3 worldFeet, float radius, float height) in creatures.WalkingBodiesWithin(player.WorldFeetPosition, 48d))
+            yield return ($"creature:{id}", frame.ToLocal(worldFeet), new RustyWorlds.Walking.BodySize(radius, height));
+    }
+
     private void SyncLiveWorldThings()
     {
         if (!worldBuilt) return;
         worldThings.SyncBuiltStructures(pieces.Set, entities);
-        worldThings.SyncNearbyTowers(terrain.Recipe.Underground, player.WorldFeetPosition);
+        worldThings.SyncNearbyTowers(
+            terrain.Recipe.Underground,
+            player.WorldFeetPosition,
+            isGateShellClosed: placed => towerGates.IsShellClosed(placed, terrain.MaterialAt));
+        if (!player.InSeparateSpace)
+            worldThings.SyncLiveOccupants(GatherDoorwayOccupants());
 
         dynamicWorldThings.Clear();
 
@@ -1034,7 +1035,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     ReachMetres: 4.0f,
                     HalfExtents: new System.Numerics.Vector3(1.2f, 0.8f, 1.8f),
                     Run: ToggleBoatViaUse,
-                    UnaimedFallback: true));
+                    UnaimedFallback: true,
+                    SkipBarrierCheck: true));
             }
             else if (System.Numerics.Vector2.Distance(PlayerGround, craft.Position) <= 12f)
             {

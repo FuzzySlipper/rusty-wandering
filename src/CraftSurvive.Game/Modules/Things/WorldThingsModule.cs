@@ -39,7 +39,8 @@ internal readonly record struct DynamicWorldThing(
     Vector3 HalfExtents,
     Func<string?> Run,
     string? Refusal = null,
-    bool UnaimedFallback = false);
+    bool UnaimedFallback = false,
+    bool SkipBarrierCheck = false);
 
 /// <summary>
 /// Outcome of discovering or interacting with a partial supply cache or ground drop bag (#13108).
@@ -77,8 +78,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private const float ContainerReachMetres = 3.6f;
     private const float DropHandsHeightMetres = 1.1f;
     private const float DropForwardMetres = 0.7f;
+    private const float DropSupportSearchMetres = 24f;
+    private const float BagMergeMaxVerticalMetres = 1.2f;
+    private const float BagMergeTargetLiftMetres = 0.25f;
     private const float PlayerEyeToFeetMetres = 1.62f;
     private const float DoorwayCollisionHalfThickness = 0.14f;
+    private const float TowerGateFaceProtrusionMetres = 0.08f;
+    internal const float DefaultTowerGateShellDepthMetres = 1.0f;
     private const string DoorBlockedMessage = "Something is in the way.";
 
     private static readonly BodySize PlayerBody = new(0.35f, 1.8f);
@@ -125,6 +131,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly Dictionary<(int X, int Z), List<string>> containersBySquare = [];
     private readonly Dictionary<string, DynamicThingHandler> dynamicHandlers = new(StringComparer.Ordinal);
     private readonly List<string> staleDynamicIds = [];
+    private readonly Dictionary<string, (ActorId Id, BodySize Body)> syncedOccupants = new(StringComparer.Ordinal);
+    private readonly HashSet<string> activeOccupantKeys = new(StringComparer.Ordinal);
+    private readonly List<string> staleOccupantKeys = [];
     private readonly List<string> warnings = [];
 
     private long nextBagSequence = 1L;
@@ -145,6 +154,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Action<string>? onNotice;
     private Action<string>? onRefused;
     private Action<PlannedUnderground.PlacedTower>? onTowerGateOpened;
+    private Func<IEnumerable<(string Key, Vector3 LocalFeet, BodySize Body)>>? liveOccupants;
     private readonly List<DrawnWorldThing> drawnBuffer = [];
 
     internal WorldThingsModule(
@@ -238,6 +248,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal Action<string>? OnRefused { get => onRefused; set => onRefused = value; }
     internal Action<PlannedUnderground.PlacedTower>? OnTowerGateOpened { get => onTowerGateOpened; set => onTowerGateOpened = value; }
 
+    /// <summary>Live walking-space creature/NPC bodies synced into the doorway crowd roster every update (#13108 R13108-3).</summary>
+    internal Func<IEnumerable<(string Key, Vector3 LocalFeet, BodySize Body)>>? LiveOccupants { get => liveOccupants; set => liveOccupants = value; }
+
+    /// <summary>Whether the tracked door with <paramref name="doorId"/> is currently open.</summary>
+    internal bool IsDoorOpen(string doorId) => doorsById.TryGetValue(doorId, out TrackedDoor? door) && !door.Openable.Shut;
+
     public void Start()
     {
         if (started) return;
@@ -263,9 +279,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!started || disposed) return;
         float dt = (float)Math.Clamp(step.ElapsedSeconds, 0d, 0.25d);
         EnsureSessionBound();
+        if (liveOccupants is not null && !inSeparateSpace())
+            SyncLiveOccupants(liveOccupants());
         doorways!.Step(dt);
         things.Step(dt);
         uses!.Step(dt);
+        SettleDeferredGroundBags();
         SyncSavedDoorStates();
     }
 
@@ -323,6 +342,58 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <summary>Moves a previously registered doorway-blocking actor.</summary>
     internal void MoveBlockingActor(ActorId id, Vector3 localFeet) => roster.Walk(id, localFeet, 0f);
 
+    /// <summary>
+    /// Syncs live walking-space creature and NPC bodies into the doorway crowd roster (#13108 R13108-3)
+    /// so <see cref="Doorways"/> never closes a swinging door onto any live occupant.
+    /// </summary>
+    internal void SyncLiveOccupants(IEnumerable<(string Key, Vector3 LocalFeet, BodySize Body)> occupants)
+    {
+        if (inSeparateSpace()) return;
+        EnsureSessionBound();
+
+        activeOccupantKeys.Clear();
+        bool addedAny = false;
+        foreach ((string key, Vector3 localFeet, BodySize body) in occupants)
+        {
+            if (string.IsNullOrEmpty(key)) continue;
+            activeOccupantKeys.Add(key);
+            if (syncedOccupants.TryGetValue(key, out (ActorId Id, BodySize Body) existing))
+            {
+                if (!existing.Body.Equals(body))
+                {
+                    roster.Reshape(existing.Id, new Body(body));
+                    syncedOccupants[key] = (existing.Id, body);
+                }
+                roster.Walk(existing.Id, localFeet, 0f);
+            }
+            else
+            {
+                ActorOrigin origin = ActorOrigin.Seeded(PlaceName, $"occ:{key}");
+                ActorId id = roster.Make(origin, new Spot(PlaceName, localFeet));
+                roster.Reshape(id, new Body(body));
+                syncedOccupants[key] = (id, body);
+                addedAny = true;
+            }
+        }
+
+        staleOccupantKeys.Clear();
+        foreach (string key in syncedOccupants.Keys)
+        {
+            if (!activeOccupantKeys.Contains(key))
+                staleOccupantKeys.Add(key);
+        }
+
+        for (int i = 0; i < staleOccupantKeys.Count; i++)
+        {
+            string staleKey = staleOccupantKeys[i];
+            if (syncedOccupants.Remove(staleKey, out (ActorId Id, BodySize Body) removed))
+                roster.Remove(removed.Id, "left");
+        }
+
+        if (addedAny)
+            roster.Step(0d);
+    }
+
     /// <summary>Syncs swinging doors for player-built <see cref="PieceKind.Doorway"/> frames and voxel <see cref="BlockEntityKind.Door"/>/<see cref="BlockEntityKind.Container"/> cells.</summary>
     internal void SyncBuiltStructures(BuildPieceSet? pieces, BlockEntityIndex? blockEntities)
     {
@@ -371,6 +442,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                     expectedDoors.Add(id);
                     if (!doorsById.ContainsKey(id))
                     {
+                        if (!savedDoorOpen.ContainsKey(id) && entity.State != 0)
+                            savedDoorOpen[id] = true;
                         RegisterSwingingDoor(
                             id,
                             DoorKind.BlockDoor,
@@ -409,7 +482,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     /// <summary>Syncs nearby Buried Prime tower one-way gates (<see cref="OpensFrom"/>) and loot caches (<see cref="WorldContainerKind.TowerCache"/>).</summary>
-    internal void SyncNearbyTowers(PlannedUnderground? underground, Vector3 playerWorldFeet)
+    internal void SyncNearbyTowers(
+        PlannedUnderground? underground,
+        Vector3 playerWorldFeet,
+        Func<PlannedUnderground.PlacedTower, bool>? isGateShellClosed = null)
     {
         if (underground is null || inSeparateSpace()) return;
 
@@ -420,7 +496,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             double dz = tower.CentreZ - playerWorldFeet.Z;
             if ((dx * dx) + (dz * dz) > (double)ActiveThingRadiusMetres * ActiveThingRadiusMetres) continue;
 
-            // 1. One-way tower gate onto the planned underway (#11260, docs/things.md OpensFrom).
+            // 1. One-way tower gate onto the planned underway (#11260, docs/things.md OpensFrom, R13108-7).
             if (underground.UnderwayIfPlanned(placed) is (true, TowerUnderway))
             {
                 string gateId = TowerGateId(tower.Crown.Index);
@@ -437,7 +513,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                         double minZ = cells.Min(c => c.Z) + oz, maxZ = cells.Max(c => c.Z) + oz + 1d;
                         float width = (float)Math.Max(1.2d, outward.X != 0 ? (maxZ - minZ) : (maxX - minX));
                         float height = (float)Math.Max(2.0d, maxY - minY);
+                        float shellDepth = (float)Math.Max(DefaultTowerGateShellDepthMetres, outward.X != 0 ? (maxX - minX) : (maxZ - minZ));
                         float yaw = outward.X != 0 ? MathF.PI * 0.5f : 0f;
+                        // Reconcile terrain shell vs saved door open state so one can never stay invisibly shut (R13108-7).
+                        bool shellClosed = isGateShellClosed?.Invoke(placed) ?? true;
+                        if (!savedDoorOpen.ContainsKey(gateId) && !shellClosed)
+                            savedDoorOpen[gateId] = true;
                         // OpensFrom side is in unrotated door frame: invert yaw to map world inside normal into local frame.
                         Vector3 worldInside = Vector3.Normalize(new Vector3(-outward.X, 0f, -outward.Z));
                         Vector3 localInside = Vector3.Transform(worldInside, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -yaw));
@@ -451,7 +532,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                             width,
                             height,
                             oneWayInsideNormal: localInside,
-                            tower: placed);
+                            tower: placed,
+                            shellDepth: shellDepth);
+                        if (savedDoorOpen.TryGetValue(gateId, out bool savedOpen) && savedOpen && shellClosed)
+                            onTowerGateOpened?.Invoke(placed);
                     }
                 }
             }
@@ -562,11 +646,18 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         Vector3 aheadLocal = handsLocal + (flatForward * DropForwardMetres);
         Vector3 chosenLocal = barriers.Stops(Reaching.Hand, handsLocal, aheadLocal) ? handsLocal : aheadLocal;
 
+        // Cast straight down from hand height in the active SpatialSession so underground caves, roofs, buried towers,
+        // and separate-space ledges settle onto the actual floor underneath rather than the overworld roof above (R13108-4).
+        // When no resident collision is loaded yet, defer settlement until Update sees real ground.
+        float? supportLocalY = barriers.CastSupportDown(chosenLocal, DropSupportSearchMetres);
+        bool pendingSettle = supportLocalY is null;
+        float settledLocalY = supportLocalY ?? feetLocal.Y;
+
         double wx = separate ? chosenLocal.X : chosenLocal.X + frame.Origin.X;
         double wz = separate ? chosenLocal.Z : chosenLocal.Z + frame.Origin.Z;
-        double wy = separate ? playerWorldFeet.Y : groundAt(wx, wz);
+        double wy = separate ? settledLocalY : settledLocalY + frame.Origin.Y;
 
-        TrackedContainer? mergeTarget = FindNearbyGroundBag(wx, wy, wz, BagMergeRadiusMetres, separate);
+        TrackedContainer? mergeTarget = FindNearbyGroundBag(handsLocal, wx, wy, wz, BagMergeRadiusMetres, separate);
         if (mergeTarget is not null)
         {
             AddItemToContainer(mergeTarget, item, count);
@@ -580,7 +671,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         if (!separate) EnforceGroundBagCap();
         string id = separate ? $"sepbag:{nextBagSequence++}" : $"bag:{nextBagSequence++}";
-        CreateContainerThing(
+        TrackedContainer created = CreateContainerThing(
             id,
             WorldContainerKind.GroundBag,
             wx,
@@ -590,6 +681,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             opened: true,
             [new SavedWorldItem(item.Code, count)],
             ephemeral: separate);
+        created.PendingSettle = pendingSettle;
         if (!separate)
         {
             dirty = true;
@@ -621,8 +713,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (keyRefusal is not null && string.IsNullOrEmpty(lastOutcome))
             lastOutcome = keyRefusal.Why;
 
-        // Unaimed fallback (e.g. stepping ashore while seated aboard a boat without having to look down at the hull).
-        if (!actedInStep && isDown && !wasUseDown && pointing.At is null && unaimedFallback is DynamicWorldThing fallback)
+        // Unaimed fallback (seated boat dismount skips barrier check; dungeon entrance/exit obeys barriers & reach, R13108-6).
+        if (!actedInStep && isDown && !wasUseDown && pointing.At is null && TryGetUsableFallback(eyeLocal) is DynamicWorldThing fallback)
         {
             actedInStep = true;
             lastOutcome = fallback.Run();
@@ -653,7 +745,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             return (true, lastOutcome);
         }
 
-        if (unaimedFallback is DynamicWorldThing fallback)
+        if (TryGetUsableFallback(eyeLocal) is DynamicWorldThing fallback)
         {
             string? outcome = fallback.Run();
             RefreshPrompt();
@@ -673,8 +765,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         float width,
         float height,
         Vector3 localInsideNormal,
-        PlannedUnderground.PlacedTower? tower = null) =>
-        RegisterSwingingDoor(id, DoorKind.TowerGate, worldX, worldY, worldZ, yawRadians, width, height, localInsideNormal, tower);
+        PlannedUnderground.PlacedTower? tower = null,
+        float shellDepth = DefaultTowerGateShellDepthMetres) =>
+        RegisterSwingingDoor(id, DoorKind.TowerGate, worldX, worldY, worldZ, yawRadians, width, height, localInsideNormal, tower, shellDepth);
 
     /// <summary>Refreshes <see cref="Pointing"/> and <see cref="CurrentPrompt"/> without advancing a key press (e.g. for HUD display).</summary>
     internal void RefreshGaze(Vector3 eyeLocal, Vector3 forward)
@@ -745,7 +838,6 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         {
             foreach (TrackedDoor door in doorsById.Values)
             {
-                if (door.Kind == DoorKind.TowerGate) continue; // Tower gates use their voxel shell while shut.
                 float swingAngle = door.Openable.Far * (MathF.PI * 0.5f);
                 float halfWidth = door.Width * 0.5f;
                 Quaternion baseRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, door.YawRadians);
@@ -753,10 +845,22 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 // Hinge stands at the left edge (-halfWidth, 0, 0) in the door's frame.
                 Vector3 hingeLocal = centreLocal + Vector3.Transform(new Vector3(-halfWidth, 0f, 0f), baseRot);
                 Quaternion leafRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, door.YawRadians - swingAngle);
-                DrawnWorldThingKind kind = door.Kind == DoorKind.PieceDoor
-                    ? DrawnWorldThingKind.PieceDoorLeaf
-                    : DrawnWorldThingKind.BlockDoorLeaf;
-                drawnBuffer.Add(new DrawnWorldThing(kind, hingeLocal, leafRot));
+                if (door.Kind == DoorKind.TowerGate)
+                {
+                    // Tower gate leaves render and visibly swing open with the single open transition (R13108-7).
+                    drawnBuffer.Add(new DrawnWorldThing(
+                        DrawnWorldThingKind.TowerGateLeaf,
+                        hingeLocal,
+                        leafRot,
+                        new Vector3(door.Width, door.Height, 1f)));
+                }
+                else
+                {
+                    DrawnWorldThingKind kind = door.Kind == DoorKind.PieceDoor
+                        ? DrawnWorldThingKind.PieceDoorLeaf
+                        : DrawnWorldThingKind.BlockDoorLeaf;
+                    drawnBuffer.Add(new DrawnWorldThing(kind, hingeLocal, leafRot));
+                }
             }
         }
 
@@ -857,6 +961,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 dirty = true;
                 if (door.Tower is not null)
                     onTowerGateOpened?.Invoke(door.Tower);
+                SaveNow();
                 lastOutcome = TowerGates.GateOpenedMessage;
                 onNotice?.Invoke(lastOutcome);
             }
@@ -967,7 +1072,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 ThingId: listThingId,
                 Action: ActionFor(listThingId, chosen.Verb.Name),
                 Label: chosen.Words,
-                Detail: "Choose action",
+                Detail: "Wheel / Arrows / D-pad: choose · Release to act",
                 Refusal: chosen.WhyNot,
                 ShowingList: true,
                 Choices: choices,
@@ -991,7 +1096,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             return;
         }
 
-        if (unaimedFallback is DynamicWorldThing fallback)
+        Vector3 eyeLocal = lastPlayerFeetLocal + (Vector3.UnitY * PlayerEyeToFeetMetres);
+        if (TryGetUsableFallback(eyeLocal) is DynamicWorldThing fallback)
         {
             CurrentPrompt = new ThingsPromptSnapshot(
                 ThingId: fallback.Id,
@@ -1006,6 +1112,20 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
 
         CurrentPrompt = null;
+    }
+
+    private DynamicWorldThing? TryGetUsableFallback(Vector3 eyeLocal)
+    {
+        if (unaimedFallback is not DynamicWorldThing fallback)
+            return null;
+        if (fallback.SkipBarrierCheck)
+            return fallback;
+        float reach = MathF.Max(0.5f, fallback.ReachMetres);
+        if (Vector3.DistanceSquared(eyeLocal, fallback.LocalPosition) > reach * reach)
+            return null;
+        if (barriers.Stops(Reaching.Hand, eyeLocal, fallback.LocalPosition))
+            return null;
+        return fallback;
     }
 
     private string ActionFor(string thingId, string verbName)
@@ -1042,11 +1162,17 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         float width,
         float height,
         Vector3? oneWayInsideNormal,
-        PlannedUnderground.PlacedTower? tower)
+        PlannedUnderground.PlacedTower? tower,
+        float shellDepth = 0f)
     {
         bool beginsOpen = savedDoorOpen.TryGetValue(id, out bool saved) && saved;
         EnsureSessionBound();
-        Vector3 half = new(width * 0.5f, height * 0.5f, DoorwayCollisionHalfThickness);
+        // Tower gates wrap the solid masonry shell with slight face protrusion so straight picks target the gate face
+        // before hitting the shell stone (R13108-7).
+        float halfThickness = kind == DoorKind.TowerGate
+            ? MathF.Max(DoorwayCollisionHalfThickness, (MathF.Max(DefaultTowerGateShellDepthMetres, shellDepth) * 0.5f) + TowerGateFaceProtrusionMetres)
+            : DoorwayCollisionHalfThickness;
+        Vector3 half = new(width * 0.5f, height * 0.5f, halfThickness);
         Shape closedShape = new(new Extent(-half, half)) { Reach = kind == DoorKind.TowerGate ? TowerGateReachMetres : DefaultReachMetres };
         Shape openShape = closedShape.Swung(new Vector3(-width * 0.5f, 0f, 0f), right: true);
 
@@ -1301,7 +1427,26 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (markDirty) dirty = true;
     }
 
-    private TrackedContainer? FindNearbyGroundBag(double wx, double wy, double wz, float radiusMetres, bool ephemeral)
+    private void SettleDeferredGroundBags()
+    {
+        bool separate = inSeparateSpace();
+        foreach (TrackedContainer entry in containersById.Values)
+        {
+            if (!entry.PendingSettle || entry.Kind != WorldContainerKind.GroundBag || entry.Ephemeral != separate)
+                continue;
+            Vector3 currentLocal = WorldToLocal(entry.WorldX, entry.WorldY, entry.WorldZ);
+            float? supportLocalY = barriers.CastSupportDown(currentLocal + (Vector3.UnitY * DropHandsHeightMetres), DropSupportSearchMetres);
+            if (supportLocalY is not float hitY)
+                continue;
+
+            entry.WorldY = separate ? hitY : hitY + frame.Origin.Y;
+            entry.PendingSettle = false;
+            MoveThingToWorld(entry.Id, separate ? SeparatePlaceName : PlaceName, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians);
+            if (!separate) dirty = true;
+        }
+    }
+
+    private TrackedContainer? FindNearbyGroundBag(Vector3 dropOriginLocal, double wx, double wy, double wz, float radiusMetres, bool ephemeral)
     {
         (int cx, int cz) = SquareOf(wx, wz);
         double radiusSq = (double)radiusMetres * radiusMetres;
@@ -1317,8 +1462,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                     double dx = candidate.WorldX - wx;
                     double dy = candidate.WorldY - wy;
                     double dz = candidate.WorldZ - wz;
-                    if ((dx * dx) + (dy * dy) + (dz * dz) <= radiusSq)
-                        return candidate;
+                    if (Math.Abs(dy) > BagMergeMaxVerticalMetres) continue;
+                    if ((dx * dx) + (dy * dy) + (dz * dz) > radiusSq) continue;
+                    // Never merge across a wall, floor, or shut door leaf (R13108-4).
+                    Vector3 candidateLocal = WorldToLocal(candidate.WorldX, candidate.WorldY, candidate.WorldZ) + (Vector3.UnitY * BagMergeTargetLiftMetres);
+                    if (barriers.Stops(Reaching.Hand, dropOriginLocal, candidateLocal)) continue;
+                    return candidate;
                 }
             }
         }
@@ -1358,10 +1507,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         foreach (string id in doorsById.Keys.ToArray()) things.Remove(id);
         foreach (string id in containersById.Keys.ToArray()) things.Remove(id);
         foreach (string id in dynamicHandlers.Keys.ToArray()) things.Remove(id);
+        foreach ((ActorId id, _) in syncedOccupants.Values) roster.Remove(id, "reset");
         doorsById.Clear();
         containersById.Clear();
         containersBySquare.Clear();
         dynamicHandlers.Clear();
+        syncedOccupants.Clear();
     }
 
     private List<SavedWorldItem> SnapshotItems(TrackedContainer entry)
@@ -1466,10 +1617,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         internal string Id { get; } = id;
         internal WorldContainerKind Kind { get; } = kind;
         internal double WorldX { get; } = worldX;
-        internal double WorldY { get; } = worldY;
+        internal double WorldY { get; set; } = worldY;
         internal double WorldZ { get; } = worldZ;
         internal float YawRadians { get; } = yawRadians;
         internal bool Opened { get; set; } = opened;
+        internal bool PendingSettle { get; set; }
         internal Container Container { get; } = container;
         internal bool Ephemeral { get; } = ephemeral;
         internal ulong TowerCacheSeed { get; set; }

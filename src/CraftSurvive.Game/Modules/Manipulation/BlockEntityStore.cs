@@ -71,7 +71,9 @@ internal sealed class BlockEntityStore : IProductModule
         droppedAtRestore = 0;
         if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: BlockEntityRecord[] saved })
         {
-            standing = [.. saved.Where(record => terrain.MaterialAt(record.Cell) != TerrainConstants.EmptyMaterial)];
+            // Doors occupy an open doorway cell whose swinging leaf and barrier own solidity (R13108-5);
+            // all other block entities require a solid block standing in their cell.
+            standing = [.. saved.Where(record => record.Kind == BlockEntityKind.Door || terrain.MaterialAt(record.Cell) != TerrainConstants.EmptyMaterial)];
             droppedAtRestore = saved.Length - standing.Length;
         }
 
