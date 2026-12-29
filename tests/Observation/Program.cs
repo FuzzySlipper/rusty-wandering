@@ -171,6 +171,11 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.That(pages.Select(p => p.Name).SequenceEqual(["overlays", "observe", "starts", "saving", "slow", "blows"]),
         $"developer pages keep expected tab order ({string.Join(", ", pages.Select(p => p.Name))})");
 
+    IReadOnlyList<DeveloperPage> withGoods = WanderingDeveloperPages.CreatePages(
+        host, timings, () => snapshot, () => sampleFighting.Log, () => "Purse: 2 silver 6 copper");
+    Check.Equal(7, withGoods.Count, "WanderingDeveloperPages adds Goods & Trade page when supplied (#13113)");
+    Check.Equal("goods", withGoods[^1].Name, "Goods & Trade developer page uses slug 'goods' (#13113)");
+
     BlowsDebugModule blowsDebug = new(() => sampleFighting.Log);
     Check.That(blowsDebug.List().Succeeded, "blows.list succeeds cleanly (#13109)");
     Check.That(blowsDebug.Data().Succeeded, "blows.data returns JSON cleanly (#13109)");
@@ -205,6 +210,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         typeof(OverlaysDebugModule),
         typeof(SlowDebugModule),
         typeof(BlowsDebugModule),
+        typeof(CraftSurvive.Game.Modules.Trading.TradeDebugModule),
     })
     {
         foreach (MethodInfo method in moduleType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
@@ -248,6 +254,17 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         JsonElement lines = pageDoc.RootElement.GetProperty("lines");
         Check.That(lines.GetArrayLength() > 0, $"page '{pageName}' renders non-empty developer lines");
         allEmittedCommands.AddRange(ExtractPageCommands(lines));
+    }
+
+    // Verify Goods & Trade developer page emits valid registered TradeDebugModule commands (#13113).
+    WorldsMenuDebugModule goodsMenuDebug = new(() => withGoods);
+    DebugCommandResult goodsRes = goodsMenuDebug.Data("goods");
+    Check.That(goodsRes.Succeeded, "menu.data 'goods' succeeds (#13113)");
+    using (JsonDocument goodsDoc = JsonDocument.Parse(goodsRes.Message))
+    {
+        JsonElement goodsLines = goodsDoc.RootElement.GetProperty("lines");
+        Check.That(goodsLines.GetArrayLength() > 0, "Goods & Trade page renders non-empty lines (#13113)");
+        allEmittedCommands.AddRange(ExtractPageCommands(goodsLines));
     }
 
     // Verify R13098-2 (active debug room buttons) and R13098-3 (Observe Inspect town argument) and exact command arity across every page.

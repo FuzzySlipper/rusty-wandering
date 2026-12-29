@@ -14,6 +14,8 @@ using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -127,6 +129,10 @@ host.Call(engine =>
     PlayerActionModule actions = new(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame,
         combat: null, engine: engine, store: store, saveIdentity: terrain.SaveIdentity);
 
+    double tradeHours = 8.0d;
+    WanderingTradeModule trade = new(engine, store, terrain.SaveIdentity, holdings, () => tradeHours);
+    trade.OnTradeMutated = inventory.RefreshAfterExternalTransfer;
+
     WanderingPackScreen screen = new(
         engine.Spatial,
         () => player.Session,
@@ -135,7 +141,8 @@ host.Call(engine =>
         actions,
         worldThings,
         isSledNear: () => sledNear,
-        playerWorldFeet: () => playerFeet);
+        playerWorldFeet: () => playerFeet,
+        trade: trade);
 
     terrain.Start();
     player.Start();
@@ -143,6 +150,7 @@ host.Call(engine =>
     survival.Start();
     discovery.Start();
     inventory.Start();
+    trade.Start();
     worldThings.Start();
 
     string WritePackJson()
@@ -518,10 +526,73 @@ host.Call(engine =>
             "9.5 PackPage projects non-empty picture URL for open container / sled item (torch.png)");
         Check(fullHotbarPicJson.Contains("pictures/", StringComparison.Ordinal),
             "9.6 HotbarPage projects non-empty picture URL for hotbar item slot");
+
+        // =========================================================================
+        // 10. Bucket B5 (#13113): Two-sided Pack & Shop counter transfers, pricing, and stolen-mark preservation
+        // =========================================================================
+        Settlement syntheticPort = new("Port Lee", SettlementKind.Port, 0, 0, 0, SettlementReason.Mouth, 1)
+        {
+            Capital = true,
+            Walked = true,
+            Ground = TownGround.Stood(SettlementKind.Port, "town:Port Lee", 0, 0, 1, 0, 10d),
+        };
+        TownSite portSite = new(
+            syntheticPort,
+            new TownPlan("test-port", 2, 2, [], BlockSide.South, 0, new Dictionary<(int, int, string), string>())
+            {
+                Kind = SettlementKind.Port,
+                Wealth = Wealth.Rich,
+                Fortune = Fortune.Thriving,
+            },
+            new TownFrame(0, 10, 0, 1, 0),
+            "port",
+            new Dictionary<string, string>
+            {
+                [TradeCatalog.ProvisionerService] = "Harbour Stores",
+                [TradeCatalog.GoodsService] = "The Net Loft",
+            },
+            []);
+
+        trade.SetPurseCoins(crowns: 1UL, silvers: 0UL, coppers: 0UL);
+        Check(screen.OpenShop(portSite, TradeCatalog.ProvisionerService) is null, "10.1 OpenShop opens town counter beside Pack");
+        string shopJson = WritePackJson();
+        Check(shopJson.Contains("Harbour Stores", StringComparison.Ordinal) && shopJson.Contains("Counter", StringComparison.Ordinal),
+            "10.2 PackPage projects counter title on left side");
+        Check(shopJson.Contains("Till ", StringComparison.Ordinal) && shopJson.Contains("Purse ", StringComparison.Ordinal),
+            "10.3 PackPage projects Till and Purse balances in header");
+        Check(shopJson.Contains("Buy ", StringComparison.Ordinal) && shopJson.Contains("Sell ", StringComparison.Ordinal),
+            "10.4 PackPage projects Buy prices on counter and Sell prices on pack");
+
+        // Buy 1 item from the counter side through shared PackScreen (Pick -> Switch side -> Put/Take).
+        ulong purseBeforeBuy = trade.PurseCopper;
+        int packItemsBeforeBuy = holdings.Held().Sum(s => s.Count);
+        screen.Search.Turn(); // move cursor to open shop side if on own
+        if (screen.Search.OnOwn) screen.Search.Turn();
+        Check(!screen.Search.OnOwn && screen.Search.Line is not null, "10.5 Cursor lands on counter stock line");
+        string? buyRefusal = screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+        Check(buyRefusal is null,
+            $"10.6 Taking from counter executes atomic Buy through WanderingTradeModule (refusal={buyRefusal ?? "none"}, lastSaid={screen.LastSaid}, packLoad={holdings.PackLoad}, purse={trade.PurseCopper}, many={screen.Search.Many})");
+        Check(trade.PurseCopper < purseBeforeBuy && holdings.Held().Sum(s => s.Count) > packItemsBeforeBuy,
+            $"10.7 Buy deducted purse ({purseBeforeBuy} -> {trade.PurseCopper}) and delivered goods to pack");
+
+        // Stealing marks goods "Not yours", keeps mark across pack slot move, and refuses sale onto counter.
+        TradeOutcome stolen = trade.Steal(portSite, TradeCatalog.GoodsService, ItemCatalog.Bandage, 2);
+        Check(stolen.Succeeded, "10.8 Steal adds marked bandages to pack");
+        int stolenSlot = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
+        int emptyDest = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+        string movedOutcome = inventory.Move(stolenSlot, emptyDest, 0);
+        Check(movedOutcome.StartsWith("moved ", StringComparison.Ordinal), $"10.9 Moving stolen stack to empty slot succeeds ({movedOutcome})");
+        Check(!trade.IsPackSlotNotYours(stolenSlot) && trade.IsPackSlotNotYours(emptyDest),
+            "10.10 Ownership mark moves with the stolen stack (no slot-move laundering)");
+        Check(screen.OpenShop(portSite, TradeCatalog.GoodsService) is null, "10.11 Reopen Goods counter");
+        string stolenPackJson = WritePackJson();
+        Check(stolenPackJson.Contains("Not yours", StringComparison.Ordinal),
+            "10.12 PackPage shows 'Not yours' ownership warning on stolen pack stack");
     }
     finally
     {
         screen.Dispose();
+        trade.Dispose();
         actions.Dispose();
         worldThings.Dispose();
         inventory.Dispose();

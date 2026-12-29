@@ -368,6 +368,11 @@ internal static class ProductIds
 
     internal const ulong BlastChargeBreakableLimit = 0x400UL;
 
+    /// <summary>Player coin purse and town shop shelf/till <c>InventoryStore</c> owner ids (#13113), disjoint from <c>WorldThingsModule</c>'s entity store.</summary>
+    internal const ulong TradePurseContainer = 0xC_0000UL;
+
+    internal const ulong TradeShopContainerBase = 0xC_0010UL;
+
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;
 }

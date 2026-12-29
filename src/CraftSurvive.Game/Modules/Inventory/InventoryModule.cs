@@ -276,9 +276,34 @@ internal sealed class InventoryModule : IProductModule
             return Refuse($"move refused: {why}");
         }
 
+        // Preserve ownership marks across pack slot moves and prevent merging stolen with honest stacks (#13113).
+        StackPlace fromPlace = new(holdings.Pack.Owner, InventorySlots.Stack(from));
+        StackPlace toPlace = new(holdings.Pack.Owner, InventorySlots.Stack(to));
+        Mark fromMark = holdings.Marks.Of(fromPlace);
+        Mark toMark = holdings.Marks.Of(toPlace);
+        SlotContents? targetBefore = held.FirstOrDefault(contents => contents.Slot == to) is { Count: > 0 } occTo ? occTo : null;
+        bool mergingSameKind = targetBefore is SlotContents existingTo && plan.Taken.Count == 1 && existingTo.Item == plan.Taken[0].Item;
+        if (mergingSameKind && !Equals(fromMark, toMark))
+        {
+            return Refuse("move refused: goods with different owners cannot be stacked together");
+        }
+
         if (Apply(plan.Taken, plan.Given) is string failed)
         {
             return Refuse($"move refused: {failed}");
+        }
+
+        if (plan.Taken.Count == 2)
+        {
+            // Whole-stack swap: swap ownership marks between the two slots.
+            holdings.Marks.Set(toPlace, fromMark);
+            holdings.Marks.Set(fromPlace, toMark);
+        }
+        else if (fromMark != Mark.None)
+        {
+            holdings.Marks.Set(toPlace, fromMark);
+            bool sourceEmptied = !Held().Any(s => s.Slot == from && s.Count > 0);
+            holdings.Marks.Set(fromPlace, sourceEmptied ? Mark.None : fromMark);
         }
 
         last = $"moved {plan.Given[0].Count} {plan.Given[0].Item.Id} to slot {plan.Given[0].Slot}";
@@ -489,19 +514,32 @@ internal sealed class InventoryModule : IProductModule
         int start = Math.Clamp(fromSlot, 0, InventorySlots.Count);
         IReadOnlyList<SlotContents> held = Held();
         List<SlotContents> sorted = [];
-        foreach (SlotContents slot in held)
-        {
-            if (slot.Slot < start) sorted.Add(slot);
-        }
-
-        List<SlotContents> tail = [];
+        Dictionary<int, Mark> preservedMarks = [];
+        List<(SlotContents Contents, Mark Mark)> markedTail = [];
         Dictionary<CatalogItem, int> totals = [];
+
         foreach (SlotContents slot in held)
         {
-            if (slot.Slot < start || slot.Count <= 0) continue;
+            if (slot.Count <= 0) continue;
+            Mark mark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(slot.Slot)));
+            if (slot.Slot < start)
+            {
+                sorted.Add(slot);
+                if (mark != Mark.None) preservedMarks[slot.Slot] = mark;
+                continue;
+            }
+
+            if (mark != Mark.None)
+            {
+                // Keep marked/unowned stacks separate so sorting never merges stolen goods into honest stacks (#13113).
+                markedTail.Add((slot, mark));
+                continue;
+            }
+
             totals[slot.Item] = totals.TryGetValue(slot.Item, out int existing) ? existing + slot.Count : slot.Count;
         }
 
+        List<SlotContents> tail = [];
         int cursor = start;
         foreach (KeyValuePair<CatalogItem, int> entry in totals.OrderBy(kv => SortCategoryOrder(kv.Key.Use)).ThenBy(kv => kv.Key.Code))
         {
@@ -515,8 +553,18 @@ internal sealed class InventoryModule : IProductModule
             }
         }
 
+        foreach ((SlotContents marked, Mark mark) in markedTail
+            .OrderBy(m => SortCategoryOrder(m.Contents.Item.Use))
+            .ThenBy(m => m.Contents.Item.Code))
+        {
+            if (cursor >= InventorySlots.Count) break;
+            tail.Add(new SlotContents(cursor, marked.Item, marked.Count));
+            preservedMarks[cursor] = mark;
+            cursor++;
+        }
+
         sorted.AddRange(tail);
-        if (CommitPackLayout(sorted, "sorted pack") is string failed)
+        if (CommitPackLayout(sorted, "sorted pack", preservedMarks) is string failed)
             return Refuse($"sort refused: {failed}");
         return last;
     }
@@ -524,9 +572,12 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>
     /// Atomically commits a full 36-slot pack arrangement (e.g. from <see cref="WanderingPackScreen"/> same-side
     /// arrange, hotbar swap, or sort, #13110). Verifies total item counts match <see cref="Holdings.Held"/> before
-    /// touching the container so no item can be created or lost.
+    /// touching the container so no item can be created or lost, and re-applies any <paramref name="slotMarks"/> (#13113).
     /// </summary>
-    internal string? CommitPackLayout(IReadOnlyList<SlotContents> layout, string outcome)
+    internal string? CommitPackLayout(
+        IReadOnlyList<SlotContents> layout,
+        string outcome,
+        IReadOnlyDictionary<int, Mark>? slotMarks = null)
     {
         Dictionary<CatalogItem, int> expected = [];
         foreach (SlotContents slot in Held())
@@ -560,6 +611,12 @@ internal sealed class InventoryModule : IProductModule
         });
         if (failed is not null)
             return failed;
+
+        for (int s = 0; s < InventorySlots.Count; s++)
+        {
+            Mark nextMark = slotMarks is not null && slotMarks.TryGetValue(s, out Mark found) ? found : Mark.None;
+            holdings.Marks.Set(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(s)), nextMark);
+        }
 
         last = outcome;
         Publish();

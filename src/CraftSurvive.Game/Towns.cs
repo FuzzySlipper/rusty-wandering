@@ -6,6 +6,7 @@ using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -295,11 +296,24 @@ public sealed partial class CraftSurviveProduct
                     .Replace("{wet}", Change(before.wet, survival.State.Wetness * 100), StringComparison.Ordinal)
                     .Replace("{chill}", Change(before.chill, survival.State.Chill * 100), StringComparison.Ordinal));
             }
+            case "trade" when town.Site is TownSite tradeSite:
+            {
+                string tradeService = request.Service;
+                town.Back();
+                if (packScreen.OpenShop(tradeSite, tradeService, () => ResolveServiceKeeper(tradeSite, tradeService) is not null) is null)
+                {
+                    RequestScreenOpen("pack");
+                    return new(true, "");
+                }
+
+                return new(false, packScreen.LastSaid);
+            }
             case "resupply" when ItemCatalog.TryFind(choice.Item, out CatalogItem item):
             {
                 int before = inventory.Count(item);
                 int wanted = Math.Max(0, choice.Allotment - before);
-                int taken = wanted > 0 ? inventory.Receive(item, wanted) : 0;
+                // Route free town road allotments through RustyWorlds.Handling.Deal (docs/goods.md, #13113).
+                int taken = wanted > 0 ? trade.GrantFreeAllotment(item, wanted) : 0;
                 holdings.SaveIfUnsaved();
                 autosave?.Ask(Modules.World.ExpeditionAutosave.Town);
                 if (taken == 0) return new(false, said["pack-full"]);
@@ -533,5 +547,71 @@ public sealed partial class CraftSurviveProduct
         }
 
         return handled;
+    }
+
+    // --- Trade debug commands (#13113) ---
+
+    private string TradePurseReadout() => worldBuilt ? trade.Readout() : "no world";
+
+    private TownSite? TradeSiteNow() => !worldBuilt ? null : (town.Site ?? townPresence?.Site ?? NearestTown());
+
+    private string TradeShopReadout(string service)
+    {
+        if (TradeSiteNow() is not TownSite site) return "no town stands near";
+        if (!trade.TryGetShopInfo(site, service, out ShopCounterInfo info))
+            return $"'{service}' is not a trading counter (provisioner|butcher|goods).";
+        string stock = string.Join(", ", info.Items.Select(i => $"{i.Item.Id}:{i.Count}"));
+        return $"{info.ShopKey} '{info.PlaceName}' till={FrontierCurrency.Format(info.TillCopper)} ({info.TillCopper} copper) stock=[{stock}]";
+    }
+
+    private string TradePriceReadout(string service, string itemId, long count)
+    {
+        if (TradeSiteNow() is not TownSite site) return "no town stands near";
+        if (!TradeCatalog.IsShopService(service)) return $"'{service}' is not a trading counter (provisioner|butcher|goods).";
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
+        int qty = (int)Math.Clamp(count, 1L, 99L);
+        RustyWorlds.Trading.Price buy = TradeCatalog.BuyPrice(item, qty, site, service);
+        RustyWorlds.Trading.Price sell = TradeCatalog.SellPrice(item, qty, site, service);
+        return $"{site.Name}/{service} {qty}x {item.Id}: buy={FrontierCurrency.Format(buy.Total)} ({buy}) | sell={FrontierCurrency.Format(sell.Total)} ({sell})";
+    }
+
+    private string TradeBuyCommand(string service, string itemId, long count)
+    {
+        if (TradeSiteNow() is not TownSite site) return "no town stands near";
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
+        TradeOutcome result = trade.Buy(site, service, item, (int)Math.Clamp(count, 1L, 99L));
+        return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
+    }
+
+    private string TradeSellCommand(string service, string itemId, long count)
+    {
+        if (TradeSiteNow() is not TownSite site) return "no town stands near";
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
+        TradeOutcome result = trade.Sell(site, service, item, (int)Math.Clamp(count, 1L, 99L));
+        return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
+    }
+
+    private string TradeSwapCommand(string service, string buyId, long buyCount, string offerId, long offerCount)
+    {
+        if (TradeSiteNow() is not TownSite site) return "no town stands near";
+        if (!ItemCatalog.TryFind(buyId, out CatalogItem buyItem)) return $"unknown item '{buyId}'";
+        if (!ItemCatalog.TryFind(offerId, out CatalogItem offerItem)) return $"unknown item '{offerId}'";
+        TradeOutcome result = trade.Swap(site, service, buyItem, (int)Math.Clamp(buyCount, 1L, 99L), offerItem, (int)Math.Clamp(offerCount, 1L, 99L));
+        return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
+    }
+
+    private string TradeStealCommand(string service, string itemId, long count)
+    {
+        if (TradeSiteNow() is not TownSite site) return "no town stands near";
+        if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
+        TradeOutcome result = trade.Steal(site, service, item, (int)Math.Clamp(count, 1L, 99L));
+        return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message}";
+    }
+
+    private string TradeRestockCommand()
+    {
+        if (!worldBuilt) return "no world";
+        trade.SettleFlows((conditions.Time.Day + conditions.Time.DayFraction) * 24d);
+        return trade.DeveloperGoodsSummary(TradeSiteNow());
     }
 }

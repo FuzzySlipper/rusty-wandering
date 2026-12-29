@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
@@ -45,6 +47,7 @@ internal sealed class WanderingPackScreen :
     internal const string SledThingId = "sled";
     internal const string WorldContainerReadOnlyId = "container-ro";
     internal const string WorldContainerWritableId = "container-rw";
+    internal const string ShopCounterThingId = "shop-counter";
     internal const int PackColumns = InventorySlots.HotbarSlots;
     internal const int PackPlaceCount = InventorySlots.Count;
 
@@ -115,6 +118,7 @@ internal sealed class WanderingPackScreen :
     private readonly InventoryModule inventory;
     private readonly PlayerActionModule actions;
     private readonly WorldThingsModule? worldThings;
+    private readonly WanderingTradeModule? trade;
     private readonly Func<bool> isSledNear;
     private readonly Func<Vector3> playerWorldFeet;
     private readonly Func<bool> onController;
@@ -128,6 +132,7 @@ internal sealed class WanderingPackScreen :
     private readonly Container mirrorSled;
     private readonly Container mirrorWorldReadOnly;
     private readonly Container mirrorWorldWritable;
+    private readonly Container mirrorShopCounter;
     private readonly PackLayout packLayout;
 
     private readonly Ledger<object, object> ledger;
@@ -140,6 +145,7 @@ internal sealed class WanderingPackScreen :
     private readonly HoldsThings sledHolder;
     private readonly HoldsThings worldReadOnlyHolder;
     private readonly HoldsThings worldWritableHolder;
+    private readonly HoldsThings shopCounterHolder;
     private readonly Wearing wearing;
     private readonly Gear gear;
     private readonly PackUses packUses;
@@ -170,12 +176,17 @@ internal sealed class WanderingPackScreen :
     private string? activeWorldContainerId;
     private string activeWorldContainerTitle = "Container";
     private bool activeWorldContainerTakesIn;
+    private TownSite? activeShopSite;
+    private string? activeShopService;
+    private string activeShopTitle = "Counter";
+    private Func<bool>? activeShopKeeperAtCounter;
     private string lastSaid = string.Empty;
     private bool truthMutatedInCall;
     private bool disposed;
 
     // Change-tracking watermark for zero-work idle syncs (keeps KeptPart revision steady on cursor moves).
-    private (ulong StoreRev, ulong WornRev, long HotbarRev, string? OpenId, int OpenHash) syncedWatermark = (ulong.MaxValue, ulong.MaxValue, -1L, null, 0);
+    private (ulong StoreRev, ulong WornRev, long HotbarRev, int StolenCount, ulong PurseCopper, string? OpenId, int OpenHash) syncedWatermark =
+        (ulong.MaxValue, ulong.MaxValue, -1L, -1, ulong.MaxValue, null, 0);
 
     internal WanderingPackScreen(
         ISpatialService spatial,
@@ -188,7 +199,8 @@ internal sealed class WanderingPackScreen :
         Func<Vector3> playerWorldFeet,
         Func<bool>? onController = null,
         Func<int, string>? hotbarKeyLabel = null,
-        Action? onChanged = null)
+        Action? onChanged = null,
+        WanderingTradeModule? trade = null)
     {
         this.spatial = spatial ?? throw new ArgumentNullException(nameof(spatial));
         this.currentSession = currentSession ?? throw new ArgumentNullException(nameof(currentSession));
@@ -196,6 +208,7 @@ internal sealed class WanderingPackScreen :
         this.inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         this.actions = actions ?? throw new ArgumentNullException(nameof(actions));
         this.worldThings = worldThings;
+        this.trade = trade;
         this.isSledNear = isSledNear ?? throw new ArgumentNullException(nameof(isSledNear));
         this.playerWorldFeet = playerWorldFeet ?? throw new ArgumentNullException(nameof(playerWorldFeet));
         this.onController = onController ?? (() => false);
@@ -209,10 +222,12 @@ internal sealed class WanderingPackScreen :
         EntityId sledOwner = screenStore.Create();
         EntityId worldRoOwner = screenStore.Create();
         EntityId worldRwOwner = screenStore.Create();
+        EntityId shopOwner = screenStore.Create();
         mirrorPack = new MirrorPackContainer(packOwner);
         mirrorSled = new Container(sledOwner);
         mirrorWorldReadOnly = new Container(worldRoOwner);
         mirrorWorldWritable = new Container(worldRwOwner);
+        mirrorShopCounter = new Container(shopOwner);
         packLayout = new PackLayout(PackColumns, PackPlaceCount) { SortsFrom = InventorySlots.HotbarSlots };
 
         ledger = new Ledger<object, object>(this);
@@ -262,11 +277,19 @@ internal sealed class WanderingPackScreen :
             TakesIn = true,
             KnownAtOnce = true,
         };
+        shopCounterHolder = new HoldsThings(screenContents)
+        {
+            Look = new Use(SearchVerb, "Browse counter"),
+            IsList = true,
+            TakesIn = true,
+            KnownAtOnce = true,
+        };
 
         Spot atOrigin = new(ScreenPlace, Vector3.Zero);
         screenThings.Add(SledThingId, in atOrigin, SideThingShape, actor => actor.Give(sledHolder));
         screenThings.Add(WorldContainerReadOnlyId, in atOrigin, SideThingShape, actor => actor.Give(worldReadOnlyHolder));
         screenThings.Add(WorldContainerWritableId, in atOrigin, SideThingShape, actor => actor.Give(worldWritableHolder));
+        screenThings.Add(ShopCounterThingId, in atOrigin, SideThingShape, actor => actor.Give(shopCounterHolder));
 
         packPage = new PackPage(this);
         hotbarPage = new HotbarPage();
@@ -281,9 +304,11 @@ internal sealed class WanderingPackScreen :
     /// <summary>True when the shared Hotbar arranging overlay is actively taking focus/keys.</summary>
     internal bool IsArrangingHotbar => arranging is { IsOpen: true };
 
-    /// <summary>Which secondary container is currently open beside the pack (<c>"sled"</c>, a world container id, or null).</summary>
+    /// <summary>Which secondary container is currently open beside the pack (<c>"sled"</c>, a world container id, a shop key, or null).</summary>
     internal string? OpenContainerId => search is not { IsOpen: true } ? null
         : search.Showing == SledThingId ? SledThingId
+        : search.Showing == ShopCounterThingId && activeShopSite is not null && activeShopService is not null
+            ? WanderingTradeModule.ShopKeyFor(activeShopSite.Key, activeShopService)
         : IsWorldContainerShowing(search.Showing) ? activeWorldContainerId
         : null;
 
@@ -308,6 +333,7 @@ internal sealed class WanderingPackScreen :
         EnsureReady();
         lastSaid = string.Empty;
         activeWorldContainerId = null;
+        ClearActiveShop();
         if (search.IsOpen && search.Showing is not null)
             search.Close();
         SyncFromTruth(force: true);
@@ -330,10 +356,48 @@ internal sealed class WanderingPackScreen :
         }
 
         activeWorldContainerId = null;
+        ClearActiveShop();
         SyncFromTruth(force: true);
         Refusal? refusal = screenUses.Begin(playerActor, SledThingId, SearchVerb.Name);
         if (refusal is not null) lastSaid = refusal.Why;
         else search.Update();
+        onChanged?.Invoke();
+        return refusal;
+    }
+
+    /// <summary>Opens the two-sided Pack screen with a town shop counter on the left side (#13113).</summary>
+    internal Refusal? OpenShop(TownSite site, string service, Func<bool>? keeperAtCounter = null)
+    {
+        EnsureReady();
+        lastSaid = string.Empty;
+        if (trade is null || !trade.TryGetShopInfo(site, service, out ShopCounterInfo info))
+        {
+            lastSaid = "That counter does not trade goods.";
+            return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+        }
+
+        if (keeperAtCounter is not null && !keeperAtCounter())
+        {
+            lastSaid = "Nobody is at the counter just now.";
+            return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+        }
+
+        activeWorldContainerId = null;
+        activeShopSite = site;
+        activeShopService = service;
+        activeShopTitle = $"{info.PlaceName} — Counter";
+        activeShopKeeperAtCounter = keeperAtCounter;
+        SyncFromTruth(force: true);
+        Refusal? refusal = screenUses.Begin(playerActor, ShopCounterThingId, SearchVerb.Name);
+        if (refusal is not null)
+        {
+            ClearActiveShop();
+            lastSaid = refusal.Why;
+        }
+        else
+        {
+            search.Update();
+        }
         onChanged?.Invoke();
         return refusal;
     }
@@ -349,6 +413,7 @@ internal sealed class WanderingPackScreen :
             return new Refusal(RefusalKind.Changed, lastSaid);
         }
 
+        ClearActiveShop();
         activeWorldContainerId = info.Id;
         activeWorldContainerTitle = info.Title;
         activeWorldContainerTakesIn = info.TakesIn;
@@ -368,11 +433,12 @@ internal sealed class WanderingPackScreen :
         return refusal;
     }
 
-    /// <summary>Closes any open secondary side (Sled or world container) while keeping the Pack open.</summary>
+    /// <summary>Closes any open secondary side (Sled, shop counter, or world container) while keeping the Pack open.</summary>
     internal void CloseOpenSide()
     {
         if (search is null) return;
         activeWorldContainerId = null;
+        ClearActiveShop();
         if (search.IsOpen && search.Showing is not null)
         {
             search.Close();
@@ -386,10 +452,19 @@ internal sealed class WanderingPackScreen :
     internal void Close()
     {
         activeWorldContainerId = null;
+        ClearActiveShop();
         lastSaid = string.Empty;
         if (arranging is { IsOpen: true }) arranging.Close();
         if (search is { IsOpen: true }) search.Close();
         onChanged?.Invoke();
+    }
+
+    private void ClearActiveShop()
+    {
+        activeShopSite = null;
+        activeShopService = null;
+        activeShopTitle = "Counter";
+        activeShopKeeperAtCounter = null;
     }
 
     /// <summary>
@@ -418,6 +493,21 @@ internal sealed class WanderingPackScreen :
                 || !worldThings.TryGetContainerInfo(activeWorldContainerId, out _))
             {
                 lastSaid = "Moved too far away.";
+                CloseOpenSide();
+                return;
+            }
+        }
+
+        if (search.Showing == ShopCounterThingId)
+        {
+            if (trade is null || activeShopSite is null || activeShopService is null)
+            {
+                CloseOpenSide();
+                return;
+            }
+            if (activeShopKeeperAtCounter is not null && !activeShopKeeperAtCounter())
+            {
+                lastSaid = "Nobody is at the counter just now.";
                 CloseOpenSide();
                 return;
             }
@@ -477,11 +567,12 @@ internal sealed class WanderingPackScreen :
                     else if (wasOpen && !search.IsOpen)
                     {
                         activeWorldContainerId = null;
+                        ClearActiveShop();
                         arranging.Close();
                     }
                     else if (!SlotsEqual(beforeSlots, SnapshotMirrorPackSlots()))
                     {
-                        CommitPackMirrorToHoldings("moved stack");
+                        CommitPackMirrorToHoldings("moved stack", beforeSlots);
                     }
                 }
                 else
@@ -516,7 +607,7 @@ internal sealed class WanderingPackScreen :
                     Dictionary<int, Asked> bindingsAfter = CaptureMirrorHotbarExplicitBindings();
                     bool bindingsChanged = !BindingsEqual(bindingsBefore, bindingsAfter);
                     if (packMoved)
-                        CommitPackMirrorToHoldings("arranged hotbar");
+                        CommitPackMirrorToHoldings("arranged hotbar", beforeSlots);
                     if (bindingsChanged)
                         actions.ApplyExplicitBindings(bindingsAfter);
                     if (packMoved || bindingsChanged)
@@ -614,7 +705,7 @@ internal sealed class WanderingPackScreen :
                 bool packMoved = !SlotsEqual(beforeSlots, SnapshotMirrorPackSlots());
                 Dictionary<int, Asked> bindingsAfter = CaptureMirrorHotbarExplicitBindings();
                 bool bindingsChanged = !BindingsEqual(bindingsBefore, bindingsAfter);
-                if (packMoved) CommitPackMirrorToHoldings("arranged hotbar");
+                if (packMoved) CommitPackMirrorToHoldings("arranged hotbar", beforeSlots);
                 if (bindingsChanged) actions.ApplyExplicitBindings(bindingsAfter);
                 if (packMoved || bindingsChanged)
                 {
@@ -680,7 +771,7 @@ internal sealed class WanderingPackScreen :
         }
         else if (!SlotsEqual(packBefore, SnapshotMirrorPackSlots()))
         {
-            CommitPackMirrorToHoldings(op == "sort" ? "sorted pack" : "moved stack");
+            CommitPackMirrorToHoldings(op == "sort" ? "sorted pack" : "moved stack", packBefore);
         }
 
         onChanged?.Invoke();
@@ -722,6 +813,7 @@ internal sealed class WanderingPackScreen :
     {
         if (own) return "Your pack";
         if (search.Showing == SledThingId) return "On the sled";
+        if (search.Showing == ShopCounterThingId) return activeShopTitle;
         if (IsWorldContainerShowing(search.Showing)) return activeWorldContainerTitle;
         return "Container";
     }
@@ -735,6 +827,47 @@ internal sealed class WanderingPackScreen :
     public string About(in SearchLine line)
     {
         CatalogItem item = ItemCatalog.Of(line.Lot.Item);
+        string baseAbout = BaseAbout(item, line.Lot.Count);
+
+        if (search.Showing == ShopCounterThingId && activeShopSite is not null && activeShopService is not null)
+        {
+            bool onShopSide = false;
+            foreach (Lot shopLot in shopCounterHolder.Lots)
+            {
+                if (shopLot.Is(line.Lot)) { onShopSide = true; break; }
+            }
+            if (onShopSide)
+            {
+                RustyWorlds.Trading.Price unitBuy = TradeCatalog.BuyPrice(item, 1, activeShopSite, activeShopService);
+                string tag = line.Lot.Count > 1
+                    ? $"Buy {FrontierCurrency.Format(unitBuy.Total)} ea"
+                    : $"Buy {FrontierCurrency.Format(unitBuy.Total)}";
+                return $"{tag} · {baseAbout}";
+            }
+
+            int slot = SlotOfMirrorLot(line.Lot);
+            if (trade is not null && InventorySlots.IsSlot(slot) && trade.IsPackSlotNotYours(slot))
+                return $"Not yours (can't sell) · {baseAbout}";
+
+            RustyWorlds.Trading.Price unitSell = TradeCatalog.SellPrice(item, 1, activeShopSite, activeShopService);
+            string sellTag = line.Lot.Count > 1
+                ? $"Sell {FrontierCurrency.Format(unitSell.Total)} ea"
+                : $"Sell {FrontierCurrency.Format(unitSell.Total)}";
+            return $"{sellTag} · {baseAbout}";
+        }
+
+        if (trade is not null && !wearing.IsWorn(line.Lot))
+        {
+            int slot = SlotOfMirrorLot(line.Lot);
+            if (InventorySlots.IsSlot(slot) && trade.IsPackSlotNotYours(slot))
+                return $"Not yours · {baseAbout}";
+        }
+
+        return baseAbout;
+    }
+
+    private static string BaseAbout(CatalogItem item, ulong count)
+    {
         if (item.Gear is GearProfile profile)
         {
             List<string> parts = [];
@@ -748,17 +881,27 @@ internal sealed class WanderingPackScreen :
 
         return item.Use switch
         {
-            ItemUse.Food => string.Create(CultureInfo.InvariantCulture, $"Food +{item.Value:0} · load {item.CarryCost * line.Lot.Count}"),
-            ItemUse.Healing => string.Create(CultureInfo.InvariantCulture, $"Heals +{item.Value:0} · load {item.CarryCost * line.Lot.Count}"),
-            ItemUse.Light => string.Create(CultureInfo.InvariantCulture, $"Light · load {item.CarryCost * line.Lot.Count}"),
-            _ => string.Create(CultureInfo.InvariantCulture, $"Load {item.CarryCost * line.Lot.Count}"),
+            ItemUse.Food => string.Create(CultureInfo.InvariantCulture, $"Food +{item.Value:0} · load {item.CarryCost * count}"),
+            ItemUse.Healing => string.Create(CultureInfo.InvariantCulture, $"Heals +{item.Value:0} · load {item.CarryCost * count}"),
+            ItemUse.Light => string.Create(CultureInfo.InvariantCulture, $"Light · load {item.CarryCost * count}"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"Load {item.CarryCost * count}"),
         };
     }
 
     public string Holds(Search _, bool own)
     {
-        if (own) return string.Create(CultureInfo.InvariantCulture, $"{holdings.PackLoad} / {ItemCatalog.CarryLimit}");
+        if (own)
+        {
+            return trade is not null
+                ? string.Create(CultureInfo.InvariantCulture, $"{holdings.PackLoad} / {ItemCatalog.CarryLimit} · {trade.PurseText}")
+                : string.Create(CultureInfo.InvariantCulture, $"{holdings.PackLoad} / {ItemCatalog.CarryLimit}");
+        }
         if (search.Showing == SledThingId) return string.Create(CultureInfo.InvariantCulture, $"{holdings.SledLoad} / {ItemCatalog.SledLimit}");
+        if (search.Showing == ShopCounterThingId && trade is not null && activeShopSite is not null && activeShopService is not null
+            && trade.TryGetShopInfo(activeShopSite, activeShopService, out ShopCounterInfo shopInfo))
+        {
+            return $"Till {FrontierCurrency.Format(shopInfo.TillCopper)} · Purse {trade.PurseText}";
+        }
         if (IsWorldContainerShowing(search.Showing) && activeWorldContainerId is not null
             && worldThings is not null && worldThings.TryGetContainerInfo(activeWorldContainerId, out WorldThingsModule.WorldContainerInfo info))
         {
@@ -953,6 +1096,7 @@ internal sealed class WanderingPackScreen :
         SledThingId => mirrorSled,
         WorldContainerReadOnlyId => mirrorWorldReadOnly,
         WorldContainerWritableId => mirrorWorldWritable,
+        ShopCounterThingId => mirrorShopCounter,
         _ => new Container(owner),
     };
     public string Write(Container container) => string.Empty;
@@ -1116,6 +1260,8 @@ internal sealed class WanderingPackScreen :
             int count = (int)Math.Clamp(search.Many, 1UL, (ulong)int.MaxValue);
             (int moved, string outcome) = openThing == SledThingId
                 ? TakeFromSled(item, count, targetSlot)
+                : openThing == ShopCounterThingId
+                    ? BuyFromShop(item, count, targetSlot)
                 : worldThings is not null && activeWorldContainerId is not null
                     ? worldThings.TransferFromContainer(activeWorldContainerId, item, count, targetSlot)
                     : (0, "It isn't there any more.");
@@ -1162,6 +1308,8 @@ internal sealed class WanderingPackScreen :
 
             (int moved, string outcome) = openThing == SledThingId
                 ? PutToSled(slot, item, count)
+                : openThing == ShopCounterThingId
+                    ? SellToShop(slot, item, count)
                 : worldThings is not null && activeWorldContainerId is not null
                     ? worldThings.TransferToContainer(activeWorldContainerId, slot, item, count)
                     : (0, "It isn't there any more.");
@@ -1188,10 +1336,32 @@ internal sealed class WanderingPackScreen :
         return (moved, outcome);
     }
 
+    private (int Moved, string Outcome) BuyFromShop(CatalogItem item, int count, int targetSlot)
+    {
+        if (trade is null || activeShopSite is null || activeShopService is null)
+            return (0, "The counter is closed.");
+        TradeOutcome result = trade.Buy(activeShopSite, activeShopService, item, count, targetSlot, activeShopKeeperAtCounter);
+        return (result.Moved, result.Message);
+    }
+
+    private (int Moved, string Outcome) SellToShop(int slot, CatalogItem item, int count)
+    {
+        if (trade is null || activeShopSite is null || activeShopService is null)
+            return (0, "The counter is closed.");
+        TradeOutcome result = trade.Sell(activeShopSite, activeShopService, item, count, slot, activeShopKeeperAtCounter);
+        return (result.Moved, result.Message);
+    }
+
     private Refusal? TakeAllFromOpenSide(string openThing)
     {
         int totalMoved = 0;
         string lastMessage = string.Empty;
+
+        if (openThing == ShopCounterThingId)
+        {
+            lastSaid = "Choose an item on the counter to buy.";
+            return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+        }
 
         if (openThing == SledThingId)
         {
@@ -1233,6 +1403,12 @@ internal sealed class WanderingPackScreen :
 
     private Refusal? PutAllToOpenSide(string openThing)
     {
+        if (openThing == ShopCounterThingId)
+        {
+            lastSaid = "Choose an item in your pack to sell.";
+            return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+        }
+
         List<SlotContents> snapshot = [.. holdings.Held()];
         if (snapshot.Count == 0)
             return new Refusal(RefusalKind.AgainstTheRules, "Your pack is empty.");
@@ -1267,6 +1443,12 @@ internal sealed class WanderingPackScreen :
 
     private Refusal? PutWornToOpenSide(string openThing, EquipmentSlot eqSlot, CatalogItem item)
     {
+        if (openThing == ShopCounterThingId)
+        {
+            lastSaid = "Choose an item on the counter to buy.";
+            return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+        }
+
         if (openThing == SledThingId)
         {
             if (holdings.SledLoad >= ItemCatalog.SledLimit)
@@ -1304,9 +1486,11 @@ internal sealed class WanderingPackScreen :
             return new Refusal(RefusalKind.AgainstTheRules, unequipOutcome);
         }
 
-        (int moved, string msg) = worldThings is not null && activeWorldContainerId is not null
-            ? worldThings.TransferToContainer(activeWorldContainerId, placedSlot, item, 1)
-            : (0, "It isn't there any more.");
+        (int moved, string msg) = openThing == ShopCounterThingId
+            ? SellToShop(placedSlot, item, 1)
+            : worldThings is not null && activeWorldContainerId is not null
+                ? worldThings.TransferToContainer(activeWorldContainerId, placedSlot, item, 1)
+                : (0, "It isn't there any more.");
         lastSaid = msg;
         if (moved <= 0)
         {
@@ -1322,10 +1506,14 @@ internal sealed class WanderingPackScreen :
     private bool SyncFromTruth(bool force)
     {
         string? openId = search?.Showing == SledThingId ? SledThingId
+            : search?.Showing == ShopCounterThingId && activeShopSite is not null && activeShopService is not null
+                ? WanderingTradeModule.ShopKeyFor(activeShopSite.Key, activeShopService)
             : IsWorldContainerShowing(search?.Showing) ? activeWorldContainerId
             : null;
         int openHash = ComputeOpenSideHash(openId);
-        var current = (holdings.Store.Revision, holdings.WornRevision, actions.HotbarRevision, openId, openHash);
+        ulong purseCopper = trade?.PurseCopper ?? 0UL;
+        int stolenCount = trade?.StolenPackSlotCount() ?? 0;
+        var current = (holdings.Store.Revision, holdings.WornRevision, actions.HotbarRevision, stolenCount, purseCopper, openId, openHash);
         if (!force && current == syncedWatermark)
             return false;
 
@@ -1430,6 +1618,34 @@ internal sealed class WanderingPackScreen :
         Container targetWorldContainer = activeWorldContainerTakesIn ? mirrorWorldWritable : mirrorWorldReadOnly;
         ReplaceContainerContents(targetWorldContainer, new ContainerContents(worldStacks, worldUniques), []);
 
+        // 3b. Rebuild active town shop counter mirror if a shop counter is open (#13113).
+        List<InventoryStack> shopStacks = [];
+        List<ItemState> shopUniques = [];
+        if (trade is not null && activeShopSite is not null && activeShopService is not null
+            && trade.TryGetShopInfo(activeShopSite, activeShopService, out ShopCounterInfo shopInfo))
+        {
+            activeShopTitle = $"{shopInfo.PlaceName} — Counter";
+            int seq = 0;
+            foreach (ItemCount entry in shopInfo.Items)
+            {
+                if (entry.Count <= 0) continue;
+                if (entry.Item.IsWearable)
+                {
+                    for (int i = 0; i < entry.Count; i++)
+                    {
+                        EntityId id = StablePackUniqueId(30_000 + (entry.Item.Code * 32) + i, entry.Item.Code);
+                        shopUniques.Add(new ItemState(id, MirrorDefinitions[entry.Item.DefinitionId]));
+                        uniqueToCatalog[id] = entry.Item;
+                    }
+                }
+                else
+                {
+                    shopStacks.Add(new InventoryStack(InventoryStackId.Parse($"shop.{entry.Item.Code}.{++seq}"), entry.Item.DefinitionId, (ulong)entry.Count));
+                }
+            }
+        }
+        ReplaceContainerContents(mirrorShopCounter, new ContainerContents(shopStacks, shopUniques), []);
+
         // 4. Sync mirrorHotbar explicit non-item bindings for empty hotbar places (OfThePack handles pack items automatically).
         if (mirrorHotbar is not null)
         {
@@ -1478,10 +1694,11 @@ internal sealed class WanderingPackScreen :
         return true;
     }
 
-    private void CommitPackMirrorToHoldings(string outcome)
+    private void CommitPackMirrorToHoldings(string outcome, List<SlotContents> beforeSlots)
     {
         List<SlotContents> nextLayout = SnapshotMirrorPackSlots();
-        if (inventory.CommitPackLayout(nextLayout, outcome) is string failed)
+        Dictionary<int, Mark>? preservedMarks = PreservePackMarks(beforeSlots, nextLayout);
+        if (inventory.CommitPackLayout(nextLayout, outcome, preservedMarks) is string failed)
         {
             lastSaid = failed;
         }
@@ -1493,6 +1710,49 @@ internal sealed class WanderingPackScreen :
         SyncFromTruth(force: true);
         if (search.IsOpen) search.Update();
         arranging.Update();
+    }
+
+    private Dictionary<int, Mark>? PreservePackMarks(List<SlotContents> beforeSlots, List<SlotContents> nextLayout)
+    {
+        Dictionary<int, Mark> oldMarks = [];
+        foreach (SlotContents sc in beforeSlots)
+        {
+            Mark mark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(sc.Slot)));
+            if (mark != RustyWorlds.Containers.Mark.None) oldMarks[sc.Slot] = mark;
+        }
+
+        if (oldMarks.Count == 0) return null;
+
+        Dictionary<int, SlotContents> beforeBySlot = beforeSlots.ToDictionary(s => s.Slot);
+        Dictionary<int, Mark> nextMarks = [];
+        List<(CatalogItem Item, Mark Mark)> displaced = [];
+
+        foreach (KeyValuePair<int, Mark> kv in oldMarks)
+        {
+            SlotContents oldSlot = beforeBySlot[kv.Key];
+            SlotContents? stillThere = nextLayout.FirstOrDefault(s => s.Slot == kv.Key && s.Item == oldSlot.Item) is { Count: > 0 } same ? same : null;
+            if (stillThere is not null && stillThere.Value.Count == oldSlot.Count)
+            {
+                nextMarks[kv.Key] = kv.Value;
+            }
+            else
+            {
+                displaced.Add((oldSlot.Item, kv.Value));
+            }
+        }
+
+        foreach ((CatalogItem item, Mark mark) in displaced)
+        {
+            SlotContents? target = nextLayout.FirstOrDefault(s =>
+                s.Item == item
+                && !nextMarks.ContainsKey(s.Slot)
+                && (!beforeBySlot.TryGetValue(s.Slot, out SlotContents prev) || prev.Item != item || prev.Count != s.Count)) is { Count: > 0 } moved ? moved : null;
+            target ??= nextLayout.FirstOrDefault(s => s.Item == item && !nextMarks.ContainsKey(s.Slot)) is { Count: > 0 } fallback ? fallback : null;
+            if (target is SlotContents dest)
+                nextMarks[dest.Slot] = mark;
+        }
+
+        return nextMarks;
     }
 
     private void EnsureOpenWorldContainerStillExists()
@@ -1570,6 +1830,16 @@ internal sealed class WanderingPackScreen :
         if (openId == SledThingId)
         {
             foreach (ItemCount item in holdings.SledGoods)
+            {
+                hash.Add(item.Item.Code);
+                hash.Add(item.Count);
+            }
+        }
+        else if (search?.Showing == ShopCounterThingId && trade is not null && activeShopSite is not null && activeShopService is not null
+            && trade.TryGetShopInfo(activeShopSite, activeShopService, out ShopCounterInfo shopInfo))
+        {
+            hash.Add(shopInfo.TillCopper);
+            foreach (ItemCount item in shopInfo.Items)
             {
                 hash.Add(item.Item.Code);
                 hash.Add(item.Count);

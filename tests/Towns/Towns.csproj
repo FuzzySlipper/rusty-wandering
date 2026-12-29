@@ -9,7 +9,14 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)Trading/FrontierCurrency.cs;$(ProductModules)Trading/TradeCatalog.cs;$(ProductModules)Trading/TradeStateCodec.cs;$(ProductModules)Trading/WanderingTradeModule.cs" LinkBase="Product/Trading" />
+    <Compile Include="$(ProductModules)Inventory/ItemCatalog.cs;$(ProductModules)Inventory/InventorySlots.cs;$(ProductModules)Inventory/InventoryCodec.cs;$(ProductModules)Inventory/Holdings.cs" LinkBase="Product/Inventory" />
+    <Compile Include="$(ProductModules)Survival/Difficulty.cs;$(ProductModules)Survival/SurvivalRules.cs" LinkBase="Product/Survival" />
+    <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
+    <Compile Include="$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)WorldGen/Macro/SettlementKinds.cs;$(ProductModules)WorldGen/Macro/Settlement.cs;$(ProductModules)WorldGen/Macro/TownGroundLayout.cs;$(ProductModules)WorldGen/Walked/TownGround.cs;$(ProductModules)WorldGen/Land/GenerationConstants.cs;$(ProductModules)WorldGen/Land/MapBiome.cs;$(ProductModules)WorldGen/Macro/ValleyRegion.cs" LinkBase="Product/WorldGen" />
     <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />

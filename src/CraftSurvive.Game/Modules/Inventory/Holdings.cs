@@ -29,8 +29,9 @@ internal sealed class Holdings
     }
 
     private readonly InventoryStore store = new();
+    private readonly ItemMarks marks = new();
     private readonly ItemContainers containers;
-    private readonly Container pack = new PackContainer();
+    private readonly Container pack;
     private readonly Container sled = new(new EntityId(ProductIds.SledObject));
     private readonly Dictionary<EquipmentSlot, CatalogItem> worn = [];
     private readonly ProductSaveSlot<CarriedItems> slot;
@@ -43,8 +44,18 @@ internal sealed class Holdings
     internal Holdings(IEngineContext engine, ProductStore saves, SaveIdentity identity)
     {
         slot = new ProductSaveSlot<CarriedItems>(engine, saves, SaveManifest.PlayerInventory, new InventoryCodec(identity));
-        containers = new ItemContainers(store, item => ItemCatalog.Of(item).Definition);
+        containers = new ItemContainers(store, ResolveDefinition, marks: marks);
+        pack = new PackContainer(getReserved: () => ReservedHotbarSlots?.Invoke());
     }
+
+    /// <summary>Hotbar slots reserved for non-item actions, consulted by <see cref="Pack"/>'s fill order in every <see cref="RustyWorlds.Handling.Deal"/> (#12729, #13113).</summary>
+    internal Func<IReadOnlySet<int>?>? ReservedHotbarSlots { get; set; }
+
+    /// <summary>Shared ownership marks attached to <see cref="Containers"/> (<see cref="RustyWorlds.Handling.Ownership"/>, #13113).</summary>
+    internal ItemMarks Marks => marks;
+
+    private static ItemDefinition ResolveDefinition(ItemDefinitionId item) =>
+        Trading.FrontierCurrency.TryGetDefinition(item, out ItemDefinition coin) ? coin : ItemCatalog.Of(item).Definition;
 
     /// <summary>Default starting tools placed in the pack (never in hand; Frontier Blade stays equipped in MainHand, #12727).</summary>
     internal static readonly SlotContents[] StartingPackTools =
@@ -266,19 +277,23 @@ internal sealed class Holdings
     private sealed class PackContainer : Container
     {
         private readonly IReadOnlySet<int>? keepFree;
+        private readonly Func<IReadOnlySet<int>?>? getReserved;
 
-        internal PackContainer(IReadOnlySet<int>? keepFree = null) : base(new EntityId(ProductIds.PlayerEntity))
+        internal PackContainer(IReadOnlySet<int>? keepFree = null, Func<IReadOnlySet<int>?>? getReserved = null)
+            : base(new EntityId(ProductIds.PlayerEntity))
         {
             this.keepFree = keepFree;
+            this.getReserved = getReserved;
             Slots = [.. Enumerable.Range(0, InventorySlots.Count).Select(InventorySlots.Stack)];
         }
 
         public override IEnumerable<InventoryStackId> FillOrder(InventoryView contents, InventoryStack arriving)
         {
             IEnumerable<InventoryStackId> order = base.FillOrder(contents, arriving);
-            if (keepFree is null) return order;
+            IReadOnlySet<int>? reserved = keepFree ?? getReserved?.Invoke();
+            if (reserved is null || reserved.Count == 0) return order;
             HashSet<InventoryStackId> held = [.. contents.Stacks.Select(stack => stack.Id)];
-            return order.OrderBy(slot => !held.Contains(slot) && keepFree.Contains(InventorySlots.SlotOf(slot)));
+            return order.OrderBy(slot => !held.Contains(slot) && reserved.Contains(InventorySlots.SlotOf(slot)));
         }
 
         public override IEnumerable<InventoryStack> EmptyOrder(InventoryView contents) =>

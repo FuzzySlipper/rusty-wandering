@@ -108,6 +108,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     /// <summary>What the expedition owns: the pack, the gear worn, the goods on the sled, and survival tracks (#12503, #12510).</summary>
     private Holdings holdings = null!;
+    /// <summary>Shared Rusty Worlds Goods &amp; Trade: pricing, frontier coins, shop counters, daily restock flows, and ownership (#13113).</summary>
+    private Modules.Trading.WanderingTradeModule trade = null!;
     /// <summary>What the player does with what they carry: drops and caches in, crafting and use out.</summary>
     private InventoryModule inventory = null!;
     private HomeMarkerStore home = null!;
@@ -252,6 +254,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         conditions.ClockJumped += () =>
         {
             if (!mapOpen) weather.PrepareForJump();
+            trade?.SettleFlows((conditions.Time.Day + conditions.Time.DayFraction) * 24d);
         };
         snow = new SnowModule(context.Engine, store, terrain.SaveIdentity, weather.Field, () => weather.Hours, () => player.WorldPosition,
             () => weather.Here, depth =>
@@ -282,6 +285,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         wildlife.Hunters = creatures.HunterFacts;
         wildlife.HomeRouting = creatures.HomeRouting;
         holdings = new Holdings(context.Engine, store, terrain.SaveIdentity);
+        trade = new Modules.Trading.WanderingTradeModule(
+            context.Engine,
+            store,
+            terrain.SaveIdentity,
+            holdings,
+            () => (conditions.Time.Day + conditions.Time.DayFraction) * 24d);
         survival = new SurvivalModule(holdings, player, conditions, ui,
             () => creatures.NearestAwakeHostileMetres(player.WorldFeetPosition), () => weather.Exposure, () => weather.Here.Dominant?.Front.Kind.Name ?? "");
         survival.Slept += hours => party?.Rest(hours);
@@ -432,6 +441,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
         actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat, context.Engine, store, terrain.SaveIdentity);
+        holdings.ReservedHotbarSlots = () => inventory.ReservedHotbarSlots?.Invoke();
+        trade.OnTradeMutated = () =>
+        {
+            inventory.RefreshAfterExternalTransfer();
+            autosave?.Ask(ExpeditionAutosave.Provisions);
+        };
         playerInput.HoldListActive = () => worldThings.CurrentPrompt is { ShowingList: true };
         player.OnHoldListMove = delta =>
         {
@@ -451,7 +466,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             hotbarKeyLabel: place => playerInput.Controls.Label(WanderingControls.HotbarSlots[place - 1]) is { Length: > 0 } label
                 ? label
                 : place.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            onChanged: () => ui.Publish());
+            onChanged: () => ui.Publish(),
+            trade: trade);
         actions.PackNavHandler = packScreen.HandlePackNav;
         worldThings.OnOpenContainer = containerId =>
         {
@@ -550,7 +566,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             },
         };
         simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
-        interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting, worldThings];
+        interactionModules = [discovery, inventory, trade, blast, build, pieces, entityStore, lamps, casting, worldThings];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
         simulationDriver = new SimulationTickDriver(
@@ -636,6 +652,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         bool ok = true;
         ok &= holdings.SaveIfUnsaved();
+        ok &= trade.SaveIfUnsaved();
         ok &= worldThings.SaveIfUnsaved();
         ok &= player.SaveContinuationNow();
         ok &= conditions.SaveNow();
@@ -692,7 +709,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             debugOverlays,
             updateTimings,
             ReadDeveloperObserveSnapshot,
-            readStrikeLog: () => worldBuilt ? combat.Fighting.Log : null);
+            readStrikeLog: () => worldBuilt ? combat.Fighting.Log : null,
+            readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world");
 
     private DeveloperObserveSnapshot ReadDeveloperObserveSnapshot()
     {
@@ -1292,6 +1310,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new TownDebugModule(() => town.Readout() + ";" + (townPresence?.Readout ?? "placed=none") + (worldBuilt ? $";colliders={terrain.TownColliders}" : ""),
             () => worldBuilt ? TownSites() : "no world", ApproachTown, SelectTownService, ChooseTownService, GotoTown, TownBlocksReadout, TownProbe,
             StandAtTownDoor, TownKeepers, TownSwapsReadout, SwapTownBlock)));
+        RequireRegistration(registrar.Register(new Modules.Trading.TradeDebugModule(
+            TradePurseReadout, TradeShopReadout, TradePriceReadout, TradeBuyCommand, TradeSellCommand,
+            TradeSwapCommand, TradeStealCommand, TradeRestockCommand)));
         RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));

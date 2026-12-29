@@ -42,6 +42,7 @@ internal readonly record struct TownServiceOutcome(bool Done, string Text);
 internal sealed class TownServices(TownContent content, TownSite site, Func<string, string?>? keeperName = null)
 {
     internal const string Talk = "talk";
+    internal const string Trade = "trade";
     private readonly HashSet<(string Service, string Choice)> spent = [];
     private string reply = "", outcome = "";
 
@@ -63,12 +64,12 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
     internal string Unavailable(string service, ServiceChoice choice, Func<ServiceChoice, string?> blocked) =>
         spent.Contains((service, choice.Key)) ? choice.Spent : blocked(choice) ?? "";
 
-    /// <summary>Records a choice's reply and, when it acted, its outcome; an action that happened is spent.</summary>
+    /// <summary>Records a choice's reply and, when it acted, its outcome; one-shot actions are spent for the visit (trade counters stay repeatable).</summary>
     internal void Record(string service, ServiceChoice choice, TownConditions conditions, TownServiceOutcome? acted)
     {
         reply = Fill(Pick(choice.Reply, conditions), service, choice);
         outcome = acted?.Text ?? "";
-        if (acted is { Done: true }) spent.Add((service, choice.Key));
+        if (acted is { Done: true } && choice.Action != Trade) spent.Add((service, choice.Key));
     }
 
     /// <summary>The conversation at a service, without its portrait, which the town shows by who is speaking and when.</summary>

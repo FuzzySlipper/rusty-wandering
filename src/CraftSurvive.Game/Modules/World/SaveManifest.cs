@@ -110,7 +110,11 @@ internal static class SaveManifest
     internal static SaveKey WorldThings { get; } =
         new("world/things", "world/things.backup", "WorldThingsModule", 0x474E_4854, 1);
 
+    /// <summary>Frontier town trade (#13113): player coin purse, pack ownership marks, opened shop tills/stock, and daily restock flows.</summary>
+    internal static SaveKey TownTrade { get; } =
+        new("towns/trade", "towns/trade.backup", "WanderingTradeModule", 0x4452_5457, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade];
 }

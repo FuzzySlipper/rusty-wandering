@@ -17,15 +17,18 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
-using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
+using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
+using RustyWorlds.Containers;
 using RustyWorlds.Hotbars;
 using RustyWorlds.Playing;
+using RustyWorlds.Trading;
 
 const ulong Seed = 0x5EED_CAFE_F00DUL;
 const int MaximumHealth = 20;
@@ -234,6 +237,42 @@ SavedForm[] forms =
                 && pair.First.Opened == pair.Second.Opened
                 && pair.First.Items.SequenceEqual(pair.Second.Items)),
         seed => new WorldThingsCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.TownTrade, new TradeStateCodec(identity),
+        new TradeSaveSnapshot(
+            PurseCrowns: 2UL,
+            PurseSilvers: 4UL,
+            PurseCoppers: 7UL,
+            PackMarks:
+            [
+                new SavedPackMark(3, "town:Port Lee/provisioner", Leave.No),
+                new SavedPackMark(14, "town:Brackwater/goods", Leave.Found),
+            ],
+            Shops:
+            [
+                new SavedShopState("town:Brackwater/goods", 1UL, 3UL, 8UL,
+                    [new SavedShopItem(ItemCatalog.Bandage.Code, 6), new SavedShopItem(ItemCatalog.Torch.Code, 9)]),
+                new SavedShopState("town:Port Lee/provisioner", 2UL, 5UL, 4UL,
+                    [new SavedShopItem(ItemCatalog.Claw.Code, 2), new SavedShopItem(ItemCatalog.Ration.Code, 10)]),
+            ],
+            Flows:
+            [
+                new FlowState("restock:town:Brackwater/goods", 30.0d, null),
+                new FlowState("restock:town:Port Lee/provisioner", 54.0d, 78.0d),
+            ]),
+        TradeStateCodec.RecordBytes,
+        (left, right) => left.PurseCrowns == right.PurseCrowns
+            && left.PurseSilvers == right.PurseSilvers
+            && left.PurseCoppers == right.PurseCoppers
+            && left.PackMarks.SequenceEqual(right.PackMarks)
+            && left.Flows.SequenceEqual(right.Flows)
+            && left.Shops.Count == right.Shops.Count
+            && left.Shops.Zip(right.Shops).All(pair =>
+                pair.First.ShopKey == pair.Second.ShopKey
+                && pair.First.TillCrowns == pair.Second.TillCrowns
+                && pair.First.TillSilvers == pair.Second.TillSilvers
+                && pair.First.TillCoppers == pair.Second.TillCoppers
+                && pair.First.Stock.SequenceEqual(pair.Second.Stock)),
+        seed => new TradeStateCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -377,6 +416,12 @@ Check.That(Throws(() => powderCodec.Encode([validCloud with { WorldX = double.Na
 Check.That(Throws(() => powderCodec.Encode([validCloud with { Hides = -1f }])), "negative powder smoke hides cannot be saved (#12436)");
 Check.That(Throws(() => powderCodec.Encode([validCloud with { AgeSeconds = -0.1f }])), "negative powder smoke age cannot be saved (#12436)");
 Check.That(Throws(() => powderCodec.Encode([validCloud with { Spread = new Vector3(-1f, 1f, 1f) }])), "negative powder smoke spread cannot be saved (#12436)");
+TradeStateCodec tradeCodec = new(identity);
+Check.That(tradeCodec.Decode(tradeCodec.Encode(new TradeSaveSnapshot(0, 0, 0, [], [], []))).Shops.Count == 0, "empty trade snapshot round-trips (#13113)");
+Check.That(Throws(() => tradeCodec.Encode(new TradeSaveSnapshot(FrontierCurrency.CoinStackMaximum + 1, 0, 0, [], [], []))), "excessive coin count cannot be saved (#13113)");
+Check.That(Throws(() => tradeCodec.Encode(new TradeSaveSnapshot(0, 0, 0, [new SavedPackMark(InventorySlots.Count, "town:Port Lee/goods", Leave.No)], [], []))), "out-of-range pack mark slot cannot be saved (#13113)");
+Check.That(Throws(() => tradeCodec.Encode(new TradeSaveSnapshot(0, 0, 0, [], [new SavedShopState("town:Port Lee/goods", 0, 0, 0, [new SavedShopItem(9999, 1)])], []))), "unknown shop item code cannot be saved (#13113)");
+Check.That(Throws(() => tradeCodec.Encode(new TradeSaveSnapshot(0, 0, 0, [], [], [new FlowState("restock:bad", double.NaN, null)]))), "non-finite flow timestamp cannot be saved (#13113)");
 byte[] twoRecords = [.. playerCodec.Encode(player)];
 BinaryPrimitives.WriteInt32LittleEndian(twoRecords.AsSpan(20), 2);
 Check.That(Refuses(playerCodec, [.. twoRecords, .. new byte[PlayerContinuationCodec.RecordBytes]]), "a continuation holds exactly one record");

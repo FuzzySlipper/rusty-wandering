@@ -68,7 +68,8 @@ internal static class WanderingDeveloperPages
         Overlays overlays,
         Timings timings,
         Func<DeveloperObserveSnapshot> readSnapshot,
-        Func<StrikeLog?>? readStrikeLog = null)
+        Func<StrikeLog?>? readStrikeLog = null,
+        Func<string>? readGoodsSummary = null)
     {
         ArgumentNullException.ThrowIfNull(overlays);
         ArgumentNullException.ThrowIfNull(timings);
@@ -84,6 +85,8 @@ internal static class WanderingDeveloperPages
         ];
         if (readStrikeLog is not null)
             pages.Add(EveryGamesPages.Blows(readStrikeLog));
+        if (readGoodsSummary is not null)
+            pages.Add(GoodsPage(readGoodsSummary));
         return pages;
     }
 
@@ -225,6 +228,14 @@ internal static class WanderingDeveloperPages
             page.Says(snap.AutosaveSummary);
             page.Button("Read autosave state", "craft.save.autosave", "Reports RustyWorlds.Saving.Autosave status, bad-moment gate, and reasons.");
             page.Button("Read save manifest", "craft.save.manifest", "Lists all persisted world keys, owners, schemas, and byte sizes.");
+        });
+
+    private static DeveloperPage GoodsPage(Func<string> readGoodsSummary) =>
+        new("goods", "Goods & Trade", page =>
+        {
+            page.Says(readGoodsSummary());
+            page.Button("Read purse & shops", "craft.trade.purse", "Reports player coin purse, stolen-item marks, and active shop counters.");
+            page.Button("Settle daily restock", "craft.trade.restock", "Settles RustyWorlds.Trading.Flows for open town shop counters to the current clock.");
         });
 
     private static string SpeedLabel(double scale) =>

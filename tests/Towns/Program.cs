@@ -3,13 +3,16 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Interaction;
 using Rusty.Engine.Testing;
+using RustyWorlds.Trading;
 
 const double Step = 1d / 60;
 const float Tolerance = .001f;
@@ -1775,6 +1778,225 @@ Check.Section("Institutional classification, village quay signal house, and rive
     ], BlockSide.South, 0, new Dictionary<(int, int, string), string>()) { Kind = SettlementKind.Village };
     Check.That(TownPlanner.Problems(dupOffices, towns).Any(p => p.Contains("Reckoning offices", StringComparison.Ordinal)),
         "TownPlanner.Problems rejects duplicate Reckoning offices");
+});
+
+Check.Section("goods and trade: Pricing, BackAndForth zero-arbitrage, Money change, empty till + swap, Ownership, Flows, allotments, and persistence (#13113)", () =>
+{
+    // 1. BackAndForth verifies zero buy-then-sell arbitrage across every catalog item, settlement kind, wealth, fortune, and shop service.
+    string[] shopServices = [TradeCatalog.ProvisionerService, TradeCatalog.ButcherService, TradeCatalog.GoodsService];
+    SettlementKind[] kinds = [SettlementKind.Port, SettlementKind.Town, SettlementKind.Village, SettlementKind.TradingPost];
+    int combinationsChecked = 0;
+    foreach (SettlementKind kind in kinds)
+    {
+        foreach (Wealth wealth in Enum.GetValues<Wealth>())
+        {
+            foreach (Fortune fortune in Enum.GetValues<Fortune>())
+            {
+                foreach (string service in shopServices)
+                {
+                    IReadOnlyList<Earns<CatalogItem>> exploits = BackAndForth.Of(
+                        ItemCatalog.All,
+                        (item, qty) => TradeCatalog.BuyPrice(item, qty, kind, wealth, fortune, service).Total,
+                        (item, qty) => TradeCatalog.SellPrice(item, qty, kind, wealth, fortune, service).Total,
+                        10);
+                    Check.Equal(0, exploits.Count,
+                        $"no buy-then-sell arbitrage in {kind}/{wealth}/{fortune}/{service}" + (exploits.Count > 0 ? $" (found {exploits[0].What.Id} x{exploits[0].Many})" : ""));
+                    combinationsChecked++;
+                }
+            }
+        }
+    }
+    Check.Equal(kinds.Length * 3 * 3 * shopServices.Length, combinationsChecked, "checked all 108 settlement/wealth/fortune/service pricing matrices");
+
+    // 2. Price parts add up to Total exactly for buy and sell.
+    foreach (CatalogItem sample in new[] { ItemCatalog.Torch, ItemCatalog.Ration, ItemCatalog.Coat, ItemCatalog.FlintlockPistol })
+    {
+        Price buy = TradeCatalog.BuyPrice(sample, 3, sites[0], TradeCatalog.GoodsService);
+        Price sell = TradeCatalog.SellPrice(sample, 3, sites[0], TradeCatalog.GoodsService);
+        Check.Equal((long)buy.Total, buy.Parts.Sum(p => p.Amount), $"buy price parts sum exactly to Total for {sample.Id} ({buy})");
+        Check.Equal((long)sell.Total, sell.Parts.Sum(p => p.Amount), $"sell price parts sum exactly to Total for {sample.Id} ({sell})");
+        Check.That(buy.Total > sell.Total, $"buy price ({buy.Total}) strictly exceeds sell price ({sell.Total}) for {sample.Id}");
+    }
+
+    // 3. TownServices exposes repeatable "trade" choice on provisioner, butcher, and goods without retiring free allotments.
+    TownConditions portDay = new(false, false, true);
+    foreach (string svc in shopServices)
+    {
+        TownServices svcDialogue = new(towns, sites[0]);
+        ServiceChoice? tradeChoice = svcDialogue.Offered(svc, "trade", portDay);
+        Check.That(tradeChoice is { Action: TownServices.Trade }, $"{svc} offers 'trade' counter choice");
+        svcDialogue.Record(svc, tradeChoice!, portDay, new(true, ""));
+        Check.Equal("", svcDialogue.Unavailable(svc, tradeChoice!, _ => null), $"{svc} 'trade' choice stays repeatable (never marked spent)");
+    }
+
+    // 4. Full live RustyWorlds.Trading + Handling.Dealing + Ownership + Flows + Save/Load proof over real Holdings & ProductStore.
+    string tradeDir = Directory.CreateTempSubdirectory("craft-trade-").FullName;
+    try
+    {
+        SaveIdentity id = new(1, 0x13113UL);
+        TownSite port = sites[0];
+        double nowHours = 8.0d; // Day 1, 08:00 (after 06:00 restock)
+
+        using (EngineTestHost tradeHost = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tradeDir }))
+        {
+            tradeHost.Call(engine =>
+            {
+                using ProductStore saves = new(engine);
+                Holdings holdings = new(engine, saves, id);
+                using WanderingTradeModule trade = new(engine, saves, id, holdings, () => nowHours);
+                holdings.Start();
+                trade.Start();
+
+                Check.Equal(FrontierCurrency.StartingPurseCopper, trade.PurseCopper, "new expedition starts with starting frontier purse");
+                Check.Equal(0, trade.ActiveShopCount, "unopened shops are created lazily (0 active at start)");
+
+                // Exact-change payment: player holds 1 crown (100 copper); buying 1 ration at port provisioner returns exact silver+copper change.
+                trade.SetPurseCoins(crowns: 1UL, silvers: 0UL, coppers: 0UL);
+                Check.That(trade.TryGetShopInfo(port, TradeCatalog.ProvisionerService, out ShopCounterInfo beforeBuy), "port provisioner opens cleanly");
+                ulong tillBefore = beforeBuy.TillCopper;
+                int rationsBefore = beforeBuy.Items.First(i => i.Item == ItemCatalog.Ration).Count;
+                Price rationPrice = TradeCatalog.BuyPrice(ItemCatalog.Ration, 2, port, TradeCatalog.ProvisionerService);
+
+                TradeOutcome bought = trade.Buy(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 2);
+                Check.That(bought.Succeeded && bought.Moved == 2, $"buying 2 rations with 1 crown succeeds with change ({bought.Message})");
+                Check.Equal(100UL - rationPrice.Total, trade.PurseCopper, "purse reflects exact net deduction after change");
+                Check.Equal(0UL, trade.PurseCoins.Crowns, "1 crown coin left the purse");
+                Check.That(trade.PurseCoins.Silvers > 0 || trade.PurseCoins.Coppers > 0, "exact silver/copper change came back from the till");
+                Check.That(trade.TryGetShopInfo(port, TradeCatalog.ProvisionerService, out ShopCounterInfo afterBuy), "shop readable after buy");
+                Check.Equal(tillBefore + rationPrice.Total, afterBuy.TillCopper, "till gained exact purchase price");
+                Check.Equal(rationsBefore - 2, afterBuy.Items.First(i => i.Item == ItemCatalog.Ration).Count, "shelf stock dropped by 2");
+                Check.Equal(2, holdings.Held().Where(s => s.Item == ItemCatalog.Ration).Sum(s => s.Count), "player pack received 2 rations");
+
+                // Unpaid.NotEnough and Unpaid.NoChange refuse cleanly with zero mutations.
+                trade.SetPurseCoins(0UL, 0UL, 1UL);
+                ulong tillSnapshot = afterBuy.TillCopper;
+                TradeOutcome tooPoor = trade.Buy(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1);
+                Check.That(!tooPoor.Succeeded && tooPoor.Message.Contains("need", StringComparison.OrdinalIgnoreCase),
+                    $"insufficient coins refused cleanly ({tooPoor.Message})");
+                Check.Equal(1UL, trade.PurseCopper, "refused purchase left purse untouched");
+
+                // 1 crown against a till holding only crowns (no silver/copper change) -> Unpaid.NoChange.
+                trade.SetPurseCoins(1UL, 0UL, 0UL);
+                trade.SetShopTillCoins(port, TradeCatalog.ProvisionerService, 2UL, 0UL, 0UL);
+                TradeOutcome noChange = trade.Buy(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1);
+                Check.That(!noChange.Succeeded && noChange.Message.Contains("change", StringComparison.OrdinalIgnoreCase),
+                    $"exact-change impossibility returns Unpaid.NoChange ({noChange.Message})");
+                Check.Equal(100UL, trade.PurseCopper, "no-change refusal left purse untouched");
+
+                // Keeper away refuses via Deal.Asks with zero state mutation.
+                trade.SetShopTillCoins(port, TradeCatalog.ProvisionerService, 1UL, 5UL, 10UL);
+                TradeOutcome closed = trade.Buy(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1, keeperAtCounter: () => false);
+                Check.That(!closed.Succeeded && closed.Message.Contains("Nobody", StringComparison.OrdinalIgnoreCase),
+                    $"unattended counter refused via Deal.Asks ({closed.Message})");
+                Check.Equal(100UL, trade.PurseCopper, "unattended counter refusal left purse untouched");
+
+                // Empty till refuses selling for coins, while Swap still works!
+                trade.SetShopTillCoins(port, TradeCatalog.ProvisionerService, 0UL, 0UL, 0UL);
+                TradeOutcome emptyTillSell = trade.Sell(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1);
+                Check.That(!emptyTillSell.Succeeded && emptyTillSell.Message.Contains("empty", StringComparison.OrdinalIgnoreCase),
+                    $"empty till refuses cash sale ({emptyTillSell.Message})");
+
+                // Give player 2 hides to barter/swap for 1 oil (buy oil > sell 1 hide, player pays small coin difference into empty till).
+                holdings.Change(edit => { holdings.Add(edit, ItemCatalog.Hide, 4); return null; });
+                trade.SetPurseCoins(0UL, 2UL, 10UL); // 30 copper
+                Price buyOil = TradeCatalog.BuyPrice(ItemCatalog.Oil, 1, port, TradeCatalog.ProvisionerService);
+                Price offerHide = TradeCatalog.SellPrice(ItemCatalog.Hide, 1, port, TradeCatalog.ProvisionerService);
+                Check.That(buyOil.Total >= offerHide.Total, "oil buy price covers 1 hide offer so empty till owes no coin");
+                TradeOutcome swapped = trade.Swap(port, TradeCatalog.ProvisionerService, ItemCatalog.Oil, 1, ItemCatalog.Hide, 1);
+                Check.That(swapped.Succeeded, $"swap succeeds even when shop till started empty ({swapped.Message})");
+                Check.Equal(1, holdings.Held().Where(s => s.Item == ItemCatalog.Oil).Sum(s => s.Count), "player received oil from swap");
+                Check.Equal(3, holdings.Held().Where(s => s.Item == ItemCatalog.Hide).Sum(s => s.Count), "player gave 1 hide in swap");
+
+                // Full-pack swap (carry 120/120): buying refuses for carry limit, swapping equal/heavier item for lighter item succeeds atomically!
+                // Pack currently holds: Pickaxe(3) + Hammer(2) + 2 Ration(2) + 1 Oil(1) + 3 Hide(3) = 11 carry; fill to 120 with Meat(109).
+                int loadNow = (int)holdings.PackLoad;
+                int filler = (int)ItemCatalog.CarryLimit - loadNow;
+                holdings.Change(edit => { holdings.Add(edit, ItemCatalog.Meat, filler); return null; });
+                Check.Equal(ItemCatalog.CarryLimit, holdings.PackLoad, "pack is at exact 120/120 carry limit");
+
+                TradeOutcome fullBuy = trade.Buy(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1);
+                Check.That(!fullBuy.Succeeded && fullBuy.Message.Contains("heavy", StringComparison.OrdinalIgnoreCase),
+                    $"buying while at 120/120 carry limit refuses cleanly ({fullBuy.Message})");
+
+                // Swap 1 Hide (carry 1) for 1 Ration (carry 1) while at 120/120 carry limit!
+                trade.SetShopTillCoins(port, TradeCatalog.ProvisionerService, 1UL, 5UL, 10UL);
+                TradeOutcome fullSwap = trade.Swap(port, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1, ItemCatalog.Hide, 1);
+                Check.That(fullSwap.Succeeded, $"full-pack 120/120 swap succeeds in one atomic Deal ({fullSwap.Message})");
+                Check.Equal(ItemCatalog.CarryLimit, holdings.PackLoad, "carry load stays at 120/120 after equal-weight swap");
+
+                // Clear meat filler so we have clean room for Ownership & Flows tests.
+                holdings.Change(edit => { holdings.Use(edit, ItemCatalog.Meat, filler); return null; });
+
+                // Ownership / Belongs: stealing marks stack "not yours", separates from honest stack, and keeper refuses to buy or swap it!
+                TradeOutcome stolen = trade.Steal(port, TradeCatalog.GoodsService, ItemCatalog.Bandage, 2);
+                Check.That(stolen.Succeeded, $"stealing bandages from goods counter succeeds ({stolen.Message})");
+                Check.That(trade.StolenPackSlotCount() >= 1, "stolen stack is tracked as not yours in Holdings.Marks");
+                int stolenSlot = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
+
+                TradeOutcome fenceRefused = trade.Sell(port, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: stolenSlot);
+                Check.That(!fenceRefused.Succeeded && fenceRefused.Message.Contains("not yours", StringComparison.OrdinalIgnoreCase)
+                    || fenceRefused.Message.Contains("aren't yours", StringComparison.OrdinalIgnoreCase),
+                    $"shop refuses to buy stolen goods ({fenceRefused.Message})");
+
+                TradeOutcome swapStolenRefused = trade.Swap(port, TradeCatalog.GoodsService, ItemCatalog.Torch, 1, ItemCatalog.Bandage, 1, offerPackSlot: stolenSlot);
+                Check.That(!swapStolenRefused.Succeeded, $"shop refuses stolen goods in swap ({swapStolenRefused.Message})");
+
+                // Free town road allotment routes through Dealing (AsFarAsItFits = true) and respects reserved hotbar slots.
+                holdings.ReservedHotbarSlots = () => new HashSet<int> { 0, 1, 2 };
+                int granted = trade.GrantFreeAllotment(ItemCatalog.Torch, 3);
+                Check.Equal(3, granted, "free town road allotment grants 3 torches via Deal");
+                int torchSlot = holdings.Held().First(s => s.Item == ItemCatalog.Torch).Slot;
+                Check.That(torchSlot >= 3, $"free allotment FillOrder respected reserved hotbar slots 0..2 (landed in slot {torchSlot})");
+
+                // Sell a Claw (not in provisioner's base stock) so we verify daily restock keeps player-sold items!
+                holdings.Change(edit => { holdings.Add(edit, ItemCatalog.Claw, 2); return null; });
+                TradeOutcome soldClaws = trade.Sell(port, TradeCatalog.ProvisionerService, ItemCatalog.Claw, 2);
+                Check.That(soldClaws.Succeeded, $"selling 2 claws to provisioner succeeds ({soldClaws.Message})");
+
+                // Drain till to 0 and advance clock past next morning 06:00 (Day 2, 07:00 = 31.0h): Flows restocks base items + min till while preserving sold Claws!
+                trade.SetShopTillCoins(port, TradeCatalog.ProvisionerService, 0UL, 0UL, 0UL);
+                nowHours = 31.0d;
+                trade.SettleFlows(nowHours);
+                Check.That(trade.TryGetShopInfo(port, TradeCatalog.ProvisionerService, out ShopCounterInfo restocked), "shop readable after daily restock");
+                int targetRations = TradeCatalog.BaseStock(TradeCatalog.ProvisionerService, port.Settlement.Kind, port.Plan.Wealth)
+                    .First(line => line.Item == ItemCatalog.Ration).TargetCount;
+                Check.Equal(targetRations, restocked.Items.First(i => i.Item == ItemCatalog.Ration).Count, "daily Flow topped rations back up to target stock");
+                Check.Equal(2, restocked.Items.First(i => i.Item == ItemCatalog.Claw).Count, "daily Flow preserved player-sold claws on the shelf");
+                Check.That(restocked.TillCopper >= TradeCatalog.MinimumDailyTillCopper(port.Settlement.Kind, port.Plan.Wealth, port.Plan.Fortune),
+                    $"daily Flow restored minimum till float ({restocked.TillCopper} copper)");
+
+                // Save both Holdings and Trade state cleanly for reload check.
+                Check.That(holdings.Save() && trade.SaveNow(), "Holdings and WanderingTradeModule save cleanly");
+            });
+        }
+
+        // Reload in a brand-new host/store: purse, stolen pack mark, shop stock (including player-sold claws!), till, and flows all survive!
+        using (EngineTestHost reloadHost = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tradeDir }))
+        {
+            reloadHost.Call(engine =>
+            {
+                using ProductStore saves = new(engine);
+                Holdings holdings = new(engine, saves, id);
+                using WanderingTradeModule trade = new(engine, saves, id, holdings, () => nowHours);
+                holdings.Start();
+                trade.Start();
+
+                Check.That(trade.Readout().Contains("restore=restored", StringComparison.OrdinalIgnoreCase), $"trade state restored cleanly ({trade.Readout()})");
+                Check.That(trade.StolenPackSlotCount() >= 1, "stolen pack slot mark survived save/reload");
+                int stolenSlot = holdings.Held().First(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Slot;
+                Check.That(!trade.Sell(port, TradeCatalog.GoodsService, ItemCatalog.Bandage, 1, sourcePackSlot: stolenSlot).Succeeded,
+                    "reloaded stolen bandages remain unsellable");
+                Check.That(trade.TryGetShopInfo(port, TradeCatalog.ProvisionerService, out ShopCounterInfo reloadedShop), "reloaded shop opens cleanly");
+                Check.Equal(2, reloadedShop.Items.First(i => i.Item == ItemCatalog.Claw).Count, "player-sold claws on shelf survived save/reload");
+                Check.That(reloadedShop.TillCopper >= TradeCatalog.MinimumDailyTillCopper(port.Settlement.Kind, port.Plan.Wealth, port.Plan.Fortune),
+                    "restocked till coins survived save/reload");
+            });
+        }
+    }
+    finally
+    {
+        try { Directory.Delete(tradeDir, recursive: true); } catch { }
+    }
 });
 
 return Check.Finish("towns");

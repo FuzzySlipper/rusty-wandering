@@ -446,6 +446,10 @@ export function mountScreens(
     }
 
     closeContainerBtn.hidden = openSideKind !== 'container';
+    if (openSideKind === 'container') {
+      const openTitle = packFacts?.sides?.open?.title ?? '';
+      closeContainerBtn.textContent = /counter/i.test(openTitle) ? 'Close Counter' : 'Close Container';
+    }
     arrangeHotbarBtn.textContent = hotbarFacts?.open ? 'Finish Hotbar' : 'Arrange Hotbar';
     arrangeHotbarBtn.setAttribute('aria-pressed', String(hotbarFacts?.open === true));
     syncBindOptions(readProjectedBindableEntries(values));

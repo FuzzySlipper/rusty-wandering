@@ -28,6 +28,7 @@
     <Compile Include="$(ProductModules)Debugging/SimulationTimeControl.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Debugging/TimeDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)People/PeopleDebugModule.cs" LinkBase="Product/People" />
+    <Compile Include="$(ProductModules)Trading/TradeDebugModule.cs" LinkBase="Product/Trading" />
     <Compile Include="$(ProductModules)World/SaveDebugModule.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product/Weather" />

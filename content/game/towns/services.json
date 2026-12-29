@@ -210,6 +210,21 @@
    ],
    "choices": [
     {
+     "key": "trade",
+     "action": "trade",
+     "detail": "Buy, sell, or barter at the counter",
+     "label": [
+      {
+       "text": "Browse counter & trade"
+      }
+     ],
+     "reply": [
+      {
+       "text": "{host} sweeps a clear space on the counter. ‘Take your time — coin or fair swap, either suits.’"
+      }
+     ]
+    },
+    {
      "key": "rations",
      "action": "resupply",
      "item": "ration",
@@ -283,6 +298,21 @@
    ],
    "choices": [
     {
+     "key": "trade",
+     "action": "trade",
+     "detail": "Buy, sell, or barter at the counter",
+     "label": [
+      {
+       "text": "Browse counter & trade"
+      }
+     ],
+     "reply": [
+      {
+       "text": "{host} wipes the chopping block clean. ‘Show me what you want or what you brought in.’"
+      }
+     ]
+    },
+    {
      "key": "meat",
      "action": "resupply",
      "item": "meat",
@@ -331,6 +361,21 @@
     }
    ],
    "choices": [
+    {
+     "key": "trade",
+     "action": "trade",
+     "detail": "Buy, sell, or barter at the counter",
+     "label": [
+      {
+       "text": "Browse counter & trade"
+      }
+     ],
+     "reply": [
+      {
+       "text": "{host} lifts the counter flap and gestures to the shelves. ‘Have a look over the stock.’"
+      }
+     ]
+    },
     {
      "key": "bandages",
      "action": "resupply",
@@ -398,5 +443,5 @@
   "resupply": "{item}: {before} → {after} in your pack",
   "pack-full": "Your pack is too full to take more"
  },
- "hint": "Prototype rules: talking and browsing cost no time. Resting advances the clock under the usual rules. Meals and supplies are free, once a visit, and supplies top your pack up to a road allotment. There is no money yet."
+ "hint": "Talking and browsing cost no time. Resting advances the clock under the usual rules. Counters trade by coin and barter alongside a free road allotment once a visit."
 }

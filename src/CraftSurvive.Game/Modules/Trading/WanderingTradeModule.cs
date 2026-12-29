@@ -1,0 +1,1210 @@
+using System.Globalization;
+using System.Numerics;
+using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
+using RustyWorlds.Actors;
+using RustyWorlds.Containers;
+using RustyWorlds.Handling;
+using RustyWorlds.Trading;
+using RustyWorlds.Walking;
+
+namespace CraftSurvive.Game.Modules.Trading;
+
+/// <summary>Result of a buy, sell, swap, or steal action at a town counter (#13113).</summary>
+internal readonly record struct TradeOutcome(
+    bool Succeeded,
+    string Message,
+    Price? Price = null,
+    int Moved = 0);
+
+/// <summary>Live snapshot of a town shop counter for two-sided Pack/Shop UI and readouts (#13113).</summary>
+internal readonly record struct ShopCounterInfo(
+    string ShopKey,
+    string TownKey,
+    string TownName,
+    string Service,
+    string PlaceName,
+    ulong TillCopper,
+    IReadOnlyList<ItemCount> Items);
+
+/// <summary>
+/// Single owner of Wandering Years' Goods &amp; Trade over Rusty Worlds'
+/// <see cref="RustyWorlds.Trading.Pricing"/>, <see cref="RustyWorlds.Trading.Money"/>,
+/// <see cref="RustyWorlds.Trading.Flows"/>, <see cref="RustyWorlds.Handling.Contents"/> (<see cref="Deal"/>/<see cref="Goes"/>),
+/// and <see cref="RustyWorlds.Handling.Ownership"/>/<see cref="RustyWorlds.Handling.Belongs"/> (#13113, <c>docs/goods.md</c>).
+/// <para>
+/// Shares <see cref="Holdings.Containers"/> and <see cref="Holdings.Marks"/> directly with
+/// <see cref="Holdings.Pack"/>, so every buy, sell, swap, steal, free town road allotment, and daily
+/// shop restock happens in one atomic Engine <see cref="ContainerEdit"/>: all of it or none of it.
+/// </para>
+/// </summary>
+internal sealed class WanderingTradeModule :
+    IProductModule,
+    IContentRules,
+    IOwnerRules,
+    IActorMaker<object, object>,
+    IRosterRules,
+    IDisposable
+{
+    private const string TradePlace = "trade";
+    private const string PlayerActorName = "player";
+    private const string PlayerPurseThingId = "player-purse";
+    private static readonly BodySize TradeBody = new(0.35f, 1.8f);
+    private static readonly Shape CounterShape = new(new Extent(new(-0.5f, 0f, -0.5f), new(0.5f, 1.2f, 0.5f))) { Reach = 6f };
+
+    private sealed class ShopCounter
+    {
+        internal required string ShopKey { get; init; }
+        internal required string TownKey { get; init; }
+        internal required string TownName { get; init; }
+        internal required string Service { get; init; }
+        internal required string PlaceName { get; init; }
+        internal required SettlementKind SettlementKind { get; init; }
+        internal required Wealth Wealth { get; init; }
+        internal required Fortune Fortune { get; init; }
+        internal required string ShelfThingId { get; init; }
+        internal required string TillThingId { get; init; }
+        internal required Container ShelfContainer { get; init; }
+        internal required Container TillContainer { get; init; }
+        internal required HoldsThings ShelfHolder { get; init; }
+        internal required HoldsThings TillHolder { get; init; }
+        internal required string FlowName { get; init; }
+        internal bool FlowRegistered { get; set; }
+    }
+
+    private readonly Holdings holdings;
+    private readonly Func<double> clockHours;
+    private readonly ProductSaveSlot<TradeSaveSnapshot> slot;
+    private readonly EntityStore tradeStore = new();
+    private readonly Ledger<object, object> ledger;
+    private readonly Roster roster;
+    private readonly ActorId playerActor;
+    private readonly RustyWorlds.Handling.Things things;
+    private readonly Contents contents;
+    private readonly Ownership ownership;
+    private readonly Flows flows;
+
+    private readonly Container purseContainer;
+    private readonly HoldsThings purseHolder;
+    private readonly HoldsThings playerPackHolder;
+
+    private readonly Dictionary<string, ShopCounter> shops = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> thingToShopKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedShopState> savedShops = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FlowState> savedFlows = new(StringComparer.Ordinal);
+    private readonly List<string> warnings = [];
+
+    private bool started;
+    private bool dirty;
+    private bool disposed;
+    private ulong nextShopContainerOffset;
+    private double lastSettledHours = double.NegativeInfinity;
+
+    internal WanderingTradeModule(
+        IEngineContext engine,
+        ProductStore saves,
+        SaveIdentity identity,
+        Holdings holdings,
+        Func<double> clockHours)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(saves);
+        this.holdings = holdings ?? throw new ArgumentNullException(nameof(holdings));
+        this.clockHours = clockHours ?? throw new ArgumentNullException(nameof(clockHours));
+        slot = new ProductSaveSlot<TradeSaveSnapshot>(engine, saves, SaveManifest.TownTrade, new TradeStateCodec(identity));
+
+        tradeStore.Register(EngineComponentTypes.Transform);
+        ledger = new Ledger<object, object>(this);
+        roster = new Roster(tradeStore, ledger, this, now: 0d);
+        ActorOrigin origin = ActorOrigin.Seeded(TradePlace, PlayerActorName);
+        roster.Belong(TradePlace, [new(origin, new Spot(TradePlace, Vector3.Zero))]);
+        roster.Step(0d);
+        playerActor = ledger.Know(origin);
+
+        things = new RustyWorlds.Handling.Things(tradeStore, this, warnings.Add);
+        ownership = new Ownership(things, ledger, holdings.Marks, this);
+        contents = new Contents(things, ledger, roster, holdings.Containers, this) { Ownership = ownership };
+        flows = new Flows(contents);
+
+        // Register the player's real Holdings.Pack with Rusty Worlds Contents/Dealing.
+        playerPackHolder = new HoldsThings(contents, holdings.Pack, playerActor);
+        if (roster.TryGet(playerActor, out Actor? playerStanding) && playerStanding is not null)
+            playerStanding.Give(playerPackHolder);
+
+        // Dedicated player coin purse container living in the same Holdings.Containers store with a disjoint ProductIds owner.
+        purseContainer = new Container(new EntityId(ProductIds.TradePurseContainer));
+        purseHolder = new HoldsThings(contents) { KnownAtOnce = true, TakesIn = true };
+        Spot atOrigin = new(TradePlace, Vector3.Zero);
+        things.Add(PlayerPurseThingId, in atOrigin, CounterShape, actor =>
+        {
+            actor.Give(purseHolder);
+            actor.Give(new Belongs(ownership, Owner.Of(playerActor)));
+        });
+    }
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> sharing <see cref="Holdings.Containers"/>.</summary>
+    internal Contents Contents => contents;
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Ownership"/> sharing <see cref="Holdings.Marks"/>.</summary>
+    internal Ownership Ownership => ownership;
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Trading.Flows"/> driving daily shop restocks.</summary>
+    internal Flows Flows => flows;
+
+    /// <summary>Callback invoked whenever a trade or free allotment modifies the player's pack or purse.</summary>
+    internal Action? OnTradeMutated { get; set; }
+
+    /// <summary>Whether unsaved trade, purse, or ownership changes are pending.</summary>
+    internal bool Unsaved => dirty;
+
+    /// <summary>Current total value of coins in the player's purse (in copper).</summary>
+    internal ulong PurseCopper => started ? FrontierCurrency.Money.In(purseHolder.Lots) : 0UL;
+
+    /// <summary>Formatted coin purse balance for HUD/Pack readouts (e.g. "2 silver 6 copper").</summary>
+    internal string PurseText => FrontierCurrency.Format(PurseCopper);
+
+    /// <summary>Exact coin counts currently in the player's purse.</summary>
+    internal (ulong Crowns, ulong Silvers, ulong Coppers) PurseCoins => ReadCoins(purseContainer);
+
+    /// <summary>Number of opened/active shop counters tracked in this session.</summary>
+    internal int ActiveShopCount => shops.Count;
+
+    /// <summary>Canonical shop key for a town settlement + service.</summary>
+    internal static string ShopKeyFor(string townKey, string service) => $"{townKey}/{service}";
+
+    public void Start()
+    {
+        if (started) return;
+        started = true;
+        holdings.Start();
+        RestoreFromSave();
+        lastSettledHours = clockHours();
+    }
+
+    public void Update(ProductStep step)
+    {
+        if (!started || disposed) return;
+        SettleFlows(clockHours());
+    }
+
+    /// <summary>Resets player purse to starting frontier coins, clears pack theft marks, and restores fresh shops.</summary>
+    public void Restart()
+    {
+        ClearRuntimeShops();
+        savedShops.Clear();
+        savedFlows.Clear();
+        ClearAllPackMarks();
+        RestorePurse(FrontierCurrency.StartingPurseCopper);
+        lastSettledHours = clockHours();
+        dirty = true;
+        SaveNow();
+        OnTradeMutated?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        tradeStore.Dispose();
+    }
+
+    /// <summary>Advances all registered daily shop restock <see cref="Flows"/> up to <paramref name="nowHours"/>.</summary>
+    internal void SettleFlows(double nowHours)
+    {
+        if (!started || disposed || !double.IsFinite(nowHours)) return;
+        if (flows.NextAt is double next && nowHours >= next)
+        {
+            flows.Settle(nowHours);
+            dirty = true;
+        }
+        lastSettledHours = nowHours;
+    }
+
+    /// <summary>Grants or sets coins in the player's purse (tests and debug commands).</summary>
+    internal void SetPurseCopper(ulong copper)
+    {
+        EnsureStarted();
+        RestorePurse(copper);
+        dirty = true;
+        OnTradeMutated?.Invoke();
+    }
+
+    /// <summary>Sets exact coin denominations in the player's purse (for exact-change tests).</summary>
+    internal void SetPurseCoins(ulong crowns, ulong silvers, ulong coppers)
+    {
+        EnsureStarted();
+        RestoreCoinContainer(purseContainer, crowns, silvers, coppers, "purse");
+        dirty = true;
+        OnTradeMutated?.Invoke();
+    }
+
+    /// <summary>Sets exact coin denominations in a shop's till (for empty-till and exact-change tests).</summary>
+    internal void SetShopTillCoins(TownSite site, string service, ulong crowns, ulong silvers, ulong coppers)
+    {
+        EnsureStarted();
+        ShopCounter shop = EnsureShop(site, service);
+        RestoreCoinContainer(shop.TillContainer, crowns, silvers, coppers, $"till.{shop.ShopKey}");
+        dirty = true;
+    }
+
+    /// <summary>True when the stack in player pack slot <paramref name="slot"/> carries an unowned/stolen mark.</summary>
+    internal bool IsPackSlotNotYours(int slot)
+    {
+        if (!started || !InventorySlots.IsSlot(slot)) return false;
+        Mark mark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(slot)));
+        return mark != Mark.None && !ownership.IsTheirs(playerActor, mark.Of);
+    }
+
+    /// <summary>Human-readable ownership note for player pack slot <paramref name="slot"/>, or empty when it belongs to the player.</summary>
+    internal string PackSlotOwnerNote(int slot)
+    {
+        if (!started || !InventorySlots.IsSlot(slot)) return string.Empty;
+        Mark mark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(slot)));
+        if (mark == Mark.None || ownership.IsTheirs(playerActor, mark.Of)) return string.Empty;
+        return mark.With == Leave.No ? "Not yours" : $"Belongs to {Says(mark.Of)}";
+    }
+
+    /// <summary>Counts how many player pack slots currently hold goods marked not yours.</summary>
+    internal int StolenPackSlotCount()
+    {
+        if (!started) return 0;
+        int count = 0;
+        foreach (SlotContents slotContents in holdings.Held())
+        {
+            if (slotContents.Count > 0 && IsPackSlotNotYours(slotContents.Slot))
+                count++;
+        }
+        return count;
+    }
+
+    /// <summary>Returns current counter stock and till snapshot, lazily initializing the shop and settling daily restock flows.</summary>
+    internal bool TryGetShopInfo(TownSite site, string service, out ShopCounterInfo info)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service))
+        {
+            info = default;
+            return false;
+        }
+
+        ShopCounter shop = EnsureShop(site, service);
+        SettleFlows(clockHours());
+
+        List<ItemCount> items = SnapshotShelfItems(shop);
+        info = new ShopCounterInfo(
+            shop.ShopKey,
+            shop.TownKey,
+            shop.TownName,
+            shop.Service,
+            shop.PlaceName,
+            FrontierCurrency.Money.In(shop.TillHolder.Lots),
+            items);
+        return true;
+    }
+
+    /// <summary>
+    /// Buys <paramref name="count"/> of <paramref name="item"/> from <paramref name="site"/>'s <paramref name="service"/>
+    /// counter in one atomic <see cref="Deal"/> (goods move shelf → pack, coins &amp; change move purse ↔ till).
+    /// </summary>
+    internal TradeOutcome Buy(
+        TownSite site,
+        string service,
+        CatalogItem item,
+        int count,
+        int targetPackSlot = -1,
+        Func<bool>? keeperAtCounter = null)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service))
+            return new TradeOutcome(false, "That counter does not trade goods.");
+        if (count <= 0)
+            return new TradeOutcome(false, "Choose at least one to buy.");
+
+        ShopCounter shop = EnsureShop(site, service);
+        SettleFlows(clockHours());
+
+        if (keeperAtCounter is not null && !keeperAtCounter())
+            return new TradeOutcome(false, "Nobody is at the counter just now.");
+
+        int available = ShelfItemCount(shop, item);
+        if (available < count)
+        {
+            return new TradeOutcome(false, available == 0
+                ? $"The counter has no {item.Name.ToLowerInvariant()} left."
+                : $"The counter only has {available} {item.Name.ToLowerInvariant()}.");
+        }
+
+        Price price = TradeCatalog.BuyPrice(item, count, site, service);
+        if (FrontierCurrency.Money.Pay(
+                price.Total,
+                PlayerPurseThingId,
+                purseHolder.Lots,
+                shop.TillThingId,
+                shop.TillHolder.Lots,
+                out Unpaid unpaid) is not Goes[] coinMoves)
+        {
+            string msg = unpaid == Unpaid.NotEnough
+                ? $"You need {FrontierCurrency.Format(price.Total)}, carrying {PurseText}."
+                : $"The counter cannot make change for {FrontierCurrency.Format(price.Total)}.";
+            return new TradeOutcome(false, msg, price);
+        }
+
+        Goes goodsMove;
+        if (InventorySlots.IsSlot(targetPackSlot) && TryFindShelfLot(shop, item, out Lot shelfLot) && shelfLot.Count >= (ulong)count)
+        {
+            goodsMove = new Goes(shop.ShelfThingId, playerActor, new Portion(shelfLot, (ulong)count) { Onto = targetPackSlot })
+            {
+                Ends = true,
+                WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
+            };
+        }
+        else
+        {
+            goodsMove = new Goes(shop.ShelfThingId, playerActor, item.DefinitionId, (ulong)count)
+            {
+                Ends = true,
+                WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
+            };
+        }
+
+        Deal deal = new([goodsMove, .. coinMoves])
+        {
+            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
+        };
+
+        if (contents.Do(deal, out Refused? refused) is null)
+            return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: true), price);
+
+        CommitTradeMutation();
+        string itemName = item.Name.ToLowerInvariant();
+        return new TradeOutcome(
+            true,
+            $"Bought {count} {itemName} for {FrontierCurrency.Format(price.Total)} ({price}).",
+            price,
+            count);
+    }
+
+    /// <summary>
+    /// Sells <paramref name="count"/> of <paramref name="item"/> from the player's pack to <paramref name="site"/>'s
+    /// <paramref name="service"/> counter in one atomic <see cref="Deal"/>. Refuses unowned/stolen goods and empty tills cleanly.
+    /// </summary>
+    internal TradeOutcome Sell(
+        TownSite site,
+        string service,
+        CatalogItem item,
+        int count,
+        int sourcePackSlot = -1,
+        Func<bool>? keeperAtCounter = null)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service))
+            return new TradeOutcome(false, "That counter does not buy goods.");
+        if (count <= 0)
+            return new TradeOutcome(false, "Choose at least one to sell.");
+
+        ShopCounter shop = EnsureShop(site, service);
+        SettleFlows(clockHours());
+
+        if (keeperAtCounter is not null && !keeperAtCounter())
+            return new TradeOutcome(false, "Nobody is at the counter just now.");
+
+        // Validate ownership: town counters never buy goods marked not yours (docs/goods.md).
+        if (InventorySlots.IsSlot(sourcePackSlot))
+        {
+            SlotContents? atSlot = holdings.Held().FirstOrDefault(s => s.Slot == sourcePackSlot && s.Item == item) is { Count: > 0 } occ ? occ : null;
+            if (atSlot is null || atSlot.Value.Count < count)
+                return new TradeOutcome(false, "It isn't there any more.");
+            if (IsPackSlotNotYours(sourcePackSlot))
+                return new TradeOutcome(false, "The keeper won't buy goods that aren't yours.");
+        }
+        else
+        {
+            int ownedCount = CountOwnedInPack(item);
+            int totalCount = holdings.Held().Where(s => s.Item == item).Sum(s => s.Count);
+            if (totalCount < count)
+                return new TradeOutcome(false, $"You don't carry {count} {item.Name.ToLowerInvariant()}.");
+            if (ownedCount < count)
+                return new TradeOutcome(false, "The keeper won't buy goods that aren't yours.");
+        }
+
+        Price price = TradeCatalog.SellPrice(item, count, site, service);
+        ulong tillTotal = FrontierCurrency.Money.In(shop.TillHolder.Lots);
+        if (FrontierCurrency.Money.Pay(
+                price.Total,
+                shop.TillThingId,
+                shop.TillHolder.Lots,
+                PlayerPurseThingId,
+                purseHolder.Lots,
+                out Unpaid unpaid) is not Goes[] coinMoves)
+        {
+            string msg = unpaid == Unpaid.NotEnough
+                ? tillTotal == 0UL
+                    ? "The counter's till is empty; offer a swap instead."
+                    : $"The till only holds {FrontierCurrency.Format(tillTotal)}; offer a swap instead."
+                : $"The till cannot make change for {FrontierCurrency.Format(price.Total)}; offer a swap instead.";
+            return new TradeOutcome(false, msg, price);
+        }
+
+        Goes goodsMove = BuildSellGoodsMove(shop, item, count, sourcePackSlot);
+        Deal deal = new([goodsMove, .. coinMoves])
+        {
+            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
+        };
+
+        if (contents.Do(deal, out Refused? refused) is null)
+            return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: false), price);
+
+        CommitTradeMutation();
+        string itemName = item.Name.ToLowerInvariant();
+        return new TradeOutcome(
+            true,
+            $"Sold {count} {itemName} for {FrontierCurrency.Format(price.Total)} ({price}).",
+            price,
+            count);
+    }
+
+    /// <summary>
+    /// Barters / swaps <paramref name="offerCount"/> of <paramref name="offerItem"/> from the player's pack for
+    /// <paramref name="buyCount"/> of <paramref name="buyItem"/> from the counter in one atomic <see cref="Deal"/>,
+    /// settling any net price difference in coins. Works even on a full pack (weight/slots leave before arriving)
+    /// and even when the counter's till is empty if no coin is owed back.
+    /// </summary>
+    internal TradeOutcome Swap(
+        TownSite site,
+        string service,
+        CatalogItem buyItem,
+        int buyCount,
+        CatalogItem offerItem,
+        int offerCount,
+        int offerPackSlot = -1,
+        Func<bool>? keeperAtCounter = null)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service))
+            return new TradeOutcome(false, "That counter does not trade goods.");
+        if (buyCount <= 0 || offerCount <= 0)
+            return new TradeOutcome(false, "Choose what to trade and what to offer.");
+
+        ShopCounter shop = EnsureShop(site, service);
+        SettleFlows(clockHours());
+
+        if (keeperAtCounter is not null && !keeperAtCounter())
+            return new TradeOutcome(false, "Nobody is at the counter just now.");
+
+        if (ShelfItemCount(shop, buyItem) < buyCount)
+            return new TradeOutcome(false, $"The counter doesn't have {buyCount} {buyItem.Name.ToLowerInvariant()}.");
+
+        if (InventorySlots.IsSlot(offerPackSlot))
+        {
+            SlotContents? atSlot = holdings.Held().FirstOrDefault(s => s.Slot == offerPackSlot && s.Item == offerItem) is { Count: > 0 } occ ? occ : null;
+            if (atSlot is null || atSlot.Value.Count < offerCount)
+                return new TradeOutcome(false, "What you offered isn't there any more.");
+            if (IsPackSlotNotYours(offerPackSlot))
+                return new TradeOutcome(false, "The keeper won't accept goods that aren't yours.");
+        }
+        else
+        {
+            int ownedCount = CountOwnedInPack(offerItem);
+            int totalCount = holdings.Held().Where(s => s.Item == offerItem).Sum(s => s.Count);
+            if (totalCount < offerCount)
+                return new TradeOutcome(false, $"You don't carry {offerCount} {offerItem.Name.ToLowerInvariant()}.");
+            if (ownedCount < offerCount)
+                return new TradeOutcome(false, "The keeper won't accept goods that aren't yours.");
+        }
+
+        Price buyPrice = TradeCatalog.BuyPrice(buyItem, buyCount, site, service);
+        Price offerPrice = TradeCatalog.SellPrice(offerItem, offerCount, site, service);
+
+        List<Goes> parts =
+        [
+            BuildSellGoodsMove(shop, offerItem, offerCount, offerPackSlot),
+            new Goes(shop.ShelfThingId, playerActor, buyItem.DefinitionId, (ulong)buyCount)
+            {
+                Ends = true,
+                WhenShort = $"The counter doesn't have {buyCount} {buyItem.Name.ToLowerInvariant()}.",
+            },
+        ];
+
+        string coinSummary;
+        if (buyPrice.Total > offerPrice.Total)
+        {
+            ulong diff = buyPrice.Total - offerPrice.Total;
+            if (FrontierCurrency.Money.Pay(diff, PlayerPurseThingId, purseHolder.Lots, shop.TillThingId, shop.TillHolder.Lots, out Unpaid unpaid) is not Goes[] pay)
+            {
+                return new TradeOutcome(false, unpaid == Unpaid.NotEnough
+                    ? $"You need {FrontierCurrency.Format(diff)} more to complete that swap."
+                    : $"The counter cannot make change for {FrontierCurrency.Format(diff)}.", buyPrice);
+            }
+            parts.AddRange(pay);
+            coinSummary = $"plus {FrontierCurrency.Format(diff)}";
+        }
+        else if (offerPrice.Total > buyPrice.Total)
+        {
+            ulong diff = offerPrice.Total - buyPrice.Total;
+            if (FrontierCurrency.Money.Pay(diff, shop.TillThingId, shop.TillHolder.Lots, PlayerPurseThingId, purseHolder.Lots, out Unpaid unpaid) is not Goes[] pay)
+            {
+                return new TradeOutcome(false, unpaid == Unpaid.NotEnough
+                    ? $"The till cannot pay the {FrontierCurrency.Format(diff)} difference."
+                    : $"The till cannot make change for {FrontierCurrency.Format(diff)}.", buyPrice);
+            }
+            parts.AddRange(pay);
+            coinSummary = $"receiving {FrontierCurrency.Format(diff)} back";
+        }
+        else
+        {
+            coinSummary = "even trade";
+        }
+
+        Deal deal = new([.. parts])
+        {
+            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
+        };
+
+        if (contents.Do(deal, out Refused? refused) is null)
+            return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: true), buyPrice);
+
+        CommitTradeMutation();
+        return new TradeOutcome(
+            true,
+            $"Swapped {offerCount} {offerItem.Name.ToLowerInvariant()} for {buyCount} {buyItem.Name.ToLowerInvariant()} ({coinSummary}).",
+            buyPrice,
+            buyCount);
+    }
+
+    /// <summary>
+    /// Takes goods off a shop shelf without paying, marking the arriving stack as stolen/unowned via
+    /// <see cref="Ownership"/> and <see cref="ItemMarks"/> so it never merges with honest stacks and
+    /// town keepers refuse to buy it back (<c>docs/goods.md</c>).
+    /// </summary>
+    internal TradeOutcome Steal(TownSite site, string service, CatalogItem item, int count)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service))
+            return new TradeOutcome(false, "Nothing stands on a counter here.");
+        if (count <= 0)
+            return new TradeOutcome(false, "Choose at least one to take.");
+
+        ShopCounter shop = EnsureShop(site, service);
+        SettleFlows(clockHours());
+
+        if (ShelfItemCount(shop, item) < count)
+            return new TradeOutcome(false, $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.");
+
+        Mark stolenMark = new(Owner.Of(shop.ShopKey), Leave.No, playerActor);
+        Goes move = new(shop.ShelfThingId, playerActor, item.DefinitionId, (ulong)count)
+        {
+            With = Leave.No,
+            WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
+        };
+        Deal deal = new(move);
+
+        if (contents.Do(deal, out Refused? refused) is null)
+            return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: true));
+
+        // Ensure stolen stack carries the shop owner mark in Holdings.Marks even if moved from fungible shelf stack.
+        EnsureStolenMarkApplied(item, count, stolenMark);
+
+        CommitTradeMutation();
+        return new TradeOutcome(true, $"Took {count} {item.Name.ToLowerInvariant()} without paying (not yours).", null, count);
+    }
+
+    /// <summary>
+    /// Routes Wandering's welcoming free frontier town road allotments (<c>services.json</c> <c>resupply</c>)
+    /// through <see cref="RustyWorlds.Handling.Deal"/> (<c>Party.Nobody → playerActor</c>, <c>AsFarAsItFits = true</c>),
+    /// matching <c>docs/goods.md</c> ("What its towns give away is a deal for nothing, with a limit for each visit
+    /// and as much of it as fits").
+    /// </summary>
+    internal int GrantFreeAllotment(CatalogItem item, int wanted)
+    {
+        EnsureStarted();
+        if (wanted <= 0) return 0;
+
+        Goes gift = new(Party.Nobody, playerActor, item.DefinitionId, (ulong)wanted)
+        {
+            AsFarAsItFits = true,
+            Ends = true,
+        };
+        Deal deal = new(gift);
+        if (contents.Do(deal, out _) is not Handover done)
+            return 0;
+
+        int moved = (int)done.Count(gift);
+        if (moved > 0)
+            OnTradeMutated?.Invoke();
+        return moved;
+    }
+
+    /// <summary>Saves player purse, pack ownership marks, opened shops, and daily restock flows atomically.</summary>
+    internal bool SaveNow()
+    {
+        if (!started) return true;
+        TradeSaveSnapshot snapshot = BuildSnapshot();
+        if (!slot.Save(snapshot)) return false;
+        dirty = false;
+        return true;
+    }
+
+    /// <summary>Saves trade state only when modified since last save.</summary>
+    internal bool SaveIfUnsaved() => !dirty || SaveNow();
+
+    /// <summary>Builds a deterministic <see cref="TradeSaveSnapshot"/> of current purse, marks, shops, and flows.</summary>
+    internal TradeSaveSnapshot BuildSnapshot()
+    {
+        (ulong crowns, ulong silvers, ulong coppers) = ReadCoins(purseContainer);
+
+        List<SavedPackMark> packMarks = [];
+        foreach (SlotContents sc in holdings.Held())
+        {
+            if (sc.Count <= 0) continue;
+            Mark mark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(sc.Slot)));
+            if (mark != Mark.None && mark.Of.Group is string group && group.Length > 0)
+                packMarks.Add(new SavedPackMark(sc.Slot, group, mark.With ?? Leave.No));
+        }
+
+        Dictionary<string, SavedShopState> mergedShops = new(savedShops, StringComparer.Ordinal);
+        foreach (ShopCounter shop in shops.Values)
+        {
+            (ulong tc, ulong ts, ulong tp) = ReadCoins(shop.TillContainer);
+            List<SavedShopItem> stock = [];
+            InventoryView view = holdings.Store.View(shop.ShelfContainer.Owner);
+            Dictionary<(int Code, string Owner), int> grouped = [];
+            foreach (InventoryStack stack in view.Stacks)
+            {
+                if (stack.Quantity == 0 || FrontierCurrency.IsCoin(stack.Definition)) continue;
+                CatalogItem item = ItemCatalog.Of(stack.Definition);
+                Mark mark = holdings.Marks.Of(new StackPlace(shop.ShelfContainer.Owner, stack.Id));
+                string owner = mark == Mark.None ? "" : (mark.Of.Group ?? "");
+                var key = (item.Code, owner);
+                grouped[key] = grouped.TryGetValue(key, out int prev) ? prev + (int)stack.Quantity : (int)stack.Quantity;
+            }
+            foreach (KeyValuePair<(int Code, string Owner), int> kv in grouped.OrderBy(k => k.Key.Code).ThenBy(k => k.Key.Owner, StringComparer.Ordinal))
+                stock.Add(new SavedShopItem(kv.Key.Code, kv.Value, kv.Key.Owner));
+
+            mergedShops[shop.ShopKey] = new SavedShopState(shop.ShopKey, tc, ts, tp, stock);
+        }
+
+        Dictionary<string, FlowState> mergedFlows = new(savedFlows, StringComparer.Ordinal);
+        foreach (FlowState state in flows.Read())
+            mergedFlows[state.Name] = state;
+
+        return new TradeSaveSnapshot(
+            crowns,
+            silvers,
+            coppers,
+            packMarks,
+            [.. mergedShops.Values.OrderBy(s => s.ShopKey, StringComparer.Ordinal)],
+            [.. mergedFlows.Values.OrderBy(f => f.Name, StringComparer.Ordinal)]);
+    }
+
+    internal string Readout() => string.Create(CultureInfo.InvariantCulture,
+        $"purse={PurseText} ({PurseCopper} copper) stolenSlots={StolenPackSlotCount()} shops={shops.Count} restore={slot.RestoreOutcome} saves={slot.Saves}");
+
+    /// <summary>Multi-line summary for the Goods &amp; Trade developer menu page.</summary>
+    internal string DeveloperGoodsSummary(TownSite? activeSite)
+    {
+        List<string> lines =
+        [
+            $"Purse: {PurseText} ({PurseCopper} copper; crowns={PurseCoins.Crowns}, silver={PurseCoins.Silvers}, copper={PurseCoins.Coppers})",
+            $"Pack items marked not yours: {StolenPackSlotCount()}",
+            $"Active shop counters: {shops.Count} (saved={savedShops.Count})",
+        ];
+
+        if (activeSite is not null)
+        {
+            lines.Add($"Active town: {activeSite.Name} ({activeSite.Settlement.Kind}, {activeSite.Plan.Wealth}, {activeSite.Plan.Fortune})");
+            foreach (string service in new[] { TradeCatalog.ProvisionerService, TradeCatalog.ButcherService, TradeCatalog.GoodsService })
+            {
+                if (!activeSite.ServiceNames.TryGetValue(service, out string? placeName)) continue;
+                string key = ShopKeyFor(activeSite.Key, service);
+                if (shops.TryGetValue(key, out ShopCounter? shop))
+                {
+                    ulong till = FrontierCurrency.Money.In(shop.TillHolder.Lots);
+                    int stockCount = SnapshotShelfItems(shop).Sum(i => i.Count);
+                    Flowed? lastFlow = flows.Last(shop.FlowName);
+                    string restock = lastFlow is Flowed lf ? $"last@{lf.At:F1}h (+{lf.Went})" : "pending";
+                    lines.Add($"  {service} '{placeName}': till={FrontierCurrency.Format(till)}, stock={stockCount}, restock={restock}");
+                }
+                else
+                {
+                    lines.Add($"  {service} '{placeName}': unopened (lazy)");
+                }
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    // --- IContentRules ---
+
+    public Container Make(EntityId owner, string thing)
+    {
+        if (thing == PlayerPurseThingId) return purseContainer;
+        if (thingToShopKey.TryGetValue(thing, out string? shopKey) && shops.TryGetValue(shopKey, out ShopCounter? shop))
+            return thing == shop.ShelfThingId ? shop.ShelfContainer : shop.TillContainer;
+        return new Container(owner);
+    }
+
+    public string Write(Container container) => string.Empty;
+    public void Read(Container container, string written) { }
+    public void Gone(IReadOnlyList<EntityId> items) { }
+    public string Call(in Lot lot) => FrontierCurrency.IsCoin(lot.Item) ? lot.Item.Value : ItemCatalog.Of(lot.Item).Id;
+    public int Compare(in Lot left, in Lot right) => string.CompareOrdinal(left.Item.Value, right.Item.Value);
+    public string? KindOf(in Lot lot) => FrontierCurrency.IsCoin(lot.Item) ? "coin" : ItemCatalog.Of(lot.Item).Use.ToString();
+    public string Why(in Asking asking, ContainerStop stop, bool intoPack) => stop switch
+    {
+        ContainerStop.Slots => intoPack ? "There is no free slot in your pack." : "There is no room on the counter.",
+        ContainerStop.Limit => intoPack ? "Your pack is too heavy." : "There is no room on the counter.",
+        _ => stop.ToString(),
+    };
+    public void Warn(string what) => warnings.Add(what);
+
+    // --- IOwnerRules ---
+
+    public Owner Around(string thing, in Spot at) => ResolveThingOwner(thing);
+    public Owner Away(string thing) => ResolveThingOwner(thing);
+
+    public Leave May(in Asking asking, Verb verb, in Owner owner)
+    {
+        if (owner.IsNobody) return Leave.Free;
+        if (ownership.IsTheirs(asking.Who, owner)) return Leave.InTrust;
+        return Leave.No;
+    }
+
+    public bool IsOf(ActorId who, string group) => false;
+    public bool IsGone(string group) => false;
+    public Owner? After(in Owner owner) => null;
+
+    public string Says(in Owner owner)
+    {
+        if (owner.IsNobody) return "nobody's";
+        if (owner.Person == playerActor) return "yours";
+        if (!string.IsNullOrEmpty(owner.Group))
+        {
+            if (shops.TryGetValue(owner.Group, out ShopCounter? shop))
+                return $"{shop.PlaceName}'s";
+            int slash = owner.Group.LastIndexOf('/');
+            return slash >= 0 ? $"{owner.Group[(slash + 1)..]}'s" : $"{owner.Group}'s";
+        }
+        return "someone's";
+    }
+
+    public string Say(string words, string owner) => $"{words} ({owner})";
+
+    public string SaysNotYours(ulong total, ulong notTheirs) =>
+        total == notTheirs ? "not yours" : string.Create(CultureInfo.InvariantCulture, $"{notTheirs} not yours");
+
+    public bool AreAllAlike(ItemDefinitionId item) => FrontierCurrency.IsCoin(item);
+
+    // --- IActorMaker<object, object> & IRosterRules ---
+
+    public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, object? notes) =>
+        actor.Add(new Body(TradeBody));
+
+    public object? Read(ActorId who, Actor actor, ActorOrigin origin) => null;
+
+    public Ground GroundAt(in Spot spot) => Ground.Ready;
+    public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
+    public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
+    public Vector3 SceneOffset(string place) => Vector3.Zero;
+    public bool Together(string place, string other) => true;
+    public Spot Innermost(in Spot at) => at;
+    public bool Within(string place, string around) => true;
+
+    // --- Private helpers ---
+
+    private void EnsureStarted()
+    {
+        if (!started) Start();
+    }
+
+    private Owner ResolveThingOwner(string thing)
+    {
+        if (thing == PlayerPurseThingId) return Owner.Of(playerActor);
+        if (thingToShopKey.TryGetValue(thing, out string? shopKey)) return Owner.Of(shopKey);
+        return Owner.Nobody;
+    }
+
+    private ShopCounter EnsureShop(TownSite site, string service)
+    {
+        string shopKey = ShopKeyFor(site.Key, service);
+        if (shops.TryGetValue(shopKey, out ShopCounter? existing))
+            return existing;
+
+        string placeName = site.ServiceNames.TryGetValue(service, out string? named) ? named : service;
+        string shelfThingId = $"shop-shelf:{shopKey}";
+        string tillThingId = $"shop-till:{shopKey}";
+        ulong baseId = ProductIds.TradeShopContainerBase + nextShopContainerOffset;
+        nextShopContainerOffset += 2UL;
+        Container shelfContainer = new(new EntityId(baseId));
+        Container tillContainer = new(new EntityId(baseId + 1UL));
+        HoldsThings shelfHolder = new(contents) { IsList = true, KnownAtOnce = true, TakesIn = true };
+        HoldsThings tillHolder = new(contents) { KnownAtOnce = true, TakesIn = true };
+
+        ShopCounter shop = new()
+        {
+            ShopKey = shopKey,
+            TownKey = site.Key,
+            TownName = site.Name,
+            Service = service,
+            PlaceName = placeName,
+            SettlementKind = site.Settlement.Kind,
+            Wealth = site.Plan.Wealth,
+            Fortune = site.Plan.Fortune,
+            ShelfThingId = shelfThingId,
+            TillThingId = tillThingId,
+            ShelfContainer = shelfContainer,
+            TillContainer = tillContainer,
+            ShelfHolder = shelfHolder,
+            TillHolder = tillHolder,
+            FlowName = $"restock:{shopKey}",
+        };
+
+        shops[shopKey] = shop;
+        thingToShopKey[shelfThingId] = shopKey;
+        thingToShopKey[tillThingId] = shopKey;
+
+        Owner shopOwner = Owner.Of(shopKey);
+        Spot atOrigin = new(TradePlace, Vector3.Zero);
+        things.Add(shelfThingId, in atOrigin, CounterShape, actor =>
+        {
+            actor.Give(shelfHolder);
+            actor.Give(new Belongs(ownership, shopOwner));
+        });
+        things.Add(tillThingId, in atOrigin, CounterShape, actor =>
+        {
+            actor.Give(tillHolder);
+            actor.Give(new Belongs(ownership, shopOwner));
+        });
+
+        if (savedShops.TryGetValue(shopKey, out SavedShopState? restored))
+        {
+            RestoreShopContents(shop, restored);
+        }
+        else
+        {
+            PopulateFreshShop(shop);
+        }
+
+        RegisterShopRestockFlow(shop);
+        return shop;
+    }
+
+    private void PopulateFreshShop(ShopCounter shop)
+    {
+        IReadOnlyList<ShopStockLine> stock = TradeCatalog.BaseStock(shop.Service, shop.SettlementKind, shop.Wealth);
+        List<InventoryStack> shelfStacks = new(stock.Count);
+        int seq = 0;
+        foreach (ShopStockLine line in stock)
+        {
+            if (line.TargetCount <= 0) continue;
+            for (int left = line.TargetCount; left > 0;)
+            {
+                int chunk = (int)Math.Min((ulong)left, line.Item.MaxStack);
+                shelfStacks.Add(new InventoryStack(InventoryStackId.Parse($"shelf.{++seq}"), line.Item.DefinitionId, (ulong)chunk));
+                left -= chunk;
+            }
+        }
+        ReplaceContainer(shop.ShelfContainer, new ContainerContents(shelfStacks, []));
+
+        ulong openingTill = TradeCatalog.InitialTillCopper(shop.SettlementKind, shop.Wealth, shop.Fortune);
+        (ulong c, ulong s, ulong p) = FrontierCurrency.DecomposeForTill(openingTill);
+        RestoreCoinContainer(shop.TillContainer, c, s, p, $"till.{shop.ShopKey}");
+    }
+
+    private void RestoreShopContents(ShopCounter shop, SavedShopState saved)
+    {
+        List<InventoryStack> shelfStacks = new(saved.Stock.Count);
+        List<(InventoryStackId Id, Mark Mark)> stackMarks = [];
+        int seq = 0;
+        foreach (SavedShopItem entry in saved.Stock)
+        {
+            if (entry.Count <= 0 || !ItemCatalog.TryFind(entry.ItemCode, out CatalogItem item)) continue;
+            for (int left = entry.Count; left > 0;)
+            {
+                int chunk = (int)Math.Min((ulong)left, item.MaxStack);
+                InventoryStackId stackId = InventoryStackId.Parse($"shelf.{++seq}");
+                shelfStacks.Add(new InventoryStack(stackId, item.DefinitionId, (ulong)chunk));
+                if (!string.IsNullOrEmpty(entry.OwnerGroup))
+                    stackMarks.Add((stackId, new Mark(Owner.Of(entry.OwnerGroup), Leave.InTrust, null)));
+                left -= chunk;
+            }
+        }
+
+        ReplaceContainer(shop.ShelfContainer, new ContainerContents(shelfStacks, []));
+        foreach ((InventoryStackId id, Mark mark) in stackMarks)
+            holdings.Marks.Set(new StackPlace(shop.ShelfContainer.Owner, id), mark);
+
+        RestoreCoinContainer(shop.TillContainer, saved.TillCrowns, saved.TillSilvers, saved.TillCoppers, $"till.{shop.ShopKey}");
+    }
+
+    private void RegisterShopRestockFlow(ShopCounter shop)
+    {
+        if (shop.FlowRegistered) return;
+        shop.FlowRegistered = true;
+
+        IReadOnlyList<ShopStockLine> baseStock = TradeCatalog.BaseStock(shop.Service, shop.SettlementKind, shop.Wealth);
+        ulong minDailyTill = TradeCatalog.MinimumDailyTillCopper(shop.SettlementKind, shop.Wealth, shop.Fortune);
+        double now = clockHours();
+        savedFlows.TryGetValue(shop.FlowName, out FlowState? restoredFlow);
+
+        Flow restock = new(
+            shop.FlowName,
+            Flow.EachDay(TradeCatalog.DailyRestockHour, day: 24d),
+            _ => 1UL,
+            _ => BuildRestockDeal(shop, baseStock, minDailyTill));
+
+        flows.Add(restock, now, restoredFlow);
+    }
+
+    /// <summary>
+    /// Builds one atomic daily restock <see cref="Deal"/> that tops up each base stock line up to its
+    /// target count (never clearing player-sold goods already on the shelf) and restores a minimum till
+    /// float if the till ran dry (never removing earned coins above minimum).
+    /// </summary>
+    private Deal BuildRestockDeal(ShopCounter shop, IReadOnlyList<ShopStockLine> baseStock, ulong minDailyTill)
+    {
+        List<Goes> parts = [];
+        foreach (ShopStockLine line in baseStock)
+        {
+            int current = ShelfItemCount(shop, line.Item);
+            if (current < line.TargetCount)
+            {
+                int needed = line.TargetCount - current;
+                parts.Add(new Goes(Party.Nobody, shop.ShelfThingId, line.Item.DefinitionId, (ulong)needed)
+                {
+                    AsFarAsItFits = true,
+                });
+            }
+        }
+
+        ulong tillNow = FrontierCurrency.Money.In(shop.TillHolder.Lots);
+        if (tillNow < minDailyTill)
+        {
+            (ulong c, ulong s, ulong p) = FrontierCurrency.DecomposeForTill(minDailyTill - tillNow);
+            if (c > 0) parts.Add(new Goes(Party.Nobody, shop.TillThingId, FrontierCurrency.CrownId, c));
+            if (s > 0) parts.Add(new Goes(Party.Nobody, shop.TillThingId, FrontierCurrency.SilverId, s));
+            if (p > 0) parts.Add(new Goes(Party.Nobody, shop.TillThingId, FrontierCurrency.CopperId, p));
+        }
+
+        return new Deal([.. parts]);
+    }
+
+    private Goes BuildSellGoodsMove(ShopCounter shop, CatalogItem item, int count, int sourcePackSlot)
+    {
+        if (InventorySlots.IsSlot(sourcePackSlot))
+        {
+            InventoryStackId stackId = InventorySlots.Stack(sourcePackSlot);
+            Lot? match = playerPackHolder.Lots.FirstOrDefault(l => l.Stack == stackId && l.Item == item.DefinitionId);
+            if (match is Lot lot && lot.Count >= (ulong)count)
+            {
+                return new Goes(playerActor, shop.ShelfThingId, new Portion(lot, (ulong)count))
+                {
+                    Ends = true,
+                    WhenShort = $"You don't carry {count} {item.Name.ToLowerInvariant()} in that slot.",
+                };
+            }
+        }
+
+        return new Goes(playerActor, shop.ShelfThingId, item.DefinitionId, (ulong)count)
+        {
+            Ends = true,
+            WhenShort = $"You don't carry {count} {item.Name.ToLowerInvariant()}.",
+        };
+    }
+
+    private void EnsureStolenMarkApplied(CatalogItem item, int count, Mark stolenMark)
+    {
+        // Contents.Do already marks via Ownership when Leave.No is given; verify the arriving stack is marked.
+        int marked = 0;
+        InventoryView view = holdings.Store.View(holdings.Pack.Owner);
+        foreach (InventoryStack stack in view.Stacks)
+        {
+            if (stack.Definition != item.DefinitionId) continue;
+            Mark existing = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, stack.Id));
+            if (existing != Mark.None && !ownership.IsTheirs(playerActor, existing.Of))
+                marked += (int)stack.Quantity;
+        }
+        if (marked >= count) return;
+
+        foreach (InventoryStack stack in view.Stacks.OrderByDescending(s => InventorySlots.SlotOf(s.Id)))
+        {
+            if (stack.Definition != item.DefinitionId) continue;
+            StackPlace place = new(holdings.Pack.Owner, stack.Id);
+            if (holdings.Marks.Of(place) == Mark.None)
+            {
+                holdings.Marks.Set(place, stolenMark);
+                break;
+            }
+        }
+    }
+
+    private void RestoreFromSave()
+    {
+        ClearRuntimeShops();
+        savedShops.Clear();
+        savedFlows.Clear();
+
+        if (slot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: TradeSaveSnapshot restored })
+        {
+            RestoreCoinContainer(purseContainer, restored.PurseCrowns, restored.PurseSilvers, restored.PurseCoppers, "purse");
+            ClearAllPackMarks();
+            InventoryView packView = holdings.Store.View(holdings.Pack.Owner);
+            HashSet<InventoryStackId> presentStacks = [.. packView.Stacks.Select(s => s.Id)];
+            foreach (SavedPackMark mark in restored.PackMarks)
+            {
+                InventoryStackId stackId = InventorySlots.Stack(mark.Slot);
+                if (presentStacks.Contains(stackId))
+                    holdings.Marks.Set(new StackPlace(holdings.Pack.Owner, stackId), new Mark(Owner.Of(mark.OwnerGroup), mark.Leave, playerActor));
+            }
+            foreach (SavedShopState shop in restored.Shops)
+                savedShops[shop.ShopKey] = shop;
+            foreach (FlowState flow in restored.Flows)
+                savedFlows[flow.Name] = flow;
+            dirty = false;
+        }
+        else
+        {
+            RestorePurse(FrontierCurrency.StartingPurseCopper);
+            dirty = false;
+        }
+    }
+
+    private void RestorePurse(ulong copper)
+    {
+        (ulong c, ulong s, ulong p) = FrontierCurrency.Decompose(copper);
+        RestoreCoinContainer(purseContainer, c, s, p, "purse");
+    }
+
+    private void RestoreCoinContainer(Container container, ulong crowns, ulong silvers, ulong coppers, string prefix)
+    {
+        string safePrefix = SanitizePrefix(prefix);
+        InventoryStack[] stacks = FrontierCurrency.BuildStacks(crowns, silvers, coppers, safePrefix);
+        ReplaceContainer(container, new ContainerContents(stacks, []));
+    }
+
+    private void ReplaceContainer(Container container, ContainerContents next)
+    {
+        if (holdings.Store.TryGetInventory(container.Owner, out _))
+            holdings.Containers.Retire(container);
+        holdings.Containers.Restore(container, next, []);
+    }
+
+    private void ClearRuntimeShops()
+    {
+        foreach (ShopCounter shop in shops.Values)
+        {
+            if (shop.FlowRegistered) flows.Remove(shop.FlowName);
+            things.Remove(shop.ShelfThingId);
+            things.Remove(shop.TillThingId);
+            if (holdings.Store.TryGetInventory(shop.ShelfContainer.Owner, out _))
+                holdings.Containers.Retire(shop.ShelfContainer);
+            if (holdings.Store.TryGetInventory(shop.TillContainer.Owner, out _))
+                holdings.Containers.Retire(shop.TillContainer);
+        }
+        shops.Clear();
+        thingToShopKey.Clear();
+    }
+
+    private void ClearAllPackMarks()
+    {
+        for (int s = 0; s < InventorySlots.Count; s++)
+            holdings.Marks.Set(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(s)), Mark.None);
+    }
+
+    private void CommitTradeMutation()
+    {
+        dirty = true;
+        holdings.SaveIfUnsaved();
+        SaveNow();
+        OnTradeMutated?.Invoke();
+    }
+
+    private (ulong Crowns, ulong Silvers, ulong Coppers) ReadCoins(Container container)
+    {
+        if (!holdings.Store.TryGetInventory(container.Owner, out _))
+            return (0UL, 0UL, 0UL);
+        ulong crowns = 0, silvers = 0, coppers = 0;
+        foreach (InventoryStack stack in holdings.Store.View(container.Owner).Stacks)
+        {
+            if (stack.Definition == FrontierCurrency.CrownId) crowns += stack.Quantity;
+            else if (stack.Definition == FrontierCurrency.SilverId) silvers += stack.Quantity;
+            else if (stack.Definition == FrontierCurrency.CopperId) coppers += stack.Quantity;
+        }
+        return (crowns, silvers, coppers);
+    }
+
+    private int ShelfItemCount(ShopCounter shop, CatalogItem item)
+    {
+        int total = 0;
+        foreach (InventoryStack stack in holdings.Store.View(shop.ShelfContainer.Owner).Stacks)
+        {
+            if (stack.Definition == item.DefinitionId) total += (int)stack.Quantity;
+        }
+        return total;
+    }
+
+    private bool TryFindShelfLot(ShopCounter shop, CatalogItem item, out Lot found)
+    {
+        foreach (Lot lot in shop.ShelfHolder.Lots)
+        {
+            if (lot.Item == item.DefinitionId && lot.Count > 0)
+            {
+                found = lot;
+                return true;
+            }
+        }
+        found = default;
+        return false;
+    }
+
+    private List<ItemCount> SnapshotShelfItems(ShopCounter shop)
+    {
+        Dictionary<CatalogItem, int> counts = [];
+        foreach (InventoryStack stack in holdings.Store.View(shop.ShelfContainer.Owner).Stacks)
+        {
+            if (stack.Quantity == 0 || FrontierCurrency.IsCoin(stack.Definition)) continue;
+            CatalogItem item = ItemCatalog.Of(stack.Definition);
+            counts[item] = counts.TryGetValue(item, out int prev) ? prev + (int)stack.Quantity : (int)stack.Quantity;
+        }
+        return [.. counts.OrderBy(kv => kv.Key.Code).Select(kv => new ItemCount(kv.Key, kv.Value))];
+    }
+
+    private int CountOwnedInPack(CatalogItem item)
+    {
+        int owned = 0;
+        foreach (SlotContents sc in holdings.Held())
+        {
+            if (sc.Item == item && sc.Count > 0 && !IsPackSlotNotYours(sc.Slot))
+                owned += sc.Count;
+        }
+        return owned;
+    }
+
+    private static string DescribeRefusal(in Refused refused, bool intoPack)
+    {
+        if (!string.IsNullOrEmpty(refused.Said)) return refused.Said;
+        return refused.Stop switch
+        {
+            ContainerStop.Limit => intoPack ? "Your pack is too heavy." : "There is no room on the counter.",
+            ContainerStop.Slots => intoPack ? "There is no free slot in your pack." : "There is no room on the counter.",
+            ContainerStop.SourceShort => "Not enough to complete that trade.",
+            _ => "That trade cannot be made right now.",
+        };
+    }
+
+    private static string SanitizePrefix(string raw)
+    {
+        char[] chars = new char[raw.Length];
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char ch = char.ToLowerInvariant(raw[i]);
+            chars[i] = (ch is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '-' or '_') ? ch : '_';
+        }
+        return new string(chars);
+    }
+}
