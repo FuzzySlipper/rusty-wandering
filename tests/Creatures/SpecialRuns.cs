@@ -11,17 +11,17 @@ internal static class SpecialRuns
 {
     private const double TenMinutes = 600;
 
-    /// <summary>Every run by name, with what it always came to.</summary>
+    /// <summary>Every run by name, with what it always came to (#13109: shared HitSteps knockback/stagger/powder burn).</summary>
     internal static readonly (string Name, Action<Arena> Play, string Always)[] All =
     [
-        ("F-carrier-drinks", CarrierDrinks, "490AABEBC899B480"),
-        ("F-carrier-struck", CarrierStruck, "29CAF28D0D3AE088"),
+        ("F-carrier-drinks", CarrierDrinks, "64760DC39EB8946F"),
+        ("F-carrier-struck", CarrierStruck, "A73662DBA6BE5401"),
         ("F-carrier-loses-sight", CarrierLosesSight, "FBB4F1C8A42DE6DB"),
-        ("F-carrier-asleep", CarrierAsleep, "CB5005B9E854FA06"),
+        ("F-carrier-asleep", CarrierAsleep, "C25961D1CADB64B2"),
         ("F-sifter-marks", SifterMarks, "1C64040AC5B20A8B"),
         ("F-sifter-struck", SifterStruck, "B287DBF290CE7ACD"),
-        ("F-bearer-splits", BearerSplits, "A6CF6C504534EAAF"),
-        ("F-bearer-struck", BearerStruck, "B69DEA0CBA622766"),
+        ("F-bearer-splits", BearerSplits, "C45C657C38C6AD6A"),
+        ("F-bearer-struck", BearerStruck, "83F90BC318BA4DBB"),
         ("F-mender-seals", MenderSeals, "4DB9618566B126EA"),
         ("F-mender-struck", MenderStruck, "A187477C8062A226"),
         ("F-mender-asleep", MenderAsleep, "78388DD56B2D6068"),
@@ -31,10 +31,10 @@ internal static class SpecialRuns
         ("F-chime-struck", ChimeStruck, "5E373CF983A5AFB6"),
         ("F-unfolder-holds", UnfolderHolds, "94AD67024AEF44EF"),
         ("F-unfolder-killed", UnfolderKilled, "07F9A9DB2177E8B1"),
-        ("F-filter-stings", FilterStings, "7868C968FB4B9958"),
+        ("F-filter-stings", FilterStings, "BA1A22F1EF8D65C2"),
         ("F-bower-shuts", BowerShuts, "514F396ED6F6AE3B"),
         ("F-bower-asleep", BowerAsleep, "DBA7A11CF1BB2878"),
-        ("F-vessel-hatches", VesselHatches, "D541E5D17328A71D"),
+        ("F-vessel-hatches", VesselHatches, "65E4649F02F3E1DC"),
         ("F-vessel-struck", VesselStruck, "01071BBD79D3DE6C"),
     ];
 

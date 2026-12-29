@@ -15,7 +15,9 @@ using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
+using RustyWorlds.Actors;
 using RustyWorlds.Developing;
+using RustyWorlds.Walking;
 using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
 
 if (args.Contains("--dump-ui-snapshot"))
@@ -149,7 +151,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.That(slowDebug.Data().Succeeded, "slow.data returns JSON telemetry cleanly");
     Check.That(slowDebug.Off().Succeeded && !timings.IsOn, "slow.off switches Timings back off");
 
-    // WanderingDeveloperPages builds all 5 expected DeveloperPages and serves valid menu.list / menu.data JSON.
+    // WanderingDeveloperPages builds all 6 expected DeveloperPages (including Blows, #13109) and serves valid menu.list / menu.data JSON.
     DeveloperObserveSnapshot snapshot = new(
         WorldBuilt: true,
         CameraMode: ObserverCameraMode.OverheadTown,
@@ -162,10 +164,16 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         ActiveDebugRoom: DebugRoomCatalog.HardnessLabId,
         AutosaveSummary: "autosave=on",
         Residents: [new DeveloperResidentRow("abcd1234", "Margot Thibodeau", Followed: true)]);
-    IReadOnlyList<DeveloperPage> pages = WanderingDeveloperPages.CreatePages(host, timings, () => snapshot);
-    Check.Equal(5, pages.Count, "WanderingDeveloperPages creates 5 developer pages");
-    Check.That(pages.Select(p => p.Name).SequenceEqual(["overlays", "observe", "starts", "saving", "slow"]),
+    WanderingFighting sampleFighting = new();
+    sampleFighting.Log.Switch(true);
+    IReadOnlyList<DeveloperPage> pages = WanderingDeveloperPages.CreatePages(host, timings, () => snapshot, () => sampleFighting.Log);
+    Check.Equal(6, pages.Count, "WanderingDeveloperPages creates 6 developer pages including Blows (#13109)");
+    Check.That(pages.Select(p => p.Name).SequenceEqual(["overlays", "observe", "starts", "saving", "slow", "blows"]),
         $"developer pages keep expected tab order ({string.Join(", ", pages.Select(p => p.Name))})");
+
+    BlowsDebugModule blowsDebug = new(() => sampleFighting.Log);
+    Check.That(blowsDebug.List().Succeeded, "blows.list succeeds cleanly (#13109)");
+    Check.That(blowsDebug.Data().Succeeded, "blows.data returns JSON cleanly (#13109)");
 
     OverlaysDebugModule overlaysDebug = new(host);
     Check.That(overlaysDebug.List().Succeeded && overlaysDebug.List().Message.Contains("creatures.labels", StringComparison.Ordinal),
@@ -188,6 +196,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         typeof(SaveDebugModule),
         typeof(OverlaysDebugModule),
         typeof(SlowDebugModule),
+        typeof(BlowsDebugModule),
     })
     {
         foreach (MethodInfo method in moduleType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
@@ -1275,23 +1284,185 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.BreechCarbineId), "Cavalry BreechCarbine stays unlugged");
     Check.Equal(BayonetMountKind.None, WeaponCatalog.BayonetMountFor(WeaponCatalog.RevolvingRifleId), "RevolvingRifle stays unlugged");
     Check.That(WeaponCatalog.SupportsDetachableStock(WeaponCatalog.DragoonRevolverId), "1848 DragoonRevolver supports detachable shoulder stock");
-    MeleeSwingMachine machine = new();
-    Check.Equal(WeaponCatalog.BladeId, machine.Equipped.Id, "MeleeSwingMachine defaults to Frontier Blade");
+    WanderingFighting machine = new();
+    machine.Log.Switch(true);
+    Check.Equal(WeaponCatalog.BladeId, machine.Equipped.Id, "WanderingFighting defaults to Frontier Blade");
     Check.That(machine.Select(WeaponCatalog.SpearId) && machine.Equipped.Id == WeaponCatalog.SpearId, "Select switches equipped weapon when idle");
-    Check.That(machine.BeginSwing() && machine.Busy && machine.Phase == MeleeSwingPhase.Windup, "BeginSwing enters Windup phase");
+    Check.That(machine.BeginSwing() && machine.Busy && machine.Phase == MeleeSwingPhase.Windup, "BeginSwing enters Windup phase via shared Doing");
     Check.That(!machine.Select(WeaponCatalog.HatchetId), "Cannot switch weapons mid-swing");
 
     bool sawActive = false, sawRecovery = false;
     int activeFrames = 0;
     for (int i = 0; i < 120 && machine.Busy; i++)
     {
-        bool active = machine.Step(1f / 60f);
-        if (active) { sawActive = true; activeFrames++; }
+        FightingStepOutcome stepOut = machine.Step(1f / 60f);
+        if (stepOut.ActiveWindow) { sawActive = true; activeFrames++; }
         if (machine.Phase == MeleeSwingPhase.Recovery) sawRecovery = true;
     }
     Check.That(sawActive && activeFrames >= 3 && sawRecovery && !machine.Busy && machine.Phase == MeleeSwingPhase.Idle,
-        $"swing completes Windup -> Active ({activeFrames} frames) -> Recovery -> Idle cleanly");
+        $"shared Doing swing completes Windup -> Active ({activeFrames} frames) -> Recovery -> Idle cleanly (#13109)");
     Check.Equal(1, machine.SwingCount, "SwingCount increments once per completed swing");
+
+    // 2b. Shared Guard (weapon frontal block, rear bypass, and Patch's unarmed kung-fu parry window, #13109).
+    Check.That(machine.Select(WeaponCatalog.BladeId), "select Frontier Blade for guard checks");
+    for (int i = 0; i < 15; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 2);
+    Check.That(machine.IsGuarding && machine.GuardHeight >= WanderingFighting.GuardCountsFrom, "holding guard raises Blade guard");
+
+    int playerHp = 50;
+    IncomingStrikeResolution frontGuarded = machine.ResolveCreatureStrike(new IncomingStrikeRequest(
+        CreatureId: 10,
+        StrikerName: "gaunt#10",
+        Attack: new AttackProfile(Accuracy: 100, Power: 12, Type: DamageType.Cutting),
+        PlayerDefence: new DefenceProfile(10, new ArmourProfile(0)),
+        Roll: CombatRules.MaximumRoll,
+        StrikerWorld: new Vector3(0f, 0f, -1.5f),
+        PlayerFeetWorld: Vector3.Zero,
+        PlayerForward: -Vector3.UnitZ,
+        PlayerMaximumHealth: 50,
+        PlayerCanBeHit: true,
+        StrikerUnarmed: false,
+        Heavy: false,
+        PushMetres: 0.4f,
+        GuardCost: 20f,
+        EquippedGuardBonus: 2,
+        ApplyPlayerHarm: dmg => { playerHp -= dmg; return playerHp; }));
+    Check.That(frontGuarded.Guarded && !frontGuarded.Landed && playerHp == 50,
+        $"frontal Blade guard stops incoming blow cleanly (guarded={frontGuarded.Guarded}, dmg={frontGuarded.Damage})");
+
+    IncomingStrikeResolution backHit = machine.ResolveCreatureStrike(new IncomingStrikeRequest(
+        CreatureId: 10,
+        StrikerName: "gaunt#10",
+        Attack: new AttackProfile(Accuracy: 100, Power: 12, Type: DamageType.Cutting),
+        PlayerDefence: new DefenceProfile(10, new ArmourProfile(0)),
+        Roll: CombatRules.MaximumRoll,
+        StrikerWorld: new Vector3(0f, 0f, 1.5f),
+        PlayerFeetWorld: Vector3.Zero,
+        PlayerForward: -Vector3.UnitZ,
+        PlayerMaximumHealth: 50,
+        PlayerCanBeHit: true,
+        StrikerUnarmed: false,
+        Heavy: false,
+        PushMetres: 0.4f,
+        GuardCost: 20f,
+        EquippedGuardBonus: 2,
+        ApplyPlayerHarm: dmg => { playerHp -= dmg; return playerHp; }));
+    Check.That(!backHit.Guarded && backHit.Landed && playerHp < 50,
+        $"rear blow bypasses frontal guard and deals damage (hp={playerHp})");
+
+    // Unarmed kung-fu parry: fresh guard (<= 0.25s) parries claws and staggers attacker; held past 0.25s lets claws through!
+    machine.Reset();
+    Check.That(machine.Select(WeaponCatalog.FistsId), "select Fists for unarmed parry check");
+    for (int i = 0; i < 8; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 0); // 0.16s up (fresh <= 0.25s)
+    int hpBeforeParry = 50;
+    IncomingStrikeResolution parryRes = machine.ResolveCreatureStrike(new IncomingStrikeRequest(
+        CreatureId: 11,
+        StrikerName: "runner#11",
+        Attack: new AttackProfile(Accuracy: 100, Power: 10, Type: DamageType.Cutting),
+        PlayerDefence: new DefenceProfile(10, new ArmourProfile(0)),
+        Roll: CombatRules.MaximumRoll,
+        StrikerWorld: new Vector3(0f, 0f, -1.5f),
+        PlayerFeetWorld: Vector3.Zero,
+        PlayerForward: -Vector3.UnitZ,
+        PlayerMaximumHealth: 50,
+        PlayerCanBeHit: true,
+        StrikerUnarmed: false,
+        Heavy: false,
+        PushMetres: 0.4f,
+        GuardCost: 20f,
+        EquippedGuardBonus: 0,
+        ApplyPlayerHarm: dmg => { hpBeforeParry -= dmg; return hpBeforeParry; }));
+    Check.That(parryRes.Parried && !parryRes.Landed && hpBeforeParry == 50 && machine.IsCreatureStaggered(11),
+        "fresh unarmed guard parries claws and staggers attacker (#13109)");
+
+    // Hold unarmed guard past 0.25s window -> claws get through!
+    for (int i = 0; i < 20; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 0);
+    int hpAfterHeld = 50;
+    IncomingStrikeResolution heldClawRes = machine.ResolveCreatureStrike(new IncomingStrikeRequest(
+        CreatureId: 12,
+        StrikerName: "runner#12",
+        Attack: new AttackProfile(Accuracy: 100, Power: 10, Type: DamageType.Cutting),
+        PlayerDefence: new DefenceProfile(10, new ArmourProfile(0)),
+        Roll: CombatRules.MaximumRoll,
+        StrikerWorld: new Vector3(0f, 0f, -1.5f),
+        PlayerFeetWorld: Vector3.Zero,
+        PlayerForward: -Vector3.UnitZ,
+        PlayerMaximumHealth: 50,
+        PlayerCanBeHit: true,
+        StrikerUnarmed: false,
+        Heavy: false,
+        PushMetres: 0.4f,
+        GuardCost: 20f,
+        EquippedGuardBonus: 0,
+        ApplyPlayerHarm: dmg => { hpAfterHeld -= dmg; return hpAfterHeld; }));
+    Check.That(!heldClawRes.Parried && heldClawRes.Landed && hpAfterHeld < 50,
+        "held unarmed guard past parry window cannot stonewall claws (#13109)");
+
+    // 2c. Shared HitSteps for melee + #12145 ballistics (including close-range < 2m powder burn) + StrikeLog + MeleeCircle.
+    int meleeDmg = 0;
+    PlayerHitResolution heavyMelee = machine.ResolvePlayerBlow(new PlayerHitRequest(
+        TargetName: "gaunt#20",
+        TargetCreatureId: 20,
+        Weapon: WeaponCatalog.Cutlass,
+        Attack: new AttackProfile(Accuracy: 90, Power: 14, Type: DamageType.Cutting),
+        Defence: new DefenceProfile(10, new ArmourProfile(2)),
+        Roll: 70,
+        FromWorld: Vector3.Zero,
+        HitWorld: new Vector3(0f, 1f, -1.8f),
+        Aim: -Vector3.UnitZ,
+        IsShot: false,
+        CanMiss: true,
+        IsBystander: false,
+        PushMetres: WeaponCatalog.Cutlass.KnockbackMetres,
+        Heavy: true,
+        TargetReels: WanderingFighting.DefaultCreatureReels,
+        ApplyHarm: dmg => { meleeDmg = dmg; return (false, $"hit gaunt#20 for {dmg}"); }));
+    Check.That(heavyMelee.Landed && meleeDmg > 0 && heavyMelee.TargetReaction == HitDoes.Stagger && machine.IsCreatureStaggered(20),
+        $"heavy melee blow routes through HitSteps, deals damage ({meleeDmg}), and staggers target (#13109)");
+
+    int farShotDmg = 0, closeShotDmg = 0;
+    machine.ResolvePlayerBlow(new PlayerHitRequest(
+        TargetName: "gaunt#21",
+        TargetCreatureId: 21,
+        Weapon: WeaponCatalog.FlintlockMusket,
+        Attack: new AttackProfile(Accuracy: 95, Power: 20, Type: DamageType.Piercing),
+        Defence: new DefenceProfile(10, new ArmourProfile(2)),
+        Roll: 70,
+        FromWorld: Vector3.Zero,
+        HitWorld: new Vector3(0f, 1f, -12f),
+        Aim: -Vector3.UnitZ,
+        IsShot: true,
+        CanMiss: true,
+        IsBystander: false,
+        PushMetres: 0.6f,
+        Heavy: true,
+        TargetReels: WanderingFighting.DefaultCreatureReels,
+        ApplyHarm: dmg => { farShotDmg = dmg; return (false, $"shot far {dmg}"); }));
+    machine.ResolvePlayerBlow(new PlayerHitRequest(
+        TargetName: "gaunt#21",
+        TargetCreatureId: 21,
+        Weapon: WeaponCatalog.FlintlockMusket,
+        Attack: new AttackProfile(Accuracy: 95, Power: 20, Type: DamageType.Piercing),
+        Defence: new DefenceProfile(10, new ArmourProfile(2)),
+        Roll: 70,
+        FromWorld: Vector3.Zero,
+        HitWorld: new Vector3(0f, 1f, -1.2f),
+        Aim: -Vector3.UnitZ,
+        IsShot: true,
+        CanMiss: true,
+        IsBystander: false,
+        PushMetres: 0.6f,
+        Heavy: true,
+        TargetReels: WanderingFighting.DefaultCreatureReels,
+        ApplyHarm: dmg => { closeShotDmg = dmg; return (false, $"shot close {dmg}"); }));
+    Check.Equal(farShotDmg + (int)WanderingFighting.PowderBurnBonusDamage, closeShotDmg,
+        $"#12145 ballistic impact flows through shared HitSteps including close-range powder burn ({farShotDmg} -> {closeShotDmg})");
+    Check.That(machine.Log.Last.Count >= 6 && machine.Log.Last.Any(l => l.IsShot) && machine.Log.Last.Any(l => !l.IsShot),
+        $"StrikeLog captures both melee and ballistic blows ({machine.Log.Last.Count} logged)");
+
+    // MeleeCircle slot claiming & Pressure turn check:
+    MeleeTurn firstSlot = machine.ClaimMeleeTurn(101, new Vector3(0f, 0f, -1.6f), 0.4f, Vector3.Zero, 0.35f, 1.8f, inReach: true, step: 1UL, seconds: 0.05f);
+    Check.That(firstSlot.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay, $"MeleeCircle grants first attacker a slot ({firstSlot.Kind})");
+    Check.That(machine.HasCreatureTurn(101, 0.4f, activeOtherStrikes: 0), "Pressure grants attack turn to lone pursuer");
 
     // 3. PlayerInputState reports PrimaryPressed via PlayerControls.
     using (EngineTestHost clickHost = EngineTestHost.Create())

@@ -87,6 +87,7 @@ internal sealed partial class PlayerController : IDisposable
     private bool impulseHeld;
     private bool jumpPending;
     private bool impulsePending;
+    private Vector3 pendingCombatImpulse;
 
     /// <summary>How much longer a climb action pressed while not holding on takes hold of a face the player reaches.</summary>
     private double takeHoldSeconds;
@@ -889,6 +890,12 @@ internal sealed partial class PlayerController : IDisposable
         }
     }
 
+    /// <summary>Queues a wall-safe directional knockback impulse from shared combat <see cref="Combat.WanderingFighting"/> (#13109).</summary>
+    internal void ApplyCombatKnockback(Vector3 velocityDelta)
+    {
+        pendingCombatImpulse += new Vector3(velocityDelta.X, 0f, velocityDelta.Z);
+    }
+
     /// <summary>Invokes world Use (<c>KeyE</c> / controller <c>X</c>) immediately as a single tap (for words commands and tests).</summary>
     internal string? UseFacedNow()
     {
@@ -1413,6 +1420,7 @@ internal sealed partial class PlayerController : IDisposable
             immersion = receipt.Movement.Immersion;
             jumpPending = false;
             impulsePending = false;
+            pendingCombatImpulse = Vector3.Zero;
             letGoPending = false;
             takeHoldSeconds = climbHeld ? 0d : Math.Max(0d, takeHoldSeconds - PlayerConstants.ControllerStepSeconds);
             playerLocal = receipt.Transform.Translation;
@@ -1514,9 +1522,9 @@ internal sealed partial class PlayerController : IDisposable
     /// </summary>
     private CharacterControllerCommand Command(PlayerInputFrame frame, LookReceipt lookReceipt, ulong sequence)
     {
-        Vector3 impulse = impulsePending
+        Vector3 impulse = (impulsePending
             ? (lookReceipt.Right * PlayerConstants.ImpulseSpeed) + (Vector3.UnitY * PlayerConstants.ImpulseLift)
-            : Vector3.Zero;
+            : Vector3.Zero) + pendingCombatImpulse;
         float stepSeconds = (float)PlayerConstants.ControllerStepSeconds;
         ClimbGrip grip = climbHeld
             ? letGoPending || Stamina.Exhausted ? ClimbGrip.None : ClimbGrip.Holding

@@ -3,46 +3,48 @@ namespace CraftSurvive.Game.Tests;
 /// <summary>Run D: each hunting kind alone with the player. It rests, wakes, threatens, bites, loses the player, looks for them, rests, and is killed.</summary>
 internal static class SoloRuns
 {
-    /// <summary>Every hunting kind, with what its run always came to.</summary>
+    /// <summary>
+    /// Every hunting kind, with what its run always came to.
+    /// Updated for #13109 (shared Rusty Worlds Fighting: Doing/HitSteps/Reels knockback on incoming bites,
+    /// heavy/critical stagger on struck targets, and close-range firearm powder burn).
+    /// </summary>
     internal static readonly (string Kind, string Always)[] All =
     [
-        ("axe-beak", "00EED266BC90E528"),
-        // #12978 (Worlds 0.1.71-dev / Engine 0.1.0-dev.71dfdee69b52): A68A8CA19333C7BD -> 400DDDF0A09E410C
-        // (wall-contact and corner-walking updates from #12796, #12812, #12849, #12731).
-        ("drift-runner", "400DDDF0A09E410C"),
-        ("gaunt", "6B97330DED9C8CCA"),
-        ("root-adder", "576C3D10CF0A27BB"),
-        ("needle-mouth", "D82D131A801A40F9"),
+        ("axe-beak", "227BDFDFAA666161"),
+        ("drift-runner", "DC3B99C5B26915BD"),
+        ("gaunt", "9C3CF9046414BB62"),
+        ("root-adder", "88C1AAC024E39D0A"),
+        ("needle-mouth", "0A049136E7193A80"),
         ("fade-ribbon", "F22964BC21EDB259"),
-        ("gulper", "2F2B5F42AF1DF2CD"),
-        ("mouldback", "6252F881B1F7788B"),
-        ("drowner", "4FB009C31C20BFC2"),
-        ("hummock", "3F8437783AAAD9CE"),
-        ("ribbon-stalker", "64A23E14F0AE0F22"),
-        ("stalk-bill", "1C10C0A711AF93B2"),
-        ("drop-sloth", "129302D61AE0279E"),
-        ("draft-hound", "0304BC46F3E37C9F"),
-        ("salt-monitor", "1AD9FF69B8A1D62B"),
-        ("glass-courser", "276DBCEC8323E944"),
-        ("seep-rat", "2EBF7C3B9739CB0E"),
-        ("plume-neck", "880B66A4ACB85473"),
-        ("collector", "D6F27CFEFDFC430B"),
-        ("skitterer", "C9C3404B18A1989A"),
-        ("carrier", "28A0D4A92B5F2CD5"),
-        ("reaper", "48722AF9844D07FA"),
-        ("threshold-lurker", "B74E7F937C0B7D9D"),
-        ("shard-dweller", "DAB8102E3B146D57"),
+        ("gulper", "1F1BCF596CFA5017"),
+        ("mouldback", "0DC2B5A1CF50C58C"),
+        ("drowner", "FBF641ABC563E096"),
+        ("hummock", "0261E5964725C9D4"),
+        ("ribbon-stalker", "05500ADE14B8F03C"),
+        ("stalk-bill", "B203B2D342E0CA02"),
+        ("drop-sloth", "BECD54F147994FBD"),
+        ("draft-hound", "4DABE9BC9988EE22"),
+        ("salt-monitor", "03D7F85AF63D1B33"),
+        ("glass-courser", "083AFA9A6837D2C1"),
+        ("seep-rat", "4EF535F52C6FE94C"),
+        ("plume-neck", "B6754E08FA0882F5"),
+        ("collector", "C08F7C36F587C77E"),
+        ("skitterer", "8DDA72A94368D364"),
+        ("carrier", "EA07E22D9872276E"),
+        ("reaper", "44B0DA34F23A1358"),
+        ("threshold-lurker", "26CA1A856043A3CD"),
+        ("shard-dweller", "464D6DCDECBCEFD1"),
         ("wall-runner", "40222EA6E21A02FD"),
-        ("channel-sifter", "4D18F21CC9D8E5B1"),
-        ("stilt-pack", "D517B94F8939AA85"),
-        ("brood-bearer", "27F59F2CD9ED69DB"),
+        ("channel-sifter", "90B8DB362A400419"),
+        ("stilt-pack", "EBB22E01F79BB18E"),
+        ("brood-bearer", "50E7E87666D871E4"),
         ("mender", "B2D8C5E041BEA7C7"),
         ("chime-grazer", "B4042DD9456EE2E9"),
-        ("brood-skitterer", "28C41212A8075186"),
+        ("brood-skitterer", "948F801327045560"),
         ("niche-unfolder", "E02BB281F7CFF2B4"),
-        ("vault-filter", "DCC013C68413D3E5"),
+        ("vault-filter", "DADC838477C629AC"),
         ("folding-bower", "9FFBE9C93CB7F8F2"),
-        ("brood-vessel", "6284AB1A2129F318"),
+        ("brood-vessel", "8A2CE956B45DB03C"),
     ];
 
     internal static void Run(Grounds grounds, string kind, string always)

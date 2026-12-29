@@ -379,11 +379,19 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.GuidelineHud = () => guideline.HudSummary;
         creatures.SelectLineTarget = guideline.SelectAttackTarget;
         creatures.GnawLine = guideline.ApplyGnaw;
-        // First-person melee combat, headless Parahuman FPS arms, firearm armory, physical ballistics, and interactive debug-room buttons.
+        // First-person melee combat (shared RustyWorlds Strikes/Guard/HitSteps/Pressure/MeleeCircle/StrikeLog, #13109),
+        // headless Parahuman FPS arms, firearm armory, #12145 physical ballistics, and interactive debug-room buttons.
+        WanderingFighting fighting = new(
+            ledger: actors.Ledger,
+            getRoster: () => worldBuilt ? actors.Roster : null,
+            getHarm: () => worldBuilt ? actors.Harm : null,
+            getBarriers: () => worldBuilt ? worldBarriers.Current : null,
+            nameOfActor: id => id == actors.Player ? "player" : actors.Ledger.OriginOf(id).Name);
         PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures);
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
             playerStrike, frame, cues,
-            store, terrain.SaveIdentity)
+            store, terrain.SaveIdentity,
+            fighting)
         {
             ExtraWallColliders = worldBarriers.ShutCollidersFor,
         };
@@ -671,7 +679,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         : "overworld";
 
     private IReadOnlyList<DeveloperPage> BuildDeveloperPages() =>
-        WanderingDeveloperPages.CreatePages(debugOverlays, updateTimings, ReadDeveloperObserveSnapshot);
+        WanderingDeveloperPages.CreatePages(
+            debugOverlays,
+            updateTimings,
+            ReadDeveloperObserveSnapshot,
+            readStrikeLog: () => worldBuilt ? combat.Fighting.Log : null);
 
     private DeveloperObserveSnapshot ReadDeveloperObserveSnapshot()
     {
@@ -792,6 +804,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         [
             creatures.LabelsOverlay,
             worldThings.CreateOverlay(),
+            combat.Fighting.CreateOverlay(),
             new Overlay(
                 "debug.rooms",
                 "Labels and zone outlines inside artificial debug testing rooms.",
@@ -1273,6 +1286,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(new OverlaysDebugModule(debugOverlays)));
         RequireRegistration(registrar.Register(new SlowDebugModule(updateTimings)));
+        RequireRegistration(registrar.Register(new BlowsDebugModule(() => worldBuilt ? combat.Fighting.Log : null)));
         RequireRegistration(registrar.Register(new WorldsMenuDebugModule(BuildDeveloperPages)));
         RequireRegistration(registrar.Register(new ObserverDebugModule(
             observerCamera,

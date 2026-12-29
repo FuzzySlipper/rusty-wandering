@@ -754,15 +754,50 @@ internal sealed partial class WildlifeModule : IProductModule
         // What the herd has got back by today it had before this blow.
         Animals.HerdOf(herd.Record);
         member.Struck = true;
+        Vector3 hitWorld = new(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres / 2), member.Position.Y);
+        Vector3 struck = frame.ToLocal(hitWorld.X, hitWorld.Y, hitWorld.Z);
+
+        if (blow.Fighting is WanderingFighting fighting)
+        {
+            PlayerHitResolution res = fighting.ResolvePlayerBlow(new PlayerHitRequest(
+                TargetName: member.Name,
+                TargetCreatureId: null,
+                Weapon: blow.Weapon,
+                Attack: blow.Attack,
+                Defence: actor.Get<Prey>().Defence,
+                Roll: blow.Roll,
+                FromWorld: blow.FromWorld == Vector3.Zero ? hitWorld - blow.Aim : blow.FromWorld,
+                HitWorld: hitWorld,
+                Aim: blow.Aim,
+                IsShot: blow.IsShot,
+                CanMiss: true,
+                IsBystander: false,
+                PushMetres: blow.Weapon.KnockbackMetres,
+                Heavy: blow.Weapon.KnockbackMetres >= WanderingFighting.HeavyPushThresholdMetres,
+                TargetReels: WanderingFighting.DefaultCreatureReels,
+                ApplyHarm: damage =>
+                {
+                    HarmDone done = actors.Harm.Hurt(who, new Blow(damage, blow.Weapon.Id, actors.Player));
+                    cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, struck);
+                    Track health = GameActors.HealthOf(actor);
+                    string summary = done.Died
+                        ? string.Create(CultureInfo.InvariantCulture, $"killed {member.Name} for {damage}; {Animals.Alive(herd.Record)}/{herd.Record.Founding} left; {actors.LastPay}")
+                        : string.Create(CultureInfo.InvariantCulture, $"hit {member.Name} for {damage} ({health.Current:F0}/{health.MaximumValue:F0})");
+                    return (done.Died, summary);
+                }));
+            if (!res.Landed) return new StrikeTaken(false, false, $"missed {member.Name}");
+            string text = res.Critical && !res.Died ? res.Summary.Replace($"for {res.Damage}", $"for {res.Damage}!", StringComparison.Ordinal) : res.Summary;
+            return new StrikeTaken(true, res.Died, text);
+        }
+
         AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, actor.Get<Prey>().Defence);
         if (!outcome.Hit) return new StrikeTaken(false, false, $"missed {member.Name}");
-        Vector3 struck = frame.ToLocal(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres / 2), member.Position.Y);
-        HarmDone done = actors.Harm.Hurt(who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
-        cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, struck);
-        Track health = GameActors.HealthOf(actor);
-        return new StrikeTaken(true, done.Died, done.Died
+        HarmDone fallbackDone = actors.Harm.Hurt(who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
+        cues.RaiseAt(fallbackDone.Died ? Cue.Defeat : Cue.Strike, struck);
+        Track fallbackHealth = GameActors.HealthOf(actor);
+        return new StrikeTaken(true, fallbackDone.Died, fallbackDone.Died
             ? string.Create(CultureInfo.InvariantCulture, $"killed {member.Name} for {outcome.Damage}; {Animals.Alive(herd.Record)}/{herd.Record.Founding} left; {actors.LastPay}")
-            : string.Create(CultureInfo.InvariantCulture, $"hit {member.Name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({health.Current:F0}/{health.MaximumValue:F0})"));
+            : string.Create(CultureInfo.InvariantCulture, $"hit {member.Name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({fallbackHealth.Current:F0}/{fallbackHealth.MaximumValue:F0})"));
     }
 
     /// <summary>Places a herd of a kind (middle of its group size) a distance east and south of the player, awake at once; it joins no region's population.</summary>

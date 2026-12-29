@@ -8,7 +8,14 @@ namespace CraftSurvive.Game.Modules.Combat;
 internal readonly record struct StrikeReach(Vector3 Eye, Vector3 Aim, Vector3 Feet);
 
 /// <summary>What falls on someone the player strikes: the roll drawn for them, what the weapon does, and the way it was swung.</summary>
-internal readonly record struct PlayerBlow(int Roll, AttackProfile Attack, WeaponDefinition Weapon, Vector3 Aim);
+internal readonly record struct PlayerBlow(
+    int Roll,
+    AttackProfile Attack,
+    WeaponDefinition Weapon,
+    Vector3 Aim,
+    Vector3 FromWorld = default,
+    bool IsShot = false,
+    object? Fighting = null);
 
 /// <summary>What a blow came to: whether it landed, whether it was the end of them, and both in words.</summary>
 internal readonly record struct StrikeTaken(bool Landed, bool Ended, string Words);

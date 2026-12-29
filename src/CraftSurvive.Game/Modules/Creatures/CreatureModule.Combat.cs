@@ -141,18 +141,83 @@ internal sealed partial class CreatureModule : IStrikable
 
     private const double PushSeconds = 0.12;
 
-    /// <summary>The player's blow falls on a creature.</summary>
+    /// <summary>The player's blow falls on a creature through shared <see cref="WanderingFighting"/> HitSteps when attached (#13109).</summary>
     private StrikeTaken TakeBlow(Creature target, Vector3 chest, PlayerBlow blow)
     {
         Hunter hunter = target.Hunter;
         string name = $"{hunter.Kind.Id}#{target.Id}";
+
+        if (blow.Fighting is WanderingFighting fighting)
+        {
+            ReelValues targetReels = WanderingFighting.DefaultCreatureReels with
+            {
+                Weight = MathF.Max(0.6f, (float)hunter.Kind.Body.LengthMetres * 0.7f),
+            };
+            PlayerHitResolution res = fighting.ResolvePlayerBlow(new PlayerHitRequest(
+                TargetName: name,
+                TargetCreatureId: target.Id,
+                Weapon: blow.Weapon,
+                Attack: blow.Attack,
+                Defence: target.Kind.Defence,
+                Roll: blow.Roll,
+                FromWorld: blow.FromWorld == Vector3.Zero ? player.WorldEyePosition : blow.FromWorld,
+                HitWorld: chest,
+                Aim: blow.Aim,
+                IsShot: blow.IsShot,
+                CanMiss: true,
+                IsBystander: false,
+                PushMetres: blow.Weapon.KnockbackMetres,
+                Heavy: blow.Weapon.KnockbackMetres >= WanderingFighting.HeavyPushThresholdMetres,
+                TargetReels: targetReels,
+                ApplyHarm: damage =>
+                {
+                    target.HurtBy = actors.Player;
+                    HarmDone done = actors.Harm.Hurt(target.Who, new Blow(damage, blow.Weapon.Id, actors.Player));
+                    cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
+                    string summary = done.Died
+                        ? string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {damage}{(actors.LastPay.Length > 0 ? $"; {actors.LastPay}" : "")}")
+                        : string.Create(CultureInfo.InvariantCulture, $"hit {name} for {damage} ({target.HealthLeft}/{target.MostHealth})");
+                    return (done.Died, summary);
+                }));
+
+            if (!res.Landed) return new StrikeTaken(false, false, $"missed #{target.Id}");
+            if (res.Died) return new StrikeTaken(true, true, res.Summary);
+
+            Struck(target, player.WorldFeetPosition);
+            if (res.TargetReaction == HitDoes.Stagger)
+            {
+                // Heavy blow / critical stagger breaks off an active windup bite and opens a clean stagger window (#13109).
+                hunter.BiteSeconds = 0d;
+                hunter.HurtSeconds = Math.Max(hunter.HurtSeconds, targetReels.Staggers);
+            }
+
+            Vector2 pushVec = new(res.PushVector.X, res.PushVector.Z);
+            float pushDist = pushVec.Length();
+            if (pushDist <= LeastPushMetres && blow.Weapon.KnockbackMetres > LeastPushMetres)
+            {
+                Vector2 aimFlat = new(blow.Aim.X, blow.Aim.Z);
+                if (aimFlat != Vector2.Zero)
+                {
+                    pushVec = Vector2.Normalize(aimFlat) * blow.Weapon.KnockbackMetres;
+                    pushDist = blow.Weapon.KnockbackMetres;
+                }
+            }
+            if (pushDist > LeastPushMetres && !Rooted(target) && !OffFloor(target))
+                target.Position = MoveBody(target, target.Position + pushVec, pushDist, PushSeconds);
+
+            string hitWords = res.Critical
+                ? res.Summary.Replace($"for {res.Damage}", $"for {res.Damage}!", StringComparison.Ordinal)
+                : res.Summary;
+            return new StrikeTaken(true, false, hitWords);
+        }
+
         AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, target.Kind.Defence);
         if (!outcome.Hit) return new StrikeTaken(false, false, $"missed #{target.Id}");
 
         target.HurtBy = actors.Player;
-        HarmDone done = actors.Harm.Hurt(target.Who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
-        cues.RaiseAt(done.Died ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
-        if (done.Died)
+        HarmDone fallbackDone = actors.Harm.Hurt(target.Who, new Blow(outcome.Damage, blow.Weapon.Id, actors.Player));
+        cues.RaiseAt(fallbackDone.Died ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
+        if (fallbackDone.Died)
             return new StrikeTaken(true, true, string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {outcome.Damage}{(actors.LastPay.Length > 0 ? $"; {actors.LastPay}" : "")}"));
 
         Struck(target, player.WorldFeetPosition);

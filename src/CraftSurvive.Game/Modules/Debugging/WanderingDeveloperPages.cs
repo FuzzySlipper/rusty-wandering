@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.World;
+using RustyWorlds.Actors;
 using RustyWorlds.Developing;
 
 namespace CraftSurvive.Game.Modules.Debugging;
@@ -66,13 +67,14 @@ internal static class WanderingDeveloperPages
     internal static IReadOnlyList<DeveloperPage> CreatePages(
         Overlays overlays,
         Timings timings,
-        Func<DeveloperObserveSnapshot> readSnapshot)
+        Func<DeveloperObserveSnapshot> readSnapshot,
+        Func<StrikeLog?>? readStrikeLog = null)
     {
         ArgumentNullException.ThrowIfNull(overlays);
         ArgumentNullException.ThrowIfNull(timings);
         ArgumentNullException.ThrowIfNull(readSnapshot);
 
-        return
+        List<DeveloperPage> pages =
         [
             EveryGamesPages.OverlaysOf(overlays),
             ObservePage(readSnapshot),
@@ -80,6 +82,9 @@ internal static class WanderingDeveloperPages
             SavingPage(readSnapshot),
             EveryGamesPages.Slow(timings),
         ];
+        if (readStrikeLog is not null)
+            pages.Add(EveryGamesPages.Blows(readStrikeLog));
+        return pages;
     }
 
     /// <summary>

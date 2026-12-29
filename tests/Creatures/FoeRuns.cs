@@ -28,11 +28,12 @@ internal static class FoeRuns
         ("skitterer", 1, "root-adder", 1, "263515ACB49D22CB"),
         ("wall-runner", 1, "stalk-bill", 1, "B7957FAD4CA737A3"),
         ("carrier", 1, "hummock", 2, "CE7110EE2E4D7C68"),
-        ("threshold-lurker", 1, "drop-sloth", 1, "06252FA2ABE434CB"),
+        // #13109: shared HitSteps critical bite stagger window in cave-ecology fights.
+        ("threshold-lurker", 1, "drop-sloth", 1, "60915375797E1470"),
         ("shard-dweller", 1, "salt-monitor", 1, "C5348E728C0C9C2F"),
         ("brood-skitterer", 6, "plume-neck", 1, "C824CC58A5D8DB60"),
-        (Collector, 1, "glass-courser", 2, "87A47C8DFD6A82C8"),
-        ("skitterer", 1, "drowner", 1, "5A6132A6D27E4DE5"),
+        (Collector, 1, "glass-courser", 2, "E52AD9A68F2D91FD"),
+        ("skitterer", 1, "drowner", 1, "9651C53F103EA93F"),
         ("stilt-pack", 5, "ribbon-stalker", 1, "A1B5CB4907189891"),
     ];
 

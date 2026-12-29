@@ -93,6 +93,9 @@ internal sealed class FirstPersonHeldView : IDisposable
     // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe):
     // keeps crosshair clear while framing the right forearm sleeve cuff, closed fist, and weapon silhouette cleanly.
     private static readonly Vector3 ClipCarry = new(0.032f, -0.012f, 0.012f);
+    // Raised melee/unarmed guard posture blended by shared RustyWorlds Guard.Height (#13109).
+    private static readonly Vector3 GuardRaiseCarry = new(-0.08f, 0.06f, -0.05f);
+    private static readonly Vector3 GuardRaiseTurn = new(14f, 26f, 34f);
     // Firearm presentation offsets bring 19th-century stocks, lockplates, flintlock cocks, and hammers
     // prominently into view with minimal arm dominance: STALKER/Silverballer lower-right at rest and
     // Red Orchestra cheek-weld in rifle ADS (paired with spine.bend -26..-30 in the baked poses so the
@@ -781,7 +784,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    internal IEnumerable<AppearanceFact> Facts(MeleeSwingMachine swing, bool visible)
+    internal IEnumerable<AppearanceFact> Facts(WanderingFighting fighting, bool visible)
     {
         if (disposed || arms is null || !visible)
             yield break;
@@ -824,22 +827,23 @@ internal sealed class FirstPersonHeldView : IDisposable
             && profile.AdsIdleClip is not null;
         bool raisingEquip = swapActive
             && swapElapsed >= SwapDownSeconds
-            && !swing.Busy
+            && !fighting.Busy
             && !profile.UsesClipLeftHand;
-        bool playingReload = !swing.Busy
+        bool playingReload = !fighting.Busy
             && !raisingEquip
             && weaponReloadActive
             && profile.ReloadClip is not null
             && profile.ReloadSeconds > 0f;
         ArmClipFrame frame;
-        if (swing.Busy)
+        if (fighting.Busy && !fighting.IsReeling)
         {
             ArmClip attackClip = inAds && profile.AdsAttackClip is ArmClip adsAtk
                 ? adsAtk
                 : profile.AttackClip;
+            WeaponDefinition swingProfile = fighting.ActiveSwingWeapon;
             frame = attackClip.At(
-                new PhaseTiming(swing.Equipped.WindupSeconds, swing.Equipped.ActiveSeconds, swing.Equipped.RecoverySeconds),
-                swing.Elapsed);
+                new PhaseTiming(swingProfile.WindupSeconds, swingProfile.ActiveSeconds, swingProfile.RecoverySeconds),
+                fighting.Elapsed);
         }
         else if (raisingEquip)
         {
@@ -876,6 +880,11 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         Vector3 hipTurn = new(profile.IdlePitchDegrees * (1f - adsSmooth), 0f, 0f);
 
+        float guardFactor = !WeaponCatalog.IsFirearm(shownWeaponId) ? Math.Clamp(fighting.GuardHeight, 0f, 1f) : 0f;
+        float guardSmooth = guardFactor * guardFactor * (3f - (2f * guardFactor));
+        Vector3 guardMove = GuardRaiseCarry * guardSmooth;
+        Vector3 guardTurn = GuardRaiseTurn * guardSmooth;
+
         if (armsPublished)
         {
             arms.Lead(frame with { Clip = FittedClip(arms, frame.Clip) }, leadDt);
@@ -884,15 +893,15 @@ internal sealed class FirstPersonHeldView : IDisposable
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
             (Vector3 landMove, Vector3 landTurn) = SampleLanding();
             Vector3 inertiaMove = handResponse.CarryOffset(adsSmooth, cameraMotionScale);
-            arms.Carry = ClipCarry + profileCarry + swayMove + inertiaMove + recoilMove + swapMove + holsterMove + landMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn);
+            arms.Carry = ClipCarry + profileCarry + swayMove + inertiaMove + recoilMove + swapMove + holsterMove + landMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn + guardTurn);
             ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim()) : null;
         }
         else
         {
             (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
-            arms.Carry = ClipCarry + profileCarry + holsterMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + holsterTurn);
+            arms.Carry = ClipCarry + profileCarry + holsterMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + holsterTurn + guardTurn);
             ridden = null;
         }
 

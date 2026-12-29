@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
@@ -261,12 +262,48 @@ internal sealed partial class CreatureModule
     /// <summary>Nothing stands between two this near one another.</summary>
     private const float LeastLineMetres = 0.05f;
 
-    /// <summary>A creature's bite closes on a foe: it lands or misses by the dice, as on the player. Nobody is paid for what it kills.</summary>
+    /// <summary>A creature's bite closes on a foe: routes through shared <see cref="WanderingFighting"/> HitSteps when attached (#13109). Nobody is paid for what it kills.</summary>
     private void ResolveBite(Creature striker, Creature foe, CreatureStrike strike)
     {
-        AttackOutcome outcome = CombatRules.Resolve(RollOf(strike), strike.Attack, foe.Kind.Defence);
-        Vector3 at = SpaceOf(foe).ToLocal(ChestOf(foe).Chest);
+        Vector3 foeChest = ChestOf(foe).Chest;
+        Vector3 at = SpaceOf(foe).ToLocal(foeChest);
         string whom = $"{striker.Kind.Name} {striker.Id}", whose = $"{foe.Kind.Name} {foe.Id}";
+
+        if (Fighting is WanderingFighting fighting)
+        {
+            Vector3 strikerPos = Feet(striker);
+            CreatureBiteResolution res = fighting.ResolveCreatureBite(new CreatureBiteRequest(
+                StrikerId: striker.Id,
+                StrikerName: whom,
+                DefenderId: foe.Id,
+                DefenderName: whose,
+                Attack: strike.Attack,
+                DefenderDefence: foe.Kind.Defence,
+                Roll: RollOf(strike),
+                StrikerWorld: strikerPos,
+                DefenderWorld: foeChest,
+                Aim: foeChest - strikerPos,
+                PushMetres: CreatureBitePushMetres,
+                Heavy: false,
+                DefenderReels: WanderingFighting.DefaultCreatureReels,
+                ApplyHarm: damage =>
+                {
+                    foe.HurtBy = striker.Who;
+                    return actors.Harm.Hurt(foe.Who, new Blow(damage, BiteBlow, striker.Who)).Died;
+                }));
+            if (!res.Landed)
+            {
+                cues.RaiseAt(Cue.FightMiss, at);
+                lastEvent = $"{whom} missed {whose}";
+                return;
+            }
+            cues.RaiseAt(res.Died ? Cue.FightKill : Cue.FightBite, at);
+            lastEvent = res.Died ? $"{whom} killed {whose}" : string.Create(CultureInfo.InvariantCulture, $"{whom} bit {whose} for {res.Damage} ({foe.HealthLeft}/{foe.MostHealth})");
+            if (!res.Died) Struck(foe, strikerPos, flinches: foe.Hunter.BiteSeconds <= 0);
+            return;
+        }
+
+        AttackOutcome outcome = CombatRules.Resolve(RollOf(strike), strike.Attack, foe.Kind.Defence);
         if (!outcome.Hit)
         {
             cues.RaiseAt(Cue.FightMiss, at);

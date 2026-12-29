@@ -140,11 +140,19 @@ internal sealed partial class CreatureModule : IProductModule
         };
         actors.Died += (_, actor) =>
         {
-            if (actor.TryGet(out Creature? creature)) Fell(creature);
+            if (actor.TryGet(out Creature? creature))
+            {
+                Fighting?.ReleaseCreature(creature.Id);
+                Fell(creature);
+            }
         };
         actors.Left += (_, actor) =>
         {
-            if (actor.TryGet(out Creature? creature) && about.Remove(creature)) LoseFoe(creature);
+            if (actor.TryGet(out Creature? creature) && about.Remove(creature))
+            {
+                Fighting?.ReleaseCreature(creature.Id);
+                LoseFoe(creature);
+            }
         };
     }
 
@@ -392,6 +400,7 @@ internal sealed partial class CreatureModule : IProductModule
             }
 
             actors.Roster.Sleep(creature.Who);
+            Fighting?.ReleaseCreature(creature.Id);
             creature.BreakOff();
             slept = true;
         }
@@ -502,11 +511,27 @@ internal sealed partial class CreatureModule : IProductModule
             Quarry quarry = QuarryOf(creature, playerWorld, playerCanBeHit, seeing, alerted);
             CreatureSense sense = new(quarry.Sensed);
             // An animal showing its display does not bite until it has shown it (#10876).
-            // Nor does one still hanging or falling from its ceiling (#10877).
-            bool displaying = (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
+            // Nor does one still hanging or falling from its ceiling (#10877), or staggered by a heavy blow / parry (#13109).
+            bool staggered = Fighting?.IsCreatureStaggered(creature.Id) == true;
+            if (Fighting is not null && creature.Foe is null && creature.Space == here)
+                Fighting.NoticeThreat(creature.Id, playerFeet, player.AimForward, Feet(creature), quarry.Clear);
+            bool displaying = staggered || (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
             // A wall runner (#10975) moves as the Engine's surface crawler, and bites only from a floor or wall beside its quarry.
             bool crawls = Crawls(creature);
-            if (CreatureSimulation.Step(creature, sense, quarry.At, quarry.CanBeHit && !displaying && (!crawls || CrawlerBites(creature)), time, quarry.SightScale,
+            bool canStrikeQuarry = quarry.CanBeHit && !displaying && !meleeWaiting.Contains(creature.Id) && (!crawls || CrawlerBites(creature));
+            if (canStrikeQuarry && Fighting is not null && creature.Foe is null)
+            {
+                int otherBiting = 0;
+                for (int b = 0; b < about.Count; b++)
+                {
+                    Creature other = about[b];
+                    if (other.Id != creature.Id && other.Awake && other.Foe is null && other.Hunter.BiteSeconds > 0)
+                        otherBiting++;
+                }
+                if (otherBiting > 0 && !Fighting.HasCreatureTurn(creature.Id, MathF.Max(MinPressureLeadSeconds, (float)ClipSeconds(hunter, WildlifeClipRole.Bite)), otherBiting))
+                    canStrikeQuarry = false;
+            }
+            if (CreatureSimulation.Step(creature, sense, quarry.At, canStrikeQuarry, time, quarry.SightScale,
                 CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody, WakeShare(hunter, creature, quarry.At), ForcedState(creature) ?? ErrandState(creature)) is CreatureStrike strike)
             {
                 // A tender (#10961) strikes no blow of its own.
@@ -708,6 +733,41 @@ internal sealed partial class CreatureModule : IProductModule
 
     /// <summary>Wildlife, which places and draws hostile animals (#10615). The product root joins the two.</summary>
     internal WildlifeModule? Wildlife { get; set; }
+
+    /// <summary>Shared Rusty Worlds fighting road (<see cref="Combat.WanderingFighting"/>: Guard, HitSteps, Pressure, MeleeCircle, StrikeLog, #13109).</summary>
+    private Combat.WanderingFighting? fighting;
+    internal Combat.WanderingFighting? Fighting
+    {
+        get => fighting;
+        set
+        {
+            fighting = value;
+            if (fighting is not null)
+                fighting.CircleReachable = CanReachMeleeSlot;
+        }
+    }
+
+    private const float MinPressureLeadSeconds = 0.25f;
+    private const float MeleeSlotEyeHeightMetres = 0.9f;
+    private const double MeleeSlotFloorHeadroomMetres = 0.6d;
+    private const double MeleeSlotFloorDepthMetres = 1.5d;
+    private const double MeleeInReachSlackMetres = 0.35d;
+    private const float MeleeCircleStepSeconds = 1f / 60f;
+    private const int CreatureHeavyStrikePowerThreshold = 10;
+    private const float CreatureStrikePushMetres = 0.45f;
+    private const float CreatureBitePushMetres = 0.35f;
+
+    private readonly HashSet<int> meleeWaiting = [];
+
+    private bool CanReachMeleeSlot(RustyWorlds.Walking.MeleeBody target, Vector3 point, float attackerRadius)
+    {
+        if (PlayerSpace is not CreatureSpace space) return true;
+        (_, Vector3 targetFeet, _) = target;
+        if (space.FloorBelow(point.X, point.Z, targetFeet.Y + MeleeSlotFloorHeadroomMetres, MeleeSlotFloorDepthMetres) is null) return false;
+        Vector3 from = space.ToLocal(targetFeet.X, targetFeet.Y + MeleeSlotEyeHeightMetres, targetFeet.Z);
+        Vector3 to = space.ToLocal(point.X, point.Y + MeleeSlotEyeHeightMetres, point.Z);
+        return IsOpen(space, from, to);
+    }
 
     /// <summary>The packs that have been called to the player, and how long the call has left.</summary>
     private readonly Dictionary<string, double> packAlarms = [];
@@ -963,12 +1023,55 @@ internal sealed partial class CreatureModule : IProductModule
         started = false;
     }
 
-    /// <summary>A creature's swing at the player, rolled and resolved against the player's defence.</summary>
+    /// <summary>A creature's swing at the player, routed through shared <see cref="Combat.WanderingFighting"/> Guard + HitSteps + Pressure + StrikeLog (#13109).</summary>
     private void ResolveStrike(Creature striker, CreatureStrike strike)
     {
         if (striker.Foe is Creature foe)
         {
             ResolveBite(striker, foe, strike);
+            return;
+        }
+
+        if (Fighting is Combat.WanderingFighting fighting)
+        {
+            Combat.IncomingStrikeResolution res = fighting.ResolveCreatureStrike(new Combat.IncomingStrikeRequest(
+                CreatureId: striker.Id,
+                StrikerName: $"{striker.Kind.Name}#{striker.Id}",
+                Attack: strike.Attack,
+                PlayerDefence: player.Sheet.Defence,
+                Roll: RollOf(strike),
+                StrikerWorld: Feet(striker),
+                PlayerFeetWorld: player.WorldFeetPosition,
+                PlayerForward: player.AimForward,
+                PlayerMaximumHealth: player.Vitals.MaximumHealth,
+                PlayerCanBeHit: player.Vitals.MayBeHurt,
+                StrikerUnarmed: false,
+                Heavy: strike.Attack.Power >= CreatureHeavyStrikePowerThreshold,
+                PushMetres: CreatureStrikePushMetres,
+                GuardCost: Combat.WanderingFighting.DefaultCreatureGuardCost,
+                EquippedGuardBonus: player.EquippedGuardBonus,
+                ApplyPlayerHarm: damage => player.Vitals.TakeHit(damage, striker.Kind.Name, striker.Who).Health));
+
+            if (res.Parried)
+            {
+                striker.Hunter.BiteSeconds = 0d;
+                striker.Hunter.HurtSeconds = Math.Max(striker.Hunter.HurtSeconds, Combat.WanderingFighting.UnarmedParryOpenSeconds);
+                cues.Raise(Cue.Strike);
+                lastEvent = string.Create(CultureInfo.InvariantCulture, $"parried {striker.Kind.Name} {strike.CreatureId} unarmed");
+                return;
+            }
+
+            if (!res.Landed)
+            {
+                cues.Raise(res.Guarded ? Cue.Strike : Cue.Swing);
+                lastEvent = res.Guarded
+                    ? string.Create(CultureInfo.InvariantCulture, $"guarded blow from {striker.Kind.Name} {strike.CreatureId} ({res.Reason})")
+                    : string.Create(CultureInfo.InvariantCulture, $"creature {strike.CreatureId} missed the player");
+                return;
+            }
+
+            lastEvent = string.Create(CultureInfo.InvariantCulture,
+                $"creature {strike.CreatureId} hit the player for {res.Damage}{(res.Critical ? " (critical)" : string.Empty)}; health {res.HealthAfter}/{player.Vitals.MaximumHealth}");
             return;
         }
 
@@ -1156,6 +1259,7 @@ internal sealed partial class CreatureModule : IProductModule
     private void Route(Vector3 playerFeet, CreatureSpace? here)
     {
         // A searcher (#10876) is routed as a pursuer is, to where it last saw the player; routes are the player's space's.
+        meleeWaiting.Clear();
         // A wall runner (#10975) runs its own surface paths.
         Creature[] pursuers = [.. about.Where(creature => creature.Awake && here is not null && creature.Space == here && !Crawls(creature)
             && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking
@@ -1163,6 +1267,7 @@ internal sealed partial class CreatureModule : IProductModule
         foreach (Creature idle in about.Where(creature => !pursuers.Contains(creature)))
         {
             idle.Waypoint = null;
+            Fighting?.ReleaseMeleeSlot(idle.Id);
         }
 
         if (pursuers.Length == 0)
@@ -1175,6 +1280,12 @@ internal sealed partial class CreatureModule : IProductModule
         try
         {
             Vector2 hunted = new(playerFeet.X, playerFeet.Z);
+            int playerPursuerCount = 0;
+            for (int p = 0; p < pursuers.Length; p++)
+            {
+                if (pursuers[p].Behavior.State != CreatureState.Searching && pursuers[p].Foe is null)
+                    playerPursuerCount++;
+            }
             foreach (Creature creature in pursuers)
             {
                 CreatureNavigation navigation = NavigationOf(creature);
@@ -1187,7 +1298,43 @@ internal sealed partial class CreatureModule : IProductModule
                 double halt = searching ? WaypointArrivalMetres : creature.Kind.HaltDistanceMetres;
                 // A hostile animal standing to show its threat or bite is not walking, so it is not stuck either.
                 Hunter hunter = creature.Hunter;
+                RustyWorlds.Walking.MeleeTurn? meleeTurn = null;
+                if (!searching && foe is null && Fighting is not null)
+                {
+                    Vector3 creatureFeet = Feet(creature);
+                    float dist = Vector2.Distance(creature.Position, playerGround);
+                    meleeTurn = Fighting.ClaimMeleeTurn(
+                        creature.Id,
+                        creatureFeet,
+                        CapsuleOf(creature).Shape.Radius,
+                        playerFeet,
+                        PlayerConstants.CapsuleRadius,
+                        (float)creature.Kind.HaltDistanceMetres,
+                        inReach: dist <= creature.Kind.HaltDistanceMetres + MeleeInReachSlackMetres,
+                        step: (ulong)Math.Max(0L, step),
+                        seconds: MeleeCircleStepSeconds);
+                }
                 if (hunter.Holding) continue;
+                if (meleeTurn is { Kind: RustyWorlds.Walking.MeleeTurnKind.Wait } waitTurn)
+                {
+                    meleeWaiting.Add(creature.Id);
+                    Vector2 waitPoint = new(waitTurn.Point.X, waitTurn.Point.Z);
+                    creature.Path = null;
+                    creature.RoutedFrom = creature.Position;
+                    creature.Waypoint = waitPoint;
+                    continue;
+                }
+                if (meleeTurn is { Kind: RustyWorlds.Walking.MeleeTurnKind.Slot } slotTurn && playerPursuerCount > 1)
+                {
+                    Vector2 slotPoint = new(slotTurn.Point.X, slotTurn.Point.Z);
+                    if (here is not null && IsOpen(here, here.ToLocal(creature.Position.X, StandingAt(creature) + MeleeSlotEyeHeightMetres, creature.Position.Y), here.ToLocal(slotPoint.X, playerFeet.Y + MeleeSlotEyeHeightMetres, slotPoint.Y)))
+                    {
+                        creature.Path = null;
+                        creature.RoutedFrom = creature.Position;
+                        creature.Waypoint = slotPoint;
+                        continue;
+                    }
+                }
                 if (!searching && Flanks(creature, hunter, playerGround)) continue;
                 if (!searching && Rings(creature, hunter, playerGround)) continue;
                 if (step < creature.BackoffUntil)

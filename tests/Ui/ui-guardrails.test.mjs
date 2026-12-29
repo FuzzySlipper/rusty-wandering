@@ -765,7 +765,11 @@ test('Developer Tools use shared RustyWorlds.Developing menu, overlays, and timi
   assert.match(devSrc, /\.worlds-developer__opener\s*\{\s*display:\s*none\s*!important;/, 'developer.ts hides floating Worlds opener button to obey #11782 HUD rules');
   assert.match(productSrc, /new OverlaysDebugModule\(debugOverlays\)/, 'CraftSurviveProduct registers shared OverlaysDebugModule');
   assert.match(productSrc, /new SlowDebugModule\(updateTimings\)/, 'CraftSurviveProduct registers shared SlowDebugModule');
+  assert.match(productSrc, /new BlowsDebugModule\(/, 'CraftSurviveProduct registers shared BlowsDebugModule (#13109)');
   assert.match(productSrc, /new WorldsMenuDebugModule\(BuildDeveloperPages\)/, 'CraftSurviveProduct registers shared MenuDebugModule');
   assert.match(pagesSrc, /EveryGamesPages\.OverlaysOf\(overlays\)/, 'WanderingDeveloperPages includes shared Overlays page');
   assert.match(pagesSrc, /EveryGamesPages\.Slow\(timings\)/, 'WanderingDeveloperPages includes shared Slow moments page');
+  assert.match(pagesSrc, /EveryGamesPages\.Blows\(readStrikeLog\)/, 'WanderingDeveloperPages includes shared Blows page (#13109)');
+  const weaponCatalogSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Combat/WeaponCatalog.cs'), 'utf8');
+  assert.doesNotMatch(weaponCatalogSrc, /class MeleeSwingMachine/, 'prototype MeleeSwingMachine is retired in favor of WanderingFighting (#13109)');
 });

@@ -39,6 +39,30 @@ internal sealed class TownBlows(GameActors actors, WorldFrame frame, Cues cues, 
 
     private StrikeTaken Take(Townsperson one, PlayerBlow blow, Vector3 met)
     {
+        if (blow.Fighting is WanderingFighting fighting)
+        {
+            PlayerHitResolution res = fighting.ResolvePlayerBlow(new PlayerHitRequest(
+                TargetName: one.Person.FullName,
+                TargetCreatureId: null,
+                Weapon: blow.Weapon,
+                Attack: blow.Attack,
+                Defence: Defence,
+                Roll: blow.Roll,
+                FromWorld: blow.FromWorld == Vector3.Zero ? met - blow.Aim : blow.FromWorld,
+                HitWorld: met,
+                Aim: blow.Aim,
+                IsShot: blow.IsShot,
+                CanMiss: true,
+                IsBystander: true,
+                PushMetres: 0f,
+                Heavy: false,
+                TargetReels: WanderingFighting.PlayerReels,
+                ApplyHarm: damage => (false, Land(one, damage, blow.Weapon.Id, met))));
+            if (res.Landed) return new StrikeTaken(true, false, res.Summary);
+            Hear(one, false);
+            return new StrikeTaken(false, false, $"missed {one.Person.FullName}");
+        }
+
         AttackOutcome outcome = CombatRules.Resolve(blow.Roll, blow.Attack, Defence);
         if (outcome.Hit) return new StrikeTaken(true, false, Land(one, outcome.Damage, blow.Weapon.Id, met));
         Hear(one, false);

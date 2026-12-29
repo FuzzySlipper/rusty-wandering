@@ -24,6 +24,9 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
     private readonly List<StrikeTarget> targets = [];
     private long rolls;
 
+    /// <summary>Shared Rusty Worlds fighting road (<see cref="WanderingFighting"/>) wired by <see cref="CombatModule"/> (#13109).</summary>
+    internal WanderingFighting? Fighting { get; set; }
+
     /// <summary>
     /// Collects awake non-bystander foes in the player's space as fresh Engine <see cref="InteractionCandidate"/>s
     /// for controller <see cref="PlayerAimAssist"/> (#12728).
@@ -91,7 +94,7 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
             if (!struck.Add(target.What)) continue;
             // Each blow has its own scope, so two in one step do not share an outcome.
             int roll = target.CanMiss ? KeyedDraws.AttackRoll(seed, string.Create(CultureInfo.InvariantCulture, $"player:swing:{++rolls}")) : CombatRules.MaximumRoll;
-            StrikeTaken taken = target.Take(new PlayerBlow(roll, attack, weapon, reach.Aim));
+            StrikeTaken taken = target.Take(new PlayerBlow(roll, attack, weapon, reach.Aim, FromWorld: reach.Eye, IsShot: WeaponCatalog.IsFirearm(weapon.Id), Fighting: Fighting));
             words.Add(taken.Words);
             if (taken.Landed) hits++;
             else missed++;
@@ -132,7 +135,7 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         int roll = target.CanMiss
             ? KeyedDraws.AttackRoll(seed, string.Create(CultureInfo.InvariantCulture, $"player:shot:{++rolls}"))
             : CombatRules.MaximumRoll;
-        StrikeTaken taken = target.Take(new PlayerBlow(roll, scaledAttack, weapon, direction));
+        StrikeTaken taken = target.Take(new PlayerBlow(roll, scaledAttack, weapon, direction, FromWorld: player.WorldEyePosition, IsShot: true, Fighting: Fighting));
         return new StrikeResult(
             Hits: taken.Landed ? 1 : 0,
             Kills: taken.Ended ? 1 : 0,
