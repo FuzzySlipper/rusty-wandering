@@ -51,6 +51,10 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
 
     private readonly FittedPlacement fitted = new(ProductIds.FittedPortraitBase);
     private Camera? portraitCamera;
+    private Material? backdropPaint;
+    private MeshResource? backdropMesh;
+    private Appearance? backdrop;
+    private Transform backdropPose;
     private Light? keyLight;
     private Light? fillLight;
     private PersonId? shownPersonId;
@@ -152,7 +156,9 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     /// <summary>Emits the portrait body's <see cref="AppearanceFact"/> at the isolated portrait stage when active.</summary>
     internal AppearanceFact[] Facts()
     {
-        if (fitted.Look is not null) return fitted.Facts();
+        if (fitted.Look is not null && backdrop is not null)
+            return [.. fitted.Facts(), new AppearanceFact(ProductIds.FittedPortraitBackdrop, false, 0,
+                backdropPose, backdrop, true, RenderLayer.Scene, ShadowCasting.None)];
         if (disposed || appearance is not Appearance look)
         {
             inSnapshot = false;
@@ -185,6 +191,9 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         RetireCurrent();
         FlushRetired();
         fitted.Dispose();
+        backdrop?.Dispose();
+        backdropMesh?.Dispose();
+        backdropPaint?.Dispose();
         if (portraitCamera is not null)
         {
             engine.CameraView.SetViewportAnchor(new(portraitCamera, ""));
@@ -247,6 +256,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
 
         if (fittedHead)
         {
+            SetBackdrop(target);
             LightDescriptor fill = new(LightKind.Point, FittedFillColour, FittedFillIntensity, true,
                 target + FittedFillOffset, -Vector3.UnitZ, true, PortraitKeyRange, PortraitKeyDecay, 0, 0,
                 LightShadowIntent.Disabled, 0, 1, true);
@@ -259,6 +269,26 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
             fillLight?.Dispose();
             fillLight = null;
         }
+    }
+
+    // A small matte panel behind the sitter keeps the world horizon out of
+    // the conversation window. Follow the eye line, including the shortest rigs.
+    private void SetBackdrop(Vector3 target)
+    {
+        const float behind = 0.48f, half = 0.56f;
+        backdropPose = new(target - Vector3.UnitZ * behind, Quaternion.Identity, Vector3.One);
+        if (backdrop is not null) return;
+        Color white = new(1, 1, 1, 1);
+        Color sky = new(0.32f, 0.46f, 0.52f, 1), linen = new(0.76f, 0.69f, 0.51f, 1);
+        backdropPaint = engine.Graphics.CreateMaterial(
+            new MaterialRequest(white, default, 1f, white, Vector3.Zero, 0f, true) with { Unlit = true });
+        backdropMesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            new Vector3[] { new(-half, -half, 0), new(half, -half, 0), new(half, half, 0), new(-half, half, 0) },
+            new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+            new[] { Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY },
+            new[] { linen, linen, sky, sky }, new uint[] { 0, 1, 2, 0, 2, 3 },
+            new MeshGroup[] { new(0, 0, 6) }, new MeshMaterialBinding[] { new(0, backdropPaint) }));
+        backdrop = engine.Graphics.CreateMeshAppearance(backdropMesh);
     }
 
     private void RetireCurrent()

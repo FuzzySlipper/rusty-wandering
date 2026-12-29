@@ -275,12 +275,9 @@ if (args is ["cost"])
     return 0;
 }
 
-// H-village and H-port-lee updated for #12696 and #12826 (Engine 0.1.0-dev.03ed50e07f3a #12770/#12798 collision-nav
-// doorway admission & TownPeopleNavigation StandingY fallback: 9618248D4447152C -> 0AC2CBC2A5EFD05D,
-// 043AB30AC6EE1C66 -> 8CD1F6B94B78BCE2; cleaner doorway exits with 0 stuck recoveries and 0 astray residents).
-// #13128 moves the Port Lee office posts out past the front steps.
-// #13114 moves capped inn seat sharing onto RustyWorlds.Towns.Town.Share (Seeker.DrawOf): 0BF38336AB42909D -> D9C968CFC633ED0D (H-village unchanged).
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "0AC2CBC2A5EFD05D"), ("H-port-lee", 0, "D9C968CFC633ED0D") })
+// The town-day recordings include children, their departures from home,
+// shared street space and return indoors. The explorer run below is independent.
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "C700F382E9F741AF"), ("H-port-lee", 0, "4AFFB5341C154027") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -530,7 +527,7 @@ Check.Section("people catalogs load and cross-validate cleanly against TownCultu
         && people.Cultures.Shadings.ContainsKey("french")
         && people.Cultures.Shadings.ContainsKey("spanish"), "expected english, french and spanish shadings");
     Check.That(people.Looks.SkinMode == "amiga-pixel" && people.Looks.IrisPx == 9, "looks.json should match parahuman pixel/iris defaults");
-    Check.Equal(8, people.Schedules.Profiles.Count, "expected 8 hand-authored schedule profiles in schedules.json");
+    Check.That(people.Schedules.Profiles.ContainsKey(ChildBand.Role), "children have their own daytime schedule");
     Check.That(people.Schedules.InnCapacity > 0, "expected positive inn capacity in schedules.json");
 
     string settlementsJson = content.ReadText(PeopleCatalog.SettlementsFile);
@@ -554,10 +551,10 @@ Check.Section("people catalogs load and cross-validate cleanly against TownCultu
         PeopleCatalog.Read(settlementsJson, rolesJson, culturesJson.Replace("\"slate-blue\"", "\"neon-pink\""), looksJson, schedulesJson, culture),
         "cultures referencing unknown palette must fail");
 
-    // Reject missing reserved 'child' band in roles.json.
+    // Reject missing 'child' band in roles.json.
     Check.Throws<InvalidDataException>(() =>
-        PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"child\",", ""), culturesJson, looksJson, schedulesJson, culture),
-        "roles missing reserved child age band must fail");
+        PeopleCatalog.Read(settlementsJson, rolesJson.Replace("\"child\",\n    \"youngAdult\"", "\"youngAdult\""), culturesJson, looksJson, schedulesJson, culture),
+        "roles missing child age band must fail");
 
     // Reject invalid hex colour in looks.json.
     Check.Throws<InvalidDataException>(() =>
@@ -617,7 +614,14 @@ Check.Section("lazy town resolution is deterministic and covers every walkable s
             PersonRecord a = first.People[i], b = second.People[i];
             Check.That(a.Id == b.Id && a.FullName == b.FullName && a.RoleId == b.RoleId && a.Look.ProfileId == b.Look.ProfileId
                 && a.RecipeSeed == b.RecipeSeed, $"repeated resolution for {settlement.Key} must match exactly");
-            Check.That(a.AgeBand != PersonAgeBand.Child, "Phase 1 adult stream must never produce Child");
+            bool child = a.AgeBand == PersonAgeBand.Child;
+            Check.Equal(child, a.SlotKey.Contains("/child/"), "only separate child slots get child looks");
+            if (child)
+            {
+                Check.That(a.Work == null && a.RoleId == ChildBand.Role && a.HouseholdKind == HouseholdKind.Family,
+                    "children belong to households and cannot take an adult post");
+                Check.That(a.Look.Childhood != null && a.Look.Childhood == b.Look.Childhood, "stable child band");
+            }
             Check.That(people.Roles[a.RoleId].Placed, $"assigned role '{a.RoleId}' must be marked placed=true");
             Check.That(first.Find(a.Id) == a, "Find(PersonId) must locate resident");
         }
@@ -764,7 +768,7 @@ Check.Section("valley shading drives household composition decoupled from religi
 
 Check.Section("block swaps (#11407) preserve existing residents' PersonIds and adult/child slot keys stay disjoint", () =>
 {
-    // Verify adult slot key vs reserved child slot key never collide.
+    // Verify adult slot key vs child slot key never collide.
     PersonId adult0 = TownPopulation.TownSlotId("town:Port Lee", TownPopulation.AdultSlotKey(1, 0, "house-north", 0));
     PersonId child0 = TownPopulation.TownSlotId("town:Port Lee", TownPopulation.ChildSlotKey(1, 0, "house-north", 0));
     Check.That(adult0 != child0, "adult and child slot keys must hash to distinct PersonIds");
@@ -2775,6 +2779,38 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         Check.Equal(people.Notables.Count, signatures.Length, "every named person has one signature fit");
         Check.Equal(signatures.Length, signatures.Select(s => s.Face.Id).Distinct().Count(), "each notable has a private head");
         var mainCast = FittedFrame.ForTown(frames, portRoster.People, portRoster.Kind);
+        var adultCast = FittedFrame.ForTown(frames, portRoster.People.Where(p => p.AgeBand != PersonAgeBand.Child), portRoster.Kind);
+        foreach (var (id, fit) in adultCast)
+            Check.Equal(fit, mainCast[id], "children never displace an adult identity");
+        var localChildren = portRoster.People.Where(p => p.AgeBand == PersonAgeBand.Child).ToArray();
+        Check.That(localChildren.Select(c => c.Look.Childhood).ToHashSet().SetEquals(ChildBand.All),
+            "the seed-19 Port Lee families exercise all three age bands");
+        foreach (var child in localChildren)
+        {
+            var look = mainCast[child.Id];
+            var home = portRoster.Households.Single(h => h.Id == child.HouseholdId);
+            Check.That(home.Members.Contains(child.Id) && home.Surname == child.Surname &&
+                home.Members.Any(id => portRoster.Find(id)?.AgeBand != PersonAgeBand.Child),
+                "a child shares their family's home and name");
+            Check.That(portRoster.WorkPosts.All(post => post.AssigneeId != child.Id),
+                "children cannot fill work posts");
+            Check.That(look.Body.HeightCm == child.Look.Childhood!.HeightCm && look.Face.Age == child.Look.Childhood.Id &&
+                look.EyeColour == child.Look.EyeColour && look.Beard == "none" && look.Kit == null,
+                "town and portrait share child stage, body and eye paint");
+        }
+        foreach (var childFrame in frames)
+        foreach (var band in ChildBand.All)
+        {
+            var options = childFrame.Children.Where(c => c.Face.Age == band.Id).ToArray();
+            Check.That(options.Length > 0, $"each gender has a fit for {band.Id}");
+            foreach (var option in options)
+            {
+                var head = option.Face;
+                string[] pieces = [head.Town, head.Portrait, option.Clothes.Mesh, $"groom/{head.Id}-{head.Hair[0]}.glb", head.Id + ".clips.glb"];
+                foreach (string file in pieces)
+                    Check.That(files.ContainsKey(FittedWardrobe.Root + file), "child piece staged: " + file);
+            }
+        }
         var visitingCast = FittedFrame.ForTown(frames, sim.ActiveRoster!.People, portRoster.Kind);
         foreach (var entry in mainCast)
             Check.Equal(entry.Value, visitingCast[entry.Key], "named visitors never displace a local face");
@@ -2815,6 +2851,16 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             automatic.AfterAppearanceSnapshot(false);
         }
         presence.Fittings.Cast(portRoster, wardrobeFrames);
+        foreach (var child in localChildren)
+        {
+            var look = mainCast[child.Id];
+            portraitView.Show(presence, child, isTalking: true, mainCamera);
+            Check.Equal($"fitted:{look.Key}:talk", portraitView.Readout, "the portrait uses the actual child resident");
+            var portrait = portraitView.Facts();
+            Check.Equal(4, portrait.Length, "child portrait has a head, hair, clothes and a backdrop");
+            engine.Graphics.PublishSnapshot(portrait);
+            portraitView.AfterAppearanceSnapshot(presence, 0.1);
+        }
         var keeperFit = presence.FittedFor(innKeeper.Id)!;
         Check.That(keeperFit.Body == frames.Single(f => f.Id == keeperFit.Frame).Bodies.Pick(innKeeper.RecipeSeed, portRoster.Kind),
             "the regular Port Lee keeper gets a stable body from the urban mix");
@@ -2943,8 +2989,8 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             portraitView.Show(presence, innKeeper, isTalking: true, mainCamera);
             Check.Equal($"fitted:{selected.Key}:talk", portraitView.Readout, "the portrait uses the wearer's recipe");
             AppearanceFact[] fitted = portraitView.Facts();
-            Check.Equal(3 + (selected.BeardMesh is null ? 0 : 1) + selected.Accessories().Count(), fitted.Length,
-                "the portrait keeps the same grooming, clothes, headwear, glasses and carried gear");
+            Check.Equal(4 + (selected.BeardMesh is null ? 0 : 1) + selected.Accessories().Count(), fitted.Length,
+                "the portrait adds a backdrop to the same grooming, clothes, headwear, glasses and carried gear");
             engine.Graphics.PublishSnapshot(fitted);
             portraitView.AfterAppearanceSnapshot(presence, 0.1);
         }

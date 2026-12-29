@@ -37,13 +37,29 @@ public sealed partial class CraftSurviveProduct
     private TownSite? cachedKeeperSite;
     private TownRoster? cachedKeeperRoster;
 
+    private PersonId? portraitPreview;
+
     private string FitResident(string recipe, string target)
     {
         if (!worldBuilt || peoplePresence is null) return "no world";
         FittedResidents fittings = peoplePresence.Fittings;
         if (recipe == "status") return fittings.Readout();
+        if (recipe == "portrait")
+        {
+            if (target == "off")
+            {
+                portraitPreview = null;
+                return "portrait preview off";
+            }
+            var subject = townPeople?.ActiveRoster?.FindByQuery(target);
+            if (subject == null || !fittings.Assigned.TryGetValue(subject.Id, out var look))
+                return $"No fitted resident matching '{target}' here.";
+            portraitPreview = subject.Id;
+            return $"portrait {subject.Id.ShortHex} {subject.FullName} {look.Key}";
+        }
         if (recipe == "off")
         {
+            portraitPreview = null;
             fittings.Assigned.Clear();
             return "fitted wardrobe off";
         }
@@ -225,12 +241,16 @@ public sealed partial class CraftSurviveProduct
         if (peoplePortrait is null) return;
         if (!town.Open || town.Selected is not PlacedService selected || town.Site is not TownSite site || player.InSeparateSpace)
         {
+            portraitPreview = null;
             peoplePortrait.Hide(player.ViewCamera);
             return;
         }
 
-        PersonRecord? keeper = ResolveAttendingServiceKeeper(site, selected.Service) ?? ResolveServiceKeeper(site, selected.Service);
-        peoplePortrait.Show(peoplePresence, keeper, town.IsTalking, player.ViewCamera);
+        // An inspection can borrow the conversation viewport without changing
+        // the service keeper, their job, or the person turning to talk.
+        var subject = portraitPreview is PersonId id ? townPeople?.ActiveRoster?.Find(id) : null;
+        subject ??= ResolveAttendingServiceKeeper(site, selected.Service) ?? ResolveServiceKeeper(site, selected.Service);
+        peoplePortrait.Show(peoplePresence, subject, town.IsTalking, player.ViewCamera);
     }
 
     /// <summary>Keeps <see cref="TownPeopleSim"/> in sync with who the player is talking to (#12804).</summary>

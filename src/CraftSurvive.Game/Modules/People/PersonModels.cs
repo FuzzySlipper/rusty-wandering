@@ -28,8 +28,8 @@ internal enum PersonOriginKind
 }
 
 /// <summary>
-/// Broad life stage of a human person (#11637). <see cref="Child"/> is reserved in the schema from Phase 1 (weight 0 on
-/// adult roles; future children draw on a separate keyed <c>/child/{index}</c> stream so enabling them never shifts adult IDs).
+/// Broad life stage of a human person (#11637). Children have separate household slots and
+/// three fitted stages. Adult role weights only apply to the adult slots.
 /// </summary>
 internal enum PersonAgeBand
 {
@@ -93,7 +93,8 @@ internal sealed record PersonLookSpec(
     string AccentColour,
     IReadOnlyDictionary<string, string> GarmentSlots,
     string[] WardrobeTags,
-    string? EnsembleId = null);
+    string? EnsembleId = null,
+    ChildBand? Childhood = null);
 
 /// <summary>One resolved household anchored to a housing building container in a settlement (#11637).</summary>
 internal sealed record HouseholdRecord(

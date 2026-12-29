@@ -118,8 +118,8 @@ wearer keeps the seeded choices for that frame.
 
 ### Age study
 
-Use the comparison links in **Wardrobe → Bodies**. These are authoring
-examples outside the adult approvals and resident generator. The inputs
+Use the comparison links in **Wardrobe → Bodies**. The child frames
+are separate from the approved adult builds. The inputs
 live in `parahuman-work/metahuman-tailoring/age-study` under the authoring
 asset root. `study.json` lists the keys. Each folder pairs the Studio
 character and outfit with a separate `proportions.json`.
@@ -142,7 +142,26 @@ the supplied launcher so bundled tools stay in library mode.
 The resulting clothed GLBs contain idle, walk and conversation clips.
 `age-study/ground.mjs` adjusts the walk's pelvis translation using the
 skinned boot soles. The cycle timing stays the same across builds for
-comparison. These GLBs are inspection assets and have no spawn weights.
+comparison. Use the dressed GLBs for inspection and as input to the split
+below. Keep them out of the shipping content.
+
+#### Fitted town children
+
+After restoring the authoring assets, run
+`node authoring/tools/people/age-study/wardrobe.mjs /absolute/path/to/asset-studio`.
+This takes the 6–8 entries from `skull-study/Models.zip` and the 9–12 and
+13–15 entries from `age-study/Models.zip`. It writes the two head detail
+levels, hair, clothing and matching reaction clips under `people/fitted`.
+Each child's collar, grooming and walking clips share a bind pose. Keep
+these parts together even when a different band uses the same source head.
+Use the printed rows to update `children` under the corresponding gender
+in `wardrobe.json` if the roster, eye lines or cuts change.
+
+Use `craft.people.live all` and `craft.people.fit status town` to match
+the person to the fitted pieces. With a town conversation open, run
+`craft.people.fit portrait <resident-id>` to preview the selected resident
+in the portrait camera. This leaves the keeper, text and trade unchanged.
+Use `craft.people.fit portrait off` or close the conversation to clear it.
 
 #### Ages 6–8
 
@@ -248,8 +267,8 @@ For example, `craft.people.fit walter+side-parted+whiskers/woodsman/oat/trapline
 selects a face, hair, facial hair, clothing, dye and accessories. A plain face ID uses the first
 hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes
 accessories and keeps hair and facial hair. `craft.people.fit seed town` picks age-compatible
-identities and uses separate seeded choices for hair and beard. Adult residents
-wear fitted clothes automatically. Child slots are reserved for future use.
+identities and uses separate seeded choices for hair and beard. Children
+draw from their own household slots, fits and dyes.
 
 **Eye colour** changes the close-up and the game command. The turntable
 keeps its reference eyes. Append a colour to the recipe, for example

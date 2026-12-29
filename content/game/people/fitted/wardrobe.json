@@ -9,6 +9,12 @@
     {
       "id": "m_med_nrw",
       "gender": "male",
+      "children": [
+        {"id":"child-6-8-trey","band":"6-8","hair":"short","eyes":1.12695},
+        {"id":"child-6-8-mateo","band":"6-8","hair":"short","eyes":1.12823},
+        {"id":"child-9-12-trey","band":"9-12","hair":"short","eyes":1.29432},
+        {"id":"child-13-15-trey","band":"13-15","hair":"short","eyes":1.47325}
+      ],
       "blockedHats": ["bowler-felt", "stovepipe-hat", "slouch-felt", "wide-brim-preacher", "mariner-cap", "forage-kepi", "knit-watchcap", "fur-cap", "coonskin-cap"],
       "bonnets": [],
       "notables": [
@@ -1077,6 +1083,12 @@
     {
       "id": "f_med_nrw",
       "gender": "female",
+      "children": [
+        {"id":"child-6-8-vivian","band":"6-8","hair":"braids","eyes":1.12672},
+        {"id":"child-6-8-aera","band":"6-8","hair":"braids","eyes":1.13479},
+        {"id":"child-9-12-vivian","band":"9-12","hair":"braids","eyes":1.294},
+        {"id":"child-13-15-vivian","band":"13-15","hair":"braids","eyes":1.47267}
+      ],
       "blockedHats": ["ladies-riding-hat", "straw-sunhat", "knit-watchcap", "fur-cap", "coonskin-cap"],
       "bonnets": ["poke-bonnet", "sun-bonnet"],
       "notables": [

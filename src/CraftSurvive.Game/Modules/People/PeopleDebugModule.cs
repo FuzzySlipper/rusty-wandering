@@ -14,7 +14,7 @@ public sealed class PeopleDebugModule(
     Func<string, string, string> fit,
     Func<string>? days = null) : IDebugCommandModule
 {
-    [DebugCommand("craft.people.fit", Description = "Try a notable ID, face/outfit/dye[/kit] or face+hair+beard/outfit/dye[/kit+hat]. Use bare for no accessories or seed in any slot. Append @blue~m-stout:175 to select eyes, build and height. Locals are fitted automatically. Use status, off or seed town.")]
+    [DebugCommand("craft.people.fit", Description = "Try a notable ID, face/outfit/dye[/kit] or face+hair+beard/outfit/dye[/kit+hat]. Use bare for no accessories or seed in any slot. Append @blue~m-stout:175 to select eyes, build and height. Locals are fitted automatically. Use status, off or seed town. During a conversation use portrait <resident> or portrait off.")]
     public string Fit(string recipe = "status", string target = "inn") => fit(recipe, target);
 
     [DebugCommand("craft.people.census", Description = "Deterministic human resident census for a settlement (#11637): households, roles, shadings, traditions and workposts; \"near\" or empty for the nearest/standing town.")]

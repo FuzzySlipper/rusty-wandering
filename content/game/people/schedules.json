@@ -5,6 +5,25 @@
   ],
   "innCapacity": 10,
   "schedules": {
+    "child": {
+      "name": "Family day",
+      "summary": "Outside after breakfast, with a market errand, time to play and an early return home.",
+      "jitterMinutes": 18,
+      "shelterRainThreshold": 0.38,
+      "shelterColdThreshold": 0.65,
+      "shelterDelayMinMinutes": 2,
+      "shelterDelayMaxMinutes": 6,
+      "eveningSocialShare": 0,
+      "devotionalShare": 0,
+      "blocks": [
+        { "activity": "sleep", "startMinute": 1140, "endMinute": 450, "target": "home-indoors", "indoors": true, "sheltersInWeather": false },
+        { "activity": "play", "startMinute": 450, "endMinute": 540, "target": "garden", "indoors": false, "sheltersInWeather": true },
+        { "activity": "errand", "startMinute": 540, "endMinute": 660, "target": "market", "indoors": false, "sheltersInWeather": true },
+        { "activity": "play", "startMinute": 660, "endMinute": 780, "target": "garden", "indoors": false, "sheltersInWeather": true },
+        { "activity": "stroll", "startMinute": 780, "endMinute": 1020, "target": "street-stroll", "indoors": false, "sheltersInWeather": true },
+        { "activity": "play", "startMinute": 1020, "endMinute": 1140, "target": "garden", "indoors": false, "sheltersInWeather": true }
+      ]
+    },
     "shopkeeper": {
       "name": "Shop & counter keeper",
       "summary": "Opens the stall or counter soon after dawn, tends custom through dusk, and visits the inn or heads home in the evening.",

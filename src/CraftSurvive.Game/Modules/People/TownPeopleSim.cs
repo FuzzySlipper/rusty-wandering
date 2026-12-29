@@ -1626,7 +1626,7 @@ internal sealed class TownPeopleSim
 
     private float Speed(Townsperson live) => nowSeconds < live.AfraidUntil ? RunSpeedMetresPerSecond
         : live.Activity == "shelter" ? ShelterWalkSpeedMetresPerSecond
-        : WalkSpeedMetresPerSecond;
+        : live.Person.Look.Childhood?.WalkSpeed ?? WalkSpeedMetresPerSecond;
 
     /// <summary>Someone as they are shown. A stride of 1 is a walk, and a run is as much more as it is faster.</summary>
     internal static ActiveTownPersonSnapshot ToSnapshot(Townsperson p, double nowSeconds) => new(

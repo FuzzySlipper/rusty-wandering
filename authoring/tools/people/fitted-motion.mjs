@@ -122,5 +122,10 @@ function retarget(cut, name) {
     words(0x46546c67, 2, 28 + header.length + size, header.length, 0x4e4f534a), header, words(size, 0x004e4942), ...chunks,
   ]));
 }
-retarget("flannel", "m_med_nrw");
-retarget("day", "f_med_nrw");
+const children = process.argv.slice(3);
+if (children.length) {
+  for (const frame of children) retarget(frame + "-clothes", frame);
+} else {
+  retarget("flannel", "m_med_nrw");
+  retarget("day", "f_med_nrw");
+}

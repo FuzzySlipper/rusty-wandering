@@ -429,7 +429,7 @@ internal sealed class PeopleCatalog
             declaredBands.Add(ParseAgeBand(RequireStringValue(item, $"{RolesFile}.ageBands"), RolesFile));
         foreach (PersonAgeBand required in Enum.GetValues<PersonAgeBand>())
             if (!declaredBands.Contains(required))
-                throw new InvalidDataException($"{RolesFile}: ageBands must declare '{AgeBandName(required)}' (keep child reserved at weight 0).");
+                throw new InvalidDataException($"{RolesFile}: ageBands must declare '{AgeBandName(required)}'.");
 
         JsonElement rolesEl = RequireObject(RequireProperty(root, "roles", RolesFile), $"{RolesFile}.roles");
         Dictionary<string, PersonRoleSpec> roles = new(StringComparer.Ordinal);
@@ -463,8 +463,8 @@ internal sealed class PeopleCatalog
             }
 
             double adultTotal = ageWeights.Where(pair => pair.Key != PersonAgeBand.Child).Sum(pair => pair.Value);
-            if (adultTotal <= 0)
-                throw new InvalidDataException($"{ctx}.ageWeights must have positive weight on at least one adult age band.");
+            if (id == ChildBand.Role ? ageWeights.GetValueOrDefault(PersonAgeBand.Child) <= 0 : adultTotal <= 0)
+                throw new InvalidDataException($"{ctx}.ageWeights must have positive weight on a suitable age band.");
 
             Dictionary<Wealth, double> wealthAffinity = ReadWealthWeights(obj, "wealthAffinity", ctx);
             JsonElement biasEl = RequireObject(RequireProperty(obj, "bodyBias", ctx), $"{ctx}.bodyBias");

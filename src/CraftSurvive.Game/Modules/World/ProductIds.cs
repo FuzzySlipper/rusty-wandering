@@ -221,6 +221,7 @@ internal static class ProductIds
     // Each fitting reserves IDs for head, clothes, hair, beard and up to four accessories.
     internal const ulong FittedResidentBase = 0x9_5000UL;
     internal const ulong FittedPortraitFill = 0x9_4802UL;
+    internal const ulong FittedPortraitBackdrop = 0x9_4803UL;
     internal const ulong FittedPortraitBase = 0x9_4812UL;
 
     internal const ulong TownServiceBase = 0x9_1000UL;

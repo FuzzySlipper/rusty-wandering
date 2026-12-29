@@ -12,6 +12,7 @@ internal sealed record FittedFace(string Id, float Eyes, string Town, string Por
 {
     internal bool Fits(PersonAgeBand band) => band switch
     {
+        PersonAgeBand.Child => ChildBand.All.Any(b => b.Id == Age),
         PersonAgeBand.YoungAdult or PersonAgeBand.Adult => Age is "young" or "adult",
         PersonAgeBand.MiddleAged => Age is "adult" or "elder",
         PersonAgeBand.Elder => Age == "elder",
@@ -69,6 +70,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     FittedFace[] Faces, FittedCut[] Outfits, IReadOnlyDictionary<string, double> TownWeights, FittedBodies Bodies,
     IReadOnlyDictionary<PersonId, SignatureFit> Signatures)
 {
+    internal ChildFit[] Children { get; init; } = [];
+
     internal static FittedFrame[] Read(string json, string builds)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
@@ -117,7 +120,11 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                 frame.GetProperty("notables").EnumerateArray().ToDictionary(
                     n => TownPopulation.NotablePersonId(Text(n, "notable")),
                     n => new SignatureFit(Text(n, "notable"), Head(n), Text(n, "cut"), Text(n, "dye"),
-                        Optional(n, "kit"), Optional(n, "glasses"), Text(n, "build"), n.GetProperty("heightCm").GetInt32()))))];
+                        Optional(n, "kit"), Optional(n, "glasses"), Text(n, "build"), n.GetProperty("heightCm").GetInt32())))
+            {
+                Children = [.. frame.GetProperty("children").EnumerateArray().Select(c =>
+                    ChildFit.Read(Text(c, "id"), Text(c, "band"), c.GetProperty("eyes").GetSingle(), Text(c, "hair")))]
+            })];
     }
 
     // A traveller's stable world ID survives every town/trail handover. Their
@@ -143,7 +150,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         var residents = roster.Select(p => (Person: p, Look: ForResident(frames, p)))
             .Where(item => item.Look != null).ToArray();
         var result = residents.ToDictionary(item => item.Person.Id, item => item.Look!);
-        foreach (var group in residents.Where(item => item.Person.Origin == PersonOriginKind.TownSlot)
+        foreach (var group in residents.Where(item => item.Person.Origin == PersonOriginKind.TownSlot
+                     && item.Person.AgeBand != PersonAgeBand.Child)
                      .GroupBy(item => (item.Look!.Frame, item.Look.Face.TownPool)))
         {
             var frame = frames.Single(f => f.Id == group.Key.Frame);
@@ -193,7 +201,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
 
     private static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord person)
     {
-        if (person.AgeBand == PersonAgeBand.Child) return null;
+        if (person.AgeBand == PersonAgeBand.Child) return ChildFit.Choose(frames, person);
         if (person.Origin == PersonOriginKind.Notable)
             return frames.FirstOrDefault(f => f.Gender == person.Gender)?.Signature(person.Id);
         // A trade-specific cut follows the resident's original choice. A shared

@@ -11,7 +11,7 @@ namespace CraftSurvive.Game.Modules.People;
 /// <list type="bullet">
 /// <item>Every draw uses keyed hashing (<see cref="Hash"/> / <see cref="Unit"/>), so residents in one building never consume
 /// another building's RNG stream and <c>#11407</c> block swaps preserve existing residents' <see cref="PersonId"/>s.</item>
-/// <item>Adult residents draw on <c>{col},{row}/{slot}/{adultIdx}</c>. Future children are reserved on a separate keyed
+/// <item>Adult residents draw on <c>{col},{row}/{slot}/{adultIdx}</c>. Children draw on a separate keyed
 /// <c>{col},{row}/{slot}/child/{childIdx}</c> stream so turning children on later never shifts adult counts or IDs.</item>
 /// </list>
 /// </summary>
@@ -48,7 +48,7 @@ internal static class TownPopulation
     internal static string AdultSlotKey(int column, int row, string buildingSlot, int adultIndex) =>
         string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{buildingSlot}/{adultIndex}");
 
-    /// <summary>Reserved canonical slot key for a future child resident (separate keyed stream; never shifts adult IDs).</summary>
+    /// <summary>Canonical slot key for a child resident (separate keyed stream; never shifts adult IDs).</summary>
     internal static string ChildSlotKey(int column, int row, string buildingSlot, int childIndex) =>
         string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{buildingSlot}/child/{childIndex}");
 
@@ -90,6 +90,7 @@ internal static class TownPopulation
 
         List<PendingHousehold> households = [];
         List<PendingResident> residents = [];
+        List<PendingResident> children = [];
         List<PendingWorkPost> workPosts = [];
 
         // 1. Walk every cell and building/work-anchor container in deterministic (column, row, slot) order.
@@ -172,6 +173,25 @@ internal static class TownPopulation
                                 anchor));
                         }
 
+                        // Draw children after the adults have claimed their names. Keep the
+                        // children's stream out of the entire employment pass, including live-ins.
+                        if (householdKind == HouseholdKind.Family)
+                        {
+                            int childCount = ChildBand.HouseholdCount(Unit($"{worldSeed}|{buildingKey}|children"));
+                            for (int i = 0; i < childCount; i++)
+                            {
+                                string slotKey = ChildSlotKey(column, row, building.Slot, i);
+                                PersonId id = TownSlotId(settlement.Key, slotKey);
+                                memberIds.Add(id);
+                                string key = $"{worldSeed}|{settlement.Key}|{slotKey}";
+                                PersonGender gender = Unit($"{key}|gender") < 0.5 ? PersonGender.Female : PersonGender.Male;
+                                var names = gender == PersonGender.Female ? shadingSpec.FemaleNames : shadingSpec.MaleNames;
+                                string given = PickDistinct(names, Unit($"{key}|given-name"), usedHouseholdGivenNames);
+                                children.Add(new(id, slotKey, key, householdId, householdKind, given, sharedSurname,
+                                    gender, PersonAgeBand.Child, shading, tradition.Id, blockWealth, anchor));
+                            }
+                        }
+
                         households.Add(new PendingHousehold(
                             householdId,
                             anchor,
@@ -232,6 +252,9 @@ internal static class TownPopulation
             PersonRoleSpec role = catalog.Roles[roleId];
             resolvedPeople.Add(ComposePerson(worldSeed, settlement.Key, r, role, catalog));
         }
+
+        foreach (PendingResident child in children)
+            resolvedPeople.Add(ComposePerson(worldSeed, settlement.Key, child, catalog.Roles[ChildBand.Role], catalog));
 
         HouseholdRecord[] resolvedHouseholds = [.. households.Select(h =>
             new HouseholdRecord(h.Id, settlement.Key, h.Home, h.Kind, h.Surname, h.TraditionId, h.Shading, h.Members))];
@@ -315,6 +338,27 @@ internal static class TownPopulation
         string[] wardrobeTags,
         PeopleLooksConfig looks)
     {
+        double age = Math.Clamp(looks.AgeRanges[ageBand].Sample(Unit($"{memberKey}|age")), MinParam, MaxParam);
+        string skinTone = Pick(shading.SkinTones, Unit($"{memberKey}|skin"));
+        string hairColour = WeightedPick(shading.HairColours, Unit($"{memberKey}|hair"));
+        string eyeColour = looks.Eyes(Unit($"{memberKey}|eyes"));
+
+        // Prefer tradition palette bias when present, mixed with shading palette bias.
+        string[] palettePool = traditionMod is { PaletteBias.Length: > 0 }
+            ? [.. traditionMod.PaletteBias, .. shading.PaletteBias]
+            : shading.PaletteBias;
+        string paletteId = Pick(palettePool, Unit($"{memberKey}|palette"));
+        string accentColour = looks.Palettes[paletteId];
+
+        if (ageBand == PersonAgeBand.Child)
+        {
+            ChildBand band = ChildBand.Pick(Unit($"{memberKey}|child-band"));
+            return new PersonLookSpec(ChildBand.Role, ChildBand.Role, looks.SkinMode, looks.IrisPx,
+                band.HeightCm / 100d, Math.Round(age, 3), band.Muscle, 0.5,
+                skinTone, hairColour, eyeColour, paletteId, accentColour,
+                new Dictionary<string, string>(), wardrobeTags, Childhood: band);
+        }
+
         LookProfileSpec[] genderMatches = [.. looks.Profiles.Values
             .Where(profile => profile.Genders.Contains(gender))
             .OrderBy(profile => profile.Id, StringComparer.Ordinal)];
@@ -342,24 +386,12 @@ internal static class TownPopulation
         double height = Math.Clamp(
             chosen.HeightRange.Sample(Unit($"{memberKey}|height")) + role.BodyBias.Height.Sample(Unit($"{memberKey}|height-bias")),
             MinHeightMetres, MaxHeightMetres);
-        double age = Math.Clamp(looks.AgeRanges[ageBand].Sample(Unit($"{memberKey}|age")), MinParam, MaxParam);
         double muscle = Math.Clamp(
             chosen.MuscleRange.Sample(Unit($"{memberKey}|muscle")) + role.BodyBias.Muscle.Sample(Unit($"{memberKey}|muscle-bias")),
             MinParam, MaxParam);
         double fat = Math.Clamp(
             chosen.FatRange.Sample(Unit($"{memberKey}|fat")) + role.BodyBias.Fat.Sample(Unit($"{memberKey}|fat-bias")),
             MinParam, MaxParam);
-
-        string skinTone = Pick(shading.SkinTones, Unit($"{memberKey}|skin"));
-        string hairColour = WeightedPick(shading.HairColours, Unit($"{memberKey}|hair"));
-        string eyeColour = looks.Eyes(Unit($"{memberKey}|eyes"));
-
-        // Prefer tradition palette bias when present, mixed with shading palette bias.
-        string[] palettePool = traditionMod is { PaletteBias.Length: > 0 }
-            ? [.. traditionMod.PaletteBias, .. shading.PaletteBias]
-            : shading.PaletteBias;
-        string paletteId = Pick(palettePool, Unit($"{memberKey}|palette"));
-        string accentColour = looks.Palettes[paletteId];
 
         return new PersonLookSpec(
             chosen.Id,

@@ -1,5 +1,5 @@
 {
-  "about": "Wandering Years' human person-type buckets (#11637): archetypal trades and everyday town roles with schedule profiles, demographic weights, subtle body biases, wardrobe tags and trait tags. The 'child' age band is reserved at weight 0 for Phase 1 so enabling children later on their own keyed stream never shifts adult PersonIds.",
+  "about": "Wandering Years' human person-type buckets (#11637): archetypal trades and everyday town roles with schedule profiles, demographic weights, subtle body biases, wardrobe tags and trait tags. Children use their own family slots outside the job draw.",
   "wiki": [
     "wandering-years/towns-and-explorers"
   ],
@@ -11,6 +11,19 @@
     "elder"
   ],
   "roles": {
+    "child": {
+      "name": "Child",
+      "summary": "A young member of a local family, out in town by day.",
+      "schedule": "child",
+      "placed": true,
+      "femaleWeight": 1.0,
+      "maleWeight": 1.0,
+      "ageWeights": { "child": 1 },
+      "wealthAffinity": { "Modest": 1.0, "Comfortable": 1.0, "Rich": 1.0 },
+      "bodyBias": { "height": [0, 0], "muscle": [0, 0], "fat": [0, 0] },
+      "wardrobeTags": ["shirt", "boots"],
+      "traitTags": ["curious", "lively", "observant"]
+    },
     "keeper": {
       "name": "Counter keeper",
       "summary": "General shop or market counter tender who stands at a stall or doorway and handles everyday custom.",
