@@ -211,6 +211,9 @@ internal static class TownAnchors
     private const int StrollTileStride = 3;
     private const int QuayGardenTileStride = 4;
     private const float DoorStepOutMetres = 0.35f;
+    // Office fronts reuse house kits. The outer tread ends 0.90 m
+    // from the wall, beyond the ordinary 0.75 m keeper marker.
+    private const float OfficeStandOffMetres = 0.55f;
     private const float ShopGatheringForwardMetres = 1.6f;
     private const float ShopGatheringLateralMetres = 1.25f;
     private const float KitchenGardenMinSpacingMetres = 3.2f;
@@ -288,6 +291,8 @@ internal static class TownAnchors
                 if (building.Service is not null || building.Type is "mill" or "barn" or "shop" or "stall" or "office" or "workshop" or "chapel")
                 {
                     Vector3 workLocal = kit.Keeper is Vector3 keeper ? keeper with { Y = 0f } : doorLocal;
+                    if (building.Type == "office" && !kit.Counter)
+                        workLocal.Z += OfficeStandOffMetres;
                     (double X, double Y, double Z) workWorld = TransformPoint(origin, turn, workLocal);
                     TownAnchorKind workKind = kit.Counter ? TownAnchorKind.Counter : TownAnchorKind.WorkPost;
                     bool covered = kit.Counter

@@ -62,8 +62,12 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
     }
 }
 
+internal sealed record SignatureFit(string Notable, FittedFace Face, string Cut, string Dye, string? Kit,
+    string? Glasses, string Build, int HeightCm);
+
 internal sealed record FittedFrame(string Id, PersonGender Gender, string[] BlockedHats, string[] Bonnets,
-    FittedFace[] Faces, FittedCut[] Outfits, IReadOnlyDictionary<string, double> TownWeights, FittedBodies Bodies)
+    FittedFace[] Faces, FittedCut[] Outfits, IReadOnlyDictionary<string, double> TownWeights, FittedBodies Bodies,
+    IReadOnlyDictionary<PersonId, SignatureFit> Signatures)
 {
     internal static FittedFrame[] Read(string json, string builds)
     {
@@ -91,24 +95,43 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             weights[id] = pool.GetProperty("weight").GetDouble();
             foreach (string face in Names(pool, "faces")) poolByFace[face] = id;
         }
+        FittedFace Head(JsonElement face)
+        {
+            string id = Text(face, "id");
+            return new(id, face.GetProperty("eyes").GetSingle(), Optional(face, "town") ?? $"{id}-town.glb",
+                Optional(face, "portrait") ?? $"{id}-portrait.glb", Text(face, "age"), Names(face, "hair"),
+                Names(face, "beards"), Tint(face, "skin"), Optional(face, "wrapHair"), poolByFace.GetValueOrDefault(id));
+        }
         return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
             new FittedFrame(Text(frame, "id"),
                 PeopleCatalog.ParseGender(Text(frame, "gender"), FittedWardrobe.Catalog),
                 Names(frame, "blockedHats"), Names(frame, "bonnets"),
-                [.. frame.GetProperty("faces").EnumerateArray().Select(face =>
-                    new FittedFace(Text(face, "id"), face.GetProperty("eyes").GetSingle(), Text(face, "town"), Text(face, "portrait"),
-                        Text(face, "age"), Names(face, "hair"), Names(face, "beards"), Tint(face, "skin"), Optional(face, "wrapHair"),
-                        poolByFace.GetValueOrDefault(Text(face, "id"))))],
+                [.. frame.GetProperty("faces").EnumerateArray().Select(Head)],
                 [.. frame.GetProperty("outfits").EnumerateArray().Select(cut =>
                     new FittedCut(Text(cut, "id"), Text(cut, "mesh"),
                         Names(cut, "profiles"),
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
                         Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))], weights,
-                new FittedBodies(bodies.RootElement, Text(frame, "id"))))];
+                new FittedBodies(bodies.RootElement, Text(frame, "id")),
+                frame.GetProperty("notables").EnumerateArray().ToDictionary(
+                    n => TownPopulation.NotablePersonId(Text(n, "notable")),
+                    n => new SignatureFit(Text(n, "notable"), Head(n), Text(n, "cut"), Text(n, "dye"),
+                        Optional(n, "kit"), Optional(n, "glasses"), Text(n, "build"), n.GetProperty("heightCm").GetInt32()))))];
     }
 
-    // Keep signature outfits on notables and use only adult frames that fit the resident.
+    // A traveller's stable world ID survives every town/trail handover. Their
+    // signature head never enters the matching pool for ordinary households.
+    internal FittedLook? Signature(PersonId id)
+    {
+        if (!Signatures.TryGetValue(id, out var s)) return null;
+        var body = Bodies.Preview(s.Build, s.HeightCm) ?? Bodies.Pick(id.Value, SettlementKind.Town);
+        var pinned = this with { Faces = [s.Face] };
+        if (pinned.Resolve(id.Value, s.Face.Id, s.Cut, s.Dye, s.Kit) is not FittedLook look) return null;
+        var kit = s.Glasses == null ? look.Kit : new FittedKit("reading", null, s.Glasses, null, null);
+        return look with { Body = body, Kit = kit };
+    }
+
     internal static FittedLook? ForResident(IEnumerable<FittedFrame> frames, PersonRecord person)
         => Choose(frames, person) is { } look ? look with { EyeColour = person.Look.EyeColour } : null;
 
@@ -120,7 +143,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         var residents = roster.Select(p => (Person: p, Look: ForResident(frames, p)))
             .Where(item => item.Look != null).ToArray();
         var result = residents.ToDictionary(item => item.Person.Id, item => item.Look!);
-        foreach (var group in residents.GroupBy(item => (item.Look!.Frame, item.Look.Face.TownPool)))
+        foreach (var group in residents.Where(item => item.Person.Origin == PersonOriginKind.TownSlot)
+                     .GroupBy(item => (item.Look!.Frame, item.Look.Face.TownPool)))
         {
             var frame = frames.Single(f => f.Id == group.Key.Frame);
             var choices = group.ToDictionary(item => item.Person, item => frame.Faces
@@ -169,7 +193,9 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
 
     private static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord person)
     {
-        if (person.Origin != PersonOriginKind.TownSlot || person.AgeBand == PersonAgeBand.Child) return null;
+        if (person.AgeBand == PersonAgeBand.Child) return null;
+        if (person.Origin == PersonOriginKind.Notable)
+            return frames.FirstOrDefault(f => f.Gender == person.Gender)?.Signature(person.Id);
         // A trade-specific cut follows the resident's original choice. A shared
         // profile alone must never put the smith's apron on another tradesperson.
         FittedLook? fallback = null;
@@ -261,15 +287,24 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     internal const string Catalog = Root + "wardrobe.json";
     internal const string Bodies = Root + "bodies.json";
     private const float ClothRoughness = 0.9f, EyeRoughness = 0.69f;
+    private const string MotionSource = "Wandering fitted reactions";
+    private const string MotionCredit = "UAL1 Standard";
+    private readonly Dictionary<string, RenderResource> reactions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RenderResource> pieces = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (RenderResource Texture, Material Material)> paints = new(StringComparer.Ordinal);
 
-    private RenderResource Open(string name)
+    private RenderResource Open(string name, string frame)
     {
         if (!pieces.TryGetValue(name, out RenderResource? mesh))
         {
             using ContentReference file = engine.Content.OpenReference(new(Root + name));
+            if (!reactions.TryGetValue(frame, out var pack))
+            {
+                using ContentReference clips = engine.Content.OpenReference(new(Root + frame + ".clips.glb"));
+                reactions[frame] = pack = engine.Animation.OpenAnimationClipPackFromContent(new(clips));
+            }
             pieces[name] = mesh = engine.Animation.OpenAnimatedMeshFromContent(new(file));
+            engine.Animation.AssociateAnimationClipPackByJointNames(new(mesh, pack, MotionSource, MotionCredit));
         }
         return mesh;
     }
@@ -285,16 +320,21 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         return material;
     }
 
-    internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId) =>
-        new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh),
+    internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId)
+    {
+        RenderResource Piece(string name) => Open(name, look.Frame);
+        return new(engine, look, Piece(portrait ? look.Face.Portrait : look.Face.Town), Piece(look.Cut.Mesh),
             Paint(look.Cut.Fabric, ClothRoughness), Paint(look.EyePaint, EyeRoughness),
-            Open(look.HairMesh), look.BeardMesh is string file ? Open(file) : null,
-            look.Accessories().Select(Open), firstId);
+            Piece(look.HairMesh), look.BeardMesh is string file ? Piece(file) : null,
+            look.Accessories().Select(Piece), firstId);
+    }
 
     public void Dispose()
     {
         foreach (RenderResource mesh in pieces.Values) mesh.Dispose();
         pieces.Clear();
+        foreach (var pack in reactions.Values) pack.Dispose();
+        reactions.Clear();
         foreach (var (texture, material) in paints.Values)
         {
             material.Dispose();
@@ -313,6 +353,7 @@ internal sealed class FittedFigure : IDisposable
     private const int BeardIndex = 3;
     private const string Idle = "Standing-Idle";
     private const string Walk = "Walk";
+    private const string Flinch = "flinch";
     private const double BlinkInterval = 3.91;
     private const double BlinkLength = 0.22;
     private const double SyllableRate = 3.6;
@@ -383,17 +424,25 @@ internal sealed class FittedFigure : IDisposable
         return facts;
     }
 
-    internal void Animate(double dt, bool walking, bool talking)
+    private float? sampled;
+
+    internal void Animate(double dt, bool walking, bool talking, float? fallen, float flinch)
     {
         instances ??= [.. pieces.Select((piece, i) => engine.Animation.CreateInstance(new(piece, id + (ulong)i)))];
-        string clip = walking ? Walk : Idle;
-        if (playing != clip)
+        string clip = fallen.HasValue ? PeoplePresence.ClipFall : flinch > 0 ? Flinch : walking ? Walk : Idle;
+        // Sample every layer at the same simulation phase, including recovery
+        // in reverse and re-entry into view while already on the ground.
+        float? phase = fallen ?? (flinch > 0 ? 1 - flinch : null);
+        if (playing != clip || phase != sampled)
         {
-            void Start(AnimationInstance part) => engine.Animation.SetPlayback(new(
-                part, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Repeat, 1, 1, true, 0, false, 0));
-            foreach (var part in instances) Start(part);
+            foreach (var part in instances)
+                if (phase is float at)
+                    engine.Animation.SetPlayback(new(part, AnimationPlaybackKind.Sample, clip, AnimationLoopMode.Once, 0, 1, false, 0, false, at));
+                else
+                    engine.Animation.SetPlayback(new(part, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Repeat, 1, 1, true, 0, false, 0));
             foreach (var (slot, shape) in shapes) engine.Animation.SetMorphWeights(new(instances[slot], shape));
             playing = clip;
+            sampled = phase;
         }
 
         elapsed += dt;
@@ -431,11 +480,14 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
     private bool published;
     private Transform placement;
     private bool walking;
+    private float? fallen;
+    private float flinch;
 
     internal FittedLook? Look => figure?.Look;
     internal PersonPresenceDebugState Motion => figure?.Motion ?? default;
 
-    internal void Set(FittedWardrobe wardrobe, FittedLook look, Transform transform, bool portrait, bool moving)
+    internal void Set(FittedWardrobe wardrobe, FittedLook look, Transform transform, bool portrait, bool moving,
+        float? fallPhase = null, float hit = 0)
     {
         if (Look != look)
         {
@@ -444,6 +496,8 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
         }
         placement = transform;
         walking = moving;
+        fallen = fallPhase;
+        flinch = hit;
     }
 
     internal void Clear()
@@ -463,7 +517,7 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
     {
         foreach (FittedFigure old in retired) old.Dispose();
         retired.Clear();
-        if (published) figure?.Animate(dt, walking, talking);
+        if (published) figure?.Animate(dt, walking, talking, fallen, flinch);
         published = false;
     }
 

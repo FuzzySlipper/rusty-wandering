@@ -4,7 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
 import { selectSamples, displayWraps } from "./samples.mjs";
-import { bodyShots, eyeShots, studyShots } from "./render.mjs";
+import { bodyShots, eyeShots, studyShots, notableShots } from "./render.mjs";
 import { open } from "../fit-glb.mjs";
 import { townLimits, townShape } from "../town-faces.mjs";
 
@@ -14,6 +14,44 @@ const source = readCatalog(
   project + "authoring/assets/characters",
   fileURLToPath(new URL("plan.json", import.meta.url))
 );
+
+test("every adult profile has an exact fitted cut for every preferred ensemble", () => {
+  for (const [id, profile] of Object.entries(source.profiles)) {
+    assert.ok(profile.preferredEnsembles.length, id);
+    for (const gender of profile.genders) {
+      const frame = source.frames.find((f) => f.gender === gender);
+      for (const outfit of profile.preferredEnsembles) {
+        assert.ok(frame.outfits.some((c) => c.ensemble === outfit && c.profiles.includes(id)), id + "/" + outfit);
+      }
+    }
+  }
+  for (const o of catalog(source, []).outfits) assert.ok(o.fitted.length, o.id);
+});
+
+test("named looks use their own heads, the pinned ensemble, and gear on the matching rig", () => {
+  const root = project + "content/game/people/fitted/";
+  const { notables, bodies, faces } = catalog(source, []);
+  assert.deepEqual(notables.map((n) => n.id).sort(), source.notables.map((n) => n.id).sort());
+  for (const n of notables) {
+    const spec = source.notables.find((s) => n.id === s.id);
+    assert.equal(n.ensemble, spec.ensemble);
+    assert.equal(n.gender, spec.gender);
+    const frame = source.frames.find((f) => f.gender === n.gender);
+    assert.ok(frame.outfits.find((cut) => cut.id === n.cut).profiles.includes(spec.lookProfile));
+    assert.ok(!faces.some((face) => face.id === n.face));
+    assert.ok(bodies.some((b) => b.id === n.build && b.gender === n.gender));
+    const [job] = notableShots([n], root);
+    assert.ok(job.views.every((v) => v.build === n.build));
+    const motions = open(root + frame.id + ".clips.glb").j;
+    assert.deepEqual(motions.animations.map((a) => a.name).sort(), ["fall", "flinch"]);
+    for (const file of [...job.files, root + n.face + "-town.glb"]) {
+      const part = open(file).j;
+      const joints = new Set(part.skins[0].joints.map((i) => part.nodes[i].name));
+      for (const clip of motions.animations)
+        for (const channel of clip.channels) assert.ok(joints.has(motions.nodes[channel.target.node].name), file);
+    }
+  }
+});
 
 test("the plan accounts for every staged outfit once and proposes the right body frame", () => {
   const expected = source.archetypes.flatMap((a) => a.ensembles.map((e) => e.id));

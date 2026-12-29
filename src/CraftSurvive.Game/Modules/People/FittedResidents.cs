@@ -22,15 +22,37 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
     internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
     internal int Count => visible.Count;
     private TownRoster? current;
+    private readonly HashSet<PersonId> onTrail = [];
 
-    internal void Cast(TownRoster? roster, Lazy<FittedFrame[]> frames, bool reset = false)
+    internal void Cast(TownRoster? roster, Lazy<FittedFrame[]> frames, bool reset = false,
+        IReadOnlyList<ActiveTownPersonSnapshot>? travellers = null)
     {
-        if (!reset && ReferenceEquals(roster, current)) return;
-        current = roster;
-        Assigned.Clear();
-        if (roster == null) return;
-        foreach (var (id, look) in FittedFrame.ForTown(frames.Value, roster.People, roster.Kind))
-            Assigned[id] = look;
+        if (reset || !ReferenceEquals(roster, current))
+        {
+            current = roster;
+            Assigned.Clear();
+            onTrail.Clear();
+            if (roster != null)
+                foreach (var (id, look) in FittedFrame.ForTown(frames.Value, roster.People, roster.Kind))
+                    Assigned[id] = look;
+        }
+        // A road has no active town roster. Keep the same ID, gear and
+        // appearance instance when a visitor changes hands at a town gate.
+        if (onTrail.Count > 0)
+            onTrail.RemoveWhere(id =>
+            {
+                if (travellers != null && travellers.Any(t => t.Person.Id == id)) return false;
+                Assigned.Remove(id);
+                return true;
+            });
+        if (travellers == null) return;
+        foreach (var snap in travellers)
+        {
+            var person = snap.Person;
+            if (Assigned.ContainsKey(person.Id) || FittedFrame.ForResident(frames.Value, person) is not { } look) continue;
+            Assigned[person.Id] = look;
+            onTrail.Add(person.Id);
+        }
     }
 
     // ResolveServiceKeeper has a role-based fallback. Only use it for actual counters,
@@ -60,8 +82,7 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
 
     internal bool TryPlace(ActiveTownPersonSnapshot snap)
     {
-        if (!Assigned.TryGetValue(snap.Person.Id, out var look) ||
-            snap.State is not (TownPersonState.Walking or TownPersonState.Anchored)) return false;
+        if (!Assigned.TryGetValue(snap.Person.Id, out var look) || snap.State == TownPersonState.IndoorsOffStage) return false;
         if (!visible.TryGetValue(snap.Person.Id, out var wearer))
         {
             if (!slots.TryRent(out ulong index)) return false;
@@ -73,7 +94,8 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         wearer.Yaw = snap.YawRadians;
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, snap.YawRadians);
         wearer.Model.Set(wardrobe, look, new(toLocal(snap.WorldPos), rotation, new Vector3(look.Body.Scale)),
-            portrait: false, moving: snap.State == TownPersonState.Walking);
+            portrait: false, moving: snap.State == TownPersonState.Walking,
+            fallPhase: snap.State is TownPersonState.Down or TownPersonState.Rising ? snap.Fallen : null, hit: snap.Flinch);
         return true;
     }
 

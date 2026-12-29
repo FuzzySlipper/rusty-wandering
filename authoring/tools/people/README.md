@@ -116,6 +116,31 @@ Use `craft.people.fit hugh/flannel/madder@green~m-stout:175 butcher` to
 preview a specific approved build and height. Without the suffix the
 wearer keeps the seeded choices for that frame.
 
+### Named characters
+
+**Wardrobe → Notables** (`/notables`) pairs each signature outfit with its
+wearer. Use the notable ID as a preview recipe, for example
+`craft.people.fit explorer-helen-kestrel inn`. Restore the normal keeper
+with `craft.people.fit seed inn`. A preview only borrows that person's
+appearance, including the eye colour for that world.
+
+Keep the stable ID and ensemble in `content/game/people/notables.json`.
+In the corresponding frame of `fitted/wardrobe.json`, the `notables`
+list pairs that ID with a private head, hair, facial hair, cut, dye, kit,
+build and height. Keep these heads out of the general face list. Only the
+selected hat, glasses and neckwear need fitting. Rebuild the private heads
+in a fresh directory using `Preparation.zip` in
+`parahuman-work/metahuman-tailoring/named-cast`. Run
+`bash prepare.sh /absolute/game /absolute/asset-studio` and inspect the
+output before copying the pieces. Publish bodies again after changing
+neckwear. **Fitted previews** renders the named views with their exact kit.
+
+Run `node authoring/tools/people/fitted-motion.mjs /absolute/asset-studio`
+after changing a reference skeleton or the source townsfolk reaction clips.
+It writes one skeleton-only reaction pack per frame by transferring the
+existing world-space rotations onto its rest pose. The game samples the
+same fall phase on the head, garments and accessories, reversing it to rise.
+
 ### Faces and hair
 
 In Studio open **Wardrobe → Faces & hair** (`/faces`). Filter by style or beard to compare
@@ -156,8 +181,8 @@ For example, `craft.people.fit walter+side-parted+whiskers/woodsman/oat/trapline
 selects a face, hair, facial hair, clothing, dye and accessories. A plain face ID uses the first
 hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes
 accessories and keeps hair and facial hair. `craft.people.fit seed town` picks age-compatible
-identities and uses separate seeded choices for hair and beard. Eligible adult residents
-wear fitted clothes automatically. Children and named visitors keep their own looks.
+identities and uses separate seeded choices for hair and beard. Adult residents
+wear fitted clothes automatically. Child slots are reserved for future use.
 
 **Eye colour** changes the close-up and the game command. The turntable
 keeps its reference eyes. Append a colour to the recipe, for example

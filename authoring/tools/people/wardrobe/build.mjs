@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
 import { selectSamples, exportSamples, displayWraps } from "./samples.mjs";
-import { render, shots, printCatalog, portraitShots, studyShots, eyeShots, bodyShots } from "./render.mjs";
+import { render, shots, printCatalog, portraitShots, studyShots, eyeShots, bodyShots, notableShots } from "./render.mjs";
 
 const string = { type: "string" };
 const { values: args } = parseArgs({
@@ -59,7 +59,8 @@ try {
     execFileSync("python3", [join(here, "../publish_bodies.py"), args.bodies, "--masters", masters], {
       cwd: root, stdio: "inherit",
     });
-    await render(bodyShots(model.bodies, source.frames, join(people, "fitted"), masters), pack, photos, args);
+    const fitted = join(people, "fitted");
+    await render([...bodyShots(model.bodies, source.frames, fitted, masters), ...notableShots(model.notables, fitted)], pack, photos, args);
   }
   if (args.fitted && !args.render && args.three) {
     console.log("Rendering fitted outfits…");
@@ -97,6 +98,7 @@ try {
       ...[...model.gear, ...model.cloth].flatMap((p) => [p.photo, p.sample]),
       ...model.studies.map((s) => s.photo),
       ...model.bodies.flatMap((b) => Object.values(b.views)),
+      ...notableShots(model.notables, "").flatMap((job) => job.views.map((v) => v.id)),
       ...studyShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
       ...eyeShots(model.faces, "", model.eyeColours).flatMap((job) => job.views.map((v) => v.id)),
       ...portraitShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),

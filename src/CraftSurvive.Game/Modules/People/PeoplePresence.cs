@@ -321,14 +321,12 @@ internal sealed class PeoplePresence : IDisposable
         // Whoever comes into town along with the player keeps their body (#12613); those left behind lose theirs below.
         activeTownKey = townKey;
 
-        if (!EnsureResourcesLoaded())
-            return;
-
         Fittings.Begin();
         seenThisFrame.Clear();
         foreach (ActiveTownPersonSnapshot snap in visible)
         {
             if (Fittings.TryPlace(snap)) continue;
+            if (!EnsureResourcesLoaded()) continue;
             seenThisFrame.Add(snap.Person.Id);
             if (!residents.TryGetValue(snap.Person.Id, out ResidentBody? entry))
             {
@@ -455,10 +453,9 @@ internal sealed class PeoplePresence : IDisposable
         // 1. Safely dispose retired instances/appearances/meshes now that the published snapshot no longer references them.
         FlushRetired();
 
-        if (!ResourcesReady) return;
-
         double dt = Math.Clamp(deltaSeconds, 0d, 0.25d);
         Fittings.AfterSnapshot(drawn ? dt : 0);
+        if (!ResourcesReady) return;
         if (drawn) animClockSeconds += dt;
 
         float animDistSq = animations.Defaults.AnimateDistanceMetres * animations.Defaults.AnimateDistanceMetres;

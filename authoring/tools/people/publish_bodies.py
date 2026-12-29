@@ -147,6 +147,9 @@ def pieces(frame):
                 paths.add("gear/" + kit["carry"] + ".glb")
             if kit.get("neck"):
                 paths.update("gear/" + f["id"] + "-" + kit["neck"] + ".glb" for f in frame["faces"])
+                for wearer in frame.get("notables", []):
+                    if wearer["cut"] == cut["id"] and wearer.get("kit") == kit["id"]:
+                        paths.add("gear/" + wearer["id"] + "-" + kit["neck"] + ".glb")
     return sorted(paths)
 
 

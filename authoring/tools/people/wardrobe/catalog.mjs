@@ -24,6 +24,21 @@ function accessories(frame, face, kit, hair = face.hair[0]) {
   return gear;
 }
 
+// Only fit the signature kit on a private head. These heads do not take
+// part in the general face × garment × hat permutations.
+export function signatures(frame) {
+  return frame.notables.map((face) => {
+    const cut = frame.outfits.find((o) => o.id === face.cut);
+    const kit = face.glasses ? { glasses: face.glasses } : cut.kits?.find((k) => k.id === face.kit);
+    return {
+      id: face.notable, face: face.id, gender: frame.gender, ensemble: cut.ensemble, cut: cut.id,
+      build: face.build, heightCm: face.heightCm, skin: face.skin, eyes: face.eyes,
+      photo: "notable-" + face.id, dye: cut.dyes[face.dye], fabric: cut.fabric,
+      files: [face.id + "-portrait.glb", cut.mesh, ...grooming(frame, face, kit), ...accessories(frame, face, kit)],
+    };
+  });
+}
+
 // Every fitting uses an authored outfit for the shoulders. Switching
 // headwear keeps the same fabric, skin, pose and painted identity.
 export function portraits(frame) {
@@ -380,6 +395,10 @@ export function catalog(source, records) {
     fits,
     townFacePools: source.townFacePools,
     bodies: bodyCards(source, warnings),
+    notables: frames.flatMap(signatures).map((fit) => {
+      const spec = notables.find((n) => n.id === fit.id);
+      return { ...fit, name: spec.givenName + " " + spec.surname, kind: spec.role, label: spec.summary };
+    }),
     eyeColours: source.eyeColours,
     faces: frames.flatMap(portraits).map((face) => {
       const study = source.shapes?.[face.id];

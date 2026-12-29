@@ -60,6 +60,15 @@ public sealed partial class CraftSurviveProduct
         PersonRecord? person = FittedResidents.FindTarget(roster, target,
             townPresence.Services.Select(p => p.Service), service => ResolveServiceKeeper(site, service));
         if (person is null) return $"No service keeper or resident matching '{target}' here.";
+        var namedId = TownPopulation.NotablePersonId(recipe);
+        foreach (var frame in fittedFrames.Value)
+        {
+            if (frame.Signature(namedId) is not { } named) continue;
+            var notable = ResolveWorldNotables().FirstOrDefault(n => n.Notable.Id == namedId)?.Notable;
+            var eyes = notable?.Look.EyeColour ?? person.Look.EyeColour;
+            fittings.Assigned[person.Id] = named with { EyeColour = eyes };
+            return $"{recipe} {person.Id.ShortHex} {named.Frame} {named.Key} eyes={eyes} body={named.Body.Key} heightCm={named.Body.HeightCm}";
+        }
         if (recipe == "seed")
         {
             if (!FittedFrame.ForTown(fittedFrames.Value, roster.People, roster.Kind).TryGetValue(person.Id, out var seeded))
@@ -262,7 +271,7 @@ public sealed partial class CraftSurviveProduct
                 ? townVisible
                 : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
             string? presenceKey = townPeople.ActiveSite?.Key ?? (combined.Count > 0 ? TrailPresenceKey : null);
-            peoplePresence?.Fittings.Cast(townPeople.ActiveRoster, fittedFrames);
+            peoplePresence?.Fittings.Cast(townPeople.ActiveRoster, fittedFrames, travellers: trailVisible);
             peoplePresence?.Sync(presenceKey, combined, player.WorldFeetPosition);
         }
 

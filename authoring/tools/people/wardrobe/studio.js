@@ -63,7 +63,7 @@ function picture(group, meshes, view) {
           mouth_oh: view.pose === "round" ? 0.23 : 0,
         };
         for (const [name, i] of Object.entries(mesh.morphTargetDictionary))
-          mesh.morphTargetInfluences[i] = weights[name] ?? 0;
+          mesh.morphTargetInfluences[i] = name === view.build ? 1 : weights[name] ?? 0;
       }
       continue;
     }

@@ -275,7 +275,8 @@ if (args is ["cost"])
 // H-village and H-port-lee updated for #12696 and #12826 (Engine 0.1.0-dev.03ed50e07f3a #12770/#12798 collision-nav
 // doorway admission & TownPeopleNavigation StandingY fallback: 9618248D4447152C -> 0AC2CBC2A5EFD05D,
 // 043AB30AC6EE1C66 -> 8CD1F6B94B78BCE2; cleaner doorway exits with 0 stuck recoveries and 0 astray residents).
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "0AC2CBC2A5EFD05D"), ("H-port-lee", 0, "8CD1F6B94B78BCE2") })
+// #13128 moves the Port Lee office posts out past the front steps.
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "0AC2CBC2A5EFD05D"), ("H-port-lee", 0, "0BF38336AB42909D") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -2706,6 +2707,14 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
     Check.That(mateo.Work is { Slot: "harbour-office", PostId: "chief" }, "Harbour Factor must bind to harbour-office/chief");
     TownAnchor gideonPost = portAnchors.WorkAnchorFor(gideon.Work!, gideon.Id.Value)!;
     TownAnchor miriamPost = portAnchors.WorkAnchorFor(miriam.Work!, miriam.Id.Value)!;
+    foreach (var officer in new[] { gideon, miriam, mateo })
+    {
+        var door = portAnchors.HomeDoorFor(officer.Work!);
+        var post = portAnchors.WorkAnchorFor(officer.Work!, officer.Id.Value)!;
+        double forward = (post.WorldPos.X - door.WorldPos.X) * Math.Sin(door.YawRadians)
+            + (post.WorldPos.Z - door.WorldPos.Z) * Math.Cos(door.YawRadians);
+        Check.That(forward >= 0.9, $"{officer.FullName} stands past the outer tread");
+    }
     Check.That(double.Hypot(gideonPost.WorldPos.X - miriamPost.WorldPos.X, gideonPost.WorldPos.Z - miriamPost.WorldPos.Z) >= 0.8,
         "Chief Reckoner and Almanac Clerk must occupy distinct non-overlapping posts at the Reckoning House");
 
@@ -2758,6 +2767,49 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         // Change outfits on a live keeper without changing the resident ID or closing the conversation.
         FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
         Lazy<FittedFrame[]> wardrobeFrames = new(() => frames);
+        var signatures = frames.SelectMany(f => f.Signatures.Values).ToArray();
+        Check.Equal(people.Notables.Count, signatures.Length, "every named person has one signature fit");
+        Check.Equal(signatures.Length, signatures.Select(s => s.Face.Id).Distinct().Count(), "each notable has a private head");
+        var mainCast = FittedFrame.ForTown(frames, portRoster.People, portRoster.Kind);
+        var visitingCast = FittedFrame.ForTown(frames, sim.ActiveRoster!.People, portRoster.Kind);
+        foreach (var entry in mainCast)
+            Check.Equal(entry.Value, visitingCast[entry.Key], "named visitors never displace a local face");
+        var namedPeople = WorldNotables.ResolveAll(TestWorldSeed, RecordedWorld().Item1, people);
+        Check.Equal(people.Notables.Count, namedPeople.Count, "the sample world has all named identities");
+        foreach (var entry in namedPeople)
+        {
+            WorldNotable n = entry.Notable;
+            var person = innKeeper with { Id = n.Id, Origin = PersonOriginKind.Notable, Gender = n.Gender,
+                AgeBand = n.AgeBand, RecipeSeed = n.RecipeSeed, Look = n.Look };
+            var look = FittedFrame.ForResident(frames, person)!;
+            Check.That(look != null && look.Cut.Ensemble == n.Look.EnsembleId && look.EyeColour == n.Look.EyeColour &&
+                look.Face.TownPool == null && look.Face.Fits(n.AgeBand), "signature appearance for " + n.FullName);
+            if (!entry.Spec.Itinerant) continue;
+            var traveller = WorldNotables.OnTrail(n, entry.CircuitLegs[0], people);
+            var step = sim.VisiblePeople()[0] with { Person = traveller, State = TownPersonState.Walking };
+            presence.Fittings.Cast(null, wardrobeFrames, travellers: [step]);
+            Check.Equal(look!, presence.FittedFor(n.Id)!, "the same signature on a road without any town");
+            presence.Fittings.Cast(portRoster with { People = [.. portRoster.People, person] }, wardrobeFrames);
+            Check.Equal(look!, presence.FittedFor(n.Id)!, "a visitor keeps the same build and face on arrival");
+        }
+        using (PeoplePresence automatic = new(engine, w => w - origin))
+        {
+            automatic.Fittings.Cast(sim.ActiveRoster, wardrobeFrames);
+            var standing = sim.VisiblePeople().First(p => p.Person.Id == gideon.Id);
+            foreach (var state in new[] { TownPersonState.Anchored, TownPersonState.Down, TownPersonState.Rising, TownPersonState.Walking })
+            {
+                automatic.Sync(portSite.Key, [standing with { State = state, Fallen = state == TownPersonState.Down ? 1 : 0.5f }], arrival);
+                var facts = automatic.Facts(true);
+                Check.That(!automatic.ResourcesReady && facts.Length >= 4, "a fitted notable never opens the old character bundle");
+                engine.Graphics.PublishSnapshot(facts);
+                automatic.AfterAppearanceSnapshot(true);
+                Check.That(automatic.Fittings.TryRead(gideon.Id, out var motion) &&
+                    motion.Clip == (state is TownPersonState.Down or TownPersonState.Rising ? "fall" :
+                        state == TownPersonState.Walking ? "Walk" : "Standing-Idle"), "fitted pose follows " + state);
+            }
+            engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+            automatic.AfterAppearanceSnapshot(false);
+        }
         presence.Fittings.Cast(portRoster, wardrobeFrames);
         var keeperFit = presence.FittedFor(innKeeper.Id)!;
         Check.That(keeperFit.Body == frames.Single(f => f.Id == keeperFit.Frame).Bodies.Pick(innKeeper.RecipeSeed, portRoster.Kind),

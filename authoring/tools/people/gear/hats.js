@@ -220,12 +220,16 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
   mkdirSync(groomDir, { recursive: true });
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
     const { blockedHats, bonnets } = frame;
-    for (const { id, hair: stylesForFace } of frame.faces) {
+    // Named wearers have their own source figures and only need the hat
+    // attached to their signature outfit.
+    const named = plan.named && frame.notables;
+    for (const { id, hair: stylesForFace, kit, cut } of named || frame.faces) {
+      const pinned = named && frame.outfits.find((o) => o.id === cut)?.kits?.find((k) => k.id === kit)?.hat;
       const wanted = (h) => !filter.length || filter.includes(id) || filter.includes(h);
-      const selected = blockedHats.filter(wanted);
-      const sewn = bonnets.filter(wanted);
+      const selected = blockedHats.filter((h) => wanted(h) && (!named || pinned === h));
+      const sewn = bonnets.filter((h) => wanted(h) && (!named || pinned === h));
       if (!selected.length && !sewn.length) continue;
-      const rig = open(join(fitted, id + "-portrait.glb"));
+      const rig = open(join(named ? outfits : fitted, id + "-portrait.glb"));
       const { styles } = grooming.find((g) => g.id === id);
       const source = open(join(figures, Object.values(styles)[0].file));
       const skull = measure(source);

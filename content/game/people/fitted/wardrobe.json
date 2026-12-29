@@ -11,6 +11,12 @@
       "gender": "male",
       "blockedHats": ["bowler-felt", "stovepipe-hat", "slouch-felt", "wide-brim-preacher", "mariner-cap", "forage-kepi", "knit-watchcap", "fur-cap", "coonskin-cap"],
       "bonnets": [],
+      "notables": [
+        {"notable":"port-lee-chief-reckoner","id":"caldwell","eyes":1.61878,"age":"adult","hair":["side-parted"],"beards":["whiskers"],"skin":[1.207,1.385,1.329],"cut":"reckoner","dye":"midnight","glasses":"round-spectacles","build":"m-lean","heightCm":180},
+        {"notable":"port-lee-harbour-factor","id":"salazar","eyes":1.61108,"age":"adult","hair":["short"],"beards":["moustache"],"skin":[0.843,0.746,0.613],"cut":"warden","dye":"navy","kit":"duty","build":"m-stout","heightCm":175},
+        {"notable":"explorer-tomas-verrall","id":"vargas","eyes":1.61291,"age":"adult","hair":["side-parted"],"beards":["trim"],"skin":[0.764,0.666,0.58],"cut":"duster","dye":"bark","kit":"pack","build":"m-firm","heightCm":180},
+        {"notable":"explorer-luc-bouchard","id":"bouchard","eyes":1.62307,"age":"young","hair":["short"],"beards":["none"],"skin":[1.395,1.836,2.038],"cut":"surveyor","dye":"russet","kit":"satchel","build":"m-lean","heightCm":170}
+      ],
       "faces": [
         {
           "id": "victor",
@@ -1073,6 +1079,10 @@
       "gender": "female",
       "blockedHats": ["ladies-riding-hat", "straw-sunhat", "knit-watchcap", "fur-cap", "coonskin-cap"],
       "bonnets": ["poke-bonnet", "sun-bonnet"],
+      "notables": [
+        {"notable":"port-lee-almanac-clerk","id":"delacroix","eyes":1.4942,"age":"adult","hair":["low-bun"],"beards":["none"],"skin":[1.349,1.573,1.495],"cut":"spencer","dye":"mulberry","kit":"clerk","build":"f-average","heightCm":163},
+        {"notable":"explorer-helen-kestrel","id":"kestrel","eyes":1.4917,"age":"adult","hair":["one-braid"],"beards":["none"],"skin":[1.226,1.287,1.056],"cut":"naturalist","dye":"fern","kit":"field","build":"f-firm","heightCm":168}
+      ],
       "faces": [
         {
           "id": "vivian",

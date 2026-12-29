@@ -1,0 +1,211 @@
+{
+  "faces": {
+    "caldwell": {
+      "scale": 1.005,
+      "width": 0.156,
+      "nose": 0.042
+    },
+    "delacroix": {
+      "scale": 0.97,
+      "width": 0.144,
+      "nose": 0.045
+    },
+    "salazar": {
+      "scale": 1.005,
+      "width": 0.17,
+      "nose": 0.045
+    },
+    "kestrel": {
+      "scale": 0.97,
+      "width": 0.141,
+      "nose": 0.045
+    },
+    "vargas": {
+      "scale": 1.005,
+      "width": 0.147,
+      "nose": 0.036
+    },
+    "bouchard": {
+      "scale": 1.005,
+      "width": 0.157,
+      "nose": 0.038
+    }
+  },
+  "headwear": {
+    "round-spectacles": {
+      "faces": [
+        "caldwell",
+        "kestrel",
+        "bouchard"
+      ],
+      "width": 0.947,
+      "depth": 0.165,
+      "bridge": -0.003,
+      "tint": [
+        1.48,
+        1.32,
+        1.04
+      ]
+    },
+    "pince-nez-spectacles": {
+      "faces": [
+        "delacroix",
+        "salazar"
+      ],
+      "width": 0.87,
+      "depth": 0.024,
+      "bridge": -0.008,
+      "tint": [
+        1.42,
+        1.27,
+        1.03
+      ]
+    }
+  },
+  "neckwear": {
+    "rust-kerchief": {
+      "source": "frontier-kerchief",
+      "faces": [
+        "vargas"
+      ],
+      "size": [
+        0.227,
+        0.203,
+        0.236
+      ],
+      "belowEyes": 0.095,
+      "z": -0.073,
+      "rotation": [
+        3,
+        0,
+        -2
+      ],
+      "tint": [
+        0.57,
+        0.11,
+        0.05
+      ],
+      "fall": 0.042
+    }
+  },
+  "carry": {},
+  "grooming": [
+    {
+      "id": "caldwell",
+      "styles": {
+        "side-parted": {
+          "file": "men/caldwell.glb",
+          "brush": "caldwell"
+        }
+      },
+      "facial": {
+        "id": "caldwell",
+        "lipDepth": 0.133,
+        "mouthY": 1.5603796243667603,
+        "chinY": 1.500582629013287,
+        "upperLipY": 1.5633163452148438,
+        "eyes": 1.61878,
+        "seed": 37001,
+        "sheen": false,
+        "silver": 0.49,
+        "tint": [
+          0.298,
+          0.268,
+          0.229
+        ],
+        "file": "men/caldwell.glb",
+        "brush": "caldwell",
+        "styles": [
+          "whiskers"
+        ]
+      }
+    },
+    {
+      "id": "delacroix",
+      "styles": {
+        "low-bun": {
+          "file": "women/delacroix.glb",
+          "brush": "delacroix"
+        }
+      }
+    },
+    {
+      "id": "salazar",
+      "styles": {
+        "short": {
+          "file": "men/salazar.glb",
+          "brush": "salazar"
+        }
+      },
+      "facial": {
+        "id": "salazar",
+        "lipDepth": 0.1193,
+        "mouthY": 1.5392184257507324,
+        "chinY": 1.4962633206830034,
+        "upperLipY": 1.5470607280731201,
+        "eyes": 1.61108,
+        "seed": 37107,
+        "sheen": false,
+        "silver": 0.15,
+        "tint": [
+          0.196,
+          0.148,
+          0.13
+        ],
+        "file": "men/salazar.glb",
+        "brush": "salazar",
+        "styles": [
+          "moustache"
+        ]
+      }
+    },
+    {
+      "id": "kestrel",
+      "styles": {
+        "one-braid": {
+          "file": "women/kestrel.glb",
+          "brush": "kestrel"
+        }
+      }
+    },
+    {
+      "id": "vargas",
+      "styles": {
+        "side-parted": {
+          "file": "men/vargas.glb",
+          "brush": "vargas"
+        }
+      },
+      "facial": {
+        "id": "vargas",
+        "lipDepth": 0.1198,
+        "mouthY": 1.531356692314148,
+        "chinY": 1.492692944654814,
+        "upperLipY": 1.5487546920776367,
+        "eyes": 1.61291,
+        "seed": 37213,
+        "sheen": false,
+        "silver": 0.01,
+        "tint": [
+          0.115,
+          0.092,
+          0.079
+        ],
+        "file": "men/vargas.glb",
+        "brush": "vargas",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "bouchard",
+      "styles": {
+        "short": {
+          "file": "men/bouchard.glb",
+          "brush": "bouchard"
+        }
+      }
+    }
+  ]
+}

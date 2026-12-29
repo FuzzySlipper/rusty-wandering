@@ -80,6 +80,9 @@ export function mountWardrobe(root, db, photos, host = {}) {
   if (db.bodies?.length)
     add("bodies", "Bodies", db.bodies,
       "Compare builds at one scale. Choose a height to scale the whole figure. Open a build for side views and the Studio recipe.");
+  if (db.notables?.length)
+    add("notables", "Notables", db.notables,
+      "Signature outfits travel with their wearers. Open a card for the portrait, body and in-game preview command.");
   const cutCount = unique(db.fits.map((f) => f.mesh)).length;
   const fabrics = db.fits.map((f) => {
     const source = primary.find((o) => o.id === f.ensemble);
@@ -167,7 +170,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         ? unique([...row.used, ...row.omitted]).map(outfit)
         : [row];
   const pinned = (r) => display(r).some((o) => o?.pins?.length);
-  const preview = (row) => (photos[row.photo] ? row.photo : "map-" + row.id);
+  const preview = (row) => row.views?.front ?? (photos[row.photo] ? row.photo : "map-" + row.id);
   const itemTags = (r) => [
     r.label,
     r.name,
@@ -269,6 +272,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
     faces: ["gender", "age", "townPool", "hairstyle", "whiskers", "hat", "stage"],
     bodies: ["gender", "kind"],
+    notables: ["gender", "kind"],
     fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
@@ -358,6 +362,10 @@ export function mountWardrobe(root, db, photos, host = {}) {
   }
   function card(row) {
     if (section === "bodies") return bodyCard(row);
+    if (section === "notables")
+      return `<button class="card" data-key="${escape(row.key)}">
+        <span class="tile">${pic(row.photo + (back ? "-back" : ""), row.name)}</span>
+        <span class="cardInfo"><h4>${escape(row.name)}</h4><span>${escape(human(row.ensemble))}</span></span></button>`;
     if (section === "faces") return portraits.card(row, filters, dressed, faceView);
     const asset = ["cloth", "gear", "hair"].includes(section);
     const linked = !originals && row.fitted?.length ? fit(row.fitted[0]) : null;
@@ -475,7 +483,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       (section === "outfits"
         ? `<button id="source" aria-pressed="${originals}">${originals ? "Show fitted" : "Show originals"}</button>`
         : "") +
-      (["outfits", "fits", "fabrics"].includes(section)
+      (["outfits", "fits", "fabrics", "notables"].includes(section)
         ? `<button id="rotate" aria-pressed="${back}">${back ? "Front view" : "Rear view"}</button>`
         : "") +
       (section === "plan"
@@ -522,6 +530,17 @@ export function mountWardrobe(root, db, photos, host = {}) {
     <p id="saveNote">${host.save ? "Notes and stages save with this Hub project." : local ? "Changes save in this browser. Export progress for a portable copy." : "Browser storage unavailable. Export progress before closing."}</p></div>`;
   }
   function drawDetails(row) {
+    if (row.section === "notables") {
+      const target = row.gender === "female" ? "inn" : "butcher";
+      return `<div class="over">${escape(human(row.kind))} · ${escape(row.id)}</div>
+        <h2>${escape(row.name)}</h2><p>${escape(row.label)}</p>
+        <div class="compare">${figure(row.photo, "Front")}${figure(row.photo + "-back", "Back")}
+        ${figure(row.photo + "-portrait", "Portrait", true)}</div>
+        <div class="gameKey">Preview at a counter<code>craft.people.fit ${escape(row.id)} ${target}</code>
+        Restore with <code>craft.people.fit seed ${target}</code></div>
+        ${related("Signature outfit", [outfit(row.ensemble)])}
+        ${related("Body · " + row.heightCm + " cm", [byId.get("bodies/" + row.build)])}`;
+    }
     if (row.section === "bodies") {
       const cm = row.centreCm + heightOffset;
       return `<div class="over">Body Library · ${escape(row.id)}</div>
@@ -561,7 +580,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         "In-game recipes",
         lists.fits.rows.filter((f) => f.ensemble === row.id)
       )}
-      ${row.pins.length ? `<div class="rule">★ &nbsp; ${join(row.pins, (n) => escape(n.name + " · " + human(n.role)))}</div>` : ""}
+      ${related("Signature wearers", row.pins.map((n) => byId.get("notables/" + n.id)))}
       <div class="trail"><h3>${escape(groupInfo?.name || "Needs a family")}</h3>${ref ? mini(ref) : ""}</div>
       <p>${escape(groupInfo?.make)}</p><strong>${escape(row.brief)}</strong>
       ${track(row)}

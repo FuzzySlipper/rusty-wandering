@@ -2,7 +2,7 @@ import { readFileSync as read, writeFileSync as write, mkdirSync, existsSync } f
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { sampleKey } from "./samples.mjs";
-import { fittedLooks, portraits } from "./catalog.mjs";
+import { fittedLooks, portraits, signatures } from "./catalog.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const json = (file) => JSON.parse(read(file));
@@ -97,6 +97,18 @@ export function bodyShots(bodies, frames, fitted, masters) {
   });
 }
 
+export function notableShots(entries, fitted) {
+  return entries.map(({ files, photo, skin, eyes, build, fabric, dye }) => ({
+    files: files.map((file) => join(fitted, file)),
+    skin, dye, fabric: fabric && join(fitted, fabric),
+    views: [
+      { ...figure(photo), build },
+      { ...figure(photo + "-back", -2.65), build },
+      { ...figure(photo + "-portrait", 0.11), build, width: 420, height: 420, eyes, radius: 0.242 },
+    ],
+  }));
+}
+
 export function shots(picks, pack, mesh, studies, wraps) {
   const jobs = [],
     cloth = new Set(),
@@ -126,6 +138,7 @@ export function shots(picks, pack, mesh, studies, wraps) {
   const fitted = join(pack, "../fitted");
   const { eyeColours } = json(join(fitted, "../looks.json"));
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
+    jobs.push(...notableShots(signatures(frame), fitted));
     const faces = portraits(frame);
     jobs.push(...studyShots(faces, fitted), ...eyeShots(faces, fitted, eyeColours), ...portraitShots(faces, fitted));
     for (const cut of frame.outfits) {
