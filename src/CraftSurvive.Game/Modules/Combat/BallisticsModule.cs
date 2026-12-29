@@ -345,7 +345,8 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
         Vector3 startWorld = ball.WorldPos;
         Vector3 startLocal = ball.IsOverworld ? frame.ToLocal(startWorld) : startWorld;
 
-        // 1. Swept spatial ray against world voxels & static colliders.
+        // 1. Swept spatial ray against world voxels, static colliders, and shut swinging doors (#13108).
+        ReadOnlyMemory<SpatialEntityCollider> doorColliders = ExtraWallColliders?.Invoke(ball.Session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
         SpatialHit wallHit = engine.Spatial.CastRay(new SpatialRaycastRequest(
             ball.Session,
             startLocal,
@@ -354,7 +355,7 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
             new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
             ReadOnlyMemory<SpatialEntityCollider>.Empty,
             ReadOnlyMemory<ulong>.Empty,
-            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+            doorColliders));
 
         float maxActorDist = wallHit.Present ? MathF.Min(segLen, (float)wallHit.Distance) : segLen;
 
@@ -578,6 +579,9 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
     /// Runs shared <see cref="StrikeRules.Choose"/> at discharge to honor <see cref="StrikeTarget.Holds"/> priority
     /// (R12145-1) and identify whether a protected <see cref="StrikeTarget.Bystander"/> is directly targeted first (R12145-2).
     /// </summary>
+    /// <summary>Extra dynamic wall colliders (such as shut swinging doors from <c>WorldBarriers</c>, #13108).</summary>
+    internal Func<SpatialSession, ReadOnlyMemory<SpatialEntityCollider>>? ExtraWallColliders { get; set; }
+
     private IReadOnlyList<StrikeTarget> ChooseAtDischarge(
         in StrikeReach reach,
         WeaponDefinition weapon,
@@ -588,6 +592,7 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
         if (candidates.Count == 0)
             return [];
 
+        ReadOnlyMemory<SpatialEntityCollider> doorColliders = ExtraWallColliders?.Invoke(session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
         bool WallBetween(Vector3 fromWorld, Vector3 toWorld)
         {
             Vector3 a = isOverworld ? frame.ToLocal(fromWorld) : fromWorld;
@@ -603,7 +608,7 @@ internal sealed class BallisticsModule : IProductModule, IDisposable
                 new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
                 ReadOnlyMemory<SpatialEntityCollider>.Empty,
                 ReadOnlyMemory<ulong>.Empty,
-                ReadOnlyMemory<SpatialEntityCollider>.Empty));
+                doorColliders));
             return hit.Present;
         }
 

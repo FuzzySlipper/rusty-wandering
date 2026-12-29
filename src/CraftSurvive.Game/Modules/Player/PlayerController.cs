@@ -194,6 +194,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Optional handler invoked on Use (<c>KeyE</c> / controller <c>X</c>) to enter or leave a dungeon/cave when in reach (#11308).</summary>
     internal Func<string?>? UseDungeonHandler { get; set; }
 
+    /// <summary>Unified world-thing Use handler wired by <see cref="CraftSurviveProduct"/> for words <c>use</c> commands (#13108).</summary>
+    internal Func<(bool Handled, string? Outcome)>? UseWorldThingHandler { get; set; }
+
     /// <summary>Optional hook notified whenever <see cref="ClearInput"/> drops held/buffered player inputs.</summary>
     internal Action? OnInputCleared { get; set; }
 
@@ -880,6 +883,17 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Invokes world Use (<c>KeyE</c> / controller <c>X</c>) immediately as a single tap (for words commands and tests).</summary>
     internal string? UseFacedNow()
     {
+        if (UseWorldThingHandler is { } worldHandler)
+        {
+            (bool handled, string? worldOutcome) = worldHandler();
+            if (handled)
+            {
+                if (!string.IsNullOrEmpty(worldOutcome))
+                    PublishNotice(worldOutcome);
+                return worldOutcome;
+            }
+        }
+
         IReadOnlyList<UseOffer> offers = GatherUseOffers();
         if (offers.Count == 0)
             return "Nothing in front of you to use.";

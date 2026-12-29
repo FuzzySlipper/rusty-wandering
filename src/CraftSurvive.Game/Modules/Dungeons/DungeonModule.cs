@@ -2385,6 +2385,18 @@ internal sealed partial class DungeonModule : IProductModule
         engine.CameraView.SetIndirectLight(new IndirectLightRequest(centre, extent, spacing, ProbeBounces, IndirectAmbient.Floor, default));
     }
 
+    /// <summary>World position of the nearby dungeon entrance when <see cref="CanEnter"/> is true (#13108).</summary>
+    internal Vector3? ActiveEntranceWorldPosition =>
+        CanEnter && nearbyEntrance is PoiSite site
+            ? new Vector3((float)site.X, (float)terrain.GroundAt(site.X, site.Z) + 1.1f, (float)site.Z)
+            : null;
+
+    /// <summary>Session-local position of the dungeon exit when <see cref="CanLeave"/> is true (#13108).</summary>
+    internal Vector3? ActiveExitLocalPosition =>
+        CanLeave && space is not null
+            ? DungeonSpace.InSession(space.Layout.Exit) + (Vector3.UnitY * 1.1f)
+            : null;
+
     /// <summary>Whether the player stands at a dungeon entrance and can enter via Use (<c>E</c> / controller <c>X</c>).</summary>
     internal bool CanEnter => state == DungeonState.Outside && nearbyEntrance is not null;
 

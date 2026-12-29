@@ -1,0 +1,148 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.Building;
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+
+namespace CraftSurvive.Game.Modules.Things;
+
+/// <summary>Visual descriptor of a world thing drawn by <see cref="WorldThingsPresenter"/> (#13108).</summary>
+internal readonly record struct DrawnWorldThing(
+    DrawnWorldThingKind Kind,
+    Vector3 LocalPosition,
+    Quaternion Rotation);
+
+/// <summary>Distinct mesh silhouettes for interactive world things.</summary>
+internal enum DrawnWorldThingKind : byte
+{
+    PieceDoorLeaf = 0,
+    BlockDoorLeaf = 1,
+    CacheStocked = 2,
+    CacheEmpty = 3,
+    GroundBag = 4,
+}
+
+/// <summary>
+/// Renders real 3D meshes for swinging door leaves, supply caches/chests, and ground drop bags (#13108)
+/// in disjoint appearance IDs (<see cref="ProductIds.WorldThingsAppearanceBase"/>).
+/// </summary>
+internal sealed class WorldThingsPresenter : IDisposable
+{
+    private const float Roughness = 0.88f;
+
+    // Frontier palette aligned with wiki/wandering-years/towns-and-explorers.md (Spanish brown timber,
+    // weathered crate wood, canvas pack bundle).
+    private static readonly Color DoorLeafColor = new(0.36f, 0.23f, 0.16f, 1f);
+    private static readonly Color CacheStockedColor = new(0.46f, 0.34f, 0.20f, 1f);
+    private static readonly Color CacheEmptyColor = new(0.28f, 0.24f, 0.20f, 1f);
+    private static readonly Color GroundBagColor = new(0.58f, 0.49f, 0.36f, 1f);
+    private static readonly Color WhiteVertex = new(1f, 1f, 1f, 0f);
+
+    /// <summary>Door leaf dimensions for a built <see cref="PieceKind.Doorway"/> opening (1.7 m × 2.5 m).</summary>
+    internal const float PieceDoorWidth = PieceCatalog.DoorWidth - 0.04f;
+    internal const float PieceDoorHeight = PieceCatalog.DoorHeight - 0.04f;
+    internal const float DoorLeafThickness = 0.12f;
+
+    /// <summary>Door leaf dimensions for a voxel <c>BlockEntityKind.Door</c> cell (1.0 m × 2.0 m).</summary>
+    internal const float BlockDoorWidth = 0.96f;
+    internal const float BlockDoorHeight = 1.96f;
+
+    /// <summary>Supply cache / placed chest box size.</summary>
+    internal static readonly Vector3 CacheSize = new(0.84f, 0.54f, 0.56f);
+
+    /// <summary>Ground drop bag bundle size.</summary>
+    internal static readonly Vector3 BagSize = new(0.48f, 0.32f, 0.42f);
+
+    private readonly Dictionary<DrawnWorldThingKind, (Material Mat, MeshResource Mesh, Appearance Look)> visuals = [];
+    private bool disposed;
+
+    internal WorldThingsPresenter(IEngineContext engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        // Door leaves are pivoted at their left hinge x = 0 so Quaternion yaw rotates smoothly 0 -> 90 deg.
+        visuals[DrawnWorldThingKind.PieceDoorLeaf] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(PieceDoorWidth * 0.5f, PieceDoorHeight * 0.5f, 0f), new Vector3(PieceDoorWidth * 0.5f, PieceDoorHeight * 0.5f, DoorLeafThickness * 0.5f)),
+            DoorLeafColor);
+        visuals[DrawnWorldThingKind.BlockDoorLeaf] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(BlockDoorWidth * 0.5f, BlockDoorHeight * 0.5f, 0f), new Vector3(BlockDoorWidth * 0.5f, BlockDoorHeight * 0.5f, DoorLeafThickness * 0.5f)),
+            DoorLeafColor);
+        visuals[DrawnWorldThingKind.CacheStocked] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(0f, CacheSize.Y * 0.5f, 0f), CacheSize * 0.5f),
+            CacheStockedColor);
+        visuals[DrawnWorldThingKind.CacheEmpty] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(0f, CacheSize.Y * 0.5f, 0f), CacheSize * 0.5f),
+            CacheEmptyColor);
+        visuals[DrawnWorldThingKind.GroundBag] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(0f, BagSize.Y * 0.5f, 0f), BagSize * 0.5f),
+            GroundBagColor);
+    }
+
+    internal AppearanceFact[] BuildFacts(IReadOnlyList<DrawnWorldThing> drawn)
+    {
+        if (disposed || drawn.Count == 0) return [];
+        int count = Math.Min(drawn.Count, ProductIds.WorldThingsAppearanceLimit);
+        AppearanceFact[] facts = new AppearanceFact[count];
+        for (int i = 0; i < count; i++)
+        {
+            DrawnWorldThing item = drawn[i];
+            Appearance look = visuals[item.Kind].Look;
+            facts[i] = new AppearanceFact(
+                ProductIds.WorldThingsAppearanceBase + (ulong)i,
+                false,
+                0,
+                new Transform(item.LocalPosition, item.Rotation, Vector3.One),
+                look,
+                Visible: true,
+                RenderLayer.Scene);
+        }
+
+        return facts;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        foreach ((Material mat, MeshResource mesh, Appearance look) in visuals.Values)
+        {
+            look.Dispose();
+            mesh.Dispose();
+            mat.Dispose();
+        }
+        visuals.Clear();
+    }
+
+    private static (Material, MeshResource, Appearance) BuildBox(IEngineContext engine, PieceBox box, Color srgb)
+    {
+        List<Vector3> positions = [];
+        List<Vector3> normals = [];
+        List<Vector2> uvs = [];
+        List<uint> indices = [];
+        BoxMesh.Add(box, positions, normals, uvs, indices);
+        Color[] colors = new Color[positions.Count];
+        Array.Fill(colors, WhiteVertex);
+        Material mat = engine.Graphics.CreateMaterial(new MaterialRequest(
+            srgb.Linear(),
+            default(RenderResourceReference),
+            Roughness,
+            ColourSpace.White,
+            Vector3.Zero,
+            0f,
+            true));
+        MeshResource mesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            positions.ToArray(),
+            normals.ToArray(),
+            uvs.ToArray(),
+            colors,
+            indices.ToArray(),
+            new MeshGroup[] { new(0, 0, (uint)indices.Count) },
+            new MeshMaterialBinding[] { new(0, mat) }));
+        Appearance look = engine.Graphics.CreateMeshAppearance(mesh);
+        return (mat, mesh, look);
+    }
+}

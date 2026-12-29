@@ -80,7 +80,7 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
     private readonly EntityStore actorStore = new();
     private readonly Ledger<object, object> ledger;
     private readonly Roster roster;
-    private readonly Things things;
+    private readonly RustyWorlds.Handling.Things things;
     private readonly Contents contents;
     private readonly RustyWorlds.Handling.People people;
     private readonly PlayTime playTime;
@@ -124,7 +124,7 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
         roster.Step(0d);
         playerActor = ledger.Know(origin);
 
-        things = new Things(actorStore, this, static _ => { });
+        things = new RustyWorlds.Handling.Things(actorStore, this, static _ => { });
         contents = new Contents(things, ledger, roster, this.inventory.Holdings.Containers, this);
         people = new RustyWorlds.Handling.People(roster, PlayerBody, _ => PlayerThingId);
 

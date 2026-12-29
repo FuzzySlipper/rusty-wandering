@@ -267,6 +267,11 @@ internal static class ProductIds
 
     internal const ulong FixtureObstacleLimit = 0x400UL;
 
+    /// <summary>Shut swinging doors managed by <c>WorldThingsModule</c> as dynamic character obstacles (#13108).</summary>
+    internal const ulong WorldDoorObstacleBase = 0x3_1600UL;
+
+    internal const ulong WorldDoorObstacleLimit = 0x200UL;
+
     /// <summary>The overworld places' kit pieces standing in the near ground (#9992), at most <see cref="PlaceMeshLimit"/>.</summary>
     internal const ulong PlaceMeshBase = 0x9_A000UL;
 
@@ -352,6 +357,11 @@ internal static class ProductIds
     internal const ulong DebugRoomButtonAppearanceBase = 0xA_9600UL;
 
     internal const int DebugRoomButtonAppearanceLimit = 0x100;
+
+    /// <summary>Interactive world things (swinging door leaves, supply caches, placed chests, ground drop bags, #13108).</summary>
+    internal const ulong WorldThingsAppearanceBase = 0xA_9800UL;
+
+    internal const int WorldThingsAppearanceLimit = 0x400;
 
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;

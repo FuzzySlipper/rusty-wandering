@@ -1003,6 +1003,9 @@ internal sealed class CombatModule : IProductModule
         noticeLeft = NoticeDurationSeconds;
     }
 
+    /// <summary>Extra dynamic wall colliders (such as shut swinging doors from <c>WorldBarriers</c>, #13108).</summary>
+    internal Func<SpatialSession, ReadOnlyMemory<SpatialEntityCollider>>? ExtraWallColliders { get; set; }
+
     private bool IsWallBlocked(Vector3 fromWorld, Vector3 toWorld)
     {
         Vector3 a = player.InSeparateSpace ? fromWorld : frame.ToLocal(fromWorld);
@@ -1010,6 +1013,7 @@ internal sealed class CombatModule : IProductModule
         Vector3 delta = b - a;
         float dist = delta.Length();
         if (dist <= 0.35f) return false;
+        ReadOnlyMemory<SpatialEntityCollider> doors = ExtraWallColliders?.Invoke(player.Session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
         SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(
             player.Session,
             a,
@@ -1018,7 +1022,7 @@ internal sealed class CombatModule : IProductModule
             new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
             ReadOnlyMemory<SpatialEntityCollider>.Empty,
             ReadOnlyMemory<ulong>.Empty,
-            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+            doors));
         return hit.Present;
     }
 }

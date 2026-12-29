@@ -1,0 +1,1549 @@
+using System.Globalization;
+using System.Numerics;
+using CraftSurvive.Game.Modules.Building;
+using CraftSurvive.Game.Modules.Discovery;
+using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Rpg;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
+using Rusty.Engine.Persistence;
+using RustyWorlds.Actors;
+using RustyWorlds.Between;
+using RustyWorlds.Containers;
+using RustyWorlds.Developing;
+using RustyWorlds.Handling;
+using RustyWorlds.Places;
+using RustyWorlds.Playing;
+using RustyWorlds.Walking;
+using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
+
+namespace CraftSurvive.Game.Modules.Things;
+
+/// <summary>
+/// Live world interactable supplied by another gameplay domain (town keeper, boat, sled, dungeon entrance,
+/// or debug-room button) and surfaced through <see cref="WorldThingsModule"/>'s unified <c>E</c> use key (#13108).
+/// </summary>
+internal readonly record struct DynamicWorldThing(
+    string Id,
+    string Action,
+    string Label,
+    string Detail,
+    Vector3 LocalPosition,
+    float ReachMetres,
+    Vector3 HalfExtents,
+    Func<string?> Run,
+    string? Refusal = null,
+    bool UnaimedFallback = false);
+
+/// <summary>
+/// Outcome of discovering or interacting with a partial supply cache or ground drop bag (#13108).
+/// </summary>
+internal readonly record struct PartialTransferOutcome(
+    string CacheId,
+    int TakenItems,
+    int RemainingItems,
+    string Summary);
+
+/// <summary>
+/// Single owner of interactive world things in Wandering Years (#13108, <c>docs/things.md</c>):
+/// wraps <see cref="RustyWorlds.Handling.Things"/>, <see cref="Doorways"/>, <see cref="Contents"/>,
+/// <see cref="Uses"/>, <see cref="Pointing"/>, <see cref="UseKey"/>, and <see cref="ThingsOverlay"/> over
+/// the shared <see cref="WorldBarriers"/> and <see cref="Holdings.Containers"/>.
+/// <list type="bullet">
+/// <item>Swinging doors for built <see cref="PieceKind.Doorway"/> frames, voxel <see cref="BlockEntityKind.Door"/> cells, and one-way Buried Prime tower gates (<see cref="OpensFrom"/>).</item>
+/// <item>Partial caches (<see cref="WorldContainerKind.PoiCache"/>, <see cref="WorldContainerKind.TowerCache"/>, <see cref="WorldContainerKind.PlacedContainer"/>) that keep overflow across reloads.</item>
+/// <item>Ground drop bags (<see cref="WorldContainerKind.GroundBag"/>, <see cref="Loose"/>, removed when empty, indexed by 128 m world squares and rebased cleanly on origin moves).</item>
+/// <item>Unified <c>E</c> prompt &amp; execution across doors, caches, ground bags, keepers, boats, sled, dungeon entrances, and debug-room buttons.</item>
+/// </list>
+/// </summary>
+internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, object>, IRosterRules, IUseRules, IContentRules
+{
+    internal const string PlaceName = "overworld";
+    internal const string SeparatePlaceName = "separate";
+    internal const int WorldSquareMetres = 128;
+    internal const int MaxGroundBags = 256;
+    internal const float DefaultReachMetres = 4.0f;
+    internal const float BagMergeRadiusMetres = 0.6f;
+    internal const float DoorSwingSeconds = 0.6f;
+
+    private const float ActiveThingRadiusMetres = 96f;
+    private const float TowerGateReachMetres = 4.5f;
+    private const float ContainerReachMetres = 3.6f;
+    private const float DropHandsHeightMetres = 1.1f;
+    private const float DropForwardMetres = 0.7f;
+    private const float PlayerEyeToFeetMetres = 1.62f;
+    private const float DoorwayCollisionHalfThickness = 0.14f;
+    private const string DoorBlockedMessage = "Something is in the way.";
+
+    private static readonly BodySize PlayerBody = new(0.35f, 1.8f);
+
+    internal static readonly Verb OpenVerb = new("open", "Opens it.");
+    internal static readonly Verb ShutVerb = new("shut", "Shuts it.");
+    internal static readonly Verb TakeVerb = new("take", "Takes what fits into your pack.");
+    internal static readonly Verb InspectVerb = new("inspect", "Looks inside.");
+    internal static readonly Verb UseVerb = new("use", "Uses it.");
+
+    private static readonly Use OpenDoorUse = new(OpenVerb, "Open door") { Carries = 6f };
+    private static readonly Use ShutDoorUse = new(ShutVerb, "Shut door") { Carries = 6f };
+    private static readonly Use OpenGateUse = new(OpenVerb, "Open Ancient tower gate") { Carries = 10f };
+
+    private readonly IEngineContext engine;
+    private readonly Holdings holdings;
+    private readonly WorldBarriers barriers;
+    private readonly WorldFrame frame;
+    private readonly Func<double, double, double> groundAt;
+    private readonly Func<bool> inSeparateSpace;
+    private readonly ProductSaveSlot<WorldThingsSnapshot> slot;
+    private readonly WorldThingsPresenter presenter;
+
+    private readonly EntityStore store = new();
+    private readonly Ledger<object, object> ledger;
+    private readonly Roster roster;
+    private readonly ActorId playerActor;
+    private readonly RustyWorlds.Handling.Things things;
+    private readonly Contents contents;
+    private readonly RustyWorlds.Handling.People people;
+
+    private Barriers? walkingBarriers;
+    private Doorways? doorways;
+    private Barriers? boundBarriers;
+    private Uses? uses;
+    private Pointing? pointing;
+    private UseKey? useKey;
+    private ThingsOverlay? thingsOverlay;
+
+    // Persisted door open flags (survive even when the piece/tower is outside active radius).
+    private readonly Dictionary<string, bool> savedDoorOpen = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TrackedDoor> doorsById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TrackedContainer> containersById = new(StringComparer.Ordinal);
+    private readonly Dictionary<(int X, int Z), List<string>> containersBySquare = [];
+    private readonly Dictionary<string, DynamicThingHandler> dynamicHandlers = new(StringComparer.Ordinal);
+    private readonly List<string> staleDynamicIds = [];
+    private readonly List<string> warnings = [];
+
+    private long nextBagSequence = 1L;
+    private long syncedPieceRevision = -1L;
+    private long syncedBlockRevision = -1L;
+    private bool started;
+    private bool dirty;
+    private bool disposed;
+    private string currentPlayerPlace = PlaceName;
+    private string? lastOutcome;
+    private bool actedInStep;
+    private bool wasUseDown;
+    private Vector3 lastPlayerFeetLocal;
+    private float lastPlayerYaw;
+    private Vector3 lastLookForward = -Vector3.UnitZ;
+    private DynamicWorldThing? unaimedFallback;
+    private Action? onInventoryMutated;
+    private Action<string>? onNotice;
+    private Action<string>? onRefused;
+    private Action<PlannedUnderground.PlacedTower>? onTowerGateOpened;
+    private readonly List<DrawnWorldThing> drawnBuffer = [];
+
+    internal WorldThingsModule(
+        IEngineContext engine,
+        ProductStore saves,
+        SaveIdentity identity,
+        Holdings holdings,
+        WorldBarriers barriers,
+        WorldFrame frame,
+        Func<double, double, double> groundAt,
+        Func<bool> inSeparateSpace,
+        Action? onInventoryMutated = null,
+        Action<string>? onNotice = null,
+        Action<PlannedUnderground.PlacedTower>? onTowerGateOpened = null)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.holdings = holdings ?? throw new ArgumentNullException(nameof(holdings));
+        this.barriers = barriers ?? throw new ArgumentNullException(nameof(barriers));
+        this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        this.groundAt = groundAt ?? throw new ArgumentNullException(nameof(groundAt));
+        this.inSeparateSpace = inSeparateSpace ?? throw new ArgumentNullException(nameof(inSeparateSpace));
+        this.onInventoryMutated = onInventoryMutated;
+        this.onNotice = onNotice;
+        this.onTowerGateOpened = onTowerGateOpened;
+
+        slot = new ProductSaveSlot<WorldThingsSnapshot>(engine, saves, SaveManifest.WorldThings, new WorldThingsCodec(identity));
+        presenter = new WorldThingsPresenter(engine);
+
+        store.Register(EngineComponentTypes.Transform);
+        ledger = new Ledger<object, object>(this);
+        roster = new Roster(store, ledger, this, now: 0d);
+        ActorOrigin origin = ActorOrigin.Seeded(PlaceName, "player");
+        roster.Belong(PlaceName, [new(origin, new Spot(PlaceName, Vector3.Zero))]);
+        roster.Step(0d);
+        playerActor = ledger.Know(origin);
+
+        things = new RustyWorlds.Handling.Things(store, this, warnings.Add);
+        contents = new Contents(things, ledger, roster, holdings.Containers, this) { JoinsWithin = BagMergeRadiusMetres };
+        people = new RustyWorlds.Handling.People(roster, PlayerBody, who => who == playerActor ? "player" : $"actor-{who.Value}");
+
+        if (roster.TryGet(playerActor, out Actor? playerStanding) && playerStanding is not null)
+            playerStanding.Give(new HoldsThings(contents, holdings.Pack, playerActor));
+    }
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Things"/> registry.</summary>
+    internal RustyWorlds.Handling.Things Things => things;
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> bridge over <see cref="Holdings.Containers"/>.</summary>
+    internal Contents Contents => contents;
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Uses"/> bound to the active session's <see cref="Barriers"/>.</summary>
+    internal Uses Uses { get { EnsureSessionBound(); return uses!; } }
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Pointing"/> instance.</summary>
+    internal Pointing Pointing { get { EnsureSessionBound(); return pointing!; } }
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.UseKey"/> instance.</summary>
+    internal UseKey UseKey { get { EnsureSessionBound(); return useKey!; } }
+
+    /// <summary>Shared <see cref="ThingsOverlay"/> wrapped lazily so registration before <see cref="Start"/> never touches an unstarted spatial session.</summary>
+    internal IOverlay CreateOverlay() => new Overlay(
+        "things",
+        "Interactive world things: reach, bounds, uses, and shut-door barriers.",
+        on =>
+        {
+            if (!started || disposed) return;
+            EnsureSessionBound();
+            ((IOverlay?)thingsOverlay)?.Draw(on);
+        });
+
+    /// <summary>Latest unified HUD prompt snapshot from <see cref="Pointing"/> and <see cref="UseKey"/>.</summary>
+    internal ThingsPromptSnapshot? CurrentPrompt { get; private set; }
+
+    /// <summary>Whether unsaved world-thing mutations exist.</summary>
+    internal bool Unsaved => dirty;
+
+    /// <summary>Number of tracked world doors.</summary>
+    internal int DoorCount => doorsById.Count;
+
+    /// <summary>Number of tracked world caches, chests, and ground bags.</summary>
+    internal int ContainerCount => containersById.Count;
+
+    /// <summary>Number of ground drop bags currently lying in the world.</summary>
+    internal int GroundBagCount => containersById.Values.Count(c => c.Kind == WorldContainerKind.GroundBag);
+
+    /// <summary>Non-fatal warnings collected by <see cref="RustyWorlds.Handling.Things"/> (<c>docs/things.md</c> Rule 8).</summary>
+    internal IReadOnlyList<string> Warnings => warnings;
+
+    internal Action? OnInventoryMutated { get => onInventoryMutated; set => onInventoryMutated = value; }
+    internal Action<string>? OnNotice { get => onNotice; set => onNotice = value; }
+    internal Action<string>? OnRefused { get => onRefused; set => onRefused = value; }
+    internal Action<PlannedUnderground.PlacedTower>? OnTowerGateOpened { get => onTowerGateOpened; set => onTowerGateOpened = value; }
+
+    public void Start()
+    {
+        if (started) return;
+        started = true;
+        EnsureSessionBound();
+        RestoreFromSave();
+    }
+
+    public void Restart()
+    {
+        ClearRuntimeThings();
+        savedDoorOpen.Clear();
+        nextBagSequence = 1L;
+        syncedPieceRevision = -1L;
+        syncedBlockRevision = -1L;
+        CurrentPrompt = null;
+        dirty = true;
+        SaveNow();
+    }
+
+    public void Update(ProductStep step)
+    {
+        if (!started || disposed) return;
+        float dt = (float)Math.Clamp(step.ElapsedSeconds, 0d, 0.25d);
+        EnsureSessionBound();
+        doorways!.Step(dt);
+        things.Step(dt);
+        uses!.Step(dt);
+        SyncSavedDoorStates();
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        presenter.Dispose();
+        store.Dispose();
+    }
+
+    /// <summary>Reprojects every active world thing into the new <see cref="WorldFrame"/> after a floating-origin rebase.</summary>
+    internal void OnOriginRebased()
+    {
+        if (inSeparateSpace()) return;
+        foreach (TrackedDoor door in doorsById.Values)
+            MoveThingToWorld(door.Id, PlaceName, door.WorldX, door.WorldY, door.WorldZ, door.YawRadians);
+        foreach (TrackedContainer container in containersById.Values)
+        {
+            if (container.Ephemeral) continue;
+            MoveThingToWorld(container.Id, PlaceName, container.WorldX, container.WorldY, container.WorldZ, container.YawRadians);
+        }
+        things.OriginMoved();
+        uses?.MoveOrigin(Vector3.Zero);
+    }
+
+    /// <summary>Removes transient ground bags dropped inside a dungeon or debug room when that space closes (#13108).</summary>
+    internal void ClearSeparateSpaceThings()
+    {
+        List<TrackedContainer> ephemeral = [.. containersById.Values.Where(c => c.Ephemeral)];
+        foreach (TrackedContainer entry in ephemeral)
+            RemoveContainerThing(entry, markDirty: false);
+    }
+
+    /// <summary>Registers a temporary or NPC body in the doorway crowd roster (for tests or nearby actors blocking a closing door).</summary>
+    internal ActorId RegisterBlockingActor(string key, Vector3 localFeet, BodySize? body = null)
+    {
+        ActorOrigin origin = ActorOrigin.Seeded(PlaceName, key);
+        ActorId id = ledger.Know(origin);
+        if (!roster.TryGet(id, out _))
+        {
+            roster.Belong(PlaceName, [new(origin, new Spot(PlaceName, localFeet))]);
+            roster.Step(0d);
+            if (body is BodySize custom && roster.TryGet(id, out Actor? actor) && actor is not null)
+                actor.Give(new Body(custom));
+        }
+        else
+        {
+            roster.Walk(id, localFeet, 0f);
+        }
+
+        return id;
+    }
+
+    /// <summary>Moves a previously registered doorway-blocking actor.</summary>
+    internal void MoveBlockingActor(ActorId id, Vector3 localFeet) => roster.Walk(id, localFeet, 0f);
+
+    /// <summary>Syncs swinging doors for player-built <see cref="PieceKind.Doorway"/> frames and voxel <see cref="BlockEntityKind.Door"/>/<see cref="BlockEntityKind.Container"/> cells.</summary>
+    internal void SyncBuiltStructures(BuildPieceSet? pieces, BlockEntityIndex? blockEntities)
+    {
+        if (inSeparateSpace()) return;
+
+        if (pieces is not null && pieces.Revision != syncedPieceRevision)
+        {
+            syncedPieceRevision = pieces.Revision;
+            HashSet<string> expected = new(StringComparer.Ordinal);
+            foreach (PlacedPiece piece in pieces.Pieces)
+            {
+                if (piece.Kind != PieceKind.Doorway) continue;
+                string id = PieceDoorId(piece);
+                expected.Add(id);
+                if (!doorsById.ContainsKey(id))
+                {
+                    Vector3 anchor = piece.Anchor;
+                    float yaw = piece.Turn * (MathF.PI * 0.5f);
+                    RegisterSwingingDoor(
+                        id,
+                        DoorKind.PieceDoor,
+                        anchor.X,
+                        anchor.Y + (WorldThingsPresenter.PieceDoorHeight * 0.5f),
+                        anchor.Z,
+                        yaw,
+                        WorldThingsPresenter.PieceDoorWidth,
+                        WorldThingsPresenter.PieceDoorHeight,
+                        oneWayInsideNormal: null,
+                        tower: null);
+                }
+            }
+
+            RemoveStaleDoors(DoorKind.PieceDoor, expected);
+        }
+
+        if (blockEntities is not null && blockEntities.Revision != syncedBlockRevision)
+        {
+            syncedBlockRevision = blockEntities.Revision;
+            HashSet<string> expectedDoors = new(StringComparer.Ordinal);
+            HashSet<string> expectedContainers = new(StringComparer.Ordinal);
+            foreach (BlockEntity entity in blockEntities.All)
+            {
+                if (entity.Kind == BlockEntityKind.Door)
+                {
+                    string id = BlockDoorId(entity.Cell);
+                    expectedDoors.Add(id);
+                    if (!doorsById.ContainsKey(id))
+                    {
+                        RegisterSwingingDoor(
+                            id,
+                            DoorKind.BlockDoor,
+                            entity.Cell.X + 0.5d,
+                            entity.Cell.Y + (WorldThingsPresenter.BlockDoorHeight * 0.5d),
+                            entity.Cell.Z + 0.5d,
+                            0f,
+                            WorldThingsPresenter.BlockDoorWidth,
+                            WorldThingsPresenter.BlockDoorHeight,
+                            oneWayInsideNormal: null,
+                            tower: null);
+                    }
+                }
+                else if (entity.Kind == BlockEntityKind.Container)
+                {
+                    string id = PlacedContainerId(entity.Cell);
+                    expectedContainers.Add(id);
+                    if (!containersById.ContainsKey(id))
+                    {
+                        CreateContainerThing(
+                            id,
+                            WorldContainerKind.PlacedContainer,
+                            entity.Cell.X + 0.5d,
+                            entity.Cell.Y,
+                            entity.Cell.Z + 0.5d,
+                            yawRadians: 0f,
+                            opened: false,
+                            initialItems: []);
+                    }
+                }
+            }
+
+            RemoveStaleDoors(DoorKind.BlockDoor, expectedDoors);
+            RemoveStalePlacedContainers(expectedContainers);
+        }
+    }
+
+    /// <summary>Syncs nearby Buried Prime tower one-way gates (<see cref="OpensFrom"/>) and loot caches (<see cref="WorldContainerKind.TowerCache"/>).</summary>
+    internal void SyncNearbyTowers(PlannedUnderground? underground, Vector3 playerWorldFeet)
+    {
+        if (underground is null || inSeparateSpace()) return;
+
+        foreach (PlannedUnderground.PlacedTower placed in underground.Towers)
+        {
+            TowerInterior tower = placed.Tower;
+            double dx = tower.CentreX - playerWorldFeet.X;
+            double dz = tower.CentreZ - playerWorldFeet.Z;
+            if ((dx * dx) + (dz * dz) > (double)ActiveThingRadiusMetres * ActiveThingRadiusMetres) continue;
+
+            // 1. One-way tower gate onto the planned underway (#11260, docs/things.md OpensFrom).
+            if (underground.UnderwayIfPlanned(placed) is (true, TowerUnderway))
+            {
+                string gateId = TowerGateId(tower.Crown.Index);
+                if (!doorsById.ContainsKey(gateId))
+                {
+                    (IReadOnlyList<(int X, int Y, int Z)> cells, (int X, int Z) outward, _) = TowerTiers.GateShell(tower);
+                    if (cells.Count > 0)
+                    {
+                        double ox = Math.Floor(tower.OriginX);
+                        double oy = Math.Floor(tower.Tiers[0].OriginY);
+                        double oz = Math.Floor(tower.OriginZ);
+                        double minX = cells.Min(c => c.X) + ox, maxX = cells.Max(c => c.X) + ox + 1d;
+                        double minY = cells.Min(c => c.Y) + oy, maxY = cells.Max(c => c.Y) + oy + 1d;
+                        double minZ = cells.Min(c => c.Z) + oz, maxZ = cells.Max(c => c.Z) + oz + 1d;
+                        float width = (float)Math.Max(1.2d, outward.X != 0 ? (maxZ - minZ) : (maxX - minX));
+                        float height = (float)Math.Max(2.0d, maxY - minY);
+                        float yaw = outward.X != 0 ? MathF.PI * 0.5f : 0f;
+                        // OpensFrom side is in unrotated door frame: invert yaw to map world inside normal into local frame.
+                        Vector3 worldInside = Vector3.Normalize(new Vector3(-outward.X, 0f, -outward.Z));
+                        Vector3 localInside = Vector3.Transform(worldInside, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -yaw));
+                        RegisterSwingingDoor(
+                            gateId,
+                            DoorKind.TowerGate,
+                            (minX + maxX) * 0.5d,
+                            (minY + maxY) * 0.5d,
+                            (minZ + maxZ) * 0.5d,
+                            yaw,
+                            width,
+                            height,
+                            oneWayInsideNormal: localInside,
+                            tower: placed);
+                    }
+                }
+            }
+
+            // 2. Buried Prime tower ground-floor loot cache (#11254, #13108).
+            string cacheId = TowerCacheId(tower.Crown.Index);
+            if (!containersById.ContainsKey(cacheId))
+            {
+                TowerCache cache = tower.Cache;
+                TrackedContainer created = CreateContainerThing(
+                    cacheId,
+                    WorldContainerKind.TowerCache,
+                    cache.X,
+                    cache.Y,
+                    cache.Z,
+                    yawRadians: 0f,
+                    opened: false,
+                    initialItems: []);
+                created.TowerCacheSeed = cache.Seed;
+            }
+            else if (containersById.TryGetValue(cacheId, out TrackedContainer? existing) && existing.TowerCacheSeed == 0UL)
+            {
+                existing.TowerCacheSeed = tower.Cache.Seed;
+            }
+        }
+    }
+
+    /// <summary>Syncs transient dynamic interactables (keepers, boat, sled, dungeon entrance/exit, debug-room buttons) into <see cref="Things"/>.</summary>
+    internal void SyncDynamicThings(IReadOnlyList<DynamicWorldThing> live)
+    {
+        unaimedFallback = null;
+        string activePlace = inSeparateSpace() ? SeparatePlaceName : PlaceName;
+        HashSet<string> activeIds = new(StringComparer.Ordinal);
+        for (int i = 0; i < live.Count; i++)
+        {
+            DynamicWorldThing spec = live[i];
+            activeIds.Add(spec.Id);
+            if (spec.UnaimedFallback)
+                unaimedFallback = spec;
+
+            if (dynamicHandlers.TryGetValue(spec.Id, out DynamicThingHandler? handler))
+            {
+                handler.Update(spec);
+                Spot spot = new(activePlace, spec.LocalPosition);
+                things.Move(spec.Id, in spot);
+            }
+            else
+            {
+                DynamicThingHandler created = new(spec, this);
+                dynamicHandlers[spec.Id] = created;
+                Shape shape = new(new Extent(-spec.HalfExtents, spec.HalfExtents)) { Reach = spec.ReachMetres };
+                Spot spot = new(activePlace, spec.LocalPosition);
+                things.Add(spec.Id, in spot, shape, actor => actor.Give(created));
+            }
+        }
+
+        staleDynamicIds.Clear();
+        foreach (string id in dynamicHandlers.Keys)
+        {
+            if (!activeIds.Contains(id))
+                staleDynamicIds.Add(id);
+        }
+
+        for (int i = 0; i < staleDynamicIds.Count; i++)
+        {
+            string id = staleDynamicIds[i];
+            dynamicHandlers.Remove(id);
+            things.Remove(id);
+        }
+    }
+
+    /// <summary>
+    /// Handles a first-visit POI supply cache (<c>docs/things.md</c>): spawns a persistent <see cref="WorldContainerKind.PoiCache"/>
+    /// at the POI site, transfers everything that fits into <see cref="Holdings.Pack"/>, and leaves any overflow inside the cache
+    /// instead of deleting it.
+    /// </summary>
+    internal PartialTransferOutcome ReceivePoiCache(PoiSite site, IReadOnlyList<ItemCount> items)
+    {
+        string id = PoiCacheId(site);
+        if (!containersById.TryGetValue(id, out TrackedContainer? container))
+        {
+            double wy = groundAt(site.X, site.Z);
+            SavedWorldItem[] initial = [.. items.Where(i => i.Count > 0).Select(i => new SavedWorldItem(i.Item.Code, i.Count))];
+            container = CreateContainerThing(id, WorldContainerKind.PoiCache, site.X, wy, site.Z, 0f, opened: true, initial);
+            dirty = true;
+        }
+
+        return TakeWhatFits(container, $"supply cache at the {site.Kind}");
+    }
+
+    /// <summary>
+    /// Lays <paramref name="count"/> of <paramref name="item"/> onto settled ground in front of the player
+    /// (stopping short of walls/shut doors via <see cref="WorldBarriers"/>), merging into a nearby bag within
+    /// <see cref="BagMergeRadiusMetres"/> or creating a new <see cref="WorldContainerKind.GroundBag"/> (<c>docs/things.md</c>).
+    /// </summary>
+    internal string DropToGround(Vector3 playerWorldFeet, float playerYawRadians, Vector3 lookForward, CatalogItem item, int count)
+    {
+        if (count <= 0) return string.Empty;
+        EnsureSessionBound();
+
+        bool separate = inSeparateSpace();
+        Vector3 feetLocal = separate ? playerWorldFeet : frame.ToLocal(playerWorldFeet);
+        Vector3 handsLocal = feetLocal + (Vector3.UnitY * DropHandsHeightMetres);
+        Vector3 flatForward = new(lookForward.X, 0f, lookForward.Z);
+        flatForward = flatForward.LengthSquared() > 1e-6f
+            ? Vector3.Normalize(flatForward)
+            : Facing.Forward(playerYawRadians);
+        Vector3 aheadLocal = handsLocal + (flatForward * DropForwardMetres);
+        Vector3 chosenLocal = barriers.Stops(Reaching.Hand, handsLocal, aheadLocal) ? handsLocal : aheadLocal;
+
+        double wx = separate ? chosenLocal.X : chosenLocal.X + frame.Origin.X;
+        double wz = separate ? chosenLocal.Z : chosenLocal.Z + frame.Origin.Z;
+        double wy = separate ? playerWorldFeet.Y : groundAt(wx, wz);
+
+        TrackedContainer? mergeTarget = FindNearbyGroundBag(wx, wy, wz, BagMergeRadiusMetres, separate);
+        if (mergeTarget is not null)
+        {
+            AddItemToContainer(mergeTarget, item, count);
+            if (!separate)
+            {
+                dirty = true;
+                SaveNow();
+            }
+            return mergeTarget.Id;
+        }
+
+        if (!separate) EnforceGroundBagCap();
+        string id = separate ? $"sepbag:{nextBagSequence++}" : $"bag:{nextBagSequence++}";
+        CreateContainerThing(
+            id,
+            WorldContainerKind.GroundBag,
+            wx,
+            wy,
+            wz,
+            playerYawRadians,
+            opened: true,
+            [new SavedWorldItem(item.Code, count)],
+            ephemeral: separate);
+        if (!separate)
+        {
+            dirty = true;
+            SaveNow();
+        }
+        return id;
+    }
+
+    /// <summary>
+    /// Updates player gaze in <see cref="Pointing"/>, steps <see cref="UseKey"/>, refreshes <see cref="CurrentPrompt"/>,
+    /// and returns whether an interaction ran plus any outcome/refusal message.
+    /// </summary>
+    internal (bool Acted, string? Outcome) StepUseKey(bool isDown, float elapsedSeconds, Vector3 eyeLocal, Vector3 forward)
+    {
+        EnsureSessionBound();
+
+        Vector3 lookDir = forward.LengthSquared() > 1e-6f ? Vector3.Normalize(forward) : -Vector3.UnitZ;
+        lastLookForward = lookDir;
+        lastPlayerFeetLocal = eyeLocal - (Vector3.UnitY * PlayerEyeToFeetMetres);
+        lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
+        roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
+
+        Gaze gaze = new(eyeLocal, lookDir);
+        pointing!.Look(in gaze);
+
+        actedInStep = false;
+        lastOutcome = null;
+        Refusal? keyRefusal = useKey!.Update(isDown, MathF.Max(0f, elapsedSeconds));
+        if (keyRefusal is not null && string.IsNullOrEmpty(lastOutcome))
+            lastOutcome = keyRefusal.Why;
+
+        // Unaimed fallback (e.g. stepping ashore while seated aboard a boat without having to look down at the hull).
+        if (!actedInStep && isDown && !wasUseDown && pointing.At is null && unaimedFallback is DynamicWorldThing fallback)
+        {
+            actedInStep = true;
+            lastOutcome = fallback.Run();
+        }
+
+        wasUseDown = isDown;
+        SyncSavedDoorStates();
+        RefreshPrompt();
+        return (actedInStep || useKey.Showing is not null, lastOutcome);
+    }
+
+    /// <summary>Executes the currently pointed (or unaimed-fallback) world thing once, as for words <c>use</c> commands.</summary>
+    internal (bool Handled, string? Outcome) UseCurrentFaced(Vector3 eyeLocal, Vector3 forward)
+    {
+        RefreshGaze(eyeLocal, forward);
+        if (pointing!.At is Usable pointed && pointing.Offered.Count > 0)
+        {
+            lastOutcome = null;
+            Named named = pointing.Named(0);
+            Refusal? refusal = uses!.Begin(playerActor, in named);
+            SyncSavedDoorStates();
+            RefreshPrompt();
+            if (refusal is not null)
+            {
+                onRefused?.Invoke(refusal.Why);
+                return (true, refusal.Why);
+            }
+            return (true, lastOutcome);
+        }
+
+        if (unaimedFallback is DynamicWorldThing fallback)
+        {
+            string? outcome = fallback.Run();
+            RefreshPrompt();
+            return (true, outcome);
+        }
+
+        return (false, null);
+    }
+
+    /// <summary>Registers a one-way gate with <see cref="OpensFrom"/> (used for Buried Prime towers and tests).</summary>
+    internal void RegisterTowerGate(
+        string id,
+        double worldX,
+        double worldY,
+        double worldZ,
+        float yawRadians,
+        float width,
+        float height,
+        Vector3 localInsideNormal,
+        PlannedUnderground.PlacedTower? tower = null) =>
+        RegisterSwingingDoor(id, DoorKind.TowerGate, worldX, worldY, worldZ, yawRadians, width, height, localInsideNormal, tower);
+
+    /// <summary>Refreshes <see cref="Pointing"/> and <see cref="CurrentPrompt"/> without advancing a key press (e.g. for HUD display).</summary>
+    internal void RefreshGaze(Vector3 eyeLocal, Vector3 forward)
+    {
+        EnsureSessionBound();
+        Vector3 lookDir = forward.LengthSquared() > 1e-6f ? Vector3.Normalize(forward) : -Vector3.UnitZ;
+        lastLookForward = lookDir;
+        lastPlayerFeetLocal = eyeLocal - (Vector3.UnitY * PlayerEyeToFeetMetres);
+        lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
+        roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
+        Gaze gaze = new(eyeLocal, lookDir);
+        pointing!.Look(in gaze);
+        RefreshPrompt();
+    }
+
+    /// <summary>Moves selection up or down when the multi-use hold list is open.</summary>
+    internal void MoveHoldList(int delta)
+    {
+        if (useKey?.Showing is null) return;
+        useKey.Move(delta);
+        RefreshPrompt();
+    }
+
+    /// <summary>Cancels any pending hold on menu handoff or focus loss without firing a tap.</summary>
+    internal void LetGo()
+    {
+        wasUseDown = false;
+        if (useKey is null)
+        {
+            CurrentPrompt = null;
+            return;
+        }
+        useKey.LetGo();
+        useKey.Close();
+        RefreshPrompt();
+    }
+
+    /// <summary>Executes a specific thing + verb directly (for debug commands and automated tests).</summary>
+    internal string UseThing(string thingId, string? verbName = null)
+    {
+        EnsureSessionBound();
+        if (!things.TryGet(thingId, out Usable usable))
+            return $"refused: unknown thing '{thingId}'";
+
+        List<Use> available = [];
+        uses!.Of(playerActor, in usable, available);
+        if (available.Count == 0)
+            return $"refused: nothing to do with '{thingId}'";
+
+        string verb = string.IsNullOrEmpty(verbName) ? available[0].Verb.Name : verbName;
+        lastOutcome = null;
+        Refusal? refusal = uses.Begin(playerActor, thingId, verb);
+        SyncSavedDoorStates();
+        RefreshPrompt();
+        if (refusal is not null)
+            return refusal.Why;
+        return lastOutcome ?? $"{verb} {thingId}";
+    }
+
+    /// <summary>Builds <see cref="AppearanceFact"/>s for all active swinging door leaves, caches, chests, and ground drop bags.</summary>
+    internal AppearanceFact[] AppearanceFacts()
+    {
+        if (disposed) return [];
+        bool separate = inSeparateSpace();
+        drawnBuffer.Clear();
+
+        if (!separate)
+        {
+            foreach (TrackedDoor door in doorsById.Values)
+            {
+                if (door.Kind == DoorKind.TowerGate) continue; // Tower gates use their voxel shell while shut.
+                float swingAngle = door.Openable.Far * (MathF.PI * 0.5f);
+                float halfWidth = door.Width * 0.5f;
+                Quaternion baseRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, door.YawRadians);
+                Vector3 centreLocal = WorldToLocal(door.WorldX, door.WorldY - (door.Height * 0.5d), door.WorldZ);
+                // Hinge stands at the left edge (-halfWidth, 0, 0) in the door's frame.
+                Vector3 hingeLocal = centreLocal + Vector3.Transform(new Vector3(-halfWidth, 0f, 0f), baseRot);
+                Quaternion leafRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, door.YawRadians - swingAngle);
+                DrawnWorldThingKind kind = door.Kind == DoorKind.PieceDoor
+                    ? DrawnWorldThingKind.PieceDoorLeaf
+                    : DrawnWorldThingKind.BlockDoorLeaf;
+                drawnBuffer.Add(new DrawnWorldThing(kind, hingeLocal, leafRot));
+            }
+        }
+
+        foreach (TrackedContainer container in containersById.Values)
+        {
+            if (container.Ephemeral != separate) continue;
+            if (container.Kind == WorldContainerKind.TowerCache) continue; // Tower cache already renders KitPiece.TowerCache.
+            Vector3 local = WorldToLocal(container.WorldX, container.WorldY, container.WorldZ);
+            Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, container.YawRadians);
+            DrawnWorldThingKind kind = container.Kind == WorldContainerKind.GroundBag
+                ? DrawnWorldThingKind.GroundBag
+                : TotalItemCount(container) > 0 ? DrawnWorldThingKind.CacheStocked : DrawnWorldThingKind.CacheEmpty;
+            drawnBuffer.Add(new DrawnWorldThing(kind, local, rot));
+        }
+
+        return presenter.BuildFacts(drawnBuffer);
+    }
+
+    /// <summary>Saves current doors, caches, chests, and ground bags under <see cref="SaveManifest.WorldThings"/>.</summary>
+    internal bool SaveNow()
+    {
+        SyncSavedDoorStates();
+        WorldThingsSnapshot snapshot = BuildSnapshot();
+        bool ok = slot.Save(snapshot);
+        if (ok) dirty = false;
+        return ok;
+    }
+
+    /// <summary>Saves only when world-thing state has changed since the last save.</summary>
+    internal bool SaveIfUnsaved() => !dirty || SaveNow();
+
+    /// <summary>Current persisted snapshot for inspection or testing.</summary>
+    internal WorldThingsSnapshot BuildSnapshot()
+    {
+        SyncSavedDoorStates();
+        List<SavedDoorState> doors = [.. savedDoorOpen.Select(kv => new SavedDoorState(kv.Key, kv.Value)).OrderBy(d => d.Id, StringComparer.Ordinal)];
+        List<SavedContainerThing> containers = [];
+        foreach (TrackedContainer entry in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
+        {
+            if (entry.Ephemeral) continue;
+            List<SavedWorldItem> items = SnapshotItems(entry);
+            if (entry.Kind == WorldContainerKind.GroundBag && items.Count == 0) continue;
+            containers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians, entry.Opened, items));
+        }
+
+        return new WorldThingsSnapshot(nextBagSequence, doors, containers);
+    }
+
+    internal string Readout() => string.Create(CultureInfo.InvariantCulture,
+        $"things={things.Count} doors={doorsById.Count} shut={barriers.Closed.All.Count} containers={containersById.Count} bags={GroundBagCount} prompt={CurrentPrompt?.Label ?? "none"} saves={slot.Saves} restore={slot.RestoreOutcome}");
+
+    internal string DescribeNear(float radiusMetres = 12f)
+    {
+        List<Usable> near = [];
+        things.Near(lastPlayerFeetLocal, radiusMetres, near);
+        if (near.Count == 0) return "none nearby";
+        List<string> parts = [];
+        foreach (Usable u in near.OrderBy(x => Vector3.Distance(x.Placed.At, lastPlayerFeetLocal)))
+        {
+            float dist = Vector3.Distance(u.Placed.At, lastPlayerFeetLocal);
+            string state = doorsById.TryGetValue(u.Id, out TrackedDoor? d)
+                ? (d.Openable.Shut ? "shut" : d.Openable.Waits ? "waiting" : "open")
+                : containersById.TryGetValue(u.Id, out TrackedContainer? c)
+                    ? $"{TotalItemCount(c)} items"
+                    : "usable";
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{u.Id}({dist:F1}m,{state})"));
+        }
+
+        return string.Join(", ", parts);
+    }
+
+    // --- IActorMaker<object, object> ---
+    public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, object? notes) =>
+        actor.Add(new Body(PlayerBody));
+
+    public object? Read(ActorId who, Actor actor, ActorOrigin origin) => null;
+
+    // --- IRosterRules ---
+    public Ground GroundAt(in Spot spot) => Ground.Ready;
+    public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
+    public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
+    public Vector3 SceneOffset(string place) => Vector3.Zero;
+    public bool Together(string place, string other) =>
+        string.Equals(place, other, StringComparison.Ordinal);
+    public Spot Innermost(in Spot at) => at;
+    public bool Within(string place, string around) => true;
+
+    // --- IUseRules ---
+    public float Reach(ActorId who, Actor actor) => DefaultReachMetres;
+
+    public void Told(in Used used)
+    {
+        if (doorsById.TryGetValue(used.Thing, out TrackedDoor? door))
+        {
+            if (used.Verb == OpenVerb && door.Kind == DoorKind.TowerGate && !door.Openable.Shut)
+            {
+                savedDoorOpen[door.Id] = true;
+                dirty = true;
+                if (door.Tower is not null)
+                    onTowerGateOpened?.Invoke(door.Tower);
+                lastOutcome = TowerGates.GateOpenedMessage;
+                onNotice?.Invoke(lastOutcome);
+            }
+            else if (used.Verb == ShutVerb && door.Openable.Waits)
+            {
+                lastOutcome = DoorBlockedMessage;
+                onNotice?.Invoke(lastOutcome);
+            }
+            else if (used.Verb == OpenVerb || used.Verb == ShutVerb)
+            {
+                dirty = true;
+            }
+        }
+    }
+
+    public void Warn(string what) => warnings.Add(what);
+
+    // --- IContentRules ---
+    public Container Make(EntityId entity, string id) => new(entity);
+    public string Write(Container container) => string.Empty;
+    public void Read(Container container, string state) { }
+    public void Gone(IReadOnlyList<EntityId> removed) { }
+    public string Call(in Lot lot) => ItemCatalog.Of(lot.Item).Name;
+    public string More(in Lot lot) => ItemCatalog.Of(lot.Item).Name;
+    public int Compare(in Lot left, in Lot right) => ItemCatalog.Of(left.Item).Code.CompareTo(ItemCatalog.Of(right.Item).Code);
+    public string KindOf(in Lot lot) => ItemCatalog.Of(lot.Item).Use.ToString();
+    public string Why(in Asking asking, ContainerStop stop, bool taking) => stop.ToString();
+
+    // --- Private helpers ---
+
+    private void EnsureSessionBound()
+    {
+        string targetPlace = inSeparateSpace() ? SeparatePlaceName : PlaceName;
+        if (!string.Equals(currentPlayerPlace, targetPlace, StringComparison.Ordinal))
+        {
+            currentPlayerPlace = targetPlace;
+            roster.Send(playerActor, Whereabouts.At(new Spot(targetPlace, lastPlayerFeetLocal, lastPlayerYaw)));
+            roster.Step(0d);
+            if (roster.TryGet(playerActor, out Actor? standing) && standing is not null && !standing.Has<HoldsThings>())
+                standing.Give(new HoldsThings(contents, holdings.Pack, playerActor));
+        }
+
+        Barriers live = barriers.Current;
+        if (doorways is null)
+        {
+            walkingBarriers = live;
+            doorways = new Doorways(barriers.Closed, things, people, walkingBarriers, PlaceName);
+        }
+        if (!ReferenceEquals(live, boundBarriers))
+            RebindSession(live);
+    }
+
+    private void RebindSession(Barriers live)
+    {
+        boundBarriers = live;
+        uses = new Uses(ledger, roster, live, this, things);
+        pointing = new Pointing(uses, playerActor, new PointingTuning { Far = DefaultReachMetres });
+        useKey = new UseKey(uses, pointing, playerActor, DispatchAsked);
+        thingsOverlay = new ThingsOverlay(uses, () => playerActor, reach: 12f);
+    }
+
+    private Refusal? DispatchAsked(Asked asked)
+    {
+        actedInStep = true;
+        string targetId = !string.IsNullOrEmpty(asked.Id) ? asked.Id : (asked.To ?? string.Empty);
+        if (string.IsNullOrEmpty(targetId))
+            return new Refusal(RefusalKind.AgainstTheRules, "Nothing to use.");
+
+        // Rule 2 (docs/things.md): prefer exact Named from Pointing so stale prompts refuse cleanly if state changed.
+        Refusal? refusal = null;
+        if (pointing!.At is Usable pointed && string.Equals(pointed.Id, targetId, StringComparison.Ordinal))
+        {
+            for (int i = 0; i < pointing.Offered.Count; i++)
+            {
+                if (string.Equals(pointing.Offered[i].Verb.Name, asked.Do, StringComparison.OrdinalIgnoreCase))
+                {
+                    Named named = pointing.Named(i);
+                    refusal = uses!.Begin(playerActor, in named);
+                    if (refusal is not null) onRefused?.Invoke(refusal.Why);
+                    return refusal;
+                }
+            }
+        }
+
+        refusal = uses!.Begin(playerActor, targetId, asked.Do);
+        if (refusal is not null) onRefused?.Invoke(refusal.Why);
+        return refusal;
+    }
+
+    private void RefreshPrompt()
+    {
+        if (useKey is null || pointing is null)
+        {
+            CurrentPrompt = null;
+            return;
+        }
+        if (useKey.Showing is string listThingId && useKey.Shown.Count > 0)
+        {
+            List<ThingsPromptChoice> choices = new(useKey.Shown.Count);
+            for (int i = 0; i < useKey.Shown.Count; i++)
+            {
+                Use u = useKey.Shown[i];
+                choices.Add(new ThingsPromptChoice(u.Verb.Name, u.Words, u.WhyNot));
+            }
+
+            Use chosen = useKey.Shown[Math.Clamp(useKey.Chosen, 0, useKey.Shown.Count - 1)];
+            CurrentPrompt = new ThingsPromptSnapshot(
+                ThingId: listThingId,
+                Action: ActionFor(listThingId, chosen.Verb.Name),
+                Label: chosen.Words,
+                Detail: "Choose action",
+                Refusal: chosen.WhyNot,
+                ShowingList: true,
+                Choices: choices,
+                ChosenIndex: useKey.Chosen);
+            return;
+        }
+
+        if (pointing.At is Usable target && pointing.Offered.Count > 0)
+        {
+            Use primary = pointing.Offered[0];
+            string detail = BuildPromptDetail(target.Id, primary, pointing.Offered.Count);
+            CurrentPrompt = new ThingsPromptSnapshot(
+                ThingId: target.Id,
+                Action: ActionFor(target.Id, primary.Verb.Name),
+                Label: primary.Words,
+                Detail: detail,
+                Refusal: primary.WhyNot,
+                ShowingList: false,
+                Choices: [],
+                ChosenIndex: 0);
+            return;
+        }
+
+        if (unaimedFallback is DynamicWorldThing fallback)
+        {
+            CurrentPrompt = new ThingsPromptSnapshot(
+                ThingId: fallback.Id,
+                Action: fallback.Action,
+                Label: fallback.Label,
+                Detail: fallback.Detail,
+                Refusal: fallback.Refusal,
+                ShowingList: false,
+                Choices: [],
+                ChosenIndex: 0);
+            return;
+        }
+
+        CurrentPrompt = null;
+    }
+
+    private string ActionFor(string thingId, string verbName)
+    {
+        if (dynamicHandlers.TryGetValue(thingId, out DynamicThingHandler? dyn))
+            return dyn.Spec.Action;
+        if (doorsById.ContainsKey(thingId))
+            return "door";
+        if (containersById.TryGetValue(thingId, out TrackedContainer? container))
+            return container.Kind == WorldContainerKind.GroundBag ? "bag" : "cache";
+        return verbName;
+    }
+
+    private string BuildPromptDetail(string thingId, Use primary, int offerCount)
+    {
+        if (!string.IsNullOrEmpty(primary.WhyNot))
+            return primary.WhyNot;
+        if (doorsById.TryGetValue(thingId, out TrackedDoor? door) && door.Openable.Waits)
+            return DoorBlockedMessage;
+        if (dynamicHandlers.TryGetValue(thingId, out DynamicThingHandler? dyn) && !string.IsNullOrEmpty(dyn.Spec.Detail))
+            return dyn.Spec.Detail;
+        if (offerCount > 1)
+            return "Hold for more";
+        return string.Empty;
+    }
+
+    private void RegisterSwingingDoor(
+        string id,
+        DoorKind kind,
+        double worldX,
+        double worldY,
+        double worldZ,
+        float yawRadians,
+        float width,
+        float height,
+        Vector3? oneWayInsideNormal,
+        PlannedUnderground.PlacedTower? tower)
+    {
+        bool beginsOpen = savedDoorOpen.TryGetValue(id, out bool saved) && saved;
+        EnsureSessionBound();
+        Vector3 half = new(width * 0.5f, height * 0.5f, DoorwayCollisionHalfThickness);
+        Shape closedShape = new(new Extent(-half, half)) { Reach = kind == DoorKind.TowerGate ? TowerGateReachMetres : DefaultReachMetres };
+        Shape openShape = closedShape.Swung(new Vector3(-width * 0.5f, 0f, 0f), right: true);
+
+        Openable openable = kind == DoorKind.TowerGate
+            ? new Openable(doorways!, OpenGateUse, shut: null) { Takes = DoorSwingSeconds, Begins = beginsOpen, WhenOpen = openShape, Blocked = DoorBlockedMessage }
+            : new Openable(doorways!, OpenDoorUse, ShutDoorUse) { Takes = DoorSwingSeconds, Begins = beginsOpen, WhenOpen = openShape, Blocked = DoorBlockedMessage };
+
+        Vector3 local = WorldToLocal(worldX, worldY, worldZ);
+        Spot spot = new(PlaceName, local, yawRadians);
+        things.Add(id, in spot, closedShape, actor =>
+        {
+            actor.Give(openable).Give(new ClosesWay(doorways!));
+            if (oneWayInsideNormal is Vector3 side)
+                actor.Give(new OpensFrom(side, TowerGates.OutsideGateRefusal));
+        });
+
+        TrackedDoor tracked = new(id, kind, worldX, worldY, worldZ, yawRadians, width, height, openable, tower);
+        doorsById[id] = tracked;
+        savedDoorOpen[id] = beginsOpen;
+    }
+
+    private TrackedContainer CreateContainerThing(
+        string id,
+        WorldContainerKind kind,
+        double worldX,
+        double worldY,
+        double worldZ,
+        float yawRadians,
+        bool opened,
+        IReadOnlyList<SavedWorldItem> initialItems,
+        bool ephemeral = false)
+    {
+        EntityId containerEntity = store.Create();
+        Container container = new(containerEntity);
+        List<InventoryStack> stacks = [];
+        for (int i = 0; i < initialItems.Count; i++)
+        {
+            SavedWorldItem item = initialItems[i];
+            if (item.Count <= 0 || !ItemCatalog.TryFind(item.ItemCode, out CatalogItem catalogItem)) continue;
+            stacks.Add(new InventoryStack(InventoryStackId.Parse($"stack.{i + 1}"), catalogItem.DefinitionId, (ulong)item.Count));
+        }
+
+        holdings.Containers.Restore(container, new ContainerContents(stacks, []), []);
+
+        TrackedContainer tracked = new(id, kind, worldX, worldY, worldZ, yawRadians, opened, container, ephemeral);
+        containersById[id] = tracked;
+        IndexContainerSquare(tracked);
+
+        Vector3 size = kind == WorldContainerKind.GroundBag ? WorldThingsPresenter.BagSize : WorldThingsPresenter.CacheSize;
+        Shape shape = new(new Extent(new(-size.X * 0.5f, 0f, -size.Z * 0.5f), new(size.X * 0.5f, size.Y, size.Z * 0.5f)))
+        {
+            Reach = ContainerReachMetres,
+        };
+        Spot spot = new(ephemeral ? SeparatePlaceName : PlaceName, WorldToLocal(worldX, worldY, worldZ), yawRadians);
+        ContainerThingUses useAdapter = new(tracked, this);
+        things.Add(id, in spot, shape, actor =>
+        {
+            if (kind == WorldContainerKind.GroundBag)
+                actor.Give(new Loose());
+            actor.Give(useAdapter);
+        });
+        return tracked;
+    }
+
+    private void AddItemToContainer(TrackedContainer target, CatalogItem item, int count)
+    {
+        using ContainerEdit edit = holdings.Containers.Edit();
+        edit.Add(target.Container, item.DefinitionId, (ulong)count, WhenFull.MoveWhatFits);
+        edit.Publish();
+    }
+
+    private PartialTransferOutcome TakeWhatFits(TrackedContainer source, string label)
+    {
+        EnsureTowerCachePopulated(source);
+        source.Opened = true;
+
+        List<InventoryStack> snapshot = [.. holdings.Store.View(source.Container.Owner).Stacks];
+        if (snapshot.Count == 0)
+        {
+            string emptyMsg = $"The {label} is empty.";
+            lastOutcome = emptyMsg;
+            onNotice?.Invoke(emptyMsg);
+            return new PartialTransferOutcome(source.Id, 0, 0, emptyMsg);
+        }
+
+        List<(CatalogItem Item, int Count)> taken = [];
+        int totalTaken = 0;
+        int totalRemaining = 0;
+        using (ContainerEdit edit = holdings.Containers.Edit())
+        {
+            foreach (InventoryStack stack in snapshot)
+            {
+                CatalogItem item = ItemCatalog.Of(stack.Definition);
+                int available = (int)stack.Quantity;
+                ContainerAddition added = holdings.Add(edit, item, available, whenFull: WhenFull.MoveWhatFits);
+                if (added.Added > 0)
+                {
+                    edit.Inventory.Consume(source.Container.Owner, stack.Id, added.Added);
+                    taken.Add((item, (int)added.Added));
+                    totalTaken += (int)added.Added;
+                }
+
+                int left = available - (int)added.Added;
+                if (left > 0) totalRemaining += left;
+            }
+
+            edit.Publish();
+        }
+
+        if (totalRemaining == 0 && source.Kind == WorldContainerKind.GroundBag)
+            RemoveContainerThing(source, markDirty: !source.Ephemeral);
+
+        if (!source.Ephemeral)
+        {
+            dirty = true;
+            // Persist pack and world container together so stopping mid-transfer can neither dupe nor lose items (#12510, #13108).
+            holdings.SaveIfUnsaved();
+            SaveNow();
+        }
+        else
+        {
+            holdings.SaveIfUnsaved();
+        }
+        onInventoryMutated?.Invoke();
+
+        string msg;
+        if (totalTaken == 0)
+        {
+            msg = source.Kind == WorldContainerKind.GroundBag
+                ? "Pack is full — items stay in the ground bag."
+                : $"Pack is full — {totalRemaining} item(s) remain in the {label}.";
+        }
+        else if (totalRemaining > 0)
+        {
+            msg = $"Took {DescribeCounts(taken)} from the {label} ({totalRemaining} item(s) remain).";
+        }
+        else
+        {
+            msg = $"Took {DescribeCounts(taken)} from the {label}.";
+        }
+
+        lastOutcome = msg;
+        onNotice?.Invoke(msg);
+        return new PartialTransferOutcome(source.Id, totalTaken, totalRemaining, msg);
+    }
+
+    private string InspectContainer(TrackedContainer source)
+    {
+        EnsureTowerCachePopulated(source);
+        source.Opened = true;
+        List<SavedWorldItem> items = SnapshotItems(source);
+        string title = ContainerDisplayName(source.Kind);
+        string msg = items.Count == 0
+            ? $"{title} is empty."
+            : $"{title} holds: {string.Join(", ", items.Select(i => ItemCatalog.TryFind(i.ItemCode, out CatalogItem it) ? $"{i.Count} {it.Name}" : $"{i.Count} item"))}.";
+        lastOutcome = msg;
+        onNotice?.Invoke(msg);
+        return msg;
+    }
+
+    private void EnsureTowerCachePopulated(TrackedContainer source)
+    {
+        if (source.Kind != WorldContainerKind.TowerCache || source.Opened || source.TowerCacheSeed == 0UL)
+            return;
+
+        source.Opened = true;
+        ulong seed = source.TowerCacheSeed;
+        ItemCount[] rolled =
+        [
+            new(ItemCatalog.Bandage, KeyedDraws.Draw(seed, "tower-cache:bandage", 1, 3)),
+            new(ItemCatalog.Ration, KeyedDraws.Draw(seed, "tower-cache:ration", 2, 4)),
+            new(ItemCatalog.Oil, KeyedDraws.Draw(seed, "tower-cache:oil", 1, 3)),
+            new(ItemCatalog.Cloth, KeyedDraws.Draw(seed, "tower-cache:cloth", 1, 3)),
+        ];
+        using ContainerEdit edit = holdings.Containers.Edit();
+        foreach (ItemCount entry in rolled)
+            edit.Add(source.Container, entry.Item.DefinitionId, (ulong)entry.Count, WhenFull.MoveWhatFits);
+        edit.Publish();
+        dirty = true;
+    }
+
+    private void RestoreFromSave()
+    {
+        if (slot.Restore() is not { Outcome: SaveRestoreOutcome.Restored, State: WorldThingsSnapshot saved })
+            return;
+
+        nextBagSequence = Math.Max(1L, saved.NextBagSequence);
+        foreach (SavedDoorState door in saved.Doors)
+            savedDoorOpen[door.Id] = door.Open;
+
+        foreach (SavedContainerThing container in saved.Containers)
+        {
+            if (container.Kind == WorldContainerKind.GroundBag && container.Items.Count == 0) continue;
+            CreateContainerThing(
+                container.Id,
+                container.Kind,
+                container.WorldX,
+                container.WorldY,
+                container.WorldZ,
+                container.YawRadians,
+                container.Opened,
+                container.Items);
+        }
+    }
+
+    private void SyncSavedDoorStates()
+    {
+        foreach (TrackedDoor door in doorsById.Values)
+        {
+            bool open = !door.Openable.Shut;
+            if (!savedDoorOpen.TryGetValue(door.Id, out bool prev) || prev != open)
+            {
+                savedDoorOpen[door.Id] = open;
+                dirty = true;
+            }
+        }
+    }
+
+    private void MoveThingToWorld(string id, string place, double wx, double wy, double wz, float yaw)
+    {
+        Spot spot = new(place, WorldToLocal(wx, wy, wz), yaw);
+        things.Move(id, in spot);
+    }
+
+    private Vector3 WorldToLocal(double wx, double wy, double wz) =>
+        inSeparateSpace()
+            ? new Vector3((float)wx, (float)wy, (float)wz)
+            : frame.ToLocal(wx, wy, wz);
+
+    private void IndexContainerSquare(TrackedContainer entry)
+    {
+        (int sx, int sz) = SquareOf(entry.WorldX, entry.WorldZ);
+        if (!containersBySquare.TryGetValue((sx, sz), out List<string>? list))
+        {
+            list = [];
+            containersBySquare[(sx, sz)] = list;
+        }
+        list.Add(entry.Id);
+    }
+
+    private void RemoveContainerThing(TrackedContainer entry, bool markDirty = true)
+    {
+        containersById.Remove(entry.Id);
+        (int sx, int sz) = SquareOf(entry.WorldX, entry.WorldZ);
+        if (containersBySquare.TryGetValue((sx, sz), out List<string>? list))
+        {
+            list.Remove(entry.Id);
+            if (list.Count == 0) containersBySquare.Remove((sx, sz));
+        }
+
+        things.Remove(entry.Id);
+        if (markDirty) dirty = true;
+    }
+
+    private TrackedContainer? FindNearbyGroundBag(double wx, double wy, double wz, float radiusMetres, bool ephemeral)
+    {
+        (int cx, int cz) = SquareOf(wx, wz);
+        double radiusSq = (double)radiusMetres * radiusMetres;
+        for (int ox = -1; ox <= 1; ox++)
+        {
+            for (int oz = -1; oz <= 1; oz++)
+            {
+                if (!containersBySquare.TryGetValue((cx + ox, cz + oz), out List<string>? ids)) continue;
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    if (!containersById.TryGetValue(ids[i], out TrackedContainer? candidate)) continue;
+                    if (candidate.Kind != WorldContainerKind.GroundBag || candidate.Ephemeral != ephemeral) continue;
+                    double dx = candidate.WorldX - wx;
+                    double dy = candidate.WorldY - wy;
+                    double dz = candidate.WorldZ - wz;
+                    if ((dx * dx) + (dy * dy) + (dz * dz) <= radiusSq)
+                        return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private void EnforceGroundBagCap()
+    {
+        List<TrackedContainer> bags = [.. containersById.Values.Where(c => c.Kind == WorldContainerKind.GroundBag && !c.Ephemeral)];
+        if (bags.Count < MaxGroundBags) return;
+        TrackedContainer oldest = bags.OrderBy(b => BagSequenceOf(b.Id)).First();
+        RemoveContainerThing(oldest);
+    }
+
+    private void RemoveStaleDoors(DoorKind kind, HashSet<string> expected)
+    {
+        List<string> stale = [.. doorsById.Values.Where(d => d.Kind == kind && !expected.Contains(d.Id)).Select(d => d.Id)];
+        foreach (string id in stale)
+        {
+            doorsById.Remove(id);
+            savedDoorOpen.Remove(id);
+            things.Remove(id);
+            dirty = true;
+        }
+    }
+
+    private void RemoveStalePlacedContainers(HashSet<string> expected)
+    {
+        List<TrackedContainer> stale = [.. containersById.Values.Where(c => c.Kind == WorldContainerKind.PlacedContainer && !expected.Contains(c.Id))];
+        foreach (TrackedContainer entry in stale)
+            RemoveContainerThing(entry);
+    }
+
+    private void ClearRuntimeThings()
+    {
+        foreach (string id in doorsById.Keys.ToArray()) things.Remove(id);
+        foreach (string id in containersById.Keys.ToArray()) things.Remove(id);
+        foreach (string id in dynamicHandlers.Keys.ToArray()) things.Remove(id);
+        doorsById.Clear();
+        containersById.Clear();
+        containersBySquare.Clear();
+        dynamicHandlers.Clear();
+    }
+
+    private List<SavedWorldItem> SnapshotItems(TrackedContainer entry)
+    {
+        Dictionary<int, int> counts = [];
+        foreach (InventoryStack stack in holdings.Store.View(entry.Container.Owner).Stacks)
+        {
+            int code = ItemCatalog.Of(stack.Definition).Code;
+            counts[code] = counts.TryGetValue(code, out int existing) ? existing + (int)stack.Quantity : (int)stack.Quantity;
+        }
+
+        return [.. counts.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key).Select(kv => new SavedWorldItem(kv.Key, kv.Value))];
+    }
+
+    private int TotalItemCount(TrackedContainer entry)
+    {
+        int total = 0;
+        foreach (InventoryStack stack in holdings.Store.View(entry.Container.Owner).Stacks)
+            total += (int)stack.Quantity;
+        return total;
+    }
+
+    private static (int X, int Z) SquareOf(double wx, double wz) =>
+        ((int)Math.Floor(wx / WorldSquareMetres), (int)Math.Floor(wz / WorldSquareMetres));
+
+    private static long BagSequenceOf(string id) =>
+        id.StartsWith("bag:", StringComparison.Ordinal) && long.TryParse(id.AsSpan(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out long seq)
+            ? seq
+            : long.MaxValue;
+
+    private static string DescribeCounts(IReadOnlyList<(CatalogItem Item, int Count)> items) =>
+        string.Join(", ", items.Select(i => $"{i.Count} {i.Item.Name}"));
+
+    private static string ContainerDisplayName(WorldContainerKind kind) => kind switch
+    {
+        WorldContainerKind.PoiCache => "Supply cache",
+        WorldContainerKind.TowerCache => "Ancient cache",
+        WorldContainerKind.PlacedContainer => "Chest",
+        _ => "Ground bag",
+    };
+
+    internal static string PieceDoorId(PlacedPiece piece) =>
+        string.Create(CultureInfo.InvariantCulture, $"door:piece:{piece.X},{piece.Y},{piece.Z},{piece.Turn}");
+
+    internal static string BlockDoorId(VoxelAddress cell) =>
+        string.Create(CultureInfo.InvariantCulture, $"door:block:{cell.X},{cell.Y},{cell.Z}");
+
+    internal static string TowerGateId(int crownIndex) =>
+        string.Create(CultureInfo.InvariantCulture, $"door:tower:{crownIndex}");
+
+    internal static string PoiCacheId(PoiSite site) =>
+        string.Create(CultureInfo.InvariantCulture, $"cache:poi:{site.CellX},{site.CellZ}");
+
+    internal static string TowerCacheId(int crownIndex) =>
+        string.Create(CultureInfo.InvariantCulture, $"cache:tower:{crownIndex}");
+
+    internal static string PlacedContainerId(VoxelAddress cell) =>
+        string.Create(CultureInfo.InvariantCulture, $"container:{cell.X},{cell.Y},{cell.Z}");
+
+    private enum DoorKind : byte
+    {
+        PieceDoor,
+        BlockDoor,
+        TowerGate,
+    }
+
+    private sealed class TrackedDoor(
+        string id,
+        DoorKind kind,
+        double worldX,
+        double worldY,
+        double worldZ,
+        float yawRadians,
+        float width,
+        float height,
+        Openable openable,
+        PlannedUnderground.PlacedTower? tower)
+    {
+        internal string Id { get; } = id;
+        internal DoorKind Kind { get; } = kind;
+        internal double WorldX { get; } = worldX;
+        internal double WorldY { get; } = worldY;
+        internal double WorldZ { get; } = worldZ;
+        internal float YawRadians { get; } = yawRadians;
+        internal float Width { get; } = width;
+        internal float Height { get; } = height;
+        internal Openable Openable { get; } = openable;
+        internal PlannedUnderground.PlacedTower? Tower { get; } = tower;
+    }
+
+    private sealed class TrackedContainer(
+        string id,
+        WorldContainerKind kind,
+        double worldX,
+        double worldY,
+        double worldZ,
+        float yawRadians,
+        bool opened,
+        Container container,
+        bool ephemeral)
+    {
+        internal string Id { get; } = id;
+        internal WorldContainerKind Kind { get; } = kind;
+        internal double WorldX { get; } = worldX;
+        internal double WorldY { get; } = worldY;
+        internal double WorldZ { get; } = worldZ;
+        internal float YawRadians { get; } = yawRadians;
+        internal bool Opened { get; set; } = opened;
+        internal Container Container { get; } = container;
+        internal bool Ephemeral { get; } = ephemeral;
+        internal ulong TowerCacheSeed { get; set; }
+    }
+
+    private sealed class ContainerThingUses(TrackedContainer entry, WorldThingsModule owner) : IOffersUses
+    {
+        public IReadOnlyList<Verb> Verbs { get; } = [TakeVerb, InspectVerb];
+
+        public void Offer(in Asking asking, List<Use> uses)
+        {
+            string name = ContainerDisplayName(entry.Kind);
+            bool unrolledTower = entry.Kind == WorldContainerKind.TowerCache && !entry.Opened && entry.TowerCacheSeed != 0UL;
+            int total = owner.TotalItemCount(entry);
+            if (unrolledTower)
+            {
+                uses.Add(new Use(TakeVerb, $"Open {name.ToLowerInvariant()}"));
+                uses.Add(new Use(InspectVerb, $"Look inside {name.ToLowerInvariant()}"));
+            }
+            else if (total > 0)
+            {
+                string primaryLabel = entry.Kind == WorldContainerKind.GroundBag
+                    ? $"Pick up {name.ToLowerInvariant()} ({total})"
+                    : $"Take from {name.ToLowerInvariant()} ({total})";
+                uses.Add(new Use(TakeVerb, primaryLabel));
+                uses.Add(new Use(InspectVerb, $"Look inside {name.ToLowerInvariant()}"));
+            }
+            else
+            {
+                uses.Add(new Use(InspectVerb, $"{name} (empty)"));
+            }
+        }
+
+        public string? Do(in Asking asking, Verb verb)
+        {
+            if (verb == TakeVerb)
+            {
+                owner.TakeWhatFits(entry, ContainerDisplayName(entry.Kind).ToLowerInvariant());
+                return null;
+            }
+
+            if (verb == InspectVerb)
+            {
+                owner.InspectContainer(entry);
+                return null;
+            }
+
+            return null;
+        }
+    }
+
+    private sealed class DynamicThingHandler(DynamicWorldThing spec, WorldThingsModule owner) : IOffersUses
+    {
+        internal DynamicWorldThing Spec { get; private set; } = spec;
+        public IReadOnlyList<Verb> Verbs { get; } = [UseVerb];
+
+        internal void Update(DynamicWorldThing next) => Spec = next;
+
+        public void Offer(in Asking asking, List<Use> uses)
+        {
+            uses.Add(new Use(UseVerb, Spec.Label) { WhyNot = Spec.Refusal });
+        }
+
+        public string? Do(in Asking asking, Verb verb)
+        {
+            if (verb != UseVerb) return null;
+            string? outcome = Spec.Run();
+            if (!string.IsNullOrEmpty(outcome))
+            {
+                owner.lastOutcome = outcome;
+                owner.onNotice?.Invoke(outcome);
+            }
+
+            return null;
+        }
+    }
+}

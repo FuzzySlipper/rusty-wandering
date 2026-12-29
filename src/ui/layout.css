@@ -318,6 +318,36 @@
   color: var(--accent-bright);
 }
 
+.wy-prompt.is-refused {
+  border-color: var(--border-chrome-subtle);
+  opacity: .84;
+}
+
+.wy-prompt-choices {
+  margin: .25rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+}
+
+.wy-prompt-choice {
+  font-family: var(--font-label);
+  font-size: .8rem;
+  color: var(--ink-chrome-muted);
+}
+
+.wy-prompt-choice.is-chosen {
+  color: var(--ink-chrome-bright);
+  font-weight: 600;
+}
+
+.wy-prompt-choice.is-refused {
+  color: var(--ink-chrome-dim);
+  text-decoration: line-through;
+}
+
 .wy-prompt kbd {
   display: inline-flex;
   align-items: center;

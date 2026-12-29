@@ -80,8 +80,11 @@ internal sealed class Holdings
     /// <summary>Records the latest survival tracks owned by <see cref="SurvivalModule"/> so the next atomic save persists them with goods (#12510).</summary>
     internal void SyncSurvival(SurvivalState current) => survival = current;
 
-    /// <summary>Underlying Rusty Worlds item containers shared with <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
+    /// <summary>Underlying Rusty Worlds item containers shared with <see cref="RustyWorlds.Handling.PackUses"/> and <c>WorldThingsModule</c> (#12730, #13108).</summary>
     internal ItemContainers Containers => containers;
+
+    /// <summary>Underlying Engine <see cref="InventoryStore"/> backing pack, sled, and world containers (#13108).</summary>
+    internal InventoryStore Store => store;
 
     /// <summary>Underlying pack container shared with <see cref="RustyWorlds.Handling.HoldsThings"/> and <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
     internal Container Pack => pack;

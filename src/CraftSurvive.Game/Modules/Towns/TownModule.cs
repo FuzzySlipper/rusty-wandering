@@ -248,6 +248,13 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         return new(true, $"Talking to {Talker(place)}");
     }
 
+    /// <summary>Display name of the keeper keeping <paramref name="place"/> (or role fallback), for unified <c>E</c> prompts (#13108).</summary>
+    internal string KeeperDisplayName(PlacedService place) =>
+        site is null ? content.Services[place.Service].Role : KeeperName?.Invoke(site, place.Service) ?? content.Services[place.Service].Role;
+
+    /// <summary>Local-frame interaction point for <paramref name="place"/> (keeper face or entrance), for unified <c>E</c> prompts (#13108).</summary>
+    internal Vector3 KeeperLocalPosition(PlacedService place) => TalkPoint(place);
+
     /// <summary>"Margot Thibodeau at The Tidewater": the keeper by name (or role fallback) where they keep.</summary>
     private string Talker(PlacedService place) => $"{KeeperName?.Invoke(site!, place.Service) ?? content.Services[place.Service].Role} at {place.Name}";
 

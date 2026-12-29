@@ -681,26 +681,15 @@ export function mountScreens(
       actions.append(assignBtn);
     }
 
-    const requestDiscard = (amount: number): void => {
+    const requestDrop = (amount: number): void => {
       const slot = item.slot;
       const itemId = item.id;
       const count = Math.max(1, Math.min(amount, item.count));
       const all = count >= item.count;
-      const runDiscard = (): void => {
-        claim({ action: 'drop', slot, count, item: itemId });
-        if (all) inspectedSlot = null;
-      };
-      if (confirm) {
-        confirm.ask({
-          message: all
-            ? `Permanently discard ${item.count > 1 ? `all ${count}` : '1'} × ${item.name}? Discarded items cannot be recovered.`
-            : `Permanently discard ${count} of ${item.count} × ${item.name}? Discarded items cannot be recovered.`,
-          accept: all && item.count > 1 ? `Discard all (${count})` : `Discard ${count}`,
-          onAccept: runDiscard,
-        });
-      } else {
-        runDiscard();
-      }
+      // Drops land in a persistent ground bag at your feet and can be picked up again (#13108),
+      // while still naming the expected item id so stale-slot drops are refused cleanly (#12779).
+      claim({ action: 'drop', slot, count, item: itemId });
+      if (all) inspectedSlot = null;
     };
 
     const clearBtn = button('Clear');
@@ -709,25 +698,25 @@ export function mountScreens(
 
     actions.append(moveBtn, splitBtn);
     if (item.count > 1) {
-      const discardOneBtn = button('Discard 1');
-      discardOneBtn.dataset.redrawKey = 'action-discard-one';
-      discardOneBtn.dataset.tooltip = 'Permanently discard 1 item from this stack (asks to confirm).';
-      discardOneBtn.disabled = intents === undefined;
-      discardOneBtn.addEventListener('click', () => requestDiscard(1));
+      const dropOneBtn = button('Drop 1');
+      dropOneBtn.dataset.redrawKey = 'action-drop-one';
+      dropOneBtn.dataset.tooltip = 'Lay 1 item on the ground in a bag you can pick up again.';
+      dropOneBtn.disabled = intents === undefined;
+      dropOneBtn.addEventListener('click', () => requestDrop(1));
 
-      const discardAllBtn = button(`Discard all (${item.count})`);
-      discardAllBtn.dataset.redrawKey = 'action-discard-all';
-      discardAllBtn.dataset.tooltip = 'Permanently discard the entire stack (asks to confirm).';
-      discardAllBtn.disabled = intents === undefined;
-      discardAllBtn.addEventListener('click', () => requestDiscard(item.count));
-      actions.append(discardOneBtn, discardAllBtn);
+      const dropAllBtn = button(`Drop all (${item.count})`);
+      dropAllBtn.dataset.redrawKey = 'action-drop-all';
+      dropAllBtn.dataset.tooltip = 'Lay the entire stack on the ground in a bag you can pick up again.';
+      dropAllBtn.disabled = intents === undefined;
+      dropAllBtn.addEventListener('click', () => requestDrop(item.count));
+      actions.append(dropOneBtn, dropAllBtn);
     } else {
-      const discardBtn = button('Discard');
-      discardBtn.dataset.redrawKey = 'action-discard';
-      discardBtn.dataset.tooltip = 'Permanently discard this item (asks to confirm).';
-      discardBtn.disabled = intents === undefined;
-      discardBtn.addEventListener('click', () => requestDiscard(1));
-      actions.append(discardBtn);
+      const dropBtn = button('Drop');
+      dropBtn.dataset.redrawKey = 'action-drop';
+      dropBtn.dataset.tooltip = 'Lay this item on the ground in a bag you can pick up again.';
+      dropBtn.disabled = intents === undefined;
+      dropBtn.addEventListener('click', () => requestDrop(1));
+      actions.append(dropBtn);
     }
     actions.append(clearBtn);
 
@@ -1278,7 +1267,11 @@ export function mountScreens(
     if (openSeq !== null && openSeq > lastScreenOpenSeq) {
       lastScreenOpenSeq = openSeq;
       const target = latest === null ? null : text(latest, 'screenOpenTarget');
-      if (target !== null && SCREEN_SHORTCUTS.includes(target as ScreenTab) && canTriggerShortcut()) {
+      if (target === 'sled' && canTriggerShortcut()) {
+        packSubView = 'sled';
+        openedViaProjectionAt = performance.now();
+        show('pack');
+      } else if (target !== null && SCREEN_SHORTCUTS.includes(target as ScreenTab) && canTriggerShortcut()) {
         openedViaProjectionAt = performance.now();
         show(target as ScreenTab);
       }

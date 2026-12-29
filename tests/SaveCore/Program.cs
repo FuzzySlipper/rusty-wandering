@@ -16,6 +16,7 @@ using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.World;
@@ -202,6 +203,37 @@ SavedForm[] forms =
             && left.ActiveReloadWeaponCode == right.ActiveReloadWeaponCode
             && left.Firearms.SequenceEqual(right.Firearms),
         seed => new FirearmArmoryCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.WorldThings, new WorldThingsCodec(identity),
+        new WorldThingsSnapshot(
+            NextBagSequence: 14,
+            Doors:
+            [
+                new SavedDoorState("door:block:-4,12,7", true),
+                new SavedDoorState("door:piece:10,64,-8,1", false),
+                new SavedDoorState("door:tower:3", true),
+            ],
+            Containers:
+            [
+                new SavedContainerThing("bag:11", WorldContainerKind.GroundBag, -1240.5, 64.25, 318.75, 0.75f, true,
+                    [new SavedWorldItem(ItemCatalog.Bandage.Code, 2), new SavedWorldItem(ItemCatalog.Torch.Code, 4)]),
+                new SavedContainerThing("cache:poi:12,-9", WorldContainerKind.PoiCache, 512.0, 70.0, -384.0, 0f, true,
+                    [new SavedWorldItem(ItemCatalog.Ration.Code, 3)]),
+                new SavedContainerThing("cache:tower:3", WorldContainerKind.TowerCache, 96.5, 42.0, 224.25, 1.57f, true, []),
+            ]),
+        WorldThingsCodec.RecordBytes,
+        (left, right) => left.NextBagSequence == right.NextBagSequence
+            && left.Doors.SequenceEqual(right.Doors)
+            && left.Containers.Count == right.Containers.Count
+            && left.Containers.Zip(right.Containers).All(pair =>
+                pair.First.Id == pair.Second.Id
+                && pair.First.Kind == pair.Second.Kind
+                && pair.First.WorldX == pair.Second.WorldX
+                && pair.First.WorldY == pair.Second.WorldY
+                && pair.First.WorldZ == pair.Second.WorldZ
+                && pair.First.YawRadians == pair.Second.YawRadians
+                && pair.First.Opened == pair.Second.Opened
+                && pair.First.Items.SequenceEqual(pair.Second.Items)),
+        seed => new WorldThingsCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------

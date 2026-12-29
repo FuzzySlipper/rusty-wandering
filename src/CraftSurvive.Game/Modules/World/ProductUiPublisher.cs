@@ -287,6 +287,24 @@ internal readonly record struct TownServiceUiFacts(string Speaker, string Role, 
 internal readonly record struct ChemistryUiFacts(string Trigrams, string Hexagrams, string Upper, string Lower, string Composed, string Detail,
     string Steps, string Json, string Formulas, string Overlays, string Overlay, string Last);
 
+/// <summary>One choice shown in the unified HUD prompt when holding Use on a multi-use thing (#13108).</summary>
+internal readonly record struct ThingsPromptChoice(string VerbId, string Label, string? Refusal);
+
+/// <summary>
+/// Unified contextual interaction prompt produced directly from <see cref="RustyWorlds.Handling.Pointing"/>
+/// and <see cref="RustyWorlds.Handling.UseKey"/> so prompt words and execution always ask the exact same
+/// question (<c>docs/things.md</c> Rule 1, #13108).
+/// </summary>
+internal sealed record ThingsPromptSnapshot(
+    string ThingId,
+    string Action,
+    string Label,
+    string Detail,
+    string? Refusal,
+    bool ShowingList,
+    IReadOnlyList<ThingsPromptChoice> Choices,
+    int ChosenIndex);
+
 internal readonly record struct WorldMapUiFacts(bool Open, string Seed, int Size, string Sites, string Message, long Generation,
     string Travel, string TravelPhase, string Supplies, string Event, int TravelSpeed,
     bool HasWaypoint = false, double WaypointX = 0, double WaypointZ = 0, string CurrentPlace = "", bool Preparing = false, string Warning = "",
@@ -321,6 +339,7 @@ internal sealed class ProductUiPublisher : IDisposable
     private TownUiFacts? town;
     private SledUiFacts? sled;
     private ChemistryUiFacts? chemistry;
+    private ThingsPromptSnapshot? thingsPrompt;
 
     // Monotonic C#-owned outcome log merged across actions, edit refusals, survival harm, and discoveries (#11785).
     private const int MaximumOutcomeLog = 6;
@@ -389,8 +408,31 @@ internal sealed class ProductUiPublisher : IDisposable
     internal void ResetWorld()
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
-        chemistry = null;
+        chemistry = null; thingsPrompt = null;
         ResetOutcomes();
+    }
+
+    internal void PublishThingsPrompt(ThingsPromptSnapshot? prompt)
+    {
+        if (SameThingsPrompt(thingsPrompt, prompt)) return;
+        thingsPrompt = prompt;
+        Publish();
+    }
+
+    private static bool SameThingsPrompt(ThingsPromptSnapshot? left, ThingsPromptSnapshot? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        if (left.ThingId != right.ThingId || left.Action != right.Action || left.Label != right.Label
+            || left.Detail != right.Detail || left.Refusal != right.Refusal
+            || left.ShowingList != right.ShowingList || left.ChosenIndex != right.ChosenIndex
+            || left.Choices.Count != right.Choices.Count)
+            return false;
+        for (int i = 0; i < left.Choices.Count; i++)
+        {
+            if (left.Choices[i] != right.Choices[i]) return false;
+        }
+        return true;
     }
 
     internal void PublishTown(TownUiFacts facts) { town = facts; Publish(); }
@@ -517,7 +559,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, menu, town,
-                chemistry, outcomeLog)));
+                chemistry, outcomeLog, thingsPrompt)));
     }
 
     public void Dispose()

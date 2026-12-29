@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 
@@ -43,6 +44,8 @@ public sealed partial class CraftSurviveProduct
     internal WanderingOptions ProbeOptions => options;
 
     internal TerrainWorld ProbeTerrain => terrain;
+
+    internal WorldThingsModule ProbeThings => worldThings;
 
     internal ProductStore ProbeStore => store;
 

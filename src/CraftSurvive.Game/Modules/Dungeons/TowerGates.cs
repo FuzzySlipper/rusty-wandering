@@ -81,6 +81,13 @@ internal sealed class TowerGates(Func<PlannedUnderground> underground, Func<Vect
     /// <summary>Notice shown when the player opens an Ancient tower gate from inside (#11308, #12727).</summary>
     internal const string GateOpenedMessage = "The Ancient tower gate grinds open onto the underway.";
 
+    /// <summary>Returns the voxel-clear edits that open <paramref name="tower"/>'s gate shell once unlocked (#13108).</summary>
+    internal IReadOnlyList<TerrainVoxelEdit> GateOpenEdits(PlannedUnderground.PlacedTower tower)
+    {
+        Shell shell = ShellOf(tower);
+        return [.. shell.Cells.Select(c => new TerrainVoxelEdit(c, TerrainConstants.EmptyMaterial))];
+    }
+
     /// <summary>
     /// Attempts to open the tower gate shell containing <paramref name="target"/> via Use (<c>KeyE</c> / controller <c>X</c>).
     /// Returns true if <paramref name="target"/> belongs to a tower gate shell (whether opened or refused);

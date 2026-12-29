@@ -454,6 +454,7 @@ public sealed partial class CraftSurviveProduct
     private void SaveJourney()
     {
         holdings.SaveIfUnsaved();
+        worldThings.SaveIfUnsaved();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();
         autosave?.NoteSaved();

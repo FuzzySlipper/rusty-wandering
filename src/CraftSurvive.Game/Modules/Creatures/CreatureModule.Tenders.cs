@@ -417,17 +417,29 @@ internal sealed partial class CreatureModule
             && TenderRules.Crosses(creature.Position, player, seal.Door));
     }
 
+    /// <summary>Extra dynamic body obstacles (such as shut swinging doors from <c>WorldBarriers</c>, #13108).</summary>
+    internal Func<SpatialSession, ReadOnlyMemory<CharacterObstacle>>? ExtraDoorObstacles { get; set; }
+
     /// <summary>
-    /// The colliders whole seals stand as in a session (#10961): every character's step there meets them, the player's and
-    /// the creatures'.
+    /// The colliders whole seals and shut doors stand as in a session (#10961, #13108): every character's step there meets them,
+    /// the player's and the creatures'.
     /// </summary>
-    internal IReadOnlyList<CharacterObstacle> Barriers(SpatialSession session) =>
-        seals.Count == 0 && !about.Exists(Shut) ? [] : [.. seals.Where(seal => seal.Whole && seal.Space.Session.Equals(session)).Select(seal =>
+    internal IReadOnlyList<CharacterObstacle> Barriers(SpatialSession session)
+    {
+        ReadOnlyMemory<CharacterObstacle> doors = ExtraDoorObstacles?.Invoke(session) ?? ReadOnlyMemory<CharacterObstacle>.Empty;
+        if (seals.Count == 0 && !about.Exists(Shut) && doors.Length == 0) return [];
+        List<CharacterObstacle> result = [];
+        foreach (DoorSeal seal in seals)
         {
+            if (!seal.Whole || !seal.Space.Session.Equals(session)) continue;
             (Vector3 min, Vector3 max) = TenderRules.SealBox(seal.Door);
             Transform pose = new(seal.Space.ToLocal(seal.Door.Floor), Quaternion.Identity, Vector3.One);
-            return new CharacterObstacle(ProductIds.DoorSealObstacleBase + (ulong)seal.Id, pose, min, max, CollisionEnabled: true, Vector3.Zero, Vector3.Zero);
-        }), .. BowerWalls(session)];
+            result.Add(new CharacterObstacle(ProductIds.DoorSealObstacleBase + (ulong)seal.Id, pose, min, max, CollisionEnabled: true, Vector3.Zero, Vector3.Zero));
+        }
+        result.AddRange(BowerWalls(session));
+        for (int i = 0; i < doors.Length; i++) result.Add(doors.Span[i]);
+        return result;
+    }
 
     /// <summary>The navigation cells whole seals close in a space (#10961): each doorway's columns, at its floor, in local cells of this size.</summary>
     internal IReadOnlyList<(long X, long Z, float Floor)> SealedCells(CreatureSpace space, double cell)

@@ -25,7 +25,8 @@ internal static class ProductUiProjection
         GameMenuUiFacts? menu = null,
         TownUiFacts? town = null,
         ChemistryUiFacts? chemistry = null,
-        IReadOnlyList<UiOutcomeEntry>? outcomeLog = null)
+        IReadOnlyList<UiOutcomeEntry>? outcomeLog = null,
+        ThingsPromptSnapshot? thingsPrompt = null)
     {
         UiValueBuilder builder = new();
         List<(string Key, uint Value)> fields = [];
@@ -256,8 +257,8 @@ internal static class ProductUiProjection
 
         fields.Add(("statuses", builder.Array(statusNodes)));
 
-        // Unified C#-owned contextual prompt (#11308, #11785, #12646): dynamic Controls.Label(Use) for last gameplay device.
-        fields.Add(("prompt", BuildPrompt(builder, player, town, dungeon)));
+        // Unified C#-owned contextual prompt (#11308, #11785, #12646, #13108): dynamic Controls.Label(Use) for last gameplay device.
+        fields.Add(("prompt", BuildPrompt(builder, player, town, dungeon, thingsPrompt)));
 
         // Structured Character Sheet & Calendar facts (#11785).
         if (player is not null || conditions is not null || survival is not null || discovery is not null || inventory is not null)
@@ -447,7 +448,12 @@ internal static class ProductUiProjection
             ("undoReason", builder.String(undoReason)));
     }
 
-    private static uint BuildPrompt(UiValueBuilder builder, PlayerUiFacts? player, TownUiFacts? town, DungeonUiFacts? dungeon)
+    private static uint BuildPrompt(
+        UiValueBuilder builder,
+        PlayerUiFacts? player,
+        TownUiFacts? town,
+        DungeonUiFacts? dungeon,
+        ThingsPromptSnapshot? thingsPrompt = null)
     {
         bool townOpen = town is { Open: true };
         if (townOpen) return builder.Null();
@@ -459,6 +465,36 @@ internal static class ProductUiProjection
             ? (usePad.Length > 0 ? usePad : (useKb.Length > 0 ? useKb : "Unbound"))
             : (useKb.Length > 0 ? useKb : (usePad.Length > 0 ? usePad : "Unbound"));
         string deviceName = onController ? "controller" : "keyboard";
+
+        if (thingsPrompt is ThingsPromptSnapshot liveThing)
+        {
+            string refusal = liveThing.Refusal ?? string.Empty;
+            string detail = refusal.Length > 0 ? refusal : liveThing.Detail;
+            List<uint> choiceNodes = new(liveThing.Choices.Count);
+            for (int i = 0; i < liveThing.Choices.Count; i++)
+            {
+                ThingsPromptChoice c = liveThing.Choices[i];
+                choiceNodes.Add(builder.Object(
+                    ("verbId", builder.String(c.VerbId)),
+                    ("label", builder.String(c.Label)),
+                    ("refusal", builder.String(c.Refusal ?? string.Empty))));
+            }
+
+            return builder.Object(
+                ("action", builder.String(liveThing.Action)),
+                ("label", builder.String(liveThing.Label)),
+                ("verb", builder.String(string.Empty)),
+                ("target", builder.String(liveThing.Label)),
+                ("detail", builder.String(detail)),
+                ("refusal", builder.String(refusal)),
+                ("keyboardKey", builder.String(useKb)),
+                ("controllerButton", builder.String(usePad)),
+                ("activeKey", builder.String(activeUse)),
+                ("device", builder.String(deviceName)),
+                ("showingList", builder.Boolean(liveThing.ShowingList)),
+                ("chosenIndex", builder.Number(liveThing.ChosenIndex)),
+                ("choices", builder.Array(choiceNodes)));
+        }
 
         if (town is TownUiFacts visit && !string.IsNullOrEmpty(visit.Prompt))
         {

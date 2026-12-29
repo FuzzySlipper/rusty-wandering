@@ -1,0 +1,229 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Text;
+using CraftSurvive.Game.Modules.World;
+using Rusty.Engine.Persistence;
+
+namespace CraftSurvive.Game.Modules.Things;
+
+/// <summary>
+/// Deterministic fixed-record binary codec for <see cref="WorldThingsSnapshot"/> under
+/// <see cref="SaveManifest.WorldThings"/> (#13108), sealed with <see cref="SaveEnvelope"/>.
+/// </summary>
+internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCodec<WorldThingsSnapshot>
+{
+    private const byte HeaderRecordKind = 0;
+    private const byte DoorRecordKind = 1;
+    private const byte ContainerRecordKind = 2;
+    private const byte ItemRecordKind = 3;
+
+    private const byte FlagDoorOpen = 1 << 0;
+    private const byte FlagContainerOpened = 1 << 0;
+
+    private const int MaximumDoors = 16_384;
+    private const int MaximumContainers = 16_384;
+    private const int MaximumItems = 65_536;
+    private const int MaxDoorIdBytes = 77;
+    private const int MaxContainerIdBytes = 48;
+
+    /// <summary>Every record is 80 bytes fixed width (header, door, container, or container item).</summary>
+    internal const int RecordBytes = 80;
+
+    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + MaximumContainers + MaximumItems, RecordBytes);
+
+    private static SaveKey Key => SaveManifest.WorldThings;
+
+    public void Encode(in WorldThingsSnapshot state, IBufferWriter<byte> destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        destination.Write(Encode(state));
+    }
+
+    internal byte[] Encode(WorldThingsSnapshot state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (state.NextBagSequence < 1)
+            throw new InvalidOperationException("WorldThingsSnapshot.NextBagSequence must be positive.");
+
+        SavedDoorState[] doors = [.. state.Doors.OrderBy(d => d.Id, StringComparer.Ordinal)];
+        SavedContainerThing[] containers = [.. state.Containers.OrderBy(c => c.Id, StringComparer.Ordinal)];
+        int itemRecords = 0;
+        for (int i = 0; i < containers.Length; i++)
+            itemRecords += containers[i].Items.Count(item => item.Count > 0);
+
+        int recordCount = 1 + doors.Length + containers.Length + itemRecords;
+        byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, recordCount);
+        SaveFingerprint fingerprint = SaveFingerprint.Start(identity.Seed);
+        int cursor = SaveEnvelope.HeaderBytes;
+
+        // Record 0: Header
+        Span<byte> header = bytes.AsSpan(cursor, RecordBytes);
+        header[0] = HeaderRecordKind;
+        BinaryPrimitives.WriteInt64LittleEndian(header[8..], state.NextBagSequence);
+        MixRecord(ref fingerprint, header);
+        cursor += RecordBytes;
+
+        // Door records
+        foreach (SavedDoorState door in doors)
+        {
+            byte[] utf8 = EncodeId(door.Id, MaxDoorIdBytes);
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = DoorRecordKind;
+            rec[1] = door.Open ? FlagDoorOpen : (byte)0;
+            rec[2] = (byte)utf8.Length;
+            utf8.CopyTo(rec[3..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
+        // Container records
+        for (int cIdx = 0; cIdx < containers.Length; cIdx++)
+        {
+            SavedContainerThing container = containers[cIdx];
+            if (!double.IsFinite(container.WorldX) || !double.IsFinite(container.WorldY)
+                || !double.IsFinite(container.WorldZ) || !float.IsFinite(container.YawRadians))
+                throw new InvalidOperationException($"World container '{container.Id}' has non-finite coordinates.");
+
+            byte[] utf8 = EncodeId(container.Id, MaxContainerIdBytes);
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = ContainerRecordKind;
+            rec[1] = (byte)container.Kind;
+            rec[2] = container.Opened ? FlagContainerOpened : (byte)0;
+            rec[3] = (byte)utf8.Length;
+            BinaryPrimitives.WriteDoubleLittleEndian(rec[4..], container.WorldX);
+            BinaryPrimitives.WriteDoubleLittleEndian(rec[12..], container.WorldY);
+            BinaryPrimitives.WriteDoubleLittleEndian(rec[20..], container.WorldZ);
+            BinaryPrimitives.WriteSingleLittleEndian(rec[28..], container.YawRadians);
+            utf8.CopyTo(rec[32..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
+        // Container item records (referencing 0-based container index)
+        for (int cIdx = 0; cIdx < containers.Length; cIdx++)
+        {
+            foreach (SavedWorldItem item in containers[cIdx].Items.Where(i => i.Count > 0).OrderBy(i => i.ItemCode))
+            {
+                if (item.ItemCode <= 0 || item.Count <= 0)
+                    throw new InvalidOperationException($"Invalid world item record code={item.ItemCode} count={item.Count}.");
+
+                Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+                rec[0] = ItemRecordKind;
+                BinaryPrimitives.WriteInt32LittleEndian(rec[4..], cIdx);
+                BinaryPrimitives.WriteInt32LittleEndian(rec[8..], item.ItemCode);
+                BinaryPrimitives.WriteInt32LittleEndian(rec[12..], item.Count);
+                MixRecord(ref fingerprint, rec);
+                cursor += RecordBytes;
+            }
+        }
+
+        SaveEnvelope.Seal(bytes, fingerprint.Value);
+        return bytes;
+    }
+
+    public WorldThingsSnapshot Decode(ReadOnlySpan<byte> bytes)
+    {
+        int recordCount = SaveEnvelope.Open(Key, identity, Bounds, bytes);
+        if (recordCount < 1)
+            throw new InvalidOperationException($"{Key.Key} must contain at least a header record.");
+
+        SaveFingerprint fingerprint = SaveFingerprint.Start(identity.Seed);
+        int cursor = SaveEnvelope.HeaderBytes;
+
+        // Record 0: Header
+        ReadOnlySpan<byte> header = bytes.Slice(cursor, RecordBytes);
+        if (header[0] != HeaderRecordKind)
+            throw new InvalidOperationException($"{Key.Key} record 0 must be a header record.");
+        long nextBagSequence = BinaryPrimitives.ReadInt64LittleEndian(header[8..]);
+        if (nextBagSequence < 1)
+            throw new InvalidOperationException($"{Key.Key} next bag sequence {nextBagSequence} is invalid.");
+        MixRecord(ref fingerprint, header);
+        cursor += RecordBytes;
+
+        List<SavedDoorState> doors = [];
+        HashSet<string> seenDoorIds = new(StringComparer.Ordinal);
+        List<(string Id, WorldContainerKind Kind, double X, double Y, double Z, float Yaw, bool Opened, List<SavedWorldItem> Items)> containers = [];
+        HashSet<string> seenContainerIds = new(StringComparer.Ordinal);
+
+        for (int r = 1; r < recordCount; r++)
+        {
+            ReadOnlySpan<byte> rec = bytes.Slice(cursor, RecordBytes);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+
+            byte kind = rec[0];
+            if (kind == DoorRecordKind)
+            {
+                byte flags = rec[1];
+                if ((flags & ~FlagDoorOpen) != 0)
+                    throw new InvalidOperationException($"{Key.Key} door record has unknown flags 0x{flags:X2}.");
+                int idLen = rec[2];
+                if (idLen < 1 || idLen > MaxDoorIdBytes)
+                    throw new InvalidOperationException($"{Key.Key} door id length {idLen} is invalid.");
+                string id = Encoding.UTF8.GetString(rec.Slice(3, idLen));
+                if (!seenDoorIds.Add(id))
+                    throw new InvalidOperationException($"{Key.Key} duplicate door id '{id}'.");
+                doors.Add(new SavedDoorState(id, (flags & FlagDoorOpen) != 0));
+            }
+            else if (kind == ContainerRecordKind)
+            {
+                byte containerKindRaw = rec[1];
+                if (containerKindRaw > (byte)WorldContainerKind.GroundBag)
+                    throw new InvalidOperationException($"{Key.Key} container kind {containerKindRaw} is unknown.");
+                byte flags = rec[2];
+                if ((flags & ~FlagContainerOpened) != 0)
+                    throw new InvalidOperationException($"{Key.Key} container flags 0x{flags:X2} are unknown.");
+                int idLen = rec[3];
+                if (idLen < 1 || idLen > MaxContainerIdBytes)
+                    throw new InvalidOperationException($"{Key.Key} container id length {idLen} is invalid.");
+                double wx = BinaryPrimitives.ReadDoubleLittleEndian(rec[4..]);
+                double wy = BinaryPrimitives.ReadDoubleLittleEndian(rec[12..]);
+                double wz = BinaryPrimitives.ReadDoubleLittleEndian(rec[20..]);
+                float yaw = BinaryPrimitives.ReadSingleLittleEndian(rec[28..]);
+                if (!double.IsFinite(wx) || !double.IsFinite(wy) || !double.IsFinite(wz) || !float.IsFinite(yaw))
+                    throw new InvalidOperationException($"{Key.Key} container coordinates are non-finite.");
+                string id = Encoding.UTF8.GetString(rec.Slice(32, idLen));
+                if (!seenContainerIds.Add(id))
+                    throw new InvalidOperationException($"{Key.Key} duplicate container id '{id}'.");
+                containers.Add((id, (WorldContainerKind)containerKindRaw, wx, wy, wz, yaw, (flags & FlagContainerOpened) != 0, []));
+            }
+            else if (kind == ItemRecordKind)
+            {
+                int cIdx = BinaryPrimitives.ReadInt32LittleEndian(rec[4..]);
+                int code = BinaryPrimitives.ReadInt32LittleEndian(rec[8..]);
+                int count = BinaryPrimitives.ReadInt32LittleEndian(rec[12..]);
+                if (cIdx < 0 || cIdx >= containers.Count || code <= 0 || count <= 0)
+                    throw new InvalidOperationException($"{Key.Key} invalid container item record (cIdx={cIdx}, code={code}, count={count}).");
+                containers[cIdx].Items.Add(new SavedWorldItem(code, count));
+            }
+            else
+            {
+                throw new InvalidOperationException($"{Key.Key} unknown record kind {kind}.");
+            }
+        }
+
+        SaveEnvelope.Verify(Key, bytes, fingerprint.Value);
+
+        List<SavedContainerThing> builtContainers = new(containers.Count);
+        foreach (var entry in containers)
+            builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items));
+
+        return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers);
+    }
+
+    private static byte[] EncodeId(string id, int maxBytes)
+    {
+        if (string.IsNullOrEmpty(id))
+            throw new InvalidOperationException("World thing id must not be empty.");
+        byte[] utf8 = Encoding.UTF8.GetBytes(id);
+        if (utf8.Length > maxBytes)
+            throw new InvalidOperationException($"World thing id '{id}' exceeds {maxBytes} UTF-8 bytes.");
+        return utf8;
+    }
+
+    private static void MixRecord(ref SaveFingerprint fingerprint, ReadOnlySpan<byte> rec)
+    {
+        for (int i = 0; i < RecordBytes; i += sizeof(ulong))
+            fingerprint.Mix(BinaryPrimitives.ReadUInt64LittleEndian(rec.Slice(i, sizeof(ulong))));
+    }
+}

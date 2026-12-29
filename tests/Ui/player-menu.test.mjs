@@ -701,38 +701,24 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       ports.pushProjection(baseState);
       ports.claims.length = 0;
 
-      // Action Bar: Discard requires explicit confirmation; cancel emits nothing, confirm claims discard
+      // Action Bar: Drop lays items into a ground bag without permanent-discard confirmation while naming expected item (#12779, #13108)
       slotBtn(9).click();
-      const discardBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard all'));
-      discardBtn.click();
-      assert.equal(confirm.open(), true, 'Discard opens confirmation modal');
-      confirm.cancel();
-      assert.equal(ports.claims.length, 0, 'cancelling Discard claims nothing');
-
-      discardBtn.click();
-      assert.equal(confirm.open(), true);
-      const acceptDiscard = confirm.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard'));
-      acceptDiscard.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'drop', slot: 9, count: 3, item: 'bandage' });
-      ports.claims.length = 0;
-
-      // Stale discard protection (#12779): if slot 9 changes from Bandage to Ration while the confirmation
-      // dialog is open, confirming must still emit the originally confirmed item id ('bandage') so C# refuses it cleanly.
-      slotBtn(9).click();
-      const staleDiscardBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard all'));
-      staleDiscardBtn.click();
-      assert.equal(confirm.open(), true, 'Stale-slot discard opens confirmation modal');
-      ports.pushProjection({
-        ...baseState,
-        packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|ration|Ration|5|food;10|coat|Oilskin Greatcoat|1|equipment',
-      });
-      const acceptStaleDiscard = confirm.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Discard'));
-      acceptStaleDiscard.click();
+      const dropOneBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Drop 1');
+      assert.ok(dropOneBtn, 'Drop 1 button is present for stack > 1 (#13108)');
+      dropOneBtn.click();
+      assert.equal(confirm.open(), false, 'Drop does not open a permanent-discard confirmation modal (#13108)');
       assert.deepEqual(
         ports.claims.at(-1)?.data,
-        { action: 'drop', slot: 9, count: 3, item: 'bandage' },
-        'confirming discard after slot mutation sends the originally confirmed item id (#12779)',
+        { action: 'drop', slot: 9, count: 1, item: 'bandage' },
+        'Drop 1 sends the expected item id so stale-slot drops refuse cleanly (#12779)',
       );
+      ports.claims.length = 0;
+
+      const dropBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Drop all'));
+      assert.ok(dropBtn, 'Drop all button is present for stack > 1 (#13108)');
+      dropBtn.click();
+      assert.equal(confirm.open(), false, 'Drop all does not open a permanent-discard confirmation modal (#13108)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'drop', slot: 9, count: 3, item: 'bandage' });
       ports.claims.length = 0;
       ports.pushProjection(baseState);
 
@@ -935,6 +921,13 @@ test('Rebinding Radial & screen shortcuts, dynamic Controls Help, and shared Eng
       ports.pushProjection({ menuPaused: 0, menuTitle: 0, worldMapOpen: 0, hotbarSlots: 9, packSlots: 27, hotbarSelected: 0, packItems: '', screenOpenSequence: 1, screenOpenTarget: 'fieldcraft' });
       assert.equal(screens.isOpen(), true, 'C# screenOpenSequence opens requested Fieldcraft screen');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="fieldcraft"]').getAttribute('aria-selected'), 'true');
+      screens.close();
+
+      // C# unified E-on-sled screenOpenTarget='sled' opens Pack directly onto Sled Cargo (#13108).
+      ports.pushProjection({ menuPaused: 0, menuTitle: 0, worldMapOpen: 0, hotbarSlots: 9, packSlots: 27, hotbarSelected: 0, packItems: '', sledNear: 1, sledLoad: 4, sledLimit: 120, sledCargo: 'ration|Ration|2', screenOpenSequence: 2, screenOpenTarget: 'sled' });
+      assert.equal(screens.isOpen(), true, 'C# screenOpenTarget="sled" opens Player Menu');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true', 'screenOpenTarget="sled" selects Pack tab');
+      assert.ok(screens.dialog.textContent.includes('Sled Cargo'), 'screenOpenTarget="sled" switches directly to Sled Cargo sub-view');
       screens.close();
 
       // Clearing Pack's mouse & controller bindings stops both from opening Pack.

@@ -94,16 +94,26 @@ export function readProjectedHotbar(values: Values): readonly ProjectedHotbarEnt
   return out;
 }
 
+export interface ProjectedPromptChoice {
+  readonly verbId: string;
+  readonly label: string;
+  readonly refusal: string;
+}
+
 export interface ProjectedPrompt {
   readonly action: string;
   readonly label: string;
   readonly verb: string;
   readonly target: string;
   readonly detail: string;
+  readonly refusal?: string;
   readonly keyboardKey: string;
   readonly controllerButton: string;
   readonly activeKey?: string;
   readonly device?: 'keyboard' | 'controller';
+  readonly showingList?: boolean;
+  readonly chosenIndex?: number;
+  readonly choices?: readonly ProjectedPromptChoice[];
 }
 
 export interface ProjectedBindOption {
@@ -181,16 +191,35 @@ export function readProjectedPrompt(values: Values): ProjectedPrompt | null {
   const rawDevice = raw['device'];
   const device = rawDevice === 'controller' || rawDevice === 'keyboard' ? rawDevice : undefined;
   const activeKey = typeof raw['activeKey'] === 'string' ? raw['activeKey'] : undefined;
+  const refusal = typeof raw['refusal'] === 'string' && raw['refusal'] !== '' ? raw['refusal'] : undefined;
+  const showingList = raw['showingList'] === true ? true : undefined;
+  const chosenIndex = typeof raw['chosenIndex'] === 'number' && Number.isFinite(raw['chosenIndex']) ? raw['chosenIndex'] : undefined;
+  let choices: ProjectedPromptChoice[] | undefined;
+  if (Array.isArray(raw['choices']) && raw['choices'].length > 0) {
+    choices = [];
+    for (const c of raw['choices']) {
+      if (!isRecord(c) || typeof c['label'] !== 'string') continue;
+      choices.push({
+        verbId: typeof c['verbId'] === 'string' ? c['verbId'] : '',
+        label: c['label'],
+        refusal: typeof c['refusal'] === 'string' ? c['refusal'] : '',
+      });
+    }
+  }
   return {
     action: typeof raw['action'] === 'string' ? raw['action'] : '',
     label,
     verb,
     target,
     detail: typeof raw['detail'] === 'string' ? raw['detail'] : '',
+    ...(refusal !== undefined ? { refusal } : {}),
     keyboardKey: typeof raw['keyboardKey'] === 'string' ? raw['keyboardKey'] : '',
     controllerButton: typeof raw['controllerButton'] === 'string' ? raw['controllerButton'] : '',
     ...(activeKey !== undefined ? { activeKey } : {}),
     ...(device !== undefined ? { device } : {}),
+    ...(showingList !== undefined ? { showingList } : {}),
+    ...(chosenIndex !== undefined ? { chosenIndex } : {}),
+    ...(choices !== undefined && choices.length > 0 ? { choices } : {}),
   };
 }
 

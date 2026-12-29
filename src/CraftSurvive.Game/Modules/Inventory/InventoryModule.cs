@@ -84,6 +84,12 @@ internal sealed class InventoryModule : IProductModule
     /// <summary>Notified when pack, worn gear, sled goods, or survival tracks have unsaved changes under <see cref="AutosaveManaged"/>.</summary>
     internal Action? OnProvisionsChanged { get; set; }
 
+    /// <summary>Lays dropped or overflow items into a real ground bag through <c>WorldThingsModule</c> (#13108).</summary>
+    internal Func<CatalogItem, int, bool>? OnDropToWorld { get; set; }
+
+    /// <summary>Handles a first-visit POI supply cache through <c>WorldThingsModule</c> so overflow stays in the cache (#13108).</summary>
+    internal Func<PoiSite, IReadOnlyList<ItemCount>, string?>? OnPoiCacheDiscovered { get; set; }
+
     /// <summary>Refreshes published inventory facts and raises <see cref="SlotsChanged"/> after an external container edit (e.g. <see cref="RustyWorlds.Handling.PackUses"/>, #12730).</summary>
     internal void NotifyExternalChange(string? outcome = null)
     {
@@ -127,7 +133,14 @@ internal sealed class InventoryModule : IProductModule
             dropped = true;
             if (ItemCatalog.TryFind(drop.ItemId, out CatalogItem item))
             {
-                Take([new ItemCount(item, drop.Quantity)], $"picked up {drop.Quantity} {item.Id}");
+                if (OnDropToWorld is not null)
+                {
+                    TakeWhatFitsOrDrop(item, drop.Quantity);
+                }
+                else
+                {
+                    Take([new ItemCount(item, drop.Quantity)], $"picked up {drop.Quantity} {item.Id}");
+                }
                 cues.Raise(Cue.Pickup);
             }
         }
@@ -140,7 +153,19 @@ internal sealed class InventoryModule : IProductModule
         {
             ItemCount[] cache = SupplyCache.For(seed, site);
             caches++;
-            Take(cache, $"found a cache at the {site.Kind}: {Describe(cache)}");
+            if (OnPoiCacheDiscovered is not null)
+            {
+                string? outcome = OnPoiCacheDiscovered(site, cache);
+                if (!string.IsNullOrEmpty(outcome))
+                {
+                    last = outcome;
+                    RecordPassiveOutcome(outcome, "ok");
+                }
+            }
+            else
+            {
+                Take(cache, $"found a cache at the {site.Kind}: {Describe(cache)}");
+            }
             cues.Raise(Cue.Discovery);
         }
 
@@ -413,9 +438,45 @@ internal sealed class InventoryModule : IProductModule
             return Refuse($"discard refused: {failed}");
         }
 
-        last = $"discarded {amount} {dropping.Item.Id}";
+        if (OnDropToWorld is not null && OnDropToWorld(dropping.Item, amount))
+        {
+            last = $"dropped {amount} {dropping.Item.Id}";
+        }
+        else
+        {
+            last = $"discarded {amount} {dropping.Item.Id}";
+        }
         Publish();
         return last;
+    }
+
+    private void TakeWhatFitsOrDrop(CatalogItem item, int quantity)
+    {
+        if (quantity <= 0) return;
+        int taken = 0;
+        holdings.Change(edit =>
+        {
+            ContainerAddition added = holdings.Add(edit, item, quantity, whenFull: WhenFull.MoveWhatFits);
+            taken = (int)added.Added;
+            return null;
+        });
+        int overflow = quantity - taken;
+        if (overflow > 0)
+            OnDropToWorld?.Invoke(item, overflow);
+
+        string summary = overflow == 0
+            ? $"picked up {taken} {item.Id}"
+            : taken > 0
+                ? $"picked up {taken} {item.Id}; {overflow} left in ground bag"
+                : $"pack full: {overflow} {item.Id} left in ground bag";
+        last = summary;
+        RecordPassiveOutcome(summary, overflow > 0 ? "warn" : "ok");
+    }
+
+    /// <summary>Publishes updated pack contents after an external <see cref="Holdings"/> transfer (e.g. world cache/bag take, #13108).</summary>
+    internal void RefreshAfterExternalTransfer()
+    {
+        Publish();
     }
 
     /// <summary>

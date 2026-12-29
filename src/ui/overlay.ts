@@ -243,7 +243,10 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
   const promptDetail = doc.createElement('small');
   promptDetail.className = 'wy-prompt-detail';
   promptDetail.hidden = true;
-  promptBody.append(promptText, promptDetail);
+  const promptChoices = doc.createElement('ol');
+  promptChoices.className = 'wy-prompt-choices';
+  promptChoices.hidden = true;
+  promptBody.append(promptText, promptDetail, promptChoices);
   prompt.append(promptKey, promptBody);
 
   // Quiet reading-pace outcome feed (bottom-right).
@@ -400,6 +403,22 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
     promptText.textContent = view.label;
     promptDetail.textContent = view.detail;
     promptDetail.hidden = view.detail === '';
+    prompt.classList.toggle('is-refused', projectedPrompt.refusal !== undefined && projectedPrompt.refusal !== '');
+    if (projectedPrompt.showingList && projectedPrompt.choices && projectedPrompt.choices.length > 0) {
+      promptChoices.replaceChildren();
+      const chosen = projectedPrompt.chosenIndex ?? 0;
+      projectedPrompt.choices.forEach((choice, idx) => {
+        const li = doc.createElement('li');
+        li.className = 'wy-prompt-choice';
+        if (idx === chosen) li.classList.add('is-chosen');
+        if (choice.refusal !== '') li.classList.add('is-refused');
+        li.textContent = choice.refusal !== '' ? `${choice.label} — ${choice.refusal}` : choice.label;
+        promptChoices.append(li);
+      });
+      promptChoices.hidden = false;
+    } else {
+      promptChoices.hidden = true;
+    }
     prompt.hidden = false;
   };
 

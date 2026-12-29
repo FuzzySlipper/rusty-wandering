@@ -244,14 +244,18 @@ internal sealed partial class CreatureModule
             && (seals.Count == 0 || !SealedOff(creature, player.WorldFeetPosition));
     }
 
-    /// <summary>Whether nothing of the world stands between two points of a space, both in its own metres.</summary>
+    /// <summary>Extra dynamic sight-blocking colliders (such as shut swinging doors from <c>WorldBarriers</c>, #13108).</summary>
+    internal Func<SpatialSession, ReadOnlyMemory<SpatialEntityCollider>>? ExtraSightColliders { get; set; }
+
+    /// <summary>Whether nothing of the world (or any shut door) stands between two points of a space, both in its own metres.</summary>
     private bool IsOpen(CreatureSpace space, Vector3 from, Vector3 to)
     {
         Vector3 way = to - from;
         float metres = way.Length();
+        ReadOnlyMemory<SpatialEntityCollider> doors = ExtraSightColliders?.Invoke(space.Session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
         return metres < LeastLineMetres || !engine.Spatial.CastRay(new SpatialRaycastRequest(space.Session, from, way / metres, metres,
             new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
-            ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, ReadOnlyMemory<SpatialEntityCollider>.Empty)).Present;
+            ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty, doors)).Present;
     }
 
     /// <summary>Nothing stands between two this near one another.</summary>

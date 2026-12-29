@@ -21,6 +21,7 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.Towns;
@@ -138,6 +139,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>Building with pieces (#9729): what stands, its save, its drawing and its collision.</summary>
     private BuildPieceModule pieces = null!;
 
+    /// <summary>Shared shut-door barriers and character obstacles over <see cref="RustyWorlds.Walking.Barriers"/> (#13108).</summary>
+    private WorldBarriers worldBarriers = null!;
+
+    /// <summary>Unified interactive world things: swinging doors, one-way gates, partial caches, ground drop bags, and <c>E</c> prompts (#13108).</summary>
+    private WorldThingsModule worldThings = null!;
+    private readonly List<DynamicWorldThing> dynamicWorldThings = [];
+
     /// <summary>The light placed lamps give, from a pool of Engine lights.</summary>
     private LampLights lamps = null!;
 
@@ -222,6 +230,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player = new PlayerController(context.Engine, terrain, frame, store, ui, cues, start, playerInput);
         pieces = new BuildPieceModule(context.Engine, context.Content, store, terrain, frame, cues);
         player.Pieces = pieces;
+        worldBarriers = new WorldBarriers(context.Engine.Spatial, () => player.Session, () => terrain.Session, context.Engine.Audio);
         BindBounds();
         sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition), () => terrain.ActiveSession);
         conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui);
@@ -257,6 +266,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         birds = new Modules.Birds.BirdModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
         parties = new Modules.Birds.PartyModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
         player.Barriers = creatures.Barriers;
+        creatures.ExtraSightColliders = worldBarriers.ShutCollidersFor;
+        creatures.ExtraDoorObstacles = worldBarriers.ObstaclesFor;
         wildlife.Seals = creatures.SealFacts;
         creatures.Wildlife = wildlife;
         wildlife.HunterNear = creatures.AdmitHunter;
@@ -286,6 +297,47 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         TowerGates gates = new(() => terrain.Recipe.Underground, () => player.WorldFeetPosition);
         terrain.Unyielding = gates.Unyielding;
         terrain.MaterialHardnessOverride = (cell, slot) => gates.HardnessOverride(cell, slot, terrain.Recipe.Caves);
+        worldThings = new WorldThingsModule(
+            context.Engine,
+            store,
+            terrain.SaveIdentity,
+            holdings,
+            worldBarriers,
+            frame,
+            (x, z) => terrain.GroundAt(x, z),
+            () => player.InSeparateSpace,
+            onInventoryMutated: () =>
+            {
+                inventory.RefreshAfterExternalTransfer();
+                autosave?.Ask(ExpeditionAutosave.Provisions);
+            },
+            onNotice: notice => player.PublishNotice(notice),
+            onTowerGateOpened: placed =>
+            {
+                IReadOnlyList<TerrainVoxelEdit> gateEdits = gates.GateOpenEdits(placed);
+                if (gateEdits.Count > 0)
+                {
+                    terrain.OpenGateShell(gateEdits);
+                    cues.Raise(Cue.Portal);
+                }
+            })
+        {
+            OnRefused = _ => cues.Raise(Cue.Refused),
+        };
+        inventory.OnDropToWorld = (item, count) =>
+        {
+            worldThings.DropToGround(player.WorldFeetPosition, player.YawRadians, player.AimForward, item, count);
+            autosave?.Ask(ExpeditionAutosave.Provisions);
+            return true;
+        };
+        inventory.OnPoiCacheDiscovered = (site, cache) =>
+        {
+            PartialTransferOutcome outcome = worldThings.ReceivePoiCache(site, cache);
+            autosave?.Ask(ExpeditionAutosave.Provisions);
+            return outcome.Summary;
+        };
+        frame.Rebased += OnWorldThingsRebased;
+        player.OnInputCleared += OnPlayerInputClearedForThings;
         player.UseGateHandler = target =>
         {
             if (!gates.TryUseGate(target, out IReadOnlyList<TerrainVoxelEdit> gateEdits, out string gateMessage))
@@ -337,10 +389,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures);
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
             playerStrike, frame, cues,
-            store, terrain.SaveIdentity);
+            store, terrain.SaveIdentity)
+        {
+            ExtraWallColliders = worldBarriers.ShutCollidersFor,
+        };
         ballistics = new BallisticsModule(context.Engine, player, terrain, playerStrike, frame)
         {
             OnActorStruck = combat.RecordBallisticStrike,
+            ExtraWallColliders = worldBarriers.ShutCollidersFor,
         };
         combat.Ballistics = ballistics;
         // Sync equipped gear bonuses (armour, guard, weather protection, main-hand weapon) across modules (#11804).
@@ -355,23 +411,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         };
         player.InteractButtonHandler = combat.TryPressFocusedButton;
         player.TalkHandler = TalkInTown;
-        player.UseDungeonHandler = () =>
-        {
-            long refusedBefore = dungeons.Refused;
-            if (dungeons.CanEnter)
-            {
-                string outcome = dungeons.Enter();
-                if (dungeons.Refused == refusedBefore) cues.Raise(Cue.Portal);
-                return outcome;
-            }
-            if (dungeons.CanLeave)
-            {
-                string outcome = dungeons.Leave();
-                if (dungeons.Refused == refusedBefore) cues.Raise(Cue.Portal);
-                return outcome;
-            }
-            return null;
-        };
+        player.UseDungeonHandler = InvokeDungeonUse;
         player.CombatHud = () => combat.HudSummary;
         player.DebugRoomChanged += OnDebugRoomChanged;
         player.DebugRoomClosing += OnSeparateSpaceClosing;
@@ -383,6 +423,36 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
         actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat, context.Engine, store, terrain.SaveIdentity);
+        player.OnUseKeyCancel = () =>
+        {
+            actions.Unified.UseKey.LetGo();
+            worldThings.LetGo();
+            ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+        };
+        player.OnUseKeyStep = (isDown, elapsed, eyes, forward, gatherOffers) =>
+        {
+            SyncLiveWorldThings();
+            (bool acted, string? outcome) = worldThings.StepUseKey(isDown, elapsed, eyes, forward);
+            if (acted)
+            {
+                if (!string.IsNullOrEmpty(outcome))
+                    player.PublishNotice(outcome);
+            }
+            else if (worldThings.CurrentPrompt is null)
+            {
+                (bool fallbackActed, string? fallbackOutcome) = actions.Unified.UseKey.Update(isDown, elapsed, eyes, forward, gatherOffers);
+                if (fallbackActed && !string.IsNullOrEmpty(fallbackOutcome))
+                    player.PublishNotice(fallbackOutcome);
+            }
+            ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+        };
+        player.UseWorldThingHandler = () =>
+        {
+            SyncLiveWorldThings();
+            (bool handled, string? outcome) = worldThings.UseCurrentFaced(player.LocalEyePosition, player.AimForward);
+            ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+            return (handled, outcome);
+        };
         feedback = new FeedbackModule(cues, new SoundPlayer(context.Engine), new BurstEmitter(context.Engine),
             () => new Surroundings(player.InSeparateSpace, player.HeadSubmerged, WorldClock.Daylight(conditions.Time.DayFraction)),
             player.LocalAhead);
@@ -449,7 +519,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             },
         };
         simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
-        interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting];
+        interactionModules = [discovery, inventory, blast, build, pieces, entityStore, lamps, casting, worldThings];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
         simulationDriver = new SimulationTickDriver(
@@ -535,6 +605,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         bool ok = true;
         ok &= holdings.SaveIfUnsaved();
+        ok &= worldThings.SaveIfUnsaved();
         ok &= player.SaveContinuationNow();
         ok &= conditions.SaveNow();
         ok &= actors.Save();
@@ -646,6 +717,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void OnSeparateSpaceClosing(SpatialSession session)
     {
+        worldThings?.ClearSeparateSpaceThings();
         ballistics?.CancelSession(session);
         powderSmoke?.CancelSessionPendingShots(session);
         indoorSmoke.DisposeSessionPlaces(session);
@@ -705,6 +777,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         List<IOverlay> overlays =
         [
             creatures.LabelsOverlay,
+            worldThings.CreateOverlay(),
             new Overlay(
                 "debug.rooms",
                 "Labels and zone outlines inside artificial debug testing rooms.",
@@ -848,11 +921,196 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void ShiftParticles(System.Numerics.Vector3 offset) => engine.Presentation.ShiftParticles(offset);
 
+    private void OnWorldThingsRebased(System.Numerics.Vector3 _) => worldThings?.OnOriginRebased();
+
+    private void OnPlayerInputClearedForThings()
+    {
+        worldThings?.LetGo();
+        ui.PublishThingsPrompt(null);
+    }
+
+    private string? InvokeDungeonUse()
+    {
+        long refusedBefore = dungeons.Refused;
+        if (dungeons.CanEnter)
+        {
+            string outcome = dungeons.Enter();
+            if (dungeons.Refused == refusedBefore) cues.Raise(Cue.Portal);
+            return outcome;
+        }
+        if (dungeons.CanLeave)
+        {
+            string outcome = dungeons.Leave();
+            if (dungeons.Refused == refusedBefore) cues.Raise(Cue.Portal);
+            return outcome;
+        }
+        return null;
+    }
+
+    private string? ToggleBoatViaUse()
+    {
+        if (player.InSeparateSpace) return null;
+        if (boat.TryToggle(player.LocalPosition, out System.Numerics.Vector3? boardAt))
+        {
+            if (boardAt is System.Numerics.Vector3 at && player.Teleport(at.X, at.Y, at.Z) is null)
+            {
+                boat.TryToggle(player.LocalPosition, out _);
+                return "No room to stand aboard.";
+            }
+            return null;
+        }
+        return "Stand closer to the boat.";
+    }
+
+    private void SyncLiveWorldThings()
+    {
+        if (!worldBuilt) return;
+        worldThings.SyncBuiltStructures(pieces.Set, entities);
+        worldThings.SyncNearbyTowers(terrain.Recipe.Underground, player.WorldFeetPosition);
+
+        dynamicWorldThings.Clear();
+
+        // 1. Debug-room console buttons
+        if (player.ActiveDebugRoom is DebugRoomSession room && room.Blueprint.Buttons.Count > 0)
+        {
+            for (int i = 0; i < room.Blueprint.Buttons.Count; i++)
+            {
+                DebugRoomButton btn = room.Blueprint.Buttons[i];
+                string buttonId = btn.Id;
+                string label = !string.IsNullOrEmpty(btn.Prompt) ? btn.Prompt : $"Press {btn.Label}";
+                dynamicWorldThings.Add(new DynamicWorldThing(
+                    Id: $"roombtn:{buttonId}",
+                    Action: "button",
+                    Label: label,
+                    Detail: btn.Label,
+                    LocalPosition: room.ToSession(btn.Position + (System.Numerics.Vector3.UnitY * 1.18f)),
+                    ReachMetres: 4.5f,
+                    HalfExtents: new System.Numerics.Vector3(0.45f, 0.38f, 0.45f),
+                    Run: () => combat.PressButtonFromCommand(buttonId)));
+            }
+        }
+
+        // 2. Town keepers within range (open world only)
+        if (!player.InSeparateSpace && !town.Open && townPresence?.Site is not null)
+        {
+            System.Numerics.Vector3 eyeLocal = player.LocalEyePosition;
+            foreach (PlacedService place in townPresence.Services)
+            {
+                System.Numerics.Vector3 pos = town.KeeperLocalPosition(place);
+                if (System.Numerics.Vector3.DistanceSquared(eyeLocal, pos) > 12f * 12f) continue;
+                string serviceKey = place.Service;
+                string speaker = town.KeeperDisplayName(place);
+                dynamicWorldThings.Add(new DynamicWorldThing(
+                    Id: $"keeper:{serviceKey}:{place.Id}",
+                    Action: "talk",
+                    Label: $"Talk to {speaker}",
+                    Detail: place.Name,
+                    LocalPosition: pos,
+                    ReachMetres: 3.8f,
+                    HalfExtents: new System.Numerics.Vector3(0.55f, 0.95f, 0.55f),
+                    Run: () =>
+                    {
+                        if (town.Select(serviceKey))
+                        {
+                            OpenedTownTalk();
+                            return null;
+                        }
+                        return TalkInTown() ? null : "Move closer to talk.";
+                    }));
+            }
+        }
+
+        // 3. Expedition boat (board when moored nearby; unaimed fallback to step ashore while seated)
+        if (!player.InSeparateSpace && boat.Boat is Modules.Travel.Boat craft)
+        {
+            if (boat.Seated)
+            {
+                dynamicWorldThings.Add(new DynamicWorldThing(
+                    Id: "boat:party",
+                    Action: "boat",
+                    Label: $"Step ashore from the {craft.Spec.Name}",
+                    Detail: string.Empty,
+                    LocalPosition: player.LocalPosition,
+                    ReachMetres: 4.0f,
+                    HalfExtents: new System.Numerics.Vector3(1.2f, 0.8f, 1.8f),
+                    Run: ToggleBoatViaUse,
+                    UnaimedFallback: true));
+            }
+            else if (System.Numerics.Vector2.Distance(PlayerGround, craft.Position) <= 12f)
+            {
+                double groundY = terrain.GroundAt(craft.Position.X, craft.Position.Y);
+                double waterY = terrain.Recipe.WaterSurfaceAt((long)Math.Floor(craft.Position.X), (long)Math.Floor(craft.Position.Y));
+                double deckY = Math.Max(groundY, waterY) + 0.5d;
+                dynamicWorldThings.Add(new DynamicWorldThing(
+                    Id: "boat:party",
+                    Action: "boat",
+                    Label: $"Board the {craft.Spec.Name}",
+                    Detail: string.Empty,
+                    LocalPosition: frame.ToLocal(craft.Position.X, deckY, craft.Position.Y),
+                    ReachMetres: 4.5f,
+                    HalfExtents: new System.Numerics.Vector3(1.4f, 0.9f, 2.2f),
+                    Run: ToggleBoatViaUse));
+            }
+        }
+
+        // 4. Expedition sled (opens Sled Cargo directly)
+        if (!player.InSeparateSpace && sled.Sled.Within(PlayerGround))
+        {
+            System.Numerics.Vector2 sp = sled.Sled.Position;
+            double sy = terrain.GroundAt(sp.X, sp.Y) + 0.55d;
+            dynamicWorldThings.Add(new DynamicWorldThing(
+                Id: "sled:party",
+                Action: "sled",
+                Label: "Open sled cargo",
+                Detail: FormattableString.Invariant($"{holdings.SledLoad}/{ItemCatalog.SledLimit} load"),
+                LocalPosition: frame.ToLocal(sp.X, sy, sp.Y),
+                ReachMetres: 4.5f,
+                HalfExtents: new System.Numerics.Vector3(0.85f, 0.65f, 1.35f),
+                Run: () =>
+                {
+                    RequestScreenOpen("sled");
+                    return null;
+                }));
+        }
+
+        // 5. Dungeon entrance / exit (unaimed fallback while standing inside trigger radius)
+        if (dungeons.CanEnter && dungeons.ActiveEntranceWorldPosition is System.Numerics.Vector3 entWorld)
+        {
+            dynamicWorldThings.Add(new DynamicWorldThing(
+                Id: "dungeon:enter",
+                Action: "enter",
+                Label: "Enter dungeon",
+                Detail: "A dungeon entrance is here",
+                LocalPosition: frame.ToLocal(entWorld),
+                ReachMetres: (float)DungeonModule.EnterReachMetres,
+                HalfExtents: new System.Numerics.Vector3(1.5f, 1.5f, 1.5f),
+                Run: InvokeDungeonUse,
+                UnaimedFallback: true));
+        }
+        else if (dungeons.CanLeave && dungeons.ActiveExitLocalPosition is System.Numerics.Vector3 exitLocal)
+        {
+            dynamicWorldThings.Add(new DynamicWorldThing(
+                Id: "dungeon:leave",
+                Action: "leave",
+                Label: "Leave dungeon",
+                Detail: "The way out is here",
+                LocalPosition: exitLocal,
+                ReachMetres: (float)DungeonModule.LeaveReachMetres,
+                HalfExtents: new System.Numerics.Vector3(1.2f, 1.4f, 1.2f),
+                Run: InvokeDungeonUse,
+                UnaimedFallback: true));
+        }
+
+        worldThings.SyncDynamicThings(dynamicWorldThings);
+    }
+
     private void DisposeWorld()
     {
         if (!worldBuilt) return;
         worldBuilt = false;
         frame.Rebased -= ShiftParticles;
+        frame.Rebased -= OnWorldThingsRebased;
+        player.OnInputCleared -= OnPlayerInputClearedForThings;
         // Keep DiagnosticSavesSuppressed active while tearing down the old world so a diagnostic fast-forward/step
         // session never flushes its accelerated state through module Dispose() or vehicle Save() calls (#11666).
         store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
@@ -1029,6 +1287,22 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.Debugging.RendererDebugModule(engine, SnapshotIds)));
         RequireRegistration(registrar.Register(new SurvivalDebugModule(() => Owner(survival))));
         RequireRegistration(registrar.Register(new InventoryDebugModule(() => Owner(inventory))));
+        RequireRegistration(registrar.Register(new ThingsDebugModule(
+            readout: () => worldBuilt ? worldThings.Readout() : "no world",
+            near: () => worldBuilt ? worldThings.DescribeNear() : "no world",
+            useThing: (id, verb) => worldBuilt ? worldThings.UseThing(id, verb) : "no world",
+            dropItem: (itemId, count) =>
+            {
+                if (!worldBuilt) return "no world";
+                if (!ItemCatalog.TryFind(itemId, out CatalogItem item))
+                    return $"refused: unknown item '{itemId}'";
+                if (count <= 0) return "refused: count must be positive";
+                SlotContents? held = inventory.Held().FirstOrDefault(s => s.Item == item && s.Count > 0);
+                if (held is SlotContents slot)
+                    return inventory.Drop(slot.Slot, Math.Min(count, slot.Count), item.Id);
+                string bagId = worldThings.DropToGround(player.WorldFeetPosition, player.YawRadians, player.AimForward, item, count);
+                return $"dropped {count} {item.Name} into {bagId}";
+            })));
         RequireRegistration(registrar.Register(new DungeonDebugModule(() => Owner(dungeons))));
         RequireRegistration(registrar.Register(new Modules.Debugging.UpdateTimesDebugModule(() => walkingUpdates)));
         RequireRegistration(registrar.Register(new FeedbackDebugModule(() => Owner(feedback))));
@@ -1350,6 +1624,16 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         using (SnapshotTimingPart.Time())
         {
             creatureStyle.Advance(update.Facts.HostElapsedSeconds);
+            SyncLiveWorldThings();
+            if (!observerCamera.Active)
+            {
+                worldThings.RefreshGaze(player.LocalEyePosition, player.AimForward);
+                ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+            }
+            else
+            {
+                ui.PublishThingsPrompt(null);
+            }
             PublishSled();
             SyncLivePlace();
             PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
@@ -1470,6 +1754,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (worldBuilt)
         {
             frame.Rebased -= ShiftParticles;
+            frame.Rebased -= OnWorldThingsRebased;
+            player.OnInputCleared -= OnPlayerInputClearedForThings;
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
             if (!store.DiagnosticSavesSuppressed && (!OnTitle || (autosave?.IsDue ?? false) || holdings.Unsaved))
                 autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);
@@ -1624,6 +1910,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             Gather("combat", () => combat.AppearanceFacts(showFirstPerson));
             Gather("sled", SledFacts);
             Gather("boat", BoatFacts);
+            Gather("things", () => worldThings.AppearanceFacts());
             AddOverworldFacts(snapshotFacts);
             if (!observerCamera.Schematic) Gather("horizon", () => horizon.Facts);
             Gather("town", TownFacts);
