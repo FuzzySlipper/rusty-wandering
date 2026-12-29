@@ -29,7 +29,8 @@ internal readonly record struct SavedContainerThing(
     double WorldZ,
     float YawRadians,
     bool Opened,
-    IReadOnlyList<SavedWorldItem> Items)
+    IReadOnlyList<SavedWorldItem> Items,
+    bool PendingSettle = false)
 {
     /// <summary>World-square key (128 m squares) used to index ground bags and caches cleanly.</summary>
     internal (int X, int Z) Square(int squareMetres) =>

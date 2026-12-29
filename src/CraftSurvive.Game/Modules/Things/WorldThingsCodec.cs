@@ -19,6 +19,8 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
 
     private const byte FlagDoorOpen = 1 << 0;
     private const byte FlagContainerOpened = 1 << 0;
+    private const byte FlagContainerPendingSettle = 1 << 1;
+    private const byte FlagContainerKnownMask = FlagContainerOpened | FlagContainerPendingSettle;
 
     private const int MaximumDoors = 16_384;
     private const int MaximumContainers = 16_384;
@@ -88,7 +90,10 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
             rec[0] = ContainerRecordKind;
             rec[1] = (byte)container.Kind;
-            rec[2] = container.Opened ? FlagContainerOpened : (byte)0;
+            byte containerFlags = 0;
+            if (container.Opened) containerFlags |= FlagContainerOpened;
+            if (container.PendingSettle) containerFlags |= FlagContainerPendingSettle;
+            rec[2] = containerFlags;
             rec[3] = (byte)utf8.Length;
             BinaryPrimitives.WriteDoubleLittleEndian(rec[4..], container.WorldX);
             BinaryPrimitives.WriteDoubleLittleEndian(rec[12..], container.WorldY);
@@ -142,7 +147,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
 
         List<SavedDoorState> doors = [];
         HashSet<string> seenDoorIds = new(StringComparer.Ordinal);
-        List<(string Id, WorldContainerKind Kind, double X, double Y, double Z, float Yaw, bool Opened, List<SavedWorldItem> Items)> containers = [];
+        List<(string Id, WorldContainerKind Kind, double X, double Y, double Z, float Yaw, bool Opened, bool PendingSettle, List<SavedWorldItem> Items)> containers = [];
         HashSet<string> seenContainerIds = new(StringComparer.Ordinal);
 
         for (int r = 1; r < recordCount; r++)
@@ -171,7 +176,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                 if (containerKindRaw > (byte)WorldContainerKind.GroundBag)
                     throw new InvalidOperationException($"{Key.Key} container kind {containerKindRaw} is unknown.");
                 byte flags = rec[2];
-                if ((flags & ~FlagContainerOpened) != 0)
+                if ((flags & ~FlagContainerKnownMask) != 0)
                     throw new InvalidOperationException($"{Key.Key} container flags 0x{flags:X2} are unknown.");
                 int idLen = rec[3];
                 if (idLen < 1 || idLen > MaxContainerIdBytes)
@@ -185,7 +190,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                 string id = Encoding.UTF8.GetString(rec.Slice(32, idLen));
                 if (!seenContainerIds.Add(id))
                     throw new InvalidOperationException($"{Key.Key} duplicate container id '{id}'.");
-                containers.Add((id, (WorldContainerKind)containerKindRaw, wx, wy, wz, yaw, (flags & FlagContainerOpened) != 0, []));
+                containers.Add((id, (WorldContainerKind)containerKindRaw, wx, wy, wz, yaw, (flags & FlagContainerOpened) != 0, (flags & FlagContainerPendingSettle) != 0, []));
             }
             else if (kind == ItemRecordKind)
             {
@@ -206,7 +211,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
 
         List<SavedContainerThing> builtContainers = new(containers.Count);
         foreach (var entry in containers)
-            builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items));
+            builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items, entry.PendingSettle));
 
         return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers);
     }

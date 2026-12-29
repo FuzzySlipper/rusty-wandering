@@ -141,25 +141,46 @@ internal sealed class WorldBarriers
         return closed;
     }
 
+    private const float SupportSegmentMetres = 32f;
+    private const float SupportSegmentOverlapMetres = 0.05f;
+
     /// <summary>
-    /// Casts straight down in the active <see cref="SpatialSession"/> from <paramref name="fromLocal"/> to locate
-    /// actual standing support beneath roofs, cave ceilings, ledges, or separate-space floors (#13108 R13108-4).
-    /// Returns null when no resident collision lies within <paramref name="maxDistance"/> metres.
+    /// Casts straight down in the active <see cref="SpatialSession"/> from <paramref name="fromLocal"/> in bounded
+    /// segments to locate actual standing support beneath roofs, cave ceilings, deep shafts/cliffs, ledges, or
+    /// separate-space floors (#13108 R13108-4, R13108-8). Returns null when no resident collision lies within
+    /// <paramref name="maxDistance"/> metres.
     /// </summary>
     internal float? CastSupportDown(Vector3 fromLocal, float maxDistance)
     {
         if (maxDistance <= 0f) return null;
         SpatialSession live = currentSession();
-        SpatialHit hit = spatial.CastRay(new SpatialRaycastRequest(
-            live,
-            fromLocal,
-            -Vector3.UnitY,
-            maxDistance,
-            new SpatialQueryFilter(Terrain.TerrainConstants.CollisionGroupAll, Terrain.TerrainConstants.CollisionMaskAll),
-            ShutCollidersFor(live),
-            ReadOnlyMemory<ulong>.Empty,
-            ReadOnlyMemory<SpatialEntityCollider>.Empty));
-        return hit.Present ? fromLocal.Y - (float)hit.Distance : null;
+        ReadOnlyMemory<SpatialEntityCollider> shutColliders = ShutCollidersFor(live);
+        SpatialQueryFilter filter = new(Terrain.TerrainConstants.CollisionGroupAll, Terrain.TerrainConstants.CollisionMaskAll);
+
+        float searched = 0f;
+        while (searched < maxDistance)
+        {
+            float startOffset = searched > 0f ? MathF.Max(0f, searched - SupportSegmentOverlapMetres) : 0f;
+            float segmentLength = MathF.Min(SupportSegmentMetres, maxDistance - startOffset);
+            if (segmentLength <= 1e-4f) break;
+
+            Vector3 origin = fromLocal - (Vector3.UnitY * startOffset);
+            SpatialHit hit = spatial.CastRay(new SpatialRaycastRequest(
+                live,
+                origin,
+                -Vector3.UnitY,
+                segmentLength,
+                filter,
+                shutColliders,
+                ReadOnlyMemory<ulong>.Empty,
+                ReadOnlyMemory<SpatialEntityCollider>.Empty));
+            if (hit.Present)
+                return origin.Y - (float)hit.Distance;
+
+            searched += SupportSegmentMetres;
+        }
+
+        return null;
     }
 
     /// <summary>Whether a wall, floor, or shut door stands between <paramref name="from"/> and <paramref name="to"/> in the active session.</summary>

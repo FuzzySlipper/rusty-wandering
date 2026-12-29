@@ -78,7 +78,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private const float ContainerReachMetres = 3.6f;
     private const float DropHandsHeightMetres = 1.1f;
     private const float DropForwardMetres = 0.7f;
-    private const float DropSupportSearchMetres = 24f;
+    private const float DropSupportSearchMetres = 512f;
     private const float BagMergeMaxVerticalMetres = 1.2f;
     private const float BagMergeTargetLiftMetres = 0.25f;
     private const float PlayerEyeToFeetMetres = 1.62f;
@@ -1115,7 +1115,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             if (entry.Ephemeral) continue;
             List<SavedWorldItem> items = SnapshotItems(entry);
             if (entry.Kind == WorldContainerKind.GroundBag && items.Count == 0) continue;
-            containers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians, entry.Opened, items));
+            containers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians, entry.Opened, items, entry.PendingSettle));
         }
 
         return new WorldThingsSnapshot(nextBagSequence, doors, containers);
@@ -1603,7 +1603,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         foreach (SavedContainerThing container in saved.Containers)
         {
             if (container.Kind == WorldContainerKind.GroundBag && container.Items.Count == 0) continue;
-            CreateContainerThing(
+            TrackedContainer restored = CreateContainerThing(
                 container.Id,
                 container.Kind,
                 container.WorldX,
@@ -1612,6 +1612,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 container.YawRadians,
                 container.Opened,
                 container.Items);
+            restored.PendingSettle = container.PendingSettle;
         }
     }
 
@@ -1679,7 +1680,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             entry.WorldY = separate ? hitY : hitY + frame.Origin.Y;
             entry.PendingSettle = false;
             MoveThingToWorld(entry.Id, separate ? SeparatePlaceName : PlaceName, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians);
-            if (!separate) dirty = true;
+            if (!separate)
+            {
+                dirty = true;
+                SaveNow();
+            }
         }
     }
 

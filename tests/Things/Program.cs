@@ -740,55 +740,113 @@ Check.Section("Ground drops settle on roofed cave floors & ledges, defer until l
     string dir = TempFolder("drop-support");
     try
     {
-        bool separate = false;
-        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
-        using ProductStore store = new(host.Engine);
-        SpatialSession overworld = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
-        SpatialSession dungeon = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
-        VoxelMaterialRules.Apply(host.Engine, overworld);
-        VoxelMaterialRules.Apply(host.Engine, dungeon);
-        WorldFrame frame = new();
-        Holdings holdings = new(host.Engine, store, identity);
-        holdings.Start();
-        holdings.StartOver();
-        WorldBarriers barriers = new(host.Engine.Spatial, () => separate ? dungeon : overworld, () => overworld, host.Engine.Audio);
-        // Intentionally supply groundAt = 12.0 (overworld surface above the cave roof) to prove DropToGround never uses it!
-        using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, groundAt: (_, _) => 12d, () => separate);
-        things.Start();
+        string persistedDeferredBag;
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            bool separate = false;
+            SpatialSession overworld = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            SpatialSession dungeon = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, overworld);
+            VoxelMaterialRules.Apply(host.Engine, dungeon);
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            holdings.StartOver();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => separate ? dungeon : overworld, () => overworld, host.Engine.Audio);
+            // Intentionally supply groundAt = 12.0 (overworld surface above the cave roof) to prove DropToGround never uses it!
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, groundAt: (_, _) => 12d, () => separate);
+            things.Start();
 
-        // A. Roofed room / cave floor: floor at y=0 (voxels y=-1), solid roof at y=4 (voxels y=4..6).
-        SetBoxVoxels(host.Engine, overworld, -3, 3, -1, -1, -3, 3, TerrainConstants.StoneMaterial);
-        SetBoxVoxels(host.Engine, overworld, -3, 3, 4, 6, -3, 3, TerrainConstants.StoneMaterial);
-        string caveBag = things.DropToGround(new Vector3(0.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Torch, 1);
-        SavedContainerThing caveSaved = things.BuildSnapshot().Containers.Single(c => c.Id == caveBag);
-        Check.That(Math.Abs(caveSaved.WorldY - 0d) < 0.05d,
-            $"drop under solid roof settles on interior floor y=0 rather than surface y=12 (got WorldY={caveSaved.WorldY:F2})");
+            // A. Roofed room / cave floor: floor at y=0 (voxels y=-1), solid roof at y=4 (voxels y=4..6).
+            SetBoxVoxels(host.Engine, overworld, -3, 3, -1, -1, -3, 3, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, overworld, -3, 3, 4, 6, -3, 3, TerrainConstants.StoneMaterial);
+            string caveBag = things.DropToGround(new Vector3(0.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Torch, 1);
+            SavedContainerThing caveSaved = things.BuildSnapshot().Containers.Single(c => c.Id == caveBag);
+            Check.That(Math.Abs(caveSaved.WorldY - 0d) < 0.05d,
+                $"drop under solid roof settles on interior floor y=0 rather than surface y=12 (got WorldY={caveSaved.WorldY:F2})");
 
-        // B. Blocked merge across a shut door within BagMergeRadiusMetres (0.6 m):
-        // Place a shut door at z=-2; drop from z=-1.75 facing +Z (wait: facing wall keeps bag at z=-1.75),
-        // then drop from z=-2.25 facing the shut door (keeps bag at z=-2.25 -> 0.50 m apart across the door!).
-        BuildPieceSet pieces = new();
-        pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
-        things.SyncBuiltStructures(pieces, new BlockEntityIndex());
-        string sideABag = things.DropToGround(new Vector3(0f, 0f, -1.75f), 0f, -Vector3.UnitZ, ItemCatalog.Ration, 1);
-        string sideBBag = things.DropToGround(new Vector3(0f, 0f, -2.25f), MathF.PI, Vector3.UnitZ, ItemCatalog.Ration, 1);
-        Check.That(sideABag != sideBBag, $"drop within 0.5 m across shut door creates a second bag instead of merging ({sideABag} vs {sideBBag})");
+            // B. Blocked merge across a shut door within BagMergeRadiusMetres (0.6 m):
+            // Place a shut door at z=-2; drop from z=-1.75 facing -Z (wall keeps bag at z=-1.75),
+            // then drop from z=-2.25 facing the shut door (keeps bag at z=-2.25 -> 0.50 m apart across the door!).
+            BuildPieceSet pieces = new();
+            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
+            things.SyncBuiltStructures(pieces, new BlockEntityIndex());
+            string sideABag = things.DropToGround(new Vector3(0f, 0f, -1.75f), 0f, -Vector3.UnitZ, ItemCatalog.Ration, 1);
+            string sideBBag = things.DropToGround(new Vector3(0f, 0f, -2.25f), MathF.PI, Vector3.UnitZ, ItemCatalog.Ration, 1);
+            Check.That(sideABag != sideBBag, $"drop within 0.5 m across shut door creates a second bag instead of merging ({sideABag} vs {sideBBag})");
 
-        // C. Deferred settle when no floor is resident yet: drop at x=20 (empty space), then add floor at y=-2 and Update.
-        string deferredBag = things.DropToGround(new Vector3(20.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Cloth, 1);
-        SetBoxVoxels(host.Engine, overworld, 19, 22, -3, -3, -2, 2, TerrainConstants.StoneMaterial);
-        things.Update(MakeStep(1, 0.1d));
-        SavedContainerThing settledDeferred = things.BuildSnapshot().Containers.Single(c => c.Id == deferredBag);
-        Check.That(Math.Abs(settledDeferred.WorldY - (-2d)) < 0.05d,
-            $"deferred drop settles onto floor y=-2 once ground loads (got WorldY={settledDeferred.WorldY:F2})");
+            // C. Deferred settle when no floor is resident yet: drop at x=20 (empty space), then add floor at y=-2 and Update.
+            string deferredBag = things.DropToGround(new Vector3(20.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Cloth, 1);
+            SetBoxVoxels(host.Engine, overworld, 19, 22, -3, -3, -2, 2, TerrainConstants.StoneMaterial);
+            things.Update(MakeStep(1, 0.1d));
+            SavedContainerThing settledDeferred = things.BuildSnapshot().Containers.Single(c => c.Id == deferredBag);
+            Check.That(Math.Abs(settledDeferred.WorldY - (-2d)) < 0.05d,
+                $"deferred drop settles onto floor y=-2 once ground loads (got WorldY={settledDeferred.WorldY:F2})");
 
-        // D. Separate-space ledge drop: player stands at y=0, lower floor at y=-3 lies ahead at z=-1 -> settles to y=-3!
-        separate = true;
-        SetBoxVoxels(host.Engine, dungeon, -2, 2, -4, -4, -3, 0, TerrainConstants.StoneMaterial);
-        string ledgeBag = things.DropToGround(new Vector3(0.5f, 0f, -0.3f), 0f, -Vector3.UnitZ, ItemCatalog.Bandage, 1);
-        Check.That(things.Things.TryGet(ledgeBag, out Usable ledgeUsable), "separate-space ledge bag exists");
-        Check.That(Math.Abs(ledgeUsable.Placed.At.Y - (-3f)) < 0.05f,
-            $"separate-space ledge drop settles onto lower floor y=-3 rather than floating at feet y=0 (got Y={ledgeUsable.Placed.At.Y:F2})");
+            // D. Separate-space ledge drop: player stands at y=0, lower floor at y=-3 lies ahead at z=-1 -> settles to y=-3!
+            separate = true;
+            SetBoxVoxels(host.Engine, dungeon, -2, 2, -4, -4, -3, 0, TerrainConstants.StoneMaterial);
+            string ledgeBag = things.DropToGround(new Vector3(0.5f, 0f, -0.3f), 0f, -Vector3.UnitZ, ItemCatalog.Bandage, 1);
+            Check.That(things.Things.TryGet(ledgeBag, out Usable ledgeUsable), "separate-space ledge bag exists");
+            Check.That(Math.Abs(ledgeUsable.Placed.At.Y - (-3f)) < 0.05f,
+                $"separate-space ledge drop settles onto lower floor y=-3 rather than floating at feet y=0 (got Y={ledgeUsable.Placed.At.Y:F2})");
+
+            // E. R13108-8: Deep resident drop (30 m below feet, beyond the old 24 m probe cap) settles onto floor at y=-30.
+            separate = false;
+            SetBoxVoxels(host.Engine, overworld, 29, 32, -31, -31, -2, 2, TerrainConstants.StoneMaterial);
+            string deepBag = things.DropToGround(new Vector3(30.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Oil, 1);
+            SavedContainerThing deepSaved = things.BuildSnapshot().Containers.Single(c => c.Id == deepBag);
+            Check.That(Math.Abs(deepSaved.WorldY - (-30d)) < 0.05d,
+                $"deep 30 m resident drop settles onto floor y=-30 (got WorldY={deepSaved.WorldY:F2})");
+            Check.That(!deepSaved.PendingSettle, "deep settled drop is no longer PendingSettle");
+
+            // F. R13108-8: Unloaded drop persists PendingSettle across save/reload and settles once deep floor loads later.
+            persistedDeferredBag = things.DropToGround(new Vector3(40.5f, 0f, 0.5f), 0f, -Vector3.UnitZ, ItemCatalog.Hide, 1);
+            SavedContainerThing beforeReload = things.BuildSnapshot().Containers.Single(c => c.Id == persistedDeferredBag);
+            Check.That(beforeReload.PendingSettle, "unloaded ground drop marks PendingSettle=true in snapshot");
+        }
+
+        // Reload #1: verify PendingSettle survived WorldThingsCodec before floor loads, then load deep floor at y=-30 and settle.
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession overworld2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host2.Engine, overworld2);
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => overworld2, () => overworld2, host2.Engine.Audio);
+            using WorldThingsModule reloadedThings = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, groundAt: (_, _) => 12d, () => false);
+            reloadedThings.Start();
+
+            SavedContainerThing afterReload = reloadedThings.BuildSnapshot().Containers.Single(c => c.Id == persistedDeferredBag);
+            Check.That(afterReload.PendingSettle, "PendingSettle survives WorldThingsCodec save/reload before floor loads");
+            SetBoxVoxels(host2.Engine, overworld2, 39, 42, -31, -31, -2, 2, TerrainConstants.StoneMaterial);
+            reloadedThings.Update(MakeStep(2, 0.1d));
+            SavedContainerThing afterDeepSettle = reloadedThings.BuildSnapshot().Containers.Single(c => c.Id == persistedDeferredBag);
+            Check.That(!afterDeepSettle.PendingSettle, "reloaded deferred drop clears PendingSettle once deep floor loads");
+            Check.That(Math.Abs(afterDeepSettle.WorldY - (-30d)) < 0.05d,
+                $"reloaded deferred drop settles onto deep floor y=-30 (got WorldY={afterDeepSettle.WorldY:F2})");
+        }
+
+        // Reload #2: verify the newly settled WorldY=-30 and PendingSettle=false were saved cleanly.
+        using (EngineTestHost host3 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store3 = new(host3.Engine))
+        {
+            SpatialSession overworld3 = host3.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host3.Engine, overworld3);
+            WorldFrame frame3 = new();
+            Holdings holdings3 = new(host3.Engine, store3, identity);
+            holdings3.Start();
+            WorldBarriers barriers3 = new(host3.Engine.Spatial, () => overworld3, () => overworld3, host3.Engine.Audio);
+            using WorldThingsModule settledReload = new(host3.Engine, store3, identity, holdings3, barriers3, frame3, groundAt: (_, _) => 12d, () => false);
+            settledReload.Start();
+
+            SavedContainerThing settledReloaded = settledReload.BuildSnapshot().Containers.Single(c => c.Id == persistedDeferredBag);
+            Check.That(!settledReloaded.PendingSettle && Math.Abs(settledReloaded.WorldY - (-30d)) < 0.05d,
+                $"settled WorldY=-30 and PendingSettle=false persist on subsequent reload (got WorldY={settledReloaded.WorldY:F2}, PendingSettle={settledReloaded.PendingSettle})");
+        }
     }
     finally { Directory.Delete(dir, true); }
 });
