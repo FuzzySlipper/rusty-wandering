@@ -1,0 +1,87 @@
+{
+  "source": "Parahuman Character Study and external body kernel, Studio 8508633. Fully dressed authoring examples. No entries in the approved adult library or world generator.",
+  "comparison": "Controls.png compares a uniformly scaled short and slight adult against the general fitted frame controls. Faces.png adds a separate lower-face and paint study. The final dressed fittings use the third treatment. Samples share two starting heads, with two extra examples at the youngest setting.",
+  "method": "Heights are chosen comparison points. Each age recipe has its own rest skeleton and settled garment cut. The animation uses the existing walk rotations and timing, with local translations refitted and the pelvis grounded on the boot sole at each key. Core GLBs omit the optional anisotropy and specular extensions on the hair.",
+  "models": [
+    {
+      "key": "try-m-6-8",
+      "ageBand": "6-8",
+      "identity": "Trey",
+      "sourceFrame": "m_srt_unw",
+      "targetCm": 124,
+      "heads": 5.9,
+      "eyeToChinMm": 90.2,
+      "joints": 125
+    },
+    {
+      "key": "alt-m-6-8",
+      "ageBand": "6-8",
+      "identity": "Mateo",
+      "sourceFrame": "m_srt_unw",
+      "targetCm": 124,
+      "heads": 5.96,
+      "eyeToChinMm": 89.7,
+      "joints": 125
+    },
+    {
+      "key": "try-m-9-12",
+      "ageBand": "9-12",
+      "identity": "Trey",
+      "sourceFrame": "m_srt_unw",
+      "targetCm": 142,
+      "heads": 6.22,
+      "eyeToChinMm": 102.8,
+      "joints": 125
+    },
+    {
+      "key": "try-m-13-15",
+      "ageBand": "13-15",
+      "identity": "Trey",
+      "sourceFrame": "m_srt_unw",
+      "targetCm": 160,
+      "heads": 6.63,
+      "eyeToChinMm": 114.6,
+      "joints": 125
+    },
+    {
+      "key": "try-f-6-8",
+      "ageBand": "6-8",
+      "identity": "Vivian",
+      "sourceFrame": "f_srt_unw",
+      "targetCm": 124,
+      "heads": 6.03,
+      "eyeToChinMm": 85.4,
+      "joints": 125
+    },
+    {
+      "key": "alt-f-6-8",
+      "ageBand": "6-8",
+      "identity": "Aera",
+      "sourceFrame": "f_srt_unw",
+      "targetCm": 124,
+      "heads": 6.22,
+      "eyeToChinMm": 88.1,
+      "joints": 125
+    },
+    {
+      "key": "try-f-9-12",
+      "ageBand": "9-12",
+      "identity": "Vivian",
+      "sourceFrame": "f_srt_unw",
+      "targetCm": 142,
+      "heads": 6.36,
+      "eyeToChinMm": 97.6,
+      "joints": 125
+    },
+    {
+      "key": "try-f-13-15",
+      "ageBand": "13-15",
+      "identity": "Vivian",
+      "sourceFrame": "f_srt_unw",
+      "targetCm": 160,
+      "heads": 6.77,
+      "eyeToChinMm": 109.1,
+      "joints": 125
+    }
+  ]
+}

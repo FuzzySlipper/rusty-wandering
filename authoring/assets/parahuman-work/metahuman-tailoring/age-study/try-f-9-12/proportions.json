@@ -1,0 +1,23 @@
+{
+  "frame.height": 1.42,
+  "frame.headSize": 1.091,
+  "frame.legLength": 0.934,
+  "frame.torsoLength": 1.01,
+  "frame.armLength": 0.928,
+  "frame.neckLength": 0.901,
+  "body.shoulderWidth": 0.909,
+  "body.hipWidth": 0.932,
+  "body.chestWidth": 0.961,
+  "body.waistWidth": 1.036,
+  "body.age": 0.239,
+  "body.muscle": 0.342,
+  "body.proportions": 0.327,
+  "body.handSize": 0.964,
+  "body.footSize": 0.968,
+  "head.maturity": 0.131,
+  "head.fullness": 0.533,
+  "head.jawWidth": 0.978,
+  "head.chin": 0.938,
+  "head.brow": 0.316,
+  "lowerFace": 0.079
+}

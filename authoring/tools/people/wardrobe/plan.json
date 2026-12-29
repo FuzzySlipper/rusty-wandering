@@ -4,7 +4,13 @@
       ["Builds at one scale", "parahuman-work/metahuman-tailoring/body-study/Builds.png"],
       ["Profiles", "parahuman-work/metahuman-tailoring/body-study/Profiles.png"],
       ["Height range", "parahuman-work/metahuman-tailoring/body-study/Height.png"],
-      ["Town and country", "parahuman-work/metahuman-tailoring/body-study/Casting.png"]
+      ["Town and country", "parahuman-work/metahuman-tailoring/body-study/Casting.png"],
+      ["Age study · three bands", "parahuman-work/metahuman-tailoring/age-study/Ages.png"],
+      ["Scaled adults and frame controls", "parahuman-work/metahuman-tailoring/age-study/Controls.png"],
+      ["Face adjustments", "parahuman-work/metahuman-tailoring/age-study/Faces.png"],
+      ["Side views", "parahuman-work/metahuman-tailoring/age-study/Profiles.png"],
+      ["Four younger faces", "parahuman-work/metahuman-tailoring/age-study/Youngest.png"],
+      ["Walking at three heights", "parahuman-work/metahuman-tailoring/age-study/Walking.mp4"]
     ],
     "frames": {
       "m_med_nrw": { "gender": "male", "centreCm": 175, "statureM": 1.7404140800237657 },

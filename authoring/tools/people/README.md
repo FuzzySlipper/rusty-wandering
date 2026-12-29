@@ -116,6 +116,34 @@ Use `craft.people.fit hugh/flannel/madder@green~m-stout:175 butcher` to
 preview a specific approved build and height. Without the suffix the
 wearer keeps the seeded choices for that frame.
 
+### Age study
+
+Use the comparison links in **Wardrobe → Bodies**. These are authoring
+examples outside the adult approvals and resident generator. The inputs
+live in `parahuman-work/metahuman-tailoring/age-study` under the authoring
+asset root. `study.json` lists the keys. Each folder pairs the Studio
+character and outfit with a separate `proportions.json`.
+
+The Character Study export alone does not read that third file.
+`age-study/fit.mjs` passes the joined surface and bind joints through
+Parahuman's existing external body kernel before hair, cloth and paint.
+The transform includes the eye and dental points. Set `lowerFace` to
+zero to leave out the additional eye-to-chin adjustment. The numbers are
+art controls for these examples, not population measurements.
+
+After restoring the authoring assets, extract the study's `Preparation.zip`
+into an empty working directory and run
+`bash prepare.sh /absolute/game /absolute/asset-studio try-f-6-8`.
+Omit the last argument to bake all entries. Use Studio's prepared MetaHuman
+data and a WebGPU host with the Wardrobe Playwright driver. The worker uses
+the scene export and brush pass from the tailoring studies. Run it through
+the supplied launcher so bundled tools stay in library mode.
+
+The resulting clothed GLBs contain idle, walk and conversation clips.
+`age-study/ground.mjs` adjusts the walk's pelvis translation using the
+skinned boot soles. The cycle timing stays the same across builds for
+comparison. These GLBs are inspection assets and have no spawn weights.
+
 ### Named characters
 
 **Wardrobe → Notables** (`/notables`) pairs each signature outfit with its

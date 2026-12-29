@@ -1,0 +1,110 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.top": "shirt",
+    "outfit.neckline": "crew",
+    "outfit.neckDepth": 0.008,
+    "outfit.neckWidth": 0.003,
+    "outfit.hemLength": -0.055,
+    "outfit.sleeveLength": 0.68,
+    "outfit.bottom": "trousers",
+    "outfit.cloak": "none",
+    "outfit.armor": "none",
+    "outfit.belt": "none",
+    "outfit.shoes": "laced-boots",
+    "outfit.topColor": "#6c90a2",
+    "outfit.bottomColor": "#977449",
+    "outfit.cloakColor": "#d4c7ad",
+    "outfit.shoeColor": "#513527",
+    "outfit.accentColor": "#41291d",
+    "outfit.fit": 0.5,
+    "outfit.fullness": 0.9,
+    "style.skinTone": "#bd815f",
+    "style.eyeColor": "#534632",
+    "style.hairStyle": "short",
+    "style.hairColor": "#452921",
+    "style.facialHair": "none",
+    "outfit.waistcoat": "none",
+    "outfit.waistcoatColor": "#75392a",
+    "outfit.waistcoatLapels": "notched",
+    "outfit.waistcoatButtons": "brass",
+    "outfit.pockets": "none",
+    "outfit.clothThickness": 3.5,
+    "outfit.trouserLegs": "over",
+    "style.hairVolume": 0.47,
+    "style.hairWave": 0.29,
+    "outfit.hemFlare": 0.026,
+    "style.hairPart": "style",
+    "style.hairRecede": 0.07,
+    "style.hairLength": 0.3
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 532,
+    "dials": {
+      "contrast": 0.91,
+      "form": 0.51,
+      "breaks": 0.63,
+      "flush": 1.12,
+      "sallow": 0.49,
+      "veins": 0.35,
+      "freckles": 0.38,
+      "age": 0,
+      "eyes": 0.8,
+      "brows": 0.79,
+      "stubble": 0,
+      "folds": 1.14,
+      "wear": 0.44,
+      "dirt": 0.14
+    },
+    "garments": {
+      "top": {
+        "print": {
+          "motif": "tweed",
+          "size": 17,
+          "color": "#628093",
+          "second": "#8295a1"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "neck"
+            ],
+            "width": 22,
+            "inset": 0,
+            "color": "#3a5264",
+            "second": "#c7bea3"
+          },
+          {
+            "motif": "lines",
+            "edges": [
+              "cuff"
+            ],
+            "width": 26,
+            "inset": 7,
+            "color": "#2b5066",
+            "second": "#ece1bd"
+          }
+        ]
+      },
+      "bottom": {
+        "print": {
+          "motif": "ticking",
+          "size": 23,
+          "color": "#786245",
+          "second": "#806646"
+        }
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "cotton",
+    "looseness": 0.85,
+    "layerClearanceMm": 7
+  }
+}
