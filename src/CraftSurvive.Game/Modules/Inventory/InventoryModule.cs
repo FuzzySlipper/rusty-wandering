@@ -461,19 +461,21 @@ internal sealed class InventoryModule : IProductModule
             return Refuse(DiscardSlotChangedRefusal);
         }
 
-        int amount = count <= 0 ? dropping.Count : Math.Min(count, dropping.Count);
         StackPlace dropPlace = new(holdings.Pack.Owner, InventorySlots.Stack(slot));
         Mark dropMark = holdings.Marks.Of(dropPlace);
+        if (dropMark != Mark.None)
+        {
+            // Ground bags do not persist per-stack ownership marks; refuse marked drops before mutating the pack (#13113 R13113-4).
+            return Refuse("drop refused: you cannot drop goods that aren't yours");
+        }
+
+        int amount = count <= 0 ? dropping.Count : Math.Min(count, dropping.Count);
         if (Apply([new SlotChange(slot, dropping.Item, amount)], []) is string failed)
         {
             return Refuse($"discard refused: {failed}");
         }
 
-        if (!Held().Any(s => s.Slot == slot && s.Count > 0))
-            holdings.Marks.Set(dropPlace, Mark.None);
-
-        // Do not spawn an unmarked persistent ground bag for goods marked not yours (#13113 R13113-2).
-        if (dropMark == Mark.None && OnDropToWorld is not null && OnDropToWorld(dropping.Item, amount))
+        if (OnDropToWorld is not null && OnDropToWorld(dropping.Item, amount))
         {
             last = $"dropped {amount} {dropping.Item.Id}";
         }

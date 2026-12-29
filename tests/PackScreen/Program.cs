@@ -680,6 +680,22 @@ host.Call(engine =>
             && holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count) == 2,
             "11.13 Both stacks remain intact and unmerged after mixed-owner refusal (R13113-3)");
 
+        // R13113-4: Choosing Drop in Pack on a marked stolen stack refuses without losing quantity or mark!
+        NavigatePackCursorTo(stolenSlotNow);
+        int bagsBeforeMarkedDrop = worldThings.BuildSnapshot().Containers.Count(c => c.Kind == WorldContainerKind.GroundBag);
+        for (int cycle = 0; cycle < 4 && screen.Search.Offered.Count > 0 && screen.Search.Offered[screen.Search.Doing].Verb != WanderingPackScreen.DropVerb; cycle++)
+            screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "another", Count: 1));
+        Check(screen.Search.Offered.Count > 0 && screen.Search.Offered[screen.Search.Doing].Verb == WanderingPackScreen.DropVerb,
+            "11.13b Selected verb on stolen bandage slot is Drop (R13113-4)");
+        string? dropMarkedRefusal = screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+        Check(dropMarkedRefusal is not null && dropMarkedRefusal.Contains("not yours", StringComparison.OrdinalIgnoreCase) || dropMarkedRefusal is not null && dropMarkedRefusal.Contains("aren't yours", StringComparison.OrdinalIgnoreCase),
+            $"11.13c Pack Drop refuses marked stolen stack ({dropMarkedRefusal ?? "none"}, R13113-4)");
+        Check(holdings.Held().Any(s => s.Slot == stolenSlotNow && s.Item == ItemCatalog.Bandage && s.Count == 2)
+            && trade.IsPackSlotNotYours(stolenSlotNow),
+            "11.13d Refused marked Pack Drop leaves pack quantity (2) and ownership mark untouched (R13113-4)");
+        Check(worldThings.BuildSnapshot().Containers.Count(c => c.Kind == WorldContainerKind.GroundBag) == bagsBeforeMarkedDrop,
+            "11.13e Refused marked Pack Drop spawns no unmarked ground bag (R13113-4)");
+
         // R13113-2a & R13113-2b: Stow stolen bandages on sled AND steal+equip wearable Hat -> SaveIfUnsaved -> reload -> take from sled & unequip -> BOTH remain unsellable!
         string stowMsg = inventory.TransferSlotToSled(stolenSlotNow, ItemCatalog.Bandage, 2, out int stowedCount);
         Check(stowedCount == 2, $"11.14 TransferSlotToSled stowed 2 stolen bandages ({stowMsg}, R13113-2)");
