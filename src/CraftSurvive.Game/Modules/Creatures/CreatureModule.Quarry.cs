@@ -290,7 +290,8 @@ internal sealed partial class CreatureModule
                 {
                     foe.HurtBy = striker.Who;
                     return actors.Harm.Hurt(foe.Who, new Blow(damage, BiteBlow, striker.Who)).Died;
-                }));
+                },
+                DefenderActorId: foe.Who));
             if (!res.Landed)
             {
                 cues.RaiseAt(Cue.FightMiss, at);
@@ -299,7 +300,16 @@ internal sealed partial class CreatureModule
             }
             cues.RaiseAt(res.Died ? Cue.FightKill : Cue.FightBite, at);
             lastEvent = res.Died ? $"{whom} killed {whose}" : string.Create(CultureInfo.InvariantCulture, $"{whom} bit {whose} for {res.Damage} ({foe.HealthLeft}/{foe.MostHealth})");
-            if (!res.Died) Struck(foe, strikerPos, flinches: foe.Hunter.BiteSeconds <= 0);
+            if (!res.Died)
+            {
+                if (res.DefenderReaction == HitDoes.Stagger)
+                {
+                    // Critical / heavy creature-on-creature stagger cancels any pending bite on the defender (#13109 R13109-2).
+                    HunterRules.CancelBite(foe.Hunter);
+                    foe.Hunter.HurtSeconds = Math.Max(foe.Hunter.HurtSeconds, WanderingFighting.DefaultCreatureReels.Staggers);
+                }
+                Struck(foe, strikerPos, flinches: foe.Hunter.BiteSeconds <= 0);
+            }
             return;
         }
 

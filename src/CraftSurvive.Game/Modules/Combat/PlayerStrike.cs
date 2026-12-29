@@ -9,6 +9,33 @@ using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
+/// <summary>
+/// Per-actor combat target metadata attached alongside <see cref="Strikable"/> on creatures, wildlife, and townsfolk
+/// so live <see cref="Strikes"/> melee swings resolve Wandering's attack roll, bystander rules, cues, stagger-cancel,
+/// and knockback once through <see cref="Harm.Hurt"/> (#13109 R13109-1).
+/// </summary>
+internal sealed class RosterCombatTarget
+{
+    internal required string Name { get; init; }
+    internal required DefenceProfile Defence { get; init; }
+    internal required ReelValues Reels { get; init; }
+    internal bool IsBystander { get; init; }
+    internal int? CreatureId { get; init; }
+    internal Action<ActorId>? BeforeHarm { get; init; }
+    internal required Func<WeaponDefinition, Vector3, int, bool, bool, HitDoes, Vector3, string> AfterHarm { get; init; }
+    internal required Func<string> OnMissed { get; init; }
+}
+
+/// <summary>Non-roster world breakable (e.g. mender doorway seal or shut bower membrane) exposed to <see cref="Strikes"/> (#13109).</summary>
+internal readonly record struct RosterBreakable(ulong Id, Vector3 Low, Vector3 High, Func<StrikeTaken> Hit);
+
+/// <summary>Optional extension implemented by world breakable owners (such as <c>CreatureModule</c>) to expose breakables to live <see cref="Strikes"/>.</summary>
+internal interface IRosterBreakables
+{
+    void CollectBreakables(Vector3 playerFeet, List<RosterBreakable> into);
+    bool IsShutBowerHolding(ActorId who, Vector3 playerFeet);
+}
+
 /// <summary>What one swing or shot came to so far: how many it struck, killed or cut through, and missed, and that in words.</summary>
 internal readonly record struct StrikeResult(int Hits, int Kills, int Missed, string Summary)
 {
@@ -16,16 +43,144 @@ internal readonly record struct StrikeResult(int Hits, int Kills, int Missed, st
 }
 
 /// <summary>
-/// The player's one blow (#12607): it asks everyone who is here how it finds them, and what else can be struck there, has
-/// <see cref="StrikeRules"/> choose, and draws a roll for each it falls on. What the blow does to them is theirs to say.
+/// The player's one blow (#12607): implements <see cref="ILiveMeleeSink"/> so live roster melee runs
+/// through <see cref="Strikes"/> (<c>#13109 R13109-1</c>), while preserving swept target gathering for
+/// <c>#12145</c> physical ballistics and headless/debug strike paths.
 /// </summary>
-internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActors actors, IStrikable things)
+internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActors actors, IStrikable things) : ILiveMeleeSink
 {
     private readonly List<StrikeTarget> targets = [];
+    private readonly List<RosterBreakable> breakableScratch = [];
+    private readonly Dictionary<ulong, Func<StrikeTaken>> liveBreakables = [];
     private long rolls;
 
     /// <summary>Shared Rusty Worlds fighting road (<see cref="WanderingFighting"/>) wired by <see cref="CombatModule"/> (#13109).</summary>
     internal WanderingFighting? Fighting { get; set; }
+
+    /// <summary>Callback invoked when live <see cref="Strikes"/> resolves a melee hit, miss, or breakable cut (#13109).</summary>
+    internal Action<StrikeResult>? OnLiveStrikeResult { get; set; }
+
+    // --- ILiveMeleeSink (backing WanderingFighting's live RustyWorlds.Actors.Strikes) ---
+
+    bool ILiveMeleeSink.ShouldSpare(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim, int struckSoFar)
+    {
+        if (striker == met) return true;
+        if (things is IRosterBreakables breakables && breakables.IsShutBowerHolding(met, player.WorldFeetPosition)) return true;
+        if (!actors.Roster.TryGet(met, out Actor? actor)) return true;
+        if (actor.TryGet(out RosterCombatTarget? target) && target.IsBystander)
+        {
+            // #12612 bystander rule: spare townsfolk unless aimed directly at them and nobody else was struck first.
+            if (struckSoFar > 0) return true;
+            Vector3 dir = aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ;
+            StrikeReach reach = new(player.WorldEyePosition, dir, player.WorldFeetPosition);
+            if (!actor.TryGet(out Strikable? strikable) || strikable.Find(reach) is null)
+                return true;
+        }
+        return false;
+    }
+
+    LiveBlowPlan ILiveMeleeSink.PlanBlow(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim)
+    {
+        if (player.Vitals.IsDown || !actors.Roster.TryGet(met, out Actor? actor) || !actor.TryGet(out RosterCombatTarget? target))
+        {
+            return new LiveBlowPlan(
+                Allowed: false,
+                Hit: false,
+                Critical: false,
+                Damage: 0,
+                MissReason: "not-target",
+                MissSummary: string.Empty,
+                TargetReels: WanderingFighting.DefaultCreatureReels);
+        }
+
+        AttackProfile attack = weapon.AttackFor(player.Sheet.Attributes, player.Sheet.Unarmed);
+        int roll = KeyedDraws.AttackRoll(seed, string.Create(CultureInfo.InvariantCulture, $"player:swing:{++rolls}"));
+        AttackOutcome rolled = CombatRules.Resolve(roll, attack, target.Defence);
+        if (!rolled.Hit)
+        {
+            return new LiveBlowPlan(
+                Allowed: true,
+                Hit: false,
+                Critical: false,
+                Damage: 0,
+                MissReason: "missed",
+                MissSummary: target.OnMissed(),
+                TargetReels: target.Reels);
+        }
+
+        target.BeforeHarm?.Invoke(striker);
+        return new LiveBlowPlan(
+            Allowed: true,
+            Hit: true,
+            Critical: rolled.Critical,
+            Damage: rolled.Damage,
+            MissReason: string.Empty,
+            MissSummary: string.Empty,
+            TargetReels: target.Reels);
+    }
+
+    ReelValues ILiveMeleeSink.ReelsFor(ActorId met, Actor actor) =>
+        actor.TryGet(out RosterCombatTarget? target) ? target.Reels : WanderingFighting.DefaultCreatureReels;
+
+    void ILiveMeleeSink.OnActorStruck(
+        ActorId striker,
+        ActorId met,
+        WeaponDefinition weapon,
+        Vector3 aim,
+        in LiveBlowPlan plan,
+        in Impact<BlowAt> impact)
+    {
+        if (!actors.Roster.TryGet(met, out Actor? actor) || !actor.TryGet(out RosterCombatTarget? target))
+            return;
+        int damage = Math.Max(1, (int)Math.Round(impact.Lost));
+        string summary = target.AfterHarm(weapon, aim, damage, plan.Critical, impact.Fells, impact.Does, impact.Moves);
+        OnLiveStrikeResult?.Invoke(new StrikeResult(
+            Hits: 1,
+            Kills: impact.Fells ? 1 : 0,
+            Missed: 0,
+            Summary: summary));
+    }
+
+    void ILiveMeleeSink.OnActorMissed(
+        ActorId striker,
+        ActorId met,
+        WeaponDefinition weapon,
+        Vector3 aim,
+        in LiveBlowPlan plan)
+    {
+        OnLiveStrikeResult?.Invoke(new StrikeResult(
+            Hits: 0,
+            Kills: 0,
+            Missed: 1,
+            Summary: plan.MissSummary));
+    }
+
+    void ILiveMeleeSink.CollectBreakables(string place, Vector3 near, float radius, List<Breakable> into)
+    {
+        breakableScratch.Clear();
+        liveBreakables.Clear();
+        if (things is not IRosterBreakables breakables) return;
+        breakables.CollectBreakables(player.WorldFeetPosition, breakableScratch);
+        for (int i = 0; i < breakableScratch.Count; i++)
+        {
+            RosterBreakable item = breakableScratch[i];
+            liveBreakables[item.Id] = item.Hit;
+            into.Add(new Breakable(item.Id, item.Low, item.High));
+        }
+    }
+
+    void ILiveMeleeSink.OnBreakableStruck(ActorId striker, WeaponDefinition weapon, Breakable thing)
+    {
+        (ulong thingId, _, _) = thing;
+        if (!liveBreakables.TryGetValue(thingId, out Func<StrikeTaken>? hit) || hit is null)
+            return;
+        StrikeTaken taken = hit();
+        OnLiveStrikeResult?.Invoke(new StrikeResult(
+            Hits: taken.Landed ? 1 : 0,
+            Kills: taken.Ended ? 1 : 0,
+            Missed: taken.Landed ? 0 : 1,
+            Summary: taken.Words));
+    }
 
     /// <summary>
     /// Collects awake non-bystander foes in the player's space as fresh Engine <see cref="InteractionCandidate"/>s

@@ -90,7 +90,7 @@ internal sealed class Arena : IDisposable
         actors.SeparateSpace = () => space;
         actors.Folk = folk = new TownFolk(actors.Ledger, () => actors.Roster, space.Name);
         blows = new TownBlows(actors, grounds.Frame, cues, (_, landed) => TownHeard.Add(landed));
-        folk.Came = (one, actor) => actor.Add(blows.On(one));
+        folk.Came = (one, actor) => blows.Attach(one, actor);
         Creatures.InMist = _ => Mist;
         Creatures.Lantern = Lantern;
         Weapon(WeaponCatalog.BladeId);

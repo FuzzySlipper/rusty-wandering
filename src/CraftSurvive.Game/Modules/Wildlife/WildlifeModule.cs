@@ -509,6 +509,7 @@ internal sealed partial class WildlifeModule : IProductModule
         {
             WildlifeMember member = members[i];
             those[i].Add(new Strikable(reach => Found(herd, member, reach)));
+            those[i].Add(CombatTargetFor(herd, member, those[i]));
         }
 
         awake.Add(herd);
@@ -746,6 +747,34 @@ internal sealed partial class WildlifeModule : IProductModule
         return new StrikeTarget(member, box.Met(reach.Eye, reach.Aim), feet, blow => Take(herd, member, blow));
     }
 
+    /// <summary>Roster combat target metadata for live <see cref="Strikes"/> melee swings (#13109 R13109-1).</summary>
+    private RosterCombatTarget CombatTargetFor(WildlifeHerd herd, WildlifeMember member, Actor actor) => new()
+    {
+        Name = member.Name,
+        Defence = actor.Get<Prey>().Defence,
+        Reels = WanderingFighting.DefaultCreatureReels,
+        BeforeHarm = _ =>
+        {
+            Animals.HerdOf(herd.Record);
+            member.Struck = true;
+        },
+        AfterHarm = (_, _, damage, critical, died, _, _) =>
+        {
+            Vector3 hitWorld = new(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres / 2), member.Position.Y);
+            cues.RaiseAt(died ? Cue.Defeat : Cue.Strike, frame.ToLocal(hitWorld.X, hitWorld.Y, hitWorld.Z));
+            Track health = GameActors.HealthOf(actor);
+            return died
+                ? string.Create(CultureInfo.InvariantCulture, $"killed {member.Name} for {damage}; {Animals.Alive(herd.Record)}/{herd.Record.Founding} left; {actors.LastPay}")
+                : string.Create(CultureInfo.InvariantCulture, $"hit {member.Name} for {damage}{(critical ? "!" : "")} ({health.Current:F0}/{health.MaximumValue:F0})");
+        },
+        OnMissed = () =>
+        {
+            Animals.HerdOf(herd.Record);
+            member.Struck = true;
+            return $"missed {member.Name}";
+        },
+    };
+
     /// <summary>The player's blow falls on an animal. Landed or not, it presses the animal.</summary>
     private StrikeTaken Take(WildlifeHerd herd, WildlifeMember member, PlayerBlow blow)
     {
@@ -784,7 +813,8 @@ internal sealed partial class WildlifeModule : IProductModule
                         ? string.Create(CultureInfo.InvariantCulture, $"killed {member.Name} for {damage}; {Animals.Alive(herd.Record)}/{herd.Record.Founding} left; {actors.LastPay}")
                         : string.Create(CultureInfo.InvariantCulture, $"hit {member.Name} for {damage} ({health.Current:F0}/{health.MaximumValue:F0})");
                     return (done.Died, summary);
-                }));
+                },
+                TargetActorId: who));
             if (!res.Landed) return new StrikeTaken(false, false, $"missed {member.Name}");
             string text = res.Critical && !res.Died ? res.Summary.Replace($"for {res.Damage}", $"for {res.Damage}!", StringComparison.Ordinal) : res.Summary;
             return new StrikeTaken(true, res.Died, text);

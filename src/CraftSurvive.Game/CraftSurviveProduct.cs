@@ -383,10 +383,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // headless Parahuman FPS arms, firearm armory, #12145 physical ballistics, and interactive debug-room buttons.
         WanderingFighting fighting = new(
             ledger: actors.Ledger,
-            getRoster: () => worldBuilt ? actors.Roster : null,
-            getHarm: () => worldBuilt ? actors.Harm : null,
-            getBarriers: () => worldBuilt ? worldBarriers.Current : null,
-            nameOfActor: id => id == actors.Player ? "player" : actors.Ledger.OriginOf(id).Name);
+            getRoster: () => worldBuilt && actors.Started ? actors.Roster : null,
+            getHarm: () => worldBuilt && actors.Started ? actors.Harm : null,
+            getBarriers: () => worldBuilt && actors.Started ? worldBarriers.Current : null,
+            nameOfActor: id => id == actors.Player ? "player" : actors.Ledger.OriginOf(id).Name,
+            playerId: actors.Player);
         PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures);
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
             playerStrike, frame, cues,

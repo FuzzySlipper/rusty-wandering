@@ -1,7 +1,9 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.People;
@@ -469,7 +471,7 @@ internal static class FirearmRuns
             folk = new TownFolk(p.ProbeActors.Ledger, () => p.ProbeActors.Roster, p.ProbeActors.PlaceOf(room.CreatureSpace));
             p.ProbeActors.Folk = folk;
             TownBlows blows = new(p.ProbeActors, p.ProbeFrame, new Cues(), (_, landed) => townHeard.Add(landed));
-            folk.Came = (one, actor) => actor.Add(blows.On(one));
+            folk.Came = (one, actor) => blows.Attach(one, actor);
         });
 
         PersonRecord MakeKeeper(string name, ulong id) => new(
@@ -669,5 +671,226 @@ internal static class FirearmRuns
             $"directly targeted keeper can still be hit and hurt ({keeperBehind.Health!.Current}/{TownFolk.MostHealth}, R12145-2)");
         Check.Equal(TownFolk.MostHealth, (int)keeperBeside.Health!.Current,
             "second bystander standing beside directly aimed keeper is still spared by scatter ShotGroup (R12145-2)");
+    }
+
+    internal static void LiveStrikesMeleeAndStagger()
+    {
+        using ProductHarness harness = new();
+        List<bool> townHeard = [];
+        TownFolk folk = null!;
+
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(OpenBallisticsHall);
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            folk = new TownFolk(p.ProbeActors.Ledger, () => p.ProbeActors.Roster, p.ProbeActors.PlaceOf(room.CreatureSpace));
+            p.ProbeActors.Folk = folk;
+            TownBlows blows = new(p.ProbeActors, p.ProbeFrame, new Cues(), (_, landed) => townHeard.Add(landed));
+            folk.Came = (one, actor) => blows.Attach(one, actor);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BladeId);
+            p.ProbeCombat.Swing.Log.Switch(true);
+        });
+
+        // --- R13109-3: Bound StrikeLog.Now advances 1:1 with simulation time (NOT 2x) ---
+        double logNowStart = harness.Call(p => p.ProbeCombat.Swing.Log.Now);
+        for (int i = 0; i < 60; i++) harness.Update();
+        double logNowElapsed = harness.Call(p => p.ProbeCombat.Swing.Log.Now - logNowStart);
+        Check.That(Math.Abs(logNowElapsed - 1.0d) < 0.05d,
+            $"bound StrikeLog.Now advances 1.0 s over 60 ticks rather than 2x (got {logNowElapsed:F3} s, R13109-3)");
+
+        // --- R13109-1: Normal live melee swing runs through RustyWorlds.Actors.Strikes and resolves ONCE ---
+        RustyWorlds.Actors.ActorId targetActorId = default;
+        int initialHp = 0;
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", room.ToSession(new Vector3(16.5f, 2f, 20.8f)), 1, "default");
+            Check.Equal(1, spawned, "spawned gaunt 1.7 m north of player (R13109-1)");
+            p.ProbePlayer.LookTo(0d, 0d);
+            // Locate the spawned gaunt in the live Roster and give it high health so we can observe exact single-swing damage.
+            foreach (RustyWorlds.Actors.ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who == p.ProbeActors.Player) continue;
+                if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor) && actor.TryGet(out Creature? c))
+                {
+                    targetActorId = who;
+                    initialHp = c.HealthLeft;
+                    break;
+                }
+            }
+        });
+        Check.That(initialHp > 0, $"found live gaunt in Roster with HP={initialHp} (R13109-1)");
+        harness.Update(); // sync Roster.Walk positions before swinging
+
+        int logCountBefore = harness.Call(p => p.ProbeCombat.Swing.Log.Last.Count);
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+
+        (bool strikesOwns, RustyWorlds.Actors.DoingIs doingIs, string? attackName) = harness.Call(p =>
+        {
+            p.ProbeActors.Roster.TryGet(p.ProbeActors.Player, out Rusty.Engine.Entities.Actor? pa);
+            pa!.TryGet(out RustyWorlds.Actors.Doing? pd);
+            return (p.ProbeCombat.Swing.StrikesOwnsActiveSwing, pd!.Is, pd.Attack?.Name);
+        });
+        Check.That(strikesOwns, "live melee swing is owned by RustyWorlds.Actors.Strikes (R13109-1)");
+        Check.That(doingIs is RustyWorlds.Actors.DoingIs.Warning or RustyWorlds.Actors.DoingIs.Committed or RustyWorlds.Actors.DoingIs.Strike,
+            $"player roster Doing enters attack phase under Strikes (got {doingIs}, R13109-1)");
+        Check.Equal(WeaponCatalog.BladeId, attackName, "player roster Doing.Attack names the swung blade (R13109-1)");
+
+        // Step through the swing and verify it resolves ONCE in StrikeLog and finishes back to DoingIs.Free.
+        for (int i = 0; i < 45; i++) harness.Update();
+
+        (RustyWorlds.Actors.DoingIs afterDoing, int logDelta, int hpAfterOneSwing) = harness.Call(p =>
+        {
+            p.ProbeActors.Roster.TryGet(p.ProbeActors.Player, out Rusty.Engine.Entities.Actor? pa);
+            pa!.TryGet(out RustyWorlds.Actors.Doing? pd);
+            int hp = p.ProbeActors.Roster.TryGet(targetActorId, out Rusty.Engine.Entities.Actor? ta)
+                ? (int)Math.Round(GameActors.HealthOf(ta).Current)
+                : 0;
+            return (pd!.Is, p.ProbeCombat.Swing.Log.Last.Count - logCountBefore, hp);
+        });
+        Check.Equal(RustyWorlds.Actors.DoingIs.Free, afterDoing, "player roster Doing returns to Free after recovery (R13109-1)");
+        Check.Equal(1, logDelta, $"one live melee swing logs exactly 1 entry in StrikeLog (got {logDelta}, R13109-1)");
+
+        // Confirm blade deals damage across at most 6 swings (guaranteed hit even if first roll misses) and each hit deals single-blow damage, never double.
+        int maxSingleBlow = WeaponCatalog.Blade.AttackFor(harness.Product.ProbePlayer.Sheet.Attributes, harness.Product.ProbePlayer.Sheet.Unarmed).Power * 2;
+        Check.That(initialHp - hpAfterOneSwing <= maxSingleBlow,
+            $"single swing never double-hits target (lost {initialHp - hpAfterOneSwing} <= maxCrit {maxSingleBlow}, R13109-1)");
+        for (int attempt = 0; attempt < 5 && hpAfterOneSwing == initialHp; attempt++)
+        {
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int i = 0; i < 45; i++) harness.Update();
+            hpAfterOneSwing = harness.Call(p => p.ProbeActors.Roster.TryGet(targetActorId, out Rusty.Engine.Entities.Actor? ta)
+                ? (int)Math.Round(GameActors.HealthOf(ta).Current)
+                : 0);
+        }
+        Check.That(hpAfterOneSwing < initialHp, $"live Strikes melee swing harms roster gaunt ({initialHp} -> {hpAfterOneSwing}, R13109-1)");
+
+        // --- R13109-1B: Bystander protection (#12612) & only intended deaths under live Strikes ---
+        PersonRecord MakeKeeper(string name, ulong id) => new(
+            new PersonId(id), PersonOriginKind.TownSlot, "test", name, name, "", "none", HouseholdKind.None,
+            PersonGender.Female, PersonAgeBand.Adult, "keeper", "keeper", "", "", Wealth: default,
+            Home: new PersonAnchorRef(0, 0, "hall", "", "", null, null), Work: null, TraitTags: [], 0, 0,
+            new PersonLookSpec("", "", "", 0, HeightMetres: 1.7, 0, 0, 0, "", "", "", "", "", new Dictionary<string, string>(), []), 0);
+
+        Townsperson bystander = harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            // Place off-center inside blade's wide sweep arc, not on player's crosshair ray.
+            Vector3 at = room.ToSession(new Vector3(17.3f, 2f, 21.1f));
+            TownAnchor spot = new("hall", TownAnchorKind.StreetStroll, (at.X, at.Y, at.Z), 0, 0, 0, "hall", Service: null, Covered: false);
+            Townsperson one = new(MakeKeeper("Ada", 99109UL), spot) { State = TownPersonState.Anchored, WorldPos = at };
+            folk.Call([one]);
+            p.ProbePlayer.LookTo(0d, 0d);
+            return one;
+        });
+        harness.Update();
+        townHeard.Clear();
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        for (int i = 0; i < 45; i++) harness.Update();
+        Check.Equal(TownFolk.MostHealth, (int)bystander.Health!.Current, "off-aim townsperson bystander is spared by live Strikes melee sweep (R13109-1)");
+        Check.Equal(0, townHeard.Count, "spared off-aim bystander does not take fright (R13109-1)");
+
+        // --- R13109-1C: Firearms still fly physically through BallisticsModule (#12145) ---
+        long shotsBefore = harness.Product.ProbeCombat.Ballistics!.ProjectilesLaunched;
+        harness.Call(p =>
+        {
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockPistolId);
+            p.ProbeCombat.Armory.RestockAll();
+        });
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.That(!harness.Product.ProbeCombat.Swing.StrikesOwnsActiveSwing, "firearm shot uses BallisticsModule rather than melee Strikes (R13109-1)");
+        // Step past the flintlock ignition lock delay (~0.10 s) and firearm recovery before switching to Hatchet.
+        for (int i = 0; i < 45; i++) harness.Update();
+        Check.Equal(shotsBefore + 1L, harness.Product.ProbeCombat.Ballistics!.ProjectilesLaunched, "firearm still launches physical musket ball (R13109-1)");
+
+        // --- R13109-2: Staggering a hunter mid-bite-windup cancels its pending blow; a later bite lands after recovery ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, false, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            // axe-beak has 110 HP (survives a heavy Hatchet blow nonlethally), 4.5 m reach, and 0.46 s windup with no display delay.
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "axe-beak", room.ToSession(new Vector3(16.5f, 2f, 20.9f)), 1, "default");
+            Check.Equal(1, spawned, "spawned hostile axe-beak in bite reach (R13109-2)");
+            p.ProbePlayer.LookTo(0d, 0d);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.HatchetId);
+        });
+        for (int i = 0; i < 3; i++) harness.Update();
+
+        // Find the live hostile axe-beak and prime a bite windup directly, then stagger it with a heavy Hatchet blow!
+        Creature hostileGaunt = harness.Call(p =>
+        {
+            foreach (RustyWorlds.Actors.ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor)
+                    && actor.TryGet(out Creature? c))
+                    return c;
+            }
+            throw new InvalidOperationException("Hostile axe-beak not found in Roster");
+        });
+
+        int playerHpBefore = harness.Call(p =>
+        {
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            HunterRules.Bite(hostileGaunt.Hunter, hostileGaunt.Kind.Attack, 0.70d);
+            Check.That(hostileGaunt.Hunter.Blow is not null && hostileGaunt.Hunter.BlowInSeconds > 0d,
+                "hunter has an active pending bite blow before stagger (R13109-2)");
+            return p.ProbePlayer.Vitals.State.Health;
+        });
+
+        bool staggeredByLiveHit = false;
+        for (int attempt = 0; attempt < 6 && !staggeredByLiveHit; attempt++)
+        {
+            int hpBeforeHit = hostileGaunt.HealthLeft;
+            harness.Call(p =>
+            {
+                p.ProbeActors.SetHealth(hostileGaunt.Who, hostileGaunt.MostHealth);
+                p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+                HunterRules.Bite(hostileGaunt.Hunter, hostileGaunt.Kind.Attack, 0.70d);
+                // Keep BlowInSeconds long enough to outlast Hatchet windup (0.24s) so the hit lands mid-windup!
+                hostileGaunt.Hunter.BlowInSeconds = 0.45d;
+            });
+            playerHpBefore = harness.Product.ProbePlayer.Vitals.State.Health;
+            harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+            for (int tick = 0; tick < 20; tick++) harness.Update(); // ~0.33s: Hatchet strike lands while hunter is still mid-windup!
+            if (hostileGaunt.HealthLeft < hpBeforeHit)
+            {
+                staggeredByLiveHit = true;
+                Check.That(hostileGaunt.HealthLeft > 0, "heavy Hatchet blow is nonlethal on full-health axe-beak (R13109-2)");
+                Check.That(hostileGaunt.Hunter.Blow is null && hostileGaunt.Hunter.BlowInSeconds <= 0d && hostileGaunt.Hunter.BiteSeconds <= 0d,
+                    "heavy melee stagger clears Hunter.Blow, BlowInSeconds, and BiteSeconds mid-windup (R13109-2)");
+                Check.That(harness.Product.ProbeCombat.Swing.IsCreatureStaggered(hostileGaunt.Id, hostileGaunt.Who),
+                    "staggered axe-beak reports IsCreatureStaggered=true on live Roster Doing (R13109-2)");
+            }
+            else
+            {
+                for (int tick = 0; tick < 35; tick++) harness.Update();
+            }
+        }
+        Check.That(staggeredByLiveHit, "heavy Hatchet blow landed mid-windup to stagger axe-beak (R13109-2)");
+
+        // Advance past the original BlowInSeconds (0.45s -> 25 more ticks ~0.75s total while still staggered) -> ZERO damage to player!
+        for (int tick = 0; tick < 25; tick++) harness.Update();
+        Check.Equal(playerHpBefore, harness.Product.ProbePlayer.Vitals.State.Health,
+            "advancing past staggered hunter's original bite contact time causes zero damage (R13109-2)");
+
+        // Advance past stagger recovery (~1.2s) and confirm a subsequent bite CAN land normally once recovered!
+        for (int tick = 0; tick < 60; tick++) harness.Update();
+        Check.That(!harness.Product.ProbeCombat.Swing.IsCreatureStaggered(hostileGaunt.Id, hostileGaunt.Who),
+            "axe-beak recovers from stagger on Strikes clock (R13109-2)");
+        bool laterBiteLanded = false;
+        for (int tick = 0; tick < 240; tick++)
+        {
+            harness.Update();
+            if (harness.Product.ProbePlayer.Vitals.State.Health < playerHpBefore)
+            {
+                laterBiteLanded = true;
+                break;
+            }
+        }
+        Check.That(laterBiteLanded, "recovered hunter lands a subsequent bite after stagger ends (R13109-2)");
     }
 }

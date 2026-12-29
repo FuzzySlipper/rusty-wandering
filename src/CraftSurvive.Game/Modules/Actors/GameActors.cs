@@ -65,6 +65,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         seed = identity.Seed;
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.walking = walking ?? throw new ArgumentNullException(nameof(walking));
+        this.walking.Rebased += () => roster?.OriginMoved();
         this.clock = clock ?? throw new ArgumentNullException(nameof(clock));
         slot = new ProductSaveSlot<LedgerState<ActorChanges, string>>(engine, store, SaveManifest.ActorLedger, new ActorLedgerCodec(identity));
         EntityStore.Register(EngineComponentTypes.Transform);
@@ -75,6 +76,8 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     internal EntityStore EntityStore { get; } = new();
 
     internal Ledger<ActorChanges, string> Ledger { get; }
+
+    internal bool Started => roster is not null;
 
     internal Roster Roster => roster ?? throw new InvalidOperationException("the actors have not started");
 
@@ -235,6 +238,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     void IActorMaker<ActorChanges, string>.Make(ActorId who, Actor actor, ActorOrigin origin, ActorChanges? kept, string? notes)
     {
+        actor.Add(new Doing());
         if (who == Player)
         {
             actor.Add(new Body(new BodySize(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight)));
@@ -263,6 +267,9 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     /// <summary>The land is there while the player walks it. Another space is only ever spoken of while it is loaded.</summary>
     Ground IRosterRules.GroundAt(in Spot spot) => spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
+
+    /// <summary>Maps world coordinates in <see cref="Land"/> into the active session's local frame for <see cref="Strikes"/> barriers (#13109).</summary>
+    Vector3 IRosterRules.SceneOffset(string place) => place == Land ? walking.ToLocal(Vector3.Zero) : Vector3.Zero;
 
     /// <summary>Whoever calls someone here has found their place already.</summary>
     Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => near;

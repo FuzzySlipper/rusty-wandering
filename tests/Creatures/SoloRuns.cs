@@ -6,7 +6,7 @@ internal static class SoloRuns
     /// <summary>
     /// Every hunting kind, with what its run always came to.
     /// Updated for #13109 (shared Rusty Worlds Fighting: Doing/HitSteps/Reels knockback on incoming bites,
-    /// heavy/critical stagger on struck targets, and close-range firearm powder burn).
+    /// heavy/critical stagger cancelling pending bites on struck targets (R13109-2), and close-range firearm powder burn).
     /// </summary>
     internal static readonly (string Kind, string Always)[] All =
     [
@@ -24,7 +24,7 @@ internal static class SoloRuns
         ("stalk-bill", "B203B2D342E0CA02"),
         ("drop-sloth", "BECD54F147994FBD"),
         ("draft-hound", "4DABE9BC9988EE22"),
-        ("salt-monitor", "03D7F85AF63D1B33"),
+        ("salt-monitor", "0D91F0F268798130"),
         ("glass-courser", "083AFA9A6837D2C1"),
         ("seep-rat", "4EF535F52C6FE94C"),
         ("plume-neck", "B6754E08FA0882F5"),

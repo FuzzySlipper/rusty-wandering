@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.World;
+using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Combat;
@@ -22,6 +23,35 @@ internal sealed class TownBlows(GameActors actors, WorldFrame frame, Cues cues, 
 
     /// <summary>The part of someone by which a blow finds them.</summary>
     internal Strikable On(Townsperson one) => new(reach => Found(one, reach));
+
+    /// <summary>Attaches both <see cref="Strikable"/> and <see cref="RosterCombatTarget"/> so live <see cref="Strikes"/> melee and ballistics share one road (#13109).</summary>
+    internal void Attach(Townsperson one, Actor actor)
+    {
+        actor.Add(On(one));
+        actor.Add(TargetOn(one));
+    }
+
+    /// <summary>Roster combat target metadata for live <see cref="Strikes"/> melee resolution (#13109).</summary>
+    internal RosterCombatTarget TargetOn(Townsperson one) => new()
+    {
+        Name = one.Person.FullName,
+        Defence = Defence,
+        Reels = WanderingFighting.PlayerReels,
+        IsBystander = true,
+        AfterHarm = (_, _, damage, _, _, _, _) =>
+        {
+            bool wentDown = actors.Ledger.FateOf(one.Who) == Fate.Down;
+            cues.RaiseAt(wentDown ? Cue.Defeat : Cue.Strike, frame.ToLocal(Middle(one)));
+            Hear(one, true);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{(wentDown ? "brought down" : "hit")} {one.Person.FullName} for {damage} ({one.Health!.Current:F0}/{one.Health.MaximumValue:F0})");
+        },
+        OnMissed = () =>
+        {
+            Hear(one, false);
+            return $"missed {one.Person.FullName}";
+        },
+    };
 
     /// <summary>Test aid: takes so much of someone's health as if the player had struck them.</summary>
     internal string Hurt(Townsperson one, int points) => Land(one, points, "test", Middle(one));

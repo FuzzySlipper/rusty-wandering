@@ -35,7 +35,8 @@ internal readonly record struct PlayerHitRequest(
     float PushMetres,
     bool Heavy,
     ReelValues TargetReels,
-    Func<int, (bool Died, string Summary)> ApplyHarm);
+    Func<int, (bool Died, string Summary)> ApplyHarm,
+    ActorId? TargetActorId = null);
 
 /// <summary>Result of resolving a player hit through <see cref="HitSteps{TOf}"/>.</summary>
 internal readonly record struct PlayerHitResolution(
@@ -64,7 +65,8 @@ internal readonly record struct IncomingStrikeRequest(
     float PushMetres,
     float GuardCost,
     int EquippedGuardBonus,
-    Func<int, int> ApplyPlayerHarm);
+    Func<int, int> ApplyPlayerHarm,
+    ActorId? StrikerActorId = null);
 
 /// <summary>Result of resolving an incoming creature strike against the player.</summary>
 internal readonly record struct IncomingStrikeResolution(
@@ -93,7 +95,34 @@ internal readonly record struct CreatureBiteRequest(
     float PushMetres,
     bool Heavy,
     ReelValues DefenderReels,
-    Func<int, bool> ApplyHarm);
+    Func<int, bool> ApplyHarm,
+    ActorId? DefenderActorId = null);
+
+/// <summary>Result of evaluating Wandering's roll and target rules for one roster actor met by <see cref="Strikes"/> (#13109).</summary>
+internal readonly record struct LiveBlowPlan(
+    bool Allowed,
+    bool Hit,
+    bool Critical,
+    int Damage,
+    string MissReason,
+    string MissSummary,
+    ReelValues TargetReels);
+
+/// <summary>
+/// Product-side bridge allowing <see cref="WanderingFighting"/>'s <see cref="IStrikeRules"/> to resolve
+/// roster hits, bystander protection, non-roster breakables, and post-hit reactions once per <see cref="Strikes"/>
+/// swing without coupling <c>WanderingFighting.cs</c> to creature/town modules (#13109 R13109-1).
+/// </summary>
+internal interface ILiveMeleeSink
+{
+    bool ShouldSpare(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim, int struckSoFar);
+    LiveBlowPlan PlanBlow(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim);
+    ReelValues ReelsFor(ActorId met, Actor actor);
+    void OnActorStruck(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim, in LiveBlowPlan plan, in Impact<BlowAt> impact);
+    void OnActorMissed(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim, in LiveBlowPlan plan);
+    void CollectBreakables(string place, Vector3 near, float radius, List<Breakable> into);
+    void OnBreakableStruck(ActorId striker, WeaponDefinition weapon, Breakable thing);
+}
 
 /// <summary>Result of resolving a creature-vs-creature bite through <see cref="HitSteps{TOf}"/>.</summary>
 internal readonly record struct CreatureBiteResolution(
@@ -143,6 +172,9 @@ internal sealed class WanderingFighting : IStrikeRules
     internal const float PlayerKnockbackImpulsePerMetre = 2.6f;
     internal const float MaxPlayerKnockbackSpeed = 2.8f;
     internal const float OverlayReachMetres = 32f;
+    private const float DefaultAttackStartHeightShare = 1.62f / 1.80f;
+    private const float DegreesToRadians = MathF.PI / 180f;
+    private const float MinimumHalfArcRadians = 0.05f;
 
     // --- Shared Pressure & MeleeCircle tuning ---
     private static readonly PressureValues PlayerPressureValues = new()
@@ -186,14 +218,17 @@ internal sealed class WanderingFighting : IStrikeRules
     private readonly Func<Roster?>? getRoster;
     private readonly Func<Harm?>? getHarm;
     private readonly Func<Barriers?>? getBarriers;
+    private readonly ActorId? playerId;
     private readonly StrikeLog log;
     private readonly HitSteps<CombatExchange> steps;
-    private Doing playerDoing = new();
+    private readonly HitSteps<BlowAt> strikeSteps;
+    private Doing standaloneDoing = new();
     private Guard playerGuard = new();
     private readonly Pressure playerPressure = new(PlayerPressureValues);
     private readonly MeleeCircle meleeCircle;
     private readonly Dictionary<int, Doing> creatureDoings = [];
     private readonly Dictionary<int, Threat> creatureThreats = [];
+    private readonly Dictionary<ActorId, LiveBlowPlan> pendingStrikePlans = [];
     private readonly List<Coming> comingBuffer = [];
 
     private Barriers? boundBarriers;
@@ -202,6 +237,9 @@ internal sealed class WanderingFighting : IStrikeRules
 
     private WeaponDefinition equipped = WeaponCatalog.Blade;
     private WeaponDefinition activeSwingWeapon = WeaponCatalog.Blade;
+    private Vector3 activeSwingAim = -Vector3.UnitZ;
+    private bool strikesOwnsActiveSwing;
+    private int struckActorsThisSwing;
     private int swingCount;
     private bool hitAnyThisSwing;
     private bool guardPressed;
@@ -211,10 +249,10 @@ internal sealed class WanderingFighting : IStrikeRules
 
     /// <summary>
     /// Creates a <see cref="WanderingFighting"/> owner. Supplying <paramref name="ledger"/>, <paramref name="getRoster"/>,
-    /// <paramref name="getHarm"/>, and <paramref name="getBarriers"/> binds a live <see cref="RustyWorlds.Actors.Strikes"/>
-    /// instance and <see cref="BlowsOverlay"/>; omitting them runs the same <see cref="Doing"/>, <see cref="Guard"/>,
-    /// <see cref="HitSteps{TOf}"/>, <see cref="Pressure"/>, <see cref="MeleeCircle"/>, and <see cref="StrikeLog"/> in
-    /// standalone unit tests.
+    /// <paramref name="getHarm"/>, <paramref name="getBarriers"/>, and <paramref name="playerId"/> binds a live
+    /// <see cref="RustyWorlds.Actors.Strikes"/> instance and <see cref="BlowsOverlay"/>; omitting them runs the same
+    /// <see cref="Doing"/>, <see cref="Guard"/>, <see cref="HitSteps{TOf}"/>, <see cref="Pressure"/>, <see cref="MeleeCircle"/>,
+    /// and <see cref="StrikeLog"/> in standalone unit tests.
     /// </summary>
     internal WanderingFighting(
         Ledger? ledger = null,
@@ -222,22 +260,31 @@ internal sealed class WanderingFighting : IStrikeRules
         Func<Harm?>? getHarm = null,
         Func<Barriers?>? getBarriers = null,
         Func<ActorId, string>? nameOfActor = null,
-        Func<MeleeBody, Vector3, float, bool>? circleReachable = null)
+        Func<MeleeBody, Vector3, float, bool>? circleReachable = null,
+        ActorId? playerId = null)
     {
         this.ledger = ledger;
         this.getRoster = getRoster;
         this.getHarm = getHarm;
         this.getBarriers = getBarriers;
+        this.playerId = playerId;
         log = new StrikeLog(nameOfActor ?? (id => id.ToString()));
         CircleReachable = circleReachable;
         meleeCircle = new MeleeCircle(
             CreatureCircleTuning,
             (target, point, radius) => CircleReachable?.Invoke(target, point, radius) ?? true);
         steps = BuildHitSteps();
+        strikeSteps = BuildStrikeSteps();
     }
 
     /// <summary>Optional live spatial reachability predicate for <see cref="MeleeCircle"/> slots (wall &amp; floor check).</summary>
     internal Func<MeleeBody, Vector3, float, bool>? CircleReachable { get; set; }
+
+    /// <summary>Optional live product bridge resolving roster targets, bystander rules, breakables, and post-hit cues for <see cref="Strikes"/> (#13109).</summary>
+    internal ILiveMeleeSink? LiveMelee { get; set; }
+
+    /// <summary>True when the active swing was started via <see cref="Strikes.Begin"/> and is owned/resolved by <see cref="Strikes"/>.</summary>
+    internal bool StrikesOwnsActiveSwing => strikesOwnsActiveSwing;
 
     /// <summary>Equipped player weapon definition (replaces <c>MeleeSwingMachine.Equipped</c>).</summary>
     internal WeaponDefinition Equipped => equipped;
@@ -245,8 +292,8 @@ internal sealed class WanderingFighting : IStrikeRules
     /// <summary>Weapon driving the active swing cadence (supports firearm bayonet/buttstock overrides).</summary>
     internal WeaponDefinition ActiveSwingWeapon => Busy ? activeSwingWeapon : equipped;
 
-    /// <summary>Shared Rusty Worlds <see cref="Doing"/> state for the player.</summary>
-    internal Doing PlayerDoing => playerDoing;
+    /// <summary>Shared Rusty Worlds <see cref="Doing"/> state for the player (roster actor's <see cref="Doing"/> when bound to <see cref="Strikes"/>).</summary>
+    internal Doing PlayerDoing => ActivePlayerDoing;
 
     /// <summary>Shared Rusty Worlds <see cref="Guard"/> state for the player.</summary>
     internal Guard PlayerGuard => playerGuard;
@@ -270,13 +317,13 @@ internal sealed class WanderingFighting : IStrikeRules
     internal bool IsGuarding => playerGuard.Counts(GuardValuesFor(lastEquippedGuardBonus));
 
     /// <summary>True while the player is flinching or staggered from an incoming blow.</summary>
-    internal bool IsReeling => playerDoing.Is is DoingIs.Flinch or DoingIs.Stagger;
+    internal bool IsReeling => ActivePlayerDoing.Is is DoingIs.Flinch or DoingIs.Stagger;
 
     /// <summary>True while a swing (Windup/Active/Recovery) is under way or the player is reeling from a hit.</summary>
-    internal bool Busy => playerDoing.Is is DoingIs.Warning or DoingIs.Committed or DoingIs.Strike or DoingIs.Recovery or DoingIs.Flinch or DoingIs.Stagger;
+    internal bool Busy => ActivePlayerDoing.Is is DoingIs.Warning or DoingIs.Committed or DoingIs.Strike or DoingIs.Recovery or DoingIs.Flinch or DoingIs.Stagger;
 
     /// <summary>Current melee swing phase mapped directly from shared <see cref="Doing.Is"/>.</summary>
-    internal MeleeSwingPhase Phase => playerDoing.Is switch
+    internal MeleeSwingPhase Phase => ActivePlayerDoing.Is switch
     {
         DoingIs.Warning or DoingIs.Committed => MeleeSwingPhase.Windup,
         DoingIs.Strike => MeleeSwingPhase.Active,
@@ -285,11 +332,11 @@ internal sealed class WanderingFighting : IStrikeRules
     };
 
     /// <summary>Elapsed seconds into the current swing, derived from <see cref="Doing.Is"/> and <see cref="Doing.Lasted"/>.</summary>
-    internal float Elapsed => playerDoing.Is switch
+    internal float Elapsed => ActivePlayerDoing.Is switch
     {
-        DoingIs.Warning or DoingIs.Committed => playerDoing.Lasted,
-        DoingIs.Strike => activeSwingWeapon.WindupSeconds + playerDoing.Lasted,
-        DoingIs.Recovery => activeSwingWeapon.WindupSeconds + activeSwingWeapon.ActiveSeconds + playerDoing.Lasted,
+        DoingIs.Warning or DoingIs.Committed => ActivePlayerDoing.Lasted,
+        DoingIs.Strike => activeSwingWeapon.WindupSeconds + ActivePlayerDoing.Lasted,
+        DoingIs.Recovery => activeSwingWeapon.WindupSeconds + activeSwingWeapon.ActiveSeconds + ActivePlayerDoing.Lasted,
         _ => 0f,
     };
 
@@ -349,19 +396,39 @@ internal sealed class WanderingFighting : IStrikeRules
         return equipped;
     }
 
-    /// <summary>Begins a melee, firearm, or bayonet/buttstock swing driven by shared <see cref="Doing"/> + <see cref="BlowTimes"/>.</summary>
-    internal bool BeginSwing(WeaponDefinition? overrideWeapon = null)
+    /// <summary>
+    /// Begins a melee, firearm, or bayonet/buttstock swing. When bound to a live <see cref="Roster"/>/<see cref="Strikes"/>
+    /// and <paramref name="useStrikes"/> is true, drives the swing through <see cref="Strikes.Begin"/> so <see cref="Strikes"/>
+    /// owns the player actor's <see cref="Doing"/> clock, interruption, and hit resolution (#13109 R13109-1).
+    /// </summary>
+    internal bool BeginSwing(WeaponDefinition? overrideWeapon = null, Vector3? aim = null, bool useStrikes = true)
     {
+        EnsureStrikesBound();
         if (Busy) return false;
         WeaponDefinition profile = overrideWeapon ?? equipped;
         activeSwingWeapon = profile;
+        activeSwingAim = aim is Vector3 dir && dir.LengthSquared() > 1e-6f ? Vector3.Normalize(dir) : -Vector3.UnitZ;
+        pendingStrikePlans.Clear();
+        struckActorsThisSwing = 0;
+        hitAnyThisSwing = false;
+
+        if (useStrikes && strikes is not null && playerId is ActorId pid && TryGetRosterActor(pid, out _))
+        {
+            if (!strikes.Begin(pid, profile.Id, activeSwingAim))
+                return false;
+            playerGuard.Swings();
+            strikesOwnsActiveSwing = true;
+            swingCount++;
+            return true;
+        }
+
         BlowTimes times = new(
             Back: MathF.Max(0.01f, profile.WindupSeconds),
             Strike: MathF.Max(0.01f, profile.ActiveSeconds),
             Recovery: MathF.Max(0.01f, profile.RecoverySeconds));
         playerGuard.Swings();
-        playerDoing.Begin(in times);
-        hitAnyThisSwing = false;
+        standaloneDoing.Begin(in times);
+        strikesOwnsActiveSwing = false;
         swingCount++;
         return true;
     }
@@ -372,10 +439,18 @@ internal sealed class WanderingFighting : IStrikeRules
     /// <summary>Cancels any active swing, reel, or guard (on room switch, restart, or weapon force-equip).</summary>
     internal void Reset()
     {
-        playerDoing = new Doing();
+        if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
+            && playerActor.TryGet(out Doing? rosterDoing) && rosterDoing.IsUnderWay)
+        {
+            rosterDoing.Stops();
+        }
+        standaloneDoing = new Doing();
         playerGuard = new Guard();
         guardPressed = false;
         guardBreath = MaxGuardBreath;
+        strikesOwnsActiveSwing = false;
+        struckActorsThisSwing = 0;
+        pendingStrikePlans.Clear();
         hitAnyThisSwing = false;
         activeSwingWeapon = equipped;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
@@ -385,15 +460,21 @@ internal sealed class WanderingFighting : IStrikeRules
     /// Advances player <see cref="Doing"/>, <see cref="Guard"/>, <see cref="Pressure"/>, tracked creature
     /// <see cref="Doing"/> states, <see cref="Strikes"/>, and <see cref="StrikeLog"/> by <paramref name="deltaSeconds"/>.
     /// </summary>
-    internal FightingStepOutcome Step(float deltaSeconds, bool wantsGuard = false, bool guardForbidden = false, int equippedGuardBonus = 0)
+    internal FightingStepOutcome Step(
+        float deltaSeconds,
+        bool wantsGuard = false,
+        bool guardForbidden = false,
+        int equippedGuardBonus = 0,
+        Vector3? aim = null)
     {
         lastEquippedGuardBonus = equippedGuardBonus;
         if (deltaSeconds <= 0f)
             return new FightingStepOutcome(false, false, Vector3.Zero, false, false);
 
         EnsureStrikesBound();
-        log.Step(deltaSeconds);
-        strikes?.Step(deltaSeconds);
+        if (aim is Vector3 liveAim && liveAim.LengthSquared() > 1e-6f)
+            activeSwingAim = Vector3.Normalize(liveAim);
+
         playerPressure.Step(deltaSeconds);
 
         // 1. Update player Guard edges & step Guard state.
@@ -416,39 +497,76 @@ internal sealed class WanderingFighting : IStrikeRules
         else
             guardBreath = MathF.Min(MaxGuardBreath, guardBreath + (GuardBreathRegenPerSecond * deltaSeconds));
 
-        if (guardStep.Rose && playerDoing.IsUnderWay && playerDoing.Is != DoingIs.Strike)
+        Doing activeDoingBefore = ActivePlayerDoing;
+        if (guardStep.Rose && activeDoingBefore.IsUnderWay && activeDoingBefore.Is != DoingIs.Strike)
         {
             // Guarding during early windup or recovery cleanly breaks off the swing.
-            playerDoing.Stops();
+            activeDoingBefore.Stops();
+            strikesOwnsActiveSwing = false;
+            pendingStrikePlans.Clear();
             hitAnyThisSwing = false;
         }
 
-        // 2. Step player Doing across exact phase transition boundaries (including zero-hold Committed -> Strike).
-        bool activeWindow = playerDoing.Is == DoingIs.Strike;
-        bool hitPeak = false;
-        float left = deltaSeconds;
-        for (int iter = 0; iter < 8 && (left > 0f || (playerDoing.Is == DoingIs.Committed && playerDoing.Until <= 0f)); iter++)
+        // 2. Advance live Strikes (single clock for roster actors AND StrikeLog, R13109-1 & R13109-3).
+        DoingIs beforePhase = ActivePlayerDoing.Is;
+        bool wasStrikesOwned = strikesOwnsActiveSwing;
+        if (strikes is not null)
         {
-            float prevLeft = left;
-            DoingStep step = playerDoing.Step(left);
-            _ = playerDoing.Goes();
-            if (playerDoing.Is == DoingIs.Strike)
-                activeWindow = true;
-            if (step.Hits)
-            {
-                activeWindow = true;
-                hitPeak = true;
-            }
-            left = step.Left;
-            if (left <= 0f && !(playerDoing.Is == DoingIs.Committed && playerDoing.Until <= 0f))
-                break;
-            if (!step.Commits && !step.Hits && !step.Ends && left >= prevLeft - 1e-6f && left > 0f)
-                break;
+            if (strikesOwnsActiveSwing && playerId is ActorId pid)
+                strikes.Aim(pid, activeSwingAim);
+            strikes.Step(deltaSeconds);
         }
+        else
+        {
+            log.Step(deltaSeconds);
+        }
+
+        bool activeWindow = false;
+        bool hitPeak = false;
+
+        if (wasStrikesOwned)
+        {
+            Doing rosterDoing = ActivePlayerDoing;
+            DoingIs afterPhase = rosterDoing.Is;
+            bool enteredStrike = beforePhase is DoingIs.Warning or DoingIs.Committed
+                && afterPhase is DoingIs.Strike or DoingIs.Recovery or DoingIs.Free;
+            activeWindow = afterPhase == DoingIs.Strike || enteredStrike;
+            hitPeak = enteredStrike;
+            if (afterPhase is DoingIs.Free or DoingIs.Guard or DoingIs.Down)
+            {
+                strikesOwnsActiveSwing = false;
+                pendingStrikePlans.Clear();
+            }
+        }
+        else
+        {
+            // Standalone cadence (firearm recoil/shot cooldown or unbound unit tests).
+            activeWindow = standaloneDoing.Is == DoingIs.Strike;
+            float left = deltaSeconds;
+            for (int iter = 0; iter < 8 && (left > 0f || (standaloneDoing.Is == DoingIs.Committed && standaloneDoing.Until <= 0f)); iter++)
+            {
+                float prevLeft = left;
+                DoingStep step = standaloneDoing.Step(left);
+                _ = standaloneDoing.Goes();
+                if (standaloneDoing.Is == DoingIs.Strike)
+                    activeWindow = true;
+                if (step.Hits)
+                {
+                    activeWindow = true;
+                    hitPeak = true;
+                }
+                left = step.Left;
+                if (left <= 0f && !(standaloneDoing.Is == DoingIs.Committed && standaloneDoing.Until <= 0f))
+                    break;
+                if (!step.Commits && !step.Hits && !step.Ends && left >= prevLeft - 1e-6f && left > 0f)
+                    break;
+            }
+        }
+
         Vector3 playerPush = pendingPlayerKnockbackImpulse;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
 
-        // 3. Step tracked creature Doing states (flinch/stagger timers).
+        // 3. Step standalone creature Doing states (unbound mode only; roster actors are stepped by Strikes).
         if (creatureDoings.Count > 0)
         {
             foreach (Doing creatureDoing in creatureDoings.Values)
@@ -481,9 +599,17 @@ internal sealed class WanderingFighting : IStrikeRules
         return doing;
     }
 
-    /// <summary>True while <paramref name="creatureId"/> is staggered or open from a heavy hit or parry.</summary>
-    internal bool IsCreatureStaggered(int creatureId) =>
-        creatureDoings.TryGetValue(creatureId, out Doing? doing) && (doing.Is == DoingIs.Stagger || doing.IsOpen);
+    /// <summary>True while <paramref name="creatureId"/> (or its roster <paramref name="actorId"/>) is staggered or open from a heavy hit or parry.</summary>
+    internal bool IsCreatureStaggered(int creatureId, ActorId? actorId = null)
+    {
+        if (actorId is ActorId who && TryGetRosterActor(who, out Actor? actor)
+            && actor.TryGet(out Doing? rosterDoing)
+            && (rosterDoing.Is == DoingIs.Stagger || rosterDoing.IsOpen))
+        {
+            return true;
+        }
+        return creatureDoings.TryGetValue(creatureId, out Doing? doing) && (doing.Is == DoingIs.Stagger || doing.IsOpen);
+    }
 
     /// <summary>Updates shared <see cref="Pressure"/> sight awareness for a pursuing creature.</summary>
     internal void NoticeThreat(int creatureId, Vector3 playerFeetWorld, Vector3 playerForward, Vector3 creatureFeetWorld, bool clearSight)
@@ -588,7 +714,7 @@ internal sealed class WanderingFighting : IStrikeRules
             Distance = distance,
         };
 
-        Doing targetDoing = req.TargetCreatureId is int cid ? CreatureDoingFor(cid) : new Doing();
+        Doing targetDoing = ResolveActorDoing(req.TargetActorId, req.TargetCreatureId);
         ReelValues targetReels = req.TargetReels;
 
         if (steps.May(ref impact))
@@ -708,7 +834,7 @@ internal sealed class WanderingFighting : IStrikeRules
                 if (parried)
                 {
                     // Parried attacker staggers open briefly.
-                    Doing strikerDoing = CreatureDoingFor(req.CreatureId);
+                    Doing strikerDoing = ResolveActorDoing(req.StrikerActorId, req.CreatureId);
                     ReelValues strikerReels = DefaultCreatureReels;
                     strikerDoing.Takes(HitDoes.Stagger, -way * 0.45f, in strikerReels);
                     strikerDoing.Opens(UnarmedParryOpenSeconds);
@@ -716,10 +842,11 @@ internal sealed class WanderingFighting : IStrikeRules
             }
 
             ReelValues pReels = PlayerReels;
-            steps.Meets(ref impact, playerDoing, in pReels);
+            Doing pDoing = ActivePlayerDoing;
+            steps.Meets(ref impact, pDoing, in pReels);
             if (!impact.Spared && impact.Turned < 1f && impact.Lost > 0d)
             {
-                playerDoing.Takes(in impact, in pReels);
+                pDoing.Takes(in impact, in pReels);
                 QueuePlayerKnockback(impact.Moves);
                 float lostShare = (float)Math.Clamp(impact.Lost / Math.Max(1, req.PlayerMaximumHealth), 0d, 1d);
                 playerPressure.Hurt(lostShare);
@@ -727,7 +854,7 @@ internal sealed class WanderingFighting : IStrikeRules
             else if (guardBroke)
             {
                 Vector3 breakPush = way * 0.5f;
-                playerDoing.Takes(HitDoes.Stagger, breakPush, in pReels);
+                pDoing.Takes(HitDoes.Stagger, breakPush, in pReels);
                 QueuePlayerKnockback(breakPush);
             }
         }
@@ -790,7 +917,7 @@ internal sealed class WanderingFighting : IStrikeRules
             Distance = distance,
         };
 
-        Doing defenderDoing = CreatureDoingFor(req.DefenderId);
+        Doing defenderDoing = ResolveActorDoing(req.DefenderActorId, req.DefenderId);
         ReelValues defenderReels = req.DefenderReels;
 
         if (steps.May(ref impact))
@@ -847,9 +974,46 @@ internal sealed class WanderingFighting : IStrikeRules
         };
     }
 
+    private Doing ActivePlayerDoing
+    {
+        get
+        {
+            if (!strikesOwnsActiveSwing && standaloneDoing.Is != DoingIs.Free)
+                return standaloneDoing;
+            if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
+                && playerActor.TryGet(out Doing? rosterDoing))
+            {
+                return rosterDoing;
+            }
+            return standaloneDoing;
+        }
+    }
+
+    private bool TryGetRosterActor(ActorId who, out Actor actor)
+    {
+        Roster? liveRoster = getRoster?.Invoke();
+        if (liveRoster is not null && liveRoster.TryGet(who, out Actor? found) && found is not null)
+        {
+            actor = found;
+            return true;
+        }
+        actor = null!;
+        return false;
+    }
+
+    private Doing ResolveActorDoing(ActorId? actorId, int? creatureId)
+    {
+        if (strikes is not null && actorId is ActorId who && TryGetRosterActor(who, out Actor? actor)
+            && actor.TryGet(out Doing? rosterDoing))
+        {
+            return rosterDoing;
+        }
+        return creatureId is int cid ? CreatureDoingFor(cid) : new Doing();
+    }
+
     private GuardNow BuildPlayerGuardNow(bool guardForbidden, int equippedGuardBonus)
     {
-        GuardHands hands = playerDoing.Is switch
+        GuardHands hands = ActivePlayerDoing.Is switch
         {
             DoingIs.Strike => GuardHands.Taken,
             DoingIs.Warning or DoingIs.Committed or DoingIs.Recovery => GuardHands.GiveWay,
@@ -956,17 +1120,63 @@ internal sealed class WanderingFighting : IStrikeRules
         return built;
     }
 
-    // --- IStrikeRules (backing live RustyWorlds.Actors.Strikes) ---
+    private HitSteps<BlowAt> BuildStrikeSteps()
+    {
+        HitSteps<BlowAt> built = new()
+        {
+            Push = (ref Impact<BlowAt> hit) =>
+            {
+                if (pendingStrikePlans.TryGetValue(hit.Of.Met, out LiveBlowPlan plan) && plan.Critical && hit.Does == HitDoes.Flinch)
+                    hit.Does = HitDoes.Stagger;
+            },
+        };
+        built.After(HitStep.Push, "wandering-post-hit", (ref Impact<BlowAt> hit) =>
+        {
+            (ActorId striker, Attack with, ActorId met) = hit.Of;
+            if (pendingStrikePlans.Remove(met, out LiveBlowPlan plan)
+                && !hit.Spared
+                && hit.Turned < 1f
+                && hit.Lost > 0d)
+            {
+                hitAnyThisSwing = true;
+                LiveMelee?.OnActorStruck(
+                    striker,
+                    met,
+                    ResolveWeaponForDeed(with.Name),
+                    activeSwingAim,
+                    in plan,
+                    in hit);
+            }
+        });
+        return built;
+    }
+
+    private WeaponDefinition ResolveWeaponForDeed(string deed) =>
+        string.Equals(activeSwingWeapon.Id, deed, StringComparison.OrdinalIgnoreCase)
+            ? activeSwingWeapon
+            : WeaponCatalog.Find(deed) ?? activeSwingWeapon;
+
+    // --- IStrikeRules (backing live RustyWorlds.Actors.Strikes, #13109 R13109-1) ---
+    HitSteps<BlowAt>? IStrikeRules.Steps => strikeSteps;
+
     public Attack? AttackOf(ActorId who, Actor actor, string deed, out string? refusal)
     {
         refusal = null;
-        WeaponDefinition? def = WeaponCatalog.Find(deed);
+        WeaponDefinition? def = string.Equals(activeSwingWeapon.Id, deed, StringComparison.OrdinalIgnoreCase)
+            ? activeSwingWeapon
+            : WeaponCatalog.Find(deed);
         if (def is null) return null;
-        return new Attack(def.Id, def.ReachMetres, def.WindupSeconds, def.RecoverySeconds)
+        return new Attack(
+            def.Id,
+            def.ReachMetres,
+            MathF.Max(0.01f, def.WindupSeconds),
+            MathF.Max(0.01f, def.RecoverySeconds))
         {
-            Lasts = def.ActiveSeconds,
-            HalfArc = def.ArcHalfAngleDegrees,
+            Starts = DefaultAttackStartHeightShare,
+            Lasts = MathF.Max(0.01f, def.ActiveSeconds),
+            HalfArc = MathF.Max(MinimumHalfArcRadians, def.ArcHalfAngleDegrees * DegreesToRadians),
             Most = def.MaxTargetsPerSwing,
+            Way = Vector3.UnitZ,
             Push = def.KnockbackMetres,
             Heavy = def.KnockbackMetres >= HeavyPushThresholdMetres,
         };
@@ -975,14 +1185,46 @@ internal sealed class WanderingFighting : IStrikeRules
     public Blow? BlowOf(ActorId who, Attack attack, ActorId met, out string? why)
     {
         why = null;
-        WeaponDefinition? def = WeaponCatalog.Find(attack.Name);
-        int power = def?.Power ?? 5;
-        return new Blow(Math.Max(1, power), attack.Name, who);
+        WeaponDefinition weapon = ResolveWeaponForDeed(attack.Name);
+        if (LiveMelee is ILiveMeleeSink sink)
+        {
+            LiveBlowPlan plan = sink.PlanBlow(who, met, weapon, activeSwingAim);
+            if (!plan.Allowed)
+            {
+                why = plan.MissReason;
+                return null;
+            }
+            struckActorsThisSwing++;
+            if (!plan.Hit)
+            {
+                why = string.IsNullOrEmpty(plan.MissReason) ? "missed" : plan.MissReason;
+                sink.OnActorMissed(who, met, weapon, activeSwingAim, in plan);
+                return null;
+            }
+            pendingStrikePlans[met] = plan;
+            hitAnyThisSwing = true;
+            return new Blow(Math.Max(1, plan.Damage), weapon.Id, who);
+        }
+
+        return new Blow(Math.Max(1, weapon.Power), attack.Name, who);
     }
 
-    public bool Spares(ActorId who, ActorId met) => who == met;
+    public bool Spares(ActorId who, ActorId met) =>
+        who == met
+        || (LiveMelee?.ShouldSpare(who, met, activeSwingWeapon, activeSwingAim, struckActorsThisSwing) ?? false);
 
-    public ReelValues ReelsOf(ActorId who, Actor actor) => DefaultCreatureReels;
+    public ReelValues ReelsOf(ActorId who, Actor actor) =>
+        LiveMelee?.ReelsFor(who, actor)
+        ?? (who == playerId ? PlayerReels : DefaultCreatureReels);
+
+    public void Breakables(string place, Vector3 near, float radius, List<Breakable> into) =>
+        LiveMelee?.CollectBreakables(place, near, radius, into);
+
+    public void Struck(ActorId who, Attack attack, Breakable thing)
+    {
+        hitAnyThisSwing = true;
+        LiveMelee?.OnBreakableStruck(who, ResolveWeaponForDeed(attack.Name), thing);
+    }
 
     public PressureValues? PressureOn(ActorId who, Actor actor) => null;
 

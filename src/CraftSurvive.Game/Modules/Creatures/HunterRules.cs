@@ -138,6 +138,15 @@ internal static class HunterRules
         hunter.ThreatSeconds = 0;
     }
 
+    /// <summary>Cancels any in-progress bite windup and clears its pending blow (e.g. on stagger, parry, or passive mode, #13109 R13109-2).</summary>
+    internal static void CancelBite(Hunter hunter)
+    {
+        ArgumentNullException.ThrowIfNull(hunter);
+        hunter.BiteSeconds = 0d;
+        hunter.BlowInSeconds = 0d;
+        hunter.Blow = null;
+    }
+
     /// <summary>Moves its threat, bite and flinch on by some seconds. Returns the blow if the jaws close now.</summary>
     /// <param name="state">What the creature rules have it doing.</param>
     /// <param name="threatSeconds">How long its threat clip runs.</param>

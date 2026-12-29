@@ -141,7 +141,7 @@ public sealed partial class CraftSurviveProduct
             people.Struck(one, landed);
             trail.Struck(one);
         });
-        folk.Came = (one, actor) => actor.Add(townBlows.On(one));
+        folk.Came = (one, actor) => townBlows.Attach(one, actor);
         peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes, peopleCatalog.Animations);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;

@@ -512,7 +512,7 @@ internal sealed partial class CreatureModule : IProductModule
             CreatureSense sense = new(quarry.Sensed);
             // An animal showing its display does not bite until it has shown it (#10876).
             // Nor does one still hanging or falling from its ceiling (#10877), or staggered by a heavy blow / parry (#13109).
-            bool staggered = Fighting?.IsCreatureStaggered(creature.Id) == true;
+            bool staggered = Fighting?.IsCreatureStaggered(creature.Id, creature.Who) == true;
             if (Fighting is not null && creature.Foe is null && creature.Space == here)
                 Fighting.NoticeThreat(creature.Id, playerFeet, player.AimForward, Feet(creature), quarry.Clear);
             bool displaying = staggered || (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
@@ -920,6 +920,7 @@ internal sealed partial class CreatureModule : IProductModule
         Bind(creature);
         actor.Add(creature);
         actor.Add(new Strikable(reach => Found(creature, reach)));
+        actor.Add(CombatTargetFor(creature));
         about.Add(creature);
         actors.Roster.Sleep(creature.Who);
         return creature;
@@ -1050,11 +1051,12 @@ internal sealed partial class CreatureModule : IProductModule
                 PushMetres: CreatureStrikePushMetres,
                 GuardCost: Combat.WanderingFighting.DefaultCreatureGuardCost,
                 EquippedGuardBonus: player.EquippedGuardBonus,
-                ApplyPlayerHarm: damage => player.Vitals.TakeHit(damage, striker.Kind.Name, striker.Who).Health));
+                ApplyPlayerHarm: damage => player.Vitals.TakeHit(damage, striker.Kind.Name, striker.Who).Health,
+                StrikerActorId: striker.Who));
 
             if (res.Parried)
             {
-                striker.Hunter.BiteSeconds = 0d;
+                HunterRules.CancelBite(striker.Hunter);
                 striker.Hunter.HurtSeconds = Math.Max(striker.Hunter.HurtSeconds, Combat.WanderingFighting.UnarmedParryOpenSeconds);
                 cues.Raise(Cue.Strike);
                 lastEvent = string.Create(CultureInfo.InvariantCulture, $"parried {striker.Kind.Name} {strike.CreatureId} unarmed");

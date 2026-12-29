@@ -81,6 +81,8 @@ internal sealed class CombatModule : IProductModule
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         this.fighting = fighting ?? new WanderingFighting();
         this.strike.Fighting = this.fighting;
+        this.strike.OnLiveStrikeResult = Struck;
+        this.fighting.LiveMelee = this.strike;
         this.creatures.Fighting = this.fighting;
         heldView = new FirstPersonHeldView(engine, content);
         if (store is not null && saveIdentity is SaveIdentity id)
@@ -178,7 +180,8 @@ internal sealed class CombatModule : IProductModule
             fighting.Equipped.Id,
             heldView.BayonetFixed,
             heldView.ShoulderStockAttached);
-        if (!fighting.BeginSwing(profile))
+        Vector3 meleeAim = player.ResolveShotAim(player.AimForward);
+        if (!fighting.BeginSwing(profile, meleeAim, useStrikes: true))
             return "busy";
 
         activeMeleeOverride = profile;
@@ -473,13 +476,15 @@ internal sealed class CombatModule : IProductModule
             BeginPickaxeDig(null);
 
         // Advance shared Rusty Worlds Doing/Guard/Pressure/Strikes cadence and resolve spatial hits (and pickaxe dig at the strike window).
-        // Firearms with Ballistics attached resolve hits through physical musket-ball / pellet flight;
-        // melee weapons, bayonet/buttstock/pistol-whip overrides, and headless melee harnesses resolve here.
+        // Live melee runs through Strikes.Begin/Step (#13109 R13109-1); firearms with Ballistics attached resolve hits
+        // through physical musket-ball / pellet flight (#12145); headless/unbound harnesses fall back to strike.Swing.
+        Vector3 liveAim = player.ResolveShotAim(player.AimForward);
         FightingStepOutcome stepOutcome = fighting.Step(
             dt,
             wantsGuard: wantsGuard && heldView.WeaponReady,
             guardForbidden: isFirearm || IsHandBusy?.Invoke() == true,
-            equippedGuardBonus: player.EquippedGuardBonus);
+            equippedGuardBonus: player.EquippedGuardBonus,
+            aim: liveAim);
 
         if (stepOutcome.GuardBroke)
         {
@@ -494,31 +499,32 @@ internal sealed class CombatModule : IProductModule
 
         if (stepOutcome.ActiveWindow)
         {
-            bool resolveInstantStrike = activeMeleeOverride is not null
-                || !WeaponCatalog.IsFirearm(fighting.Equipped.Id)
-                || Ballistics is null;
+            bool resolveInstantStrike = !fighting.StrikesOwnsActiveSwing
+                && (activeMeleeOverride is not null
+                    || !WeaponCatalog.IsFirearm(fighting.Equipped.Id)
+                    || Ballistics is null);
 
             if (resolveInstantStrike)
             {
                 WeaponDefinition activeWeapon = activeMeleeOverride ?? fighting.Equipped;
                 StrikeResult hitResult = strike.Swing(activeWeapon, struckThisSwing, IsWallBlocked);
                 Struck(hitResult);
+            }
 
-                // R12727-5: once a pickaxe swing strikes a creature, suppress terrain excavation for the rest of this swing's active window.
-                if (hitResult.Hits > 0 || fighting.HitAnyThisSwing)
+            // R12727-5: once a pickaxe swing strikes a creature or breakable, suppress terrain excavation for the rest of this swing's active window.
+            if (fighting.HitAnyThisSwing)
+            {
+                dugThisSwing = true;
+            }
+            else if (HasPickaxeInHand && !dugThisSwing)
+            {
+                dugThisSwing = true;
+                TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);
+                digDirectionOverride = null;
+                digPendingThisSwing = false;
+                if (digResult is TerrainWorldEditApplied)
                 {
-                    dugThisSwing = true;
-                }
-                else if (HasPickaxeInHand && !dugThisSwing)
-                {
-                    dugThisSwing = true;
-                    TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);
-                    digDirectionOverride = null;
-                    digPendingThisSwing = false;
-                    if (digResult is TerrainWorldEditApplied)
-                    {
-                        cues.Raise(Cue.Break);
-                    }
+                    cues.Raise(Cue.Break);
                 }
             }
         }
@@ -887,7 +893,8 @@ internal sealed class CombatModule : IProductModule
             }
         }
 
-        if (!fighting.BeginSwing())
+        Vector3 swingAim = player.ResolveShotAim(player.AimForward);
+        if (!fighting.BeginSwing(overrideWeapon: null, aim: swingAim, useStrikes: !isFirearm))
             return false;
         activeMeleeOverride = null;
         struckThisSwing.Clear();

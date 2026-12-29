@@ -4,11 +4,12 @@ using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Wildlife;
+using CraftSurvive.Game.Modules.World;
 using RustyWorlds.Actors;
 
 namespace CraftSurvive.Game.Modules.Creatures;
 
-internal sealed partial class CreatureModule : IStrikable
+internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
 {
     private sealed class PassiveSpacePolicy(Vector2? wanderMin, Vector2? wanderMax, bool passive)
     {
@@ -51,7 +52,8 @@ internal sealed partial class CreatureModule : IStrikable
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Idle, SearchUntilTick = -1 };
                 creature.LastSeen = null;
-                (creature.Hunter.Blow, creature.Hunter.BiteSeconds, creature.Hunter.ThreatSeconds) = (null, 0, 0);
+                HunterRules.CancelBite(creature.Hunter);
+                creature.Hunter.ThreatSeconds = 0;
             }
             else
             {
@@ -107,6 +109,112 @@ internal sealed partial class CreatureModule : IStrikable
             StrikeBox box = new(seal.Door.Floor, 0, high - low);
             into.Add(new StrikeTarget(seal, box.Met(reach.Eye, reach.Aim), seal.Door.Floor.Y, _ => CutSeal(seal)) { CanMiss = false, Bars = box });
         }
+    }
+
+    public void CollectBreakables(Vector3 playerFeet, List<RosterBreakable> into)
+    {
+        if (!started || PlayerSpace is not CreatureSpace here) return;
+        foreach (DoorSeal seal in seals)
+        {
+            if (!seal.Whole || seal.Space != here) continue;
+            (Vector3 low, Vector3 high) = TenderRules.SealBox(seal.Door);
+            into.Add(new RosterBreakable(ProductIds.DoorSealBase + (ulong)seal.Id, low, high, () => CutSeal(seal)));
+        }
+
+        foreach (Creature creature in about)
+        {
+            if (!creature.Awake || creature.Space != here) continue;
+            if (BowerRound(creature, playerFeet) is StrikeTarget wall)
+            {
+                Vector3 low = playerFeet + new Vector3(-0.9f, 0f, -0.9f);
+                Vector3 high = playerFeet + new Vector3(0.9f, 2.0f, 0.9f);
+                into.Add(new RosterBreakable(
+                    ProductIds.FixtureObstacleBase + (ulong)creature.Id,
+                    low,
+                    high,
+                    () => wall.Take(default)));
+            }
+        }
+    }
+
+    public bool IsShutBowerHolding(ActorId who, Vector3 playerFeet)
+    {
+        if (!started || PlayerSpace is not CreatureSpace here) return false;
+        foreach (Creature creature in about)
+        {
+            if (creature.Who == who && creature.Awake && creature.Space == here && BowerRound(creature, playerFeet) is not null)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Roster combat target metadata for live <see cref="Strikes"/> melee swings (#13109 R13109-1).</summary>
+    private RosterCombatTarget CombatTargetFor(Creature target)
+    {
+        Hunter hunter = target.Hunter;
+        string name = $"{hunter.Kind.Id}#{target.Id}";
+        ReelValues reels = WanderingFighting.DefaultCreatureReels with
+        {
+            Weight = MathF.Max(0.6f, (float)hunter.Kind.Body.LengthMetres * 0.7f),
+        };
+        return new RosterCombatTarget
+        {
+            Name = name,
+            Defence = target.Kind.Defence,
+            Reels = reels,
+            CreatureId = target.Id,
+            BeforeHarm = striker => target.HurtBy = striker,
+            AfterHarm = (weapon, aim, damage, critical, died, reaction, pushVec) =>
+                ApplyPostHarmCreatureReaction(target, name, reels, weapon, aim, damage, critical, died, reaction, pushVec),
+            OnMissed = () => $"missed #{target.Id}",
+        };
+    }
+
+    private string ApplyPostHarmCreatureReaction(
+        Creature target,
+        string name,
+        ReelValues targetReels,
+        WeaponDefinition weapon,
+        Vector3 aim,
+        int damage,
+        bool critical,
+        bool died,
+        HitDoes reaction,
+        Vector3 push3d)
+    {
+        (Vector3 chest, _) = ChestOf(target);
+        cues.RaiseAt(died ? Cue.Defeat : Cue.Strike, SpaceOf(target).ToLocal(chest));
+        if (died)
+        {
+            HunterRules.CancelBite(target.Hunter);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"defeated {name} for {damage}{(actors.LastPay.Length > 0 ? $"; {actors.LastPay}" : "")}");
+        }
+
+        Struck(target, player.WorldFeetPosition);
+        if (reaction == HitDoes.Stagger)
+        {
+            // Heavy blow / critical stagger cancels any active windup bite and its pending blow (#13109 R13109-2).
+            HunterRules.CancelBite(target.Hunter);
+            target.Hunter.HurtSeconds = Math.Max(target.Hunter.HurtSeconds, targetReels.Staggers);
+        }
+
+        Vector2 pushVec = new(push3d.X, push3d.Z);
+        float pushDist = pushVec.Length();
+        if (pushDist <= LeastPushMetres && weapon.KnockbackMetres > LeastPushMetres)
+        {
+            Vector2 aimFlat = new(aim.X, aim.Z);
+            if (aimFlat != Vector2.Zero)
+            {
+                pushVec = Vector2.Normalize(aimFlat) * weapon.KnockbackMetres;
+                pushDist = weapon.KnockbackMetres;
+            }
+        }
+        if (pushDist > LeastPushMetres && !Rooted(target) && !OffFloor(target))
+            target.Position = MoveBody(target, target.Position + pushVec, pushDist, PushSeconds);
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"hit {name} for {damage}{(critical ? "!" : "")} ({target.HealthLeft}/{target.MostHealth})");
     }
 
     /// <summary>
@@ -178,7 +286,8 @@ internal sealed partial class CreatureModule : IStrikable
                         ? string.Create(CultureInfo.InvariantCulture, $"defeated {name} for {damage}{(actors.LastPay.Length > 0 ? $"; {actors.LastPay}" : "")}")
                         : string.Create(CultureInfo.InvariantCulture, $"hit {name} for {damage} ({target.HealthLeft}/{target.MostHealth})");
                     return (done.Died, summary);
-                }));
+                },
+                TargetActorId: target.Who));
 
             if (!res.Landed) return new StrikeTaken(false, false, $"missed #{target.Id}");
             if (res.Died) return new StrikeTaken(true, true, res.Summary);
@@ -186,8 +295,8 @@ internal sealed partial class CreatureModule : IStrikable
             Struck(target, player.WorldFeetPosition);
             if (res.TargetReaction == HitDoes.Stagger)
             {
-                // Heavy blow / critical stagger breaks off an active windup bite and opens a clean stagger window (#13109).
-                hunter.BiteSeconds = 0d;
+                // Heavy blow / critical stagger cancels any active windup bite AND its pending blow (#13109 R13109-2).
+                HunterRules.CancelBite(hunter);
                 hunter.HurtSeconds = Math.Max(hunter.HurtSeconds, targetReels.Staggers);
             }
 
