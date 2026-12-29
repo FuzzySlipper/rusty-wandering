@@ -78,12 +78,16 @@ export function resize(body, head, points, chin, overrides) {
   // These two options belong to the age study, outside the adult controls.
   const { lowerFace, youngFace, ...controls } = overrides;
   const params = { ...DEFAULT_PARAMS, ...controls };
+  // Reserve the neck cut before the kernel normalises the whole figure to height.
+  const neckCut = youngFace ? 0.014 : 0;
+  params["frame.height"] += neckCut;
   const morph = kernel.evaluateMorph(params);
   const fitted = kernel.fitSkeleton(morph, params);
   if (lowerFace) shortenLowerFace(morph.skinPositions, n, head, chin, lowerFace);
   if (youngFace) {
     shapeFeatures(morph.skinPositions, n, head, chin, youngFace);
-    softenJaw(morph.skinPositions, n, head, chin, pack.skinTri, fitted);
+    softenJaw(morph.skinPositions, n, head, chin, pack.skinTri);
+    shortenNeck(morph, fitted, n, head, chin, neckCut);
   }
   body.surface = { points: morph.skinPositions.slice(0, n * 3), bones: fitted.bones };
   for (let i = 0; i < extra; i++)
@@ -127,7 +131,7 @@ const ease = (a, b, v) => {
   return s * s * (3 - 2 * s);
 };
 const bell = (x) => Math.exp(-x * x);
-function softenJaw(v, start, head, chin, triangles, rig) {
+function softenJaw(v, start, head, chin, triangles) {
   const centre = head.anatomy.eyes.map((e) => v[3 * (start + e.joint) + 1]);
   const level = (centre[0] + centre[1]) / 2,
     nose = v[3 * (start + head.anatomy.nose) + 2];
@@ -146,9 +150,7 @@ function softenJaw(v, start, head, chin, triangles, rig) {
     const amount = mask * Math.max(rim, jaw) * 0.84;
     for (let a = 0; a < 3; a++) change[i + a] = amount * (smooth[i + a] - v[i + a]);
   }
-  const low = level - depth * 1.96,
-    high = level - depth * 0.88;
-  const neckDrop = (y) => 0.014 * ease(low, high, y) * ease(level + depth * 1.19, level + depth * 0.4, y);
+  const low = level - depth * 1.96;
   for (let i = 0; i < v.length; i += 3) {
     const j = i < start * 3 ? i : i - 3 * (start + head.offset);
     const x = v[i],
@@ -161,15 +163,27 @@ function softenJaw(v, start, head, chin, triangles, rig) {
     const front = ease(0.095, 0.036, nose - z);
     const pad = bell((side - 0.34) / 0.243) * bell((h - 0.285) / 0.155);
     const lip = bell((h - 0.63) / 0.094) * bell((side - 0.22) / 0.13);
-    v[i + 1] -= neckDrop(y);
     v[i + 1] += front * lip * 0.00095;
     v[i + 2] +=
       front *
       (0.0017 * pad - 0.0015 * bell(h - 0.65) * bell(side / 0.24) * ease(0, 0.25, h) * ease(1.18, 0.96, h));
   }
-  // Move the bind centres with the surface. Eye pivots are taken directly
-  // from the transformed face by the game exporter.
-  for (const b of rig.bones) b.world[13] -= neckDrop(b.world[13]);
+}
+
+// Finish the transition below the jaw. The whole head, including its
+// crown, then moves as one piece without elongating the forehead.
+function shortenNeck(morph, rig, start, head, chin, cut) {
+  const v = morph.skinPositions;
+  const jaw = v[3 * (start + chin) + 1];
+  const level = head.anatomy.eyes.reduce((s, e) => s + v[3 * (start + e.joint) + 1] / 2, 0);
+  const base = jaw - (level - jaw);
+  const shift = (y) => y - cut * ease(base, jaw, y);
+  for (let i = 1; i < v.length; i += 3) v[i] = shift(v[i]);
+  for (const b of rig.bones) b.world[13] = shift(b.world[13]);
+  for (const point of Object.values(morph.landmarks)) point[1] = shift(point[1]);
+  morph.eyeL.center[1] -= cut;
+  morph.eyeR.center[1] -= cut;
+  morph.heightM -= cut;
 }
 
 // Shape in the joined head's rest coordinates, with all attachments present.

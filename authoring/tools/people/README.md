@@ -146,20 +146,19 @@ comparison. These GLBs are inspection assets and have no spawn weights.
 
 #### Ages 6–8
 
-The follow-up examples are in the adjacent `young-study` folder. Each
-entry in `study.json` identifies its earlier reference. The four recipes
-use the optional `youngFace` pass after the lower-face adjustment. It
-shapes the cheeks and chin, softens facial planes around the mouth and
-moves the neck surface and bind centres together. Omit `youngFace` to
-keep the previous fit. The texture settings and matching iris paint
-are independent of this shape pass.
+The four `skull-study` recipes use the optional `youngFace` pass after the
+lower-face adjustment. It shapes the cheeks and chin and softens the
+planes around the mouth. The neck cut is reserved before fitting to
+height. Its transition ends at the jaw so the eyes and crown move by
+the same amount. Texture settings and matching iris paint are independent
+of this shape pass.
 
-Use the same extraction procedure with `young-study/Preparation.zip`
+Use the same extraction procedure with `skull-study/Preparation.zip`
 and a key such as `trey`. The new `Walk` is editable in Studio Motion
 Builder as `young.motion.json`. After changing just the motion, rebake
 against each original clothed GLB from the preparation folder. For example,
 with `tools` set to the absolute `authoring/tools/people/age-study` path
-and `study` set to the absolute `young-study` path, run
+and `study` set to the absolute `skull-study` path, run
 
 ```sh
 node "$tools/bake-walk.mjs" "$studio" "$study/young.motion.json" models trey
@@ -170,6 +169,19 @@ Keep the original in `models/trey.glb` for comparison. The second file,
 `models/new-trey.glb`, retains idle and conversation. Compare at the same
 playback speed. The forward ankle separation in the study is measured
 on an in-place cycle, so it does not prescribe world travel speed.
+
+To remake the fixed-scale pairs after baking all four, use the archived
+models for the previous pass. Rebuilding the old recipes with this fitter
+would also apply the corrected neck cut. From the preparation folder with
+`game` and `studio` set to the absolute checkout paths, run
+
+```sh
+unzip -o "$study/../young-study/Models.zip" -d previous
+export w="$PWD" wb="$game/authoring/tools/people/wardrobe"
+export ph="$game/content/game/people/parahuman" p="$studio/packages/parahuman"
+node compare.mjs trey mateo vivian aera
+node spreads.mjs
+```
 
 ### Named characters
 
