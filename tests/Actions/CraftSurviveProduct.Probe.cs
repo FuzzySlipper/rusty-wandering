@@ -59,6 +59,8 @@ public sealed partial class CraftSurviveProduct
 
     internal ProductStore ProbeStore => store;
 
+    internal ExpeditionAutosave? ProbeAutosave => autosave;
+
     internal IEngineContext ProbeEngine => engine;
 
     internal ProductUiPublisher ProbeUi => ui;

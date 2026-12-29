@@ -332,6 +332,128 @@ SavedForm[] forms =
             && left.Noticers[0].Looked == right.Noticers[0].Looked
             && left.Noticers[0].Dawns.SequenceEqual(right.Noticers[0].Dawns),
         seed => new NoticingStateCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.CombatFighting, new FightingStateCodec(identity),
+        new FightingSaveSnapshot(
+            Strikes: new StrikesState(
+                NextDeed: 14UL,
+                UnderWay:
+                [
+                    new UnderWayState(new ActorId(1UL))
+                    {
+                        Hand = "right",
+                        Attack = WeaponCatalog.CutlassId,
+                        Deed = 12UL,
+                        Starts = 0.9f,
+                        Is = DoingIs.Committed,
+                        IsHeld = false,
+                        Times = new BlowTimes(0.18f, 0.14f, 0.30f) { Holds = 0.05f, Commits = 0.14f },
+                        Before = 0.04f,
+                        Into = 0.12f,
+                        Start = 0.0f,
+                        Opens = 0.45f,
+                        Commits = true,
+                        Committed = 0.14f,
+                        At = new ActorId(77UL),
+                        Aim = new Vector3(0f, 0f, -1f),
+                        IsAimed = true,
+                        Loosed = false,
+                        IsOver = false,
+                        IsRelease = false,
+                        Spot = new Spot("land", new Vector3(10f, 2f, -4f), Quaternion.Identity),
+                        Settled = Spared.No,
+                        AimedOn = 0.02f,
+                        Longer = 0.08f,
+                        Kept = 0f,
+                        HasLetGo = false,
+                        Count = 5u,
+                        Struck = [new ActorId(77UL)],
+                        Broken = [9001UL],
+                        Making = new HeldState("spark", 13UL, new ActorId(77UL), new Vector3(0f, 0f, -1f), 0.25f, false, false, 0.85f, "left"),
+                        Ready = new HeldState("ward", 11UL, null, null, 0.6f, false, false, 0.8f, "left"),
+                        Up = new UpheldState(new ActorId(77UL), 0.5f, 2, new Vector3(0f, 0f, -1f), 6.5f, [new UpheldMet(new ActorId(77UL), 9.5d)], [new ActorId(88UL)]),
+                        Lunge = new LungeState("land", true, new Vector3(9f, 2f, -3f), 1.4f, 0.2d, 0.35f, 0.5f, [new ActorId(77UL)]),
+                    },
+                ],
+                Shots:
+                [
+                    new ShotState(new ActorId(1UL), "throw-charge", 10UL, "land", new Vector3(10f, 3.5f, -5f), new Vector3(0f, 0.1f, -1f), 3.2f, 1.0f, new ActorId(77UL), 0.1f, 1, [9002UL], Spared.No),
+                ]),
+            LitCharges:
+            [
+                new LitState("powder-keg", "land", new Vector3(12f, 2.35f, -8f), Vector3.Zero, Quaternion.Identity, 0.14f, new ActorId(1UL), null,
+                    new Breakable(9001UL, new Vector3(11.65f, 2f, -8.35f), new Vector3(12.35f, 2.75f, -7.65f)), Deed: 10UL),
+            ],
+            PlacedCharges:
+            [
+                new SavedPlacedCharge(9001UL, "land", new Vector3(12f, 2f, -8f), 2, "powder-keg", Ignited: true),
+                new SavedPlacedCharge(9002UL, "land", new Vector3(14f, 2f, -8f), 2, "powder-keg", Ignited: false),
+            ],
+            NextPlacedChargeOrdinal: 2UL,
+            PlayerDoing: new DoingState
+            {
+                Is = DoingIs.Recovery,
+                Into = 0.08f,
+                Lasts = 0.30f,
+                IsOpen = false,
+                Push = new Vector3(0.4f, 0f, 0f),
+                PushLasts = 0.12f,
+                Goes = new Vector3(0.05f, 0f, 0f),
+                SinceFlinch = 1.5f,
+                Count = 5u,
+                Rise = 0.1f,
+                Longer = 0.02f,
+                Blow = new BlowState(new BlowTimes(0.18f, 0.14f, 0.30f), 0f, 0.18f, true, false, false, 0f, false, DoingIs.Recovery, 0.08f, Hands.Right),
+                Left = new BlowState(new BlowTimes(0.12f, 0.10f, 0.20f), 0f, 0.12f, false, false, false, 0f, true, DoingIs.Warning, 0.04f, Hands.Left),
+            },
+            PlayerGuard: new GuardState(GuardIs.Up, 0.25f, 1.0f, 0.12f, 0.4f, 0.25f, 1.2f, 0.15f, false, true, false, true),
+            GuardBreath: 78.5f,
+            ActiveSwingWeaponId: WeaponCatalog.CutlassId,
+            ActiveSwingAim: new Vector3(0f, 0f, -1f),
+            ActiveSwingIsThrow: false,
+            ActiveThrowSpeed: 11.5f,
+            StrikesOwnsActiveSwing: true,
+            ActiveSwingTarget: new ActorId(77UL),
+            ActiveSwingReachOverride: 3.2f,
+            SwingCount: 7,
+            HitAnyThisSwing: true,
+            ActorDoings:
+            [
+                new SavedActorDoing(new ActorId(77UL), new DoingState { Is = DoingIs.Stagger, Into = 0.2f, Lasts = 0.85f, SinceFlinch = 0.2f, Count = 2u }),
+            ],
+            StrikesPlayerPressure: new PressureState(0.9f, [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = true })]),
+            PlayerPressureLeft: 0.75f,
+            CreatureThreats: [new SavedCreatureThreat(77, new ThreatState { SinceKnown = 0.3f, HasShot = false })],
+            CreatureDoings: [new SavedCreatureDoing(77, new DoingState { Is = DoingIs.Flinch, Into = 0.05f, Lasts = 0.28f, SinceFlinch = 0.05f })]),
+        1,
+        (left, right) => left.Strikes.NextDeed == right.Strikes.NextDeed
+            && left.Strikes.UnderWay.Count == right.Strikes.UnderWay.Count
+            && left.Strikes.UnderWay[0].Who == right.Strikes.UnderWay[0].Who
+            && left.Strikes.UnderWay[0].Hand == right.Strikes.UnderWay[0].Hand
+            && left.Strikes.UnderWay[0].Attack == right.Strikes.UnderWay[0].Attack
+            && left.Strikes.UnderWay[0].Deed == right.Strikes.UnderWay[0].Deed
+            && left.Strikes.UnderWay[0].Starts == right.Strikes.UnderWay[0].Starts
+            && left.Strikes.UnderWay[0].Making == right.Strikes.UnderWay[0].Making
+            && left.Strikes.UnderWay[0].Ready == right.Strikes.UnderWay[0].Ready
+            && left.Strikes.UnderWay[0].Up!.Beats == right.Strikes.UnderWay[0].Up!.Beats
+            && left.Strikes.UnderWay[0].Up!.Met.SequenceEqual(right.Strikes.UnderWay[0].Up!.Met)
+            && left.Strikes.UnderWay[0].Lunge!.Place == right.Strikes.UnderWay[0].Lunge!.Place
+            && left.Strikes.Shots.Count == right.Strikes.Shots.Count
+            && left.Strikes.Shots[0].Deed == right.Strikes.Shots[0].Deed
+            && left.LitCharges.SequenceEqual(right.LitCharges)
+            && left.PlacedCharges.SequenceEqual(right.PlacedCharges)
+            && left.NextPlacedChargeOrdinal == right.NextPlacedChargeOrdinal
+            && left.PlayerDoing == right.PlayerDoing
+            && left.PlayerGuard == right.PlayerGuard
+            && left.GuardBreath == right.GuardBreath
+            && left.ActiveSwingWeaponId == right.ActiveSwingWeaponId
+            && left.StrikesOwnsActiveSwing == right.StrikesOwnsActiveSwing
+            && left.ActorDoings.SequenceEqual(right.ActorDoings)
+            && left.StrikesPlayerPressure!.Left == right.StrikesPlayerPressure!.Left
+            && left.StrikesPlayerPressure.Threats.SequenceEqual(right.StrikesPlayerPressure.Threats)
+            && left.PlayerPressureLeft == right.PlayerPressureLeft
+            && left.CreatureThreats.SequenceEqual(right.CreatureThreats)
+            && left.CreatureDoings.SequenceEqual(right.CreatureDoings),
+        seed => new FightingStateCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------

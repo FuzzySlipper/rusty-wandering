@@ -702,7 +702,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             });
         scheduler.NotWhile(ExpeditionAutosave.BadFall, () => !player.Grounded && !player.InWater && !player.ClimbState.Held && !player.Aboard);
         scheduler.NotWhile(ExpeditionAutosave.BadBlow, () => combat.IsSwinging);
-        scheduler.NotWhile(ExpeditionAutosave.BadShot, () => ballistics.HasActiveShots);
+        scheduler.NotWhile(ExpeditionAutosave.BadShot, () => ballistics.HasActiveShots || blast.LitCount > 0);
         scheduler.NotWhile(ExpeditionAutosave.BadUsing, () => actions.PackUses.IsBusy);
         scheduler.NotWhile(ExpeditionAutosave.BadFight, () => StillAfterPlayer || creatures.NearestAwakeHostileMetres(player.WorldFeetPosition) < SurvivalRules.RestSafetyMetres);
         scheduler.NotWhile(ExpeditionAutosave.BadConversation, () => town.Open);
@@ -726,6 +726,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ok &= player.SaveContinuationNow();
         ok &= conditions.SaveNow();
         ok &= actors.Save();
+        if (combat.Armory.IsDirty) ok &= combat.SaveArmoryNow();
+        ok &= combat.SaveFightingNow();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();
         return ok;
@@ -843,6 +845,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         worldThings?.ClearSeparateSpaceThings();
         blast?.ClearSeparateSpaceCharges();
+        combat?.Fighting.ClearSeparateSpaceShots(Modules.Actors.GameActors.Land);
         ballistics?.CancelSession(session);
         powderSmoke?.CancelSessionPendingShots(session);
         indoorSmoke.DisposeSessionPlaces(session);
@@ -1035,6 +1038,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 module.Start();
             }
+
+            // Restore active combat & blast state AFTER ledger, roster, barriers, combat, and blast sink are started (#13157, #13182).
+            combat.RestoreFightingNow(playerKeysReleased: true);
 
             TakeUpEncounter();
             PublishAppearanceSnapshot();

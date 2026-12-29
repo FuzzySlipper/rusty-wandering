@@ -24,6 +24,7 @@
     <Compile Include="$(ProductModules)Combat/FirearmReload.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)Combat/FirearmArmory.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)Combat/FirearmArmoryCodec.cs" LinkBase="Product/Combat" />
+    <Compile Include="$(ProductModules)Combat/FightingStateCodec.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)Combat/PowderSmokeCodec.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)WorldGen/**/*.cs" LinkBase="Product/WorldGen" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />

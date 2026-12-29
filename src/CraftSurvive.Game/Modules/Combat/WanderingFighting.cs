@@ -150,7 +150,7 @@ internal readonly record struct LiveBlastPlan(
 /// </summary>
 internal interface ILiveBlastSink
 {
-    Charge ResolveCharge(string name);
+    Charge? ResolveCharge(string name);
     Attack? BuildThrowAttack(float speed, out string? refusal);
     bool OnThrowReleased(ActorId thrower, Attack attack);
     bool ShouldSpare(in Burst blast, ActorId met);
@@ -160,6 +160,8 @@ internal interface ILiveBlastSink
     bool TryStrikeBreakable(ActorId striker, Breakable thing);
     SetsOff? OnBreakableReached(in Burst blast, in Breakable thing, float share);
     void OnBlastWentOff(in Burst blast, ReadOnlySpan<BurstMet> met);
+    IReadOnlyList<SavedPlacedCharge> SavePlacedCharges(out ulong nextOrdinal);
+    void RestorePlacedCharges(IReadOnlyList<SavedPlacedCharge> saved, ulong nextOrdinal);
 }
 
 /// <summary>
@@ -206,6 +208,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private const float DefaultAttackStartHeightShare = 1.62f / 1.80f;
     private const float DegreesToRadians = MathF.PI / 180f;
     private const float MinimumHalfArcRadians = 0.05f;
+    private static readonly float DefaultSinceFlinch = new DoingState().SinceFlinch;
 
     // --- Shared Pressure & MeleeCircle tuning ---
     private static readonly PressureValues PlayerPressureValues = new()
@@ -324,6 +327,9 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
 
     /// <summary>Optional live product bridge resolving black-powder blasts, throwing, chain ignition, and protection rules for <see cref="Blasts"/> (#13111).</summary>
     internal ILiveBlastSink? LiveBlastsSink { get; set; }
+
+    /// <summary>Optional extra weapon-profile resolver (e.g. firearm bayonet/buttstock/pistol-whip profiles) for <see cref="Strikes.Restore"/> (#13157, #13182).</summary>
+    internal Func<string, WeaponDefinition?>? ResolveExtraWeapon { get; set; }
 
     /// <summary>True when the active swing was started via <see cref="Strikes.Begin"/> and is owned/resolved by <see cref="Strikes"/>.</summary>
     internal bool StrikesOwnsActiveSwing => strikesOwnsActiveSwing;
@@ -561,10 +567,19 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     /// <summary>Cancels any active swing, reel, or guard (on room switch, restart, or weapon force-equip).</summary>
     internal void Reset()
     {
-        if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
-            && playerActor.TryGet(out Doing? rosterDoing) && rosterDoing.IsUnderWay)
+        if (playerId is ActorId pid)
         {
-            rosterDoing.Stops();
+            if (strikes is not null)
+            {
+                _ = strikes.LetsGo(pid);
+                _ = strikes.PutsAway(pid);
+                _ = strikes.Drops(pid);
+            }
+            if (TryGetRosterActor(pid, out Actor? playerActor)
+                && playerActor.TryGet(out Doing? rosterDoing) && rosterDoing.IsUnderWay)
+            {
+                rosterDoing.Stops();
+            }
         }
         standaloneDoing = new Doing();
         playerGuard = new Guard();
@@ -581,6 +596,251 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         activeSwingWeapon = equipped;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
     }
+
+    /// <summary>
+    /// Captures all active combat state (<see cref="Strikes.Save"/>, <see cref="Blasts.Save"/>, placed charges,
+    /// player &amp; active roster actor <see cref="Doing.State"/>, <see cref="Guard.State"/>, and <see cref="Pressure"/>)
+    /// into a <see cref="FightingSaveSnapshot"/> for <see cref="World.SaveManifest.CombatFighting"/> (#13157, #13181, #13182).
+    /// </summary>
+    internal FightingSaveSnapshot SaveSnapshot()
+    {
+        EnsureStrikesBound();
+        StrikesState strikesState = strikes?.Save() ?? new StrikesState(1UL, [], []);
+        LitState[] litCharges = blasts?.Save() ?? [];
+        ulong nextPlacedOrdinal = 0UL;
+        IReadOnlyList<SavedPlacedCharge> placedCharges = LiveBlastsSink is ILiveBlastSink sink
+            ? sink.SavePlacedCharges(out nextPlacedOrdinal)
+            : [];
+
+        List<SavedActorDoing> actorDoings = [];
+        if (getRoster?.Invoke() is Roster liveRoster)
+        {
+            foreach (ActorId who in liveRoster.Awake)
+            {
+                if (who == playerId) continue;
+                if (liveRoster.TryGet(who, out Actor? actor) && actor.TryGet(out Doing? actorDoing))
+                {
+                    DoingState state = actorDoing.State;
+                    if (!IsDefaultDoing(in state))
+                        actorDoings.Add(new SavedActorDoing(who, state));
+                }
+            }
+            actorDoings.Sort(static (a, b) => a.Who.Value.CompareTo(b.Who.Value));
+        }
+
+        PressureState? strikesPressure = strikes is not null && playerId is ActorId pid
+            ? strikes.KeepsPressure(pid)
+            : null;
+
+        List<SavedCreatureThreat> threats = new(creatureThreats.Count);
+        foreach (KeyValuePair<int, Threat> kv in creatureThreats)
+            threats.Add(new SavedCreatureThreat(kv.Key, kv.Value.State));
+        threats.Sort(static (a, b) => a.CreatureId.CompareTo(b.CreatureId));
+
+        List<SavedCreatureDoing> standalones = [];
+        foreach (KeyValuePair<int, Doing> kv in creatureDoings)
+        {
+            DoingState state = kv.Value.State;
+            if (!IsDefaultDoing(in state))
+                standalones.Add(new SavedCreatureDoing(kv.Key, state));
+        }
+        standalones.Sort(static (a, b) => a.CreatureId.CompareTo(b.CreatureId));
+
+        return new FightingSaveSnapshot(
+            Strikes: strikesState,
+            LitCharges: litCharges,
+            PlacedCharges: placedCharges,
+            NextPlacedChargeOrdinal: nextPlacedOrdinal,
+            PlayerDoing: ActivePlayerDoing.State,
+            PlayerGuard: playerGuard.State,
+            GuardBreath: Math.Clamp(guardBreath, 0f, MaxGuardBreath),
+            ActiveSwingWeaponId: activeSwingWeapon.Id,
+            ActiveSwingAim: activeSwingAim,
+            ActiveSwingIsThrow: activeSwingIsThrow,
+            ActiveThrowSpeed: activeThrowSpeed,
+            StrikesOwnsActiveSwing: strikesOwnsActiveSwing,
+            ActiveSwingTarget: activeSwingTarget,
+            ActiveSwingReachOverride: activeSwingReachOverride,
+            SwingCount: Math.Max(0, swingCount),
+            HitAnyThisSwing: hitAnyThisSwing,
+            ActorDoings: actorDoings,
+            StrikesPlayerPressure: strikesPressure,
+            PlayerPressureLeft: MathF.Max(0f, playerPressure.Left),
+            CreatureThreats: threats,
+            CreatureDoings: standalones);
+    }
+
+    /// <summary>
+    /// Restores active combat state in the documented Rusty Worlds <c>v0.1.107-dev</c>/<c>v0.1.108-dev</c> order:
+    /// actor <see cref="Doing.State"/> &amp; <see cref="Guard.State"/> -&gt; actor-aware <see cref="Strikes.Restore(StrikesState, Func{ActorId, string, Attack?})"/>
+    /// -&gt; <see cref="Pressure"/> / <see cref="Strikes.Restores"/> -&gt; placed charges &amp; <see cref="Blasts.Restore"/>.
+    /// When <paramref name="playerKeysReleased"/> is true, releases held cast/heavy-blow/guard keys cleanly via
+    /// <see cref="Strikes.LetsGo"/>, <see cref="Strikes.PutsAway"/>, <see cref="Strikes.Drops"/>, and <see cref="Guard.Release"/>
+    /// without cancelling recovery (#13157, #13181, #13182).
+    /// </summary>
+    internal FightingRestoreReceipt RestoreSnapshot(FightingSaveSnapshot saved, bool playerKeysReleased = true)
+    {
+        ArgumentNullException.ThrowIfNull(saved);
+        EnsureStrikesBound();
+
+        pendingStrikePlans.Clear();
+        pendingBlastPlans.Clear();
+        pendingPlayerKnockbackImpulse = Vector3.Zero;
+        struckActorsThisSwing = 0;
+
+        activeSwingWeapon = ResolveWeaponOrNull(saved.ActiveSwingWeaponId) ?? equipped;
+        activeSwingAim = saved.ActiveSwingAim.LengthSquared() > 1e-6f
+            ? Vector3.Normalize(saved.ActiveSwingAim)
+            : -Vector3.UnitZ;
+        activeSwingIsThrow = saved.ActiveSwingIsThrow;
+        activeThrowSpeed = saved.ActiveThrowSpeed > 0f ? saved.ActiveThrowSpeed : 11.5f;
+        activeSwingTarget = saved.ActiveSwingTarget;
+        activeSwingReachOverride = saved.ActiveSwingReachOverride;
+        swingCount = Math.Max(0, saved.SwingCount);
+        hitAnyThisSwing = saved.HitAnyThisSwing;
+        guardBreath = Math.Clamp(saved.GuardBreath, 0f, MaxGuardBreath);
+        playerGuard.State = saved.PlayerGuard;
+        guardPressed = !playerKeysReleased && saved.PlayerGuard.Held;
+
+        // 1. Restore actor Doing states BEFORE Strikes.Restore (v0.1.107-dev contract).
+        bool playerHasStandaloneBlow = !saved.StrikesOwnsActiveSwing
+            && (saved.PlayerDoing.Blow.HasValue || saved.PlayerDoing.Left.HasValue || saved.PlayerDoing.None.HasValue);
+        if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor))
+        {
+            if (!playerActor.TryGet(out Doing? rosterDoing))
+                playerActor.Add(rosterDoing = new Doing());
+            if (playerHasStandaloneBlow)
+            {
+                standaloneDoing.State = saved.PlayerDoing;
+                rosterDoing.State = new DoingState();
+            }
+            else
+            {
+                standaloneDoing = new Doing();
+                rosterDoing.State = saved.PlayerDoing;
+            }
+        }
+        else
+        {
+            standaloneDoing.State = saved.PlayerDoing;
+        }
+
+        for (int i = 0; i < saved.ActorDoings.Count; i++)
+        {
+            SavedActorDoing entry = saved.ActorDoings[i];
+            if (TryGetRosterActor(entry.Who, out Actor? actor))
+            {
+                if (!actor.TryGet(out Doing? actorDoing))
+                    actor.Add(actorDoing = new Doing());
+                actorDoing.State = entry.Doing;
+            }
+        }
+
+        creatureDoings.Clear();
+        for (int i = 0; i < saved.CreatureDoings.Count; i++)
+        {
+            SavedCreatureDoing entry = saved.CreatureDoings[i];
+            Doing restoredDoing = new() { State = entry.Doing };
+            creatureDoings[entry.CreatureId] = restoredDoing;
+        }
+
+        // 2. Restore Strikes via actor-aware overload (unknown names or absent/dead actors are dropped cleanly).
+        IReadOnlyList<string> droppedAttacks = strikes is not null
+            ? strikes.Restore(saved.Strikes, ResolveAttackForRestore)
+            : [];
+
+        // 3. Restore Pressure (standalone playerPressure + Strikes.Restores where used).
+        playerPressure.Left = MathF.Max(0f, saved.PlayerPressureLeft);
+        foreach (Threat oldThreat in creatureThreats.Values)
+            playerPressure.Drops(oldThreat);
+        creatureThreats.Clear();
+        for (int i = 0; i < saved.CreatureThreats.Count; i++)
+        {
+            SavedCreatureThreat entry = saved.CreatureThreats[i];
+            Threat threat = playerPressure.Adds();
+            threat.State = entry.State;
+            creatureThreats[entry.CreatureId] = threat;
+        }
+        if (strikes is not null && saved.StrikesPlayerPressure is PressureState sp && playerId is ActorId pressurePid)
+            strikes.Restores(pressurePid, sp);
+
+        // 4. Restore placed powder charges (so LitState.Thing references resolve) and burning Blasts fuses.
+        LiveBlastsSink?.RestorePlacedCharges(saved.PlacedCharges, saved.NextPlacedChargeOrdinal);
+        IReadOnlyList<string> droppedCharges = blasts is not null && LiveBlastsSink is ILiveBlastSink sink
+            ? blasts.Restore(saved.LitCharges, sink.ResolveCharge)
+            : [];
+
+        // 5. Post-restore key-release safety (v0.1.107-dev / v0.1.108-dev): when the player is no longer holding
+        // input keys on load, end any kept-up cast, put away any held/making-ready cast, drop any held-back drawn
+        // blow (leaving ordinary committed/tap swings and recovery untouched), and release guard.
+        if (playerKeysReleased)
+        {
+            if (strikes is not null && playerId is ActorId releasePid
+                && TryGetRosterActor(releasePid, out Actor? releasePlayer)
+                && releasePlayer.TryGet(out Doing? releaseDoing))
+            {
+                ReleaseHeldLane(strikes, releasePid, releaseDoing, Hands.Right);
+                ReleaseHeldLane(strikes, releasePid, releaseDoing, Hands.Left);
+                ReleaseHeldLane(strikes, releasePid, releaseDoing, Hands.None);
+            }
+            guardPressed = false;
+            playerGuard.Release();
+        }
+
+        // 6. Reconcile Strikes swing ownership with actual post-restore Doing state.
+        bool rosterStillActing = saved.StrikesOwnsActiveSwing
+            && playerId is ActorId ownPid
+            && TryGetRosterActor(ownPid, out Actor? livePlayer)
+            && livePlayer.TryGet(out Doing? liveDoing)
+            && liveDoing.Is is DoingIs.Warning or DoingIs.Committed or DoingIs.Strike or DoingIs.Recovery or DoingIs.Keeping;
+        strikesOwnsActiveSwing = rosterStillActing;
+        if (!rosterStillActing)
+        {
+            activeSwingIsThrow = false;
+            activeSwingTarget = null;
+            activeSwingReachOverride = null;
+        }
+
+        return new FightingRestoreReceipt(true, droppedAttacks, droppedCharges);
+    }
+
+    /// <summary>Drops any in-flight <see cref="Strikes"/> shots belonging to closing separate spaces while keeping overworld fights intact.</summary>
+    internal void ClearSeparateSpaceShots(string overworldPlace)
+    {
+        if (strikes is null) return;
+        StrikesState current = strikes.Save();
+        if (current.Shots.Count == 0) return;
+        List<ShotState> kept = [.. current.Shots.Where(s => string.Equals(s.Place, overworldPlace, StringComparison.Ordinal))];
+        if (kept.Count == current.Shots.Count) return;
+        strikes.Restore(current with { Shots = kept }, ResolveAttackForRestore);
+    }
+
+    private static void ReleaseHeldLane(Strikes liveStrikes, ActorId who, Doing doing, Hands lane)
+    {
+        HandState state = doing.Of(lane);
+        if (state.Is == DoingIs.Keeping || state.Attack?.Cast?.Keeps is not null)
+            _ = liveStrikes.LetsGo(who, hand: lane);
+        if (state.Ready is not null || (state.Attack?.Cast is not null && state.Is is DoingIs.Warning or DoingIs.Committed))
+            _ = liveStrikes.PutsAway(who, hand: lane);
+        if (state.IsHeld)
+            _ = liveStrikes.Drops(who, hand: lane);
+    }
+
+    private static bool IsDefaultDoing(in DoingState state) =>
+        state.Is == DoingIs.Free
+        && state.Into == 0f
+        && state.Lasts == 0f
+        && !state.IsOpen
+        && state.Push == Vector3.Zero
+        && state.PushLasts == 0f
+        && state.Goes == Vector3.Zero
+        && state.SinceFlinch >= DefaultSinceFlinch
+        && state.Count == 0u
+        && state.Rise == 0f
+        && state.Longer == 0f
+        && !state.Blow.HasValue
+        && !state.Left.HasValue
+        && !state.None.HasValue;
 
     /// <summary>
     /// Advances player <see cref="Doing"/>, <see cref="Guard"/>, <see cref="Pressure"/>, tracked creature
@@ -1178,6 +1438,8 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         Barriers? live = getBarriers();
         if (liveRoster is null || liveHarm is null || live is null || ReferenceEquals(live, boundBarriers)) return;
 
+        StrikesState? carriedStrikes = strikes?.Save();
+        PressureState? carriedPressure = strikes is not null && playerId is ActorId pid ? strikes.KeepsPressure(pid) : null;
         LitState[]? carriedLit = blasts is Blasts previousBlasts && previousBlasts.Lit.Length > 0
             ? previousBlasts.Save()
             : null;
@@ -1186,9 +1448,13 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         blasts = new Blasts(strikes, this);
         blastsOverlayOwner = null;
         blastsOverlay = null;
+        if (carriedStrikes is not null && (carriedStrikes.UnderWay.Count > 0 || carriedStrikes.Shots.Count > 0 || carriedStrikes.NextDeed > 1UL))
+            _ = strikes.Restore(carriedStrikes, ResolveAttackForRestore);
+        if (carriedPressure is not null && playerId is ActorId pid2)
+            strikes.Restores(pid2, carriedPressure);
         if (carriedLit is { Length: > 0 } && LiveBlastsSink is ILiveBlastSink blastSink)
         {
-            blasts.Restore(carriedLit, blastSink.ResolveCharge);
+            _ = blasts.Restore(carriedLit, blastSink.ResolveCharge);
         }
     }
 
@@ -1300,27 +1566,31 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         return built;
     }
 
-    private WeaponDefinition ResolveWeaponForDeed(string deed) =>
-        string.Equals(activeSwingWeapon.Id, deed, StringComparison.OrdinalIgnoreCase)
-            ? activeSwingWeapon
-            : WeaponCatalog.Find(deed) ?? activeSwingWeapon;
-
-    // --- IStrikeRules (backing live RustyWorlds.Actors.Strikes, #13109 R13109-1) ---
-    HitSteps<BlowAt>? IStrikeRules.Steps => strikeSteps;
-
-    public Attack? AttackOf(ActorId who, Actor actor, string deed, out string? refusal)
+    private WeaponDefinition? ResolveWeaponOrNull(string deed)
     {
-        refusal = null;
-        if (string.Equals(deed, ThrowChargeDeed, StringComparison.OrdinalIgnoreCase)
+        if (string.Equals(activeSwingWeapon.Id, deed, StringComparison.OrdinalIgnoreCase))
+            return activeSwingWeapon;
+        return WeaponCatalog.Find(deed) ?? ResolveExtraWeapon?.Invoke(deed);
+    }
+
+    private WeaponDefinition ResolveWeaponForDeed(string deed) =>
+        ResolveWeaponOrNull(deed) ?? activeSwingWeapon;
+
+    private Attack? ResolveAttackForRestore(ActorId who, string name)
+    {
+        if (string.Equals(name, ThrowChargeDeed, StringComparison.OrdinalIgnoreCase)
             && LiveBlastsSink is ILiveBlastSink blastSink)
         {
-            return blastSink.BuildThrowAttack(activeThrowSpeed, out refusal);
+            return blastSink.BuildThrowAttack(activeThrowSpeed > 0f ? activeThrowSpeed : 11.5f, out _);
         }
 
-        WeaponDefinition? def = string.Equals(activeSwingWeapon.Id, deed, StringComparison.OrdinalIgnoreCase)
-            ? activeSwingWeapon
-            : WeaponCatalog.Find(deed);
+        WeaponDefinition? def = ResolveWeaponOrNull(name);
         if (def is null) return null;
+        return BuildWeaponAttack(who, def);
+    }
+
+    private Attack BuildWeaponAttack(ActorId who, WeaponDefinition def)
+    {
         bool forcedBreakFree = who == playerId && activeSwingTarget.HasValue;
         float reach = forcedBreakFree && activeSwingReachOverride is float forcedReach
             ? MathF.Max(def.ReachMetres, forcedReach)
@@ -1343,6 +1613,22 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             Push = def.KnockbackMetres,
             Heavy = def.KnockbackMetres >= HeavyPushThresholdMetres,
         };
+    }
+
+    // --- IStrikeRules (backing live RustyWorlds.Actors.Strikes, #13109 R13109-1) ---
+    HitSteps<BlowAt>? IStrikeRules.Steps => strikeSteps;
+
+    public Attack? AttackOf(ActorId who, Actor actor, string deed, out string? refusal)
+    {
+        refusal = null;
+        if (string.Equals(deed, ThrowChargeDeed, StringComparison.OrdinalIgnoreCase)
+            && LiveBlastsSink is ILiveBlastSink blastSink)
+        {
+            return blastSink.BuildThrowAttack(activeThrowSpeed, out refusal);
+        }
+
+        WeaponDefinition? def = ResolveWeaponOrNull(deed);
+        return def is null ? null : BuildWeaponAttack(who, def);
     }
 
     public bool LetsGo(ActorId who, Actor actor, Attack attack) =>

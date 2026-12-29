@@ -19,7 +19,9 @@
     <Compile Include="$(ProductModules)Debugging/DebugRoomDebugModule.cs" LinkBase="Product/Debugging" />
     <Compile Include="$(ProductModules)Dungeons/Guideline.cs" LinkBase="Product/Dungeons" />
     <Compile Include="$(ProductModules)Combat/WeaponCatalog.cs" LinkBase="Product/Combat" />
+    <Compile Include="$(ProductModules)Combat/FightingStateCodec.cs" LinkBase="Product/Combat" />
     <Compile Include="$(ProductModules)Combat/WanderingFighting.cs" LinkBase="Product/Combat" />
+    <Compile Include="$(ProductModules)World/SaveEnvelope.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Rpg/CombatRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/CharacterSheet.cs" LinkBase="Product/Rpg" />

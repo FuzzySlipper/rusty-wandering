@@ -118,7 +118,11 @@ internal static class SaveManifest
     internal static SaveKey WorldNoticing { get; } =
         new("world/noticing", "world/noticing.backup", "WanderingNoticingModule", 0x4354_4E57, 1);
 
+    /// <summary>Active combat &amp; blast state (#13157, #13182): shared Strikes, burning Blasts fuses, placed kegs, Doing, Guard, and Pressure.</summary>
+    internal static SaveKey CombatFighting { get; } =
+        new("combat/fighting", "combat/fighting.backup", "CombatModule", 0x4847_4946, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting];
 }

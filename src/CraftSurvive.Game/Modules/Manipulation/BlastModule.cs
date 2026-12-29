@@ -356,11 +356,11 @@ internal sealed class BlastModule : IProductModule, ILiveBlastSink
     /// <summary>Captures currently burning fuses/thrown charges via <see cref="Blasts.Save"/> (#13111).</summary>
     internal LitState[] SaveLitCharges() => fighting?.LiveBlasts?.Save() ?? [];
 
-    /// <summary>Restores burning fuses/thrown charges via <see cref="Blasts.Restore"/> (#13111).</summary>
-    internal void RestoreLitCharges(IEnumerable<LitState> saved)
+    /// <summary>Restores burning fuses/thrown charges via <see cref="Blasts.Restore"/> and returns any dropped unknown charge names (#13111, #13157).</summary>
+    internal IReadOnlyList<string> RestoreLitCharges(IEnumerable<LitState> saved)
     {
         ArgumentNullException.ThrowIfNull(saved);
-        fighting?.LiveBlasts?.Restore(saved, ResolveCharge);
+        return fighting?.LiveBlasts?.Restore(saved, ResolveCharge) ?? [];
     }
 
     /// <summary>
@@ -573,19 +573,51 @@ internal sealed class BlastModule : IProductModule, ILiveBlastSink
 
     // --- ILiveBlastSink (backing WanderingFighting's RustyWorlds.Actors.Blasts, #13111) ---
 
-    public Charge ResolveCharge(string name)
+    public Charge? ResolveCharge(string name)
     {
         if (string.Equals(name, ThrownChargeName, StringComparison.OrdinalIgnoreCase))
             return ThrownPowderCharge;
         if (string.Equals(name, PowderKegName, StringComparison.OrdinalIgnoreCase))
             return PowderKegCharge;
         if (name.StartsWith(RadiusChargePrefix, StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(name[RadiusChargePrefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int r))
+            && int.TryParse(name[RadiusChargePrefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int r)
+            && r >= 1 && r <= MaximumRadius)
             return ChargeForRadius(r);
         if (name.StartsWith(DungeonChargePrefix, StringComparison.OrdinalIgnoreCase)
-            && float.TryParse(name[DungeonChargePrefix.Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out float dr))
+            && float.TryParse(name[DungeonChargePrefix.Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out float dr)
+            && float.IsFinite(dr) && dr >= 0.5f && dr <= MaximumRadius)
             return ChargeForDungeonRadius(dr);
-        return ThrownPowderCharge;
+        return null;
+    }
+
+    public IReadOnlyList<SavedPlacedCharge> SavePlacedCharges(out ulong nextOrdinal)
+    {
+        nextOrdinal = nextPlacedOrdinal;
+        if (placedCharges.Count == 0) return [];
+        List<SavedPlacedCharge> saved = new(placedCharges.Count);
+        for (int i = 0; i < placedCharges.Count; i++)
+        {
+            PlacedCharge p = placedCharges[i];
+            saved.Add(new SavedPlacedCharge(p.Id, p.Place, p.WorldCentre, p.Radius, p.Charge.Name, p.Ignited));
+        }
+        return saved;
+    }
+
+    public void RestorePlacedCharges(IReadOnlyList<SavedPlacedCharge> saved, ulong nextOrdinal)
+    {
+        ArgumentNullException.ThrowIfNull(saved);
+        placedCharges.Clear();
+        nextPlacedOrdinal = nextOrdinal;
+        for (int i = 0; i < saved.Count; i++)
+        {
+            SavedPlacedCharge entry = saved[i];
+            if (ResolveCharge(entry.ChargeName) is not Charge resolved) continue;
+            int clamped = Math.Clamp(entry.Radius, 1, MaximumRadius);
+            placedCharges.Add(new PlacedCharge(entry.Id, entry.Place, entry.WorldCentre, clamped, resolved)
+            {
+                Ignited = entry.Ignited,
+            });
+        }
     }
 
     public Attack? BuildThrowAttack(float speed, out string? refusal)

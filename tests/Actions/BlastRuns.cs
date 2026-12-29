@@ -10,6 +10,7 @@ using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Wildlife;
+using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Actors;
 using RustyWorlds.Developing;
@@ -570,5 +571,244 @@ internal static class BlastRuns
             $"words 'throw charge' succeeds through WanderingActions ({throwWords}, #13111 R13111-1)");
         for (int i = 0; i < 15; i++) harness.Update();
         Check.That(!harness.Product.ProbeBlast.HasLitChargeInHand, "words 'throw charge' released burning charge from hand (#13111 R13111-1)");
+    }
+
+    /// <summary>
+    /// End-to-end live verification of Rusty Worlds <c>v0.1.107-dev</c>/<c>v0.1.108-dev</c> active-fight persistence
+    /// (<c>#13157</c>, <c>#13181</c>, <c>#13182</c>) under <see cref="SaveManifest.CombatFighting"/>:
+    /// <list type="number">
+    /// <item>Live mid-swing <see cref="Strikes"/> save &amp; reload: saving during player windup + staggered foe restores
+    /// both and finishes the blow cleanly against the foe while <see cref="ExpeditionAutosave"/> still waits for a quiet moment.</item>
+    /// <item>Live mid-chain keg + cooked hand fuse save &amp; reload: saving while keg1 is burning toward keg2 and a cooked
+    /// charge burns in hand preserves both across full in-memory reset, then completes the chain detonation on time.</item>
+    /// <item>Drop safety &amp; post-restore key release: unknown attack/charge names are dropped cleanly and reported in
+    /// <see cref="FightingRestoreReceipt"/> without throwing; a held-back drawn blow is dropped via <see cref="Strikes.Drops"/>
+    /// on <c>playerKeysReleased: true</c> while active recovery is never cancelled.</item>
+    /// </list>
+    /// </summary>
+    internal static void ActiveFightSaveAndRestore()
+    {
+        using ProductHarness harness = new();
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(BlastLab);
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BladeId);
+            p.ProbeCombat.SetReadyFromCommand("on");
+        });
+        for (int i = 0; i < 6; i++) harness.Update();
+
+        // --- 1. Live mid-swing melee save & reload (Strikes.Save/Restore + staggered foe DoingState) ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 21.0f)));
+            p.ProbePlayer.LookTo(0d, 0d);
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", room.ToSession(new Vector3(16.5f, 2f, 19.4f)), 1, "idle");
+            Check.Equal(1, spawned, "spawned gaunt in front of player (#13182)");
+        });
+        for (int i = 0; i < 4; i++) harness.Update();
+
+        (ActorId foeActorId, Creature foe, int hpBefore) = harness.Call(p =>
+        {
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? a)
+                    && a.TryGet(out Creature? c))
+                {
+                    if (!a.TryGet(out Doing? d)) a.Add(d = new Doing());
+                    d.State = new DoingState { Is = DoingIs.Stagger, Into = 0.1f, Lasts = 0.85f, SinceFlinch = 0.1f, Count = 1u };
+                    return (who, c, c.HealthLeft);
+                }
+            }
+            return (ActorId.Nobody, null!, 0);
+        });
+        Check.That(foeActorId != ActorId.Nobody && foe is not null, "spawned gaunt is awake in live Roster (#13182)");
+        Creature liveFoe = foe!;
+
+        // Begin a live Strikes melee swing and step partway through windup (still before strike window).
+        Check.That(harness.Call(p => p.ProbeCombat.BeginStrike()), "live Strikes melee swing begins (#13182)");
+        for (int i = 0; i < 3; i++) harness.Update(); // ~0.05 s into windup
+        Check.Equal(MeleeSwingPhase.Windup, harness.Product.ProbeCombat.Fighting.Phase, "swing is partway through windup before save (#13182)");
+        Check.That(harness.Product.ProbeAutosave?.NotNow is not null,
+            $"ExpeditionAutosave still waits for a quiet moment during an active swing (notNow={harness.Product.ProbeAutosave?.NotNow}, #13157)");
+        Check.That(harness.Call(p => p.ProbeCombat.SaveFightingNow()), "SaveFightingNow persists active swing under SaveManifest.CombatFighting (#13157)");
+
+        // Wipe in-memory fighting & foe Doing, then restore from SaveManifest.CombatFighting!
+        harness.Call(p =>
+        {
+            p.ProbeCombat.Fighting.Reset();
+            if (p.ProbeActors.Roster.TryGet(foeActorId, out Rusty.Engine.Entities.Actor? a) && a.TryGet(out Doing? d))
+                d.State = new DoingState();
+        });
+        Check.Equal(MeleeSwingPhase.Idle, harness.Product.ProbeCombat.Fighting.Phase, "reset clears in-memory swing before restore (#13182)");
+        Check.That(!harness.Product.ProbeCombat.Fighting.IsCreatureStaggered(liveFoe.Id, foeActorId), "reset clears foe stagger before restore (#13182)");
+
+        FightingRestoreReceipt meleeReceipt = harness.Call(p => p.ProbeCombat.RestoreFightingNow(playerKeysReleased: true));
+        Check.That(meleeReceipt.Restored && meleeReceipt.DroppedAttacks.Count == 0 && meleeReceipt.DroppedCharges.Count == 0,
+            "RestoreFightingNow restores mid-swing melee fight with zero drops (#13157)");
+        Check.Equal(MeleeSwingPhase.Windup, harness.Product.ProbeCombat.Fighting.Phase,
+            "ordinary unheld swing in windup survives playerKeysReleased restore (#13157)");
+        Check.That(harness.Product.ProbeCombat.Fighting.IsCreatureStaggered(liveFoe.Id, foeActorId),
+            "foe stagger DoingState survives SaveManifest.CombatFighting reload (#13157)");
+
+        // Step forward -> restored swing reaches its strike window and wounds the foe!
+        for (int i = 0; i < 45; i++) harness.Update();
+        Check.That(liveFoe.HealthLeft < hpBefore,
+            $"restored mid-windup swing completed and wounded gaunt ({hpBefore} -> {liveFoe.HealthLeft}, #13157)");
+        Check.Equal(MeleeSwingPhase.Idle, harness.Product.ProbeCombat.Fighting.Phase,
+            "restored swing completed recovery back to Idle (#13157)");
+
+        // --- 2. Live mid-blast-chain + cooked hand fuse save & reload ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 26.0f)));
+            p.ProbePlayer.LookTo(0d, 0d);
+            int spawned = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "axe-beak", room.ToSession(new Vector3(16.5f, 2f, 17.5f)), 1, "idle");
+            Check.Equal(1, spawned, "spawned axe-beak in south bay for blast chain save (#13157)");
+        });
+        for (int i = 0; i < 4; i++) harness.Update();
+
+        (Creature chainFoe, int chainFoeHpBefore) = harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            Creature found = null!;
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? a)
+                    && a.TryGet(out Creature? c))
+                {
+                    found = c;
+                    break;
+                }
+            }
+            Check.That(found is not null, "axe-beak registered in live Roster (#13157)");
+            ulong kegA = p.ProbeBlast.PlaceCharge(room.ToSession(new Vector3(16.5f, 2f, 21.2f)), radius: 2);
+            _ = p.ProbeBlast.PlaceCharge(room.ToSession(new Vector3(16.5f, 2f, 19.0f)), radius: 2);
+            Check.That(p.ProbeBlast.LightChargeInHand(), "lit charge in hand before blast save (#13157)");
+            Check.That(p.ProbeBlast.IgnitePlacedCharge(kegA, p.ProbeActors.Player), "ignited kegA before blast save (#13157)");
+            return (found!, found!.HealthLeft);
+        });
+        for (int i = 0; i < 4; i++) harness.Update(); // ~0.067 s into kegA's 0.16 s fuse and hand charge's 2.2 s fuse
+
+        Check.Equal(2, harness.Product.ProbeBlast.PlacedCount, "both kegA (ignited) and kegB (un-ignited) present before save (#13157)");
+        Check.Equal(2, harness.Product.ProbeBlast.LitCount, "both hand fuse and kegA fuse burning before save (#13157)");
+        Check.Equal(ExpeditionAutosave.BadShot, harness.Product.ProbeAutosave?.NotNow,
+            "ExpeditionAutosave waits while a black-powder fuse is burning (#13157)");
+        Check.That(harness.Call(p => p.ProbeCombat.SaveFightingNow()), "SaveFightingNow persists burning fuses and placed kegs (#13157)");
+
+        // Clear all in-memory placed & lit charges, then reload from SaveManifest.CombatFighting!
+        harness.Call(p => p.ProbeBlast.Restart());
+        Check.Equal(0, harness.Product.ProbeBlast.PlacedCount, "Restart cleared in-memory placed kegs before restore (#13157)");
+        Check.Equal(0, harness.Product.ProbeBlast.LitCount, "Restart cleared in-memory burning fuses before restore (#13157)");
+
+        FightingRestoreReceipt blastReceipt = harness.Call(p => p.ProbeCombat.RestoreFightingNow(playerKeysReleased: true));
+        Check.That(blastReceipt.Restored && blastReceipt.DroppedAttacks.Count == 0 && blastReceipt.DroppedCharges.Count == 0,
+            "RestoreFightingNow restores burning fuses and placed kegs cleanly (#13157)");
+        Check.Equal(2, harness.Product.ProbeBlast.PlacedCount, "both placed kegs restored (#13157)");
+        Check.Equal(2, harness.Product.ProbeBlast.LitCount, "both burning fuses restored (#13157)");
+        Check.That(harness.Product.ProbeBlast.HasLitChargeInHand, "cooked hand charge still held in hand after restore (#13157)");
+
+        // Step ~0.6 s -> kegA detonates, chains kegB, kegB detonates and wounds axe-beak, while cooked hand fuse is still burning!
+        for (int i = 0; i < 36; i++) harness.Update();
+        Check.Equal(0, harness.Product.ProbeBlast.PlacedCount, "restored kegA chained and detonated restored kegB (#13157)");
+        Check.Equal(1, harness.Product.ProbeBlast.LitCount, "cooked hand fuse remains burning after keg chain finished (#13157)");
+        Check.That(chainFoe.HealthLeft < chainFoeHpBefore,
+            $"restored chained powder kegs wounded axe-beak ({chainFoeHpBefore} -> {chainFoe.HealthLeft}, #13157)");
+
+        // Extinguish remaining hand charge cleanly.
+        harness.Call(p => p.ProbeBlast.Restart());
+
+        // --- 3. Unknown attack/charge drop-safety + post-restore Drops on held-back drawn blow (v0.1.107-dev) ---
+        FightingRestoreReceipt dropReceipt = harness.Call(p =>
+        {
+            ActorId pid = p.ProbeActors.Player;
+            string place = p.ProbeActors.PlaceOf(p.ProbeActors.PlayerSpace!);
+            FightingSaveSnapshot synthetic = FightingSaveSnapshot.Empty with
+            {
+                Strikes = new StrikesState(
+                    NextDeed: 99UL,
+                    UnderWay:
+                    [
+                        new UnderWayState(pid)
+                        {
+                            Hand = "right",
+                            Attack = WeaponCatalog.BladeId,
+                            Deed = 90UL,
+                            Is = DoingIs.Warning,
+                            IsHeld = true,
+                            Times = new BlowTimes(0.18f, 0.12f, 0.28f) { Holds = 2.0f },
+                            Into = 0.05f,
+                            Aim = -Vector3.UnitZ,
+                            IsAimed = true,
+                        },
+                        new UnderWayState(pid)
+                        {
+                            Hand = "left",
+                            Attack = "retired-legacy-swing",
+                            Deed = 91UL,
+                            Is = DoingIs.Warning,
+                            Times = new BlowTimes(0.2f, 0.1f, 0.2f),
+                            Aim = -Vector3.UnitZ,
+                        },
+                    ],
+                    Shots: []),
+                LitCharges =
+                [
+                    new LitState("retired-legacy-bomb", place, p.ProbePlayer.WorldFeetPosition, Vector3.Zero, Quaternion.Identity, 1.5f, pid, null, null, 92UL),
+                ],
+                StrikesOwnsActiveSwing = true,
+            };
+            return p.ProbeCombat.Fighting.RestoreSnapshot(synthetic, playerKeysReleased: true);
+        });
+        Check.That(dropReceipt.Restored, "synthetic legacy snapshot restores without throwing (#13157)");
+        Check.That(dropReceipt.DroppedAttacks.Contains("retired-legacy-swing"),
+            $"unknown attack name reported in DroppedAttacks ([{string.Join(", ", dropReceipt.DroppedAttacks)}], #13157)");
+        Check.That(dropReceipt.DroppedCharges.Contains("retired-legacy-bomb"),
+            $"unknown charge name reported in DroppedCharges ([{string.Join(", ", dropReceipt.DroppedCharges)}], #13157)");
+        Check.Equal(DoingIs.Free, harness.Product.ProbeCombat.Fighting.PlayerDoing.Is,
+            "held-back drawn blow is dropped cleanly via Strikes.Drops when playerKeysReleased=true (#13157)");
+        Check.That(!harness.Product.ProbeCombat.Fighting.StrikesOwnsActiveSwing,
+            "StrikesOwnsActiveSwing reconciles to false after drawn blow is dropped (#13157)");
+
+        // Recovery must NOT be cancelled by playerKeysReleased=true!
+        FightingRestoreReceipt recoveryReceipt = harness.Call(p =>
+        {
+            ActorId pid = p.ProbeActors.Player;
+            FightingSaveSnapshot syntheticRecovery = FightingSaveSnapshot.Empty with
+            {
+                Strikes = new StrikesState(
+                    NextDeed: 120UL,
+                    UnderWay:
+                    [
+                        new UnderWayState(pid)
+                        {
+                            Attack = WeaponCatalog.BladeId,
+                            Deed = 115UL,
+                            Is = DoingIs.Recovery,
+                            IsOver = true,
+                            Loosed = true,
+                            Times = new BlowTimes(0.18f, 0.12f, 0.40f),
+                            Into = 0.08f,
+                            Aim = -Vector3.UnitZ,
+                            IsAimed = true,
+                        },
+                    ],
+                    Shots: []),
+                StrikesOwnsActiveSwing = true,
+            };
+            return p.ProbeCombat.Fighting.RestoreSnapshot(syntheticRecovery, playerKeysReleased: true);
+        });
+        Check.That(recoveryReceipt.Restored && recoveryReceipt.DroppedAttacks.Count == 0, "recovery snapshot restores cleanly (#13157)");
+        Check.Equal(DoingIs.Recovery, harness.Product.ProbeCombat.Fighting.PlayerDoing.Is,
+            "post-restore key release never cancels active recovery (#13157)");
     }
 }

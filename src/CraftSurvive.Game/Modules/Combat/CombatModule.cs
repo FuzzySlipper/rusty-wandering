@@ -40,6 +40,7 @@ internal sealed class CombatModule : IProductModule
     private readonly FirstPersonHeldView heldView;
     private readonly PlayerStrike strike;
     private readonly ProductSaveSlot<FirearmArmorySnapshot>? armorySaveSlot;
+    private readonly ProductSaveSlot<FightingSaveSnapshot>? fightingSaveSlot;
     private readonly HashSet<object> struckThisSwing = new(ReferenceEqualityComparer.Instance);
 
     private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
@@ -82,6 +83,7 @@ internal sealed class CombatModule : IProductModule
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         this.fighting = fighting ?? new WanderingFighting();
+        this.fighting.ResolveExtraWeapon = FirearmSpecs.FindMeleeProfile;
         this.strike.Fighting = this.fighting;
         this.strike.OnLiveStrikeResult = Struck;
         this.fighting.LiveMelee = this.strike;
@@ -91,6 +93,8 @@ internal sealed class CombatModule : IProductModule
         {
             armorySaveSlot = new ProductSaveSlot<FirearmArmorySnapshot>(
                 engine, store, SaveManifest.FirearmArmory, new FirearmArmoryCodec(id));
+            fightingSaveSlot = new ProductSaveSlot<FightingSaveSnapshot>(
+                engine, store, SaveManifest.CombatFighting, new FightingStateCodec(id));
         }
     }
 
@@ -237,6 +241,32 @@ internal sealed class CombatModule : IProductModule
             armory.Restore(saved);
             SyncAttachmentsForActiveWeapon();
         }
+    }
+
+    /// <summary>Persists active combat &amp; blast state under <see cref="SaveManifest.CombatFighting"/> (#13157, #13182).</summary>
+    internal bool SaveFightingNow()
+    {
+        if (fightingSaveSlot is null) return false;
+        return fightingSaveSlot.Save(fighting.SaveSnapshot());
+    }
+
+    /// <summary>
+    /// Restores active combat &amp; blast state from <see cref="SaveManifest.CombatFighting"/> in the documented
+    /// <c>v0.1.107-dev</c>/<c>v0.1.108-dev</c> order (#13157, #13182). Call after ledger, roster, barriers, and blast sink are live.
+    /// </summary>
+    internal FightingRestoreReceipt RestoreFightingNow(bool playerKeysReleased = true)
+    {
+        if (fightingSaveSlot?.Restore() is not { Outcome: SaveRestoreOutcome.Restored, State: FightingSaveSnapshot saved })
+            return FightingRestoreReceipt.None;
+
+        FightingRestoreReceipt receipt = fighting.RestoreSnapshot(saved, playerKeysReleased);
+        struckThisSwing.Clear();
+        activeMeleeOverride = fighting.Busy
+            ? FirearmSpecs.FindMeleeProfile(fighting.ActiveSwingWeapon.Id)
+            : null;
+        if (playerKeysReleased)
+            aimHeld = false;
+        return receipt;
     }
 
     /// <summary>Sets whether the secondary aim control is currently held (Aim Down Sights on firearms).</summary>

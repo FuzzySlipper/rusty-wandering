@@ -1541,10 +1541,57 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.That(machine.Log.Last.Count >= 6 && machine.Log.Last.Any(l => l.IsShot) && machine.Log.Last.Any(l => !l.IsShot),
         $"StrikeLog captures both melee and ballistic blows ({machine.Log.Last.Count} logged)");
 
-    // MeleeCircle slot claiming & Pressure turn check:
+    // MeleeCircle slot claiming, #12954 closer-attacker handoff & Pressure turn check:
     MeleeTurn firstSlot = machine.ClaimMeleeTurn(101, new Vector3(0f, 0f, -1.6f), 0.4f, Vector3.Zero, 0.35f, 1.8f, inReach: true, step: 1UL, seconds: 0.05f);
     Check.That(firstSlot.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay, $"MeleeCircle grants first attacker a slot ({firstSlot.Kind})");
     Check.That(machine.HasCreatureTurn(101, 0.4f, activeOtherStrikes: 0), "Pressure grants attack turn to lone pursuer");
+
+    // #12954 (v0.1.105-dev): when distant attackers claim all 3 slots on a fresh step, an attacker already in reach
+    // on that same step takes a slot from a distant holder that has not yet reached the target.
+    WanderingFighting handoff = new();
+    MeleeTurn far1 = handoff.ClaimMeleeTurn(201, new Vector3(0f, 0f, -6.0f), 0.4f, Vector3.Zero, 0.35f, 1.8f, inReach: false, step: 1UL, seconds: 0.05f);
+    MeleeTurn far2 = handoff.ClaimMeleeTurn(202, new Vector3(6.0f, 0f, 0f), 0.4f, Vector3.Zero, 0.35f, 1.8f, inReach: false, step: 1UL, seconds: 0.05f);
+    MeleeTurn far3 = handoff.ClaimMeleeTurn(203, new Vector3(-6.0f, 0f, 0f), 0.4f, Vector3.Zero, 0.35f, 1.8f, inReach: false, step: 1UL, seconds: 0.05f);
+    MeleeTurn closeInReach = handoff.ClaimMeleeTurn(204, new Vector3(0f, 0f, 1.5f), 0.4f, Vector3.Zero, 0.35f, 1.8f, inReach: true, step: 1UL, seconds: 0.05f);
+    Check.That(far1.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay
+        && far2.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay
+        && far3.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay,
+        "three distant attackers initially fill the three melee slots (#12954)");
+    Check.That(closeInReach.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay,
+        $"attacker already in reach takes a melee slot from a distant unarrived holder on the same step ({closeInReach.Kind}, #12954)");
+
+    // #13157 / #13182 standalone WanderingFighting save/restore round-trip through FightingStateCodec:
+    WanderingFighting savedFight = new();
+    savedFight.Select(WeaponCatalog.CutlassId);
+    Check.That(savedFight.BeginSwing(useStrikes: false), "standalone Cutlass swing starts for save check (#13157)");
+    savedFight.Step(0.08f);
+    savedFight.ResolvePlayerBlow(new PlayerHitRequest(
+        TargetName: "gaunt#30",
+        TargetCreatureId: 30,
+        Weapon: WeaponCatalog.Cutlass,
+        Attack: new AttackProfile(Accuracy: 95, Power: 14, Type: DamageType.Cutting),
+        Defence: new DefenceProfile(10, new ArmourProfile(0)),
+        Roll: 80,
+        FromWorld: Vector3.Zero,
+        HitWorld: new Vector3(0f, 1f, -1.5f),
+        Aim: -Vector3.UnitZ,
+        IsShot: false,
+        CanMiss: false,
+        IsBystander: false,
+        PushMetres: 1.3f,
+        Heavy: true,
+        TargetReels: WanderingFighting.DefaultCreatureReels,
+        ApplyHarm: dmg => (false, $"hit {dmg}")));
+    savedFight.NoticeThreat(30, Vector3.Zero, -Vector3.UnitZ, new Vector3(0f, 0f, -2f), clearSight: true);
+    FightingSaveSnapshot rawSnap = savedFight.SaveSnapshot();
+    FightingStateCodec fightCodec = new(new SaveIdentity(1u, 13182UL));
+    FightingSaveSnapshot decodedSnap = fightCodec.Decode(fightCodec.Encode(rawSnap));
+    WanderingFighting restoredFight = new();
+    FightingRestoreReceipt standaloneReceipt = restoredFight.RestoreSnapshot(decodedSnap, playerKeysReleased: true);
+    Check.That(standaloneReceipt.Restored && standaloneReceipt.DroppedAttacks.Count == 0 && standaloneReceipt.DroppedCharges.Count == 0,
+        "standalone FightingStateCodec + WanderingFighting.RestoreSnapshot succeeds cleanly (#13157)");
+    Check.Equal(savedFight.Phase, restoredFight.Phase, "standalone mid-swing phase survives save/restore (#13157)");
+    Check.That(restoredFight.IsCreatureStaggered(30), "standalone staggered creature DoingState survives save/restore (#13157)");
 
     // 3. PlayerInputState reports PrimaryPressed via PlayerControls.
     using (EngineTestHost clickHost = EngineTestHost.Create())

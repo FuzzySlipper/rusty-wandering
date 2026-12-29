@@ -277,6 +277,18 @@ internal static class FirearmSpecs
             : (FirearmMeleeKind.PistolWhip, PistolWhipDefinition);
     }
 
+    /// <summary>Resolves a firearm close-quarters melee profile by its weapon id (for <see cref="RustyWorlds.Actors.Strikes.Restore"/>, #13157/#13182).</summary>
+    internal static WeaponDefinition? FindMeleeProfile(string id)
+    {
+        if (string.Equals(id, BayonetThrustDefinition.Id, StringComparison.OrdinalIgnoreCase))
+            return BayonetThrustDefinition;
+        if (string.Equals(id, ButtstockBashDefinition.Id, StringComparison.OrdinalIgnoreCase))
+            return ButtstockBashDefinition;
+        if (string.Equals(id, PistolWhipDefinition.Id, StringComparison.OrdinalIgnoreCase))
+            return PistolWhipDefinition;
+        return null;
+    }
+
     private static WeaponDefinition BayonetThrustDefinition { get; } = new(
         Id: "firearm_bayonet_thrust",
         Name: "Bayonet Thrust",
