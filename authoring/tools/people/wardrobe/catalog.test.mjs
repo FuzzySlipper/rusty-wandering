@@ -226,6 +226,42 @@ test("stacking nose edits or jaw edits stays within a shared budget", () => {
   }
 });
 
+test("body studies use the approved pair of fixed frames and separate height and build draws", () => {
+  const { bodies, plan } = catalog(source, []);
+  const { builds, heights, frames } = plan.bodies;
+  assert.deepEqual(bodies.map((b) => b.id).sort(), source.library.approved.slice().sort());
+  assert.equal(new Set(bodies.map((b) => b.id)).size, 2 * builds.length);
+  const means = {};
+  for (const mix of ["urban", "mixed", "rural"]) {
+    for (const choices of [builds, heights]) {
+      assert.ok(choices.every((c) => c[mix] > 0));
+      assert.equal(choices.reduce((sum, c) => sum + c[mix], 0), 100);
+    }
+    means[mix] = heights.reduce((sum, h) => sum + h.offsetCm * h[mix], 0) / 100;
+    const normal = builds.filter((b) => ["lean", "average", "firm", "soft"].includes(b.id));
+    assert.ok(normal.reduce((sum, b) => sum + b[mix], 0) >= 90);
+    assert.equal(builds.find((b) => b.id === "average")[mix], Math.max(...builds.map((b) => b[mix])));
+  }
+  assert.ok(means.urban < means.mixed && means.mixed < means.rural);
+  assert.equal(means.mixed, 0);
+  assert.ok(frames.m_med_nrw.centreCm > frames.f_med_nrw.centreCm);
+  for (const b of bodies) {
+    assert.equal(b.body.frame, b.gender === "male" ? "m_med_nrw" : "f_med_nrw");
+    assert.equal(b.body.recipe.waistCinch, 0);
+    for (const h of heights) {
+      const scale = (b.centreCm + h.offsetCm) / (100 * b.statureM);
+      assert.ok(scale > 0.9 && scale < 1.12);
+    }
+  }
+});
+
+test("withdrawing a Studio body removes it from Wardrobe and identifies the missing fit", () => {
+  const library = { ...source.library, approved: source.library.approved.filter((id) => id !== "m-soft") };
+  const { bodies, warnings } = catalog({ ...source, library }, []);
+  assert.ok(!bodies.some((b) => b.id === "m-soft"));
+  assert.ok(warnings.some((w) => w.includes("m-soft")));
+});
+
 test("the town and portrait heads bind both eyes to the same paint slot", () => {
   const { faces, eyeColours } = catalog(source, []);
   const paints = Object.values(eyeColours);

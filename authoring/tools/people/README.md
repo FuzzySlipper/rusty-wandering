@@ -79,6 +79,33 @@ make a clothing set, or both. The head includes the eyes, mouth and brows. Hair 
 are separate skinned pieces. The clothing carries the skin exposed by that cut, including hands
 and forearms. The skin material takes a linear multiplier from the selected face.
 
+### Body studies
+
+Use **Wardrobe → Bodies** (`/bodies`) to compare the same clothes at a
+common scale. Switch to the mannequin for the underlying shape. Open a
+card to inspect the six native views or download its Body Library entry.
+The height control scales the card preview only. The project root's
+`parahuman-bodies.json` owns the approved custom bodies. Save changes in
+Studio's **Body Library** and keep each fit on its specified medium frame.
+
+`wardrobe/plan.json` pairs the keys by build and describes the sampling
+weights for future casting. For a chosen frame and mix, draw a build
+and a height offset independently from the two percentage columns for
+that mix. Resolve the key against the approved list. Apply one scale
+`(centreCm + offsetCm) / (100 * statureM)` to the entire dressed figure
+about the soles. The denominator comes from the Studio export index.
+Never apply a height offset to individual bones. A build needs its own
+clothing fits even when the underlying frame ID is shared. These studies
+do not assign the existing in-game wardrobe to new bodies.
+
+After changing a recipe, regenerate the comparisons before relying on the
+photos. Restore authoring assets, extract `Preparation.zip` from
+`parahuman-work/metahuman-tailoring/body-study` into a clean work folder,
+then run `bash make.sh /absolute/game /absolute/asset-studio` there.
+Inspect the plates and copy the selected photos using the publish block
+at the end of the script. Refresh **Catalog & sheets** in the Hub to
+include them. The normal fitted preview job uses the runtime fits.
+
 ### Faces and hair
 
 In Studio open **Wardrobe → Faces & hair** (`/faces`). Filter by style or beard to compare

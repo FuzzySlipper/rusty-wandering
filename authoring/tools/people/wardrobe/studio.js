@@ -77,10 +77,12 @@ function picture(group, meshes, view) {
   if (!view.eyes && box.isEmpty()) return null;
   const center = box.getCenter(new T.Vector3());
   const size = box.getSize(new T.Vector3());
-  const half = view.eyes
+  // Body studies share a ground line and a single metres-to-pixels ratio.
+  const half = view.heightM ? view.heightM / 2 : view.eyes
     ? (view.radius ?? 0.203)
     : Math.max(size.y + Math.abs(tilt) * size.z, (size.x * height) / width) * 0.535;
   if (view.eyes) center.set(0, view.eyes - (half > 0.27 ? 0 : 0.039), 0);
+  if (view.heightM) center.y = box.min.y + half - 0.025;
   camera.top = half;
   camera.bottom = -half;
   camera.right = (half * width) / height;
@@ -100,13 +102,15 @@ window.installClips = async (bytes) => {
 };
 const mounted = new Map();
 let fabric, atlas;
-async function assemble({ file, bytes }) {
+async function assemble({ file, bytes }, rest) {
   if (mounted.has(file)) return mounted.get(file);
   const { scene: figure, animations } = await load(bytes);
   const idle = animations.find((a) => a.name === "Standing-Idle") ?? townIdle;
-  const player = new T.AnimationMixer(figure);
-  player.clipAction(idle).play();
-  player.setTime(0.15);
+  if (!rest) {
+    const player = new T.AnimationMixer(figure);
+    player.clipAction(idle).play();
+    player.setTime(0.15);
+  }
   figure.updateMatrixWorld(true);
   const resources = new Set(),
     parts = [];
@@ -147,7 +151,7 @@ window.photograph = async (request) => {
     meshes = [],
     pictures = {};
   for (const source of sources) {
-    const { figure, parts } = await assemble(source);
+    const { figure, parts } = await assemble(source, views[0]?.rest);
     group.add(figure);
     for (const { mesh, color, map } of parts) {
       const mat = mesh.material;

@@ -77,6 +77,9 @@ export function mountWardrobe(root, db, photos, host = {}) {
       db.faces,
       "Open a portrait to turn the head, change hair and whiskers, try headwear or check a speaking pose."
     );
+  if (db.bodies?.length)
+    add("bodies", "Bodies", db.bodies,
+      "Compare builds at one scale. Choose a height to scale the whole figure. Open a build for side views and the Studio recipe.");
   const cutCount = unique(db.fits.map((f) => f.mesh)).length;
   const fabrics = db.fits.map((f) => {
     const source = primary.find((o) => o.id === f.ensemble);
@@ -265,6 +268,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   const controls = {
     outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
     faces: ["gender", "age", "townPool", "hairstyle", "whiskers", "hat", "stage"],
+    bodies: ["gender", "kind"],
     fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
@@ -322,7 +326,38 @@ export function mountWardrobe(root, db, photos, host = {}) {
       )}</select></label>`;
     });
   }
+  const bodyViews = { front: "Dressed", turn: "Three-quarter", side: "Side", back: "Back", form: "Mannequin", profile: "Mannequin side" };
+  const bodyMixes = ["urban", "mixed", "rural"];
+  let bodyView = "front", bodyMix = "mixed", heightOffset = 0;
+  const buildFor = (row) => db.plan.bodies.builds.find((b) => b.id === row.kind);
+  function bodyActions() {
+    const options = (id, name, choices, value) =>
+      `<select id="${id}" aria-label="${name}">${join(choices, ([k, text]) =>
+        `<option value="${k}"${selected(value, k)}>${text}</option>`)}</select>`;
+    return options("bodyView", "Body view", Object.entries(bodyViews), bodyView) +
+      options("bodyMix", "Casting mix", bodyMixes.map((m) => [m, human(m)]), bodyMix) +
+      options("bodyHeight", "Height offset", db.plan.bodies.heights.map(({offsetCm: cm}) =>
+        [cm, cm === 0 ? "Middle height" : (cm > 0 ? "+" : "") + cm + " cm"]), heightOffset);
+  }
+  function bodyCard(row) {
+    const cm = row.centreCm + heightOffset;
+    const scale = cm / (100 * row.statureM);
+    return `<button class="card" data-key="${escape(row.key)}">
+      <span class="tile bodyTile" style="--stature:${scale}">${pic(row.views[bodyView], row.name)}</span>
+      <span class="cardInfo"><h4>${escape(row.name)}</h4>
+      <span>${cm} cm · ${buildFor(row)[bodyMix]}% ${bodyMix}</span></span></button>`;
+  }
+  function bodySummary() {
+    const heights = db.plan.bodies.heights;
+    const chosen = heights.find((h) => h.offsetCm === heightOffset);
+    return `<h4>${human(bodyMix)} casting</h4>
+      <p>Each card shows the share of that build within its frame. Height is drawn separately.</p>
+      <p>${chosen[bodyMix]}% at this height. Every build can appear at all ${heights.length} heights.</p>
+      <p>Studio studies for future casting. The game still uses the original two fits.</p>
+      ${proofLinks(db.plan.bodies)}`;
+  }
   function card(row) {
+    if (section === "bodies") return bodyCard(row);
     if (section === "faces") return portraits.card(row, filters, dressed, faceView);
     const asset = ["cloth", "gear", "hair"].includes(section);
     const linked = !originals && row.fitted?.length ? fit(row.fitted[0]) : null;
@@ -429,6 +464,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       ? "Compare heads at one scale, without hair or clothing. Open a face to see it dressed."
       : tab.description;
     $("actions").innerHTML =
+      (section === "bodies" ? bodyActions() : "") +
       (section === "faces"
         ? `<select aria-label="Face view" id="faceView">${join(
             [["", "Portraits"], ["skin", "Skin paint"], ["sculpt", "Clay front"], ["profile", "Clay profile"]],
@@ -446,7 +482,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         ? `<button id="print">${host.plan ? "Plan PDF" : "Print plan"}</button>`
         : '<button id="export">Save list</button>');
     $("sidebar").innerHTML =
-      section === "faces"
+      section === "bodies" ? bodySummary() : section === "faces"
         ? `${townMix()}${proofLinks(db.plan.portraits)}<p>${link("hair", "Original hair & beards →")}</p>`
         : proofLinks(db.plan.passes[filters.pass - 1]) +
           `<h4>Conversion</h4><p>${db.outfits.filter((r) => r.fitted?.length).length} of ${db.outfits.length} outfits linked to in-game fits · ${progress()} marked checked.</p>
@@ -486,6 +522,16 @@ export function mountWardrobe(root, db, photos, host = {}) {
     <p id="saveNote">${host.save ? "Notes and stages save with this Hub project." : local ? "Changes save in this browser. Export progress for a portable copy." : "Browser storage unavailable. Export progress before closing."}</p></div>`;
   }
   function drawDetails(row) {
+    if (row.section === "bodies") {
+      const cm = row.centreCm + heightOffset;
+      return `<div class="over">Body Library · ${escape(row.id)}</div>
+        <h2>${escape(row.name)}</h2><p>${escape(row.label)}</p>
+        <p>${join(bodyMixes, (m) => label(human(m) + " " + buildFor(row)[m] + "%"))}</p>
+        <p>At ${cm} cm, multiply the complete ${escape(row.frame)} figure by ${(cm / (100 * row.statureM)).toFixed(4)}.
+        The views below show the original fit.</p>
+        <div class="compare bodyAngles">${join(Object.entries(row.views), ([pose, id]) => figure(id, bodyViews[pose]))}</div>
+        ${recipePanel(row.body)}${proofLinks(db.plan.bodies)}`;
+    }
     if (row.section === "faces") return portraits.details(row) + proofLinks(db.plan.portraits) + track(row);
     const ref = fit(row.base),
       groupInfo = group(row.group);
@@ -636,7 +682,8 @@ export function mountWardrobe(root, db, photos, host = {}) {
     if ($("recipe"))
       $("recipe").onclick = () => {
         const data = JSON.parse(article.querySelector("details:last-of-type pre").textContent);
-        download("wardrobe-" + row.number + ".json", JSON.stringify(data, null, 2));
+        const name = row.section === "bodies" ? row.id + ".body" : "wardrobe-" + row.number;
+        download(name + ".json", JSON.stringify(data, null, 2));
       };
   }
   function download(file, text, type = "application/json") {
@@ -722,6 +769,15 @@ export function mountWardrobe(root, db, photos, host = {}) {
     paint();
   };
   $("actions").onchange = (e) => {
+    if (section === "bodies") {
+      const id = e.target.id;
+      if (id === "bodyView") bodyView = e.target.value;
+      if (id === "bodyMix") bodyMix = e.target.value;
+      if (id === "bodyHeight") heightOffset = Number(e.target.value);
+      paint();
+      $(id).focus();
+      return;
+    }
     if (e.target.id !== "faceView") return;
     faceView = e.target.value;
     paint();

@@ -140,6 +140,7 @@ export function readCatalog(people, characters, planFile) {
   const wardrobe = json(join(people, "fitted/wardrobe.json"));
   const looks = json(join(people, "looks.json"));
   return {
+    library: json(join(people, "../../../parahuman-bodies.json")),
     shapes,
     archetypes,
     studies,
@@ -153,6 +154,33 @@ export function readCatalog(people, characters, planFile) {
     roles: json(join(people, "roles.json")).roles,
     notables: json(join(people, "notables.json")).notables,
   };
+}
+
+// The Studio project owns the meshes and editable recipes. The Wardrobe
+// only adds casting weights and photographs of the clothes fitted to each.
+function bodyCards({ library, plan }, warnings) {
+  const approved = new Set(library.approved);
+  return ["man", "woman"].flatMap((slot) =>
+    plan.bodies.builds.flatMap((build) => {
+      const id = build[slot];
+      const body = library.custom.find((b) => b.key === id);
+      if (!body || !approved.has(id)) {
+        warnings.push("Body Library has no approved custom body for " + id);
+        return [];
+      }
+      const frame = plan.bodies.frames[body.frame];
+      if (!frame || frame.gender !== (slot === "man" ? "male" : "female")) {
+        warnings.push("Check the frame before casting " + id);
+        return [];
+      }
+      const photo = "body-" + id;
+      return [{
+        id, ...frame, frame: body.frame, name: body.name,
+        kind: build.id, label: build.label, body, photo,
+        views: Object.fromEntries(["front", "turn", "side", "back", "form", "profile"].map((view) => [view, photo + "-" + view])),
+      }];
+    })
+  );
 }
 
 export function catalog(source, records) {
@@ -351,6 +379,7 @@ export function catalog(source, records) {
     gear,
     fits,
     townFacePools: source.townFacePools,
+    bodies: bodyCards(source, warnings),
     eyeColours: source.eyeColours,
     faces: frames.flatMap(portraits).map((face) => {
       const study = source.shapes?.[face.id];

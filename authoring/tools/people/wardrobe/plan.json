@@ -1,4 +1,35 @@
 {
+  "bodies": {
+    "proofs": [
+      ["Builds at one scale", "parahuman-work/metahuman-tailoring/body-study/Builds.png"],
+      ["Profiles", "parahuman-work/metahuman-tailoring/body-study/Profiles.png"],
+      ["Height range", "parahuman-work/metahuman-tailoring/body-study/Height.png"],
+      ["Town and country", "parahuman-work/metahuman-tailoring/body-study/Casting.png"]
+    ],
+    "frames": {
+      "m_med_nrw": { "gender": "male", "centreCm": 175, "statureM": 1.7404140800237657 },
+      "f_med_nrw": { "gender": "female", "centreCm": 163, "statureM": 1.5979413372278213 }
+    },
+    "builds": [
+      { "id": "slight",  "man": "m-slight",  "woman": "f-slight",  "urban": 3,  "mixed": 2,  "rural": 1, "label": "Very light build with little padding or muscle." },
+      { "id": "lean",    "man": "m-lean",    "woman": "f-lean",    "urban": 23, "mixed": 16, "rural": 10, "label": "A little less padding through the waist and limbs." },
+      { "id": "average", "man": "m-average", "woman": "f-average", "urban": 46, "mixed": 44, "rural": 42, "label": "The everyday reference for this frame." },
+      { "id": "soft",    "man": "m-soft",    "woman": "f-soft",    "urban": 14, "mixed": 14, "rural": 13, "label": "Softer waist, upper arms and thighs." },
+      { "id": "firm",    "man": "m-firm",    "woman": "f-firm",    "urban": 10, "mixed": 18, "rural": 25, "label": "Modest extra muscle through shoulders, back and legs." },
+      { "id": "strong",  "man": "m-strong",  "woman": "f-strong",  "urban": 1,  "mixed": 2,  "rural": 3, "label": "Substantial muscle through the upper body and legs." },
+      { "id": "stout",   "man": "m-stout",   "woman": "f-stout",   "urban": 1,  "mixed": 3,  "rural": 5, "label": "Strong limbs and back with a fuller middle and hips." },
+      { "id": "heavy",   "man": "m-heavy",   "woman": "f-heavy",   "urban": 2,  "mixed": 1,  "rural": 1, "label": "Fuller middle, hips and limbs with ordinary muscle." }
+    ],
+    "heights": [
+      { "offsetCm": -14, "urban": 5,  "mixed": 2,  "rural": 1 },
+      { "offsetCm": -9,  "urban": 12, "mixed": 9,  "rural": 6 },
+      { "offsetCm": -5,  "urban": 24, "mixed": 20, "rural": 16 },
+      { "offsetCm": 0,   "urban": 36, "mixed": 38, "rural": 36 },
+      { "offsetCm": 5,   "urban": 16, "mixed": 20, "rural": 24 },
+      { "offsetCm": 9,   "urban": 6,  "mixed": 9,  "rural": 12 },
+      { "offsetCm": 14,  "urban": 1,  "mixed": 2,  "rural": 5 }
+    ]
+  },
   "portraits": {
     "references": {
       "northern": "Northern Europe",

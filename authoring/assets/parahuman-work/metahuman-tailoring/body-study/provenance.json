@@ -1,0 +1,6 @@
+{
+  "studio": "8508633",
+  "source": "Body Library custom builds in parahuman-bodies.json, paired with the existing Hugh and Elsie comparison heads from face-variety. The archived preparation scripts use the everyday paint and settle pipeline on each distinct body at its native size. The alternate work waistcoat is a fit study. Its lower corners still flare out.",
+  "scale": "Studio export stature supplies the denominator for uniform height scaling. Heights count bare feet to crown. Forms and Widths use the Studio mannequin at rest. Builds and Profiles show posed comparisons. Height and Casting scale the complete dressed studies from the soles. Casting is illustrative, with no population change in game.",
+  "files": "Extract Preparation.zip and run bash make.sh GAME STUDIO with absolute paths to rebuild. The optional third argument publish copies the images to the project. Then refresh the Wardrobe catalog. Dressed.zip contains the settled source meshes. Measurements.json records Studio section sizes and bind segment lengths in metres."
+}

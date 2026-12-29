@@ -88,6 +88,7 @@ try {
       ...model.cuts.flatMap((c) => c.examples.map((e) => e.photo)),
       ...[...model.gear, ...model.cloth].flatMap((p) => [p.photo, p.sample]),
       ...model.studies.map((s) => s.photo),
+      ...model.bodies.flatMap((b) => Object.values(b.views)),
       ...studyShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
       ...eyeShots(model.faces, "", model.eyeColours).flatMap((job) => job.views.map((v) => v.id)),
       ...portraitShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),

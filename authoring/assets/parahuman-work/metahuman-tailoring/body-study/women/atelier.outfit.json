@@ -1,0 +1,126 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.accentColor": "#553625",
+    "outfit.armor": "none",
+    "outfit.armorColor": "#9aa3af",
+    "outfit.belt": "cinched",
+    "outfit.bootCuffHeight": 0.03,
+    "outfit.bootFlare": 0.04,
+    "outfit.bootHeight": 0.38,
+    "outfit.bottom": "none",
+    "outfit.bottomColor": "#355969",
+    "outfit.cloak": "none",
+    "outfit.cloakColor": "#2a2b30",
+    "outfit.fit": 0.74,
+    "outfit.fullness": 0.71,
+    "outfit.hemFlare": 0.174,
+    "outfit.hemLength": -0.129,
+    "outfit.neckDepth": -0.011,
+    "outfit.neckWidth": -0.018,
+    "outfit.neckline": "square",
+    "outfit.shoeColor": "#553326",
+    "outfit.shoes": "button-boots",
+    "outfit.sleeveLength": 0.42,
+    "outfit.top": "robe",
+    "outfit.topColor": "#396979",
+    "style.eyeColor": "#4c3526",
+    "style.facialHair": "none",
+    "style.hairBangs": "none",
+    "style.hairColor": "#442c21",
+    "style.hairLength": 1,
+    "style.hairPart": "left",
+    "style.hairStyle": "low-bun",
+    "style.hairVolume": 0.38,
+    "style.skinTone": "#c18b70",
+    "outfit.clothThickness": 2.8
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 780,
+    "dials": {
+      "contrast": 1.08,
+      "form": 0.94,
+      "breaks": 1.27,
+      "flush": 0.91,
+      "freckles": 0.67,
+      "age": 0.24,
+      "brows": 0.9,
+      "folds": 1.14,
+      "wear": 0.22,
+      "dirt": 0.1
+    },
+    "garments": {
+      "top": {
+        "print": {
+          "motif": "sprig",
+          "size": 76,
+          "color": "#f2dab0",
+          "second": "#526641"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "cuff",
+              "neck"
+            ],
+            "width": 23,
+            "inset": 0,
+            "color": "#512521",
+            "second": "#e7be7f"
+          },
+          {
+            "motif": "scallop",
+            "edges": [
+              "cuff",
+              "neck"
+            ],
+            "width": 31,
+            "inset": 23,
+            "color": "#cba26c",
+            "second": "#662421"
+          },
+          {
+            "motif": "lines",
+            "edges": [
+              "hem"
+            ],
+            "width": 35,
+            "inset": 30,
+            "color": "#592128",
+            "second": "#edc385"
+          },
+          {
+            "motif": "vine",
+            "edges": [
+              "hem"
+            ],
+            "width": 58,
+            "inset": 64,
+            "color": "#702631",
+            "second": "#edba76"
+          },
+          {
+            "motif": "piped",
+            "edges": [
+              "hem"
+            ],
+            "width": 21,
+            "inset": 0,
+            "color": "#512521",
+            "second": "#c5a474"
+          }
+        ]
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "cotton",
+    "looseness": 0.76
+  }
+}
