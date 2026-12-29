@@ -515,7 +515,27 @@ public sealed partial class CraftSurviveProduct
         return sb.ToString().TrimEnd();
     }
 
-    /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident plus live sim/doorway/clip state.</summary>
+    /// <summary>Live readout for <c>craft.people.days</c>: shared <see cref="RustyWorlds.Days.Reasons"/> summary (#13114).</summary>
+    private string PeopleDaysReadout()
+    {
+        if (!worldBuilt) return "no world";
+        return townPeople is not null ? townPeople.DaysSummary() : "No active town (People's Days idle).";
+    }
+
+    /// <summary>
+    /// True when a service keeper is physically attending their shop counter in the active town
+    /// (not asleep indoors, sheltering, recovering, downed, or away on an errand, #13114).
+    /// </summary>
+    private bool IsServiceKeeperAtCounter(TownSite site, string service)
+    {
+        PersonRecord? keeper = ResolveServiceKeeper(site, service);
+        if (keeper is null) return false;
+        if (townPeople is not null && ReferenceEquals(townPeople.ActiveSite, site))
+            return townPeople.IsKeeperAttending(keeper.Id);
+        return true;
+    }
+
+    /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident plus live sim/doorway/clip state and <see cref="RustyWorlds.Days.Reasons.Explain"/> (#13114).</summary>
     private string InspectPersonReadout(string query, string townName)
     {
         if (!worldBuilt) return "no world";
@@ -541,6 +561,23 @@ public sealed partial class CraftSurviveProduct
             : null;
         string liveLines = PeopleDebugOverlays.FormatLiveInspectLines(liveState, presenceState);
         string noticingLine = noticing is not null ? $"\n{noticing.InspectPersonLines(person.Id)}" : string.Empty;
+        string daysExplain = string.Empty;
+        if (townPeople is not null && ReferenceEquals(townPeople.ActiveSite, site))
+        {
+            List<RustyWorlds.Developing.IExplains> extra = [];
+            if (noticing is not null)
+            {
+                Func<RustyWorlds.Actors.ActorId, string?> holderFor = actorId =>
+                    townPeople.FindByActor(actorId) is Townsperson tp
+                        ? Modules.Noticing.WanderingNoticingIds.PersonHolderId(tp.Person.Id)
+                        : null;
+                extra.Add(noticing.CreateSenseExplainer(holderFor));
+                extra.Add(noticing.CreateKnowledgeExplainer(holderFor));
+            }
+            string explained = townPeople.ExplainPerson(person.Id, () => actors.Started ? actors.Player : RustyWorlds.Actors.ActorId.Nobody, extra);
+            if (!string.IsNullOrWhiteSpace(explained))
+                daysExplain = $"\n--- People's Days (Reasons.Explain) ---\n{explained}";
+        }
 
         return string.Create(CultureInfo.InvariantCulture,
             $"id={person.Id.ShortHex} origin={person.Origin} town={person.SettlementKey} slot={person.SlotKey}\n" +
@@ -552,6 +589,6 @@ public sealed partial class CraftSurviveProduct
             $"height={person.Look.HeightMetres:F3}m ageParam={person.Look.AgeParam:F3} muscle={person.Look.MuscleParam:F3} fat={person.Look.FatParam:F3}\n" +
             $"colours=(skin={person.Look.SkinTone}, hair={person.Look.HairColour}, eyes={person.Look.EyeColour}, palette={person.Look.PaletteId}:{person.Look.AccentColour})\n" +
             $"garments=[{garments}] tags=[{string.Join(", ", person.Look.WardrobeTags)}] recipeSeed={person.RecipeSeed:x16}\n" +
-            $"{liveLines}{noticingLine}");
+            $"{liveLines}{noticingLine}{daysExplain}");
     }
 }

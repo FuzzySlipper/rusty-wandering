@@ -300,7 +300,7 @@ public sealed partial class CraftSurviveProduct
             {
                 string tradeService = request.Service;
                 town.Back();
-                if (packScreen.OpenShop(tradeSite, tradeService, () => ResolveServiceKeeper(tradeSite, tradeService) is not null) is null)
+                if (packScreen.OpenShop(tradeSite, tradeService, () => IsServiceKeeperAtCounter(tradeSite, tradeService)) is null)
                 {
                     RequestScreenOpen("pack");
                     return new(true, "");

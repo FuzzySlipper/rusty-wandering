@@ -278,7 +278,8 @@ if (args is ["cost"])
 // doorway admission & TownPeopleNavigation StandingY fallback: 9618248D4447152C -> 0AC2CBC2A5EFD05D,
 // 043AB30AC6EE1C66 -> 8CD1F6B94B78BCE2; cleaner doorway exits with 0 stuck recoveries and 0 astray residents).
 // #13128 moves the Port Lee office posts out past the front steps.
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "0AC2CBC2A5EFD05D"), ("H-port-lee", 0, "0BF38336AB42909D") })
+// #13114 moves capped inn seat sharing onto RustyWorlds.Towns.Town.Share (Seeker.DrawOf): 0BF38336AB42909D -> D9C968CFC633ED0D (H-village unchanged).
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "0AC2CBC2A5EFD05D"), ("H-port-lee", 0, "D9C968CFC633ED0D") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -4781,6 +4782,118 @@ Check.Section("shared Noticing routes town violence, gunshots, and witness knowl
         Check.That(shotId > 0 && noticing.ReadoutTraces().Contains(WanderingNoticingIds.TraceShot, StringComparison.Ordinal),
             "gunshot in town leaves a shot trace in shared Traces");
         noticing.Dispose();
+    });
+});
+
+Check.Section("WanderingPeopleDays drives Reasons, SetOut errands, inn seating, shop attendance, and Reasons.Explain (#13114)", () =>
+{
+    Settlement village = Seated("Alder Crossing", SettlementKind.Village, -92_000, 77_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Alder Crossing", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create();
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, nav, Flat, actors.Folk);
+
+        // 1. Midday clear: live Reasons & Towns evaluate active town, counter shopkeeper is attending work!
+        WorldTime midday = new(Day: 2, DayFraction: 11.0 / 24.0);
+        sim.Update(site, _ => roster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.That(sim.Days is not null, "TownPeopleSim owns live WanderingPeopleDays when town is active (#13114)");
+        Townsperson keeper = actors.Townspeople().FirstOrDefault(p =>
+            p.State == TownPersonState.Anchored && string.Equals(p.Activity, "work", StringComparison.Ordinal))
+            ?? actors.Townspeople().First(IsOut);
+
+        RustyWorlds.Days.Being? middayBeing = sim.BeingOf(keeper.Person.Id);
+        Check.That(middayBeing is not null && middayBeing.Reason == WanderingPeopleDays.ReasonUsualDay,
+            $"midday worker governed by shared Reasons 'their day' (got {middayBeing?.Reason ?? "null"}, #13114)");
+        Check.That(sim.IsKeeperAttending(keeper.Person.Id),
+            "on-duty daytime worker is attending their post (#13114)");
+
+        // 2. Night (02:00): shopkeeper sleeps indoors behind HomeSeat; IsKeeperAttending returns false!
+        WorldTime night = new(Day: 2, DayFraction: 2.0 / 24.0);
+        sim.Update(site, _ => roster, night, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        RustyWorlds.Days.Being? nightBeing = sim.BeingOf(keeper.Person.Id);
+        Check.That(nightBeing is not null && nightBeing.Stay.Does == "sleep" && nightBeing.Seat is { } nightSeat && nightSeat.For == WanderingPeopleDays.HomeSeat,
+            $"at 02:00 resident sleeps with RustyWorlds.Towns HomeSeat (reason={nightBeing?.Reason}, does={nightBeing?.Stay.Does}, seat={nightBeing?.Seat}, #13114)");
+        Check.That(!sim.IsKeeperAttending(keeper.Person.Id),
+            "sleeping shopkeeper does NOT attend counter at 02:00 (#13114)");
+
+        // 3. Return to midday clear and start a live SetOut errand -> preempts 'their day', walks via Engine nav, exposes Reasons.Explain, and auto-settles on expiry!
+        sim.Update(site, _ => roster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        TownAnchor errandSpot = sim.ActiveAnchors!.ByKind(TownAnchorKind.MarketSpot).FirstOrDefault()
+            ?? sim.ActiveAnchors.ByKind(TownAnchorKind.StreetStroll).FirstOrDefault()
+            ?? sim.ActiveAnchors.FallbackArrival;
+        // Pick an anchor distinctly away from keeper's work spot if available so a real route dispatches.
+        TownAnchor distinctSpot = sim.ActiveAnchors.All
+            .Where(a => a.Kind is TownAnchorKind.MarketSpot or TownAnchorKind.StreetStroll or TownAnchorKind.Quay or TownAnchorKind.Shrine)
+            .OrderByDescending(a => Math.Pow(a.WorldPos.X - keeper.WorldPos.X, 2) + Math.Pow(a.WorldPos.Z - keeper.WorldPos.Z, 2))
+            .FirstOrDefault() ?? errandSpot;
+
+        int routesBeforeErrand = sim.RoutesDispatched;
+        Check.That(sim.BeginErrand(keeper.Person.Id, "fetch-help", "fetch-help", distinctSpot, indoors: false, durationSeconds: 20d),
+            "BeginErrand registers live SetOut errand (#13114)");
+        WorldTime errandTick = new(Day: 2, DayFraction: midday.DayFraction + (1.0 / WorldClock.DaySeconds));
+        sim.Update(site, _ => roster, errandTick, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+
+        RustyWorlds.Days.Being? errandBeing = sim.BeingOf(keeper.Person.Id);
+        Check.That(errandBeing is not null && errandBeing.Reason == WanderingPeopleDays.ReasonErrand && errandBeing.Stay.Does == "fetch-help",
+            $"active SetOut errand preempts usual day (reason={errandBeing?.Reason}, does={errandBeing?.Stay.Does}, #13114)");
+        Check.That(!sim.IsKeeperAttending(keeper.Person.Id),
+            "keeper away on a SetOut errand is not attending their counter (#13114)");
+        Check.That(sim.RoutesDispatched > routesBeforeErrand || Vector2.Distance(new(keeper.WorldPos.X, keeper.WorldPos.Z), new((float)distinctSpot.WorldPos.X, (float)distinctSpot.WorldPos.Z)) <= 1.5f,
+            $"SetOut errand dispatches live TownPeopleNavigation walk (routes {routesBeforeErrand} -> {sim.RoutesDispatched}, #13114)");
+
+        // Reasons.Explain via RustyWorlds.Developing.Inspector reports BOTH governing errand AND underlying 'their day'!
+        string explainErrand = sim.ExplainPerson(keeper.Person.Id);
+        Check.That(explainErrand.Contains("fetch-help", StringComparison.OrdinalIgnoreCase)
+            && explainErrand.Contains(WanderingPeopleDays.ReasonErrand, StringComparison.OrdinalIgnoreCase)
+            && explainErrand.Contains(WanderingPeopleDays.ReasonUsualDay, StringComparison.OrdinalIgnoreCase),
+            $"Reasons.Explain reports governing SetOut errand and fallback usual day (#13114):\n{explainErrand}");
+
+        string daysSummary = sim.DaysSummary();
+        Check.That(daysSummary.Contains("Active errands (SetOut): 1", StringComparison.Ordinal)
+            && daysSummary.Contains("fetch-help", StringComparison.Ordinal),
+            $"DaysSummary reports active SetOut errand and Reasons counts (#13114):\n{daysSummary}");
+
+        // Advance past the 20 s errand duration -> SetOut.SettleAt expires errand cleanly and returns resident to 'their day'!
+        WorldTime afterErrand = new(Day: 2, DayFraction: midday.DayFraction + (25.0 / WorldClock.DaySeconds));
+        sim.Update(site, _ => roster, afterErrand, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        RustyWorlds.Days.Being? afterErrandBeing = sim.BeingOf(keeper.Person.Id);
+        Check.That(afterErrandBeing is not null && afterErrandBeing.Reason == WanderingPeopleDays.ReasonUsualDay,
+            $"expired SetOut errand settles back to 'their day' automatically (got {afterErrandBeing?.Reason}, #13114)");
+        Check.Equal(0, sim.Days!.ReadErrands().Count, "no expired errands remain in SetOut.Read() (#13114)");
+
+        // 4. Fright promotes 'afraid' above 'their day' and appears in Reasons.Explain; going down ends all active errands!
+        sim.Struck(keeper, landed: true);
+        WorldTime afterBlow = new(Day: 2, DayFraction: afterErrand.DayFraction + (1.0 / WorldClock.DaySeconds));
+        sim.Update(site, _ => roster, afterBlow, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        RustyWorlds.Days.Being? afraidBeing = sim.BeingOf(keeper.Person.Id);
+        Check.That(afraidBeing is not null && afraidBeing.Reason == WanderingPeopleDays.ReasonAfraid,
+            $"struck resident governed by 'afraid' in Reasons (got {afraidBeing?.Reason}, #13114)");
+        string explainAfraid = sim.ExplainPerson(keeper.Person.Id);
+        Check.That(explainAfraid.Contains(WanderingPeopleDays.ReasonAfraid, StringComparison.OrdinalIgnoreCase)
+            && explainAfraid.Contains(WanderingPeopleDays.ReasonUsualDay, StringComparison.OrdinalIgnoreCase),
+            $"Reasons.Explain reports both 'afraid' and underlying 'their day' (#13114):\n{explainAfraid}");
+
+        // Start a fresh errand and then down the resident -> FateChanged clears SetOut errands and promotes 'what became of them'.
+        Check.That(sim.BeginErrand(keeper.Person.Id, "deliver-note", "deliver-note", distinctSpot, indoors: false, durationSeconds: 30d),
+            "BeginErrand succeeds before knockdown (#13114)");
+        Check.Equal(1, sim.Days.ReadErrands().Count, "1 errand active before knockdown (#13114)");
+        actors.Harm.Hurt(keeper.Who, RustyWorlds.Actors.Blow.Everything("test"));
+        WorldTime afterDown = new(Day: 2, DayFraction: afterBlow.DayFraction + (1.0 / WorldClock.DaySeconds));
+        sim.Update(site, _ => roster, afterDown, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        Check.Equal(0, sim.Days.ReadErrands().Count, "going down clears all active SetOut errands for that resident (#13114)");
+        RustyWorlds.Days.Being? downBeing = sim.BeingOf(keeper.Person.Id);
+        Check.That(downBeing is not null && downBeing.Reason == WanderingPeopleDays.ReasonWhatBecame,
+            $"downed resident governed by Reason.WhatBecame ('what became of them', got {downBeing?.Reason}, #13114)");
     });
 });
 

@@ -41,6 +41,15 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
     /// <summary>Gives someone who has come what others know about them.</summary>
     internal Action<Townsperson, Actor>? Came { get; set; }
 
+    /// <summary>Underlying shared <see cref="Ledger"/> backing town residents and <see cref="RustyWorlds.Days.Reasons"/> (#13114).</summary>
+    internal Ledger Ledger => ledger;
+
+    /// <summary>Live <see cref="Roster"/> accessor for <see cref="RustyWorlds.Developing.Inspector"/> (#13114).</summary>
+    internal Func<Roster> RosterSource => roster;
+
+    /// <summary>Raised when a live townsperson goes down or gets back up so <see cref="WanderingPeopleDays"/> settles their errands and seats (#13114).</summary>
+    internal event Action<Townsperson, Fate>? OnFateChanged;
+
     /// <summary>How often somebody has gone down or got up.</summary>
     internal int FateChanges { get; private set; }
 
@@ -104,6 +113,7 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
         SayDown(one, fate == Fate.Down);
         if (fate == Fate.Down) one.GoDown();
         else one.GetUp();
+        OnFateChanged?.Invoke(one, fate);
     }
 
     private void SayDown(Townsperson one, bool isDown)

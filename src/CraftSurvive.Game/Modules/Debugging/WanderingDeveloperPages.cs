@@ -70,7 +70,8 @@ internal static class WanderingDeveloperPages
         Func<DeveloperObserveSnapshot> readSnapshot,
         Func<StrikeLog?>? readStrikeLog = null,
         Func<string>? readGoodsSummary = null,
-        Func<string>? readNoticingSummary = null)
+        Func<string>? readNoticingSummary = null,
+        Func<string>? readDaysSummary = null)
     {
         ArgumentNullException.ThrowIfNull(overlays);
         ArgumentNullException.ThrowIfNull(timings);
@@ -90,6 +91,8 @@ internal static class WanderingDeveloperPages
             pages.Add(GoodsPage(readGoodsSummary));
         if (readNoticingSummary is not null)
             pages.Add(NoticingPage(readNoticingSummary));
+        if (readDaysSummary is not null)
+            pages.Add(DaysPage(readDaysSummary));
         return pages;
     }
 
@@ -247,6 +250,13 @@ internal static class WanderingDeveloperPages
             page.Says(readNoticingSummary());
             page.Button("Read noticing status", "craft.noticing.status", "Reports active watchers, suspicion counts, traces, and witness knowledge.");
             page.Button("List active traces", "craft.noticing.traces", "Lists active traces and how much remains after weather wear.");
+        });
+
+    private static DeveloperPage DaysPage(Func<string> readDaysSummary) =>
+        new("days", "People's Days", page =>
+        {
+            page.Says(readDaysSummary());
+            page.Button("Read People's Days summary", "craft.people.days", "Reports shared RustyWorlds.Days governing Reasons counts, inn seat occupancy, and active SetOut errands.");
         });
 
     private static string SpeedLabel(double scale) =>

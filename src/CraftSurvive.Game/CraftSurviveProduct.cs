@@ -777,7 +777,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             ReadDeveloperObserveSnapshot,
             readStrikeLog: () => worldBuilt ? combat.Fighting.Log : null,
             readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world",
-            readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world");
+            readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world",
+            readDaysSummary: PeopleDaysReadout);
 
     private DeveloperObserveSnapshot ReadDeveloperObserveSnapshot()
     {
@@ -1393,7 +1394,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 worldBuilt ? player.WorldFeetPosition : System.Numerics.Vector3.Zero,
                 metres,
                 label))));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident, PeopleDaysReadout)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(new OverlaysDebugModule(debugOverlays)));

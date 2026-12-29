@@ -184,6 +184,11 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.Equal(8, withNoticing.Count, "WanderingDeveloperPages adds Noticing page when supplied (#13112)");
     Check.Equal("noticing", withNoticing[^1].Name, "Noticing developer page uses slug 'noticing' (#13112)");
 
+    IReadOnlyList<DeveloperPage> withDays = WanderingDeveloperPages.CreatePages(
+        host, timings, () => snapshot, () => sampleFighting.Log, () => "Purse: 2 silver 6 copper", () => "watchers=4 traces=1", () => "Town: Port Lee · Governing reasons: their day=12");
+    Check.Equal(9, withDays.Count, "WanderingDeveloperPages adds People's Days page when supplied (#13114)");
+    Check.Equal("days", withDays[^1].Name, "People's Days developer page uses slug 'days' (#13114)");
+
     BlowsDebugModule blowsDebug = new(() => sampleFighting.Log);
     Check.That(blowsDebug.List().Succeeded, "blows.list succeeds cleanly (#13109)");
     Check.That(blowsDebug.Data().Succeeded, "blows.data returns JSON cleanly (#13109)");
@@ -306,6 +311,17 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         allEmittedCommands.AddRange(ExtractPageCommands(noticingLines));
     }
 
+    // Verify People's Days developer page emits valid registered PeopleDebugModule commands (#13114).
+    WorldsMenuDebugModule daysMenuDebug = new(() => withDays);
+    DebugCommandResult daysRes = daysMenuDebug.Data("days");
+    Check.That(daysRes.Succeeded, "menu.data 'days' succeeds (#13114)");
+    using (JsonDocument daysDoc = JsonDocument.Parse(daysRes.Message))
+    {
+        JsonElement daysLines = daysDoc.RootElement.GetProperty("lines");
+        Check.That(daysLines.GetArrayLength() > 0, "People's Days page renders non-empty lines (#13114)");
+        allEmittedCommands.AddRange(ExtractPageCommands(daysLines));
+    }
+
     // Verify R13098-2 (active debug room buttons) and R13098-3 (Observe Inspect town argument) and exact command arity across every page.
     Check.That(allEmittedCommands.Contains("craft.debugroom.reset"), "Starts active-room Reset emits registered craft.debugroom.reset (R13098-2)");
     Check.That(allEmittedCommands.Contains("craft.debugroom.leave"), "Starts active-room Return emits registered craft.debugroom.leave (R13098-2)");
@@ -334,7 +350,9 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         presence: () => "",
         notables: () => "",
         hurt: (_, _) => "",
-        fit: (_, _) => "");
+        fit: (_, _) => "",
+        days: () => "Town: Port Lee · Governing reasons: their day=12");
+    Check.Equal("Town: Port Lee · Governing reasons: their day=12", peopleDebug.Days(), "craft.people.days dispatches cleanly (#13114)");
     Check.That(DebugCommandLine.TryTokenize(inspectCmd, out string[] inspectTokens, out _) && inspectTokens.Length == 3,
         "emitted Inspect action tokenizes to command + person + town");
     string inspectOut = peopleDebug.Inspect(inspectTokens[1], inspectTokens[2]);

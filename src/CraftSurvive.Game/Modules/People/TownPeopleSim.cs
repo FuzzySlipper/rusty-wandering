@@ -6,6 +6,9 @@ using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Weather;
 using Rusty.Engine;
+using RustyWorlds.Actors;
+using RustyWorlds.Days;
+using RustyWorlds.Developing;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.People;
@@ -121,6 +124,7 @@ internal sealed class TownPeopleSim
     private TownRoster? activeRoster;
     private TownRoster? baseRoster;
     private TownAnchorSet? activeAnchors;
+    private WanderingPeopleDays? days;
     private long visitorsDay = long.MinValue;
     private int? trailChanges;
     private long lastObservedMinute = long.MinValue;
@@ -154,6 +158,7 @@ internal sealed class TownPeopleSim
     internal TownRoster? ActiveRoster => activeRoster;
     internal TownAnchorSet? ActiveAnchors => activeAnchors;
     internal TownPeopleNavigation Navigation => navigation;
+    internal WanderingPeopleDays? Days => days;
     internal int TotalCount => people.Count;
     internal int OutdoorsCount => people.Count(p => p.State != TownPersonState.IndoorsOffStage);
     internal int WalkingCount => people.Count(p => p.State == TownPersonState.Walking);
@@ -207,6 +212,118 @@ internal sealed class TownPeopleSim
 
     /// <summary>Someone of the active town by their number, slot or name.</summary>
     internal Townsperson? Find(string who) => activeRoster?.FindByQuery(who) is PersonRecord person ? people.Find(one => one.Person.Id == person.Id) : null;
+
+    /// <summary>Someone of the active town by their shared <see cref="ActorId"/> (#13114).</summary>
+    internal Townsperson? FindByActor(ActorId actorId) => people.Find(one => one.Who == actorId);
+
+    /// <summary>Returns the governing <see cref="Being"/> from shared <see cref="RustyWorlds.Days.Reasons"/> for one active resident (#13114).</summary>
+    internal Being? BeingOf(PersonId personId)
+    {
+        if (days is null) return null;
+        Townsperson? live = people.Find(one => one.Person.Id == personId);
+        if (live is null) return null;
+        ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
+        return days.Now(who, nowSeconds);
+    }
+
+    /// <summary>
+    /// True when <paramref name="personId"/> is currently attending their counter/workpost in the active town
+    /// (not asleep indoors, sheltering, recovering, downed, or away on an errand, #13114).
+    /// </summary>
+    internal bool IsKeeperAttending(PersonId personId)
+    {
+        Townsperson? live = people.Find(one => one.Person.Id == personId);
+        if (live is null) return true;
+        if (live.State is TownPersonState.IndoorsOffStage or TownPersonState.Down or TownPersonState.Rising)
+            return false;
+        if (live.KeepsToTheHouse || nowSeconds < live.AfraidUntil)
+            return false;
+        if (days is not null)
+        {
+            ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
+            Being? being = days.Now(who, nowSeconds);
+            if (being is not null)
+            {
+                if (string.Equals(being.Reason, WanderingPeopleDays.ReasonWhatBecame, StringComparison.Ordinal)
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonErrand, StringComparison.Ordinal)
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonAfraid, StringComparison.Ordinal)
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonHurt, StringComparison.Ordinal)
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonWeather, StringComparison.Ordinal))
+                    return false;
+                if (!string.Equals(being.Stay.Does, "work", StringComparison.Ordinal))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Starts a live <see cref="SetOut"/> errand for one resident and queues their live walk (#13114).</summary>
+    internal bool BeginErrand(
+        PersonId personId,
+        string what,
+        string activity,
+        TownAnchor destination,
+        bool indoors,
+        double durationSeconds,
+        string? reasonTag = null)
+    {
+        if (days is null) return false;
+        Townsperson? live = people.Find(one => one.Person.Id == personId);
+        if (live is null || live.State is TownPersonState.Down or TownPersonState.Rising) return false;
+        ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
+        days.BeginErrand(who, what, activity, destination, indoors, nowSeconds + Math.Max(1d, durationSeconds), nowSeconds, reasonTag);
+        stirred = true;
+        return true;
+    }
+
+    /// <summary>Ends a live <see cref="SetOut"/> errand early and returns the resident to their schedule (#13114).</summary>
+    internal bool EndErrand(PersonId personId, string what)
+    {
+        if (days is null) return false;
+        Townsperson? live = people.Find(one => one.Person.Id == personId);
+        if (live is null) return false;
+        ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
+        if (!days.EndErrand(who, what, nowSeconds)) return false;
+        stirred = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Formats <see cref="RustyWorlds.Days.Reasons.Explain"/> (and <see cref="RustyWorlds.Towns.Towns.Explain"/> plus
+    /// any extra explainers) via shared <see cref="RustyWorlds.Developing.Inspector"/> for one resident (#13114).
+    /// </summary>
+    internal string ExplainPerson(
+        PersonId personId,
+        Func<ActorId>? playerActor = null,
+        IReadOnlyList<IExplains>? extraExplainers = null)
+    {
+        if (days is null) return "days=inactive";
+        Townsperson? live = people.Find(one => one.Person.Id == personId);
+        if (live is null) return "days=not-in-active-town";
+        ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
+        return days.ExplainActor(
+            who,
+            folk.RosterSource(),
+            folk.Ledger,
+            NameOfActor,
+            playerActor ?? (() => ActorId.Nobody),
+            extraExplainers);
+    }
+
+    /// <summary>Concise multi-line summary of the active town's <see cref="RustyWorlds.Days.Reasons"/> breakdown and errands (#13114).</summary>
+    internal string DaysSummary() =>
+        days is not null && activeSite is not null
+            ? days.Summary(people, nowSeconds)
+            : "No active town (People's Days idle).";
+
+    private string NameOfActor(ActorId id)
+    {
+        for (int i = 0; i < people.Count; i++)
+        {
+            if (people[i].Who == id) return people[i].Person.FullName;
+        }
+        return id.ToString();
+    }
 
     /// <summary>Active walking routes with remaining Engine nav waypoints for debug observation (#11668).</summary>
     internal IReadOnlyList<ActiveWalkRouteSnapshot> ActiveWalkRoutes()
@@ -326,6 +443,12 @@ internal sealed class TownPeopleSim
     /// <summary>Everyone goes home, and the Engine's town navigation grid is cleared.</summary>
     internal void Release()
     {
+        folk.OnFateChanged -= OnFolkFateChanged;
+        if (days is not null)
+        {
+            days.ErrandsEnded -= OnDaysErrandsEnded;
+            days = null;
+        }
         folk.SendHome(people);
         people.Clear();
         activeSite = null;
@@ -419,6 +542,16 @@ internal sealed class TownPeopleSim
         }
 
         PeopleShelterElapsed elapsed = shelterClock.Observe(weather, time);
+        if (days is not null && days.StepErrands(nowSeconds))
+            stirred = true;
+        for (int i = 0; i < people.Count; i++)
+        {
+            if (people[i].AfraidUntil > double.NegativeInfinity && nowSeconds >= people[i].AfraidUntil)
+            {
+                people[i].AfraidUntil = double.NegativeInfinity;
+                stirred = true;
+            }
+        }
         bool rainNow = PeopleWeatherShelterClock.IsRaining(weather);
         bool severeNow = PeopleWeatherShelterClock.IsSevere(weather);
         if (nowMinute != lastObservedMinute || rainNow != lastRainFlag || severeNow != lastSevereFlag || stirred)
@@ -487,7 +620,28 @@ internal sealed class TownPeopleSim
         baseRoster = roster;
         activeRoster = roster;
         activeAnchors = TownAnchors.Build(site, townContent, TownStanding.Drawn(site.Settlement.Ground, groundAt));
+        days = new WanderingPeopleDays(roster.WorldSeed, activeAnchors, peopleCatalog, folk.Ledger);
+        days.ErrandsEnded += OnDaysErrandsEnded;
+        folk.OnFateChanged += OnFolkFateChanged;
         people.AddRange(Come(roster.People));
+    }
+
+    private void OnDaysErrandsEnded(IReadOnlyList<SetOutOver> _) => stirred = true;
+
+    private void OnFolkFateChanged(Townsperson one, Fate fate)
+    {
+        if (fate == Fate.Down)
+            days?.EndAllErrands(one.Who, nowSeconds);
+        stirred = true;
+    }
+
+    private ScheduledActivity[] EvaluateTownViaDays(WorldTime time, EnvironmentChannels weather, PeopleShelterElapsed elapsed)
+    {
+        ScheduledActivity[] resolved = days is not null
+            ? days.EvaluateLiveTown(people, time, weather, elapsed)
+            : [.. PeopleSchedulePolicy.EvaluateTown(activeRoster!, activeAnchors!, peopleCatalog, time, weather, elapsed)];
+        PeopleSchedulePolicy.ArbitrateOutdoorOccupancy(activeRoster!.WorldSeed, resolved, activeAnchors!);
+        return resolved;
     }
 
     /// <summary>
@@ -547,33 +701,18 @@ internal sealed class TownPeopleSim
 
     private void ReconcileAnalytical(WorldTime time, EnvironmentChannels weather, PeopleShelterElapsed elapsed)
     {
-        IReadOnlyList<ScheduledActivity> activities = PeopleSchedulePolicy.EvaluateTown(
-            activeRoster!, activeAnchors!, peopleCatalog, time, weather, elapsed);
+        ScheduledActivity[] activities = EvaluateTownViaDays(time, weather, elapsed);
         List<Vector3> claimedSpots = new(people.Count);
 
         for (int i = 0; i < people.Count; i++)
         {
             // Whoever is still down after a leap in time lies where they fell.
             if (people[i].State == TownPersonState.Down) continue;
-            Place(people[i], Now(people[i], activities[i], time), candidate => HasNearbySpot(claimedSpots, candidate));
+            Place(people[i], activities[i], candidate => HasNearbySpot(claimedSpots, candidate));
             if (people[i].State == TownPersonState.Anchored) claimedSpots.Add(people[i].WorldPos);
         }
 
         Reconciliations++;
-    }
-
-    /// <summary>What someone does now: what their day has for them, unless they are badly hurt or afraid (#12612).</summary>
-    private ScheduledActivity Now(Townsperson live, ScheduledActivity usual, WorldTime time)
-    {
-        if (live.KeepsToTheHouse)
-        {
-            TownAnchor home = activeAnchors!.HomeDoorFor(live.Person.Home);
-            return usual with { Presence = PersonPresenceMode.IndoorsOffStage, Activity = "recover", Reason = "hurt", Anchor = home, DoorAnchor = home };
-        }
-
-        return nowSeconds < live.AfraidUntil
-            ? PeopleSchedulePolicy.Sheltered(activeRoster!.WorldSeed, live.Person, activeAnchors!, peopleCatalog, time, "afraid")
-            : usual;
     }
 
     /// <summary>Puts someone where their day has them, at once: after a leap in time, or as they come.</summary>
@@ -648,23 +787,24 @@ internal sealed class TownPeopleSim
 
     private void QueueLiveScheduleTransitions(WorldTime time, EnvironmentChannels weather, PeopleShelterElapsed elapsed)
     {
-        IReadOnlyList<ScheduledActivity> activities = PeopleSchedulePolicy.EvaluateTown(
-            activeRoster!, activeAnchors!, peopleCatalog, time, weather, elapsed);
-        pendingSchedule = [.. activities];
+        ScheduledActivity[] activities = EvaluateTownViaDays(time, weather, elapsed);
+        pendingSchedule = activities;
         pendingScheduleCursor = 0;
 
-        // Update immediate fate/fear activity labels right away even if the resident's route dispatches on a subsequent update (#12612, #12696).
+        // Update immediate fate/fear/errand activity labels right away even if the resident's route dispatches on a subsequent update (#12612, #12696, #13114).
         for (int i = 0; i < people.Count && i < pendingSchedule.Length; i++)
         {
             Townsperson live = people[i];
             if (live.State is TownPersonState.Down or TownPersonState.Rising) continue;
             bool afraidNow = nowSeconds < live.AfraidUntil;
             bool fearExpired = !afraidNow && live.Reason.StartsWith("afraid", StringComparison.Ordinal);
+            bool onErrand = days?.SetOut.Of(live.Who, nowSeconds) is not null;
             if ((afraidNow && (live.State != TownPersonState.IndoorsOffStage || live.Arrives))
                 || fearExpired
-                || live.KeepsToTheHouse)
+                || live.KeepsToTheHouse
+                || onErrand)
             {
-                ScheduledActivity immediate = Now(live, pendingSchedule[i], time);
+                ScheduledActivity immediate = pendingSchedule[i];
                 live.Activity = immediate.Activity;
                 live.Reason = immediate.Reason;
             }
@@ -685,14 +825,17 @@ internal sealed class TownPeopleSim
                 continue;
             }
 
-            // Whoever has run in from fear stays there until it is over, even if their day has them somewhere else by now.
-            if (live.State == TownPersonState.IndoorsOffStage && !live.Arrives && nowSeconds < live.AfraidUntil)
+            // Whoever has run in from fear stays there until it is over, unless an errand calls them out (#12612, #13114).
+            if (live.State == TownPersonState.IndoorsOffStage
+                && !live.Arrives
+                && nowSeconds < live.AfraidUntil
+                && days?.SetOut.Of(live.Who, nowSeconds) is null)
             {
                 pendingScheduleCursor++;
                 continue;
             }
 
-            ScheduledActivity next = Now(live, pendingSchedule[i], time);
+            ScheduledActivity next = pendingSchedule[i];
 
             if (live.Arrives)
             {

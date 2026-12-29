@@ -11,7 +11,8 @@ public sealed class PeopleDebugModule(
     Func<string> presence,
     Func<string> notables,
     Func<string, int, string> hurt,
-    Func<string, string, string> fit) : IDebugCommandModule
+    Func<string, string, string> fit,
+    Func<string>? days = null) : IDebugCommandModule
 {
     [DebugCommand("craft.people.fit", Description = "Try a notable ID, face/outfit/dye[/kit] or face+hair+beard/outfit/dye[/kit+hat]. Use bare for no accessories or seed in any slot. Append @blue~m-stout:175 to select eyes, build and height. Locals are fitted automatically. Use status, off or seed town.")]
     public string Fit(string recipe = "status", string target = "inn") => fit(recipe, target);
@@ -19,8 +20,11 @@ public sealed class PeopleDebugModule(
     [DebugCommand("craft.people.census", Description = "Deterministic human resident census for a settlement (#11637): households, roles, shadings, traditions and workposts; \"near\" or empty for the nearest/standing town.")]
     public string Census(string town = "near") => census(town);
 
-    [DebugCommand("craft.people.inspect", Description = "Inspect one resolved human resident by hex id, prefix, slot key or name in a settlement (#11637); town defaults to \"near\".")]
+    [DebugCommand("craft.people.inspect", Description = "Inspect one resolved human resident by hex id, prefix, slot key or name in a settlement (#11637, #13114); includes Reasons.Explain; town defaults to \"near\".")]
     public string Inspect(string person, string town = "near") => inspect(person, town);
+
+    [DebugCommand("craft.people.days", Description = "Shared RustyWorlds.Days summary for the active town (#13114): governing Reasons counts, inn seat usage, and active SetOut errands.")]
+    public string Days() => days is not null ? days() : "People's Days unavailable.";
 
     [DebugCommand("craft.people.schedule", Description = "Pure analytical schedule readout for a settlement (#11639): optional town (default \"near\"), hour (0-24, default current clock) and rain channel (0-1, default current weather).")]
     public string Schedule(string town = "near", string hour = "", string rain = "") => schedule(town, hour, rain);

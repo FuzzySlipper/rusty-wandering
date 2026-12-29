@@ -216,7 +216,7 @@ internal static class PeopleSchedulePolicy
         return Math.Clamp((int)Math.Floor(wrapped * MinutesPerDay), 0, MinutesPerDay - 1);
     }
 
-    /// <summary>Evaluates every resident in a town at one instant, enforcing inn capacity.</summary>
+    /// <summary>Evaluates every resident in a town at one instant through shared <see cref="WanderingPeopleDays"/> (<see cref="RustyWorlds.Days.Reasons"/> + <see cref="RustyWorlds.Towns.Towns"/>), enforcing inn capacity and outdoor spacing (#11639, #13114).</summary>
     internal static IReadOnlyList<ScheduledActivity> EvaluateTown(
         TownRoster roster,
         TownAnchorSet anchors,
@@ -229,47 +229,15 @@ internal static class PeopleSchedulePolicy
         ArgumentNullException.ThrowIfNull(anchors);
         ArgumentNullException.ThrowIfNull(catalog);
 
-        ScheduledActivity[] raw = [.. roster.People.Select(person =>
-            Evaluate(roster.WorldSeed, person, anchors, catalog, time, weather, shelterElapsed))];
-
-        // Enforce per-inn capacity cap (deterministic priority by keyed hash; overflow returns to home indoors).
-        int innCount = anchors.ByKind(TownAnchorKind.InnDoor).Count;
-        int capacity = innCount * catalog.Schedules.InnCapacity;
-        if (innCount > 0 && capacity > 0)
-        {
-            List<(int Index, ulong Priority)> innVisitors = [];
-            for (int i = 0; i < raw.Length; i++)
-            {
-                if (raw[i].Anchor.Kind == TownAnchorKind.InnDoor)
-                    innVisitors.Add((i, TownPopulation.Hash($"inn-priority|{roster.WorldSeed}|{time.Day}|{raw[i].PersonId.Value}")));
-            }
-
-            if (innVisitors.Count > capacity)
-            {
-                HashSet<int> admitted = [.. innVisitors.OrderByDescending(v => v.Priority).Take(capacity).Select(v => v.Index)];
-                for (int i = 0; i < raw.Length; i++)
-                {
-                    if (raw[i].Anchor.Kind == TownAnchorKind.InnDoor && !admitted.Contains(i))
-                    {
-                        TownAnchor homeDoor = anchors.HomeDoorFor(roster.People[i].Home);
-                        raw[i] = raw[i] with
-                        {
-                            Presence = PersonPresenceMode.IndoorsOffStage,
-                            Anchor = homeDoor,
-                            DoorAnchor = homeDoor,
-                            Reason = raw[i].Reason + "-inn-overflow-home",
-                        };
-                    }
-                }
-            }
-        }
+        ScheduledActivity[] resolved = WanderingPeopleDays.EvaluateAnalyticalTown(
+            roster, anchors, catalog, time, weather, shelterElapsed);
 
         // Arbitrate outdoor anchor occupancy so no two Outdoors residents ever resolve onto the same standing spot (#11639).
-        ArbitrateOutdoorOccupancy(roster.WorldSeed, raw, anchors);
-        return raw;
+        ArbitrateOutdoorOccupancy(roster.WorldSeed, resolved, anchors);
+        return resolved;
     }
 
-    private static void ArbitrateOutdoorOccupancy(ulong worldSeed, ScheduledActivity[] activities, TownAnchorSet anchors)
+    internal static void ArbitrateOutdoorOccupancy(ulong worldSeed, ScheduledActivity[] activities, TownAnchorSet anchors)
     {
         List<(double X, double Z)> claimed = [];
         int[] order = [.. Enumerable.Range(0, activities.Length)
@@ -415,6 +383,24 @@ internal static class PeopleSchedulePolicy
         EnvironmentChannels weather,
         PeopleShelterElapsed shelterElapsed)
     {
+        ScheduleEvaluationComponents components = EvaluateComponents(
+            worldSeed, person, anchors, catalog, time, weather, shelterElapsed);
+        return components.WeatherShelter ?? components.UsualDay;
+    }
+
+    /// <summary>
+    /// Evaluates the separate usual-day schedule block (with exact block-end timestamp) and optional continuous-weather
+    /// shelter override so <see cref="WanderingPeopleDays"/> exposes both as distinct <see cref="RustyWorlds.Days.Reason"/> lines (#13114).
+    /// </summary>
+    internal static ScheduleEvaluationComponents EvaluateComponents(
+        ulong worldSeed,
+        PersonRecord person,
+        TownAnchorSet anchors,
+        PeopleCatalog catalog,
+        WorldTime time,
+        EnvironmentChannels weather,
+        PeopleShelterElapsed shelterElapsed)
+    {
         ArgumentNullException.ThrowIfNull(person);
         ArgumentNullException.ThrowIfNull(anchors);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -427,6 +413,11 @@ internal static class PeopleSchedulePolicy
         int minuteOfDay = MinuteOfDay(time);
         int shiftedMinute = NormalizeMinute(minuteOfDay - jitter);
         ScheduleBlockSpec block = SelectBlock(profile, shiftedMinute);
+        int remainingMinutes = block.EndMinute > shiftedMinute
+            ? block.EndMinute - shiftedMinute
+            : (MinutesPerDay - shiftedMinute) + block.EndMinute;
+        if (remainingMinutes <= 0) remainingMinutes = MinutesPerDay;
+        double blockEndSeconds = time.Seconds + (remainingMinutes * (WorldClock.DaySeconds / (double)MinutesPerDay));
 
         // 2. Resolve target anchor and whether this block is indoors/off-stage.
         bool indoors = block.Indoors;
@@ -436,6 +427,7 @@ internal static class PeopleSchedulePolicy
             profile.EveningSocialShare, profile.DevotionalShare, ref indoors, ref activity, ref reason);
 
         // 3. Continuous weather-channel sheltering (rain & cold — never a weather enum), staggered by per-person delay.
+        ScheduledActivity? weatherShelter = null;
         if (!indoors && block.SheltersInWeather)
         {
             bool rainExceeded = weather.Precipitation >= profile.ShelterRainThreshold && !anchor.Covered;
@@ -452,16 +444,18 @@ internal static class PeopleSchedulePolicy
                     anchor.Covered);
                 if (elapsed >= shelterDelay)
                 {
-                    return Sheltered(worldSeed, person, anchors, profile, severeExceeded ? "severe" : "rain", jitter, shelterDelay, socialRoll);
+                    weatherShelter = Sheltered(worldSeed, person, anchors, profile, severeExceeded ? "severe" : "rain", jitter, shelterDelay, socialRoll);
                 }
-
-                reason += "-weather-linger";
+                else
+                {
+                    reason += "-weather-linger";
+                }
             }
         }
 
         PersonPresenceMode mode = indoors ? PersonPresenceMode.IndoorsOffStage : PersonPresenceMode.Outdoors;
         TownAnchor doorAnchor = indoors ? (anchor.Kind is TownAnchorKind.HomeDoor or TownAnchorKind.InnDoor ? anchor : homeDoor) : homeDoor;
-        return new ScheduledActivity(
+        ScheduledActivity usualDay = new(
             person.Id,
             mode,
             activity,
@@ -471,6 +465,7 @@ internal static class PeopleSchedulePolicy
             reason,
             jitter,
             shelterDelay);
+        return new ScheduleEvaluationComponents(usualDay, weatherShelter, blockEndSeconds);
     }
 
     /// <summary>Has a resident go indoors now, where they would shelter from rain, whatever their day has for them.</summary>
