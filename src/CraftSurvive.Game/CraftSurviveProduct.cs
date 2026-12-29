@@ -536,6 +536,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 ActiveSmokeSpace space = ResolveActiveSmokeSpace();
                 return powderSmoke.VisibilityAlong(space.Session, space.IsOverworld, fromLocal, toLocal);
             },
+            smokeHidesTarget: Modules.Combat.PowderSmokeRules.HidesTarget,
             doorSealedBetween: creatures.IsDoorSealedBetween,
             sideAttitude: (a, b) => actors.Sides.Of(a, b),
             frame: frame,

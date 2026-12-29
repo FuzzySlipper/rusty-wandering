@@ -234,15 +234,31 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>
-    /// Whether nothing of the world stands between a creature and the player's middle, or their eyes, and no whole seal (#12708).
-    /// For what strikes by nearness alone: a bite goes by what the creature sees.
+    /// Whether nothing of the world stands between a creature and the player's middle, or their eyes, and no whole seal (#12708)
+    /// or dense smoke below <c>PowderSmokeRules.SightHiddenBelow</c> on geometry-clear rays (#12436, #13112 R13112-5).
+    /// For what strikes by nearness alone and direct bite / immediate loss-of-sight checks.
     /// </summary>
     private bool HasClearLineToPlayer(Creature creature)
     {
         CreatureSpace space = SpaceOf(creature);
         Vector3 from = CrawlerEye(creature) ?? space.ToLocal(creature.Position.X, StandingAt(creature) + EyeHeightMetres, creature.Position.Y);
-        return (IsOpen(space, from, space.ToLocal(player.WorldPosition)) || IsOpen(space, from, space.ToLocal(player.WorldEyePosition)))
-            && (seals.Count == 0 || !SealedOff(creature, player.WorldFeetPosition));
+        if (seals.Count > 0 && SealedOff(creature, player.WorldFeetPosition)) return false;
+
+        Vector3 midLocal = space.ToLocal(player.WorldPosition);
+        Vector3 eyeLocal = space.ToLocal(player.WorldEyePosition);
+        bool midOpen = IsOpen(space, from, midLocal);
+        bool eyeOpen = IsOpen(space, from, eyeLocal);
+        if (!midOpen && !eyeOpen) return false;
+
+        if (!creature.Hunter.Floats && SmokeBlocksSight is not null)
+        {
+            bool isOverworld = space == walking;
+            bool midClear = midOpen && !SmokeBlocksSight(space.Session, isOverworld, from, midLocal);
+            bool eyeClear = eyeOpen && !SmokeBlocksSight(space.Session, isOverworld, from, eyeLocal);
+            return midClear || eyeClear;
+        }
+
+        return true;
     }
 
     /// <summary>Extra dynamic sight-blocking colliders (such as shut swinging doors from <c>WorldBarriers</c>, #13108).</summary>

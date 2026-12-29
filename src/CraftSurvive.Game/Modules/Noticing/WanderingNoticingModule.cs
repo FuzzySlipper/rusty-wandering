@@ -93,9 +93,9 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private const float CrouchHeightMetres = WanderingNoticingIds.PlayerCrouchedHeightMetres;
     private const float TraceRadiusMetres = 0.25f;
     private const float TraceHeightMetres = 0.35f;
-    private const float MinSmokeVisibility = 0.01f;
     private const float TownWitnessAlertRadiusMetres = 40f;
     private const float SubjectTopHeightShare = 0.95f;
+    private const float GeometryReachToleranceMetres = 1e-4f;
     private const double AwareEnoughTolerance = 1e-4d;
     private const int MaxTrackedEventPolicies = 64;
 
@@ -122,6 +122,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private readonly Func<Vector3, Vector3> worldToLocal;
     private readonly Func<Vector3, Vector3> localToWorld;
     private readonly Func<Vector3, Vector3, float>? smokeVisibility;
+    private readonly Func<float, bool> smokeHidesTarget;
     private readonly Func<int, Vector3, bool>? doorSealedBetween;
     private readonly Func<ActorId, ActorId, Attitude>? sideAttitude;
     private readonly WorldFrame? frame;
@@ -162,6 +163,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         Func<Vector3, Vector3> worldToLocal,
         Func<Vector3, Vector3> localToWorld,
         Func<Vector3, Vector3, float>? smokeVisibility = null,
+        Func<float, bool>? smokeHidesTarget = null,
         Func<int, Vector3, bool>? doorSealedBetween = null,
         Func<ActorId, ActorId, Attitude>? sideAttitude = null,
         WorldFrame? frame = null,
@@ -177,6 +179,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         this.worldToLocal = worldToLocal ?? throw new ArgumentNullException(nameof(worldToLocal));
         this.localToWorld = localToWorld ?? throw new ArgumentNullException(nameof(localToWorld));
         this.smokeVisibility = smokeVisibility;
+        this.smokeHidesTarget = smokeHidesTarget ?? WanderingNoticingIds.SmokeHidesTarget;
         this.doorSealedBetween = doorSealedBetween;
         this.sideAttitude = sideAttitude;
         this.frame = frame;
@@ -990,13 +993,16 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         if (isOverworld())
             WanderingNoticingIds.WeatherRules.See(in air, metres, influences);
 
-        // Black-powder smoke (outdoors) & indoor smoke cover (S-smoke-cover, #13112 R13112-4).
+        // Black-powder smoke (outdoors) & indoor smoke cover (S-smoke-cover, #12436, #13112 R13112-4, R13112-5):
+        // dense smoke below PowderSmokeRules.SightHiddenBelow (0.18) blocks sight outright on geometry-clear rays.
         if (smokeVisibility is not null)
         {
             Thing thing = subject.Thing;
             float smoke = EvaluateSmokeVisibility(watcher.From.Eyes, in thing);
-            if (smoke < 0.99f)
-                influences.Add(WanderingNoticingIds.InfluenceSmoke, smoke <= MinSmokeVisibility ? 0f : smoke);
+            if (smokeHidesTarget(smoke))
+                influences.Add(WanderingNoticingIds.InfluenceSmoke, 0f);
+            else if (smoke < 0.99f)
+                influences.Add(WanderingNoticingIds.InfluenceSmoke, smoke);
         }
 
         if (creaturesById.TryGetValue(watcher.Id, out NoticingCreatureEntry creature))
@@ -1316,16 +1322,26 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     {
         Vector3 middle = thing.Middle;
         Vector3 top = thing.Feet + (Vector3.UnitY * (thing.Body.Height * SubjectTopHeightShare));
+        float radius = thing.Body.Radius;
         Barriers liveBarriers = barriers.Current;
-        if (!liveBarriers.Stops(Reaching.Look, eye, middle))
-        {
-            float midSmoke = Math.Clamp(smokeVisibility!(eye, middle), 0f, 1f);
-            if (midSmoke < 0.99f && !liveBarriers.Stops(Reaching.Look, eye, top))
-                return MathF.Max(midSmoke, Math.Clamp(smokeVisibility(eye, top), 0f, 1f));
-            return midSmoke;
-        }
+        bool midClear = LineReaches(liveBarriers, eye, middle, radius);
+        bool topClear = LineReaches(liveBarriers, eye, top, radius);
+        if (!midClear && !topClear) return 0f;
 
-        return Math.Clamp(smokeVisibility!(eye, top), 0f, 1f);
+        float best = 0f;
+        if (midClear)
+            best = MathF.Max(best, Math.Clamp(smokeVisibility!(eye, middle), 0f, 1f));
+        if (topClear)
+            best = MathF.Max(best, Math.Clamp(smokeVisibility!(eye, top), 0f, 1f));
+        return best;
+    }
+
+    private static bool LineReaches(Barriers liveBarriers, Vector3 eyes, Vector3 point, float radius)
+    {
+        Vector3 way = point - eyes;
+        float length = way.Length();
+        float far = length - radius;
+        return far <= 0f || liveBarriers.Clear(Reaching.Look, eyes, eyes + (way * (far / length))) >= far - GeometryReachToleranceMetres;
     }
 
     private static void AddAnimalFacing(in Watcher watcher, in Subject subject, Influences into)

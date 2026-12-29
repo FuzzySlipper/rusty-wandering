@@ -70,6 +70,9 @@ internal static class WanderingNoticingIds
     internal const float GunflashPlainFactor = 3.0f;
     internal const float TownBlowPlainFactor = 3.5f;
     internal const float TheftPlainFactor = 2.5f;
+    /// <summary>Smoke transmittance threshold below which dense smoke hides targets completely, matching <c>PowderSmokeRules.SightHiddenBelow</c> (#12436, #13112 R13112-5).</summary>
+    internal const float SmokeSightHiddenBelow = 0.18f;
+    internal static bool SmokeHidesTarget(float transmittance) => transmittance < SmokeSightHiddenBelow;
     internal static readonly float AnimalAheadCosine = MathF.Cos(MathF.PI / 4f);
     internal static readonly float AnimalBesideCosine = MathF.Cos(100f * MathF.PI / 180f);
     internal const float AnimalSideFacingFactor = 0.6f;

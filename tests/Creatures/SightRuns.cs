@@ -343,6 +343,7 @@ internal static class SightRuns
         double clock = 1000.0;
         WeatherAir air = default;
         float smokeTransmittance = 1f;
+        Func<Vector3, Vector3, float>? customSmokeVisibility = null;
         List<NoticingPersonEntry> peopleEntries = [];
         List<NoticingWildlifeEntry> wildlifeEntries = [];
         List<(string ShortHex, RustyWorlds.Noticing.How How, bool Saw)> frightened = [];
@@ -363,7 +364,8 @@ internal static class SightRuns
             weatherAir: () => air,
             worldToLocal: w => w,
             localToWorld: l => l,
-            smokeVisibility: (_, _) => smokeTransmittance,
+            smokeVisibility: (from, to) => customSmokeVisibility is not null ? customSmokeVisibility(from, to) : smokeTransmittance,
+            smokeHidesTarget: PowderSmokeRules.HidesTarget,
             doorSealedBetween: arena.Creatures.IsDoorSealedBetween,
             sideAttitude: (a, b) => arena.Actors.Sides.Of(a, b))
         {
@@ -459,6 +461,71 @@ internal static class SightRuns
             arena.Stand(2.5, until: () => Only(arena).Does is "Alert" or "Pursuing" or "Attacking");
             Check.That(Only(arena).Does is "Alert" or "Pursuing" or "Attacking",
                 $"clearing rain restores open-sight hunter acquisition via shared Noticing (R13112-1): {How(arena)}");
+
+            // 2b. R13112-5: Dense smoke below PowderSmokeRules.SightHiddenBelow (0.18) acts as cover on geometry-clear rays
+            //     when shared Noticing is bound — including behind the low ledge (eyes-only 0.05 smoke with middle=1.0),
+            //     raising dense smoke (0.08) AFTER acquisition to break sight, and clearing smoke again to re-acquire!
+            Check.Equal(PowderSmokeRules.SightHiddenBelow, WanderingNoticingIds.SmokeSightHiddenBelow,
+                "shared Noticing smoke threshold stays aligned with PowderSmokeRules.SightHiddenBelow (0.18)");
+            const float LedgeEdge = Grounds.LedgeX + 1, LedgeBeside = Grounds.LedgeZ + 3;
+            float ledgeMidVis = 1.0f;
+            float ledgeEyesVis = 0.05f;
+            customSmokeVisibility = (_, to) =>
+            {
+                float eyeThresholdY = arena.Player.WorldFeetPosition.Y + (WanderingNoticingIds.PlayerStandingHeightMetres * 0.7f);
+                return to.Y >= eyeThresholdY ? ledgeEyesVis : ledgeMidVis;
+            };
+            arena.Creatures.SmokeBlocksSight = (_, _, from, to) => PowderSmokeRules.HidesTarget(customSmokeVisibility(from, to));
+            try
+            {
+                arena.Clear();
+                arena.Unseen(1);
+                arena.Place("gaunt", LedgeEdge - 4, LedgeBeside);
+                arena.Jump(LedgeEdge + 3, LedgeBeside, Grounds.LedgeMetres);
+                arena.Stand(2.5);
+                Check.Equal("Idle", Only(arena).Does,
+                    $"eyes-only 0.05 smoke (< 0.18) hides player behind low ledge with Noticing bound even when middle=1.0 (R13112-5): {How(arena)}");
+
+                // Clearing eyes smoke restores acquisition over the ledge even when middle transmittance is 0.
+                ledgeMidVis = 0f;
+                ledgeEyesVis = 0.90f;
+                arena.Stand(2.0, until: () => Only(arena).Does is "Alert" or "Pursuing" or "Attacking");
+                Check.That(Only(arena).Does is "Alert" or "Pursuing" or "Attacking",
+                    $"clearing eyes smoke over the ledge acquires through shared Noticing (R13112-5): {How(arena)}");
+
+                // Raising a dense smoke bank (0.08 < 0.18, well above 0.01) AFTER acquisition breaks sight -> Searching!
+                ledgeMidVis = 1.0f;
+                ledgeEyesVis = 0.08f;
+                arena.Stand(0.35);
+                Check.Equal("Searching", Only(arena).Does,
+                    $"raising dense 0.08 smoke after acquisition breaks shared Noticing sight into Searching (R13112-5): {How(arena)}");
+                Check.That(!noticing.TryReadCreaturePlayerAwareness(Only(arena).Number, out _, out bool seeingAfterSmoke, out _) || !seeingAfterSmoke,
+                    "WanderingNoticingModule.Sees drops Brought to 0 under 0.08 smoke (< 0.18) rather than keeping seeingNow true (R13112-5)");
+
+                // Clearing the dense smoke again restores acquisition!
+                ledgeMidVis = 0f;
+                ledgeEyesVis = 0.90f;
+                arena.Stand(2.0, until: () => Only(arena).Does is "Alert" or "Pursuing" or "Attacking");
+                Check.That(Only(arena).Does is "Alert" or "Pursuing" or "Attacking",
+                    $"clearing dense smoke again restores shared Noticing acquisition (R13112-5): {How(arena)}");
+
+                // Blind fog foe still hears a running player through opaque smoke with Noticing bound.
+                arena.Clear();
+                ledgeMidVis = 0f;
+                ledgeEyesVis = 0f;
+                arena.Mist = true;
+                arena.Jump(DoorwayX - 6, 66);
+                arena.Place(Hears, DoorwayX - 6, 54, start: AtRest);
+                arena.Walk(DoorwayX - 14, 66, run: true);
+                Check.That(Only(arena).Does != "Resting",
+                    $"blind fog foe still hears running player through opaque smoke with Noticing bound (R13112-5): {How(arena)}");
+                arena.Mist = false;
+            }
+            finally
+            {
+                customSmokeVisibility = null;
+                arena.Creatures.SmokeBlocksSight = null;
+            }
 
             // 3a. Above-ground gunshot hearing alerts an unseen hunter behind the wall via shared Noticing.Sounds & Dawn.
             arena.Clear();
@@ -649,6 +716,7 @@ internal static class SightRuns
         {
             arena.BeforeCreatures = null;
             arena.Creatures.ExtraSightColliders = null;
+            arena.Creatures.SmokeBlocksSight = null;
             arena.Creatures.Noticing = null;
             noticing.Dispose();
         }
