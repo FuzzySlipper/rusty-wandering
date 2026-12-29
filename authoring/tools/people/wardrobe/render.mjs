@@ -18,6 +18,22 @@ const item = (id, slot, mode = "cloth") => ({
   height: 288,
 });
 
+// Compare the same rest mesh at a fixed scale. These views belong to the
+// identity, so adding a haircut, beard or hat needs no new studies.
+export function studyShots(faces, fitted) {
+  return faces.map((face) => ({
+    files: [join(fitted, face.portrait)],
+    views: ["skin", "sculpt", "profile"].map((kind) => ({
+      ...figure(`study-${face.id}-${kind}`, kind === "profile" ? Math.PI / 2 : 0),
+      width: 384,
+      height: 384,
+      eyes: face.eyes,
+      radius: 0.184,
+      clay: kind !== "skin",
+    })),
+  }));
+}
+
 export function portraitShots(faces, fitted) {
   return faces.flatMap((face) =>
     face.variants.map(({ photo, files, hat }) => ({
@@ -67,7 +83,8 @@ export function shots(picks, pack, mesh, studies, wraps) {
   }
   const fitted = join(pack, "../fitted");
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
-    jobs.push(...portraitShots(portraits(frame), fitted));
+    const faces = portraits(frame);
+    jobs.push(...studyShots(faces, fitted), ...portraitShots(faces, fitted));
     for (const cut of frame.outfits) {
       for (const look of fittedLooks(frame, cut)) {
         const key = look.photo;

@@ -29,6 +29,66 @@
       "scale": 0.966,
       "width": 0.137,
       "nose": 0.04
+    },
+    "reuben": {
+      "scale": 1.005,
+      "width": 0.157,
+      "nose": 0.038
+    },
+    "cedric": {
+      "scale": 1.005,
+      "width": 0.15,
+      "nose": 0.042
+    },
+    "merritt": {
+      "scale": 1.005,
+      "width": 0.155,
+      "nose": 0.04
+    },
+    "gideon": {
+      "scale": 1.005,
+      "width": 0.158,
+      "nose": 0.041
+    },
+    "abel": {
+      "scale": 1.005,
+      "width": 0.153,
+      "nose": 0.053
+    },
+    "oswin": {
+      "scale": 1.005,
+      "width": 0.161,
+      "nose": 0.049
+    },
+    "leela": {
+      "scale": 0.97,
+      "width": 0.14,
+      "nose": 0.044
+    },
+    "mina": {
+      "scale": 0.97,
+      "width": 0.141,
+      "nose": 0.042
+    },
+    "esther": {
+      "scale": 0.97,
+      "width": 0.145,
+      "nose": 0.037
+    },
+    "nell": {
+      "scale": 0.97,
+      "width": 0.139,
+      "nose": 0.04
+    },
+    "hetty": {
+      "scale": 0.97,
+      "width": 0.148,
+      "nose": 0.042
+    },
+    "ruth": {
+      "scale": 0.97,
+      "width": 0.153,
+      "nose": 0.041
     }
   },
   "carry": {},
@@ -40,7 +100,19 @@
         "mateo",
         "grace",
         "zuri",
-        "aera"
+        "aera",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin",
+        "leela",
+        "mina",
+        "esther",
+        "nell",
+        "hetty",
+        "ruth"
       ],
       "width": 0.947,
       "depth": 0.165,
@@ -58,7 +130,19 @@
         "mateo",
         "grace",
         "zuri",
-        "aera"
+        "aera",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin",
+        "leela",
+        "mina",
+        "esther",
+        "nell",
+        "hetty",
+        "ruth"
       ],
       "width": 0.87,
       "depth": 0.024,
@@ -79,7 +163,19 @@
         "mateo",
         "grace",
         "zuri",
-        "aera"
+        "aera",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin",
+        "leela",
+        "mina",
+        "esther",
+        "nell",
+        "hetty",
+        "ruth"
       ],
       "size": [
         0.254,
@@ -108,7 +204,19 @@
         "mateo",
         "grace",
         "zuri",
-        "aera"
+        "aera",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin",
+        "leela",
+        "mina",
+        "esther",
+        "nell",
+        "hetty",
+        "ruth"
       ],
       "size": [
         0.246,
@@ -134,7 +242,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.227,
@@ -163,7 +277,19 @@
         "mateo",
         "grace",
         "zuri",
-        "aera"
+        "aera",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin",
+        "leela",
+        "mina",
+        "esther",
+        "nell",
+        "hetty",
+        "ruth"
       ],
       "size": [
         0.487,
@@ -189,7 +315,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.196,
@@ -215,7 +347,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.264,
@@ -241,7 +379,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.243,
@@ -267,7 +411,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.264,
@@ -310,7 +460,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.227,
@@ -353,7 +509,13 @@
       "faces": [
         "walter",
         "isaiah",
-        "mateo"
+        "mateo",
+        "reuben",
+        "cedric",
+        "merritt",
+        "gideon",
+        "abel",
+        "oswin"
       ],
       "size": [
         0.227,
@@ -396,7 +558,13 @@
       "faces": [
         "grace",
         "zuri",
-        "aera"
+        "aera",
+        "leela",
+        "mina",
+        "esther",
+        "nell",
+        "hetty",
+        "ruth"
       ],
       "size": [
         0.246,
@@ -667,6 +835,308 @@
         "loose": {
           "file": "aera-alt/atelier.glb",
           "brush": "aera-alt"
+        }
+      }
+    },
+    {
+      "id": "reuben",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/reuben.glb",
+          "brush": "../face-variety/reuben"
+        },
+        "side-parted": {
+          "file": "../face-variety/reuben-alt/atelier.glb",
+          "brush": "../face-variety/reuben-alt"
+        }
+      },
+      "facial": {
+        "id": "reuben",
+        "lipDepth": 0.13,
+        "mouthY": 1.5370694398880005,
+        "chinY": 1.5068298310004837,
+        "upperLipY": 1.558370590209961,
+        "eyes": 1.62105,
+        "seed": 343109,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.105,
+          0.082,
+          0.079
+        ],
+        "file": "../face-variety/men/reuben.glb",
+        "brush": "../face-variety/reuben",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "cedric",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/cedric.glb",
+          "brush": "../face-variety/cedric"
+        },
+        "short": {
+          "file": "../face-variety/cedric-alt/atelier.glb",
+          "brush": "../face-variety/cedric-alt"
+        }
+      },
+      "facial": {
+        "id": "cedric",
+        "lipDepth": 0.128,
+        "mouthY": 1.5522220134735107,
+        "chinY": 1.4983231316067847,
+        "upperLipY": 1.5545687675476074,
+        "eyes": 1.62105,
+        "seed": 343162,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.158,
+          0.117,
+          0.102
+        ],
+        "file": "../face-variety/men/cedric.glb",
+        "brush": "../face-variety/cedric",
+        "styles": [
+          "whiskers"
+        ]
+      }
+    },
+    {
+      "id": "merritt",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/merritt.glb",
+          "brush": "../face-variety/merritt"
+        },
+        "short": {
+          "file": "../face-variety/merritt-alt/atelier.glb",
+          "brush": "../face-variety/merritt-alt"
+        }
+      },
+      "facial": {
+        "id": "merritt",
+        "lipDepth": 0.135,
+        "mouthY": 1.5515782833099365,
+        "chinY": 1.4989856707356048,
+        "upperLipY": 1.5584651231765747,
+        "eyes": 1.62067,
+        "seed": 343215,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.321,
+          0.173,
+          0.112
+        ],
+        "file": "../face-variety/men/merritt.glb",
+        "brush": "../face-variety/merritt",
+        "styles": [
+          "moustache"
+        ]
+      }
+    },
+    {
+      "id": "gideon",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/gideon.glb",
+          "brush": "../face-variety/gideon"
+        },
+        "side-parted": {
+          "file": "../face-variety/gideon-alt/atelier.glb",
+          "brush": "../face-variety/gideon-alt"
+        }
+      },
+      "facial": {
+        "id": "gideon",
+        "lipDepth": 0.131,
+        "mouthY": 1.5633199214935303,
+        "chinY": 1.5021828736834641,
+        "upperLipY": 1.5694503784179688,
+        "eyes": 1.61878,
+        "seed": 343268,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.122,
+          0.105,
+          0.107
+        ],
+        "file": "../face-variety/men/gideon.glb",
+        "brush": "../face-variety/gideon",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "abel",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/abel.glb",
+          "brush": "../face-variety/abel"
+        },
+        "short": {
+          "file": "../face-variety/abel-alt/atelier.glb",
+          "brush": "../face-variety/abel-alt"
+        }
+      },
+      "facial": {
+        "id": "abel",
+        "lipDepth": 0.146,
+        "mouthY": 1.5730184316635132,
+        "chinY": 1.5124940278196546,
+        "upperLipY": 1.5787187814712524,
+        "eyes": 1.63365,
+        "seed": 343321,
+        "sheen": false,
+        "silver": 0.38,
+        "tint": [
+          0.459,
+          0.451,
+          0.416
+        ],
+        "file": "../face-variety/men/abel.glb",
+        "brush": "../face-variety/abel",
+        "styles": [
+          "whiskers"
+        ]
+      }
+    },
+    {
+      "id": "oswin",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/oswin.glb",
+          "brush": "../face-variety/oswin"
+        },
+        "side-parted": {
+          "file": "../face-variety/oswin-alt/atelier.glb",
+          "brush": "../face-variety/oswin-alt"
+        }
+      },
+      "facial": {
+        "id": "oswin",
+        "lipDepth": 0.136,
+        "mouthY": 1.5768967866897583,
+        "chinY": 1.5208503258723176,
+        "upperLipY": 1.5874162912368774,
+        "eyes": 1.6352,
+        "seed": 343374,
+        "sheen": false,
+        "silver": 0.38,
+        "tint": [
+          0.308,
+          0.235,
+          0.194
+        ],
+        "file": "../face-variety/men/oswin.glb",
+        "brush": "../face-variety/oswin",
+        "styles": [
+          "full"
+        ]
+      }
+    },
+    {
+      "id": "leela",
+      "styles": {
+        "one-braid": {
+          "file": "../face-variety/women/leela.glb",
+          "brush": "../face-variety/leela"
+        },
+        "low-bun": {
+          "file": "../face-variety/leela-alt/atelier.glb",
+          "brush": "../face-variety/leela-alt"
+        }
+      }
+    },
+    {
+      "id": "mina",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/mina.glb",
+          "brush": "../face-variety/mina"
+        },
+        "two-braids": {
+          "file": "../face-variety/mina-alt/atelier.glb",
+          "brush": "../face-variety/mina-alt"
+        },
+        "two-braids-wrap": {
+          "file": "../face-variety/mina-alt/atelier.glb",
+          "brush": "../face-variety/mina-alt",
+          "wrap": {
+            "top": 1.4447100000000002,
+            "blend": 0.136,
+            "forward": 0.055,
+            "lift": 0.011
+          }
+        }
+      }
+    },
+    {
+      "id": "esther",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/esther.glb",
+          "brush": "../face-variety/esther"
+        },
+        "one-braid": {
+          "file": "../face-variety/esther-alt/atelier.glb",
+          "brush": "../face-variety/esther-alt"
+        }
+      }
+    },
+    {
+      "id": "nell",
+      "styles": {
+        "loose": {
+          "file": "../face-variety/women/nell.glb",
+          "brush": "../face-variety/nell"
+        },
+        "two-braids": {
+          "file": "../face-variety/nell-alt/atelier.glb",
+          "brush": "../face-variety/nell-alt"
+        },
+        "two-braids-wrap": {
+          "file": "../face-variety/nell-alt/atelier.glb",
+          "brush": "../face-variety/nell-alt",
+          "wrap": {
+            "top": 1.4487,
+            "blend": 0.136,
+            "forward": 0.055,
+            "lift": 0.011
+          }
+        }
+      }
+    },
+    {
+      "id": "hetty",
+      "styles": {
+        "one-braid": {
+          "file": "../face-variety/women/hetty.glb",
+          "brush": "../face-variety/hetty"
+        },
+        "low-bun": {
+          "file": "../face-variety/hetty-alt/atelier.glb",
+          "brush": "../face-variety/hetty-alt"
+        }
+      }
+    },
+    {
+      "id": "ruth",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/ruth.glb",
+          "brush": "../face-variety/ruth"
+        },
+        "one-braid": {
+          "file": "../face-variety/ruth-alt/atelier.glb",
+          "brush": "../face-variety/ruth-alt"
         }
       }
     }

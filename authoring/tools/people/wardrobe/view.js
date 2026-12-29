@@ -207,7 +207,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   function installPictures(node) {
     for (const image of node.querySelectorAll("img[data-photo]")) image.src = photos[image.dataset.photo];
   }
-  const portraits = host.faceBook?.({ escape, human, pic, join, photos, fitName });
+  const portraits = host.faceBook?.({ escape, human, pic, join, photos, fitName, download });
   const mini = (row) =>
     row
       ? `<button class="mini" data-key="${escape(row.key)}">${pic(preview(row), "")}<span>${escape(title(row))}</span></button>`
@@ -279,12 +279,14 @@ export function mountWardrobe(root, db, photos, host = {}) {
     Object.entries(filters).every(([key, value]) => !value || projection[key][1](r).includes(value));
   const progress = () => db.outfits.filter((o) => stage(o) === "Checked").length;
   let dressed = false;
+  let faceView = "";
   function selectSection(id, family = "") {
     section = id;
     filters = family ? { group: family } : {};
     query = "";
     back = false;
     dressed = false;
+    faceView = "";
     $("search").value = "";
     $("tabs").innerHTML = join(
       Object.entries(lists),
@@ -309,7 +311,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     });
   }
   function card(row) {
-    if (section === "faces") return portraits.card(row, filters, dressed);
+    if (section === "faces") return portraits.card(row, filters, dressed, faceView);
     const asset = ["cloth", "gear", "hair"].includes(section);
     const linked = !originals && row.fitted?.length ? fit(row.fitted[0]) : null;
     const front = linked && photos[linked.photo] ? linked.photo : preview(row);
@@ -411,10 +413,16 @@ export function mountWardrobe(root, db, photos, host = {}) {
     currentRows = rows;
     $("heading").textContent =
       tab.name + " · " + rows.length + (rows.length !== tab.rows.length ? " of " + tab.rows.length : "");
-    $("desc").textContent = tab.description;
+    $("desc").textContent = section === "faces" && faceView
+      ? "Compare heads at one scale, without hair or clothing. Open a face to see it dressed."
+      : tab.description;
     $("actions").innerHTML =
       (section === "faces"
-        ? `<button id="headwear" aria-pressed="${dressed}">${dressed ? "Remove headwear" : "Show headwear"}</button>`
+        ? `<select aria-label="Face view" id="faceView">${join(
+            [["", "Portraits"], ["skin", "Skin paint"], ["sculpt", "Clay front"], ["profile", "Clay profile"]],
+            ([id, name]) => `<option value="${id}"${selected(faceView, id)}>${name}</option>`
+          )}</select>
+          <button id="headwear" aria-pressed="${dressed && !faceView}">${dressed && !faceView ? "Remove headwear" : "Show headwear"}</button>`
         : "") +
       (section === "outfits"
         ? `<button id="source" aria-pressed="${originals}">${originals ? "Show fitted" : "Show originals"}</button>`
@@ -701,9 +709,16 @@ export function mountWardrobe(root, db, photos, host = {}) {
     query = e.target.value.trim();
     paint();
   };
+  $("actions").onchange = (e) => {
+    if (e.target.id !== "faceView") return;
+    faceView = e.target.value;
+    paint();
+    $("faceView").focus();
+  };
   $("filters").onchange = (e) => {
     filters[e.target.dataset.filter] = e.target.value;
     if (section === "faces" && e.target.dataset.filter === "hat") dressed = !!filters.hat;
+    if (["hat", "hairstyle", "whiskers"].includes(e.target.dataset.filter)) faceView = "";
     if (section === "fabrics" && e.target.dataset.filter === "pass")
       host.navigate?.("/fabrics" + (filters.pass ? "/" + filters.pass : ""), { replace: true });
     paint();
@@ -734,7 +749,8 @@ export function mountWardrobe(root, db, photos, host = {}) {
     const { key, section: dest, group, profile, mesh, face, pass } = button.dataset;
     if (key) return open(byId.get(key));
     if (button.id === "headwear") {
-      dressed = !dressed;
+      dressed = !!faceView || !dressed;
+      faceView = "";
       paint();
     }
     if (dest || profile) {
@@ -794,7 +810,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   const restore = host.restore;
   selectSection(lists[restore?.section] ? restore.section : "outfits");
   if (restore) {
-    ({ filters, originals, back, query, dressed = false } = restore);
+    ({ filters, originals, back, query, dressed = false, faceView = "" } = restore);
     $("search").value = query;
     controlsForSection();
     paint();
@@ -803,7 +819,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   goTo(host.route);
   return {
     goTo,
-    position: () => ({ section, filters, originals, back, query, dressed, scroll: host.scroller?.scrollTop }),
+    position: () => ({ section, filters, originals, back, query, dressed, faceView, scroll: host.scroller?.scrollTop }),
     paper: {
       db,
       primary,

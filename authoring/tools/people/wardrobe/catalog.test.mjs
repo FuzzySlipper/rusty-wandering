@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
 import { selectSamples, displayWraps } from "./samples.mjs";
+import { studyShots } from "./render.mjs";
 
 const project = fileURLToPath(new URL("../../../../", import.meta.url));
 const source = readCatalog(
@@ -191,6 +192,28 @@ test("everyday fabrics preserve the original ensembles and share the settled gar
   const day = model.fits.filter((f) => f.ensemble === "parlor-day-dress");
   assert.equal(new Set(day.map((f) => f.mesh)).size, 1);
   assert.ok(new Set(day.map((f) => f.fabric)).size >= 4);
+});
+
+test("each face study keeps the fitted frame, scale and eye height across materials and views", () => {
+  const { faces } = catalog(source, []);
+  const jobs = studyShots(faces, "");
+  const ids = new Set();
+  for (const [i, face] of faces.entries()) {
+    const { character, outfit } = face.study;
+    assert.equal(character.bodies[0].frame, face.frame);
+    assert.equal(character.first, face.baseFace);
+    assert.equal(outfit.params["style.skinTone"], face.skinTone);
+    assert.deepEqual(jobs[i].files, [face.portrait]);
+    const [skin, front, profile] = jobs[i].views;
+    assert.deepEqual([skin.clay, front.clay, profile.clay], [false, true, true]);
+    assert.deepEqual([skin.angle, front.angle, profile.angle], [0, 0, Math.PI / 2]);
+    for (const view of jobs[i].views) {
+      assert.equal(view.eyes, face.eyes);
+      assert.equal(view.radius, skin.radius);
+      assert.ok(!ids.has(view.id), view.id);
+      ids.add(view.id);
+    }
+  }
 });
 
 test("a portrait uses its own head, skin and grooming with the same shoulder layers as town", () => {

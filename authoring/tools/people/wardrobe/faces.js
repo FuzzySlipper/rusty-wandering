@@ -1,6 +1,6 @@
 // The same contact sheets feed Studio and the portable wardrobe. Every
 // selection names actual meshes, a game recipe, and a set of rendered views.
-export function faceBook({ escape, human, pic, join, photos, fitName }) {
+export function faceBook({ escape, human, pic, join, photos, fitName, download }) {
   const titles = {
     none: "Clean shaven",
     whiskers: "Sideburns",
@@ -36,17 +36,49 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
     beard: filters.whiskers || face.beards[0],
     hat: dressed ? filters.hat || face.kit.hat : "bare",
   });
-  function card(face, filters, dressed) {
+  function card(face, filters, dressed, study) {
     const v = choose(face, initial(face, filters, dressed));
-    const details = [v.hair, face.beards.length > 1 ? v.beard : null, v.hat].filter(Boolean);
+    const details = study
+      ? [escape(face.baseFace) + " base", study === "skin" && escape(face.skinTone ?? "")].filter(Boolean)
+      : [v.hair, face.beards.length > 1 ? v.beard : null, v.hat].filter(Boolean).map(label);
+    const photo = study ? `study-${face.id}-${study}` : v.photo;
     return `<button class="card identity" data-key="${escape(face.key)}">
-      <span class="tile">${pic(v.photo, face.name)}</span>
+      <span class="tile">${pic(photo, face.name)}</span>
       <span class="cardInfo"><span class="identityName">${escape(face.name)}
         <small>${label(face.age)}</small></span>
-        <span class="identityCaption">${details.map(label).join(" · ")}</span>
+        <span class="identityCaption">${details.join(" · ")}</span>
       </span></button>`;
   }
   const poses = { rest: "Rest", blink: "Blink", open: "Open mouth", round: "Round lips" };
+  function recipe(face) {
+    if (!face.study) return "";
+    const { character, outfit } = face.study;
+    const changed = Object.entries(character.recipe).filter(
+      ([key, value]) => value && !character.automatic.includes(key)
+    );
+    const amounts = (rows) => join(rows, ([key, value]) => {
+      const name = human(key.replace(/[A-Z]/g, (c) => " " + c.toLowerCase()));
+      return `<div><dt>${escape(name)}</dt><dd>${escape(value)}</dd></div>`;
+    });
+    const units = ([key, value]) => {
+      if (key === "drape") return [key, Math.round(value * 100) + "%"];
+      if (["eyeTilt", "earFlare", "tipAngle"].includes(key)) return [key, value + "°"];
+      if (["eyeSize", "earSize", "upperLip", "lowerLip"].includes(key)) return [key, value + "%"];
+      const pad = ["malar", "buccal", "jowl", "temple", "underEye", "browPad", "masseter", "submental", "neckPad"];
+      return [key, value + (pad.includes(key) ? " mL" : " mm")];
+    };
+    const dials = Object.entries(outfit.paint?.dials ?? {}).filter(([k]) =>
+      ["age", "flush", "freckles", "brows", "stubble", "contrast"].includes(k)
+    );
+    return `<details class="faceRecipe">
+      <summary>Face recipe · ${escape(face.baseFace)} base</summary>
+      <div class="faceStudies">${join(["sculpt", "profile", "skin"], (key) => pic(`study-${face.id}-${key}`, key))}</div>
+      <h4>Shape adjustments</h4><dl>${amounts(changed.map(units))}</dl>
+      <h4>Skin paint · ${escape(face.skinTone)}</h4><dl>${amounts(dials)}</dl>
+      <div class="choices"><button data-recipe="character">Save Studio character</button>
+      <button data-recipe="outfit">Save source outfit &amp; paint</button></div>
+    </details>`;
+  }
   function details(face) {
     const group = (id, name, choices) =>
       `<fieldset><legend>${name}</legend><div class="choices">${join(
@@ -80,6 +112,7 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
         <button id="copyFit">Copy command</button></div>
       </div>
     </div>
+    ${recipe(face)}
     <div class="linkbox">
       <button data-section="fits" data-wearer="${escape(face.id)}">All outfits on ${escape(face.name)} →</button>
       <button data-key="fits/${escape(face.id + "/" + face.preview)}">${escape(fitName(face.cut))} recipe →</button>
@@ -87,6 +120,10 @@ export function faceBook({ escape, human, pic, join, photos, fitName }) {
   }
 
   function mount(article, face, filters, dressed) {
+    for (const button of article.querySelectorAll("[data-recipe]")) {
+      const key = button.dataset.recipe;
+      button.onclick = () => download(`${face.id}.${key}.json`, JSON.stringify(face.study[key], null, 2));
+    }
     const panel = article.querySelector(".faceDetail");
     const get = (id) => panel.querySelector("#" + id);
     const portrait = get("portrait"),

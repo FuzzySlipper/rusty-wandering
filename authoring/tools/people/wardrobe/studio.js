@@ -6,6 +6,7 @@ const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDra
 renderer.setClearColor(0, 0);
 const loader = new GLTFLoader();
 const scene = new T.Scene();
+const clay = new T.MeshStandardMaterial({ color: 0xc7b99e, roughness: 1, side: T.DoubleSide });
 const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 50);
 const light = (color, amount, x, y, z) => {
   const lamp = new T.DirectionalLight(color, amount);
@@ -80,6 +81,7 @@ function picture(group, meshes, view) {
   camera.lookAt(center);
   camera.updateProjectionMatrix();
   renderer.setSize(width, height, false);
+  scene.overrideMaterial = view.clay ? clay : null;
   renderer.render(scene, camera);
   return renderer.domElement.toDataURL("image/webp", 0.93).split(",")[1];
 }

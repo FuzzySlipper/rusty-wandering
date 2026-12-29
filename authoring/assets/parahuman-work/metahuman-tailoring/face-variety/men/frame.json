@@ -1,0 +1,30 @@
+{
+  "id": "m_med_nrw",
+  "collar": "../../fitted-faces/men/victor.glb",
+  "fits": [
+    {
+      "face": "reuben",
+      "file": "reuben.glb"
+    },
+    {
+      "face": "cedric",
+      "file": "cedric.glb"
+    },
+    {
+      "face": "merritt",
+      "file": "merritt.glb"
+    },
+    {
+      "face": "gideon",
+      "file": "gideon.glb"
+    },
+    {
+      "face": "abel",
+      "file": "abel.glb"
+    },
+    {
+      "face": "oswin",
+      "file": "oswin.glb"
+    }
+  ]
+}

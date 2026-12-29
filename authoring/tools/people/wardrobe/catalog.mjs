@@ -121,7 +121,24 @@ export function readCatalog(people, characters, planFile) {
           return existsSync(path) ? [{ id, recipe: json(path) }] : [];
         })
     : [];
+  // Each hair bake sits next to the Studio character and outfit used for
+  // that fit. Keep those authoring inputs out of the runtime catalog.
+  const fits = join(characters, "../parahuman-work/metahuman-tailoring/fitted-faces");
+  const plan = join(fits, "gear.json");
+  const shapes = {};
+  if (existsSync(plan)) {
+    for (const { id, styles } of json(plan).grooming) {
+      const source = Object.values(styles).find((cut) => cut.brush);
+      if (!source) continue;
+      const recipe = join(fits, source.brush, "identity.character.json");
+      const outfit = join(fits, source.brush, "atelier.outfit.json");
+      if (existsSync(recipe) && existsSync(outfit)) {
+        shapes[id] = { character: json(recipe), outfit: json(outfit) };
+      }
+    }
+  }
   return {
+    shapes,
     archetypes,
     studies,
     plan: json(planFile),
@@ -329,7 +346,10 @@ export function catalog(source, records) {
     cloth,
     gear,
     fits,
-    faces: frames.flatMap(portraits),
+    faces: frames.flatMap(portraits).map((face) => {
+      const study = source.shapes?.[face.id];
+      return { ...face, study, baseFace: study?.character.first ?? face.name, skinTone: study?.outfit.params["style.skinTone"] };
+    }),
     profiles: profilesById,
     studies: references,
     plan,

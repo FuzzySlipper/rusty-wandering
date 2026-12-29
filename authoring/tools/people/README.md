@@ -89,6 +89,13 @@ Open a portrait to switch styles, drag through twelve angles, or select a front-
 or mouth pose. The turntable uses the portrait head and fitted game pieces in inspection
 lighting. Rebuild **Fitted previews** after changing a fit. The offline page uses the same views.
 
+Use **Face view** to compare skin paint, clay fronts or clay profiles. These
+use the same portrait meshes, scale and lighting without separate hair, beards
+or clothes. Open a card and expand **Face recipe** to inspect the authored
+adjustments and download the Studio character or its source outfit and paint.
+The source outfit belongs to the head bake. The clothing selected for the
+turntable and game is specified separately in `wardrobe.json`.
+
 For example, `craft.people.fit walter+side-parted+whiskers/woodsman/oat/trapline butcher`
 selects a face, hair, facial hair, clothing, dye and accessories. A plain face ID uses the first
 hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes
@@ -101,9 +108,13 @@ To rebuild heads and grooming from the saved Studio fits, restore the authoring 
 studio=/absolute/path/to/asset-studio
 src=authoring/assets/parahuman-work/metahuman-tailoring/fitted-faces
 parts=content/game/people/fitted
-node authoring/tools/people/fitted.mjs "$studio" "$src/men" "$parts"
-node authoring/tools/people/fitted.mjs "$studio" "$src/women" "$parts"
+for batch in "$src" "$src/../face-variety"; do
+  for group in men women; do
+    node authoring/tools/people/fitted.mjs "$studio" "$batch/$group" "$parts"
+  done
+done
 node authoring/tools/people/gear/build.mjs "$studio" "$src/gear.json" "$parts" "$parts/gear"
+node authoring/tools/people/gear/build.mjs "$studio" "$src/../fitted-hats/gear.json" "$parts" "$parts/gear"
 ```
 
 The `grooming` rows in `gear.json` name Studio sources and lock maps relative to that file.
@@ -113,6 +124,14 @@ The lock roots take the speaking deltas of the skin triangle they grow from. Kee
 morph target names and order on the beard. Inspect open and rounded lips in conversation as
 well as the resting mesh. To rebuild from the character recipes, unpack `Preparation.zip` into
 an empty folder and run `bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio`.
+Use the archive in the same batch as the source. For `face-variety`, the
+preparation command reads the two Studio recipes per hairstyle and writes to
+the working folder. Compare the heads before replacing the batch inputs. Keep
+the collar references in the batch's own frame files. Each new face needs its
+own row in `wardrobe.json`, a grooming entry and the corresponding spectacle
+and scarf fits in `fitted-faces/gear.json`. The first brush directory provides
+both source files for the Face recipe panel. Preserve the character settings
+across hair changes and keep the frame fixed across clothing changes.
 
 To refit the men's outfits, unpack `fitted-eight/Preparation.zip` into an empty directory and run
 `bash prepare-sources.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio` there.

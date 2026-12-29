@@ -1,0 +1,30 @@
+{
+  "id": "f_med_nrw",
+  "collar": "../../fitted-faces/women/vivian.glb",
+  "fits": [
+    {
+      "face": "leela",
+      "file": "leela.glb"
+    },
+    {
+      "face": "mina",
+      "file": "mina.glb"
+    },
+    {
+      "face": "esther",
+      "file": "esther.glb"
+    },
+    {
+      "face": "nell",
+      "file": "nell.glb"
+    },
+    {
+      "face": "hetty",
+      "file": "hetty.glb"
+    },
+    {
+      "face": "ruth",
+      "file": "ruth.glb"
+    }
+  ]
+}

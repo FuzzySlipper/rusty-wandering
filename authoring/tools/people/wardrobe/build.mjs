@@ -1,6 +1,8 @@
 import {
   readFileSync as read,
   writeFileSync as write,
+  openSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
 import { selectSamples, exportSamples, displayWraps } from "./samples.mjs";
-import { render, shots, printCatalog, portraitShots } from "./render.mjs";
+import { render, shots, printCatalog, portraitShots, studyShots } from "./render.mjs";
 
 const string = { type: "string" };
 const { values: args } = parseArgs({
@@ -86,6 +88,7 @@ try {
       ...model.cuts.flatMap((c) => c.examples.map((e) => e.photo)),
       ...[...model.gear, ...model.cloth].flatMap((p) => [p.photo, p.sample]),
       ...model.studies.map((s) => s.photo),
+      ...studyShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
       ...portraitShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
       ...model.fits.flatMap((f) => f.looks.flatMap((l) => [l.photo, l.photo + "-back"])),
     ].filter(Boolean)
@@ -110,12 +113,23 @@ try {
     .replace("/* STYLE */", () => inline("style.css") + "\n" + inline("print.css"))
     .replace("/* VIEW */", () => ["faces.js", "view.js", "paper.js"].map(inline).join("\n"));
   function writePage(file, src) {
-    const photos = Object.fromEntries(Object.entries(pictures).map(([id, path]) => [id, src(path)]));
-    const catalog = JSON.stringify({ db: model, photos }).replaceAll("<", "\\u003c");
-    write(
-      file,
-      template.replace("/* CATALOG */", () => "const { db, photos } = " + catalog + ";")
-    );
+    // A single string containing every angle of every resident grows past
+    // Node's string limit. Keep each script small in the browser too.
+    const [before, after] = template.split("/* CATALOG */");
+    const encode = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
+    const entries = Object.entries(pictures);
+    const batch = 64;
+    const fd = openSync(file, "w");
+    try {
+      write(fd, before + "const photos = {}, db = " + encode(model) + ";");
+      for (let i = 0; i < entries.length; i += batch) {
+        const images = entries.slice(i, i + batch).map(([id, path]) => [id, src(path)]);
+        write(fd, "</script><script>Object.assign(photos," + encode(Object.fromEntries(images)) + ");");
+      }
+      write(fd, after);
+    } finally {
+      closeSync(fd);
+    }
   }
   // The reference sheets need only a few images. Loading all embedded portrait
   // rotations here can time out Chromium before the Hub gets its new catalog.
@@ -125,7 +139,13 @@ try {
     writePage(proof, (path) => pathToFileURL(path).href);
     await printCatalog(proof, out, args);
   }
-  writePage(join(out, "Wardrobe.html"), (path) => data(path, path.endsWith(".webp") ? "webp" : "png"));
+  const portable = join(out, ".Wardrobe-" + process.pid + ".html");
+  try {
+    writePage(portable, (path) => data(path, path.endsWith(".webp") ? "webp" : "png"));
+    renameSync(portable, join(out, "Wardrobe.html"));
+  } finally {
+    rmSync(portable, { force: true });
+  }
   // Publish the Hub's index last, once its pictures and downloads are ready.
   const next = join(out, ".Catalog-" + process.pid + ".json");
   write(next, JSON.stringify(model, null, 2) + "\n");
