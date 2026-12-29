@@ -4,9 +4,11 @@ using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Actors;
+using RustyWorlds.Between;
 using RustyWorlds.Developing;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
@@ -329,11 +331,12 @@ internal static class SightRuns
     }
 
     /// <summary>
-    /// End-to-end shared <see cref="WanderingNoticingModule"/> verification (#13112):
-    /// shut swinging door occlusion via <see cref="WorldBarriers"/>, above-ground gunshot hearing &amp; search,
-    /// smoke + rain named influences, zero-chance puzzle creatures vs quarter-chance townsfolk/wildlife,
-    /// cave ecology minding vs non-predatory wildlife, wall-respecting town witness knowledge,
-    /// shop theft trace + mend + <see cref="Traces.Forget"/> pruning before save (#13123), and overlay registration.
+    /// End-to-end shared <see cref="WanderingNoticingModule"/> verification (#13112, R13112-1..R13112-4):
+    /// shut swinging door occlusion via <see cref="WorldBarriers"/>, shared sight modifier (rain) driving actual
+    /// hunter acquisition &amp; loss-of-sight search, shared hearing driving gunshot search and resting draft-hound
+    /// downwind reduction, zero-chance puzzle creatures vs quarter-chance townsfolk/wildlife, cave ecology minding
+    /// vs non-predatory wildlife, smoke-obscured vs clear-air town blow &amp; theft witnesses, trace mend/prune
+    /// (#13123), codec round-trip, and overlay registration.
     /// </summary>
     private static void SharedNoticing(Arena arena)
     {
@@ -344,11 +347,13 @@ internal static class SightRuns
         List<NoticingWildlifeEntry> wildlifeEntries = [];
         List<(string ShortHex, RustyWorlds.Noticing.How How, bool Saw)> frightened = [];
 
+        ToggleDoors hallDoors = new();
         WorldBarriers barriers = null!;
         arena.Call(engine => barriers = new WorldBarriers(
             engine.Spatial,
             () => arena.Player.Session,
-            () => arena.Player.Session));
+            () => arena.Player.Session,
+            doors: hallDoors));
 
         WanderingNoticingModule noticing = new(
             barriers: barriers,
@@ -371,33 +376,43 @@ internal static class SightRuns
                 Light: 1f,
                 SporeMarked: false,
                 InMist: false,
-                Hidden: false),
+                Hidden: arena.Player.Vitals.IsDown || arena.Creatures.IsPlayerUnseen),
             GatherCreatures = arena.Creatures.GatherNoticingEntries,
             GatherWildlife = list => list.AddRange(wildlifeEntries),
             GatherPeople = list => list.AddRange(peopleEntries),
+            OnCreatureSuspicious = arena.Creatures.SuspectFromNoticing,
             OnCreatureAlerted = arena.Creatures.AlertFromNoticing,
             OnPersonFrightened = (hex, how, saw) => frightened.Add((hex, how, saw)),
         };
 
+        void StepNoticing(double seconds)
+        {
+            const double dt = 1d / Arena.StepsPerSecond;
+            int ticks = Math.Max(1, (int)Math.Ceiling(seconds / dt));
+            for (int i = 0; i < ticks; i++)
+            {
+                clock += dt;
+                arena.Call(_ => noticing.Update(new ProductStep(arena.Step + i + 1, 1, dt)));
+            }
+        }
+
         try
         {
-            // 1. Shut swinging door collider in the hall doorway blocks creature Sense() sightlines (#13108, #13112).
+            // 1. Shut swinging door in shared WorldBarriers blocks shared Noticing & CreatureModule sight (#13108, #13112 R13112-1).
             Vector3 doorPos = arena.SpaceAt(DoorwayX, 60.5f);
-            SpatialEntityCollider[] hallDoor =
-            [
-                new SpatialEntityCollider(
+            hallDoors.Set(
+                new Door(
                     0x9001UL,
                     doorPos + new Vector3(-2.0f, 0f, -0.35f),
                     doorPos + new Vector3(2.0f, 3.5f, 0.35f),
-                    1U,
-                    uint.MaxValue,
-                    Enabled: true,
-                    StaticCollider: true,
-                    Trigger: false),
-            ];
-            bool doorShut = true;
-            arena.Creatures.ExtraSightColliders = _ => doorShut ? hallDoor : ReadOnlyMemory<SpatialEntityCollider>.Empty;
+                    Shut: true));
+            arena.Creatures.ExtraSightColliders = barriers.ShutCollidersFor;
             arena.Creatures.Noticing = noticing;
+            arena.BeforeCreatures = step =>
+            {
+                clock += step.ElapsedSeconds;
+                noticing.Update(step);
+            };
             arena.Call(_ => noticing.Start());
 
             arena.Jump(DoorwayX, 64);
@@ -405,12 +420,47 @@ internal static class SightRuns
             arena.Stand(2);
             Check.Equal("Idle", Only(arena).Does, $"shut swinging door blocks creature sight through doorway: {How(arena)}");
 
-            // Opening the door immediately restores sight through the doorway.
-            doorShut = false;
-            arena.Stand(0.5);
-            Check.That(Only(arena).Does != "Idle", $"opening the door restores creature sight: {How(arena)}");
+            // Opening the door drives shared Noticing through suspicion -> Knows -> active hunting.
+            hallDoors.OpenAll();
+            arena.Stand(1.5, until: () => Only(arena).Does is "Alert" or "Pursuing" or "Attacking");
+            Check.That(Only(arena).Does is "Alert" or "Pursuing" or "Attacking",
+                $"opening the door drives shared Noticing hunter acquisition: {How(arena)}");
 
-            // 2. Above-ground gunshot hearing alerts an unseen hunter behind the wall to search where the shot sounded.
+            // Jumping behind the stone wall immediately triggers loss-of-sight search (R13112-1).
+            arena.Jump(AlongWall, 64);
+            arena.Advance(2);
+            Check.Equal("Searching", Only(arena).Does, $"losing sight behind wall transitions to Searching: {How(arena)}");
+
+            // 2. R13112-1: Shared sight modifier (heavy WeatherAir rain) actually prevents hunter acquisition at open 15 m range,
+            //    and clearing the rain at the exact same range restores acquisition through shared Noticing!
+            arena.Clear();
+            air = new WeatherAir { Rain = 16f };
+            arena.Jump(DoorwayX, 55);
+            arena.Place("axe-beak", DoorwayX, 40);
+            arena.Stand(3.0);
+            Check.Equal("Idle", Only(arena).Does, $"heavy rain blocks open-sight hunter acquisition via shared Noticing (R13112-1): {How(arena)}");
+            string axeId = WanderingNoticingIds.CreatureId(Only(arena).Number);
+            string rainWhy = "";
+            arena.Call(_ => rainWhy = noticing.ExplainWhy(axeId, WanderingNoticingIds.PlayerId));
+            Check.That(rainWhy.Contains("rain", StringComparison.OrdinalIgnoreCase), $"ExplainWhy names WeatherHides rain influence: {rainWhy}");
+
+            smokeTransmittance = 0.08f;
+            string smokeRainWhy = "";
+            arena.Call(_ => smokeRainWhy = noticing.ExplainWhy(axeId, WanderingNoticingIds.PlayerId));
+            Check.That(smokeRainWhy.Contains(WanderingNoticingIds.InfluenceSmoke, StringComparison.Ordinal),
+                $"ExplainWhy names smoke influence: {smokeRainWhy}");
+            smokeTransmittance = 1f;
+
+            // Clearing the rain at the exact same 15 m sightline lets shared Noticing acquire and hunt.
+            air = default;
+            string clearWhy = "";
+            arena.Call(_ => clearWhy = noticing.ExplainWhy(axeId, WanderingNoticingIds.PlayerId));
+            Check.That(!string.Equals(clearWhy, rainWhy, StringComparison.Ordinal), "clearing rain changes ExplainWhy output");
+            arena.Stand(2.5, until: () => Only(arena).Does is "Alert" or "Pursuing" or "Attacking");
+            Check.That(Only(arena).Does is "Alert" or "Pursuing" or "Attacking",
+                $"clearing rain restores open-sight hunter acquisition via shared Noticing (R13112-1): {How(arena)}");
+
+            // 3a. Above-ground gunshot hearing alerts an unseen hunter behind the wall via shared Noticing.Sounds & Dawn.
             arena.Clear();
             arena.Jump(DoorwayX - 8, 66);
             arena.Place("axe-beak", DoorwayX - 8, 52);
@@ -420,31 +470,39 @@ internal static class SightRuns
             long shotId = 0;
             arena.Call(_ => shotId = noticing.ReportGunshot(shotWorld, shotWorld, powderGrams: 12f, weaponId: WeaponCatalog.FlintlockMusketId));
             Check.That(shotId > 0, "gunshot reports a valid happening id");
-            Check.Equal("Searching", Only(arena).Does, $"unseen axe-beak hears gunshot and searches toward it: {How(arena)}");
+            Check.Equal("Searching", Only(arena).Does, $"unseen axe-beak hears gunshot via shared Noticing and searches toward it: {How(arena)}");
+            arena.Stand(0.6); // allow Dawn (0.5s Warns) to commit shared Knowledge
             string creatureHolder = WanderingNoticingIds.CreatureId(Only(arena).Number);
             Check.That(noticing.TellKnowledge(creatureHolder).Contains("gunshot", StringComparison.OrdinalIgnoreCase),
-                $"creature records heard gunshot in shared Knowledge: {noticing.TellKnowledge(creatureHolder)}");
+                $"creature records heard gunshot in shared Knowledge via Dawn: {noticing.TellKnowledge(creatureHolder)}");
 
-            // 3. Smoke cover and rain WeatherAir show up as named influences in ExplainWhy and reduce sight rate.
+            // 3b. R13112-2: Resting draft-hound downwind of a sound gets directional Hears reduction and does NOT search,
+            //     while the exact same sound at the exact same 10 m distance UPWIND wakes it into Searching!
             arena.Clear();
-            arena.Jump(DoorwayX, 50);
-            arena.Place("axe-beak", DoorwayX, 40);
-            arena.Stand(0.2);
-            arena.Call(_ => noticing.Update(new ProductStep(1, 1, 1d / 60d)));
-            string axeId = WanderingNoticingIds.CreatureId(Only(arena).Number);
-            string clearWhy = "";
-            string obscuredWhy = "";
-            arena.Call(_ => clearWhy = noticing.ExplainWhy(axeId, WanderingNoticingIds.PlayerId));
-            smokeTransmittance = 0.08f;
-            air = new WeatherAir { Rain = 10f };
-            arena.Call(_ => obscuredWhy = noticing.ExplainWhy(axeId, WanderingNoticingIds.PlayerId));
-            Check.That(obscuredWhy.Contains(WanderingNoticingIds.InfluenceSmoke, StringComparison.Ordinal),
-                $"ExplainWhy names smoke influence: {obscuredWhy}");
-            Check.That(obscuredWhy.Contains("rain", StringComparison.OrdinalIgnoreCase),
-                $"ExplainWhy names WeatherHides rain influence: {obscuredWhy}");
-            Check.That(!string.Equals(clearWhy, obscuredWhy, StringComparison.Ordinal), "smoke and rain change ExplainWhy output");
-            smokeTransmittance = 1f;
-            air = default;
+            arena.Jump(AlongWall, 80); // behind stone wall so sight cannot wake the hound
+            arena.Place("draft-hound", 30, 40, start: AtRest, upwind: -Vector2.UnitY); // upwind = -Z, downwind = +Z
+            arena.Stand(0.5);
+            Check.Equal("Resting", Only(arena).Does, $"draft-hound starts resting: {How(arena)}");
+            string houndHolder = WanderingNoticingIds.CreatureId(Only(arena).Number);
+
+            // carry=40m: resting upwind effective = 40*0.45*1.0 = 18m; resting downwind effective = 40*0.45*0.3 = 5.4m.
+            // At 10m downwind (between 5.4m and 18m), shared Hears rejects it -> hound stays Resting!
+            Vector3 downwindSpot = arena.SpaceAt(30, 50) + (Vector3.UnitY * 0.5f);
+            arena.Call(_ => noticing.EmitTestSound(downwindSpot, downwindSpot, carryMetres: 40f, label: "downwind-step"));
+            arena.Stand(0.6);
+            Check.Equal("Resting", Only(arena).Does,
+                $"resting draft-hound downwind of a 40m sound at 10m stays Resting (R13112-2): {How(arena)}");
+            Check.That(!noticing.TellKnowledge(houndHolder).Contains("downwind-step", StringComparison.OrdinalIgnoreCase),
+                $"downwind sound writes no heard knowledge (R13112-2): {noticing.TellKnowledge(houndHolder)}");
+
+            // Same 40m sound at 10m UPWIND is well inside 18m -> shared Sounds wakes the hound to Searching & records Knowledge!
+            Vector3 upwindSpot = arena.SpaceAt(30, 30) + (Vector3.UnitY * 0.5f);
+            arena.Call(_ => noticing.EmitTestSound(upwindSpot, upwindSpot, carryMetres: 40f, label: "upwind-step"));
+            arena.Stand(0.6);
+            Check.Equal("Searching", Only(arena).Does,
+                $"resting draft-hound upwind of the same 40m sound at 10m wakes and searches (R13112-2): {How(arena)}");
+            Check.That(noticing.TellKnowledge(houndHolder).Contains("upwind-step", StringComparison.OrdinalIgnoreCase),
+                $"upwind sound commits heard knowledge through shared Noticing (R13112-2): {noticing.TellKnowledge(houndHolder)}");
 
             // 4. Puzzle creatures keep zero chance (Patch decision #1), while wildlife/townsfolk keep 0.25 chance.
             arena.Clear();
@@ -454,7 +512,6 @@ internal static class SightRuns
             arena.Place("channel-sifter", 32, 40);
             arena.Place("mender", 38, 40);
             arena.Stand(0.1);
-            arena.Call(_ => noticing.Update(new ProductStep(2, 1, 1d / 60d)));
             foreach (CreatureModule.SeenCreature puzzle in arena.Seen)
             {
                 Taking t = noticing.By(WanderingNoticingIds.CreatureId(puzzle.Number));
@@ -468,7 +525,6 @@ internal static class SightRuns
             wildlifeEntries.Add(new NoticingWildlifeEntry("deer#0", 0, "giant-deer", new ActorId(9001), arena.SpaceAt(60, 40), arena.SpaceAt(60, 40), Vector3.UnitZ, new BodySize(0.5f, 1.5f), 50f, 20f, false));
             wildlifeEntries.Add(new NoticingWildlifeEntry("deer#1", 1, "giant-deer", new ActorId(9002), arena.SpaceAt(64, 40), arena.SpaceAt(64, 40), Vector3.UnitZ, new BodySize(0.5f, 1.5f), 50f, 20f, false));
             arena.Stand(0.1);
-            arena.Call(_ => noticing.Update(new ProductStep(3, 1, 1d / 60d)));
             int collectorNum = arena.Seen.Single(c => c.Kind == "collector").Number;
             int ratNum = arena.Seen.Single(c => c.Kind == "seep-rat").Number;
             Watcher collectorWatcher = new(WanderingNoticingIds.CreatureId(collectorNum), new Gaze(arena.SpaceAt(20, 40) + Vector3.UnitY, Vector3.UnitX));
@@ -480,34 +536,74 @@ internal static class SightRuns
             Check.That(!noticing.Minds(in deerWatcher, in otherDeer), "grazing wildlife never minds other grazing wildlife");
             Check.Equal(0.25f, noticing.By(deerWatcher.Id).Chance, "wildlife uses 0.25 chance");
 
-            // 6. Town blow respects WorldBarriers: eyewitness on open side sees who struck; far person behind wall does not.
+            // 6. R13112-4: Smoke-obscured outdoor witness 10 m away with clear geometry hears a blow without learning the attacker by sight,
+            //    and does not witness a shop theft through opaque smoke; in clear air, an outdoor eyewitness identifies the attacker by sight!
+            arena.Clear();
+            arena.Jump(AlongWall + 1.2f, 50); // player stands right beside victim/counter
             PersonId victimId = new(0x1111_0001UL);
-            PersonId witnessId = new(0x1111_0002UL);
+            PersonId smokeWitnessId = new(0x1111_0002UL);
             PersonId hiddenId = new(0x1111_0003UL);
             Vector3 victimPos = arena.SpaceAt(AlongWall, 50);
-            Vector3 witnessPos = arena.SpaceAt(AlongWall + 4, 50);
+            Vector3 witnessPos = arena.SpaceAt(AlongWall + 10, 50);
             Vector3 hiddenPos = arena.SpaceAt(AlongWall, 88); // behind the stone wall AND beyond earshot
             peopleEntries.Add(new NoticingPersonEntry(victimId, "Margot", new ActorId(9101), victimPos, victimPos, Vector3.UnitZ, new BodySize(0.35f, 1.7f), false, false, false, false));
-            peopleEntries.Add(new NoticingPersonEntry(witnessId, "Henri", new ActorId(9102), witnessPos, witnessPos, -Vector3.UnitX, new BodySize(0.35f, 1.7f), false, false, true, false));
+            peopleEntries.Add(new NoticingPersonEntry(smokeWitnessId, "Henri", new ActorId(9102), witnessPos, witnessPos, -Vector3.UnitX, new BodySize(0.35f, 1.7f), false, false, true, false));
             peopleEntries.Add(new NoticingPersonEntry(hiddenId, "Claire", new ActorId(9103), hiddenPos, hiddenPos, -Vector3.UnitZ, new BodySize(0.35f, 1.7f), false, false, false, false));
-            Check.Equal(0.25f, noticing.By(WanderingNoticingIds.PersonHolderId(witnessId)).Chance, "townsperson uses 0.25 chance");
+            string henriHolder = WanderingNoticingIds.PersonHolderId(smokeWitnessId);
+            Check.Equal(0.25f, noticing.By(henriHolder).Chance, "townsperson uses 0.25 chance");
 
+            // 6a. Opaque smoke (transmittance = 0) at 10 m clear geometry: Henri hears the blow, does NOT see who struck!
+            smokeTransmittance = 0f;
+            frightened.Clear();
+            long smokeBlowId = 0;
+            arena.Call(_ => smokeBlowId = noticing.ReportTownBlow(victimId, "Margot", victimPos, victimPos, landed: true));
+            StepNoticing(0.6); // let Dawn commit Knowledge
+            Check.That(frightened.Any(f => f.ShortHex == victimId.ShortHex), "victim takes fright in smoke");
+            Check.That(frightened.Any(f => f.ShortHex == smokeWitnessId.ShortHex && f.How == RustyWorlds.Noticing.How.Heard && !f.Saw),
+                "smoke-obscured witness 10m away takes fright by hearing only (R13112-4)");
+            Check.That(!frightened.Any(f => f.ShortHex == smokeWitnessId.ShortHex && f.Saw),
+                "smoke-obscured witness never reports seeing the blow (R13112-4)");
+            IReadOnlyList<Learned> henriKnown = noticing.Knowledge.Of(henriHolder, clock);
+            Check.That(henriKnown.Any(l => l.Account.Happening == smokeBlowId && l.How == RustyWorlds.Noticing.How.Heard && l.Account.By is null),
+                $"smoke-obscured witness learns blow by hearing with unknown attacker (R13112-4): {noticing.TellKnowledge(henriHolder)}");
+            Check.That(!henriKnown.Any(l => l.Account.Happening == smokeBlowId && (l.How == RustyWorlds.Noticing.How.Saw || l.Account.By is not null)),
+                $"smoke-obscured witness never learns attacker identity by sight (R13112-4): {noticing.TellKnowledge(henriHolder)}");
+
+            // Shop theft through opaque smoke also writes no How.Saw eyewitness knowledge.
+            arena.Call(_ => noticing.ReportShopTheft("town:Port Lee/smoke-stall", "Smoke Stall", victimPos, victimPos, "Ration", 1));
+            StepNoticing(0.6);
+            Check.That(!noticing.Knowledge.Of(henriHolder, clock).Any(l => string.Equals(l.Account.What, WanderingNoticingIds.AccountStolen, StringComparison.Ordinal)),
+                $"smoke-obscured witness does not see shop theft through opaque smoke (R13112-4): {noticing.TellKnowledge(henriHolder)}");
+            noticing.MendShopTraces("town:Port Lee/smoke-stall");
+
+            // 6b. Clear air (transmittance = 1) at 10 m clear geometry: eyewitness sees who struck and witnesses shop theft!
+            smokeTransmittance = 1f;
+            PersonId clearWitnessId = new(0x1111_0004UL);
+            peopleEntries.Add(new NoticingPersonEntry(clearWitnessId, "Luc", new ActorId(9104), witnessPos, witnessPos, -Vector3.UnitX, new BodySize(0.35f, 1.7f), false, false, true, false));
+            string lucHolder = WanderingNoticingIds.PersonHolderId(clearWitnessId);
             frightened.Clear();
             long blowId = 0;
             arena.Call(_ => blowId = noticing.ReportTownBlow(victimId, "Margot", victimPos, victimPos, landed: true));
-            Check.That(frightened.Any(f => f.ShortHex == victimId.ShortHex), "victim takes fright");
-            Check.That(frightened.Any(f => f.ShortHex == witnessId.ShortHex && f.How == RustyWorlds.Noticing.How.Saw && f.Saw), "unobstructed eyewitness sees blow");
+            StepNoticing(0.6);
+            Check.That(frightened.Any(f => f.ShortHex == victimId.ShortHex), "victim takes fright in clear air");
+            Check.That(frightened.Any(f => f.ShortHex == clearWitnessId.ShortHex && f.How == RustyWorlds.Noticing.How.Saw && f.Saw),
+                "unobstructed clear-air eyewitness sees blow");
             Check.That(!frightened.Any(f => f.ShortHex == hiddenId.ShortHex), "resident far behind stone wall is neither frightened nor told");
+            Check.That(noticing.Knowledge.Of(lucHolder, clock).Any(l => l.Account.Happening == blowId
+                    && l.How == RustyWorlds.Noticing.How.Saw
+                    && string.Equals(l.Account.By, WanderingNoticingIds.PlayerId, StringComparison.Ordinal)),
+                $"clear-air eyewitness identifies player by sight: {noticing.TellKnowledge(lucHolder)}");
             string followed = noticing.FollowHappening(blowId);
-            Check.That(followed.Contains("Henri", StringComparison.Ordinal) && !followed.Contains("Claire", StringComparison.Ordinal),
-                $"FollowHappening names eyewitness and excludes wall-occluded resident: {followed}");
+            Check.That(followed.Contains("Luc", StringComparison.Ordinal) && !followed.Contains("Claire", StringComparison.Ordinal),
+                $"FollowHappening names clear-air eyewitness and excludes wall-occluded resident: {followed}");
 
-            // 7. Shop theft leaves missing-goods trace, notifies unobstructed eyewitness, mends on restock, and prunes expired traces before save (#13123).
+            // 7. Shop theft in clear air leaves missing-goods trace, notifies unobstructed eyewitness via Shows, mends on restock, and prunes expired traces before save (#13123).
             arena.Call(_ => noticing.ReportShopTheft("town:Port Lee/provisioner", "Provisioner", victimPos, victimPos, "Ration", 2));
+            StepNoticing(0.6);
             Check.That(noticing.ReadoutTraces().Contains(WanderingNoticingIds.TraceMissingGoods, StringComparison.Ordinal),
                 "shop theft leaves a missing-goods trace");
-            Check.That(noticing.TellKnowledge(WanderingNoticingIds.PersonHolderId(witnessId)).Contains("counter", StringComparison.OrdinalIgnoreCase),
-                "unobstructed eyewitness records shop theft in Knowledge");
+            Check.That(noticing.TellKnowledge(lucHolder).Contains("counter", StringComparison.OrdinalIgnoreCase),
+                $"unobstructed clear-air eyewitness records shop theft in Knowledge: {noticing.TellKnowledge(lucHolder)}");
             noticing.MendShopTraces("town:Port Lee/provisioner");
             Check.That(!noticing.ReadoutTraces().Contains(WanderingNoticingIds.TraceMissingGoods, StringComparison.Ordinal),
                 "MendShopTraces clears mended missing-goods trace");
@@ -538,9 +634,121 @@ internal static class SightRuns
         }
         finally
         {
+            arena.BeforeCreatures = null;
             arena.Creatures.ExtraSightColliders = null;
             arena.Creatures.Noticing = null;
             noticing.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// R13112-3: Live <see cref="WildlifeModule"/> grazing herd with shared <see cref="WanderingNoticingModule"/>
+    /// behind solid cover vs clear sight at the exact same range within <c>ActMetres</c>.
+    /// A stationary hidden player behind solid cover keeps the calm herd Calm, while clearing the cover at the
+    /// exact same range drives Look -&gt; Warn -&gt; Respond on its normal timers.
+    /// </summary>
+    internal static void WildlifeCover(Grounds pasture)
+    {
+        using Pasture field = new(pasture, "S-wildlife-cover");
+        ToggleDoors coverWall = new();
+        WorldBarriers barriers = null!;
+        field.Call(engine => barriers = new WorldBarriers(
+            engine.Spatial,
+            () => field.Player.Session,
+            () => field.Player.Session,
+            doors: coverWall));
+
+        WeatherAir clearAir = default;
+        WanderingNoticingModule noticing = new(
+            barriers: barriers,
+            clockSeconds: () => field.ClockSeconds,
+            isOverworld: () => true,
+            isNight: () => false,
+            weatherAir: () => clearAir,
+            worldToLocal: field.ToLocal,
+            localToWorld: field.ToWorld)
+        {
+            ReadPlayer = () => new NoticingPlayerSnapshot(
+                Place: WanderingNoticingIds.LandPlace,
+                LocalFeet: field.ToLocal(field.Player.WorldFeetPosition),
+                WorldFeet: field.Player.WorldFeetPosition,
+                SpeedMetresPerSecond: 0f,
+                Crouched: false,
+                Light: 1f,
+                SporeMarked: false,
+                InMist: false,
+                Hidden: field.Player.Vitals.IsDown),
+            GatherWildlife = field.Wildlife.GatherNoticingEntries,
+            OnWildlifeStartled = field.Wildlife.StartleFromNoticing,
+        };
+
+        try
+        {
+            // Erect a solid wall 2 m east of the stationary player before spawning the giant-deer herd 18 m east
+            // (well inside giant-deer's 25 m ActMetres and 50 m NoticeMetres, while keeping every member clear on the far side).
+            Vector3 playerLocal = field.ToLocal(field.Player.WorldFeetPosition);
+            coverWall.Set(
+                new Door(
+                    0x9002UL,
+                    playerLocal + new Vector3(1.5f, -6f, -60f),
+                    playerLocal + new Vector3(2.5f, 14f, 60f),
+                    Shut: true));
+
+            field.Wildlife.Noticing = noticing;
+            field.BeforeWildlife = step => noticing.Update(step);
+            field.Call(_ => noticing.Start());
+
+            field.Place("giant-deer", 18);
+            Check.That(field.Seen.Count > 0, "giant-deer herd spawns within ActMetres");
+
+            // Behind solid cover for 8s (well past LookSeconds=3 + WarnSeconds=2): every calm member stays Calm!
+            field.Stand(8);
+            Check.That(field.Seen.All(a => a.At.X > field.Player.WorldFeetPosition.X + 3f),
+                "every deer remained on the far side of the solid cover wall");
+            Check.That(field.Seen.All(a => a.Does == "Calm"),
+                $"stationary player hidden behind solid cover keeps grazing herd Calm (R13112-3): {string.Join(", ", field.Seen.Select(a => $"{a.Name}={a.Does}"))}");
+
+            // Remove the cover at the exact same range (player never moves): shared Noticing detects them and
+            // drives Look -> Warn -> Respond on normal timers!
+            coverWall.OpenAll();
+            bool sawLook = false, sawWarn = false, sawRespond = false;
+            field.Stand(12, until: () =>
+            {
+                if (field.Seen.Any(a => a.Does == "Look")) sawLook = true;
+                if (field.Seen.Any(a => a.Does == "Warn")) sawWarn = true;
+                if (field.Seen.Any(a => a.Does == "Respond")) sawRespond = true;
+                return sawRespond;
+            });
+            Check.That(sawLook || sawWarn || sawRespond, "clear sight at same range wakes grazing herd into Look");
+            Check.That(sawRespond,
+                $"clear sight at the exact same range progresses grazing herd through Look/Warn to Respond (R13112-3): sawLook={sawLook} sawWarn={sawWarn} sawRespond={sawRespond} states=[{string.Join(", ", field.Seen.Select(a => $"{a.Name}={a.Does}"))}]");
+        }
+        finally
+        {
+            field.BeforeWildlife = null;
+            field.Wildlife.Noticing = null;
+            noticing.Dispose();
+        }
+    }
+
+    private sealed class ToggleDoors : IDoors
+    {
+        private readonly List<Door> doors = [];
+        public ulong Revision { get; private set; } = 1;
+        public IReadOnlyList<Door> All => doors;
+
+        internal void Set(params Door[] items)
+        {
+            doors.Clear();
+            doors.AddRange(items);
+            Revision++;
+        }
+
+        internal void OpenAll()
+        {
+            for (int i = 0; i < doors.Count; i++)
+                doors[i] = doors[i] with { Shut = false };
+            Revision++;
         }
     }
 }

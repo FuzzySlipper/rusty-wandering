@@ -68,8 +68,14 @@ internal static class WanderingNoticingIds
     internal const float TownCloseGunshotMetres = 75f;
     internal const float TownCloseBlastMetres = 95f;
     internal const float GunflashPlainFactor = 3.0f;
-    internal const float TownBlowPlainFactor = 2.5f;
-    internal const float TheftPlainFactor = 1.8f;
+    internal const float TownBlowPlainFactor = 3.5f;
+    internal const float TheftPlainFactor = 2.5f;
+    internal static readonly float AnimalAheadCosine = MathF.Cos(MathF.PI / 4f);
+    internal static readonly float AnimalBesideCosine = MathF.Cos(100f * MathF.PI / 180f);
+    internal const float AnimalSideFacingFactor = 0.6f;
+    internal const float AnimalRearFacingFactor = 0.35f;
+    internal const string InfluenceSideFacing = "in the corner of the eye";
+    internal const string InfluenceRearFacing = "behind";
 
     /// <summary>Maximum age of any persisted trace (half a game day on <see cref="WorldClock"/>); pruned via <see cref="Traces.Forget"/> before every save (#13123).</summary>
     internal const double MaxTraceLifetimeSeconds = WorldClock.DaySeconds / 2d;
@@ -120,39 +126,40 @@ internal static class WanderingNoticingIds
     /// <summary>
     /// Zero-chance deterministic profile for Wandering's puzzle creatures (draft-hounds, fog foes,
     /// ruin fixtures, sifters, menders, carriers — Patch decision #1, <c>docs/noticing.md</c>).
+    /// <see cref="Taking.Fades"/> is the per-second decay rate (0.05/s = fades over 20s).
     /// </summary>
     internal static readonly Taking PuzzleCreatureTaking = new()
     {
-        Fades = 20f,
+        Fades = 0.05f,
         Warns = 0f,
-        Follows = 10f,
+        Follows = 1.5f,
         Chance = 0f,
     };
 
-    /// <summary>Above-ground &amp; general hostile creature profile: brief uneasy warning and 10s search follow, deterministic.</summary>
+    /// <summary>Above-ground &amp; general hostile creature profile: brief uneasy warning and deterministic timing.</summary>
     internal static readonly Taking HostileCreatureTaking = new()
     {
-        Fades = 20f,
+        Fades = 0.05f,
         Warns = 0.5f,
-        Follows = 10f,
+        Follows = 1.5f,
         Chance = 0f,
     };
 
     /// <summary>Grazing wildlife profile: quarter-chance variation matching Patch decision #1.</summary>
     internal static readonly Taking WildlifeTaking = new()
     {
-        Fades = 20f,
+        Fades = 0.05f,
         Warns = 0.5f,
-        Follows = 8f,
+        Follows = 1.5f,
         Chance = 0.25f,
     };
 
     /// <summary>Town resident profile: quarter-chance variation and half-second uneasy warning.</summary>
     internal static readonly Taking TownspersonTaking = new()
     {
-        Fades = 20f,
+        Fades = 0.05f,
         Warns = 0.5f,
-        Follows = 10f,
+        Follows = 1.5f,
         Chance = 0.25f,
     };
 

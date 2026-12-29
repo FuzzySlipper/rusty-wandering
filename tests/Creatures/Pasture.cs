@@ -61,6 +61,17 @@ internal sealed class Pasture : IDisposable
 
     internal WildlifeModule Wildlife { get; private set; }
 
+    /// <summary>Optional hook stepped right before <see cref="Wildlife"/> each update (e.g. shared Noticing, #13112).</summary>
+    internal Action<ProductStep>? BeforeWildlife { get; set; }
+
+    internal void Call(Action<Rusty.Engine.IEngineContext> call) => grounds.Call(call);
+
+    internal Vector3 ToLocal(Vector3 world) => grounds.Frame.ToLocal(world);
+
+    internal Vector3 ToWorld(Vector3 local) => grounds.Frame.ToWorld(local);
+
+    internal double ClockSeconds => day * DaySeconds;
+
     /// <summary>The caves near the player, as the dungeon would tell of them.</summary>
     internal IReadOnlyList<CaveSites> Caves { get; set; } = [];
 
@@ -253,6 +264,7 @@ internal sealed class Pasture : IDisposable
         {
             ProductStep step = new(Step, steps, 1d / StepsPerSecond);
             Actors.Update(step);
+            BeforeWildlife?.Invoke(step);
             Wildlife.Update(step);
         }
 

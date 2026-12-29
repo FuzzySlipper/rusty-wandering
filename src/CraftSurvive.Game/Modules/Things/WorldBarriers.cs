@@ -29,14 +29,15 @@ internal sealed class WorldBarriers
         ISpatialService spatial,
         Func<SpatialSession> currentSession,
         Func<SpatialSession> walkingSession,
-        IAudioService? audio = null)
+        IAudioService? audio = null,
+        IDoors? doors = null)
     {
         this.spatial = spatial ?? throw new ArgumentNullException(nameof(spatial));
         this.currentSession = currentSession ?? throw new ArgumentNullException(nameof(currentSession));
         this.walkingSession = walkingSession ?? throw new ArgumentNullException(nameof(walkingSession));
         this.audio = audio;
         Closed = new ClosedWays();
-        Shut = new ShutDoors(Closed);
+        Shut = new ShutDoors(doors ?? Closed);
     }
 
     /// <summary>Shut doorways registered by <see cref="Doorways"/>.</summary>

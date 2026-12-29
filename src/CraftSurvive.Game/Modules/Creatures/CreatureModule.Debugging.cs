@@ -107,7 +107,7 @@ internal sealed partial class CreatureModule
     }
 
     /// <summary>Spawns <paramref name="count"/> of a hunter kind directly into an explicit <see cref="CreatureSpace"/> (e.g. a debug room, #10173).</summary>
-    internal int SpawnInSpace(CreatureSpace space, string kindId, Vector3 feet, int count = 1, string start = "default")
+    internal int SpawnInSpace(CreatureSpace space, string kindId, Vector3 feet, int count = 1, string start = "default", Vector2? upwind = null)
     {
         ArgumentNullException.ThrowIfNull(space);
         if (!started || Wildlife is null) return 0;
@@ -116,7 +116,7 @@ internal sealed partial class CreatureModule
             return 0;
 
         HashSet<int> before = [.. about.Select(creature => creature.Id)];
-        HerdRecord record = new($"{hunter.Id}@{space.Name}#{++hunterRegions}", hunter.Id, new Vector2(feet.X, feet.Z), count) { Floor = feet.Y, Passing = true };
+        HerdRecord record = new($"{hunter.Id}@{space.Name}#{++hunterRegions}", hunter.Id, new Vector2(feet.X, feet.Z), count) { Floor = feet.Y, Passing = true, Upwind = upwind };
         PlaceCaveHunter(record, hunter, feet + Vector3.UnitY, count, space);
         int[] made = [.. about.Select(creature => creature.Id).Where(id => !before.Contains(id))];
         CreatureState? state = start switch

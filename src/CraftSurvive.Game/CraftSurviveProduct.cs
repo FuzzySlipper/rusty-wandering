@@ -563,11 +563,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     Light: baseLight,
                     SporeMarked: player.Hazards.Spores.Marked,
                     InMist: inAnyMist(worldFeet),
-                    Hidden: player.Vitals.IsDown);
+                    Hidden: player.Vitals.IsDown || creatures.IsPlayerUnseen);
             },
             GatherCreatures = creatures.GatherNoticingEntries,
             GatherWildlife = wildlife.GatherNoticingEntries,
             GatherPeople = list => townPeople?.GatherNoticingEntries(list, world => player.InSeparateSpace ? world : frame.ToLocal(world)),
+            OnCreatureSuspicious = creatures.SuspectFromNoticing,
             OnCreatureAlerted = creatures.AlertFromNoticing,
             OnWildlifeStartled = wildlife.StartleFromNoticing,
             OnPersonFrightened = (shortHex, _, _) => townPeople?.FrightenFromNoticing(shortHex),
@@ -630,7 +631,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, creatures, wildlife, noticing, birds, parties, chemistry, indoorSmoke];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, noticing, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
         interactionModules = [discovery, inventory, trade, blast, build, pieces, entityStore, lamps, casting, worldThings];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];

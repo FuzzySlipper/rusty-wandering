@@ -2835,6 +2835,51 @@ Check.Section("shaped wet river banks parity for giant-beaver seeding (R10616-1)
     Check.That(seededCurved > 0 && seededPartly > 0, "the parity sweep exercised seeded giant-beaver herds on both curved and partly-dry reaches");
 });
 
+Check.Section("shared noticing cover gate (R13112-3)", () =>
+{
+    WildlifeHerd herd = Herd("giant-deer", Vector2.Zero, 3, "cover-gate");
+    Vector2 hiddenPlayer = new(10f, 0f); // well inside giant-deer's 20m ActMetres & 50m NoticeMetres
+    bool canSee = false;
+
+    // Hidden behind solid cover: calm herd stays Calm even well past LookSeconds + WarnSeconds.
+    for (double t = 0; t < 8.0; t += Tick)
+    {
+        WorldTime time = Morning with { DayFraction = Morning.DayFraction + (t / WorldClock.DaySeconds) };
+        WildlifeRules.Decide(herd, new HerdFacts(hiddenPlayer, time, Seed, CanSensePlayer: _ => canSee), catalog, Tick);
+        WildlifeRules.Integrate(herd, Tick);
+    }
+    Check.That(herd.Members.All(m => m.Stage == Wariness.Calm),
+        "calm grazing herd does not detect a stationary hidden player within ActMetres (R13112-3)");
+
+    // Scripted holds still apply while shared awareness is blocked.
+    herd.Leader.Hold = new WildlifeHold { Stage = Wariness.Warn };
+    WildlifeRules.Decide(herd, new HerdFacts(hiddenPlayer, Morning, Seed, CanSensePlayer: _ => false), catalog, Tick);
+    Check.Equal(Wariness.Warn, herd.Leader.Stage, "scripted hold stage still applies behind cover (R13112-3)");
+    herd.Leader.Hold = null;
+    herd.Leader.Enter(Wariness.Calm);
+
+    // Clear sight at the exact same range progresses through Look -> Warn -> Respond on normal timers.
+    canSee = true;
+    bool sawLook = false, sawWarn = false, sawRespond = false;
+    for (double t = 0; t < 10.0 && !sawRespond; t += Tick)
+    {
+        WorldTime time = Morning with { DayFraction = Morning.DayFraction + (t / WorldClock.DaySeconds) };
+        WildlifeRules.Decide(herd, new HerdFacts(hiddenPlayer, time, Seed, CanSensePlayer: _ => canSee), catalog, Tick);
+        WildlifeRules.Integrate(herd, Tick);
+        if (herd.Members.Any(m => m.Stage == Wariness.Look)) sawLook = true;
+        if (herd.Members.Any(m => m.Stage == Wariness.Warn)) sawWarn = true;
+        if (herd.Members.Any(m => m.Stage == Wariness.Respond)) sawRespond = true;
+    }
+    Check.That(sawLook && sawWarn && sawRespond,
+        $"clear sight at the same range progresses through Look -> Warn -> Respond (look={sawLook} warn={sawWarn} respond={sawRespond}, R13112-3)");
+
+    // Once actively fleeing in Respond, brief cover does not prematurely halt flight before reaching safe clearance.
+    canSee = false;
+    WildlifeRules.Decide(herd, new HerdFacts(hiddenPlayer, Morning, Seed, CanSensePlayer: _ => false), catalog, Tick);
+    Check.That(herd.Members.Any(m => m.Stage == Wariness.Respond),
+        "actively fleeing herd keeps fleeing until clear of the player even if cover interrupts sight");
+});
+
 return Check.Finish("wildlife");
 
 static string ReadKinds() => ReadResource("Wildlife.kinds.json");

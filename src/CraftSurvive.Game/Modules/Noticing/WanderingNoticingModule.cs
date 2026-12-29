@@ -46,7 +46,8 @@ internal readonly record struct NoticingCreatureEntry(
     float SightRange,
     float WakeRange,
     Vector2? Upwind,
-    float DownwindShare);
+    float DownwindShare,
+    bool IsRooted = false);
 
 /// <summary>Snapshot of one awake grazing wildlife member participating in shared <see cref="RustyWorlds.Noticing.Noticing"/>.</summary>
 internal readonly record struct NoticingWildlifeEntry(
@@ -93,8 +94,25 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private const float TraceRadiusMetres = 0.25f;
     private const float TraceHeightMetres = 0.35f;
     private const float MinSmokeVisibility = 0.01f;
-    private const float SoundHeardShareThreshold = 0.25f;
     private const float TownWitnessAlertRadiusMetres = 40f;
+    private const float SubjectTopHeightShare = 0.95f;
+    private const double AwareEnoughTolerance = 1e-4d;
+    private const int MaxTrackedEventPolicies = 64;
+
+    private sealed record SoundReactionPolicy(
+        long Happening,
+        Vector3 WorldPos,
+        string What,
+        bool AlertCreatures,
+        bool StartleWildlife,
+        bool FrightenTown,
+        float TownCapMetres,
+        HashSet<string> ReactedWatchers);
+
+    private sealed record ShowWitnessPolicy(
+        long Happening,
+        bool FrightenTown,
+        HashSet<string> WitnessedWatchers);
 
     private readonly WorldBarriers barriers;
     private readonly Func<double> clockSeconds;
@@ -118,6 +136,8 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private readonly Dictionary<string, NoticingPersonEntry> peopleById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Trace> activeTracesBySubject = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> displayNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<long, SoundReactionPolicy> pendingSoundPolicies = [];
+    private readonly Dictionary<long, ShowWitnessPolicy> pendingShowPolicies = [];
     private readonly List<(Trace Trace, float Left)> foundTraces = [];
 
     private NoticingPlayerSnapshot currentPlayer;
@@ -128,7 +148,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private bool started;
     private bool disposed;
     private bool unsaved;
-    private bool pendingTownViolenceAlert;
+    private bool pendingTownActWatch;
     private long soundsEmitted;
     private long tracesLeft;
     private long witnessesNotified;
@@ -191,6 +211,9 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
     // ---- Reaction sinks invoked when shared Noticing hears/sees events ----
 
+    /// <summary>Called when a creature becomes suspicious (Uneasy) of the player via shared Noticing: (creatureId, worldSpot, why).</summary>
+    internal Action<int, Vector3, string>? OnCreatureSuspicious { get; set; }
+
     /// <summary>Called when a creature hears a loud sound or becomes alerted via shared Noticing: (creatureId, worldSpot, what).</summary>
     internal Action<int, Vector3, string>? OnCreatureAlerted { get; set; }
 
@@ -199,6 +222,58 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
     /// <summary>Called when a town resident witnesses or hears violence/gunshot/blast via shared Noticing: (personShortHex, how, sawAct).</summary>
     internal Action<string, How, bool>? OnPersonFrightened { get; set; }
+
+    // ---- Live awareness readers for CreatureModule (#13112 R13112-1) and WildlifeModule (#13112 R13112-3) ----
+
+    /// <summary>
+    /// Reads shared Noticing's live player awareness for <paramref name="creatureId"/> (#13112 R13112-1).
+    /// <paramref name="seeingNow"/> is true only when shared Noticing has reached <see cref="Awareness.Knows"/>
+    /// and its last sight look still saw the player (<see cref="Aware.Brought"/> &gt; 0).
+    /// </summary>
+    internal bool TryReadCreaturePlayerAwareness(int creatureId, out Awareness awareness, out bool seeingNow, out Vector3 lastWhereWorld)
+    {
+        if (!started || disposed)
+        {
+            awareness = Awareness.Unaware;
+            seeingNow = false;
+            lastWhereWorld = default;
+            return false;
+        }
+
+        Aware? aware = EnsureBound().Of(WanderingNoticingIds.CreatureId(creatureId), WanderingNoticingIds.PlayerId);
+        if (aware is null)
+        {
+            awareness = Awareness.Unaware;
+            seeingNow = false;
+            lastWhereWorld = default;
+            return false;
+        }
+
+        awareness = aware.How;
+        seeingNow = aware.How == Awareness.Knows && aware.Brought > 0f;
+        lastWhereWorld = localToWorld(aware.Where);
+        return true;
+    }
+
+    /// <summary>
+    /// Returns true when grazing animal <paramref name="herdKey"/>#<paramref name="number"/> currently senses
+    /// the player through shared Noticing (<see cref="Awareness.Uneasy"/> or <see cref="Awareness.Knows"/>, #13112 R13112-3).
+    /// </summary>
+    internal bool IsWildlifeAwareOfPlayer(string herdKey, int number)
+    {
+        if (!started || disposed) return false;
+        Aware? aware = EnsureBound().Of(WanderingNoticingIds.WildlifeId(herdKey, number), WanderingNoticingIds.PlayerId);
+        return aware is { How: Awareness.Uneasy or Awareness.Knows };
+    }
+
+    /// <summary>Notifies shared Noticing that a grazing wildlife animal was struck or closely swung at (#13112 R13112-3).</summary>
+    internal void ReportWildlifeStruck(string herdKey, int number)
+    {
+        if (!started || disposed) return;
+        RefreshWorldEntities();
+        EnsureBound().Touches(WanderingNoticingIds.WildlifeId(herdKey, number), WanderingNoticingIds.PlayerId, clockSeconds());
+        unsaved = true;
+    }
 
     // ---- Public read-only accessors ----
 
@@ -247,6 +322,8 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         peopleById.Clear();
         activeTracesBySubject.Clear();
         displayNames.Clear();
+        pendingSoundPolicies.Clear();
+        pendingShowPolicies.Clear();
         knowledge.Restore(new KnowledgeState(0, []));
         traces.Restore(new TracesState(0, []));
         liveNoticing?.Restore([]);
@@ -334,8 +411,28 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         traces.Leaves(WanderingNoticingIds.TraceShot, now, spot, happening, on: weaponId);
         tracesLeft++;
         RustyWorlds.Noticing.Noticing noticing = EnsureBound();
-        noticing.Shows(WanderingNoticingIds.PlayerId, sightAccount, WanderingNoticingIds.GunflashPlainFactor, now);
-        EmitSound(new Sound(WanderingNoticingIds.PlayerId, localPos, carry, soundAccount), worldPos, now, alertCreatures: true, startleWildlife: true, frightenTown: true);
+        HashSet<string> sawWatchers = new(StringComparer.Ordinal);
+        pendingTownActWatch = true;
+        try
+        {
+            int beforeShows = noticing.Changes.Count;
+            noticing.Shows(WanderingNoticingIds.PlayerId, sightAccount, WanderingNoticingIds.GunflashPlainFactor, now);
+            ProcessShowWitnessChanges(noticing, beforeShows, frightenTown: true, sawWatchers);
+            pendingShowPolicies[happening] = new ShowWitnessPolicy(happening, FrightenTown: true, sawWatchers);
+            PrunePendingPolicies();
+            EmitSound(
+                new Sound(WanderingNoticingIds.PlayerId, localPos, carry, soundAccount),
+                worldPos,
+                now,
+                alertCreatures: true,
+                startleWildlife: true,
+                frightenTown: true,
+                alreadyReacted: sawWatchers);
+        }
+        finally
+        {
+            pendingTownActWatch = false;
+        }
         unsaved = true;
         return happening;
     }
@@ -400,68 +497,45 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         };
 
         RustyWorlds.Noticing.Noticing noticing = EnsureBound();
-        // Victim knows immediately (whether hit or swung at closely).
+        // Victim knows immediately by touch/close swing.
         noticing.Touches(struckHolder, WanderingNoticingIds.PlayerId, now);
         knowledge.Learns(struckHolder, seenAct, landed ? How.Felt : How.Saw, now);
         OnPersonFrightened?.Invoke(struckId.ShortHex, landed ? How.Felt : How.Saw, true);
         witnessesNotified++;
 
-        // Eyewitnesses with an unobstructed Barriers sightline see who struck whom.
-        HashSet<string> alertedPeople = new(StringComparer.Ordinal) { struckId.ShortHex };
-        pendingTownViolenceAlert = true;
+        // Bystanders witness exclusively through shared Noticing.Shows (which applies WorldBarriers,
+        // smokeVisibility, WeatherHides, facing, and light) and hear through shared Noticing.Sounds
+        // (which applies Hears + Barriers.Heard without identifying the attacker by sight — #13112 R13112-4).
+        HashSet<string> sawWatchers = new(StringComparer.Ordinal) { struckHolder };
+        pendingTownActWatch = true;
         try
         {
+            int beforeShows = noticing.Changes.Count;
             noticing.Shows(WanderingNoticingIds.PlayerId, seenAct, WanderingNoticingIds.TownBlowPlainFactor, now);
-            noticing.Sounds(new Sound(WanderingNoticingIds.PlayerId, struckLocal + (Vector3.UnitY * 1.1f), WanderingNoticingIds.TownBlowCarryMetres, heardAct), now);
-            soundsEmitted++;
+            ProcessShowWitnessChanges(noticing, beforeShows, frightenTown: true, sawWatchers);
+            pendingShowPolicies[happening] = new ShowWitnessPolicy(happening, FrightenTown: true, sawWatchers);
+            PrunePendingPolicies();
 
-            // Evaluate direct unobstructed eyewitnesses & earwitnesses synchronously so town fright reacts on the same step
-            // while still strictly respecting WorldBarriers (walls/shut doors) and WeatherHides!
-            Barriers liveBarriers = barriers.Current;
-            WeatherAir air = weatherAir();
-            Influences hearInfluences = new();
-            WanderingNoticingIds.WeatherRules.Hear(in air, hearInfluences);
-            float weatherHear = Math.Clamp(hearInfluences.All, 0.25f, 1f);
-            float effectiveCarry = WanderingNoticingIds.TownBlowCarryMetres * weatherHear;
-            Vector3 blowEye = struckLocal + (Vector3.UnitY * 1.25f);
-
-            foreach (NoticingPersonEntry person in peopleById.Values)
-            {
-                if (person.Down || person.Indoors || !alertedPeople.Add(person.PersonId.ShortHex)) continue;
-                string watcherId = WanderingNoticingIds.PersonHolderId(person.PersonId);
-                Vector3 watcherEye = person.LocalFeet + (Vector3.UnitY * WanderingNoticingIds.TownspersonEyeHeightMetres);
-                float dist = Vector3.Distance(watcherEye, blowEye);
-                if (dist > TownWitnessAlertRadiusMetres) continue;
-
-                bool clearSight = dist <= 32f && !liveBarriers.Stops(Reaching.Look, watcherEye, blowEye);
-                if (clearSight)
-                {
-                    knowledge.Learns(watcherId, seenAct, How.Saw, now);
-                    OnPersonFrightened?.Invoke(person.PersonId.ShortHex, How.Saw, true);
-                    witnessesNotified++;
-                    continue;
-                }
-
-                // Through walls/shut doors: Barriers.Heard scales how much sound survives solid barriers (0..1).
-                float through = liveBarriers.Heard(blowEye, watcherEye);
-                if (through > 0f && dist <= effectiveCarry * through)
-                {
-                    knowledge.Learns(watcherId, heardAct, How.Heard, now);
-                    OnPersonFrightened?.Invoke(person.PersonId.ShortHex, How.Heard, false);
-                    witnessesNotified++;
-                }
-            }
+            EmitSound(
+                new Sound(WanderingNoticingIds.PlayerId, struckLocal + (Vector3.UnitY * 1.1f), WanderingNoticingIds.TownBlowCarryMetres, heardAct),
+                struckWorld,
+                now,
+                alertCreatures: false,
+                startleWildlife: false,
+                frightenTown: true,
+                alreadyReacted: sawWatchers,
+                townCapOverride: TownWitnessAlertRadiusMetres);
         }
         finally
         {
-            pendingTownViolenceAlert = false;
+            pendingTownActWatch = false;
         }
 
         unsaved = true;
         return happening;
     }
 
-    /// <summary>Reports a shop counter theft: checks live eyewitnesses via <see cref="RustyWorlds.Noticing.Noticing.Shows"/> and leaves a missing-goods trace.</summary>
+    /// <summary>Reports a shop counter theft: checks live eyewitnesses strictly via <see cref="RustyWorlds.Noticing.Noticing.Shows"/> and leaves a missing-goods trace (#13112 R13112-4).</summary>
     internal long ReportShopTheft(string shopKey, string shopLabel, Vector3 localCounterPos, Vector3 worldCounterPos, string itemName, int count)
     {
         if (!started || disposed) return 0;
@@ -485,21 +559,19 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
             Sure = Sure.Certain,
         };
         RustyWorlds.Noticing.Noticing noticing = EnsureBound();
-        noticing.Shows(WanderingNoticingIds.PlayerId, theftAct, WanderingNoticingIds.TheftPlainFactor, now);
-        // Any resident standing in clear unobstructed view of the counter witnesses the theft immediately.
-        Barriers liveBarriers = barriers.Current;
-        Vector3 counterEye = localCounterPos + (Vector3.UnitY * 1.1f);
-        foreach (NoticingPersonEntry person in peopleById.Values)
+        HashSet<string> sawWatchers = new(StringComparer.Ordinal);
+        pendingTownActWatch = true;
+        try
         {
-            if (person.Down || person.Indoors) continue;
-            Vector3 watcherEye = person.LocalFeet + (Vector3.UnitY * WanderingNoticingIds.TownspersonEyeHeightMetres);
-            float dist = Vector3.Distance(watcherEye, counterEye);
-            if (dist <= 18f && !liveBarriers.Stops(Reaching.Look, watcherEye, counterEye))
-            {
-                string watcherId = WanderingNoticingIds.PersonHolderId(person.PersonId);
-                knowledge.Learns(watcherId, theftAct, How.Saw, now);
-                witnessesNotified++;
-            }
+            int beforeShows = noticing.Changes.Count;
+            noticing.Shows(WanderingNoticingIds.PlayerId, theftAct, WanderingNoticingIds.TheftPlainFactor, now);
+            ProcessShowWitnessChanges(noticing, beforeShows, frightenTown: false, sawWatchers);
+            pendingShowPolicies[happening] = new ShowWitnessPolicy(happening, FrightenTown: false, sawWatchers);
+            PrunePendingPolicies();
+        }
+        finally
+        {
+            pendingTownActWatch = false;
         }
 
         unsaved = true;
@@ -867,7 +939,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
                 return person.IsKeeper;
 
             if (string.Equals(subject.Thing.Id, WanderingNoticingIds.PlayerId, StringComparison.Ordinal))
-                return person.IsAfraid || pendingTownViolenceAlert || (person.IsKeeper && Vector3.Distance(watcher.From.Eyes, subject.Thing.Middle) <= 12f);
+                return person.IsAfraid || pendingTownActWatch || (person.IsKeeper && Vector3.Distance(watcher.From.Eyes, subject.Thing.Middle) <= 12f);
         }
 
         return false;
@@ -875,17 +947,37 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
     public void Sees(in Watcher watcher, in Subject subject, float metres, Influences influences)
     {
-        Influencing.Sight(in watcher, in subject, metres, influences);
+        if (peopleById.ContainsKey(watcher.Id))
+        {
+            // Townspeople use Worlds' full human sight model (straight ahead, corner of eye, blind behind).
+            Influencing.Sight(in watcher, in subject, metres, influences);
+        }
+        else
+        {
+            // Wild creatures and grazing wildlife have wide-set eyes / swiveling ears: directional bias without a 0-blindspot
+            // behind (except rooted fixtures which sense all round), while solid cover, smoke, and weather still block sight cleanly.
+            bool isRooted = creaturesById.TryGetValue(watcher.Id, out NoticingCreatureEntry maybeRooted) && maybeRooted.IsRooted;
+            if (!isRooted)
+                AddAnimalFacing(in watcher, in subject, influences);
+            Influencing.Distance(metres, influences);
+            Influencing.Size(in subject, influences);
+            Influencing.Moving(in subject, influences);
+            Influencing.Open(in watcher, in subject, influences);
+            influences.Add("dark", subject.Light);
+        }
+
+        if (influences.All <= 0f) return;
 
         // Weather rain / snow / fog hiding from Engine WeatherAir (#13112).
         WeatherAir air = weatherAir();
         if (isOverworld())
             WanderingNoticingIds.WeatherRules.See(in air, metres, influences);
 
-        // Black-powder smoke (outdoors) & indoor smoke cover (S-smoke-cover).
+        // Black-powder smoke (outdoors) & indoor smoke cover (S-smoke-cover, #13112 R13112-4).
         if (smokeVisibility is not null)
         {
-            float smoke = Math.Clamp(smokeVisibility(watcher.From.Eyes, subject.Thing.Middle), 0f, 1f);
+            Thing thing = subject.Thing;
+            float smoke = EvaluateSmokeVisibility(watcher.From.Eyes, in thing);
             if (smoke < 0.99f)
                 influences.Add(WanderingNoticingIds.InfluenceSmoke, smoke <= MinSmokeVisibility ? 0f : smoke);
         }
@@ -1024,71 +1116,116 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
     // ---- Internal helpers ----
 
-    private void EmitSound(in Sound sound, Vector3 worldPos, double now, bool alertCreatures, bool startleWildlife, bool frightenTown)
+    private void EmitSound(
+        in Sound sound,
+        Vector3 worldPos,
+        double now,
+        bool alertCreatures,
+        bool startleWildlife,
+        bool frightenTown,
+        HashSet<string>? alreadyReacted = null,
+        float? townCapOverride = null)
     {
         RustyWorlds.Noticing.Noticing noticing = EnsureBound();
+        float townCap = townCapOverride ?? (string.Equals(sound.Says.What, WanderingNoticingIds.AccountBlast, StringComparison.Ordinal)
+            ? WanderingNoticingIds.TownCloseBlastMetres
+            : WanderingNoticingIds.TownCloseGunshotMetres);
+        HashSet<string> reacted = alreadyReacted is not null
+            ? new HashSet<string>(alreadyReacted, StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        long happening = sound.Says.Happening ?? 0L;
+        SoundReactionPolicy policy = new(
+            happening,
+            worldPos,
+            sound.Says.What,
+            alertCreatures,
+            startleWildlife,
+            frightenTown,
+            townCap,
+            reacted);
+        if (happening > 0L)
+        {
+            pendingSoundPolicies[happening] = policy;
+            PrunePendingPolicies();
+        }
+
+        // Route sound exclusively through shared Noticing.Sounds (which applies Hears weather, resting,
+        // downwind directional reduction, indoors, and Barriers.Heard) and derive all reactions strictly
+        // from shared hearing results (#13112 R13112-2).
+        int changesBefore = noticing.Changes.Count;
         noticing.Sounds(in sound, now);
         soundsEmitted++;
 
-        Barriers liveBarriers = barriers.Current;
-        WeatherAir air = weatherAir();
-        Influences weatherInf = new();
-        if (isOverworld()) WanderingNoticingIds.WeatherRules.Hear(in air, weatherInf);
-        float weatherHear = Math.Clamp(weatherInf.All, 0.25f, 1f);
-
-        if (alertCreatures && OnCreatureAlerted is not null)
+        IReadOnlyList<Change> changes = noticing.Changes;
+        for (int i = changesBefore; i < changes.Count; i++)
         {
-            foreach (NoticingCreatureEntry creature in creaturesById.Values)
-            {
-                if (creature.IsFogFoe) continue;
-                float dist = Vector3.Distance(creature.LocalEye, sound.Where);
-                if (dist > sound.Carries) continue;
-                float through = liveBarriers.Heard(sound.Where, creature.LocalEye);
-                float effective = sound.Carries * weatherHear * through * (creature.IsResting ? WanderingNoticingIds.RestingHearingFactor : 1f);
-                if (effective > 0f && dist <= effective)
-                {
-                    knowledge.Learns(WanderingNoticingIds.CreatureId(creature.CreatureId), sound.Says, How.Heard, now);
-                    OnCreatureAlerted(creature.CreatureId, worldPos, sound.Says.What);
-                }
-            }
+            Change change = changes[i];
+            Aware? aware = noticing.Of(change.Watcher, change.Of);
+            if (aware?.Why?.How != How.Heard) continue;
+            ApplySoundReaction(change.Watcher, policy, aware, isDawnLearned: false);
+        }
+    }
+
+    private void ProcessShowWitnessChanges(
+        RustyWorlds.Noticing.Noticing noticing,
+        int changesBefore,
+        bool frightenTown,
+        HashSet<string> witnessedWatchers)
+    {
+        IReadOnlyList<Change> changes = noticing.Changes;
+        for (int i = changesBefore; i < changes.Count; i++)
+        {
+            Change change = changes[i];
+            bool saw = change.Learned?.How == How.Saw
+                || noticing.Of(change.Watcher, change.Of)?.Why?.How == How.Saw;
+            if (!saw) continue;
+            ApplyShowWitnessReaction(change.Watcher, frightenTown, witnessedWatchers);
+        }
+    }
+
+    private void ApplyShowWitnessReaction(string watcherId, bool frightenTown, HashSet<string> witnessedWatchers)
+    {
+        if (!WanderingNoticingIds.TryParsePersonId(watcherId, out string shortHex)) return;
+        if (peopleById.TryGetValue(watcherId, out NoticingPersonEntry person) && (person.Down || person.Indoors)) return;
+        if (!witnessedWatchers.Add(watcherId)) return;
+        if (frightenTown)
+            OnPersonFrightened?.Invoke(shortHex, How.Saw, true);
+        witnessesNotified++;
+    }
+
+    private void ApplySoundReaction(string watcherId, SoundReactionPolicy policy, Aware? aware, bool isDawnLearned)
+    {
+        if (policy.AlertCreatures
+            && OnCreatureAlerted is not null
+            && WanderingNoticingIds.TryParseCreatureId(watcherId, out int creatureId))
+        {
+            if (creaturesById.TryGetValue(watcherId, out NoticingCreatureEntry creature) && creature.IsFogFoe) return;
+            if (policy.ReactedWatchers.Add(watcherId))
+                OnCreatureAlerted(creatureId, policy.WorldPos, policy.What);
+            return;
         }
 
-        if (startleWildlife && OnWildlifeStartled is not null)
+        if (policy.StartleWildlife
+            && OnWildlifeStartled is not null
+            && WanderingNoticingIds.TryParseWildlifeId(watcherId, out string herdKey, out int number))
         {
-            foreach (NoticingWildlifeEntry animal in wildlifeById.Values)
-            {
-                Vector3 ear = animal.LocalFeet + Vector3.UnitY;
-                float dist = Vector3.Distance(ear, sound.Where);
-                if (dist > sound.Carries) continue;
-                float through = liveBarriers.Heard(sound.Where, ear);
-                float effective = sound.Carries * weatherHear * through;
-                if (effective > 0f && dist <= effective * (1f - WanderingNoticingIds.CreatureAlertSoundThreshold))
-                {
-                    knowledge.Learns(WanderingNoticingIds.WildlifeId(animal.HerdKey, animal.Number), sound.Says, How.Heard, now);
-                    OnWildlifeStartled(animal.HerdKey, animal.Number, worldPos);
-                }
-            }
+            // Domain rule: only startle grazing herds on sounds loud enough to cross Enough (knows/dawns).
+            bool loudEnough = isDawnLearned || (aware is not null && aware.Sum >= aware.Enough - AwareEnoughTolerance);
+            if (loudEnough && policy.ReactedWatchers.Add(watcherId))
+                OnWildlifeStartled(herdKey, number, policy.WorldPos);
+            return;
         }
 
-        if (frightenTown && OnPersonFrightened is not null)
+        if (policy.FrightenTown
+            && OnPersonFrightened is not null
+            && WanderingNoticingIds.TryParsePersonId(watcherId, out string shortHex))
         {
-            float townCap = string.Equals(sound.Says.What, WanderingNoticingIds.AccountBlast, StringComparison.Ordinal)
-                ? WanderingNoticingIds.TownCloseBlastMetres
-                : WanderingNoticingIds.TownCloseGunshotMetres;
-            foreach (NoticingPersonEntry person in peopleById.Values)
+            if (!peopleById.TryGetValue(watcherId, out NoticingPersonEntry person) || person.Down || person.Indoors) return;
+            if (Vector3.Distance(person.WorldFeet, policy.WorldPos) > policy.TownCapMetres) return;
+            if (policy.ReactedWatchers.Add(watcherId))
             {
-                if (person.Down || person.Indoors) continue;
-                Vector3 ear = person.LocalFeet + (Vector3.UnitY * WanderingNoticingIds.TownspersonEyeHeightMetres);
-                float dist = Vector3.Distance(ear, sound.Where);
-                if (dist > MathF.Min(sound.Carries, townCap)) continue;
-                float through = liveBarriers.Heard(sound.Where, ear);
-                if (through > SoundHeardShareThreshold && dist <= sound.Carries * weatherHear * through)
-                {
-                    string holderId = WanderingNoticingIds.PersonHolderId(person.PersonId);
-                    knowledge.Learns(holderId, sound.Says, How.Heard, now);
-                    OnPersonFrightened(person.PersonId.ShortHex, How.Heard, false);
-                    witnessesNotified++;
-                }
+                OnPersonFrightened(shortHex, How.Heard, false);
+                witnessesNotified++;
             }
         }
     }
@@ -1096,18 +1233,95 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private void DispatchChanges(IReadOnlyList<Change> changes)
     {
         if (changes.Count == 0) return;
+        RustyWorlds.Noticing.Noticing noticing = EnsureBound();
         for (int i = 0; i < changes.Count; i++)
         {
             Change change = changes[i];
-            if (change.Is != Awareness.Knows) continue;
-            unsaved = true;
-            if (WanderingNoticingIds.TryParseCreatureId(change.Watcher, out int creatureId)
-                && change.Learned?.Account.Where is Spot spot
-                && change.Learned.How == How.Heard)
+
+            // Suspicion (Unaware -> Uneasy) drives hunter investigation through shared Noticing (#13112 R13112-1).
+            if (change.Is == Awareness.Uneasy
+                && change.Was == Awareness.Unaware
+                && string.Equals(change.Of, WanderingNoticingIds.PlayerId, StringComparison.Ordinal)
+                && WanderingNoticingIds.TryParseCreatureId(change.Watcher, out int suspectId)
+                && OnCreatureSuspicious is not null)
             {
-                OnCreatureAlerted?.Invoke(creatureId, spot.Feet, change.Learned.Account.What);
+                Aware? aware = noticing.Of(change.Watcher, change.Of);
+                Vector3 spotWorld = aware is not null ? localToWorld(aware.Where) : currentPlayer.WorldFeet;
+                string why = aware?.Why?.How == How.Heard ? "sound" : "sight";
+                OnCreatureSuspicious(suspectId, spotWorld, why);
+                unsaved = true;
+            }
+
+            if (change.Is == Awareness.Knows)
+                unsaved = true;
+
+            if (change.Learned is not Learned learned) continue;
+            unsaved = true;
+
+            long happening = learned.Account.Happening ?? 0;
+            if (learned.How == How.Saw && happening > 0 && pendingShowPolicies.TryGetValue(happening, out ShowWitnessPolicy? showPolicy))
+            {
+                ApplyShowWitnessReaction(change.Watcher, showPolicy.FrightenTown, showPolicy.WitnessedWatchers);
+                continue;
+            }
+
+            if (learned.How == How.Heard)
+            {
+                if (happening > 0 && pendingSoundPolicies.TryGetValue(happening, out SoundReactionPolicy? soundPolicy))
+                {
+                    ApplySoundReaction(change.Watcher, soundPolicy, noticing.Of(change.Watcher, change.Of), isDawnLearned: true);
+                }
+                else if (WanderingNoticingIds.TryParseCreatureId(change.Watcher, out int creatureId)
+                    && learned.Account.Where is Spot spot)
+                {
+                    OnCreatureAlerted?.Invoke(creatureId, spot.Feet, learned.Account.What);
+                }
             }
         }
+    }
+
+    private void PrunePendingPolicies()
+    {
+        if (pendingSoundPolicies.Count > MaxTrackedEventPolicies)
+        {
+            long oldest = pendingSoundPolicies.Keys.Min();
+            pendingSoundPolicies.Remove(oldest);
+        }
+
+        if (pendingShowPolicies.Count > MaxTrackedEventPolicies)
+        {
+            long oldest = pendingShowPolicies.Keys.Min();
+            pendingShowPolicies.Remove(oldest);
+        }
+    }
+
+    private float EvaluateSmokeVisibility(Vector3 eye, in Thing thing)
+    {
+        Vector3 middle = thing.Middle;
+        Vector3 top = thing.Feet + (Vector3.UnitY * (thing.Body.Height * SubjectTopHeightShare));
+        Barriers liveBarriers = barriers.Current;
+        if (!liveBarriers.Stops(Reaching.Look, eye, middle))
+        {
+            float midSmoke = Math.Clamp(smokeVisibility!(eye, middle), 0f, 1f);
+            if (midSmoke < 0.99f && !liveBarriers.Stops(Reaching.Look, eye, top))
+                return MathF.Max(midSmoke, Math.Clamp(smokeVisibility(eye, top), 0f, 1f));
+            return midSmoke;
+        }
+
+        return Math.Clamp(smokeVisibility!(eye, top), 0f, 1f);
+    }
+
+    private static void AddAnimalFacing(in Watcher watcher, in Subject subject, Influences into)
+    {
+        Vector3 way = (subject.Thing.Middle - watcher.From.Eyes) with { Y = 0f };
+        Vector3 ahead = watcher.From.Forward with { Y = 0f };
+        float lengths = way.Length() * ahead.Length();
+        if (lengths < 1e-4f) return;
+        float cosine = Vector3.Dot(way, ahead) / lengths;
+        if (cosine < WanderingNoticingIds.AnimalBesideCosine)
+            into.Add(WanderingNoticingIds.InfluenceRearFacing, WanderingNoticingIds.AnimalRearFacingFactor);
+        else if (cosine < WanderingNoticingIds.AnimalAheadCosine)
+            into.Add(WanderingNoticingIds.InfluenceSideFacing, WanderingNoticingIds.AnimalSideFacingFactor);
     }
 
     private void RefreshWorldEntities()

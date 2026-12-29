@@ -10,8 +10,9 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 /// <param name="Water">Where the herd drinks, if its range has water the product found; without it, drinking is grazing.</param>
 /// <param name="Allowed">Ground a herd may head for: it need not stop an animal crossing it. Null allows all.</param>
 /// <param name="Excluded">Ground no animal may stand on or cross: the towns' sanctuary. Null excludes nothing.</param>
+/// <param name="CanSensePlayer">Optional shared-Noticing awareness gate per member (#13112 R13112-3). Null falls back to open-air planar distance (offline rule tests).</param>
 internal readonly record struct HerdFacts(Vector2? Player, WorldTime Time, ulong Seed, Vector2? Water = null, Func<Vector2, bool>? Allowed = null,
-    Func<Vector2, bool>? Excluded = null);
+    Func<Vector2, bool>? Excluded = null, Func<WildlifeMember, bool>? CanSensePlayer = null);
 
 /// <summary>One animal's place in a herd that wakes: which animal, where it keeps to beside the leader, and where it stands.</summary>
 internal readonly record struct HerdPlace(int Number, Vector2 Slot, Vector2 Position);
@@ -71,18 +72,26 @@ internal static class WildlifeRules
         WildlifeBehaviour behaviour = catalog.Behaviour;
 
         // Read: how far each animal stands from the player, and how far the nearest does.
-        double nearest = double.PositiveInfinity;
+        // When shared Noticing supplies CanSensePlayer (#13112 R13112-3), ordinary detection requires
+        // shared awareness (solid walls, doors, smoke, and weather hide a silent player), while an
+        // animal already fleeing in Respond still measures actual clearance before regrouping.
+        double nearestSensed = double.PositiveInfinity;
+        double nearestActual = double.PositiveInfinity;
         foreach (WildlifeMember member in herd.Members)
         {
-            member.PlayerDistance = facts.Player is Vector2 player ? Vector2.Distance(member.Position, player) : double.PositiveInfinity;
-            nearest = Math.Min(nearest, member.PlayerDistance);
+            double actual = facts.Player is Vector2 player ? Vector2.Distance(member.Position, player) : double.PositiveInfinity;
+            nearestActual = Math.Min(nearestActual, actual);
+            bool sensed = facts.Player is Vector2 && (facts.CanSensePlayer is null || facts.CanSensePlayer(member));
+            member.PlayerDistance = sensed ? actual : double.PositiveInfinity;
+            nearestSensed = Math.Min(nearestSensed, member.PlayerDistance);
         }
 
         // A family goes in one by one and comes up together: one up early would be called back by the others' alarm.
         bool stayingDown = herd.Members.Any(member => member.ToWater && !(member.DiveSeconds >= behaviour.SlipSeconds + behaviour.LeastUnderSeconds));
         foreach (WildlifeMember member in herd.Members)
         {
-            Sense(member, herd.Kind, behaviour, nearest, stayingDown, seconds);
+            double actualDistance = facts.Player is Vector2 player ? Vector2.Distance(member.Position, player) : double.PositiveInfinity;
+            Sense(member, herd.Kind, behaviour, nearestSensed, nearestActual, actualDistance, stayingDown, seconds);
         }
 
         Spread(herd, behaviour, seconds);
@@ -212,8 +221,8 @@ internal static class WildlifeRules
         }
     }
 
-    /// <summary>One animal's own senses: escalate on its own distance, calm on the herd's nearest.</summary>
-    private static void Sense(WildlifeMember member, WildlifeKind kind, WildlifeBehaviour behaviour, double herdNearest, bool stayingDown, double seconds)
+    /// <summary>One animal's own senses: escalate on its own sensed distance, calm on the herd's nearest.</summary>
+    private static void Sense(WildlifeMember member, WildlifeKind kind, WildlifeBehaviour behaviour, double herdNearest, double herdActualNearest, double actualDistance, bool stayingDown, double seconds)
     {
         member.StageSeconds += seconds;
         // A test aid's hold (#10926) keeps the animal where it is held: at its stage, or at whatever stage it was frozen in.
@@ -256,7 +265,7 @@ internal static class WildlifeRules
                     case PressedResponse.TakeToWater:
                         if (stayingDown) break;
                         // A band runs until its nearest is clear; one hurt animal runs from a herd still standing, on its own account.
-                        double fled = kind.Pressed is PressedResponse.Flee or PressedResponse.TakeToWater ? herdNearest : distance;
+                        double fled = kind.Pressed is PressedResponse.Flee or PressedResponse.TakeToWater ? herdActualNearest : actualDistance;
                         if (fled < senses.NoticeMetres * behaviour.FleeUntilNoticeShare) break;
                         member.Enter(Wariness.Regroup);
                         member.ToWater = false;

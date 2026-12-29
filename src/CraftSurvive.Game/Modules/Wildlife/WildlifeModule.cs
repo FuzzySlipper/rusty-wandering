@@ -275,7 +275,10 @@ internal sealed partial class WildlifeModule : IProductModule
         {
             foreach (WildlifeMember member in herd.Members)
                 if (bodies[member].Health is Track health) member.HealthLeft = health.Current / health.MaximumValue;
-            WildlifeRules.Decide(herd, new HerdFacts(sensed, now, Seed, WaterFor(herd), Allowed, Excluded), Catalog, time.ElapsedSeconds);
+            Func<WildlifeMember, bool>? canSensePlayer = Noticing is WanderingNoticingModule noticing
+                ? member => noticing.IsWildlifeAwareOfPlayer(herd.Key, member.Number)
+                : null;
+            WildlifeRules.Decide(herd, new HerdFacts(sensed, now, Seed, WaterFor(herd), Allowed, Excluded, canSensePlayer), Catalog, time.ElapsedSeconds);
             Apply(herd, here, time.ElapsedSeconds);
         }
 
@@ -592,7 +595,12 @@ internal sealed partial class WildlifeModule : IProductModule
         member.Velocity = Vector2.Zero;
         fallen.Add(new WildlifeFallen(herd.Kind, member, BlowOn(member, Here)));
         if (herd.Members.Count == 0) awake.Remove(herd);
-        else herd.Members.MinBy(mate => Vector2.Distance(mate.Position, member.Position))!.Struck = true;
+        else
+        {
+            WildlifeMember mate = herd.Members.MinBy(other => Vector2.Distance(other.Position, member.Position))!;
+            mate.Struck = true;
+            Noticing?.ReportWildlifeStruck(herd.Key, mate.Number);
+        }
         lastEvent = $"a {herd.Kind.Id} of {herd.Key} died";
     }
 
@@ -813,6 +821,7 @@ internal sealed partial class WildlifeModule : IProductModule
         {
             Animals.HerdOf(herd.Record);
             member.Struck = true;
+            Noticing?.ReportWildlifeStruck(herd.Key, member.Number);
         },
         AfterHarm = (_, _, damage, critical, died, _, _) =>
         {
@@ -827,6 +836,7 @@ internal sealed partial class WildlifeModule : IProductModule
         {
             Animals.HerdOf(herd.Record);
             member.Struck = true;
+            Noticing?.ReportWildlifeStruck(herd.Key, member.Number);
             return $"missed {member.Name}";
         },
     };
@@ -839,6 +849,7 @@ internal sealed partial class WildlifeModule : IProductModule
         // What the herd has got back by today it had before this blow.
         Animals.HerdOf(herd.Record);
         member.Struck = true;
+        Noticing?.ReportWildlifeStruck(herd.Key, member.Number);
         Vector3 hitWorld = new(member.Position.X, FeetOf(member) + (float)(herd.Kind.Body.HeightMetres / 2), member.Position.Y);
         Vector3 struck = frame.ToLocal(hitWorld.X, hitWorld.Y, hitWorld.Z);
 

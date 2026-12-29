@@ -113,6 +113,9 @@ internal sealed class Arena : IDisposable
 
     internal CombatModule Combat { get; }
 
+    /// <summary>Optional hook stepped right before <see cref="Creatures"/> and <see cref="Wildlife"/> each update (e.g. shared Noticing, #13112).</summary>
+    internal Action<ProductStep>? BeforeCreatures { get; set; }
+
     /// <summary>The player's lantern, which the dungeon keeps in the game: carried lit when the run says so.</summary>
     internal LanternDrain Lantern { get; } = new();
 
@@ -133,9 +136,9 @@ internal sealed class Arena : IDisposable
 
     /// <summary>Sets creatures of a kind down at a place of the hall, as its home would.</summary>
     /// <param name="up">How far over the hall's floor.</param>
-    internal void Place(string kind, float x, float z, int count = 1, string start = "default", float up = 0)
+    internal void Place(string kind, float x, float z, int count = 1, string start = "default", float up = 0, Vector2? upwind = null)
     {
-        int made = grounds.Call(_ => Creatures.SpawnInSpace(space, kind, space.At(x, z) + (up * Vector3.UnitY), count, start));
+        int made = grounds.Call(_ => Creatures.SpawnInSpace(space, kind, space.At(x, z) + (up * Vector3.UnitY), count, start, upwind));
         Check.Equal(count, made, $"{kind}: all set down in the hall");
         Observe();
     }
@@ -475,6 +478,7 @@ internal sealed class Arena : IDisposable
                 actors.Update(step);
                 Combat.Update(step);
                 survival?.Update(step);
+                BeforeCreatures?.Invoke(step);
                 Creatures.Update(step);
                 Wildlife.Update(step);
             }

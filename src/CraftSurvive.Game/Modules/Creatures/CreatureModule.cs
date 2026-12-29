@@ -424,14 +424,32 @@ internal sealed partial class CreatureModule : IProductModule
         if (here == walking) CloseAmbush(time.AdmittedSteps);
         // While the test aid hides the player (#10878) or the space is in passive combat-arena mode, nothing sees them.
         visibleSightLines.Clear();
-        HashSet<int> seeing = here is null || step < unseenUntil || IsSpacePassive(here) ? [] : Sense(playerWorld, here);
-        // A whole seal (#10961) hides those on its far side.
-        if (seals.Count > 0) seeing.RemoveWhere(id => TryGet(id, out Creature? seen) && SealedOff(seen, player.WorldFeetPosition));
+        bool hiddenFromCreatures = here is null || step < unseenUntil || IsSpacePassive(here);
+        HashSet<int> seeing;
+        if (hiddenFromCreatures)
+        {
+            seeing = [];
+        }
+        else if (Noticing is not null)
+        {
+            // Shared Rusty Worlds Noticing drives sighted hunter acquisition and suspicion (#13112 R13112-1):
+            // weather (rain/snow/fog), smoke, light, crouch, speed, seals, downwind wake range, and
+            // WorldBarriers walls/shut doors all decide Awareness; direct clear-line checks preserve
+            // instant loss-of-sight search, fog-foe bite lines, and rooted puzzle fixtures.
+            seeing = SenseFromNoticing(here!);
+        }
+        else
+        {
+            seeing = Sense(playerWorld, here!);
+            // A whole seal (#10961) hides those on its far side.
+            if (seals.Count > 0) seeing.RemoveWhere(id => TryGet(id, out Creature? seen) && SealedOff(seen, player.WorldFeetPosition));
+        }
         // Fog foes sense by what they hear, not by sight (#10985), and only while the player is in the mist with them.
         fogClear.Clear();
-        if (here is not null && step >= unseenUntil && !IsSpacePassive(here) && about.Exists(creature => creature.Hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
+        if (!hiddenFromCreatures && about.Exists(creature => creature.Hunter.Floats)) SenseFog(seeing, player.WorldFeetPosition);
         // Black-powder smoke (outdoors) and indoor smoke (rooms/caves) hide the player from sighted hunters (#12436, R12436-2).
-        if (here is not null && seeing.Count > 0 && FilterSeeingBySmoke is not null)
+        // When shared Noticing is bound, WanderingNoticingModule.Sees already incorporates smokeVisibility.
+        if (Noticing is null && here is not null && seeing.Count > 0 && FilterSeeingBySmoke is not null)
         {
             smokeSightObservers.Clear();
             foreach (int id in seeing)
@@ -800,13 +818,79 @@ internal sealed partial class CreatureModule : IProductModule
                 SightRange: (float)creature.Kind.Tuning.SightRange,
                 WakeRange: (float)creature.Kind.Tuning.WakeRange,
                 Upwind: hunter.Record.Upwind,
-                DownwindShare: (float)(hunter.Kind.Hunt?.Rest?.DownwindShare ?? 1d)));
+                DownwindShare: (float)(hunter.Kind.Hunt?.Rest?.DownwindShare ?? 1d),
+                IsRooted: Rooted(creature)));
         }
     }
+
+    /// <summary>True while the <c>craft.creatures.unseen</c> test aid hides the player (#10878).</summary>
+    internal bool IsPlayerUnseen => step < unseenUntil;
 
     /// <summary>Returns true when a whole mender door seal stands between <paramref name="creatureId"/> and <paramref name="targetWorld"/>.</summary>
     internal bool IsDoorSealedBetween(int creatureId, Vector3 targetWorld) =>
         seals.Count > 0 && TryGet(creatureId, out Creature? creature) && SealedOff(creature, targetWorld);
+
+    /// <summary>Moves an idle or resting creature into searching toward where shared Noticing grew uneasy (#13112 R13112-1).</summary>
+    internal void SuspectFromNoticing(int creatureId, Vector3 suspectedWorldPos, string why)
+    {
+        if (!started || !TryGet(creatureId, out Creature? creature)) return;
+        if (!creature.Awake || creature.HealthLeft <= 0 || Rooted(creature) || Frozen(creature) || HeldToRest(creature)) return;
+        if (creature.Hunter.Floats || creature.Foe is not null || IsSpacePassive(SpaceOf(creature))) return;
+        if (creature.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking) return;
+
+        long searchTicks = Math.Max(creature.Kind.Tuning.SearchTicks, (long)(6d * HunterRules.StepsPerSecond));
+        creature.LastSeen = suspectedWorldPos;
+        creature.Behavior = creature.Behavior with
+        {
+            State = CreatureState.Searching,
+            SearchUntilTick = step + searchTicks,
+        };
+        lastEvent = string.Create(CultureInfo.InvariantCulture, $"{creature.Kind.Name} {creature.Id} grew uneasy ({why}) and searches");
+    }
+
+    private HashSet<int> SenseFromNoticing(CreatureSpace here)
+    {
+        HashSet<int> senses = [];
+        WanderingNoticingModule noticing = Noticing!;
+        foreach (Creature creature in about)
+        {
+            if (!creature.Awake || creature.HealthLeft <= 0 || creature.Space != here) continue;
+
+            // Fog foes hunt by hearing (SenseFog), but still need a direct clear line for bites (R10985-1).
+            if (creature.Hunter.Floats)
+            {
+                if (HasClearLineToPlayer(creature)) senses.Add(creature.Id);
+                continue;
+            }
+
+            // Rooted puzzle fixtures (niche-unfolder, vault-filter, folding-bower) act strictly by nearness + clear line (#10963, #12708).
+            if (Rooted(creature))
+            {
+                if (InOwnSight(creature, player.WorldPosition) && HasClearLineToPlayer(creature))
+                    senses.Add(creature.Id);
+                continue;
+            }
+
+            if (noticing.TryReadCreaturePlayerAwareness(creature.Id, out RustyWorlds.Noticing.Awareness awareness, out bool seeingNow, out Vector3 lastWhereWorld))
+            {
+                if (seeingNow && HasClearLineToPlayer(creature))
+                {
+                    senses.Add(creature.Id);
+                }
+                else if (awareness == RustyWorlds.Noticing.Awareness.Uneasy
+                    && creature.Foe is null
+                    && !Frozen(creature)
+                    && !HeldToRest(creature)
+                    && creature.Behavior.State is CreatureState.Idle or CreatureState.Resting)
+                {
+                    SuspectFromNoticing(creature.Id, lastWhereWorld, "sight");
+                }
+            }
+        }
+
+        perceptionStatus = string.Create(CultureInfo.InvariantCulture, $"noticing-visible={senses.Count}");
+        return senses;
+    }
 
     /// <summary>Alerts an awake creature that heard a loud sound (gunshot, blast, sprinting) via shared Noticing (#13112).</summary>
     internal void AlertFromNoticing(int creatureId, Vector3 heardWorldPos, string what)
