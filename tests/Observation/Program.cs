@@ -175,6 +175,14 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.That(blowsDebug.List().Succeeded, "blows.list succeeds cleanly (#13109)");
     Check.That(blowsDebug.Data().Succeeded, "blows.data returns JSON cleanly (#13109)");
 
+    // #13111: BlastsOverlay registers cleanly under shared Overlays with group "Blasts".
+    Overlays blastsOverlayHost = new(_ => { }, _ => { });
+    blastsOverlayHost.Are([sampleFighting.CreateOverlay(), sampleFighting.CreateBlastsOverlay()]);
+    blastsOverlayHost.Switch("blasts", true);
+    Check.That(blastsOverlayHost.On.Contains("blasts"), "BlastsOverlay toggles under shared Overlays (#13111)");
+    Check.That(WanderingDeveloperPages.DescribeOverlaysJson(blastsOverlayHost).Contains("\"group\":\"Blasts\"", StringComparison.Ordinal),
+        "DescribeOverlaysJson categorizes blasts overlay under Blasts group (#13111)");
+
     OverlaysDebugModule overlaysDebug = new(host);
     Check.That(overlaysDebug.List().Succeeded && overlaysDebug.List().Message.Contains("creatures.labels", StringComparison.Ordinal),
         "overlays.list reports registered overlays");

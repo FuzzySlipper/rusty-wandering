@@ -168,11 +168,14 @@ internal sealed partial class CreatureModule : IProductModule
     /// waypoint, it is soon found stuck and routed again. A body asked for no metres is still stepped, so it
     /// falls when what it stood on goes; a creature that has not walked has no body, and <see cref="Follow"/> keeps it.
     /// </summary>
-    private Vector2 MoveBody(Creature creature, Vector2 waypoint, double travel, double seconds)
+    private Vector2 MoveBody(Creature creature, Vector2 waypoint, double travel, double seconds) =>
+        MoveBody(creature, waypoint, travel, seconds, forcedPush: false);
+
+    private Vector2 MoveBody(Creature creature, Vector2 waypoint, double travel, double seconds, bool forcedPush)
     {
-        // A hostile animal stands to show its threat or bite, though its body still falls.
+        // A hostile animal stands to show its threat or bite, though its body still falls; external knockback still pushes it.
         Hunter hunter = creature.Hunter;
-        if (hunter.Holding) travel = 0;
+        if (!forcedPush && hunter.Holding) travel = 0;
         if (travel <= 0 && creature.Body is null) return creature.Position;
         if (!bodies.TryGetValue(creature.Kind, out CharacterControllerConfig config))
             bodies[creature.Kind] = config = CreatureBody.Configure(BodyOf(hunter.Kind), (float)creature.Kind.PursueSpeedMetresPerSecond);

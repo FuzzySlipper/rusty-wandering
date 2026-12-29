@@ -1,0 +1,438 @@
+using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Combat;
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Creatures;
+using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Wildlife;
+using Rusty.Engine;
+using RustyWorlds.Actors;
+using RustyWorlds.Developing;
+using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
+
+namespace CraftSurvive.Game.Tests;
+
+/// <summary>
+/// Full live-product verification of Bucket B4 (#13111: shared <see cref="RustyWorlds.Actors.Blasts"/>):
+/// <list type="number">
+/// <item>Area damage, distance falloff, directional knockback, stagger cancelling pending hunter bite, and wall cover via <c>WorldBarriers</c>.</item>
+/// <item>Patch's "only intended deaths" rule: protected townspeople and non-combat overworld wildlife take zero damage and never die from stray blasts.</item>
+/// <item>Exposed player self-blast damage &amp; directional knockback vs shielding behind a stone wall.</item>
+/// <item>Chain ignition across 3 placed powder kegs (ignited by a #12145 flintlock musket shot) with zero infinite re-ignition.</item>
+/// <item>Hand-lighting, cooking fuse, <c>Blasts.Save</c>/<c>Restore</c> round-trip, and throwing via <see cref="Strikes"/>/<see cref="Blasts"/>.</item>
+/// <item>Overworld terrain crater respecting <c>#11289</c> Ancient masonry hardness, <c>#12436</c> powder smoke, and <see cref="BlastsOverlay"/>.</item>
+/// </list>
+/// </summary>
+internal static class BlastRuns
+{
+    private static DebugRoomSpec BlastLab { get; } = new(
+        "blast-lab",
+        "Blast Lab",
+        "Stone chamber with a solid dividing wall for #13111 shared Blasts area damage, cover, chain ignition, and protection checks.",
+        VoxelSurfaceMode.GreedyCubes,
+        AllowEditing: false,
+        () =>
+        {
+            DebugRoomBuilder room = new(32, 14, 32);
+            room.AddEnclosedChamber(0, 0, 31, 31, BlockId.Stone, BlockId.Stone, 10);
+            // Solid stone cover wall along z=16 (x=11..21, y=2..6) separating south bay (z>=17) from north bay (z<=15).
+            room.FillBox(11, 2, 16, 21, 6, 16, BlockId.Stone);
+            return room.Build(spawnFeet: new Vector3(16.5f, 2f, 24.0f));
+        });
+
+    internal static void SharedBlastsCoverChainsAndProtection()
+    {
+        using ProductHarness harness = new();
+        List<bool> townHeard = [];
+        TownFolk folk = null!;
+
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(BlastLab);
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, false, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            folk = new TownFolk(p.ProbeActors.Ledger, () => p.ProbeActors.Roster, p.ProbeActors.PlaceOf(room.CreatureSpace));
+            p.ProbeActors.Folk = folk;
+            TownBlows blows = new(p.ProbeActors, p.ProbeFrame, new Cues(), (_, landed) => townHeard.Add(landed));
+            folk.Came = (one, actor) => blows.Attach(one, actor);
+        });
+
+        PersonRecord MakeKeeper(string name, ulong id) => new(
+            new PersonId(id), PersonOriginKind.TownSlot, "test", name, name, "", "none", HouseholdKind.None,
+            PersonGender.Female, PersonAgeBand.Adult, "keeper", "keeper", "", "", Wealth: default,
+            Home: new PersonAnchorRef(0, 0, "hall", "", "", null, null), Work: null, TraitTags: [], 0, 0,
+            new PersonLookSpec("", "", "", 0, HeightMetres: 1.7, 0, 0, 0, "", "", "", "", "", new Dictionary<string, string>(), []), 0);
+
+        // --- 1. Area damage, distance falloff, directional knockback, stagger-cancels-bite, and stone wall cover ---
+        Vector3 blastOrigin = harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 26.0f))); // safely outside reach
+            int s1 = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "collector", room.ToSession(new Vector3(16.5f, 2f, 18.4f)), 1, "idle");
+            int s2 = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "collector", room.ToSession(new Vector3(16.5f, 2f, 20.1f)), 1, "idle");
+            int s3 = p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "collector", room.ToSession(new Vector3(16.5f, 2f, 14.8f)), 1, "idle");
+            Check.Equal(3, s1 + s2 + s3, "spawned 3 ruin collectors (near, far, behind stone wall, #13111)");
+            return room.ToSession(new Vector3(16.5f, 2.3f, 17.3f));
+        });
+        for (int i = 0; i < 4; i++) harness.Update(); // wake all 3 spawned creatures in Roster
+
+        (Creature nearFoe, Creature farFoe, Creature walledFoe) = harness.Call(p =>
+        {
+            List<Creature> found = [];
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor)
+                    && actor.TryGet(out Creature? c))
+                    found.Add(c);
+            }
+            Check.Equal(3, found.Count, "all 3 ruin collectors registered in live Roster (#13111)");
+            Creature behind = found.OrderBy(c => c.Position.Y).First();
+            Creature far = found.OrderByDescending(c => c.Position.Y).First();
+            Creature near = found.Single(c => c != behind && c != far);
+            return (near, far, behind);
+        });
+
+        float nearZBefore = nearFoe.Position.Y;
+        int nearHpBefore = nearFoe.HealthLeft;
+        int farHpBefore = farFoe.HealthLeft;
+        int walledHpBefore = walledFoe.HealthLeft;
+
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            // Prime a bite windup on nearFoe so blast stagger cancels its pending blow!
+            HunterRules.Bite(nearFoe.Hunter, nearFoe.Kind.Attack, 0.70d);
+            nearFoe.Hunter.BlowInSeconds = 0.50d;
+            Check.That(nearFoe.Hunter.Blow is not null, "near axe-beak has pending bite before blast (#13111)");
+            p.ProbeBlast.DetonateSeparateSpace(p.ProbeActors.PlaceOf(room.CreatureSpace), blastOrigin, Vector3.UnitY, 2.5f, p.ProbeActors.Player);
+        });
+        harness.Update();
+
+        int nearLost = nearHpBefore - nearFoe.HealthLeft;
+        int farLost = farHpBefore - farFoe.HealthLeft;
+        int walledLost = walledHpBefore - walledFoe.HealthLeft;
+        Check.That(nearLost > 0, $"near exposed ruin collector took blast damage ({nearHpBefore} -> {nearFoe.HealthLeft}, #13111)");
+        Check.That(farLost > 0 && farLost < nearLost,
+            $"far exposed ruin collector took less damage than near foe via distance falloff (farLost={farLost} < nearLost={nearLost}, #13111)");
+        Check.Equal(0, walledLost,
+            $"ruin collector behind solid stone wall took zero damage via WorldBarriers cover (walledLost={walledLost}, #13111)");
+        Check.That(nearFoe.Position.Y > nearZBefore + 0.05f,
+            $"blast pushed near ruin collector radially southward away from blast (z {nearZBefore:F2} -> {nearFoe.Position.Y:F2}, #13111)");
+        Check.That(nearFoe.Hunter.Blow is null && nearFoe.Hunter.BlowInSeconds <= 0d,
+            "heavy blast stagger cancelled near ruin collector's pending bite windup (#13111)");
+
+        // --- 2. Protected townspeople protection ("only intended deaths") ---
+        Townsperson keeper = harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            Vector3 at = room.ToSession(new Vector3(16.5f, 2f, 18.3f));
+            TownAnchor spot = new("hall", TownAnchorKind.StreetStroll, (at.X, at.Y, at.Z), 0, 0, 0, "hall", Service: null, Covered: false);
+            Townsperson one = new(MakeKeeper("Clara", 99111UL), spot) { State = TownPersonState.Anchored, WorldPos = at };
+            folk.Call([one]);
+            // Place a hostile gaunt right beside the keeper at the same distance!
+            p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", room.ToSession(new Vector3(17.5f, 2f, 18.3f)), 1, "idle");
+            return one;
+        });
+        for (int i = 0; i < 4; i++) harness.Update();
+
+        Creature besideKeeper = harness.Call(p =>
+        {
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? a)
+                    && a.TryGet(out Creature? c))
+                    return c;
+            }
+            throw new InvalidOperationException("Hostile gaunt beside keeper not found");
+        });
+        int gauntHpBefore = besideKeeper.HealthLeft;
+        townHeard.Clear();
+
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeBlast.DetonateSeparateSpace(p.ProbeActors.PlaceOf(room.CreatureSpace), room.ToSession(new Vector3(16.5f, 2.3f, 17.5f)), Vector3.UnitY, 3.0f, p.ProbeActors.Player);
+        });
+        harness.Update();
+
+        Check.Equal(TownFolk.MostHealth, (int)keeper.Health!.Current,
+            "stray blast right beside town keeper deals zero damage (#13111)");
+        Check.Equal(Fate.Alive, harness.Product.ProbeActors.Ledger.FateOf(keeper.Who),
+            "protected town keeper remains Alive after point-blank blast (#13111)");
+        Check.That(harness.Product.ProbeBlast.LastMet.Any(m => m.Who == keeper.Who && m.Spared),
+            "Blasts records town keeper as Spared in BurstMet (#13111)");
+        Check.That(besideKeeper.HealthLeft < gauntHpBefore,
+            $"hostile gaunt right beside spared keeper still takes full blast damage ({gauntHpBefore} -> {besideKeeper.HealthLeft}, #13111)");
+
+        // --- 3. Player self-blast damage & directional knockback (exposed vs shielded behind wall) ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 18.8f)));
+        });
+        harness.Update();
+        int playerHpBefore = harness.Product.ProbePlayer.Vitals.State.Health;
+        float playerZBefore = harness.Product.ProbePlayer.WorldFeetPosition.Z;
+
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeBlast.DetonateSeparateSpace(p.ProbeActors.PlaceOf(room.CreatureSpace), room.ToSession(new Vector3(16.5f, 2.3f, 17.3f)), Vector3.UnitY, 2.5f, p.ProbeActors.Player);
+        });
+        for (int i = 0; i < 6; i++) harness.Update();
+
+        Check.That(harness.Product.ProbePlayer.Vitals.State.Health < playerHpBefore,
+            $"exposed player takes blast damage ({playerHpBefore} -> {harness.Product.ProbePlayer.Vitals.State.Health}, #13111)");
+        Check.That(harness.Product.ProbePlayer.WorldFeetPosition.Z > playerZBefore + 0.05f,
+            $"exposed player receives directional knockback away from blast (z {playerZBefore:F2} -> {harness.Product.ProbePlayer.WorldFeetPosition.Z:F2}, #13111)");
+
+        // Step behind the solid stone wall -> zero damage from identical blast on the other side!
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 14.5f)));
+        });
+        harness.Update();
+        int playerShieldedHpBefore = harness.Product.ProbePlayer.Vitals.State.Health;
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeBlast.DetonateSeparateSpace(p.ProbeActors.PlaceOf(room.CreatureSpace), room.ToSession(new Vector3(16.5f, 2.3f, 17.3f)), Vector3.UnitY, 2.5f, p.ProbeActors.Player);
+        });
+        harness.Update();
+        Check.Equal(playerShieldedHpBefore, harness.Product.ProbePlayer.Vitals.State.Health,
+            "player behind solid stone wall takes zero damage from blast on the other side (#13111)");
+
+        // --- 4. Chain ignition across 3 placed powder kegs (ignited by #12145 Flintlock Musket shot!) ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            // Stand player on south bay at (12.5, 2, 24.5) facing -Z straight at keg1 (12.5, 2, 20.0)!
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(12.5f, 2f, 24.5f)));
+            p.ProbePlayer.LookTo(0d, -0.26d); // Aim down from eye (3.62) onto keg1 box (2.0..2.75) at distance 4.5 m
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockMusketId);
+            p.ProbeCombat.Armory.RestockAll();
+
+            // Place 3 kegs along +X: keg1 at x=12.5, keg2 at x=15.2, keg3 at x=17.9 (2.7 m apart < 3.5 m keg reach).
+            p.ProbeBlast.PlaceCharge(room.ToSession(new Vector3(12.5f, 2f, 20.0f)), radius: 2);
+            p.ProbeBlast.PlaceCharge(room.ToSession(new Vector3(15.2f, 2f, 20.0f)), radius: 2);
+            p.ProbeBlast.PlaceCharge(room.ToSession(new Vector3(17.9f, 2f, 20.0f)), radius: 2);
+
+            // Spawn axe-beak beside keg3 at x=19.4 (6.9 m from keg1 -> ONLY keg3's chained blast can reach it!).
+            p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "axe-beak", room.ToSession(new Vector3(19.4f, 2f, 20.0f)), 1, "idle");
+        });
+        for (int i = 0; i < 4; i++) harness.Update();
+        Creature chainTarget = harness.Call(p =>
+        {
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? a)
+                    && a.TryGet(out Creature? c))
+                    return c;
+            }
+            throw new InvalidOperationException("Chain target axe-beak not found");
+        });
+        int chainTargetHpBefore = chainTarget.HealthLeft;
+        long chainsBefore = harness.Product.ProbeBlast.ChainsTriggered;
+        Check.Equal(3, harness.Product.ProbeBlast.PlacedCount, "3 powder kegs placed in chain (#13111)");
+
+        // Shoot keg1 with Flintlock Musket -> ignites keg1 -> chains keg2 -> chains keg3 -> harms axe-beak!
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        for (int i = 0; i < 90; i++) harness.Update(); // 1.5 s: pan delay + flight + 3 × 0.16 s staggered chain detonations
+
+        Check.Equal(0, harness.Product.ProbeBlast.PlacedCount, "all 3 chained powder kegs detonated and were removed (#13111)");
+        Check.Equal(0, harness.Product.ProbeBlast.LitCount, "no burning charges linger after chain finishes (#13111)");
+        Check.That(harness.Product.ProbeBlast.ChainsTriggered >= chainsBefore + 3L,
+            $"shooting keg1 chained through all 3 powder kegs (chains {chainsBefore} -> {harness.Product.ProbeBlast.ChainsTriggered}, #13111)");
+        Check.That(chainTarget.HealthLeft < chainTargetHpBefore,
+            $"chained keg3 blast wounded axe-beak 6.9 m from keg1 ({chainTargetHpBefore} -> {chainTarget.HealthLeft}, #13111)");
+
+        // Stepping further causes ZERO extra chain ignitions (removed kegs never re-ignite).
+        long chainsAfter = harness.Product.ProbeBlast.ChainsTriggered;
+        for (int i = 0; i < 30; i++) harness.Update();
+        Check.Equal(chainsAfter, harness.Product.ProbeBlast.ChainsTriggered, "exploded kegs never re-ignite (#13111)");
+
+        // --- 5. Hand lighting, cooking fuse, Blasts.Save/Restore round-trip, and throwing via Strikes/Blasts ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 25.0f)));
+            p.ProbePlayer.LookTo(0d, 0d);
+            p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BladeId);
+        });
+        for (int i = 0; i < 40; i++) harness.Update(); // finish musket recovery
+
+        Check.That(harness.Call(p => p.ProbeBlast.LightChargeInHand()), "LightChargeInHand lights fuse in player hand (#13111)");
+        Check.Equal(1, harness.Product.ProbeBlast.LitCount, "1 charge burning in hand (#13111)");
+        for (int i = 0; i < 30; i++) harness.Update(); // cook for 0.5 s
+
+        LitState[] savedLit = harness.Call(p => p.ProbeBlast.SaveLitCharges());
+        Check.Equal(1, savedLit.Length, "Blasts.Save captures active lit fuse (#13111)");
+        Check.That(savedLit[0].Fuse > 1.0f && savedLit[0].Fuse < BlastModule.DefaultFuseSeconds - 0.35f,
+            $"cooked fuse ticked down cleanly in hand (remaining={savedLit[0].Fuse:F2}s, #13111)");
+        harness.Call(p => p.ProbeBlast.RestoreLitCharges(savedLit));
+        Check.Equal(1, harness.Product.ProbeBlast.LitCount, "Blasts.Restore preserves active lit charge (#13111)");
+
+        long firedBeforeThrow = harness.Product.ProbeBlast.Fired;
+        Check.That(harness.Call(p => p.ProbeBlast.ThrowCharge(new Vector3(0f, 0f, -1f), 7.5f)),
+            "ThrowCharge launches cooked charge via live Strikes + Blasts (#13111)");
+        for (int i = 0; i < 140; i++) harness.Update(); // ~2.3 s -> flies, bounces/rolls, and detonates on remaining cooked fuse
+        Check.Equal(0, harness.Product.ProbeBlast.LitCount, "thrown charge detonated cleanly after cooked fuse expired (#13111)");
+        Check.That(harness.Product.ProbeBlast.Fired > firedBeforeThrow,
+            $"thrown charge triggered WentOff cleanly (fired {firedBeforeThrow} -> {harness.Product.ProbeBlast.Fired}, #13111)");
+
+        // --- 5B. Leaving separate space clears separate-space placed/lit charges cleanly ---
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeBlast.PlaceCharge(room.ToSession(new Vector3(16.5f, 2f, 20.0f)), radius: 2);
+            Check.Equal(1, p.ProbeBlast.PlacedCount, "placed charge inside debug room before exit (#13111)");
+            Check.That(p.ProbeBlast.LightChargeInHand(), "lit charge inside debug room before exit (#13111)");
+            Check.Equal(1, p.ProbeBlast.LitCount, "1 lit charge active inside debug room before exit (#13111)");
+            p.ProbePlayer.ReturnFromSeparateSpace();
+            p.ProbeWildlife.SleepAll();
+            p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+        });
+        harness.Update();
+        Check.Equal(0, harness.Product.ProbeBlast.PlacedCount, "leaving separate space clears debug-room placed charges (#13111)");
+        Check.Equal(0, harness.Product.ProbeBlast.LitCount, "leaving separate space clears debug-room lit fuses (#13111)");
+
+        (ActorId beaverId, WildlifeMember beaverMember, TerrainVoxelAddress plankCell, TerrainVoxelAddress masonryCell) = harness.Call(p =>
+        {
+            string spawnText = p.ProbeWildlife.Spawn("giant-beaver", east: 0, south: -1.5, size: 1, pressed: PressedResponse.Stand);
+            Check.That(!spawnText.Contains("sanctuary", StringComparison.OrdinalIgnoreCase) && !spawnText.Contains("no kind", StringComparison.OrdinalIgnoreCase),
+                $"spawned overworld giant beaver for blast protection check ({spawnText}, #13111)");
+            (ActorId id, WildlifeMember m) found = default;
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? a) && a.TryGet(out WildlifeMember? wm))
+                {
+                    found = (who, wm);
+                    break;
+                }
+            }
+            Check.That(found.m is not null, "giant beaver registered in live overworld Roster (#13111)");
+
+            Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+            long cx = (long)Math.Floor(feet.X);
+            long cy = (long)Math.Floor(feet.Y) + 1;
+            long cz = (long)Math.Floor(feet.Z) - 2;
+            TerrainVoxelAddress plank = new(cx, cy, cz);
+            TerrainVoxelAddress masonry = new(cx + 1, cy, cz);
+            p.ProbeTerrain.TryEditCells([plank], TerrainEditKind.Set, (ushort)BlockId.Planks);
+            p.ProbeTerrain.TryEditCells([masonry], TerrainEditKind.Set, (ushort)BlockId.Brick);
+
+            Vector2 beaverPos = new(feet.X - 0.5f, feet.Z - 1.5f);
+            found.m!.Position = beaverPos;
+            found.m.Under = false;
+            p.ProbeActors.Roster.Walk(found.id, new Vector3(beaverPos.X, feet.Y, beaverPos.Y), 0f);
+            return (found.id, found.m, plank, masonry);
+        });
+        harness.Update();
+
+        double beaverHpBefore = harness.Call(p =>
+            p.ProbeActors.Roster.TryGet(beaverId, out Rusty.Engine.Entities.Actor? a) ? GameActors.HealthOf(a).Current : 0d);
+        Check.That(beaverHpBefore > 0d, "overworld giant beaver starts alive (#13111)");
+        long smokeBefore = harness.Product.ProbePowderSmoke.OutdoorShotCount + harness.Product.ProbePowderSmoke.IndoorPuffCount;
+
+        Func<TerrainVoxelAddress, ushort, CellHardness?>? originalHardness = harness.Product.ProbeTerrain.MaterialHardnessOverride;
+        try
+        {
+            harness.Call(p =>
+            {
+                // Mark masonryCell as #11289 Ancient ruin masonry (Unbreakable) while plankCell stays ordinary timber!
+                p.ProbeTerrain.MaterialHardnessOverride = (cell, slot) =>
+                    cell == masonryCell
+                        ? CellHardness.AncientMasonry("Ancient ruin masonry")
+                        : originalHardness?.Invoke(cell, slot);
+                p.ProbeBlast.Fire(plankCell.X, plankCell.Y, plankCell.Z, radius: 2);
+            });
+            harness.Update();
+            harness.Update();
+
+            Check.Equal((ushort)BlockId.Air, harness.Product.ProbeTerrain.MaterialAt(plankCell),
+                "overworld blast clears ordinary timber plank voxel (#13111)");
+            Check.Equal((ushort)BlockId.Brick, harness.Product.ProbeTerrain.MaterialAt(masonryCell),
+                "overworld blast preserves #11289 Ancient masonry voxel completely (#13111)");
+            long smokeAfter = harness.Product.ProbePowderSmoke.OutdoorShotCount + harness.Product.ProbePowderSmoke.IndoorPuffCount;
+            Check.That(smokeAfter > smokeBefore,
+                $"overworld blast preserves #12436 black-powder smoke emission ({smokeBefore} -> {smokeAfter}, #13111)");
+
+            // Real WorldThingsModule swinging door (#13108): when shut, WorldBarriers shields the player from an overworld
+            // blast directly on the other side; opening the door with E exposes the player to the exact same blast!
+            Vector3 feetNow = harness.Product.ProbePlayer.WorldFeetPosition;
+            long doorX = (long)Math.Floor(feetNow.X);
+            long doorY = (long)Math.Floor(feetNow.Y);
+            long doorZ = (long)Math.Floor(feetNow.Z) - 1;
+            TerrainVoxelAddress doorCell = new(doorX, doorY, doorZ);
+            string doorId = WorldThingsModule.BlockDoorId(doorCell);
+            harness.Call(p =>
+            {
+                p.ProbePlayer.Teleport(doorX + 0.5d, feetNow.Y, doorZ + 1.5d);
+                p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbeEntities.Place(BlockEntityKind.Door, doorCell);
+                p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+            });
+            harness.Update();
+            Check.That(harness.Product.ProbeThings.DoorCount >= 1 && !harness.Product.ProbeThings.IsDoorOpen(doorId),
+                "placed swinging door starts shut on WorldThingsModule / WorldBarriers (#13111)");
+
+            harness.Call(p => p.ProbeBlast.Fire(doorX, doorY + 1, doorZ - 1, radius: 1));
+            harness.Update();
+            harness.Update();
+            Check.Equal(harness.Product.ProbePlayer.Vitals.MaximumHealth, harness.Product.ProbePlayer.Vitals.State.Health,
+                "shut swinging door in WorldBarriers shields player from overworld blast on the other side (#13111)");
+
+            harness.Call(p =>
+            {
+                p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbePlayer.UseFacedNow();
+            });
+            for (int f = 0; f < 45; f++) harness.Update(); // let door swing fully open
+            Check.That(harness.Product.ProbeThings.IsDoorOpen(doorId),
+                "pressing E swings the door open on WorldThingsModule (#13111)");
+
+            harness.Call(p => p.ProbeBlast.Fire(doorX, doorY + 1, doorZ - 1, radius: 1));
+            harness.Update();
+            harness.Update();
+            Check.That(harness.Product.ProbePlayer.Vitals.State.Health < harness.Product.ProbePlayer.Vitals.MaximumHealth,
+                $"opening swinging door exposes player to overworld blast ({harness.Product.ProbePlayer.Vitals.State.Health}/{harness.Product.ProbePlayer.Vitals.MaximumHealth}, #13111)");
+
+            double beaverHpAfter = harness.Call(p =>
+                p.ProbeActors.Roster.TryGet(beaverId, out Rusty.Engine.Entities.Actor? a) ? GameActors.HealthOf(a).Current : 0d);
+            Check.Equal(beaverHpBefore, beaverHpAfter,
+                "non-combat overworld giant beaver right beside blast takes zero damage (#13111)");
+            Check.Equal(Fate.Alive, harness.Product.ProbeActors.Ledger.FateOf(beaverId),
+                "non-combat overworld wildlife remains Alive after stray blast (#13111)");
+            Check.That(harness.Product.ProbeBlast.LastMet.Any(m => m.Who == beaverId && m.Spared),
+                "Blasts marks non-combat wildlife as Spared in BurstMet (#13111)");
+
+            // Verify BlastsOverlay draws cleanly on shared Overlays after a live blast!
+            Overlays overlayCheck = new(harness.Product.ProbeEngine.Graphics);
+            overlayCheck.Are([harness.Product.ProbeCombat.Fighting.CreateBlastsOverlay()]);
+            overlayCheck.Switch("blasts", true);
+            Check.That(overlayCheck.On.Contains("blasts"), "BlastsOverlay registers and toggles under shared Overlays (#13111)");
+            overlayCheck.Draw("overworld", harness.Product.ProbePlayer.WorldEyePosition, 1, fromWithin: true);
+        }
+        finally
+        {
+            harness.Product.ProbeTerrain.MaterialHardnessOverride = originalHardness;
+        }
+    }
+}

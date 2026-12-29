@@ -17,6 +17,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("firearm-ballistics-and-penetration", () => FirearmRuns.BallisticsPenetrationAndEffects()),
     ("firearm-holds-and-bystanders", () => FirearmRuns.HoldsAndBystanderProtection()),
     ("live-strikes-melee-and-stagger", () => FirearmRuns.LiveStrikesMeleeAndStagger()),
+    ("shared-blasts-cover-chains-and-protection", () => BlastRuns.SharedBlastsCoverChainsAndProtection()),
     ("menu-paused-claims", () => MenuAndRadialRuns.PausedMenuClaims(stage.Value)),
     ("menu-radial-and-payloads", () => MenuAndRadialRuns.RadialAndPayloads(stage.Value)),
     ("hotbar-selection-and-bindings", () => HotbarAndPackRuns.SelectionAndBindings(stage.Value)),

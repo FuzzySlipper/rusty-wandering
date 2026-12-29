@@ -363,6 +363,11 @@ internal static class ProductIds
 
     internal const int WorldThingsAppearanceLimit = 0x400;
 
+    /// <summary>Placed chain-ignitable black-powder charges exposed as <c>RustyWorlds.Actors.Breakable</c>s (#13111).</summary>
+    internal const ulong BlastChargeBreakableBase = 0xA_9C00UL;
+
+    internal const ulong BlastChargeBreakableLimit = 0x400UL;
+
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;
 }

@@ -133,18 +133,47 @@ internal readonly record struct CreatureBiteResolution(
     HitDoes DefenderReaction,
     Vector3 PushVector);
 
+/// <summary>Result of evaluating Wandering's blast damage rules for one roster actor reached by <see cref="Blasts"/> (#13111).</summary>
+internal readonly record struct LiveBlastPlan(
+    bool Allowed,
+    bool IsPlayer,
+    int Damage,
+    float Share,
+    string ChargeName,
+    string MissReason,
+    ActorId? By);
+
 /// <summary>
-/// Single product owner of Rusty Worlds' shared melee and combat road in Wandering Years (#13109):
-/// replaces prototype <c>MeleeSwingMachine</c> with <see cref="Doing"/> + <see cref="BlowTimes"/>,
-/// <see cref="Guard"/>, <see cref="HitSteps{TOf}"/>, <see cref="Pressure"/>, <see cref="MeleeCircle"/>,
-/// <see cref="Strikes"/>, <see cref="StrikeLog"/>, and <see cref="BlowsOverlay"/>.
+/// Product-side bridge allowing <see cref="WanderingFighting"/>'s <see cref="IBlastRules"/> to resolve
+/// Wandering's blast targeting, Patch's "only intended deaths" protection (sparing townspeople &amp; non-combat wildlife),
+/// placed/chain-ignitable charges, terrain craters respecting <c>#11289</c> Ancient masonry, and smoke/cues (#13111).
+/// </summary>
+internal interface ILiveBlastSink
+{
+    Charge ResolveCharge(string name);
+    Attack? BuildThrowAttack(float speed, out string? refusal);
+    bool OnThrowReleased(ActorId thrower, Attack attack);
+    bool ShouldSpare(in Burst blast, ActorId met);
+    LiveBlastPlan PlanBlastBlow(in Burst blast, ActorId met, float share);
+    void OnActorBlasted(ActorId met, in LiveBlastPlan plan, in Impact<BlowAt> impact);
+    void CollectBreakables(string place, Vector3 near, float radius, List<Breakable> into);
+    bool TryStrikeBreakable(ActorId striker, Breakable thing);
+    SetsOff? OnBreakableReached(in Burst blast, in Breakable thing, float share);
+    void OnBlastWentOff(in Burst blast, ReadOnlySpan<BurstMet> met);
+}
+
+/// <summary>
+/// Single product owner of Rusty Worlds' shared melee, blast, and combat road in Wandering Years (#13109, #13111):
+/// owns <see cref="Doing"/> + <see cref="BlowTimes"/>, <see cref="Guard"/>, <see cref="HitSteps{TOf}"/>,
+/// <see cref="Pressure"/>, <see cref="MeleeCircle"/>, <see cref="Strikes"/>, <see cref="Blasts"/>,
+/// <see cref="StrikeLog"/>, <see cref="BlowsOverlay"/>, and <see cref="BlastsOverlay"/>.
 /// <para>
-/// Both melee swings and <c>#12145</c> physical <see cref="BallisticsModule"/> impacts flow through
-/// the same <see cref="HitSteps{TOf}"/> and <see cref="StrikeLog"/> while preserving Patch's
-/// "only intended deaths" rule (<c>GameActors.Harm</c> stays the sole health mutator).
+/// Melee swings, <c>#12145</c> physical <see cref="BallisticsModule"/> impacts, and <c>#13111</c> black-powder
+/// <see cref="Blasts"/> all flow through the same <see cref="HitSteps{TOf}"/> and <see cref="StrikeLog"/> while
+/// preserving Patch's "only intended deaths" rule (<c>GameActors.Harm</c> stays the sole health mutator).
 /// </para>
 /// </summary>
-internal sealed class WanderingFighting : IStrikeRules
+internal sealed class WanderingFighting : IStrikeRules, IBlastRules
 {
     // --- Guard tuning (named constants) ---
     internal const float MaxGuardBreath = 100f;
@@ -171,7 +200,9 @@ internal sealed class WanderingFighting : IStrikeRules
     internal const float HeavyPushThresholdMetres = 1.0f;
     internal const float PlayerKnockbackImpulsePerMetre = 2.6f;
     internal const float MaxPlayerKnockbackSpeed = 2.8f;
+    internal const float MaxBlastPlayerKnockbackSpeed = 6.5f;
     internal const float OverlayReachMetres = 32f;
+    internal const string ThrowChargeDeed = "throw-charge";
     private const float DefaultAttackStartHeightShare = 1.62f / 1.80f;
     private const float DegreesToRadians = MathF.PI / 180f;
     private const float MinimumHalfArcRadians = 0.05f;
@@ -229,17 +260,23 @@ internal sealed class WanderingFighting : IStrikeRules
     private readonly Dictionary<int, Doing> creatureDoings = [];
     private readonly Dictionary<int, Threat> creatureThreats = [];
     private readonly Dictionary<ActorId, LiveBlowPlan> pendingStrikePlans = [];
+    private readonly Dictionary<ActorId, LiveBlastPlan> pendingBlastPlans = [];
     private readonly List<Coming> comingBuffer = [];
 
     private Barriers? boundBarriers;
     private Strikes? strikes;
+    private Blasts? blasts;
     private BlowsOverlay? blowsOverlay;
+    private Blasts? blastsOverlayOwner;
+    private BlastsOverlay? blastsOverlay;
 
     private WeaponDefinition equipped = WeaponCatalog.Blade;
     private WeaponDefinition activeSwingWeapon = WeaponCatalog.Blade;
     private Vector3 activeSwingAim = -Vector3.UnitZ;
     private ActorId? activeSwingTarget;
     private float? activeSwingReachOverride;
+    private bool activeSwingIsThrow;
+    private float activeThrowSpeed;
     private bool strikesOwnsActiveSwing;
     private int struckActorsThisSwing;
     private int swingCount;
@@ -285,8 +322,14 @@ internal sealed class WanderingFighting : IStrikeRules
     /// <summary>Optional live product bridge resolving roster targets, bystander rules, breakables, and post-hit cues for <see cref="Strikes"/> (#13109).</summary>
     internal ILiveMeleeSink? LiveMelee { get; set; }
 
+    /// <summary>Optional live product bridge resolving black-powder blasts, throwing, chain ignition, and protection rules for <see cref="Blasts"/> (#13111).</summary>
+    internal ILiveBlastSink? LiveBlastsSink { get; set; }
+
     /// <summary>True when the active swing was started via <see cref="Strikes.Begin"/> and is owned/resolved by <see cref="Strikes"/>.</summary>
     internal bool StrikesOwnsActiveSwing => strikesOwnsActiveSwing;
+
+    /// <summary>True while the active <see cref="Strikes"/> action is throwing a powder charge (#13111).</summary>
+    internal bool IsThrowing => activeSwingIsThrow && Busy;
 
     /// <summary>Equipped player weapon definition (replaces <c>MeleeSwingMachine.Equipped</c>).</summary>
     internal WeaponDefinition Equipped => equipped;
@@ -368,6 +411,16 @@ internal sealed class WanderingFighting : IStrikeRules
         }
     }
 
+    /// <summary>Live <see cref="RustyWorlds.Actors.Blasts"/> instance paired with <see cref="LiveStrikes"/> (#13111).</summary>
+    internal Blasts? LiveBlasts
+    {
+        get
+        {
+            EnsureStrikesBound();
+            return blasts;
+        }
+    }
+
     /// <summary>Creates a lazy <see cref="IOverlay"/> named <c>"blows"</c> wrapping shared <see cref="BlowsOverlay"/> (#13109).</summary>
     internal IOverlay CreateOverlay() => new Overlay(
         "blows",
@@ -379,6 +432,59 @@ internal sealed class WanderingFighting : IStrikeRules
             blowsOverlay ??= new BlowsOverlay(log, liveRoster, OverlayReachMetres);
             ((IOverlay)blowsOverlay).Draw(on);
         });
+
+    /// <summary>Creates a lazy <see cref="IOverlay"/> named <c>"blasts"</c> wrapping shared <see cref="BlastsOverlay"/> (#13111).</summary>
+    internal IOverlay CreateBlastsOverlay() => new Overlay(
+        "blasts",
+        "Recent powder blasts, cover rays, reach rings, and burning fuses (RustyWorlds BlastsOverlay).",
+        on =>
+        {
+            Roster? liveRoster = getRoster?.Invoke();
+            Blasts? liveBlasts = LiveBlasts;
+            if (liveRoster is null || liveBlasts is null) return;
+            if (blastsOverlay is null || !ReferenceEquals(blastsOverlayOwner, liveBlasts))
+            {
+                blastsOverlayOwner = liveBlasts;
+                blastsOverlay = new BlastsOverlay(liveBlasts, liveRoster, OverlayReachMetres);
+            }
+            ((IOverlay)blastsOverlay).Draw(on);
+        });
+
+    /// <summary>Begins a thrown powder charge through live <see cref="Strikes"/> + <see cref="Blasts"/> (#13111).</summary>
+    internal bool BeginThrow(Vector3 aim, float speed)
+    {
+        EnsureStrikesBound();
+        if (Busy || strikes is null || blasts is null || LiveBlastsSink is null) return false;
+        if (playerId is not ActorId pid || !TryGetRosterActor(pid, out _)) return false;
+
+        activeSwingAim = aim.LengthSquared() > 1e-6f ? Vector3.Normalize(aim) : -Vector3.UnitZ;
+        activeSwingTarget = null;
+        activeSwingReachOverride = null;
+        activeSwingIsThrow = true;
+        activeThrowSpeed = MathF.Max(1f, speed);
+        pendingStrikePlans.Clear();
+        struckActorsThisSwing = 0;
+        hitAnyThisSwing = false;
+
+        if (!strikes.Begin(pid, ThrowChargeDeed, activeSwingAim))
+        {
+            activeSwingIsThrow = false;
+            return false;
+        }
+        playerGuard.Swings();
+        strikesOwnsActiveSwing = true;
+        return true;
+    }
+
+    /// <summary>Converts a Worlds knockback displacement vector (metres) into a bounded planar player velocity impulse.</summary>
+    internal static Vector3 ComputePlayerKnockbackImpulse(Vector3 moveMetres, float maxSpeed = MaxPlayerKnockbackSpeed)
+    {
+        Vector3 planar = new(moveMetres.X, 0f, moveMetres.Z);
+        float len = planar.Length();
+        if (len <= 1e-4f) return Vector3.Zero;
+        float speed = MathF.Min(maxSpeed, len * PlayerKnockbackImpulsePerMetre);
+        return (planar / len) * speed;
+    }
 
     /// <summary>Selects a weapon when idle (returns false if busy or unknown).</summary>
     internal bool Select(string weaponId)
@@ -417,6 +523,7 @@ internal sealed class WanderingFighting : IStrikeRules
         activeSwingAim = aim is Vector3 dir && dir.LengthSquared() > 1e-6f ? Vector3.Normalize(dir) : -Vector3.UnitZ;
         activeSwingTarget = targetActor;
         activeSwingReachOverride = reachOverride;
+        activeSwingIsThrow = false;
         pendingStrikePlans.Clear();
         struckActorsThisSwing = 0;
         hitAnyThisSwing = false;
@@ -466,8 +573,10 @@ internal sealed class WanderingFighting : IStrikeRules
         strikesOwnsActiveSwing = false;
         activeSwingTarget = null;
         activeSwingReachOverride = null;
+        activeSwingIsThrow = false;
         struckActorsThisSwing = 0;
         pendingStrikePlans.Clear();
+        pendingBlastPlans.Clear();
         hitAnyThisSwing = false;
         activeSwingWeapon = equipped;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
@@ -522,6 +631,7 @@ internal sealed class WanderingFighting : IStrikeRules
             strikesOwnsActiveSwing = false;
             activeSwingTarget = null;
             activeSwingReachOverride = null;
+            activeSwingIsThrow = false;
             pendingStrikePlans.Clear();
             hitAnyThisSwing = false;
         }
@@ -556,6 +666,7 @@ internal sealed class WanderingFighting : IStrikeRules
                 strikesOwnsActiveSwing = false;
                 activeSwingTarget = null;
                 activeSwingReachOverride = null;
+                activeSwingIsThrow = false;
                 pendingStrikePlans.Clear();
             }
         }
@@ -1067,8 +1178,18 @@ internal sealed class WanderingFighting : IStrikeRules
         Barriers? live = getBarriers();
         if (liveRoster is null || liveHarm is null || live is null || ReferenceEquals(live, boundBarriers)) return;
 
+        LitState[]? carriedLit = blasts is Blasts previousBlasts && previousBlasts.Lit.Length > 0
+            ? previousBlasts.Save()
+            : null;
         boundBarriers = live;
         strikes = new Strikes(ledger, liveRoster, liveHarm, live, this) { Log = log };
+        blasts = new Blasts(strikes, this);
+        blastsOverlayOwner = null;
+        blastsOverlay = null;
+        if (carriedLit is { Length: > 0 } && LiveBlastsSink is ILiveBlastSink blastSink)
+        {
+            blasts.Restore(carriedLit, blastSink.ResolveCharge);
+        }
     }
 
     private void RecordLogEntry(
@@ -1168,6 +1289,13 @@ internal sealed class WanderingFighting : IStrikeRules
                     in plan,
                     in hit);
             }
+            else if (pendingBlastPlans.Remove(met, out LiveBlastPlan blastPlan)
+                && !hit.Spared
+                && hit.Turned < 1f
+                && hit.Lost > 0d)
+            {
+                LiveBlastsSink?.OnActorBlasted(met, in blastPlan, in hit);
+            }
         });
         return built;
     }
@@ -1183,6 +1311,12 @@ internal sealed class WanderingFighting : IStrikeRules
     public Attack? AttackOf(ActorId who, Actor actor, string deed, out string? refusal)
     {
         refusal = null;
+        if (string.Equals(deed, ThrowChargeDeed, StringComparison.OrdinalIgnoreCase)
+            && LiveBlastsSink is ILiveBlastSink blastSink)
+        {
+            return blastSink.BuildThrowAttack(activeThrowSpeed, out refusal);
+        }
+
         WeaponDefinition? def = string.Equals(activeSwingWeapon.Id, deed, StringComparison.OrdinalIgnoreCase)
             ? activeSwingWeapon
             : WeaponCatalog.Find(deed);
@@ -1210,6 +1344,11 @@ internal sealed class WanderingFighting : IStrikeRules
             Heavy = def.KnockbackMetres >= HeavyPushThresholdMetres,
         };
     }
+
+    public bool LetsGo(ActorId who, Actor actor, Attack attack) =>
+        attack.Throws is not null && LiveBlastsSink is ILiveBlastSink blastSink
+            ? blastSink.OnThrowReleased(who, attack)
+            : true;
 
     public Blow? BlowOf(ActorId who, Attack attack, ActorId met, out string? why)
     {
@@ -1244,19 +1383,60 @@ internal sealed class WanderingFighting : IStrikeRules
         || (LiveMelee?.ShouldSpare(who, met, activeSwingWeapon, activeSwingAim, struckActorsThisSwing) ?? false);
 
     public ReelValues ReelsOf(ActorId who, Actor actor) =>
-        LiveMelee?.ReelsFor(who, actor)
-        ?? (who == playerId ? PlayerReels : DefaultCreatureReels);
+        who == playerId
+            ? PlayerReels
+            : LiveMelee?.ReelsFor(who, actor) ?? DefaultCreatureReels;
 
-    public void Breakables(string place, Vector3 near, float radius, List<Breakable> into) =>
+    public void Breakables(string place, Vector3 near, float radius, List<Breakable> into)
+    {
         LiveMelee?.CollectBreakables(place, near, radius, into);
+        LiveBlastsSink?.CollectBreakables(place, near, radius, into);
+    }
 
     public void Struck(ActorId who, Attack attack, Breakable thing)
     {
         hitAnyThisSwing = true;
+        if (LiveBlastsSink?.TryStrikeBreakable(who, thing) == true) return;
         LiveMelee?.OnBreakableStruck(who, ResolveWeaponForDeed(attack.Name), thing);
     }
 
     public PressureValues? PressureOn(ActorId who, Actor actor) => null;
+
+    // --- IBlastRules (backing live RustyWorlds.Actors.Blasts, #13111) ---
+    Blow? IBlastRules.BlowOf(in Burst blast, ActorId met, float share, out string? why)
+    {
+        why = null;
+        if (LiveBlastsSink is not ILiveBlastSink sink) return null;
+        LiveBlastPlan plan = sink.PlanBlastBlow(in blast, met, share);
+        if (!plan.Allowed || plan.Damage <= 0)
+        {
+            why = string.IsNullOrEmpty(plan.MissReason) ? "spared" : plan.MissReason;
+            return null;
+        }
+        pendingBlastPlans[met] = plan;
+        return new Blow(plan.Damage, blast.Of.Name, blast.By ?? ActorId.Nobody);
+    }
+
+    bool IBlastRules.Spares(in Burst blast, ActorId met) =>
+        LiveBlastsSink?.ShouldSpare(in blast, met) ?? true;
+
+    SetsOff? IBlastRules.Reached(in Burst blast, in Breakable thing, float share)
+    {
+        if (LiveBlastsSink is ILiveBlastSink sink)
+        {
+            SetsOff? chain = sink.OnBreakableReached(in blast, in thing, share);
+            if (chain is not null) return chain;
+        }
+        if (share > 0f)
+            LiveMelee?.OnBreakableStruck(blast.By ?? ActorId.Nobody, WeaponCatalog.Hatchet, thing);
+        return null;
+    }
+
+    void IBlastRules.WentOff(in Burst blast, ReadOnlySpan<BurstMet> met)
+    {
+        pendingBlastPlans.Clear();
+        LiveBlastsSink?.OnBlastWentOff(in blast, met);
+    }
 
     /// <summary>Per-exchange payload carried through <see cref="HitSteps{TOf}"/>.</summary>
     internal sealed class CombatExchange(

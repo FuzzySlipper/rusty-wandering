@@ -390,7 +390,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             getBarriers: () => worldBuilt && actors.Started ? worldBarriers.Current : null,
             nameOfActor: id => id == actors.Player ? "player" : actors.Ledger.OriginOf(id).Name,
             playerId: actors.Player);
-        PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures);
+        PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures)
+        {
+            GatherExtraTargets = blast.GatherPlacedChargeTargets,
+        };
+        blast.BindFighting(fighting, actors, player, creatures);
         combat = new CombatModule(context.Engine, context.Content, player, creatures,
             playerStrike, frame, cues,
             store, terrain.SaveIdentity,
@@ -500,6 +504,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatures.FilterSeeingBySmoke = powderSmoke.FilterSeeingBySmoke;
         creatures.SmokeBlocksSight = powderSmoke.BlocksSight;
         blast.ChargeDetonated += powderSmoke.FireOverworldCharge;
+        dungeons.BlastBeforeCarve += (space, point, normal, radius) =>
+            blast.DetonateSeparateSpace(actors.PlaceOf(space), point, normal, radius, actors.Player);
         dungeons.BlastDetonated += (session, pos, radius, voxelSize, bounds) =>
         {
             powderSmoke.FireSeparateSpaceCharge(session, pos, radius, voxelSize, bounds);
@@ -747,6 +753,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private void OnSeparateSpaceClosing(SpatialSession session)
     {
         worldThings?.ClearSeparateSpaceThings();
+        blast?.ClearSeparateSpaceCharges();
         ballistics?.CancelSession(session);
         powderSmoke?.CancelSessionPendingShots(session);
         indoorSmoke.DisposeSessionPlaces(session);
@@ -808,6 +815,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             creatures.LabelsOverlay,
             worldThings.CreateOverlay(),
             combat.Fighting.CreateOverlay(),
+            combat.Fighting.CreateBlastsOverlay(),
             new Overlay(
                 "debug.rooms",
                 "Labels and zone outlines inside artificial debug testing rooms.",

@@ -1997,6 +1997,9 @@ internal sealed partial class DungeonModule : IProductModule
     /// <summary>The largest dungeon blast, in metres of radius.</summary>
     private const float MaximumBlastRadiusMetres = 8f;
 
+    /// <summary>Raised before a dungeon blast carves rock so shared <see cref="RustyWorlds.Actors.Blasts"/> evaluates intact cover walls first (#13111).</summary>
+    internal event Action<Creatures.CreatureSpace, Vector3, Vector3, float>? BlastBeforeCarve;
+
     /// <summary>Raised when a separate-space dungeon blast detonates so smoke routes into <c>engine.Smoke</c> (#12436).</summary>
     internal event Action<SpatialSession, Vector3, float, double, (Vector3 Min, Vector3 Max)>? BlastDetonated;
 
@@ -2028,6 +2031,9 @@ internal sealed partial class DungeonModule : IProductModule
         }
 
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        Vector3 surfaceNormal = hit.Normal.LengthSquared() > 1e-6f ? Vector3.Normalize(hit.Normal) : Vector3.UnitY;
+        if (CreatureSpace is Creatures.CreatureSpace activeSpace)
+            BlastBeforeCarve?.Invoke(activeSpace, hit.Point, surfaceNormal, radius);
         // Gate the density sphere through shared material hardness admission (#11289 R11289-1).
         DungeonBrushAdmission.BrushResult result = DungeonBrushAdmission.ApplyBlast(
             engine, space.Session, space.Layout, hit.Point, radius, TerrainEditStrength.Blast, BlastBrushMaterial);

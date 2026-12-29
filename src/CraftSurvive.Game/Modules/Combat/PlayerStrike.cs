@@ -60,6 +60,9 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
     /// <summary>Callback invoked when live <see cref="Strikes"/> resolves a melee hit, miss, or breakable cut (#13109).</summary>
     internal Action<StrikeResult>? OnLiveStrikeResult { get; set; }
 
+    /// <summary>Optional hook appending non-actor blast/powder targets to swept ballistic gathering (#13111).</summary>
+    internal Action<StrikeReach, List<StrikeTarget>>? GatherExtraTargets { get; set; }
+
     // --- ILiveMeleeSink (backing WanderingFighting's live RustyWorlds.Actors.Strikes) ---
 
     bool ILiveMeleeSink.ShouldSpare(ActorId striker, ActorId met, WeaponDefinition weapon, Vector3 aim, int struckSoFar)
@@ -176,6 +179,8 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         breakableScratch.Clear();
         liveBreakables.Clear();
         if (things is not IRosterBreakables breakables) return;
+        string playerPlace = actors.PlayerSpace is Modules.Creatures.CreatureSpace space ? actors.PlaceOf(space) : GameActors.Land;
+        if (!string.Equals(place, playerPlace, StringComparison.Ordinal)) return;
         breakables.CollectBreakables(player.WorldFeetPosition, breakableScratch);
         for (int i = 0; i < breakableScratch.Count; i++)
         {
@@ -338,6 +343,7 @@ internal sealed class PlayerStrike(PlayerController player, ulong seed, GameActo
         }
 
         things.InReach(reach, into);
+        GatherExtraTargets?.Invoke(reach, into);
     }
 
     /// <summary>Applies one physical musket ball or pellet impact to <paramref name="target"/> using Wandering's shared attack roll &amp; damage rules (#12145).</summary>

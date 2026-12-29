@@ -522,7 +522,7 @@ internal sealed class CombatModule : IProductModule
             }
 
             // R12727-5: once a pickaxe swing strikes a creature or breakable, suppress terrain excavation for the rest of this swing's active window.
-            if (fighting.HitAnyThisSwing)
+            if (fighting.HitAnyThisSwing || fighting.IsThrowing)
             {
                 dugThisSwing = true;
             }

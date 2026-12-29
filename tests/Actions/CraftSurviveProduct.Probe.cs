@@ -27,6 +27,8 @@ public sealed partial class CraftSurviveProduct
 
     internal CombatModule ProbeCombat => combat;
 
+    internal Modules.Manipulation.BlastModule ProbeBlast => blast;
+
     internal CreatureModule ProbeCreatures => creatures;
 
     internal Modules.Wildlife.WildlifeModule ProbeWildlife => wildlife;
@@ -48,6 +50,12 @@ public sealed partial class CraftSurviveProduct
     internal TerrainWorld ProbeTerrain => terrain;
 
     internal WorldThingsModule ProbeThings => worldThings;
+
+    internal Modules.Manipulation.BlockEntityIndex ProbeEntities => entities;
+
+    internal WorldBarriers ProbeBarriers => worldBarriers;
+
+    internal PowderSmokeModule ProbePowderSmoke => powderSmoke;
 
     internal ProductStore ProbeStore => store;
 

@@ -211,7 +211,7 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
             }
         }
         if (pushDist > LeastPushMetres && !Rooted(target) && !OffFloor(target))
-            target.Position = MoveBody(target, target.Position + pushVec, pushDist, PushSeconds);
+            target.Position = MoveBody(target, target.Position + pushVec, pushDist, PushSeconds, forcedPush: true);
 
         return string.Create(CultureInfo.InvariantCulture,
             $"hit {name} for {damage}{(critical ? "!" : "")} ({target.HealthLeft}/{target.MostHealth})");
@@ -333,7 +333,7 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
         // It is pushed the way the weapon went, as far as the walls let it, unless it is rooted, hangs or climbs.
         Vector2 push = new(blow.Aim.X, blow.Aim.Z);
         if (blow.Weapon.KnockbackMetres > LeastPushMetres && push != Vector2.Zero && !Rooted(target) && !OffFloor(target))
-            target.Position = MoveBody(target, target.Position + (Vector2.Normalize(push) * blow.Weapon.KnockbackMetres), blow.Weapon.KnockbackMetres, PushSeconds);
+            target.Position = MoveBody(target, target.Position + (Vector2.Normalize(push) * blow.Weapon.KnockbackMetres), blow.Weapon.KnockbackMetres, PushSeconds, forcedPush: true);
 
         return new StrikeTaken(true, false, string.Create(CultureInfo.InvariantCulture,
             $"hit {name} for {outcome.Damage}{(outcome.Critical ? "!" : "")} ({target.HealthLeft}/{target.MostHealth})"));
