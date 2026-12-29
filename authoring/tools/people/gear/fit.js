@@ -6,6 +6,7 @@ import { harness } from "./straps.js";
 import { capelet } from "./capelet.js";
 import { exportGrooming } from "./groom.js";
 import { exportHats } from "./hats.js";
+import { winterHat } from "./children.js";
 const json = (path) => JSON.parse(readFileSync(path));
 function headwear(rig, item, face, spec) {
   const g = item.shape,
@@ -83,6 +84,7 @@ export async function fit(people, source, outfits, dest, filter) {
   const paths = new Map(json(join(folder, "index.json")).pieces.map((p) => [p.id, join(folder, p.file)]));
   const take = (id, tint) => asset(paths.get(id), tint);
   mkdirSync(dest, { recursive: true });
+  if (plan.winterHat) await winterHat(dirname(source), join(people, "fitted"), outfits, dest, plan.winterHat);
   if (plan.grooming) exportGrooming(plan.grooming, dirname(source), join(outfits, "groom"), filter);
   for (const [id, spec] of Object.entries({ ...plan.headwear, ...plan.neckwear })) {
     if (filter.length && !filter.includes(id)) continue;

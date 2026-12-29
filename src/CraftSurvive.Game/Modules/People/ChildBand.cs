@@ -27,7 +27,7 @@ internal sealed record ChildBand(string Id, int HeightCm, float WalkSpeed, doubl
 
 /// <summary>Each settled collar is specific to the child's neck and bind pose.
 /// Vary the dye and eye paint independently without borrowing adult meshes.</summary>
-internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts)
+internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts, FittedCut Winter)
 {
     private static readonly Color Original = new(1, 1, 1, 1);
     private static readonly FittedDye[] Dyes =
@@ -38,10 +38,20 @@ internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts
         new("rose", Original, new Color(1.12f, 0.57f, 0.71f, 1), Original),
     ];
 
-    internal static ChildFit Read(string id, string source, string band, float eyes, string[] hair, string[] cuts) => new(
+    internal static ChildFit Read(string id, string source, string band, float eyes, string[] hair, string[] cuts,
+        string winterStyle, string swatch, string cap, string scarf) => new(
         source, new(id, eyes, $"{id}-town.glb", $"{id}-portrait.glb", band, hair, ["none"], Original, null, null),
         [.. cuts.Select((cut, i) => new FittedCut(cut, $"{id}-{(i == 0 ? "clothes" : cut)}.glb",
-            [ChildBand.Role], Dyes, null, null, []))]);
+            [ChildBand.Role], Dyes, null, null, []))],
+        new(winterStyle, $"{id}-winter.glb", [ChildBand.Role],
+            [new(swatch, Original, Original, Original)], null, null, [new(cap, cap, null, scarf, null)]));
+
+    // The colours are painted into the wool and trim. Keep the same
+    // resident and haircut, but use the locks pressed under the cap.
+    internal FittedLook BundleUp(FittedLook everyday) => everyday with
+    {
+        Cut = Winter, Dye = Winter.Dyes[0], Kit = Winter.Kits[0], Headwear = HatFit.Blocked,
+    };
 
     private static ChildFit[] Options(IEnumerable<FittedFrame> frames, PersonRecord child) =>
         [.. frames.Where(f => f.Gender == child.Gender).SelectMany(f => f.Children)

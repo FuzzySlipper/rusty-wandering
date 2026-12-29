@@ -98,6 +98,13 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             weights[id] = pool.GetProperty("weight").GetDouble();
             foreach (string face in Names(pool, "faces")) poolByFace[face] = id;
         }
+        ChildFit Child(JsonElement child)
+        {
+            var winter = child.GetProperty("winter");
+            return ChildFit.Read(Text(child, "id"), Text(child, "source"), Text(child, "band"),
+                child.GetProperty("eyes").GetSingle(), Names(child, "hair"), Names(child, "cuts"),
+                Text(winter, "style"), Text(winter, "swatch"), Text(winter, "hat"), Text(winter, "scarf"));
+        }
         FittedFace Head(JsonElement face)
         {
             string id = Text(face, "id");
@@ -122,9 +129,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                     n => new SignatureFit(Text(n, "notable"), Head(n), Text(n, "cut"), Text(n, "dye"),
                         Optional(n, "kit"), Optional(n, "glasses"), Text(n, "build"), n.GetProperty("heightCm").GetInt32())))
             {
-                Children = [.. frame.GetProperty("children").EnumerateArray().Select(c =>
-                    ChildFit.Read(Text(c, "id"), Text(c, "source"), Text(c, "band"), c.GetProperty("eyes").GetSingle(),
-                        Names(c, "hair"), Names(c, "cuts")))]
+                Children = [.. frame.GetProperty("children").EnumerateArray().Select(Child)]
             })];
     }
 

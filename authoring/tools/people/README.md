@@ -179,6 +179,33 @@ the person to the fitted pieces. With a town conversation open, run
 in the portrait camera. This leaves the keeper, text and trade unchanged.
 Use `craft.people.fit portrait off` or close the conversation to clear it.
 
+#### Winter fittings
+
+In a standing town use `craft.people.fit winter town` or
+`craft.people.fit winter <child-id>`. The preview keeps the assigned
+head, eyes, hairstyle and height. It swaps the clothes, presses a copy
+of the hair under the cap and adds a scarf. The same pieces appear in the
+portrait. Use `craft.people.fit seed town` to restore the seeded wardrobe.
+This is a manual trial, independent of weather and shelter schedules.
+
+The additional outfits live under `child-winter` in the same tailoring
+folder. Extract its `Preparation.zip` to a clean directory and run
+`bash bake.sh /absolute/game /absolute/asset-studio child-6-8-sunita-winter`
+to settle and paint one recipe. Copy the dressed GLB from `ready/` into
+`child-winter/`. From the project root, run
+
+```sh
+node authoring/tools/people/age-study/winter.mjs /absolute/asset-studio /absolute/output child-6-8-sunita
+```
+
+Omit the last argument to split every fitting. The exporter reads the
+child's existing portrait, town walk and both hair meshes. Copy the coat,
+`gear/` and `groom/` pieces from the output into `content/game/people/fitted/`
+after inspecting the cuffs, hem, boots, scarf and both hat fits. The
+`winter` entry in each child row of `wardrobe.json` uses the style, swatch,
+hat and scarf in `child-winter/study.json`. The swatch names a painted
+colourway. No additional dye is applied to the patterned coat.
+
 #### Ages 6–8
 
 The four `skull-study` recipes use the optional `youngFace` pass after the

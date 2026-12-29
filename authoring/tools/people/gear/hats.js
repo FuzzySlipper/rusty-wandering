@@ -16,7 +16,7 @@ const rgb = (hex) => new Color(hex).getRGB(new Color(), "srgb").toArray();
 
 // Use the painted source before either light copy. The same block then
 // sits on the same crown in town and in dialogue.
-function measure(source) {
+export function measure(source) {
   const { doc } = source;
   const node = doc.nodes.find((n) => n.name === "Character");
   const face = doc.meshes[node.mesh].primitives[0];
@@ -156,7 +156,7 @@ function plume(rig, skull, spec, ribbon) {
   };
 }
 
-async function hat(rig, skull, spec, locks) {
+export async function hat(rig, skull, spec, locks) {
   const parts = locks
     ? bonnet(skull, locks, spec)
     : winterStyle(spec)

@@ -55,6 +55,21 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         }
     }
 
+    // A wardrobe preview only. No household, daily schedule or save changes.
+    internal int PreviewWinter(FittedFrame[] frames, PersonId? subject = null)
+    {
+        var fits = frames.SelectMany(frame => frame.Children).ToDictionary(child => child.Face.Id);
+        int count = 0;
+        foreach (var (id, look) in Assigned)
+        {
+            if (subject.HasValue && id != subject.Value) continue;
+            if (!fits.TryGetValue(look.Face.Id, out var fit)) continue;
+            Assigned[id] = fit.BundleUp(look);
+            count++;
+        }
+        return count;
+    }
+
     // ResolveServiceKeeper has a role-based fallback. Only use it for actual counters,
     // otherwise an ID or a typo could silently dress the first shopkeeper in town.
     internal static PersonRecord? FindTarget(TownRoster roster, string query,

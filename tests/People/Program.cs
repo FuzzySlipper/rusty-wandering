@@ -2826,7 +2826,12 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
                 var head = option.Face;
                 Check.That(head.Hair.Distinct().Count() >= 2 && option.Cuts.Select(c => c.Id).Distinct().Count() >= 2,
                     "each child's head can change both outfit and hair");
+                var winter = option.Winter;
+                var kit = winter.Kits.Single();
+                Check.That(kit.Hat != null && kit.Neck != null, "winter gear includes a fitted cap and scarf");
                 string[] pieces = [head.Town, head.Portrait, head.Id + ".clips.glb",
+                    winter.Mesh, $"gear/{head.Id}-{kit.Hat}.glb", $"gear/{head.Id}-{kit.Neck}.glb",
+                    .. head.Hair.Select(style => $"groom/{head.Id}-{style}-hat.glb"),
                     .. option.Cuts.Select(c => c.Mesh), .. head.Hair.Select(style => $"groom/{head.Id}-{style}.glb")];
                 foreach (string file in pieces)
                     Check.That(files.ContainsKey(FittedWardrobe.Root + file), "child piece staged: " + file);
@@ -2882,6 +2887,30 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             engine.Graphics.PublishSnapshot(portrait);
             portraitView.AfterAppearanceSnapshot(presence, 0.1);
         }
+        var firstChild = localChildren[0];
+        Check.Equal(0, presence.Fittings.PreviewWinter(frames, innKeeper.Id), "no child cuts on adults");
+        Check.Equal(1, presence.Fittings.PreviewWinter(frames, firstChild.Id), "preview just one child");
+        Check.That(localChildren.Skip(1).All(c => presence.FittedFor(c.Id) == mainCast[c.Id]),
+            "one winter fitting leaves the rest of town alone");
+        Check.Equal(localChildren.Length, presence.Fittings.PreviewWinter(frames), "all three bands have winter clothes");
+        foreach (var child in localChildren)
+        {
+            var normal = mainCast[child.Id];
+            var warm = presence.FittedFor(child.Id)!;
+            Check.That(warm.Face == normal.Face && warm.Body == normal.Body && warm.Hair == normal.Hair &&
+                warm.EyeColour == normal.EyeColour && warm.Headwear == HatFit.Blocked &&
+                warm.Cut != normal.Cut && warm.HairMesh != normal.HairMesh,
+                "bundle up without changing the child or flattening the everyday hair");
+            portraitView.Show(presence, child, isTalking: true, mainCamera);
+            Check.Equal($"fitted:{warm.Key}:talk", portraitView.Readout, "winter portrait uses the same child fit");
+            var dressed = portraitView.Facts();
+            Check.Equal(6, dressed.Length, "head, pressed hair, clothes, cap, scarf and portrait backdrop");
+            engine.Graphics.PublishSnapshot(dressed);
+            portraitView.AfterAppearanceSnapshot(presence, 0.1);
+        }
+        Check.That(adultCast.All(entry => presence.FittedFor(entry.Key) == entry.Value), "winter trial preserves adult fittings");
+        presence.Fittings.Cast(portRoster, wardrobeFrames, reset: true);
+        Check.That(localChildren.All(c => presence.FittedFor(c.Id) == mainCast[c.Id]), "seed restores the everyday cast");
         var keeperFit = presence.FittedFor(innKeeper.Id)!;
         Check.That(keeperFit.Body == frames.Single(f => f.Id == keeperFit.Frame).Bodies.Pick(innKeeper.RecipeSeed, portRoster.Kind),
             "the regular Port Lee keeper gets a stable body from the urban mix");

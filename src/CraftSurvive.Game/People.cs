@@ -67,6 +67,15 @@ public sealed partial class CraftSurviveProduct
         if (townPresence?.Site is not TownSite site) return "No town stands near.";
         TownRoster roster = townPeople?.ActiveSite == site && townPeople.ActiveRoster is TownRoster current
             ? current : ResolvePeople(site);
+        if (recipe == "winter")
+        {
+            if (target == "town")
+                return $"winter clothes on {fittings.PreviewWinter(fittedFrames.Value)} children in {site.Key}";
+            var child = roster.FindByQuery(target);
+            if (child is null || fittings.PreviewWinter(fittedFrames.Value, child.Id) == 0)
+                return "Choose a fitted child or town for the winter preview.";
+            return $"winter {child.FullName} {fittings.Assigned[child.Id].Key}";
+        }
         if (recipe == "seed" && target == "town")
         {
             fittings.Cast(roster, fittedFrames, reset: true);
