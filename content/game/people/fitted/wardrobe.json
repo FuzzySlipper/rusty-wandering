@@ -3,7 +3,7 @@
     {
       "id": "m_med_nrw",
       "gender": "male",
-      "blockedHats": ["bowler-felt", "stovepipe-hat", "slouch-felt", "wide-brim-preacher", "mariner-cap", "forage-kepi"],
+      "blockedHats": ["bowler-felt", "stovepipe-hat", "slouch-felt", "wide-brim-preacher", "mariner-cap", "forage-kepi", "knit-watchcap", "fur-cap", "coonskin-cap"],
       "bonnets": [],
       "faces": [
         {
@@ -624,7 +624,7 @@
     {
       "id": "f_med_nrw",
       "gender": "female",
-      "blockedHats": ["ladies-riding-hat", "straw-sunhat"],
+      "blockedHats": ["ladies-riding-hat", "straw-sunhat", "knit-watchcap", "fur-cap", "coonskin-cap"],
       "bonnets": ["poke-bonnet", "sun-bonnet"],
       "faces": [
         {

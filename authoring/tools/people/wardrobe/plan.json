@@ -1,6 +1,10 @@
 {
   "portraits": {
     "proofs": [
+      ["Winter hats","parahuman-work/metahuman-tailoring/fitted-winter/Winter.png"],
+      ["Cold afternoon","parahuman-work/metahuman-tailoring/fitted-winter/Cold.png"],
+      ["Winter portraits","parahuman-work/metahuman-tailoring/fitted-winter/Portraits.png"],
+      ["Winter hats in motion","parahuman-work/metahuman-tailoring/fitted-winter/Walking.mp4"],
       ["Buns and braids","parahuman-work/metahuman-tailoring/fitted-bonnets/Bonnets.png"],
       ["Bonnets in dialogue","parahuman-work/metahuman-tailoring/fitted-bonnets/Portraits.png"],
       ["Peaked caps","parahuman-work/metahuman-tailoring/fitted-bonnets/Caps.png"],

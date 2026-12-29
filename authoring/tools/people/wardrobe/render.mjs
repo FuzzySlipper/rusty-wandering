@@ -104,11 +104,11 @@ async function browserFor(options) {
   });
 }
 
-export async function printCatalog(destination, options) {
+export async function printCatalog(file, destination, options) {
   const browser = await browserFor(options);
   try {
     const page = await browser.newPage({ viewport: { width: 2048, height: 1280 } });
-    await page.goto(pathToFileURL(join(destination, "Wardrobe.html")).href);
+    await page.goto(pathToFileURL(file).href);
     await page.evaluate(() => buildPaper());
     await page.pdf({
       path: join(destination, "Conversion.pdf"),

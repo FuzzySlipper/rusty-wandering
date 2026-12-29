@@ -8,7 +8,7 @@ import {
   rmSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
@@ -92,7 +92,7 @@ try {
   );
   for (const id of ids) {
     const file = join(photos, id + ".webp");
-    if (existsSync(file)) pictures[id] = data(file, "webp");
+    if (existsSync(file)) pictures[id] = file;
   }
   const missing = ids.size - Object.keys(pictures).length;
   model.previews = Object.keys(pictures);
@@ -100,23 +100,32 @@ try {
     model.warnings.push(missing + " previews missing. Restore authoring assets or rebuild with --render.");
   for (const piece of model.cloth) {
     const path = join(pack, "overlay/garments", piece.file);
-    if (existsSync(path)) pictures["map-" + piece.id] = data(path, "png");
+    if (existsSync(path)) pictures["map-" + piece.id] = path;
     else model.warnings.push("No garment image for " + piece.id);
   }
   for (const warning of model.warnings) console.warn(warning);
   for (const [name, rows] of Object.entries(sheets(model))) write(join(out, name + ".csv"), csv(rows));
   const inline = (key) => read(join(here, key), "utf8");
-  const page = inline("wardrobe.html")
+  const template = inline("wardrobe.html")
     .replace("/* STYLE */", () => inline("style.css") + "\n" + inline("print.css"))
-    .replace(
-      "/* CATALOG */",
-      () =>
-        "const { db, photos } = " + JSON.stringify({ db: model, photos: pictures }).replaceAll("<", "\\u003c") + ";"
-    )
     .replace("/* VIEW */", () => ["faces.js", "view.js", "paper.js"].map(inline).join("\n"));
-  write(join(out, "Wardrobe.html"), page);
-  console.log("Updating the reference sheets…");
-  if (args.print) await printCatalog(out, args);
+  function writePage(file, src) {
+    const photos = Object.fromEntries(Object.entries(pictures).map(([id, path]) => [id, src(path)]));
+    const catalog = JSON.stringify({ db: model, photos }).replaceAll("<", "\\u003c");
+    write(
+      file,
+      template.replace("/* CATALOG */", () => "const { db, photos } = " + catalog + ";")
+    );
+  }
+  // The reference sheets need only a few images. Loading all embedded portrait
+  // rotations here can time out Chromium before the Hub gets its new catalog.
+  if (args.print) {
+    console.log("Updating the reference sheets…");
+    const proof = join(scratch, "print.html");
+    writePage(proof, (path) => pathToFileURL(path).href);
+    await printCatalog(proof, out, args);
+  }
+  writePage(join(out, "Wardrobe.html"), (path) => data(path, path.endsWith(".webp") ? "webp" : "png"));
   // Publish the Hub's index last, once its pictures and downloads are ready.
   const next = join(out, ".Catalog-" + process.pid + ".json");
   write(next, JSON.stringify(model, null, 2) + "\n");

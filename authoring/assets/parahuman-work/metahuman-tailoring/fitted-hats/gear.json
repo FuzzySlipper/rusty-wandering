@@ -8,6 +8,9 @@
     }
   },
   "blocks": {
+    "knit-watchcap": { "style": "watch", "cloth": "#365b73", "band": "#35536b", "seed": 75 },
+    "fur-cap": { "style": "fur", "cloth": "#8c4536", "band": "#593b31", "seed": 165 },
+    "coonskin-cap": { "style": "raccoon", "cloth": "#816a54", "band": "#96795d", "seed": 178, "swing": { "parent": "head", "name": "tail", "peak": 0.18, "sway": true, "travel": [0.010, 0, -0.004] } },
     "mariner-cap": { "style": "mariner", "brim": 0.061, "drop": 0.022, "cloth": "#485a72", "band": "#293b50", "peak": "#382c29", "trim": "#bd9657", "seed": 37 },
     "forage-kepi": { "style": "kepi", "brim": 0.053, "drop": 0.016, "cloth": "#41495a", "band": "#532e29", "peak": "#42302a", "trim": "#d9a651", "seed": 62 },
     "stovepipe-hat": { "style": "top-hat", "crown": 0.95, "brim": 0.94, "cloth": "#423c40", "band": "#231f26", "roughness": 0.55, "seed": 14 },

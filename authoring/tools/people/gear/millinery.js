@@ -6,7 +6,7 @@ import { hatRoom } from "@studio/kernel/hatter";
 
 const { sin, cos, PI, abs, hypot } = Math;
 
-class Sheet {
+export class Sheet {
   positions = [];
   uvs = [];
   indices = [];
@@ -207,15 +207,12 @@ function bow(sheet, s, x, y, z) {
 // when pressing the hair and shaping the cap.
 export const capSeat = (skull) => hatRoom(skull, { style: "bowler" });
 
-export function cap(skull, spec) {
+export function capBand(skull) {
   const s = skull.size,
     c = skull.centre;
-  const marine = spec.style === "mariner";
+
   const seat = capSeat(skull);
-  const fabric = new Sheet(),
-    band = new Sheet(),
-    leather = new Sheet(),
-    brass = new Sheet();
+
   // Sample the brow at the sloping band, using the same room and
   // centre as the pressed hairstyle. Keep a smooth tape around it.
   const count = 48,
@@ -239,6 +236,16 @@ export function cap(skull, spec) {
     const wide = r * ratio + extra * s;
     return [wide * sin(a), bandHeight(skull, seat, c[2] + r * cos(a)) + up * s, c[2] + wide * cos(a)];
   };
+  return { count, around };
+}
+export function cap(skull, spec) {
+  const s = skull.size,
+    marine = spec.style === "mariner";
+  const { count, around } = capBand(skull);
+  const fabric = new Sheet(),
+    band = new Sheet(),
+    leather = new Sheet(),
+    brass = new Sheet();
   // The sailor's cap has an overhanging, folded crown. The kepi rises
   // towards the back and falls forward to a piped front seam.
   const rows = marine

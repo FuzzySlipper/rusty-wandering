@@ -80,14 +80,13 @@ export function save(path, rig, items, swing) {
     matrix,
   }));
   let matrices = rig.read(skin.inverseBindMatrices);
-  let bag;
-  // The bag and the two ring ends have their own driver below the lower
-  // spine. Its rest transform is the parent's, including the inverse bind.
+  let swinging;
+  // A swinging piece follows its attachment joint. Its rest transform is the parent's, including the inverse bind.
   if (swing) {
-    const driver = joint(rig, "spine_01");
-    bag = nodes.push({ name: "satchel" }) - 1;
-    nodes[skin.joints[driver]].children.push(bag);
-    skin.joints.push(bag);
+    const driver = joint(rig, swing.parent ?? "spine_01");
+    swinging = nodes.push({ name: swing.name ?? "satchel" }) - 1;
+    (nodes[skin.joints[driver]].children ??= []).push(swinging);
+    skin.joints.push(swinging);
     matrices = Float32Array.from([...matrices, ...matrices.slice(16 * driver, 16 * driver + 16)]);
   }
   const active = new Set([...used].map((i) => skin.joints[i]));
@@ -110,21 +109,23 @@ export function save(path, rig, items, swing) {
         samplers.push({ input, output, interpolation: s.interpolation });
       }
       if (swing && c.name === "Walk") {
-        // Authored for the shared town walk. Ease away as the right wrist
-        // passes the fastening, then settle against the back between steps.
+        // A tail sways across the stride. A satchel only moves away from
+        // the back as the right wrist passes its fastening.
         const duration = Math.max(...c.samplers.map((s) => rig.read(s.input).at(-1)));
         const local = new Matrix4().fromArray(matrices, matrices.length - 16);
         const times = [],
           translations = [];
         for (let k = 0; k <= 32; k++) {
           const phase = k / 32;
-          const motion = Math.max(0, Math.cos(((phase - swing.peak) * Math.PI) / (2 * swing.span))) ** 2;
+          const motion = swing.sway
+            ? Math.cos(2 * Math.PI * (phase - swing.peak))
+            : Math.max(0, Math.cos(((phase - swing.peak) * Math.PI) / (2 * swing.span))) ** 2;
           const axis = new Vector3(...swing.travel);
           const scale = axis.length() * motion;
           translations.push(...axis.transformDirection(local).multiplyScalar(scale).toArray());
           times.push(phase * duration);
         }
-        channels.push({ sampler: samplers.length, target: { node: bag, path: "translation" } });
+        channels.push({ sampler: samplers.length, target: { node: swinging, path: "translation" } });
         samplers.push({
           input: out.put(Float32Array.from(times), "SCALAR", { bounds: true }),
           output: out.put(Float32Array.from(translations), "VEC3"),

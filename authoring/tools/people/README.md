@@ -198,6 +198,14 @@ changes. Leave these hat IDs out of the scaled accessory lists in
 the other `gear.json` files. Check both hairstyles from the side and back, then
 refresh **Fitted previews** for the portable page and Hub.
 
+The watch cap, fur cap and coonskin cap share the peaked caps' band fit.
+`gear/winter.js` shapes each crown and cuff, then adds the knit or fur strokes
+on the painted panels. The coonskin tail uses the cuff's second UV island.
+Its root follows the head. The extra joint in `swing` moves the tip by
+`travel` metres on either side of rest during Walk, with maximum displacement
+at `peak` as a fraction of the cycle. Check the tail over the collar and the
+loaded pack with `craft.people.fit walter/capote/fjord/pack+coonskin-cap butcher`.
+
 ### Weather and travel
 
 Use the same export sequence with `src=authoring/assets/parahuman-work/metahuman-tailoring/fitted-weather`.

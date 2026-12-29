@@ -1,0 +1,7 @@
+{
+  "studio": "45ba84c",
+  "source": "Wandering uses the painted heads and dry brush hair under ../fitted-faces. The winter pieces use Studio skull measurements and the formed-cloth painter. The head bands and pressed hair share the peaked caps' fit.",
+  "patterns": "The watch cap uses a folded ribbed cuff with gold diamonds. The fur cap pairs a deep turned band with a russet wool crown. The coonskin cap uses a separate striped tail on the pelt sheet. Its tip sways during Walk while the root stays fixed to the head.",
+  "build": "Restore the authoring assets and use ../fitted-hats/gear.json with the Brimmed hats instructions in authoring/tools/people/README.md. The frame lists in content/game/people/fitted/wardrobe.json define the available swaps.",
+  "proofs": "Winter.png compares old and fitted meshes under Studio inspection lighting. Portraits.png shows Port Lee conversations on both hairstyles. Cold.png shows the cold weather preset. Town.png and Walking.mp4 show the same accessories in game. The clip repeats matched front and rear stride samples at normal and half speed. Port-Lee.zip holds the captures and recipes. Checks.zip includes probes and the presentation scripts."
+}

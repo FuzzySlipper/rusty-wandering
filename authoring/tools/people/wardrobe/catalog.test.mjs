@@ -121,6 +121,29 @@ test("each fitted hat has one pattern and cannot be replaced by a scaled mesh on
   }
 });
 
+test("winter hats fit both frames and only the coonskin cap has a walking tail", () => {
+  for (const frame of source.frames) {
+    for (const hat of ["knit-watchcap", "fur-cap", "coonskin-cap"]) {
+      assert.ok(frame.blockedHats.includes(hat), hat);
+      for (const face of frame.faces) {
+        const file = `content/game/people/fitted/gear/${face.id}-${hat}.glb`;
+        const bytes = readFileSync(project + file);
+        const model = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)));
+        const tip = model.nodes.findIndex((n) => n.name === "tail");
+        assert.equal(tip >= 0, hat === "coonskin-cap", file);
+        if (tip < 0) continue;
+        assert.ok(model.nodes.find((n) => n.name === "head").children.includes(tip), file);
+        assert.ok(model.skins[0].joints.includes(tip), file);
+        const walk = model.animations.find((clip) => clip.name === "Walk");
+        assert.ok(
+          walk.channels.some(({ target }) => target.node === tip && target.path === "translation"),
+          file
+        );
+      }
+    }
+  }
+});
+
 test("each outerwear recipe uses the wearer's head and neck fittings and the coat's own harness", () => {
   const model = catalog(source, []);
   const shots = new Set();

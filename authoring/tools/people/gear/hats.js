@@ -8,6 +8,7 @@ import { mapTexels } from "@studio/paint/texels";
 import { encodePng } from "@studio/skin/png";
 import { bind, joint, open, save } from "./part.js";
 import { hair } from "./groom.js";
+import { winterCap, winterStyle, paintWinter } from "./winter.js";
 import { bonnet, cap, capSeat } from "./millinery.js";
 
 const json = (file) => JSON.parse(readFileSync(file));
@@ -95,6 +96,7 @@ async function paintHat(skull, parts, spec) {
     dials: { size: 0.74, contrast: 1.06, form: 0.93, breaks: 1.11, wear: 0.68, folds: 0.94, dirt: 0.18 },
   });
   const painted = await paintFigure(figure, settings, { wearSize: edge, sliceMs: 5000 });
+  if (winterStyle(spec)) paintWinter(spec, painted.surfaces, figure.maps);
   if (spec.straw) straw(skull, spec, figure.maps.get(surfaces[0].id), painted.surfaces[0].rgba);
   return painted.surfaces.map(({ size, rgba }) => ({
     mimeType: "image/png",
@@ -155,7 +157,13 @@ function plume(rig, skull, spec, ribbon) {
 }
 
 async function hat(rig, skull, spec, locks) {
-  const parts = locks ? bonnet(skull, locks, spec) : spec.peak ? cap(skull, spec) : buildHat(skull, spec);
+  const parts = locks
+    ? bonnet(skull, locks, spec)
+    : winterStyle(spec)
+      ? winterCap(skull, spec)
+      : spec.peak
+        ? cap(skull, spec)
+        : buildHat(skull, spec);
   const pictures = await paintHat(skull, parts, spec);
   const items = parts.map((part, i) => {
     const shape = new BufferGeometry();
@@ -164,7 +172,19 @@ async function hat(rig, skull, spec, locks) {
     shape.setAttribute("uv", new BufferAttribute(part.uvs, 2));
     shape.setAttribute("color", new BufferAttribute(part.colors, 3));
     shape.setIndex(Array.from(part.indices));
-    bind(shape, joint(rig, "head"));
+    const head = joint(rig, "head");
+    bind(
+      shape,
+      spec.swing && part.swingWeight
+        ? (index) => {
+            const share = part.swingWeight(index);
+            return [
+              [head, 1 - share],
+              [rig.doc.skins[0].joints.length, share],
+            ];
+          }
+        : head
+    );
     const picture = pictures[i];
     const smooth = part.name === "brass" || part.name === "peak";
     const tint = part.tint ? [...new Color(part.tint).toArray(), 1] : [0.025, 0.017, 0.012, 1];
@@ -220,12 +240,17 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
       }
       if (!selected.length) continue;
       for (const name of selected) {
-        save(join(destination, id + "-" + name + ".glb"), rig, await hat(rig, skull, plan.blocks[name]));
+        save(
+          join(destination, id + "-" + name + ".glb"),
+          rig,
+          await hat(rig, skull, plan.blocks[name]),
+          plan.blocks[name].swing
+        );
       }
       // One pressed copy per haircut clears the lowest and closest band
       // offered on this frame. Never flatten the uncovered hairstyle.
       const seats = blockedHats.map((h) =>
-        plan.blocks[h].peak ? capSeat(skull) : hatRoom(skull, plan.blocks[h])
+        plan.blocks[h].peak || winterStyle(plan.blocks[h]) ? capSeat(skull) : hatRoom(skull, plan.blocks[h])
       );
       const min = (k) => Math.min(...seats.map((s) => s[k]));
       const seat = { front: min("front"), back: min("back"), room: min("room") };
