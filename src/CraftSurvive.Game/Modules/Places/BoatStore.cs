@@ -41,7 +41,7 @@ internal sealed class BoatStore : IPlayerCarrier, IDisposable
     private readonly ProductContent content;
     private readonly WorldFrame frame;
     private readonly WaterModel water;
-    private readonly Func<double, double, WaterSample, double> lift;
+    private readonly Func<double, double, double, WaterSample, (double Lift, double CurrentX, double CurrentZ, float OceanShare)> waves;
     private readonly ProductSaveSlot<BoatSave> slot;
     private readonly PropMaterials materials;
     private readonly Dictionary<BoatKind, (MeshResource Mesh, Appearance Look)> looks = [];
@@ -58,11 +58,11 @@ internal sealed class BoatStore : IPlayerCarrier, IDisposable
         assistedSteps = (int)Math.Ceiling(seconds / stepSeconds);
     }
 
-    /// <param name="lift">How far the drawn waves stand over the water's rest level at a point now (#9902).</param>
+    /// <param name="waves">Blended Engine ocean lift and horizontal carry at a world point (#9902, #12715).</param>
     internal BoatStore(IEngineContext engine, ProductContent content, ProductStore store, SaveIdentity identity, WorldFrame frame, WaterModel water,
-        Func<double, double, WaterSample, double> lift)
+        Func<double, double, double, WaterSample, (double Lift, double CurrentX, double CurrentZ, float OceanShare)> waves)
     {
-        this.lift = lift ?? throw new ArgumentNullException(nameof(lift));
+        this.waves = waves ?? throw new ArgumentNullException(nameof(waves));
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.content = content ?? throw new ArgumentNullException(nameof(content));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
@@ -111,11 +111,12 @@ internal sealed class BoatStore : IPlayerCarrier, IDisposable
         slot.Save(new BoatSave(Boat.Spec.Kind, Float.X, Float.Z, BoatFloat.Normalise(Float.Heading)));
     }
 
-    /// <summary>The water under a point as the float reads it.</summary>
+    /// <summary>The water under a point as the float reads it, riding <c>engine.Ocean</c> waves and orbital carry at sea (#12715).</summary>
     internal FloatWater WaterAt(double x, double z)
     {
         WaterSample sample = water.Sample(x, z);
-        return new(sample.Top, sample.Depth, sample.CurrentX, sample.CurrentZ, sample.Ice, lift(x, z, sample));
+        (double lift, double currentX, double currentZ, _) = waves(x, sample.Top, z, sample);
+        return new(sample.Top, sample.Depth, currentX, currentZ, sample.Ice, lift);
     }
 
     public bool TryToggle(Vector3 playerLocal, out Vector3? boardAt)

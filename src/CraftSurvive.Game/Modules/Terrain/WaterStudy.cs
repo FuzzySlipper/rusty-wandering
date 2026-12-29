@@ -27,7 +27,9 @@ internal sealed class WaterStudy : IDisposable
     /// <summary>The most columns one flood may cover (a 160 m disc), so a study cannot run away across a plain.</summary>
     private const int MaximumColumns = 80_000;
 
-    private const float Roughness = 0.1f;
+    private const float Roughness = 0.08f;
+    private const float ShallowOpacity = 0.16f;
+    private const float NormalScale = 0.45f;
 
     private readonly IEngineContext engine;
     private readonly WorldFrame frame;
@@ -240,8 +242,8 @@ internal sealed class WaterStudy : IDisposable
 
         foam ??= TerrainAtlasCatalog.OpenTexture(engine, TerrainAtlasCatalog.WaterFoamContentPath);
         ripples ??= TerrainAtlasCatalog.OpenTexture(engine, TerrainAtlasCatalog.WaterRipplesContentPath);
-        material ??= engine.Graphics.CreateMaterial(new MaterialRequest(white, default(RenderResourceReference), Roughness,
-            white, Vector3.Zero, 0f, false) with { AlphaMode = MaterialAlphaMode.Blend, Water = TerrainAtlasCatalog.WaterLook(foam, ripples) });
+        material ??= engine.Graphics.CreateMaterial(new MaterialRequest(white with { A = ShallowOpacity }, default(RenderResourceReference), Roughness,
+            white, Vector3.Zero, 0f, false) with { AlphaMode = MaterialAlphaMode.Blend, NormalMap = ripples, NormalScale = NormalScale, Water = TerrainAtlasCatalog.WaterLook(foam, ripples) });
         MeshResource mesh = engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(positions.ToArray(), normals.ToArray(),
             uvs.ToArray(), colours.ToArray(), indices.ToArray(), new MeshGroup[] { new(0, 0, (uint)indices.Count) },
             new MeshMaterialBinding[] { new(0, material) }));

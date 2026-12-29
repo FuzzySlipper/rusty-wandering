@@ -42,6 +42,7 @@ internal sealed class WaterSurfaces : IDisposable
     private readonly IEngineContext engine;
     private readonly WorldFrame frame;
     private readonly WaterModel model;
+    private readonly Func<double, double, float>? seaShare;
     private readonly Dictionary<(long X, long Z), Tile?> tiles = [];
     /// <summary>Each tile's water as it was last sampled, and the stage revision it was sampled at.</summary>
     private readonly Dictionary<(long X, long Z), (ulong Signature, bool Staged, long Revision, Vector2[] Flow)> sampled = [];
@@ -53,7 +54,6 @@ internal sealed class WaterSurfaces : IDisposable
     private readonly StreamRibbons streams;
     /// <summary>Whether narrow streams are drawn as ribbons (#10191), or by the lattice alone for a comparison.</summary>
     private bool ribbons = true;
-    private readonly SeaState sea = new();
     /// <summary>The tile being sampled, a few rows an update (#10907); null while none is.</summary>
     private TileSampling? sampling;
 
@@ -73,12 +73,14 @@ internal sealed class WaterSurfaces : IDisposable
         int RibbonQuads = 0, int CoveredCells = 0, int Strips = 0);
 
     /// <param name="ice">The ice's look (#11276), shared with the caves and the far field: frozen cells draw as its lake sheet.</param>
-    internal WaterSurfaces(IEngineContext engine, WorldFrame frame, WaterModel model, IceLook ice)
+    /// <param name="seaShare">Returns the Engine sea's share (0..1) at a world coordinate when <c>engine.Ocean</c> is active (#12715); null or 0 draws calm sea here.</param>
+    internal WaterSurfaces(IEngineContext engine, WorldFrame frame, WaterModel model, IceLook ice, Func<double, double, float>? seaShare = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.ice = ice ?? throw new ArgumentNullException(nameof(ice));
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.model = model ?? throw new ArgumentNullException(nameof(model));
+        this.seaShare = seaShare;
         flowStudy = new(engine, frame, model);
         streams = new(model);
     }
@@ -87,7 +89,6 @@ internal sealed class WaterSurfaces : IDisposable
     internal static int TileRadius(double outer) => NearWaterSquare.TileRadius(outer);
 
     private double outerMetres;
-    private Vector4 waveBounds;
 
     /// <summary>The drawn tiles, for the appearance snapshot.</summary>
     internal AppearanceFact[] Facts => [.. tiles.Values.OfType<Tile>().Select(tile =>
@@ -95,15 +96,14 @@ internal sealed class WaterSurfaces : IDisposable
             tile.Look, true, RenderLayer.Scene, ShadowCasting.None))];
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"waterTiles={tiles.Count} drawn={tiles.Values.Count(t => t is not null)} quads={tiles.Values.OfType<Tile>().Sum(t => t.Quads)} ribbons={(ribbons ? "on" : "off")} strips={tiles.Values.OfType<Tile>().Sum(t => t.Strips)} ribbonQuads={tiles.Values.OfType<Tile>().Sum(t => t.RibbonQuads)} coveredCells={tiles.Values.OfType<Tile>().Sum(t => t.CoveredCells)} iceQuads={tiles.Values.OfType<Tile>().Sum(t => t.IceQuads)} built={built} refreshed={refreshed} sunkCorners={sunkCorners} retired={retired} stale={sampled.Values.Count(s => s.Staged && s.Revision != revision)} outer={outerMetres:F0} radiusTiles={TileRadius(outerMetres)} visual={visual?.Mode ?? "waves"} sea=[{sea.Readout()}] {flowStudy.Readout()}");
+        $"waterTiles={tiles.Count} drawn={tiles.Values.Count(t => t is not null)} quads={tiles.Values.OfType<Tile>().Sum(t => t.Quads)} ribbons={(ribbons ? "on" : "off")} strips={tiles.Values.OfType<Tile>().Sum(t => t.Strips)} ribbonQuads={tiles.Values.OfType<Tile>().Sum(t => t.RibbonQuads)} coveredCells={tiles.Values.OfType<Tile>().Sum(t => t.CoveredCells)} iceQuads={tiles.Values.OfType<Tile>().Sum(t => t.IceQuads)} built={built} refreshed={refreshed} sunkCorners={sunkCorners} retired={retired} stale={sampled.Values.Count(s => s.Staged && s.Revision != revision)} outer={outerMetres:F0} radiusTiles={TileRadius(outerMetres)} visual={visual?.Mode ?? "flow"} {flowStudy.Readout()}");
 
-    internal string SetVisual(string mode) => (visual ??= new(engine, frame, waveBounds)).SetMode(mode);
+    internal string SetVisual(string mode) => (visual ??= new(engine, frame)).SetMode(mode);
 
     /// <summary>
-    /// The far field's water material (#11496): the near water's own look in its far variant, handed the same sea state and
-    /// bounds every update, so the far water meets the near water as one.
+    /// The far field's water material (#11496, #12715): the near water's own MaterialWater look in its far variant.
     /// </summary>
-    internal Material FarMaterial => (visual ??= new(engine, frame, waveBounds)).FarMaterial;
+    internal Material FarMaterial => (visual ??= new(engine, frame)).FarMaterial;
 
     /// <summary>Draws narrow streams as ribbons, or by the lattice alone (#10191); every tile is built again.</summary>
     internal string SetRibbons(bool on)
@@ -117,21 +117,8 @@ internal sealed class WaterSurfaces : IDisposable
         return $"ribbons={(ribbons ? "on" : "off")}";
     }
 
-    /// <summary>The waves over the near water (#9902): what the shader draws and boats and swimmers ride.</summary>
-    internal SeaState Sea => sea;
-
-    /// <summary>The near water's bounds (world min x, min z, max x, max z), inside which the waves fade to the flat distant water.</summary>
-    internal Vector4 WaveBounds => waveBounds;
-
-    /// <summary>Hands the drawn water the sea state as it stands this update.</summary>
-    internal void FollowSea() => visual?.Follow(sea);
-
-    /// <summary>
-    /// How far the drawn surface stands over the water's rest level at a point now, given the point's sample:
-    /// none where the drawn water does not wave (a comparison without waves, or beyond the near water).
-    /// </summary>
-    internal double Lift(double x, double z, WaterSample sample) =>
-        visual is { Displaces: false } ? 0 : sea.Lift(x, z, model.Exposure(sample), SeaWaves.EdgeFade(x, z, waveBounds));
+    /// <summary>Keeps world-anchored flow ripples aligned across <see cref="WorldFrame"/> origin rebases.</summary>
+    internal void FollowOrigin() => visual?.FollowOrigin();
 
     internal string StartFlow(SpatialSession session, double x, double z)
     {
@@ -187,9 +174,7 @@ internal sealed class WaterSurfaces : IDisposable
         outerMetres = outer;
         int radius = TileRadius(outer);
         long cx = (long)Math.Floor(centre.X / TileMetres), cz = (long)Math.Floor(centre.Z / TileMetres);
-        waveBounds = new((cx - radius) * TileMetres, (cz - radius) * TileMetres,
-            (cx + radius + 1) * TileMetres, (cz + radius + 1) * TileMetres);
-        visual?.SetBounds(waveBounds);
+        visual?.FollowOrigin();
         bool Inside((long X, long Z) key) => Math.Abs(key.X - cx) <= radius && Math.Abs(key.Z - cz) <= radius;
         foreach ((long X, long Z) key in tiles.Keys.Where(key => !Inside(key)).ToArray())
         {
@@ -404,28 +389,75 @@ internal sealed class WaterSurfaces : IDisposable
         WaterSample[] samples = sampledTile.Samples;
         if (!sampledTile.AnyWet) return null;
 
-        // A dry vertex takes the highest wet neighbour's surface, so a shore cell stays level with its water.
+        // Where engine.Ocean draws the sea (share >= 1 on liquid water), omit sea quads here to avoid z-fighting;
+        // at river mouths (0.9 < share < 1), dip the river surface smoothly under the ocean's waves (#12715).
+        float[] share = new float[side * side];
+        bool[] seaCovered = new bool[side * side];
+        bool[] drawnWet = new bool[side * side];
+        bool anyDrawn = false;
+        if (seaShare is not null)
+        {
+            for (int j = 0; j < side; j++)
+            for (int i = 0; i < side; i++)
+            {
+                int v = (j * side) + i;
+                float s = seaShare(x0 + (i * Step), z0 + (j * Step));
+                share[v] = s;
+                seaCovered[v] = samples[v].Wet && !samples[v].Ice && s >= 1f;
+                drawnWet[v] = samples[v].Wet && !seaCovered[v];
+                anyDrawn |= drawnWet[v];
+            }
+        }
+        else
+        {
+            for (int v = 0; v < samples.Length; v++)
+            {
+                drawnWet[v] = samples[v].Wet;
+                anyDrawn |= drawnWet[v];
+            }
+        }
+
+        if (!anyDrawn && sampledTile.Streams.Strips.Length == 0) return null;
+
+        // A dry vertex takes the highest drawn wet neighbour's surface, so a shore cell stays level with its water;
+        // a sea-covered vertex next to a river mouth dips under the sea so the mouth slides cleanly under engine.Ocean.
         double[] top = new double[side * side];
         bool[] near = new bool[side * side];
         for (int j = 0; j < side; j++)
         for (int i = 0; i < side; i++)
         {
             int v = (j * side) + i;
-            if (samples[v].Wet) { top[v] = samples[v].Top; near[v] = true; continue; }
+            if (drawnWet[v])
+            {
+                top[v] = samples[v].Ice ? samples[v].Top : samples[v].Top - OceanCoast.MouthDip(share[v]);
+                near[v] = true;
+                continue;
+            }
+
             double best = double.NegativeInfinity;
             for (int dj = -1; dj <= 1; dj++)
             for (int di = -1; di <= 1; di++)
             {
                 int ni = i + di, nj = j + dj;
-                if (ni < 0 || nj < 0 || ni >= side || nj >= side || !samples[(nj * side) + ni].Wet) continue;
-                best = Math.Max(best, samples[(nj * side) + ni].Top);
+                if (ni < 0 || nj < 0 || ni >= side || nj >= side) continue;
+                int nv = (nj * side) + ni;
+                if (!drawnWet[nv]) continue;
+                double neighbourTop = samples[nv].Ice ? samples[nv].Top : samples[nv].Top - OceanCoast.MouthDip(share[nv]);
+                best = Math.Max(best, neighbourTop);
             }
 
             near[v] = !double.IsNegativeInfinity(best);
-            // Where the dry ground lies below that surface (a bank lip lower than the river, a levee's crest),
-            // the corner goes down into the ground instead, so no sheet of water hangs over the dry bank (#10178).
-            top[v] = Math.Min(best, samples[v].Bed - WaterWaveSettings.ShoreSink);
-            if (near[v] && top[v] < best) sunkCorners++;
+            if (seaCovered[v])
+            {
+                top[v] = near[v] ? Math.Min(best, WaterRules.SeaSurface - OceanCoast.MouthDipMetres) : double.NegativeInfinity;
+            }
+            else
+            {
+                // Where the dry ground lies below that surface (a bank lip lower than the river, a levee's crest),
+                // the corner goes down into the ground instead, so no sheet of water hangs over the dry bank (#10178).
+                top[v] = Math.Min(best, samples[v].Bed - WaterWaveSettings.ShoreSink);
+                if (near[v] && top[v] < best) sunkCorners++;
+            }
         }
 
         Dictionary<int, uint> index = [];
@@ -436,9 +468,6 @@ internal sealed class WaterSurfaces : IDisposable
         List<uint> indices = [];
         List<uint> iceIndices = [];
         Color white = new(1, 1, 1, 1);
-        // The mesh normal carries what the waves (#9902) make of the point whatever the wind: its fetch
-        // in kilometres and its sea swell share. The shader lights the water by the displaced triangles.
-        static Vector3 Normal(WaveExposure exposure) => new((float)(exposure.FetchMetres / MetresPerKilometre), 1, (float)exposure.Swell);
         uint Push(Vector3 position, Vector3 normal, Vector2 current, float coverage)
         {
             uint at = (uint)positions.Count;
@@ -446,17 +475,13 @@ internal sealed class WaterSurfaces : IDisposable
             normals.Add(normal);
             // Engine WATER textures use world coordinates, leaving mesh UV free for the current.
             uvs.Add(current);
-            // Alpha is shore coverage: it fades both translucency and visual displacement. Dry
-            // corners under the bank stay pinned; adjacent tiles evaluate the same world column.
+            // Alpha is shore coverage: it eases translucency at the waterline; dry corners under the bank stay pinned.
             colours.Add(white with { A = coverage });
             return at;
         }
 
-        uint Add(Vector3 position, WaterSample sample, Vector2 current)
-        {
-            WaveExposure exposure = model.Exposure(sample);
-            return Push(position, Normal(exposure), current, (float)exposure.Coverage);
-        }
+        uint Add(Vector3 position, WaterSample sample, Vector2 current) =>
+            Push(position, Vector3.UnitY, current, WaterWaveSettings.Coverage(sample.Depth, sample.Ice));
 
         uint Vertex(int i, int j)
         {
@@ -472,10 +497,10 @@ internal sealed class WaterSurfaces : IDisposable
         for (int i = 0; i < Cells; i++)
         {
             int a = (j * side) + i, b = a + 1, c = a + side, d = c + 1;
-            if (!(samples[a].Wet || samples[b].Wet || samples[c].Wet || samples[d].Wet)) continue;
+            if (!(drawnWet[a] || drawnWet[b] || drawnWet[c] || drawnWet[d])) continue;
             if (!(near[a] && near[b] && near[c] && near[d])) continue;
             // A ribbon draws a narrow stream's water (#10191): the lattice leaves the cells whose every wet corner one covers.
-            if (covered.Length > 0 && (!samples[a].Wet || covered[a]) && (!samples[b].Wet || covered[b]) && (!samples[c].Wet || covered[c]) && (!samples[d].Wet || covered[d]))
+            if (covered.Length > 0 && (!drawnWet[a] || covered[a]) && (!drawnWet[b] || covered[b]) && (!drawnWet[c] || covered[c]) && (!drawnWet[d] || covered[d]))
             { coveredCells++; continue; }
             uint va = Vertex(i, j), vb = Vertex(i + 1, j), vc = Vertex(i, j + 1), vd = Vertex(i + 1, j + 1);
             bool ice = samples[a].Ice || samples[b].Ice || samples[c].Ice || samples[d].Ice;
@@ -485,12 +510,11 @@ internal sealed class WaterSurfaces : IDisposable
         int latticeQuads = (indices.Count + iceIndices.Count) / 6;
         // A ribbon's current is its stations' own; ice stills it, as on the lattice.
         int ribbonQuads = StreamRibbons.Append(sampledTile.Streams, x0, z0, TileMetres, sample =>
-        {
-            WaveExposure exposure = model.Exposure(sample);
-            return new(Vector3.Zero, Normal(exposure), sample.Ice ? Vector2.Zero : new((float)sample.CurrentX, (float)sample.CurrentZ), (float)exposure.Coverage);
-        }, vertex => Push(vertex.Position, vertex.Normal, vertex.Current, vertex.Coverage), indices, iceIndices);
+            new(Vector3.Zero, Vector3.UnitY, sample.Ice ? Vector2.Zero : new((float)sample.CurrentX, (float)sample.CurrentZ),
+                WaterWaveSettings.Coverage(sample.Depth, sample.Ice)),
+            vertex => Push(vertex.Position, vertex.Normal, vertex.Current, vertex.Coverage), indices, iceIndices);
         if (indices.Count + iceIndices.Count == 0) return null;
-        visual ??= new(engine, frame, waveBounds);
+        visual ??= new(engine, frame);
         List<MeshGroup> groups = [];
         List<MeshMaterialBinding> bindings = [];
         if (indices.Count > 0) { groups.Add(new(WaterSlot, 0, (uint)indices.Count)); bindings.Add(new(WaterSlot, visual.Material)); }
@@ -511,7 +535,6 @@ internal sealed class WaterSurfaces : IDisposable
     }
 
     private const ushort WaterSlot = 0, IceSlot = 1;
-    private const double MetresPerKilometre = 1000;
 
     /// <summary>The ice's triangles over just the vertices they use, wound as drawn, facing up.</summary>
     private static (Vector3[] Vertices, Triangle[] Triangles) Collision(List<Vector3> positions, List<uint> ice)

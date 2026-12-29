@@ -120,13 +120,25 @@ internal sealed class WanderingOptions : IDisposable
         Description = "By kind acts at once for consumables and actions and readies held weapons or tools; Act at once always uses or equips; Choose first only selects until you press Use slot.",
     };
 
+    /// <summary>Whether the open sea uses the Engine's waves and shore breaking (<c>engine.Ocean</c>, #12715); off draws calm water.</summary>
+    internal static readonly ToggleOption SeaWaves = new(
+        "seaWaves",
+        "Waves on the sea",
+        start: true)
+    {
+        Tab = "video",
+        Group = "World",
+        Description = "The sea moves with wind and swell and breaks on the shore. Without waves it lies still and costs less on the graphics card.",
+    };
+
     /// <summary>All product-owned options declared on <see cref="PlayerOptions"/>.</summary>
-    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, WeatherEffects, ValleyFog, AimHelp, HotbarMode];
+    internal static readonly PlayerOption[] ProductOptions = [ViewDistance, GroundCover, SeaWaves, WeatherEffects, ValleyFog, AimHelp, HotbarMode];
 
     private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["viewdistance"] = "viewDistance",
         ["groundcover"] = "groundCover",
+        ["seawaves"] = "seaWaves",
         ["weathereffects"] = "weatherEffects",
         ["valleyfog"] = "valleyFog",
         ["dawnvalleyfog"] = "valleyFog",
@@ -169,6 +181,8 @@ internal sealed class WanderingOptions : IDisposable
     internal int ViewDistanceChunks => (int)MathF.Round(options.Get(ViewDistance));
 
     internal int GroundCoverMetres => (int)MathF.Round(options.Get(GroundCover));
+
+    internal bool SeaWavesEnabled => options.Get(SeaWaves);
 
     internal int WeatherEffectsPercent => (int)MathF.Round(options.Get(WeatherEffects));
 

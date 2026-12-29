@@ -36,7 +36,7 @@ internal static class Step3Runs
 
         string[] required =
         [
-            "viewDistance", "groundCover", "weatherEffects", "valleyFog",
+            "viewDistance", "groundCover", "seaWaves", "weatherEffects", "valleyFog",
             "fieldOfView", "cameraMotion", "interfaceSize",
             "mouseSpeed", "mouseInverted",
             "stickSpeed", "stickInverted", "sticksSwapped", "stickDeadZone",
@@ -52,6 +52,7 @@ internal static class Step3Runs
         {
             Check.That(p.ProbeOptions.TryChange("viewDistance", "8", out _), "viewDistance accepts 8");
             Check.That(p.ProbeOptions.TryChange("groundCover", "192", out _), "groundCover accepts 192");
+            Check.That(p.ProbeOptions.TryChange("seaWaves", "false", out _), "seaWaves accepts false (#12715)");
             Check.That(p.ProbeOptions.TryChange("weatherEffects", "25", out _), "weatherEffects accepts 25");
             Check.That(p.ProbeOptions.TryChange("valleyFog", "0", out _), "valleyFog accepts 0 (turns dawn valley fog off)");
             Check.That(p.ProbeOptions.TryChange("fieldOfView", "90", out _), "fieldOfView accepts 90");
@@ -65,6 +66,8 @@ internal static class Step3Runs
         {
             Check.Equal(8, p.ProbeTerrain.ViewDistanceChunks, "TerrainWorld.ViewDistanceChunks updates live from PlayerOptions");
             Check.Equal(192, p.ProbeTerrain.GroundCoverMetres, "TerrainWorld.GroundCoverMetres updates live from PlayerOptions");
+            Check.That(!p.ProbeTerrain.SeaWavesEnabled && !p.ProbeTerrain.Ocean.IsActive, "TerrainWorld.SeaWavesEnabled disables engine.Ocean live (#12715)");
+            Check.That(p.ProbeOptions.TryChange("seaWaves", "true", out _), "seaWaves restores to true (#12715)");
             Check.Equal(25, p.ProbeOptions.WeatherEffectsPercent, "WeatherEffectsPercent updates live from PlayerOptions");
             Check.Equal(0, p.ProbeOptions.ValleyFogPercent, "ValleyFogPercent updates live from PlayerOptions (0 disables dawn valley fog)");
             Check.Equal(90d, p.ProbePlayer.FieldOfViewDegrees, "PlayerController.FieldOfViewDegrees updates live from PlayerOptions");

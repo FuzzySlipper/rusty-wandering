@@ -30,6 +30,7 @@
     <Compile Include="$(ProductModules)Building/BuildMode.cs" LinkBase="Product/Building" />
     <Compile Include="$(ProductModules)Water/SeaWaves.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Water/SeaState.cs" LinkBase="Product/Water" />
+    <Compile Include="$(ProductModules)Water/OceanCoast.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Water/WaterWaveSettings.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
     <Compile Include="$(ProductModules)Terrain/TerrainChunkCache.cs" LinkBase="Product/Terrain" />

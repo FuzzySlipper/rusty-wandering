@@ -1,65 +1,55 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using Rusty.Engine;
+using RustyWorlds.Land;
+using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
+using LakeKind = CraftSurvive.Game.Modules.WorldGen.LakeKind;
 
 /// <summary>
-/// The sea state (#9902): one wave definition, drawn by the water shader and ridden by boats and swimmers.
-/// The shader's constants are C#'s; the waves grow with wind and fetch, stay within the mesh's bounds and
-/// above the bed; the surface read at a point is the one drawn there; a boat pitches and rolls with it; and
-/// a boat is windbound at a lake whose waves pass its limit.
+/// Sea state, ocean coast grid, lake windbinding, and boat riding (#9902, #12715):
+/// verifies that custom Gerstner wave arithmetic has been retired from the product shader in favor of
+/// <c>engine.Ocean</c>, that <see cref="OceanCoast"/> deepens the shelf, blends river mouths, isolates
+/// inland lakes, skips inland allocations, and snaps streaming continent windows cleanly, that
+/// <see cref="SeaState"/> maps weather wind into <see cref="OceanConditions"/>, and that boats ride
+/// surfaces and respect lake windbinding.
 /// </summary>
 internal static class SeaWaveChecks
 {
     internal static void Run()
     {
-        ShaderAgrees();
+        ShaderRetiredGerstnerWaves();
         Growth();
-        Bounds();
-        Surface();
+        OceanConditionsMapping();
+        CoastGrid();
         Riding();
         Windbinding();
     }
 
-    /// <summary>Every wave constant the shader declares is the one SeaWaves holds.</summary>
-    private static void ShaderAgrees()
+    /// <summary>The product water shader no longer performs custom Gerstner displacement; open-sea waves belong to engine.Ocean.</summary>
+    private static void ShaderRetiredGerstnerWaves()
     {
         string? directory = AppContext.BaseDirectory;
         while (directory is not null && !File.Exists(Path.Combine(directory, "content", "game", "shaders", "water-flow.wgsl"))) directory = Path.GetDirectoryName(directory);
         Check.That(directory is not null, "the water shader is found");
         if (directory is null) return;
         string wgsl = File.ReadAllText(Path.Combine(directory, "content", "game", "shaders", "water-flow.wgsl"));
-        double Scalar(string name)
-        {
-            Match m = Regex.Match(wgsl, $@"const {name}: (?:f32|i32) = ([-0-9.e]+);");
-            return m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : double.NaN;
-        }
-
-        double[] Array(string name)
-        {
-            Match m = Regex.Match(wgsl, $@"const {name}: array<f32, \d+> = array<f32, \d+>\(([^)]*)\);");
-            return m.Success ? [.. m.Groups[1].Value.Split(',').Select(v => double.Parse(v.Trim(), CultureInfo.InvariantCulture))] : [];
-        }
-
-        (string Name, double Value)[] scalars =
-        [
-            ("TRAIN_COUNT", SeaWaves.Trains.Length), ("SWELL_TRAIN", SeaWaves.SwellTrain), ("GRAVITY", SeaWaves.Gravity),
-            ("HEIGHT_GROWTH", SeaWaves.HeightGrowth), ("PERIOD_GROWTH", SeaWaves.PeriodGrowth), ("DEVELOPED_HEIGHT", SeaWaves.DevelopedHeight),
-            ("DEVELOPED_PERIOD", SeaWaves.DevelopedPeriod), ("MAXIMUM_HEIGHT", SeaWaves.MaximumHeight), ("SPECTRUM_WIDTH", SeaWaves.SpectrumWidth), ("TAIL_POWER", SeaWaves.TailPower),
-            ("STEEPNESS", SeaWaves.Steepness), ("CHOPPINESS", SeaWaves.Choppiness), ("SWELL_AMPLITUDE", SeaWaves.SwellAmplitude),
-            ("EDGE_FADE_METRES", SeaWaves.EdgeFadeMetres), ("LEAST_FETCH", SeaWaves.LeastFetch),
-        ];
-        string[] differing = [.. scalars.Where(c => Scalar(c.Name) != c.Value).Select(c => $"{c.Name}={Scalar(c.Name)} (C# {c.Value})")];
-        Check.That(differing.Length == 0, $"the shader's wave constants are SeaWaves' ({string.Join(", ", differing)})");
-        Check.That(Array("WAVELENGTHS").SequenceEqual(SeaWaves.Trains.Select(t => t.Wavelength))
-            && Array("ANGLES").SequenceEqual(SeaWaves.Trains.Select(t => t.Angle)),
-            "the shader's trains have SeaWaves' wavelengths and bearings");
+        Check.That(!wgsl.Contains("fn displace(", StringComparison.Ordinal)
+            && !wgsl.Contains("WAVELENGTHS", StringComparison.Ordinal)
+            && !wgsl.Contains("wave_sum", StringComparison.Ordinal)
+            && !wgsl.Contains("WHITECAP_", StringComparison.Ordinal),
+            "water-flow.wgsl no longer implements custom Gerstner wave trains or vertex displacement (#12715)");
+        Check.That(wgsl.Contains("fn shade(", StringComparison.Ordinal)
+            && wgsl.Contains("#ifdef FAR", StringComparison.Ordinal)
+            && wgsl.Contains("#ifdef VELOCITY", StringComparison.Ordinal)
+            && wgsl.Contains("#ifdef BASELINE", StringComparison.Ordinal),
+            "water-flow.wgsl retains inland flow ripples, FAR heightfield channel, VELOCITY and BASELINE modes");
     }
 
-    /// <summary>Waves grow with wind and fetch: a calm pond is flat, a gale over a great lake is not, a river stays a chop.</summary>
+    /// <summary>Analytical fetch-limited growth for lake windbinding and shore coverage.</summary>
     private static void Growth()
     {
         double pond = SeaWaves.SignificantHeight(SeaState.CalmWind, 300), gale = SeaState.WindFor(1);
@@ -70,31 +60,11 @@ internal static class SeaWaveChecks
             $"sea state: calm pond {pond:F2} m; gale over 1 km2 {smallLake:F2} m, 286 km2 {greatLake:F2} m, a 30 m river {river:F2} m; peak {SeaWaves.PeakWavelength(gale, SeaWaves.LakeFetchMetres(286)):F0} m"));
         Check.That(pond < 0.05, "a calm pond stands flat");
         Check.That(smallLake < greatLake && greatLake == SeaWaves.MaximumHeight && river < 0.2,
-            "a gale raises waves with the fetch: a river keeps to a chop, a great lake runs as high as is drawn");
+            "a gale raises lake waves with fetch: a river keeps to a chop, a great lake reaches the cap");
         Check.That(SeaWaves.PeakWavelength(gale, 1000) < SeaWaves.PeakWavelength(gale, 20_000)
             && SeaWaves.PeakWavelength(SeaState.CalmWind, 20_000) < SeaWaves.PeakWavelength(gale, 20_000),
-            "longer fetch and stronger wind lengthen the waves");
-        Span<double> amplitudes = stackalloc double[SeaWaves.Trains.Length];
-        SeaWaves.Amplitudes(gale, new(SeaWaves.LakeFetchMetres(286), 0, 1), amplitudes);
-        double variance = 0;
-        foreach (double a in amplitudes) variance += a * a / 2;
-        Check.That(Math.Abs((4 * Math.Sqrt(variance)) - SeaWaves.MaximumHeight) < 0.05,
-            $"the trains together stand at the significant height asked ({4 * Math.Sqrt(variance):F2} m)");
-    }
+            "longer fetch and stronger wind lengthen peak wavelength");
 
-    /// <summary>The highest possible waves stay within a metre of the mesh, and every trough above the bed.</summary>
-    private static void Bounds()
-    {
-        Span<double> amplitudes = stackalloc double[SeaWaves.Trains.Length];
-        SeaWaves.Amplitudes(SeaState.WindFor(1), new(WaterModel.SeaFetchMetres, 1, 1), amplitudes);
-        double rise = 0;
-        foreach (double a in amplitudes) rise += a;
-        Console.WriteLine(FormattableString.Invariant($"sea state: the most the trains together can lift is {rise:F2} m"));
-        Check.That(rise <= 1, $"even a gale at sea with its swell displaces the water by at most a metre ({rise:F2} m)");
-        bool aboveBed = true;
-        foreach (double depth in (double[])[0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 4])
-            aboveBed &= WaterWaveSettings.Coverage(depth, false) * rise < depth;
-        Check.That(aboveBed, "even the deepest trough stays above the bed, the waves fading into shallows");
         double[] depths = [-1, 0, 0.1, WaterWaveSettings.ShoreClearance, 0.25, 0.5, 1, 2, 4];
         float previous = 0;
         bool smooth = true, ice = true, pinned = true;
@@ -108,44 +78,113 @@ internal static class SeaWaveChecks
         }
 
         Check.That(smooth && ice && pinned && WaterWaveSettings.Coverage(WaterWaveSettings.FullDepth, false) == 1,
-            "wave coverage rises smoothly into deep water; ice and the shoreline never move");
+            "shore coverage rises smoothly into deep water; ice and the shoreline stay pinned");
     }
 
-    /// <summary>The surface read at a point is the one the waves carry there, and the shader's phases measure the same waves from its own origin.</summary>
-    private static void Surface()
+    /// <summary>SeaState eases live weather wind and maps it into Engine OceanConditions cleanly.</summary>
+    private static void OceanConditionsMapping()
     {
-        SeaState sea = new() { HeldWind = 14 };
-        sea.Advance(37.25, 0, 0, new(0.6f, 0.8f), 120_345, -64_210);
-        WaveExposure lake = new(8000, 0, 1);
-        double worst = 0;
-        for (int k = 0; k < 64; k++)
+        SeaState sea = new();
+        sea.Advance(0.1, 0, windChannel: 0.0, new Vector2(0.6f, 0.8f));
+        OceanConditions calm = sea.ToOceanConditions();
+        Check.That(MathF.Abs(calm.Level) < 1e-6f, "OceanConditions.Level stays 0 relative to sea-level anchor");
+        Check.That(MathF.Abs(calm.Wind.Length() - (float)SeaState.CalmWind) < 0.05f, $"calm wind maps to {SeaState.CalmWind} m/s");
+        Check.That(calm.Fetch == SeaState.SeaFetchMetres && calm.Chop == SeaState.WaveChop, "fetch and chop match SeaState constants");
+
+        // Weather wind channel eases toward gale over game hours.
+        sea.Advance(0.5, 1.0, windChannel: 1.0, new Vector2(-1f, 0f));
+        OceanConditions building = sea.ToOceanConditions();
+        Check.That(building.Wind.Length() > calm.Wind.Length() + 8f && building.SwellHeight > calm.SwellHeight,
+            $"gale weather builds wind ({building.Wind.Length():F1} m/s) and swell ({building.SwellHeight:F2} m)");
+
+        // HeldWind overrides immediately for diagnostics and captures.
+        sea.HeldWind = 18;
+        sea.Advance(0.1, 1.01, windChannel: 0.0, new Vector2(1f, 0f));
+        OceanConditions gale = sea.ToOceanConditions();
+        Check.That(MathF.Abs(gale.Wind.Length() - 18f) < 1e-3f && gale.SwellHeight > building.SwellHeight,
+            $"HeldWind=18 sets OceanConditions wind immediately ({gale.Wind.Length():F1} m/s, swell={gale.SwellHeight:F2} m)");
+    }
+
+    /// <summary>OceanCoast bed deepening, inland skip, river-mouth blending, border-lake isolation, and streaming windows.</summary>
+    private static void CoastGrid()
+    {
+        // 1. Shelf deepening preserves wading/surf zone (0..1 m) and reaches -OpenSeaDepth at full map sea depth.
+        Check.That(MathF.Abs(OceanCoast.DeepenBed(1.5, inLake: false) - 1.5f) < 1e-5f, "dry shore bed is untouched");
+        Check.That(MathF.Abs(OceanCoast.DeepenBed(-0.5, inLake: false) - (-0.5f)) < 1e-5f, "wading/surf depth <= 1 m keeps exact drawn bed");
+        Check.That(MathF.Abs(OceanCoast.DeepenBed(-1.0, inLake: false) - (-1.0f)) < 1e-5f, "shelf break at 1 m stays continuous");
+        float mid = OceanCoast.DeepenBed(-2.0, inLake: false);
+        float deep = OceanCoast.DeepenBed(-OceanCoast.MapSeaDepth, inLake: false);
+        Check.That(mid < -2.0f && mid > -OceanCoast.OpenSeaDepth, $"shelf deepens smoothly past 1 m ({mid:F2} m)");
+        Check.That(MathF.Abs(deep - (-OceanCoast.OpenSeaDepth)) < 1e-4f, $"full sea floor reaches -{OceanCoast.OpenSeaDepth} m ({deep:F2} m)");
+        Check.That(MathF.Abs(OceanCoast.DeepenBed(-2.5, inLake: true) - (-2.5f)) < 1e-5f, "inland lake bed is never deepened");
+
+        // 2. Mouth dip starts at MouthDipStartShare and reaches MouthDipMetres at share == 1.
+        Check.That(OceanCoast.MouthDip(0f) == 0f && OceanCoast.MouthDip(OceanCoast.MouthDipStartShare) == 0f, "no mouth dip below 0.9 share");
+        float midDip = OceanCoast.MouthDip(0.95f);
+        Check.That(midDip > 0f && midDip < OceanCoast.MouthDipMetres, $"mouth dips smoothly at share=0.95 ({midDip:F2} m)");
+        Check.That(MathF.Abs(OceanCoast.MouthDip(1f) - OceanCoast.MouthDipMetres) < 1e-5f, "mouth reaches full dip at share=1");
+
+        // 3. Wholly inland window skips full grid allocation and sets HasSea == false.
+        CoastWindow smallWindow = new(-128, -128, 33, 33, OceanCoast.Spacing, WholeWorld: false);
+        OceanCoast inland = OceanCoast.Build(smallWindow, (_, _) =>
+            new CoastCell(DrawnGround: 35, DrawnGroundWithoutRivers: 35, WaterSurface: WaterRules.SeaSurface, InLake: false, River: null, Approximate: false));
+        Check.That(!inland.HasSea && inland.Bed.IsEmpty && inland.Share.IsEmpty && inland.ShareAt(0, 0) == 0f,
+            "wholly inland coast window skips full grid allocation and reports HasSea=false");
+
+        // 4. Synthetic beach + river mouth + elevated deep lake touching the eastern border:
+        //    - West (x < 0): sloping sea bed from y=2 at x=0 down to y=-1 at x=-60.
+        //    - East (x > 0): land rising to y=8, except a river channel along z=0 running down to the sea at x=0
+        //      and an elevated deep lake at x >= 72, z >= 40 (LakeSurface=12, bed=0 < SeaSurface!) touching the east border.
+        OceanCoast coast = OceanCoast.Build(smallWindow, (x, z) =>
         {
-            double sx = 120_300 + (k * 1.37), sz = -64_200 + (k * 0.91);
-            Vector3 moved = sea.Displacement(sx, sz, lake, 1);
-            double lift = sea.Lift(sx + moved.X, sz + moved.Z, lake, 1);
-            worst = Math.Max(worst, Math.Abs(lift - moved.Y));
-        }
+            bool inLake = x >= 72 && z >= 40;
+            if (inLake)
+            {
+                return new CoastCell(DrawnGround: 0.0, DrawnGroundWithoutRivers: 0.0, WaterSurface: 12.0, InLake: true, River: null, Approximate: false);
+            }
 
-        Check.That(worst < 0.01, $"the surface read at a point is the water the waves carried there (within {worst * 100:F2} cm)");
+            double beach = WaterRules.SeaSurface + (x * 0.05); // 0 at x=-40, 2 at x=0, 6 at x=80
+            bool nearRiver = x >= -16 && Math.Abs(z) <= 18;
+            if (nearRiver)
+            {
+                double riverSurface = x <= 8 ? WaterRules.SeaSurface : WaterRules.SeaSurface + ((x - 8) * 0.05);
+                NearRiver river = new(Reach: 1, Distance: Math.Abs(z), Surface: riverSurface, HalfWidth: 6.0,
+                    Depth: 1.2, Bank: 1.5, DownX: -1.0, DownZ: 0.0, Full: 1.0);
+                // River banks stand 1.5 m above the beach, which would block the mouth if passed to Bed!
+                double cutGround = Math.Abs(z) <= 6.0 ? riverSurface - 1.2 : beach + 1.5;
+                return new CoastCell(DrawnGround: cutGround, DrawnGroundWithoutRivers: beach, WaterSurface: riverSurface,
+                    InLake: false, River: river, Approximate: false);
+            }
 
-        // The shader measures each train from the frame's origin with the phases it is handed: the same angle.
-        (double ox, double oz) = (119_808, -64_512);
-        Vector4 low = sea.ShaderPhases(0, ox, oz), high = sea.ShaderPhases(4, ox, oz);
-        double drift = 0;
-        for (int i = 0; i < SeaWaves.Trains.Length; i++)
-        {
-            (double ux, double uz) = SeaWaves.Direction(sea.Wind, SeaWaves.Trains[i].Angle);
-            double k = SeaWaves.Trains[i].Number, px = 120_401.5, pz = -64_177.25;
-            double cpu = (k * ((ux * (px - sea.Anchor.X)) + (uz * (pz - sea.Anchor.Z)))) + sea.Phases[i];
-            float phase = i < 4 ? low[i] : high[i - 4];
-            double shader = (k * ((ux * (float)(px - ox)) + (uz * (float)(pz - oz)))) + phase;
-            drift = Math.Max(drift, Math.Abs(Math.IEEERemainder(cpu - shader, 2 * Math.PI)));
-        }
+            return new CoastCell(DrawnGround: beach, DrawnGroundWithoutRivers: beach, WaterSurface: WaterRules.SeaSurface,
+                InLake: false, River: null, Approximate: false);
+        });
 
-        Check.That(drift < 1e-3, $"the shader's phases, measured from the frame's origin, are the C# waves' ({drift:E1} rad)");
-        double before = sea.Phases[0];
-        sea.Advance(0, 0, 0, new(0.6f, 0.8f), 120_345, -64_210);
-        Check.That(sea.Phases[0] == before, "the waves hold while no simulation time passes");
+        Check.That(coast.HasSea, "coastal grid detects open sea");
+        Check.That(coast.ShareAt(-80, -40) == 1f, $"open sea has share=1 ({coast.ShareAt(-80, -40):F2})");
+        Check.That(coast.BedAt(-80, -40) < -10f, $"deep open sea bed is deepened for swell ({coast.BedAt(-80, -40):F1} m)");
+        Check.That(coast.ShareAt(80, -40) == 0f, $"dry inland hills have share=0 ({coast.ShareAt(80, -40):F2})");
+        Check.That(coast.ShareAt(80, 0) == 0f, $"upstream river above mouth has share=0 ({coast.ShareAt(80, 0):F2})");
+        float mouthShare = coast.ShareAt(-4, 0);
+        Check.That(mouthShare > 0.1f && mouthShare < 0.99f, $"river mouth smoothly blends share between 0 and 1 ({mouthShare:F2})");
+        Check.That(coast.BedAt(-8, 0) < 0f, $"river mouth uses riverless bed rather than raised banks ({coast.BedAt(-8, 0):F2} m)");
+        Check.That(coast.ShareAt(96, 80) == 0f && coast.BedAt(96, 80) > 0f,
+            $"deep elevated lake touching window border stays share=0 and positive bed ({coast.ShareAt(96, 80):F2}, bed={coast.BedAt(96, 80):F1})");
+
+        // 5. Window planning: regional world is whole-world; continent snaps to 256 m and recenters past 512 m.
+        CoastWindow regional = OceanCoast.PlanWindow(4096, 300, -500, 1664);
+        Check.That(regional.WholeWorld && regional.CornerX == -2048 && regional.CornerZ == -2048 && regional.Width == 513
+            && !regional.NeedsRecenter(1900, -1900),
+            "4 km regional world uses one whole-world coast grid that never recenters");
+
+        CoastWindow continent = OceanCoast.PlanWindow(551_000, 12_345, -67_890, 1664);
+        Check.That(!continent.WholeWorld
+            && continent.CornerX % OceanCoast.WindowSnapMetres == 0
+            && continent.CornerZ % OceanCoast.WindowSnapMetres == 0
+            && continent.CornerX % OceanCoast.Spacing == 0
+            && !continent.NeedsRecenter(continent.CenterX + 400, continent.CenterZ - 400)
+            && continent.NeedsRecenter(continent.CenterX + OceanCoast.RecenterStepMetres, continent.CenterZ),
+            $"continent window snaps cleanly to {OceanCoast.WindowSnapMetres} m and recenters at {OceanCoast.RecenterStepMetres} m");
     }
 
     /// <summary>A boat rides the surface under it: bow up where the water rises ahead, rolled toward the lower side, heaving as it rises.</summary>

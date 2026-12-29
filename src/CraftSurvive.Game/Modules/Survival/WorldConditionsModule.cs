@@ -27,17 +27,20 @@ internal sealed class WorldConditionsModule : IProductModule
 
     private readonly DayNightSky? sky;
     private readonly Func<bool> eyesSubmerged;
+    private readonly Func<bool>? eyesInNativeOcean;
     private readonly ProductUiPublisher ui;
     private readonly ProductSaveSlot<WorldConditionsState> slot;
     private WorldConditionsState state = WorldConditionsState.Fresh;
     private long lastSaveStep = long.MinValue;
     private long publishedMinute = long.MinValue;
 
-    internal WorldConditionsModule(IEngineContext engine, ProductStore store, SaveIdentity identity, DayNightSky? sky, Func<bool> eyesSubmerged, ProductUiPublisher ui)
+    internal WorldConditionsModule(IEngineContext engine, ProductStore store, SaveIdentity identity, DayNightSky? sky, Func<bool> eyesSubmerged, ProductUiPublisher ui,
+        Func<bool>? eyesInNativeOcean = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         this.sky = sky;
         this.eyesSubmerged = eyesSubmerged ?? throw new ArgumentNullException(nameof(eyesSubmerged));
+        this.eyesInNativeOcean = eyesInNativeOcean;
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         slot = new ProductSaveSlot<WorldConditionsState>(engine, store, SaveManifest.WorldConditions, new WorldConditionsCodec(identity));
     }
@@ -68,7 +71,7 @@ internal sealed class WorldConditionsModule : IProductModule
     {
         WorldTime time = WorldClock.Advance(state.Time, step.ElapsedSeconds);
         state = state with { Day = time.Day, DayFraction = time.DayFraction };
-        sky?.Submerged(eyesSubmerged());
+        sky?.Submerged(eyesSubmerged(), eyesInNativeOcean?.Invoke() ?? false);
         Show();
         if (AutosaveManaged) return;
         if (lastSaveStep == long.MinValue)

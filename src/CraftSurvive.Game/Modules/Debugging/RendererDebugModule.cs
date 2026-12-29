@@ -8,11 +8,13 @@ public sealed class RendererDebugModule : IDebugCommandModule
 {
     private readonly IEngineContext engine;
     private readonly Func<string> snapshotIds;
+    private readonly Func<string>? oceanReadout;
 
-    internal RendererDebugModule(IEngineContext engine, Func<string> snapshotIds)
+    internal RendererDebugModule(IEngineContext engine, Func<string> snapshotIds, Func<string>? oceanReadout = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.snapshotIds = snapshotIds ?? throw new ArgumentNullException(nameof(snapshotIds));
+        this.oceanReadout = oceanReadout;
     }
 
     [DebugCommand("craft.snapshot.ids", Description = "Assisted, for lost objects (#11361): the last published appearance snapshot's facts and distinct object ids by owner, and every id two facts share with the owners that gave it - two facts with one id draw as one object. shared=0 is the check.")]
@@ -55,5 +57,13 @@ public sealed class RendererDebugModule : IDebugCommandModule
         if (wanted is VolumetricCloudsQuality next) engine.RendererSettings.Set(engine.RendererSettings.Read().Requested with { VolumetricClouds = next });
         RendererSettingsReadout read = engine.RendererSettings.Read();
         return $"volumetricClouds requested={read.Requested.VolumetricClouds} effective={read.Effective.VolumetricClouds} refusal={read.VolumetricCloudsRefusal}";
+    }
+
+    [DebugCommand("craft.renderer.ocean", Description = "Assisted (#12715): reads the Engine sea's refusal state, GPU/worker keyframe timings, resident bytes, and active coast window.")]
+    public string Ocean()
+    {
+        RendererSettingsReadout read = engine.RendererSettings.Read();
+        string live = oceanReadout?.Invoke() ?? "ocean=none";
+        return $"oceanRefusal={read.OceanRefusal} {live}";
     }
 }

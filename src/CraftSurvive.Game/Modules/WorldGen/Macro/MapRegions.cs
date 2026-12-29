@@ -198,6 +198,15 @@ internal sealed class MapRegions
     /// <summary>The drainage network's river nearest a world point, as region sampling draws it.</summary>
     internal NearRiver? RiverNear(double x, double z) => pieces.Value.RiverAt(x, z);
 
+    /// <summary>The drainage network's river nearest a world point once drainage is built, without forcing drainage construction.</summary>
+    internal NearRiver? RiverNearIfBuilt(double x, double z) => drainage.IsValueCreated ? pieces.Value.RiverAt(x, z) : null;
+
+    /// <summary>Whether sampling a single world point will not trigger a synchronous region-tile build.</summary>
+    internal bool PointReady(double x, double z) =>
+        (x * x) + (z * z) < WorldMap.ArrivalReach * WorldMap.ArrivalReach
+            ? IsReady((0, 0))
+            : Ready(x, z, x, z);
+
     /// <summary>Whether a tile is built, without building it.</summary>
     internal bool IsReady((int X, int Z) tile) => pieces.IsValueCreated && pieces.Value.IsMade(tile.X, tile.Z);
 

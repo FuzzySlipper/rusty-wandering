@@ -92,7 +92,8 @@ internal sealed class TerrainWorld : IDisposable
         diggerWorks = new Places.DiggerWorksMeshes(engine, frame, content, () => recipe.Underground);
         Water = new Water.WaterModel(recipe);
         Ice = new Water.IceLook(engine, frame);
-        waterSurfaces = new Water.WaterSurfaces(engine, frame, Water, Ice);
+        Ocean = new Water.WorldOcean(engine, recipe, frame, OnOceanCoverageChanged);
+        waterSurfaces = new Water.WaterSurfaces(engine, frame, Water, Ice, Ocean.ShareAt);
         edits = new TerrainEditService(engine, overlayStore, policy, streamer, presentation, ui.Publish,
             committed => Edited?.Invoke(committed),
             requested => TreeFelling.Dependents(requested, recipe, MaterialAt),
@@ -201,9 +202,13 @@ internal sealed class TerrainWorld : IDisposable
     /// <summary>Whether the open world's far reaches (far ground, trees, ground cover and plants) are drawn: not deep in a cave.</summary>
     private bool deepHidden;
     private bool awayHidden;
+    private bool mapHidden;
 
     /// <summary>Where water stands in the walking world (#9877): the one owner every water question asks.</summary>
     internal Water.WaterModel Water { get; }
+
+    /// <summary>The Engine's sea (<c>engine.Ocean</c>, #12715): waves, foam, shore breaking, underwater view, and surface sampling.</summary>
+    internal Water.WorldOcean Ocean { get; }
 
     private readonly Water.WaterSurfaces waterSurfaces;
 
@@ -247,29 +252,67 @@ internal sealed class TerrainWorld : IDisposable
     /// <summary>The near water surfaces' draw facts (#9877).</summary>
     internal AppearanceFact[] WaterFacts => waterSurfaces.Facts;
 
-    internal string WaterReadout() => string.Create(CultureInfo.InvariantCulture, $"{waterSurfaces.Readout()} icePatches={IcePatches}");
+    internal string WaterReadout() => string.Create(CultureInfo.InvariantCulture, $"{waterSurfaces.Readout()} {Ocean.Readout()} icePatches={IcePatches}");
 
     internal string WaterVisual(string mode) => waterSurfaces.SetVisual(mode);
 
     /// <summary>Narrow streams as ribbons, or the lattice alone (#10191).</summary>
     internal string WaterRibbons(bool on) => waterSurfaces.SetRibbons(on);
 
-    /// <summary>The waves over the near water (#9902).</summary>
-    internal Water.SeaState Sea => waterSurfaces.Sea;
+    /// <summary>The wind and swell state driving the Engine's sea (#9902, #12715).</summary>
+    internal Water.SeaState Sea => Ocean.Sea;
+
+    /// <summary>Whether the player has enabled Engine ocean waves ("Waves on the sea", #12715).</summary>
+    internal bool SeaWavesEnabled
+    {
+        get => Ocean.WavesEnabled;
+        set => Ocean.WavesEnabled = value;
+    }
+
+    /// <summary>Hides the Engine's sea while the world map is open, restoring it immediately when returning to the world (#12715).</summary>
+    internal void SetMapOpen(bool open)
+    {
+        if (mapHidden == open) return;
+        mapHidden = open;
+        ShowFarReaches();
+    }
 
     /// <summary>
-    /// Moves the waves on (#9902) by the simulation seconds this update, toward the weather's wind (its
-    /// channel and flow) by the game hours, and hands the drawn water the result - before anything rides it.
+    /// Moves the sea on (#9902, #12715) by the simulation seconds this update, toward the weather's wind (its
+    /// channel and flow) by the game hours, before boats and swimmers read it.
     /// </summary>
     internal void AdvanceSea(double seconds, double gameHours, double windChannel, Vector2 flow, Vector3 playerWorld)
     {
-        waterSurfaces.Sea.Advance(seconds, gameHours, windChannel, flow, playerWorld.X, playerWorld.Z);
-        waterSurfaces.FollowSea();
+        Ocean.Advance(seconds, gameHours, windChannel, flow, playerWorld);
+        waterSurfaces.FollowOrigin();
         Ice.Follow();
     }
 
-    /// <summary>How far the drawn waves stand over the water's rest level at a point now (#9902), given its sample.</summary>
-    internal double WaveLift(double x, double z, Water.WaterSample sample) => waterSurfaces.Lift(x, z, sample);
+    /// <summary>
+    /// Blends the rest water sample with <see cref="Ocean"/> where <c>engine.Ocean</c> owns a share of the water (#12715):
+    /// returns wave lift above rest level, blended horizontal current (ocean orbital carry + river flow), and ocean share.
+    /// Frozen ice, inland lakes/rivers, and fallback calm sea keep zero lift and their rest current.
+    /// </summary>
+    internal (double Lift, double CurrentX, double CurrentZ, float OceanShare) WaveState(double x, double y, double z, Water.WaterSample sample)
+    {
+        if (sample.Ice || !Ocean.IsActive) return (0d, sample.CurrentX, sample.CurrentZ, 0f);
+        Water.WorldOceanSample ocean = Ocean.SampleAt(x, y, z);
+        if (!ocean.Active || !ocean.Wet || ocean.Share <= 0f) return (0d, sample.CurrentX, sample.CurrentZ, 0f);
+        float share = ocean.Share;
+        double lift = (ocean.SurfaceWorldY - sample.Top) * share;
+        double currentX = (sample.CurrentX * (1d - share)) + (ocean.Velocity.X * share);
+        double currentZ = (sample.CurrentZ * (1d - share)) + (ocean.Velocity.Z * share);
+        return (lift, currentX, currentZ, share);
+    }
+
+    /// <summary>How far the Engine's sea stands over the water's rest level at a point now (#9902, #12715), given its sample.</summary>
+    internal double WaveLift(double x, double z, Water.WaterSample sample) => WaveState(x, sample.Top, z, sample).Lift;
+
+    private void OnOceanCoverageChanged()
+    {
+        waterSurfaces.Invalidate();
+        farField?.InvalidateAll();
+    }
     internal string StartWaterFlow(double x, double z) => waterSurfaces.StartFlow(Session, x, z);
     internal string StopWaterFlow() => waterSurfaces.StopFlow();
     internal string WaterFlowAt(double x, double z) => waterSurfaces.FlowAt(x, z);
@@ -360,6 +403,7 @@ internal sealed class TerrainWorld : IDisposable
         bool drawn = !awayHidden && !deepHidden;
         bool floraDrawn = drawn && !schematicClutterHidden;
         farField?.Show(drawn);
+        Ocean.SetSceneVisible(drawn && !mapHidden);
         vegetationTiles?.Show(floraDrawn);
         treeTiles?.Show(floraDrawn);
         plantTiles?.Show(floraDrawn);
@@ -510,7 +554,8 @@ internal sealed class TerrainWorld : IDisposable
             if (streamer.Synchronize(session, FixedResidencyCenter))
                 ResidencyRevision++;
             presentation.Project(session);
-            farField = new FarField(engine, content, recipe, () => Session, Water, waterSurfaces.FarMaterial) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres, Season = farmSeason };
+            Ocean.Start(session, FarField.FarthestMetres(viewDistanceChunks));
+            farField = new FarField(engine, content, recipe, () => Session, Water, waterSurfaces.FarMaterial, Ocean.ShareAt) { RadiusChunks = viewDistanceChunks, NearEdgeMetres = NearEdgeMetres, Season = farmSeason };
             vegetationTiles = new VegetationTiles(engine, recipe, session, () => overlayStore.Overlay, lastCentre);
             vegetationTiles.Grow(presentation.ScatterKinds, (float)groundCoverMetres);
             treeTiles = new TreeTiles(engine, recipe, session, trees, MaterialAt, IsEdited, lastCentre);
@@ -573,6 +618,7 @@ internal sealed class TerrainWorld : IDisposable
         drainStreamways.Dispose();
         diggerWorks.Dispose();
         waterSurfaces.Dispose();
+        Ocean.Dispose();
         Ice.Dispose();
         study?.Dispose();
         waterStudy?.Dispose();
@@ -727,6 +773,7 @@ internal sealed class TerrainWorld : IDisposable
         // catch up within their own budgets.
         if (!deepHidden && !caves.HoldsSurface)
         {
+            Ocean.FollowPosition(new Vector3(centerVoxel.X + 0.5f, centerVoxel.Y, centerVoxel.Z + 0.5f));
             vegetationTiles?.Follow(centerVoxel, changedColumns);
             SyncMark("vegetation");
             treeTiles?.Follow(centerVoxel, changedColumns);
@@ -1095,6 +1142,8 @@ internal sealed class TerrainWorld : IDisposable
                 farField.RadiusChunks = value;
                 farField.NearEdgeMetres = NearEdgeMetres;
             }
+
+            Ocean.SetFarReach(FarField.FarthestMetres(value));
 
             treeReachMetres = TreeReachFor(value);
             treeTiles?.Grow(treeReachMetres);

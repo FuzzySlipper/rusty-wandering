@@ -155,6 +155,7 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>Whether the last controller step left the player's head under water.</summary>
     private bool headSubmerged;
+    private bool headInNativeOcean;
 
     /// <summary>How deep in water the last controller step left the body, from none to whole.</summary>
     private float immersion;
@@ -762,6 +763,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Whether the player's head is under water, as the last controller step found it.</summary>
     internal bool HeadSubmerged => headSubmerged;
 
+    /// <summary>Whether the submerged view is owned by <c>engine.Ocean</c>'s native underwater pass (skip legacy murk veil, #12715).</summary>
+    internal bool HeadInNativeOcean => headInNativeOcean;
+
     /// <summary>Whether the player's feet or eyes were in water at the last controller step: they swim.</summary>
     internal bool InWater => water.LastCheck.InWater;
 
@@ -1308,6 +1312,7 @@ internal sealed partial class PlayerController : IDisposable
         motion = PlayerBody.AtRest(playerLocal);
         climbHeld = false;
         headSubmerged = false;
+        headInNativeOcean = false;
         controllerStepAccumulator = 0d;
         jumpPending = false;
         impulsePending = false;
@@ -1418,7 +1423,6 @@ internal sealed partial class PlayerController : IDisposable
                 && ((receipt.Platform.Present && receipt.Platform.Entity == stood.Entity) || (receipt.Ground.Present && receipt.Ground.SourceEntity == stood.Entity));
             Hear(receipt);
             climbHeld = receipt.Movement.ClimbAttached;
-            headSubmerged = receipt.Movement.HeadSubmerged;
             immersion = receipt.Movement.Immersion;
             jumpPending = false;
             impulsePending = false;
@@ -1427,6 +1431,10 @@ internal sealed partial class PlayerController : IDisposable
             takeHoldSeconds = climbHeld ? 0d : Math.Max(0d, takeHoldSeconds - PlayerConstants.ControllerStepSeconds);
             playerLocal = receipt.Transform.Translation;
             motion = receipt.Motion;
+            bool oceanEyeUnder = away is null && !aboard && terrain.Ocean.IsEyeUnderwater(EyePosition());
+            headSubmerged = receipt.Movement.HeadSubmerged || oceanEyeUnder;
+            headInNativeOcean = headSubmerged && away is null && terrain.Ocean.IsShown
+                && (oceanEyeUnder || water.LastOceanShare >= Water.WorldOcean.NativeUnderwaterMinShare);
             Stamina.Tick(
                 climbHeld ? PlayerStamina.OnFace(frame.PlanarIntent.Y) : motion.Grounded || motion.Wedged ? PlayerExertion.Resting : PlayerExertion.Airborne,
                 PlayerConstants.ControllerStepSeconds, climbsNaturalRock && climb.LastFace is ClimbFace held ? held.Grip : 1f);
@@ -1534,13 +1542,13 @@ internal sealed partial class PlayerController : IDisposable
         // Standing in a boat is not swimming (#9902): its floor rides at the waterline, and in a trough the
         // feet dip below the water's rest level while the hull still carries them.
         CharacterMovementRequest movement;
-        if (!aboard && water.TrySwim(Session, playerGlobal, playerLocal, motion.Stance, out movement, away is null ? terrain.Water : null, terrain.WaveLift,
+        if (!aboard && water.TrySwim(Session, playerGlobal, playerLocal, motion.Stance, out movement, away is null ? terrain.Water : null, terrain.WaveState,
             away is null ? CaveWater : SeparateWater)
             && !LeavesWater(frame, lookReceipt, grip))
         {
-            // A river's current carries the swimmer and, as it takes hold, weakens their stroke to their own (#9879);
+            // River current and Engine ocean orbital carry push the swimmer and weaken their stroke (#9879, #12715);
             // crouch held strokes down against the buoyancy (#11485).
-            Vector2? current = water.LastSample is Water.WaterSample here ? new((float)here.CurrentX, (float)here.CurrentZ) : null;
+            Vector2? current = water.LastSample is not null ? water.LastCurrent : null;
             swimCurrent.Step(stepSeconds, current, Rpg.CharacterRules.SwimStroke(Sheet.Attributes));
             movement = movement with { Speed = swimCurrent.Stroke };
             return new CharacterControllerCommand(

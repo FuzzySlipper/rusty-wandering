@@ -244,7 +244,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         worldBarriers = new WorldBarriers(context.Engine.Spatial, () => player.Session, () => terrain.Session, context.Engine.Audio);
         BindBounds();
         sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition), () => terrain.ActiveSession);
-        conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui);
+        conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui, () => player.HeadInNativeOcean);
         Func<double> weatherHoursPerSecond = () => OnTitle || paused || mapOpen || awaitingWeatherReveal || town.Open || simulationTime.Paused
             ? 0d
             : (24d / WorldClock.DaySeconds) * simulationTime.Scale;
@@ -302,7 +302,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         home = new HomeMarkerStore(context.Engine, store, terrain.SaveIdentity, start);
         encounter = new TravelEncounterStore(context.Engine, store, terrain.SaveIdentity);
         sled = new SledStore(context.Engine, context.Content, store, terrain.SaveIdentity, start);
-        boat = new BoatStore(context.Engine, context.Content, store, terrain.SaveIdentity, frame, terrain.Water, terrain.WaveLift);
+        boat = new BoatStore(context.Engine, context.Content, store, terrain.SaveIdentity, frame, terrain.Water, terrain.WaveState);
         player.Carrier = boat;
         blast = new BlastModule(terrain, frame, entities, cues);
         blast.ChargeAdmitted += (centre, radius) => pieces.Blast(centre, radius);
@@ -945,6 +945,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         combat.SetCameraMotion(options.CameraMotion);
         terrain.ViewDistanceChunks = viewDistance;
         terrain.GroundCoverMetres = options.GroundCoverMetres;
+        terrain.SeaWavesEnabled = options.SeaWavesEnabled;
         player.FarDistance = Math.Max(PlayerConstants.CameraFarDistance, FarField.FarthestMetres(viewDistance));
         sky.Options(options.WeatherEffectsPercent / 100f, (float)viewDistance / FarField.DefaultRadiusChunks);
         weather.SetValleyFog(options.ValleyFogStrength);
@@ -1443,7 +1444,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new Modules.Water.RiverStageDebugModule(() => Owner(riverStage), () => Owner(terrain).Water,
             (x, z) => Owner(terrain).Recipe.GroundAt((long)Math.Floor(x), (long)Math.Floor(z)).Geography.RiverReach)));
         RequireRegistration(registrar.Register(new HorizonDebugModule(() => Owner(horizon), () => Owner(sky))));
-        RequireRegistration(registrar.Register(new Modules.Debugging.RendererDebugModule(engine, SnapshotIds)));
+        RequireRegistration(registrar.Register(new Modules.Debugging.RendererDebugModule(engine, SnapshotIds, () => worldBuilt ? terrain.Ocean.Readout() : "ocean=none")));
         RequireRegistration(registrar.Register(new SurvivalDebugModule(() => Owner(survival))));
         RequireRegistration(registrar.Register(new InventoryDebugModule(() => Owner(inventory))));
         RequireRegistration(registrar.Register(new ThingsDebugModule(

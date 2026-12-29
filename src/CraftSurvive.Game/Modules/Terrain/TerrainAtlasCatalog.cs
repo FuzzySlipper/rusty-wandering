@@ -41,16 +41,21 @@ internal sealed class TerrainAtlasCatalog : IDisposable
     // A flat normal map (#10178): the Engine scales a water material's ripples by its NormalScale only when the material
     // has a normal map of its own (otherwise at full strength), so a water look that tunes or removes them takes this one.
     internal const string WaterFlatNormalContentPath = "textures/water-flat-normal.png";
-    // The water's colours are linear as the Engine draws them (#9844), tuned by eye.
-    private static readonly Color WaterShallowColor = new(0.22f, 0.5f, 0.45f, 1f);
-    private static readonly Color WaterDeepColor = new(0.02f, 0.07f, 0.16f, 1f);
-    private const float WaterDepthScale = 1.6f;
-    private const float WaterShorelineWidth = 0.3f;
-    private const float WaterFoamThreshold = 0.55f;
-    private static readonly Vector2 WaterFoamScroll = new(0.03f, 0.02f);
-    private static readonly Vector2 WaterRippleScroll = new(-0.025f, 0.035f);
+    // The water's colours are linear as the Engine draws them (#9844, #12715), upgraded to MaterialWater absorption
+    // and refraction so beds read clearly through shallows and absorb light into deep blue-green with depth.
+    private static readonly Color WaterShallowColor = new(0.24f, 0.52f, 0.47f, 1f);
+    private static readonly Color WaterDeepColor = new(0.02f, 0.08f, 0.16f, 1f);
+    private static readonly Color WaterAbsorptionColor = new(0.40f, 0.74f, 0.68f, 1f);
+    private const float WaterDepthScale = 4.5f;
+    private const float WaterAbsorptionDistance = 2.8f;
+    private const float WaterRefraction = 0.32f;
+    private const float WaterShorelineWidth = 0.20f;
+    private const float WaterFoamThreshold = 0.58f;
+    private static readonly Vector2 WaterFoamScroll = new(0.025f, 0.018f);
+    private static readonly Vector2 WaterNormalScrollA = new(0.032f, 0.020f);
+    private static readonly Vector2 WaterNormalScrollB = new(-0.022f, 0.032f);
     // Ripples repeat every this many metres; at 2.5 the pattern read as a grid at eye level (#9877).
-    private const float WaterWaveScale = 7f;
+    private const float WaterWaveScale = 5.5f;
 
     private readonly AuthoredCatalog catalog;
     private readonly TerrainAtlasLayout layout;
@@ -178,10 +183,11 @@ internal sealed class TerrainAtlasCatalog : IDisposable
         return WaterLook(waterFoam, waterRipples);
     }
 
-    /// <summary>The water block's look, for any surface drawn as water (the water study draws it on a mesh).</summary>
+    /// <summary>The water block's look, for any inland or calm water surface drawn with Engine MaterialWater (#12715).</summary>
     internal static MaterialWater WaterLook(RenderResource foam, RenderResource ripples) =>
         new(WaterShallowColor, WaterDeepColor, WaterDepthScale, WaterShorelineWidth, WaterFoamThreshold,
-            WaterFoamScroll, Vector2.Zero, WaterRippleScroll, WaterWaveScale, foam, ripples);
+            WaterFoamScroll, WaterNormalScrollA, WaterNormalScrollB, WaterWaveScale, foam, ripples,
+            WaterAbsorptionColor, WaterAbsorptionDistance, WaterRefraction);
 
     internal static RenderResource OpenTexture(IEngineContext engine, string path)
     {

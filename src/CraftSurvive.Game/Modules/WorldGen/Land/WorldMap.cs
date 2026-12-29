@@ -207,6 +207,9 @@ internal sealed class WorldMap
     /// <summary>The smooth geography at a point without river channels and lakes: what a region tile refines (#9550).</summary>
     internal MapSample Broad(double x, double z) => Smoothed(x, z) with { LakeSurface = double.NegativeInfinity };
 
+    /// <summary>The smooth geography at a point without river channels, keeping lakes: for the sea's coast at river mouths (#12715).</summary>
+    internal MapSample WithoutRiversSample(double x, double z) => Smoothed(x, z);
+
     private MapSample Smoothed(double x, double z)
     {
         MapSample broad = Of(Land.WithoutRivers(x, z));

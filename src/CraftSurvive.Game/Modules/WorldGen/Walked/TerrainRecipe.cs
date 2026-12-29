@@ -1104,6 +1104,61 @@ internal sealed class TerrainRecipe : ITerrainColumns
         return (ContinuousHeight(geography, x, z), geography);
     }
 
+    /// <summary>The nearest shaped river at a world point, for blending river mouths into the Engine's sea (#12715).</summary>
+    internal NearRiver? RiverNear(double x, double z) =>
+        regions is not null
+            ? regions.RiverNearIfBuilt(x, z)
+            : Map.Rivers.Nearest(Math.Clamp(x, -radius, radius), Math.Clamp(z, -radius, radius));
+
+    /// <summary>
+    /// The drawn ground height (voxel/far-field top face) and geography at a world point for the sea's coast (#12715).
+    /// On a continent, unbuilt 16 km region tiles fall back to the coarse continent map rather than blocking synchronously.
+    /// </summary>
+    internal (double DrawnGround, MapSample Geography, bool Approximate) CoastSampleAt(double x, double z)
+    {
+        long ix = (long)Math.Floor(x), iz = (long)Math.Floor(z);
+        if (regions is not null && !regions.PointReady(ix, iz))
+        {
+            MapSample coarse = Map.Sample(ix, iz);
+            return (NaturalGround(Contract.GeographyNoiseSeed, coarse, ix, iz) + TerrainConstants.GroundTopFace, coarse, true);
+        }
+
+        MapSample geography = Geography(ix, iz);
+        return (ContinuousHeight(geography, ix, iz) + TerrainConstants.GroundTopFace, geography, false);
+    }
+
+    /// <summary>
+    /// The drawn ground height at a world point as it would stand had no river cut its bed or raised its banks (#12715),
+    /// matching <see cref="CoastSampleAt"/>'s non-blocking region-tile fallback.
+    /// </summary>
+    internal double DrawnGroundWithoutRiversAt(double x, double z)
+    {
+        long ix = (long)Math.Floor(x), iz = (long)Math.Floor(z);
+        if (regions is not null)
+        {
+            if (!regions.PointReady(ix, iz))
+            {
+                MapSample coarse = Map.WithoutRiversSample(ix, iz);
+                return NaturalGround(Contract.GeographyNoiseSeed, coarse, ix, iz) + TerrainConstants.GroundTopFace;
+            }
+
+            MapSample blended = regions.Blended(ix, iz);
+            MapCanyons canyons = regions.CanyonsIfBuilt;
+            if (canyons.Any)
+            {
+                blended = canyons.Cut(blended, ix, iz, (cx, cz) =>
+                    !Map.Contains(cx, cz) ? double.NaN
+                    : regions.PointReady(cx, cz) ? regions.Blended(cx, cz).Elevation
+                    : Map.WithoutRiversSample(cx, cz).Elevation);
+            }
+
+            return ContinuousHeight(blended, ix, iz) + TerrainConstants.GroundTopFace;
+        }
+
+        MapSample withoutRivers = Map.WithoutRiversSample(ix, iz);
+        return ContinuousHeight(withoutRivers, ix, iz) + TerrainConstants.GroundTopFace;
+    }
+
     /// <summary>How far above the water the walking ground's rising relief comes in fully (#11148).</summary>
     private const double ShoreReliefMetres = 4;
 

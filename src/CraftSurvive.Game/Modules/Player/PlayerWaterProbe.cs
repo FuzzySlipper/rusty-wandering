@@ -42,20 +42,32 @@ internal sealed class PlayerWaterProbe(IEngineContext engine)
     /// <summary>How far under a water's bed the feet are before the body is under the ground there, not in the water.</summary>
     private const double UnderBedMetres = 2d;
 
+    /// <summary>Fraction of eye height above feet used to sample ocean orbital wave velocity for swimmers (#12715).</summary>
+    private const double ChestHeightShare = 0.65d;
+
     internal PlayerWaterCheck LastCheck { get; private set; }
 
     /// <summary>The water owner's sample at the player's column as last read, or null where water cells were read instead.</summary>
     internal WaterSample? LastSample { get; private set; }
 
+    /// <summary>Blended horizontal current (river flow + ocean orbital velocity) from the last swim check (#12715).</summary>
+    internal Vector2 LastCurrent { get; private set; }
+
+    /// <summary>Engine ocean share (0..1) from the last swim check; 0 on inland water, ice, or when <c>engine.Ocean</c> is inactive (#12715).</summary>
+    internal float LastOceanShare { get; private set; }
+
     /// <param name="waters">The overworld's water owner; null in a separate space, which reads water cells.</param>
-    /// <param name="lift">How far the drawn waves stand over the water's rest level at a point (#9902): a swimmer floats on them.</param>
+    /// <param name="waves">Blended Engine ocean lift, horizontal current, and share at a world point (#9902, #12715): a swimmer floats and drifts on them.</param>
     /// <param name="still">A separate space's still water (a cave's lakes and pools, #10094): for a place in the session, the
     /// water's surface and bed there, or null where there is none.</param>
     internal bool TrySwim(SpatialSession session, PlayerWorldPosition world, Vector3 local, CharacterStance stance,
-        out CharacterMovementRequest movement, WaterModel? waters = null, Func<double, double, WaterSample, double>? lift = null,
+        out CharacterMovementRequest movement, WaterModel? waters = null,
+        Func<double, double, double, WaterSample, (double Lift, double CurrentX, double CurrentZ, float OceanShare)>? waves = null,
         Func<Vector3, (float Surface, float Bed)?>? still = null)
     {
         movement = default;
+        LastCurrent = Vector2.Zero;
+        LastOceanShare = 0f;
         double feetY = world.WorldY - PlayerBody.EyeOffset(stance);
         VoxelAddress feet = new((long)Math.Floor(world.WorldX), (long)Math.Floor(feetY), (long)Math.Floor(world.WorldZ));
         VoxelAddress eyes = new((long)Math.Floor(world.WorldX), (long)Math.Floor(world.WorldY), (long)Math.Floor(world.WorldZ));
@@ -83,15 +95,28 @@ internal sealed class PlayerWaterProbe(IEngineContext engine)
             bool onIce = sample.Ice && feetY >= sample.Top - IceThickness;
             // A body well under the water's bed is under the ground there - in a cave under a river or a lake (#10889) - not in it.
             bool underBed = feetY < sample.Top - sample.Depth - UnderBedMetres;
-            bool feetIn = sample.Wet && !onIce && !underBed && feetY < sample.Top, eyesIn = sample.Wet && !onIce && !underBed && world.WorldY < sample.Top;
+            // Whether the player is in the water at all is judged at the calm rest level (#12715, docs/land.md),
+            // so a passing wave trough never jitters wading/swimming transitions.
+            bool feetIn = sample.Wet && !onIce && !underBed && feetY < sample.Top;
+            bool eyesIn = sample.Wet && !onIce && !underBed && world.WorldY < sample.Top;
             LastCheck = new PlayerWaterCheck(feet, false, 0, eyes, feetIn, eyesIn, sample.Top, sample.Body);
             if (!LastCheck.InWater) return false;
 
-            // The volume's top is the water's surface - with the waves on it, which a swimmer rides - carried
-            // into the local frame by the eye's offset. Whether the player is in the water at all is judged
-            // at the rest level, so a passing trough does not drop a wader out of the swim.
-            double waves = lift?.Invoke(world.WorldX, world.WorldZ, sample) ?? 0;
-            float top = local.Y + (float)(sample.Top + waves - world.WorldY);
+            // The swim volume's top and horizontal carry ride the Engine's ocean waves at chest height (#12715),
+            // blended smoothly at river mouths and falling back to rest level on lakes, rivers, ice, or calm sea.
+            double chestY = feetY + (PlayerBody.EyeOffset(stance) * ChestHeightShare);
+            (double lift, double currentX, double currentZ, float oceanShare) = waves is not null
+                ? waves(world.WorldX, chestY, world.WorldZ, sample)
+                : (0d, sample.CurrentX, sample.CurrentZ, 0f);
+            LastCurrent = new Vector2((float)currentX, (float)currentZ);
+            LastOceanShare = oceanShare;
+            double surfaceY = sample.Top + lift;
+            if (world.WorldY < surfaceY)
+            {
+                LastCheck = LastCheck with { EyesWater = true, Surface = surfaceY };
+            }
+
+            float top = local.Y + (float)(surfaceY - world.WorldY);
             float bottom = top - (float)sample.Depth - BelowBed;
             movement = PlayerBody.Swim(new Vector3(local.X, bottom, local.Z), new Vector3(local.X, top, local.Z));
             return true;

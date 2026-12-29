@@ -310,7 +310,11 @@ internal sealed class DayNightSky : IDisposable
     private Vector3? skyShadowAround;
     private bool underground;
     private bool submerged;
+    private bool nativeOceanUnderwater;
     private bool disposed;
+
+    /// <summary>True when underwater in inland/cave/calm water and this sky should apply its opaque blue-green murk veil (false under engine.Ocean's native underwater pass, #12715).</summary>
+    private bool MurkVeil => submerged && !nativeOceanUnderwater;
 
     /// <summary>Underground there is no sky: a near-black background, no sun, and a faint fill.</summary>
     private static readonly Color UndergroundBackground = new(0.02f, 0.02f, 0.03f, 1f);
@@ -844,17 +848,21 @@ internal sealed class DayNightSky : IDisposable
     }
 
     /// <summary>
-    /// Puts the player's eyes under water or brings them back out. Under water the view closes into
-    /// a blue-green murk, whether in the open or underground; coming out shows what was there before.
+    /// Puts the player's eyes under water or brings them back out. Under inland, cave, or calm fallback water the view
+    /// closes into a blue-green murk veil; when <paramref name="nativeOcean"/> is true (<c>engine.Ocean</c> owns the
+    /// underwater pass, #12715), sky light and sun shafts stay live for Snell's window and the split lens while
+    /// precipitation still stops and <see cref="ViewSubmerged"/> stays true.
     /// </summary>
-    internal void Submerged(bool below)
+    internal void Submerged(bool below, bool nativeOcean = false)
     {
-        if (disposed || below == submerged)
+        bool nextNative = below && nativeOcean;
+        if (disposed || (below == submerged && nextNative == nativeOceanUnderwater))
         {
             return;
         }
 
         submerged = below;
+        nativeOceanUnderwater = nextNative;
         litDaylight = double.NaN;
         Veil();
         // Precipitation stops at once under water and resumes on surfacing.
@@ -899,6 +907,9 @@ internal sealed class DayNightSky : IDisposable
 
     /// <summary>Whether the view is under water.</summary>
     internal bool ViewSubmerged => submerged;
+
+    /// <summary>Whether the legacy murk veil is actively overriding sky light and fog (false when <c>engine.Ocean</c> draws underwater, #12715).</summary>
+    internal bool UsesLegacyUnderwaterVeil => MurkVeil;
 
     /// <summary>
     /// The weather over the player, as it should look now (#9740): the grade, wind and clouds follow
@@ -1137,7 +1148,7 @@ internal sealed class DayNightSky : IDisposable
         }
         float vividness = heldVividness ?? Twilight.Vividness(time.Day, Twilight.Rising(time.DayFraction));
         SkyBlend blend = Twilight.Blend(time.DayFraction, vividness);
-        if (!submerged)
+        if (!MurkVeil)
         {
             engine.CameraView.SetSkyBackgroundBlend(new SkyBackgroundBlendRequest(panoramas[blend.From], panoramas[blend.To], blend.Amount));
             ShowStars(time);
@@ -1178,7 +1189,7 @@ internal sealed class DayNightSky : IDisposable
         double sunElevation = WorldClock.SunElevation(time.DayFraction);
         cloudGlow = (float)TwilightGlow(sunElevation) * spectacle;
         cloudColour = Vector3.Lerp(GoldenCloudColour, TwilightCloudColour, (float)Smooth(sunElevation, CloudsPinkFrom, CloudsPinkTo));
-        if (!submerged)
+        if (!MurkVeil)
         {
             Air(time, daylight, blend, eyes, moonShare, open: caveShare);
         }
@@ -1306,7 +1317,7 @@ internal sealed class DayNightSky : IDisposable
     /// </summary>
     private void Veil()
     {
-        if (submerged)
+        if (MurkVeil)
         {
             engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(WaterMurk));
             engine.CameraView.SetFog(new(FogMode.ExponentialSquared, WaterMurk, 0f, 0f, WaterFogDensity));

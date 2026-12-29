@@ -358,7 +358,7 @@ public sealed class CraftDebugModule : IDebugCommandModule
     [DebugCommand("craft.water.study", Description = "Assisted (#9819): floods the hollow at x,z to a level (metres) within a radius, as voxel water cells (mode voxel) or one water surface mesh at the level (mode surface); mode river clears a river's voxel water within the radius (for good) and draws it as a skin at its unfloored surface (level unused); mode clear removes both; mode find lists the deepest closed hollows within level metres of x,z, each bounded by the radius.")]
     public string WaterStudy(string mode, double x, double z, double level, long radius) => terrain.WaterStudy(mode, x, z, level, radius);
 
-    [DebugCommand("craft.water.visual", Description = "Water appearance comparison: waves (the sea state's, #9902), flow (flat flowing water), velocity (red +X, green +Z, blue slow) or baseline (the Engine's water alone).")]
+    [DebugCommand("craft.water.visual", Description = "Inland/calm water appearance comparison (#12715): flow (MaterialWater absorption/refraction + flow ripples), velocity (red +X, green +Z, blue slow) or baseline (pure Engine MaterialWater).")]
     public string WaterVisual(string mode) => terrain.WaterVisual(mode);
 
     [DebugCommand("craft.water.ice", Description = "Ice look comparison (#11276): reflective (one ice for frozen lakes, cave pools and glazed formations, the default) or matte (#11234's pale opaque ice and tinted formations), switched in place; frost:<share> sets how much of a lake's ice is frosted (0..1).")]
@@ -372,7 +372,7 @@ public sealed class CraftDebugModule : IDebugCommandModule
         _ => throw new ArgumentException($"Expected on or off, not {state}.", nameof(state)),
     });
 
-    [DebugCommand("craft.water.wind", Description = "Assisted (#9902): holds the waves' wind at a speed in m/s (2 calm, 20 a gale) whatever the weather; a negative speed follows the weather again. Boats and swimmers ride what is drawn.")]
+    [DebugCommand("craft.water.wind", Description = "Assisted (#9902, #12715): holds the sea's wind at a speed in m/s (2 calm, 20 a gale) whatever the weather; a negative speed follows the weather again. Drives engine.Ocean conditions for visuals, boats and swimmers.")]
     public string WaterWind(double speed)
     {
         terrain.Sea.HeldWind = speed < 0 ? null : speed;
@@ -391,13 +391,15 @@ public sealed class CraftDebugModule : IDebugCommandModule
                 $"{l.lake.Id} {(l.lake.Name.Length > 0 ? l.lake.Name : "-")} {l.lake.Kind} {l.lake.AreaSquareKilometres:F0}km2 at={map.Grid.X(l.node):F0},{map.Grid.Z(l.node):F0} level={l.lake.Level:F1}{(l.lake.Closed ? " closed" : "")} gale={Water.SeaWaves.SignificantHeight(Water.SeaState.WindFor(1), Water.SeaWaves.LakeFetchMetres(l.lake.AreaSquareKilometres)):F2}m")));
     }
 
-    [DebugCommand("craft.water.waves.at", Description = "Reads the waves at a world column (#9902): the water's exposure (fetch, swell, coverage), its significant height in the wind now, and how far the drawn surface stands over the rest level.")]
+    [DebugCommand("craft.water.waves.at", Description = "Reads the sea and waves at a world column (#9902, #12715): water body, Engine ocean share/surface/velocity/lift, analytical fetch height, and sea state.")]
     public string WaterWavesAt(double x, double z)
     {
         Water.WaterSample s = terrain.Water.Sample(x, z);
         Water.WaveExposure e = terrain.Water.Exposure(s);
-        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"body={s.Body} fetch={e.FetchMetres:F0}m swell={e.Swell:F2} coverage={e.Coverage:F2} height={terrain.Sea.Height(e.FetchMetres):F2}m lift={terrain.WaveLift(x, z, s):F3}m {terrain.Sea.Readout()}");
+        Water.WorldOceanSample o = terrain.Ocean.SampleAt(x, s.Top, z);
+        (double lift, double curX, double curZ, float share) = terrain.WaveState(x, s.Top, z, s);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"body={s.Body} oceanActive={terrain.Ocean.IsActive} share={share:F2} oceanY={(o.Active ? o.SurfaceWorldY : double.NaN):F2} lift={lift:F3}m current={curX:F2},{curZ:F2} fetch={e.FetchMetres:F0}m swell={e.Swell:F2} lakeHeight={terrain.Sea.Height(e.FetchMetres):F2}m {terrain.Ocean.Readout()}");
     }
 
     [DebugCommand("craft.water.flow", Description = "Starts a 128 m Engine WaterField around world x,z, using the terrain bed and boundary stages. Its current drives appearance only; gameplay water is unchanged.")]

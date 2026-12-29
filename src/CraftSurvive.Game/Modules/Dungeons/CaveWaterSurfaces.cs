@@ -24,13 +24,16 @@ internal sealed class CaveWaterSurfaces : IDisposable
     /// <summary>The side of each surface square: the cave field's step.</summary>
     private const float Column = CaveWaterShore.Column;
 
-    // The look (#10178). Linear colours: the water's own colour is faint and dark - most of what shows is the bed through
-    // it and the light it reflects; how clear it is over a shallow bed (the alpha), and how many metres of water along
-    // the view darken it to the deep colour and make it opaque.
-    private static readonly Color Clear = new(1f, 1f, 1f, 0.35f);
+    // The look (#10178, #12715). Linear colours: the water's own colour is faint and dark - most of what shows is the bed through
+    // it and the light it reflects, with subtle depth absorption and refraction; how clear it is over a shallow bed (the alpha),
+    // and how many metres of water along the view darken it to the deep colour.
+    private static readonly Color Clear = new(1f, 1f, 1f, 0.24f);
     private static readonly Color ShallowColour = new(0.12f, 0.16f, 0.17f, 1f);
     private static readonly Color DeepColour = new(0.008f, 0.02f, 0.025f, 1f);
-    private const float DepthScale = 1.5f;
+    private static readonly Color AbsorptionColour = new(0.28f, 0.56f, 0.54f, 1f);
+    private const float DepthScale = 2.0f;
+    private const float AbsorptionDistance = 2.5f;
+    private const float Refraction = 0.14f;
 
     /// <summary>Glossy still water (the Engine keeps a floor of about 0.05).</summary>
     private const float Roughness = 0.08f;
@@ -103,7 +106,8 @@ internal sealed class CaveWaterSurfaces : IDisposable
                 // A flat normal map of its own, so the Engine scales the ripples by RippleStrength.
                 NormalMap = flatNormal,
                 NormalScale = RippleStrength,
-                Water = new MaterialWater(ShallowColour, DeepColour, DepthScale, NoShoreline, NoFoam, Vector2.Zero, Vector2.Zero, RippleScroll, RippleScale, foam, ripples),
+                Water = new MaterialWater(ShallowColour, DeepColour, DepthScale, NoShoreline, NoFoam, Vector2.Zero, Vector2.Zero, RippleScroll, RippleScale, foam, ripples,
+                    AbsorptionColour, AbsorptionDistance, Refraction),
             };
     }
 

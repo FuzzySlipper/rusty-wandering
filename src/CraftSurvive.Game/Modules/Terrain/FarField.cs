@@ -78,8 +78,9 @@ internal sealed class FarField : IDisposable
     /// <param name="walking">The walking session: the heightfield stands at the world's origin in its frame.</param>
     /// <param name="waters">The water owner: where its stage has frozen water or left a bed dry (#9878), the far field shows it.</param>
     /// <param name="water">The water channel's material (#11496): the near water's far variant (Water.WaterSurfaces.FarMaterial).</param>
+    /// <param name="seaShare">Returns the Engine sea's share (0..1) at a world coordinate when <c>engine.Ocean</c> is active (#12715); null or 0 draws calm sea on the heightfield.</param>
     internal FarField(IEngineContext engine, ProductContent content, TerrainRecipe recipe, Func<SpatialSession> walking, Water.WaterModel waters,
-        Material water)
+        Material water, Func<double, double, float>? seaShare = null)
     {
         this.water = water ?? throw new ArgumentNullException(nameof(water));
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
@@ -88,7 +89,7 @@ internal sealed class FarField : IDisposable
         ArgumentNullException.ThrowIfNull(waters);
         (sinkInner, sinkOuter) = FarGround.SinkBand(TerrainConstants.RequestedChunkRadius * TerrainConstants.ChunkEdgeLength);
         ground = new TerrainGroundMaterials(engine, content, TextureUnitMetres, GroundTextureSet.Walking);
-        sampler = new Sampler(recipe, waters, (int)ground.Settings.TransitionCells);
+        sampler = new Sampler(recipe, waters, (int)ground.Settings.TransitionCells, seaShare);
         RenderResource? madeShader = null;
         try
         {
@@ -274,6 +275,9 @@ internal sealed class FarField : IDisposable
         }
     }
 
+    /// <summary>Invalidates every tile in the current ring (e.g. when <c>engine.Ocean</c> activates or falls back to calm sea, #12715).</summary>
+    internal void InvalidateAll() => InvalidateAround(focus, (radiusChunks + 1) * (double)ChunkMetres);
+
     private void InvalidateAround((double X, double Z) centre, double extent)
     {
         if (heightfield is null || double.IsNaN(centre.X)) return;
@@ -291,7 +295,7 @@ internal sealed class FarField : IDisposable
     /// concurrent; not the recipe's memo tables for trees, column bands, chunk content or crossings,
     /// which only the voxel chunk generator touches) and the published frame.
     /// </summary>
-    private sealed class Sampler(TerrainRecipe recipe, Water.WaterModel waters, int transitionCells) : IHeightfieldSampler
+    private sealed class Sampler(TerrainRecipe recipe, Water.WaterModel waters, int transitionCells, Func<double, double, float>? seaShare) : IHeightfieldSampler
     {
         private Frame frame = new((double.NaN, double.NaN), 0, 1, FarmSeason.EarlySummer);
 
@@ -311,6 +315,7 @@ internal sealed class FarField : IDisposable
             double[] waterTop = new double[span * span];
             bool[] frozen = new bool[span * span];
             bool[] inNear = new bool[span * span];
+            bool[] oceanSea = new bool[span * span];
             MapSample[] geography = new MapSample[span * span];
             int At(int i, int j) => ((j + border) * span) + i + border;
             for (int j = -border; j < side + border; j++)
@@ -342,10 +347,47 @@ internal sealed class FarField : IDisposable
                 // a vertex here and there and drew as separate squares (#11387), so it is left out of the far field.
                 if (geography[at].InRiver && waterTop[at] > ground[at] && waterTop[at] == geography[at].RiverSurface
                     && waters.ReachWidth(geography[at].RiverReach) < Water.StreamRibbons.WidestMetres) waterTop[at] = double.NegativeInfinity;
+
+                // Where engine.Ocean owns the sea (#12715), omit heightfield sea water (share >= 1) and dip river mouths
+                // smoothly under the sea so there is no z-fighting or step where rivers meet the ocean.
+                if (seaShare is not null && !frozen[at] && waterTop[at] > ground[at])
+                {
+                    float share = seaShare(x, z);
+                    if (share >= 1f)
+                    {
+                        oceanSea[at] = true;
+                        waterTop[at] = double.NegativeInfinity;
+                    }
+                    else if (share > Water.OceanCoast.MouthDipStartShare)
+                    {
+                        waterTop[at] -= Water.OceanCoast.MouthDip(share);
+                    }
+                }
             }
 
             bool[] traced = new bool[span * span];
             TraceRivers(tile, now, border, span, ground, waterTop, frozen, traced);
+            if (seaShare is not null)
+            {
+                for (int j = -border; j < side + border; j++)
+                for (int i = -border; i < side + border; i++)
+                {
+                    int at = At(i, j);
+                    if (!traced[at] || frozen[at]) continue;
+                    float share = seaShare(tile.SampleX(i), tile.SampleZ(j));
+                    if (share >= 1f)
+                    {
+                        oceanSea[at] = true;
+                        traced[at] = false;
+                        waterTop[at] = double.NegativeInfinity;
+                    }
+                    else if (share > Water.OceanCoast.MouthDipStartShare)
+                    {
+                        waterTop[at] -= Water.OceanCoast.MouthDip(share);
+                    }
+                }
+            }
+
             bool Liquid(int at) => !double.IsNaN(ground[at]) && !frozen[at] && (traced[at] || waterTop[at] > ground[at]);
             bool Ice(int at) => !double.IsNaN(ground[at]) && frozen[at] && (traced[at] || waterTop[at] > ground[at]);
             for (int j = -1; j <= side; j++)
@@ -368,9 +410,12 @@ internal sealed class FarField : IDisposable
                     : Liquid(at) && traced[at] ? waterTop[at] - TracedBedMetres : ground[at];
                 samples.SetHeight(i, j, (float)(height - sink));
                 if (FarWater.Level(Liquid(at), waterTop[at], inNear[at] || Ice(at), height, NeighbourTop(at)) is double level)
-                    samples.SetWaterHeight(i, j, (float)(level - sink));
-                // What the far shader's waves and ripples read (water-flow.wgsl FAR): a carried bank vertex has none, so the
-                // waves calm toward the shore across its cells.
+                {
+                    // On a sea-covered vertex beside a river mouth, dip the carried water level under engine.Ocean (#12715).
+                    double drawnLevel = oceanSea[at] ? Math.Min(level, WaterRules.SeaSurface - Water.OceanCoast.MouthDipMetres) : level;
+                    samples.SetWaterHeight(i, j, (float)(drawnLevel - sink));
+                }
+                // What the far shader's flow ripples read (water-flow.wgsl FAR): a carried bank vertex has none.
                 if (i < 0 || j < 0 || i >= side || j >= side || !Liquid(at)) continue;
                 Water.WaterSample here = waters.Sample((long)Math.Floor(x), (long)Math.Floor(z), ground[at] - FarGround.GroundTopFace, geography[at]);
                 samples.SetWaterData(i, j, FarWater.Data(here.CurrentX, here.CurrentZ, waters.Exposure(here)));

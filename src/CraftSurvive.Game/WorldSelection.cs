@@ -251,6 +251,7 @@ public sealed partial class CraftSurviveProduct
         sky.Submerged(false);
         sky.Underground(false, WorldConditionsState.Fresh.Time);
         sky.Map(true);
+        terrain.SetMapOpen(true);
         tracks.SetVisible(false);
         mapOpen = true;
         weather.RefreshForClock();
@@ -266,9 +267,10 @@ public sealed partial class CraftSurviveProduct
         mapView?.ClearInput();
         player.ClearInput();
         sky.Map(false);
+        terrain.SetMapOpen(false);
         tracks.SetVisible(true);
         sky.Underground(dungeons.State == DungeonState.Inside, conditions.Time);
-        sky.Submerged(player.HeadSubmerged);
+        sky.Submerged(player.HeadSubmerged, player.HeadInNativeOcean);
         // Keep the transition covered while the destination camera drives Engine weather map generation (#12358 R12358-1).
         awaitingWeatherReveal = !player.InSeparateSpace && !player.HeadSubmerged
             && !sky.IsUnderground && weather.DiagnosticOverride is null;
