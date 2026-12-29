@@ -7,7 +7,7 @@ topic: peoples
 aliases: [Settlers, Haldenese Settlers]
 tags: [canon, leeward-march, naming, visual-ref]
 summary: The predominant human population of the Leeward March — 1820–1865 North American frontier dress and architecture across English, French, and Spanish shadings.
-related: [peoples-overview, halden, leeward-march, religion-and-folkways]
+related: [peoples-overview, halden, calder, verres, tolivera, lifswick, leeward-march, religion-and-folkways]
 pinned: false
 updated: 2026-12-28
 ---
@@ -18,9 +18,11 @@ The Leeward March is predominantly human, settled by a second wave from [[halden
 
 ## The three colonial shadings
 
-1. **Anglo / Scots-Irish lead** *(from **Calder** or **Breck** via **Lifswick**)*: Dominant voice across ports, river towns, and frontier speech.
-2. **French / Acadian shading** *(from **Verres**)*: River-portage towns, boatmen, voyageur-adjacent craft, timber-and-stone river fronts, sharp-dealing factors.
-3. **Spanish / Iberian shading** *(from **Tolivera**)*: Bolder plastered stucco, terracotta roof tile, ochre/whitewashed walls, arched doorways, and courtyard layouts—giving towns clear colonial variety rather than reading as medieval England or theme-park pilgrim villages.
+For bare, neutral physical appearance traits (build, skin tone, facial structure, eyes, hair, and facial hair—free of Earth shorthand), pull directly from the linked Halden regional pages (e.g. `{{concept.calder.section.physical-appearance}}` or `{{concept.tolivera.section.physical-appearance}}`):
+
+1. **[[calder|Calder / Breck]] lead** *(via [[lifswick|Lifswick]])*: Dominant voice across ports, river towns, and frontier speech (~62% of mixed Leeward towns).
+2. **[[verres|Verres]] shading**: River-portage towns, boatmen, timber-and-stone river fronts, sharp-dealing factors (~22%).
+3. **[[tolivera|Tolivera]] shading**: Bolder plastered stucco, terracotta roof tile, ochre/whitewashed walls, arched doorways, and courtyard layouts (~16%)—giving towns clear colonial variety rather than reading as medieval villages.
 
 *Important:* Settler shading is **decoupled from religion**. People of any shading participate in the same non-sectarian [[religion-and-folkways|"banquet approach"]] to shrines and folkways.
 
