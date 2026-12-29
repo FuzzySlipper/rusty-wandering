@@ -113,12 +113,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly Roster roster;
     private readonly ActorId playerActor;
     private readonly RustyWorlds.Handling.Things things;
+    private readonly RustyWorlds.Handling.Things separateThings;
     private readonly Contents contents;
     private readonly RustyWorlds.Handling.People people;
 
     private Barriers? walkingBarriers;
     private Doorways? doorways;
     private Barriers? boundBarriers;
+    private RustyWorlds.Handling.Things? boundThings;
     private Uses? uses;
     private Pointing? pointing;
     private UseKey? useKey;
@@ -134,6 +136,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly Dictionary<string, (ActorId Id, BodySize Body)> syncedOccupants = new(StringComparer.Ordinal);
     private readonly HashSet<string> activeOccupantKeys = new(StringComparer.Ordinal);
     private readonly List<string> staleOccupantKeys = [];
+    private readonly List<(ActorId Id, BodySize Body)> addedOccupants = [];
     private readonly List<string> warnings = [];
 
     private long nextBagSequence = 1L;
@@ -192,6 +195,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         playerActor = ledger.Know(origin);
 
         things = new RustyWorlds.Handling.Things(store, this, warnings.Add);
+        separateThings = new RustyWorlds.Handling.Things(store, this, warnings.Add);
         contents = new Contents(things, ledger, roster, holdings.Containers, this) { JoinsWithin = BagMergeRadiusMetres };
         people = new RustyWorlds.Handling.People(roster, PlayerBody, who => who == playerActor ? "player" : $"actor-{who.Value}");
 
@@ -199,8 +203,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             playerStanding.Give(new HoldsThings(contents, holdings.Pack, playerActor));
     }
 
-    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Things"/> registry.</summary>
-    internal RustyWorlds.Handling.Things Things => things;
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Things"/> registry for the active space (overworld or separate).</summary>
+    internal RustyWorlds.Handling.Things Things => ActiveThings;
+
+    private RustyWorlds.Handling.Things ActiveThings => inSeparateSpace() ? separateThings : things;
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> bridge over <see cref="Holdings.Containers"/>.</summary>
     internal Contents Contents => contents;
@@ -466,7 +472,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (liveOccupants is not null && !inSeparateSpace())
             SyncLiveOccupants(liveOccupants());
         doorways!.Step(dt);
+        NotifyWaitingDoors();
         things.Step(dt);
+        if (inSeparateSpace()) separateThings.Step(dt);
         uses!.Step(dt);
         SettleDeferredGroundBags();
         SyncSavedDoorStates();
@@ -536,27 +544,27 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         EnsureSessionBound();
 
         activeOccupantKeys.Clear();
-        bool addedAny = false;
+        addedOccupants.Clear();
         foreach ((string key, Vector3 localFeet, BodySize body) in occupants)
         {
             if (string.IsNullOrEmpty(key)) continue;
             activeOccupantKeys.Add(key);
             if (syncedOccupants.TryGetValue(key, out (ActorId Id, BodySize Body) existing))
             {
-                if (!existing.Body.Equals(body))
+                if (!existing.Body.Equals(body) && roster.TryGet(existing.Id, out _))
                 {
                     roster.Reshape(existing.Id, new Body(body));
                     syncedOccupants[key] = (existing.Id, body);
                 }
-                roster.Walk(existing.Id, localFeet, 0f);
+                if (roster.TryGet(existing.Id, out _))
+                    roster.Walk(existing.Id, localFeet, 0f);
             }
             else
             {
-                ActorOrigin origin = ActorOrigin.Seeded(PlaceName, $"occ:{key}");
+                ActorOrigin origin = new(OriginKind.Made, PlaceName, $"occ:{key}", 0UL);
                 ActorId id = roster.Make(origin, new Spot(PlaceName, localFeet));
-                roster.Reshape(id, new Body(body));
                 syncedOccupants[key] = (id, body);
-                addedAny = true;
+                addedOccupants.Add((id, body));
             }
         }
 
@@ -574,8 +582,15 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 roster.Remove(removed.Id, "left");
         }
 
-        if (addedAny)
+        if (addedOccupants.Count > 0 || staleOccupantKeys.Count > 0)
             roster.Step(0d);
+
+        for (int i = 0; i < addedOccupants.Count; i++)
+        {
+            (ActorId addedId, BodySize addedBody) = addedOccupants[i];
+            if (roster.TryGet(addedId, out _))
+                roster.Reshape(addedId, new Body(addedBody));
+        }
     }
 
     /// <summary>Syncs swinging doors for player-built <see cref="PieceKind.Doorway"/> frames and voxel <see cref="BlockEntityKind.Door"/>/<see cref="BlockEntityKind.Container"/> cells.</summary>
@@ -751,7 +766,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal void SyncDynamicThings(IReadOnlyList<DynamicWorldThing> live)
     {
         unaimedFallback = null;
-        string activePlace = inSeparateSpace() ? SeparatePlaceName : PlaceName;
+        bool separate = inSeparateSpace();
+        string activePlace = separate ? SeparatePlaceName : PlaceName;
+        RustyWorlds.Handling.Things targetRegistry = separate ? separateThings : things;
         HashSet<string> activeIds = new(StringComparer.Ordinal);
         for (int i = 0; i < live.Count; i++)
         {
@@ -762,17 +779,28 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
             if (dynamicHandlers.TryGetValue(spec.Id, out DynamicThingHandler? handler))
             {
-                handler.Update(spec);
-                Spot spot = new(activePlace, spec.LocalPosition);
-                things.Move(spec.Id, in spot);
+                if (handler.InSeparate != separate)
+                {
+                    (handler.InSeparate ? separateThings : things).Remove(spec.Id);
+                    handler.Update(spec, separate);
+                    Shape movedShape = new(new Extent(-spec.HalfExtents, spec.HalfExtents)) { Reach = spec.ReachMetres };
+                    Spot movedSpot = new(activePlace, spec.LocalPosition);
+                    targetRegistry.Add(spec.Id, in movedSpot, movedShape, actor => actor.Give(handler));
+                }
+                else
+                {
+                    handler.Update(spec, separate);
+                    Spot spot = new(activePlace, spec.LocalPosition);
+                    targetRegistry.Move(spec.Id, in spot);
+                }
             }
             else
             {
-                DynamicThingHandler created = new(spec, this);
+                DynamicThingHandler created = new(spec, separate, this);
                 dynamicHandlers[spec.Id] = created;
                 Shape shape = new(new Extent(-spec.HalfExtents, spec.HalfExtents)) { Reach = spec.ReachMetres };
                 Spot spot = new(activePlace, spec.LocalPosition);
-                things.Add(spec.Id, in spot, shape, actor => actor.Give(created));
+                targetRegistry.Add(spec.Id, in spot, shape, actor => actor.Give(created));
             }
         }
 
@@ -786,8 +814,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         for (int i = 0; i < staleDynamicIds.Count; i++)
         {
             string id = staleDynamicIds[i];
-            dynamicHandlers.Remove(id);
-            things.Remove(id);
+            if (dynamicHandlers.Remove(id, out DynamicThingHandler? staleHandler))
+                (staleHandler.InSeparate ? separateThings : things).Remove(id);
         }
     }
 
@@ -993,7 +1021,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal string UseThing(string thingId, string? verbName = null)
     {
         EnsureSessionBound();
-        if (!things.TryGet(thingId, out Usable usable))
+        if (!ActiveThings.TryGet(thingId, out Usable usable))
             return $"refused: unknown thing '{thingId}'";
 
         List<Use> available = [];
@@ -1094,12 +1122,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"things={things.Count} doors={doorsById.Count} shut={barriers.Closed.All.Count} containers={containersById.Count} bags={GroundBagCount} prompt={CurrentPrompt?.Label ?? "none"} saves={slot.Saves} restore={slot.RestoreOutcome}");
+        $"things={things.Count} doors={doorsById.Count} shut={barriers.Shut.Colliders.Length} containers={containersById.Count} bags={GroundBagCount} prompt={CurrentPrompt?.Label ?? "none"} saves={slot.Saves} restore={slot.RestoreOutcome}");
 
     internal string DescribeNear(float radiusMetres = 12f)
     {
         List<Usable> near = [];
-        things.Near(lastPlayerFeetLocal, radiusMetres, near);
+        ActiveThings.Near(lastPlayerFeetLocal, radiusMetres, near);
         if (near.Count == 0) return "none nearby";
         List<string> parts = [];
         foreach (Usable u in near.OrderBy(x => Vector3.Distance(x.Placed.At, lastPlayerFeetLocal)))
@@ -1130,7 +1158,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     public bool Together(string place, string other) =>
         string.Equals(place, other, StringComparison.Ordinal);
     public Spot Innermost(in Spot at) => at;
-    public bool Within(string place, string around) => true;
+    public bool Within(string place, string around) =>
+        string.Equals(place, around, StringComparison.Ordinal);
 
     // --- IUseRules ---
     public float Reach(ActorId who, Actor actor) => DefaultReachMetres;
@@ -1151,6 +1180,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             }
             else if (used.Verb == ShutVerb && door.Openable.Waits)
             {
+                door.WasWaiting = true;
                 lastOutcome = DoorBlockedMessage;
                 onNotice?.Invoke(lastOutcome);
             }
@@ -1189,22 +1219,38 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
 
         Barriers live = barriers.Current;
+        RustyWorlds.Handling.Things active = ActiveThings;
         if (doorways is null)
         {
             walkingBarriers = live;
             doorways = new Doorways(barriers.Closed, things, people, walkingBarriers, PlaceName);
         }
-        if (!ReferenceEquals(live, boundBarriers))
-            RebindSession(live);
+        if (!ReferenceEquals(live, boundBarriers) || !ReferenceEquals(active, boundThings))
+            RebindSession(live, active);
     }
 
-    private void RebindSession(Barriers live)
+    private void RebindSession(Barriers live, RustyWorlds.Handling.Things active)
     {
         boundBarriers = live;
-        uses = new Uses(ledger, roster, live, this, things);
+        boundThings = active;
+        uses = new Uses(ledger, roster, live, this, active);
         pointing = new Pointing(uses, playerActor, new PointingTuning { Far = DefaultReachMetres });
         useKey = new UseKey(uses, pointing, playerActor, DispatchAsked);
         thingsOverlay = new ThingsOverlay(uses, () => playerActor, reach: 12f);
+    }
+
+    private void NotifyWaitingDoors()
+    {
+        foreach (TrackedDoor door in doorsById.Values)
+        {
+            bool waiting = door.Openable.Waits;
+            if (waiting && !door.WasWaiting)
+            {
+                lastOutcome = DoorBlockedMessage;
+                onNotice?.Invoke(DoorBlockedMessage);
+            }
+            door.WasWaiting = waiting;
+        }
     }
 
     private Refusal? DispatchAsked(Asked asked)
@@ -1256,7 +1302,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 ThingId: listThingId,
                 Action: ActionFor(listThingId, chosen.Verb.Name),
                 Label: chosen.Words,
-                Detail: "Wheel / Arrows / D-pad: choose · Release to act",
+                Detail: "Wheel / Arrows / D-pad: choose · Press E to act",
                 Refusal: chosen.WhyNot,
                 ShowingList: true,
                 Choices: choices,
@@ -1412,7 +1458,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         };
         Spot spot = new(ephemeral ? SeparatePlaceName : PlaceName, WorldToLocal(worldX, worldY, worldZ), yawRadians);
         ContainerThingUses useAdapter = new(tracked, this);
-        things.Add(id, in spot, shape, actor =>
+        (ephemeral ? separateThings : things).Add(id, in spot, shape, actor =>
         {
             if (kind == WorldContainerKind.GroundBag)
                 actor.Give(new Loose());
@@ -1585,7 +1631,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private void MoveThingToWorld(string id, string place, double wx, double wy, double wz, float yaw)
     {
         Spot spot = new(place, WorldToLocal(wx, wy, wz), yaw);
-        things.Move(id, in spot);
+        (string.Equals(place, SeparatePlaceName, StringComparison.Ordinal) ? separateThings : things).Move(id, in spot);
     }
 
     private Vector3 WorldToLocal(double wx, double wy, double wz) =>
@@ -1614,7 +1660,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             if (list.Count == 0) containersBySquare.Remove((sx, sz));
         }
 
-        things.Remove(entry.Id);
+        (entry.Ephemeral ? separateThings : things).Remove(entry.Id);
         if (markDirty) dirty = true;
     }
 
@@ -1696,8 +1742,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private void ClearRuntimeThings()
     {
         foreach (string id in doorsById.Keys.ToArray()) things.Remove(id);
-        foreach (string id in containersById.Keys.ToArray()) things.Remove(id);
-        foreach (string id in dynamicHandlers.Keys.ToArray()) things.Remove(id);
+        foreach (TrackedContainer entry in containersById.Values.ToArray())
+            (entry.Ephemeral ? separateThings : things).Remove(entry.Id);
+        foreach (KeyValuePair<string, DynamicThingHandler> kv in dynamicHandlers.ToArray())
+            (kv.Value.InSeparate ? separateThings : things).Remove(kv.Key);
         foreach ((ActorId id, _) in syncedOccupants.Values) roster.Remove(id, "reset");
         doorsById.Clear();
         containersById.Clear();
@@ -1792,6 +1840,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         internal float Height { get; } = height;
         internal Openable Openable { get; } = openable;
         internal PlannedUnderground.PlacedTower? Tower { get; } = tower;
+        internal bool WasWaiting { get; set; }
     }
 
     private sealed class TrackedContainer(
@@ -1864,12 +1913,17 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
     }
 
-    private sealed class DynamicThingHandler(DynamicWorldThing spec, WorldThingsModule owner) : IOffersUses
+    private sealed class DynamicThingHandler(DynamicWorldThing spec, bool inSeparate, WorldThingsModule owner) : IOffersUses
     {
         internal DynamicWorldThing Spec { get; private set; } = spec;
+        internal bool InSeparate { get; private set; } = inSeparate;
         public IReadOnlyList<Verb> Verbs { get; } = [UseVerb];
 
-        internal void Update(DynamicWorldThing next) => Spec = next;
+        internal void Update(DynamicWorldThing next, bool nextInSeparate)
+        {
+            Spec = next;
+            InSeparate = nextInSeparate;
+        }
 
         public void Offer(in Asking asking, List<Use> uses)
         {

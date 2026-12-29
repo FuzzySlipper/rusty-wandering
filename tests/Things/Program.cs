@@ -82,14 +82,15 @@ Check.Section("Swinging doors block sight/blow/hand and crowd standing in doorwa
         using (things)
         {
             BuildPieceSet pieces = new();
-            PlacedPiece doorway = new(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0);
+            // PlacedPiece uses 0.25 m grid units, so z = -8 places the doorway centre at Z = -2.0 m.
+            PlacedPiece doorway = new(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -8, Turn: 0);
             pieces.Add(doorway);
             BlockEntityIndex blockEntities = new();
             blockEntities.Place(BlockEntityKind.Door, new VoxelAddress(6, 0, -2), 0);
 
             things.SyncBuiltStructures(pieces, blockEntities);
             Check.Equal(2, things.DoorCount, "synced piece doorway and block door into Things");
-            Check.Equal(2, barriers.Closed.All.Count, "both newly synced doors start shut and close the way");
+            Check.Equal(2, barriers.Shut.Colliders.Length, "both newly synced doors start shut and close the way");
             Check.Equal(2, barriers.ObstaclesFor(session).Length, "both shut doors publish CharacterObstacles for locomotion");
             Check.That(barriers.ObstaclesFor(session).Span[0].Entity >= ProductIds.WorldDoorObstacleBase, "door obstacle id uses reserved WorldDoorObstacleBase");
 
@@ -114,7 +115,7 @@ Check.Section("Swinging doors block sight/blow/hand and crowd standing in doorwa
             for (int i = 1; i <= 10; i++)
                 things.Update(MakeStep(i, 0.1d));
 
-            Check.Equal(1, barriers.Closed.All.Count, "opening piece door removes it from ClosedWays while block door remains shut");
+            Check.Equal(1, barriers.Shut.Colliders.Length, "opening piece door removes it from Shut colliders while block door remains shut");
             Check.Equal(1, barriers.ObstaclesFor(session).Length, "opening piece door clears its CharacterObstacle");
             Check.That(!barriers.Stops(Reaching.Hand, frontSide, backSide), "open door lets Hand reach through");
             Check.That(!barriers.Stops(Reaching.Look, frontSide, backSide), "open door lets Look sight through");
@@ -122,16 +123,17 @@ Check.Section("Swinging doors block sight/blow/hand and crowd standing in doorwa
             AppearanceFact[] facts = things.AppearanceFacts();
             Check.Equal(2, facts.Length, "both swinging door leaves publish AppearanceFacts");
 
-            // Crowd at door: stand an actor right inside the doorway and try to shut the door.
+            // Crowd at door: stand an actor right inside the doorway (Z = -2.0 m) and try to shut the open door leaf.
             ActorId guard = things.RegisterBlockingActor("door-guard", new Vector3(0f, 0f, -2f));
             things.Update(MakeStep(11, 0.05d));
-            things.RefreshGaze(eye, forward);
+            Vector3 openLeafAim = Vector3.Normalize(new Vector3(-WorldThingsPresenter.PieceDoorWidth * 0.5f, 1.2f, -2.0f - (WorldThingsPresenter.PieceDoorWidth * 0.5f)) - eye);
+            things.RefreshGaze(eye, openLeafAim);
             Check.That(things.CurrentPrompt is not null && things.CurrentPrompt.Label == "Shut door",
-                $"aiming at open door offers 'Shut door' (got '{things.CurrentPrompt?.Label ?? "null"}')");
+                $"aiming at open door leaf offers 'Shut door' (got '{things.CurrentPrompt?.Label ?? "null"}')");
 
             notices.Clear();
-            things.StepUseKey(true, 0.05f, eye, forward);
-            things.StepUseKey(false, 0.05f, eye, forward);
+            things.StepUseKey(true, 0.05f, eye, openLeafAim);
+            things.StepUseKey(false, 0.05f, eye, openLeafAim);
             for (int i = 12; i <= 16; i++)
                 things.Update(MakeStep(i, 0.1d));
 
@@ -145,7 +147,7 @@ Check.Section("Swinging doors block sight/blow/hand and crowd standing in doorwa
                 things.Update(MakeStep(i, 0.1d));
 
             Check.That(barriers.Stops(Reaching.Hand, frontSide, backSide), "door finishes shutting once the doorway clears");
-            Check.Equal(2, barriers.Closed.All.Count, "shut door restores ClosedWays barrier");
+            Check.Equal(2, barriers.Shut.Colliders.Length, "shut door restores Shut collider barrier");
             _ = frame;
             _ = holdings;
         }
@@ -318,13 +320,15 @@ Check.Section("Ground drop bags respect walls, merge nearby, survive origin reba
             using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
             things.Start();
 
-            // Place a shut door 0.35 m ahead of (0,0,0) along -Z so dropping forward hits the door barrier and falls back to feet!
+            // Place a shut door at Z = -1.0 m (z = -4 in 0.25 m grid units, clear of the player at origin)
+            // so dropping forward from Z = -0.65 m along -Z hits the shut door barrier and falls back to feet!
             BuildPieceSet pieces = new();
-            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, 0, Turn: 0));
+            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -4, Turn: 0));
             things.SyncBuiltStructures(pieces, new BlockEntityIndex());
-            string blockedBag = things.DropToGround(new Vector3(0f, 0f, 0.35f), 0f, -Vector3.UnitZ, ItemCatalog.Torch, 1);
+            Check.Equal(1, barriers.Shut.Colliders.Length, "placed doorway clear of player starts shut");
+            string blockedBag = things.DropToGround(new Vector3(0f, 0f, -0.65f), 0f, -Vector3.UnitZ, ItemCatalog.Torch, 1);
             SavedContainerThing blockedSaved = things.BuildSnapshot().Containers.Single(c => c.Id == blockedBag);
-            Check.That(blockedSaved.WorldZ > 0.1d, $"drop facing shut door stayed on player side (WorldZ={blockedSaved.WorldZ:F2})");
+            Check.That(blockedSaved.WorldZ > -0.9d, $"drop facing shut door stayed on player side (WorldZ={blockedSaved.WorldZ:F2})");
 
             // Drop in open ground at (10, 0, 0) twice within 0.6 m -> merges into ONE bag.
             bagId = things.DropToGround(new Vector3(10f, 0f, 0f), 0f, -Vector3.UnitZ, ItemCatalog.Bandage, 2);
@@ -343,17 +347,20 @@ Check.Section("Ground drop bags respect walls, merge nearby, survive origin reba
             Vector3 expectedLocal = frame.ToLocal(afterRebase.WorldX, afterRebase.WorldY, afterRebase.WorldZ);
             Check.That(Vector3.Distance(rebasedUsable.Placed.At, expectedLocal) < 0.01f, "rebased bag local position matches new WorldFrame");
 
-            // Multi-use hold-for-list on stocked bag (Pick up + Look inside): holding past HoldFor reveals 2 choices.
+            // Multi-use hold-for-list on stocked bag (Pick up + Look inside): holding past HoldFor reveals 2 choices,
+            // releasing keeps the list open, moving picks choice 1, and pressing E runs it cleanly.
             Vector3 bagEye = expectedLocal + new Vector3(0f, 1.62f, 1.5f);
             Vector3 bagForward = Vector3.Normalize(expectedLocal + new Vector3(0f, 0.15f, 0f) - bagEye);
             things.StepUseKey(true, 0.05f, bagEye, bagForward);
             things.StepUseKey(true, 0.40f, bagEye, bagForward);
             Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2 },
                 $"holding E on stocked ground bag opens 2-choice list (showing={things.CurrentPrompt?.ShowingList}, choices={things.CurrentPrompt?.Choices.Count})");
+            things.StepUseKey(false, 0.05f, bagEye, bagForward);
             things.MoveHoldList(1); // Choose "Look inside"
-            (_, string? inspectOutcome) = things.StepUseKey(false, 0.05f, bagEye, bagForward);
+            (_, string? inspectOutcome) = things.StepUseKey(true, 0.05f, bagEye, bagForward);
+            things.StepUseKey(false, 0.05f, bagEye, bagForward);
             Check.That(inspectOutcome is not null && inspectOutcome.Contains("holds:", StringComparison.OrdinalIgnoreCase),
-                $"releasing on second choice inspects bag without taking ({inspectOutcome ?? "null"})");
+                $"confirming second choice inspects bag without taking ({inspectOutcome ?? "null"})");
             Check.Equal(2, things.GroundBagCount, "inspecting bag leaves bag and items untouched");
         }
 
@@ -371,6 +378,8 @@ Check.Section("Ground drop bags respect walls, merge nearby, survive origin reba
             things2.Start();
 
             Check.Equal(2, things2.GroundBagCount, "both ground bags survive save/reload");
+            Check.That(things2.Things.TryGet(bagId, out Usable reloadedBag), "reloaded bag registered in Things");
+            things2.RefreshGaze(reloadedBag.Placed.At + new Vector3(0f, 1.62f, 1.2f), -Vector3.UnitZ);
             int bandagesBefore = holdings2.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count);
             int torchesBefore = holdings2.Held().Where(s => s.Item == ItemCatalog.Torch).Sum(s => s.Count);
             things2.UseThing(bagId, WorldThingsModule.TakeVerb.Name);
@@ -417,7 +426,8 @@ Check.Section("Dynamic interactables, unaimed fallback edge-trigger, stale-targe
                     ReachMetres: 4.0f,
                     HalfExtents: new Vector3(1.2f, 0.8f, 1.8f),
                     Run: () => { boatCalls++; return "Stepped ashore"; },
-                    UnaimedFallback: true),
+                    UnaimedFallback: true,
+                    SkipBarrierCheck: true),
             ]);
 
             // Aiming at keeper shows exact keeper prompt and E invokes keeper.
@@ -622,13 +632,15 @@ Check.Section("Keyboard and controller input select second action in hold list w
             Vector3 forward = Vector3.Normalize(bagUsable.Placed.At + new Vector3(0f, 0.15f, 0f) - eye);
             int bandagesBefore = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count);
 
-            // Keyboard path: hold KeyE until hold list opens, press ArrowDown, release KeyE -> executes Look inside!
+            // Keyboard path: hold KeyE until hold list opens, release KeyE (list stays open), press ArrowDown, tap KeyE -> executes Look inside!
             PlayerInputFrame pressE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Pressed }], 0.05f);
             things.StepUseKey(pressE.UseHeld, 0.05f, eye, forward);
             PlayerInputFrame holdE = input.Consume([], 0.40f);
             things.StepUseKey(holdE.UseHeld, 0.40f, eye, forward);
             Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2, ChosenIndex: 0 },
                 $"holding KeyE opens 2-choice hold list at index 0 (got showing={things.CurrentPrompt?.ShowingList}, idx={things.CurrentPrompt?.ChosenIndex})");
+            PlayerInputFrame releaseE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Released }], 0.05f);
+            things.StepUseKey(releaseE.UseHeld, 0.05f, eye, forward);
 
             PlayerInputFrame downKey = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.ArrowDown, Edge = InputEdge.Pressed }], 0.05f);
             Check.Equal(1, downKey.HoldListSteps, "ArrowDown while hold list is open produces HoldListSteps=1");
@@ -636,20 +648,24 @@ Check.Section("Keyboard and controller input select second action in hold list w
             things.MoveHoldList(downKey.HoldListSteps);
             Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "hold list moves to choice 1 (Look inside)");
 
-            PlayerInputFrame releaseE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Released }], 0.05f);
-            (_, string? kbOutcome) = things.StepUseKey(releaseE.UseHeld, 0.05f, eye, forward);
+            PlayerInputFrame confirmE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Pressed }], 0.05f);
+            (_, string? kbOutcome) = things.StepUseKey(confirmE.UseHeld, 0.05f, eye, forward);
+            PlayerInputFrame confirmERelease = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Released }], 0.05f);
+            things.StepUseKey(confirmERelease.UseHeld, 0.05f, eye, forward);
             Check.That(kbOutcome is not null && kbOutcome.Contains("holds:", StringComparison.OrdinalIgnoreCase),
-                $"releasing KeyE runs Inspect choice ({kbOutcome ?? "null"})");
+                $"confirming KeyE runs Inspect choice ({kbOutcome ?? "null"})");
             Check.Equal(bandagesBefore, holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count),
                 "selecting Look inside via keyboard leaves inventory untouched");
             Check.Equal(1, things.GroundBagCount, "ground bag remains in world after keyboard Look inside");
 
-            // Controller path: hold Button2 (X), press Button13 (D-pad Down), release Button2 -> executes Look inside without HotbarUse!
+            // Controller path: hold Button2 (X), release, press Button13 (D-pad Down), tap Button2 -> executes Look inside without HotbarUse!
             PlayerInputFrame pressX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Pressed }], 0.05f);
             things.StepUseKey(pressX.UseHeld, 0.05f, eye, forward);
             PlayerInputFrame holdX = input.Consume([], 0.40f);
             things.StepUseKey(holdX.UseHeld, 0.40f, eye, forward);
             Check.That(things.CurrentPrompt is { ShowingList: true, ChosenIndex: 0 }, "holding controller X opens hold list");
+            PlayerInputFrame releaseX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Released }], 0.05f);
+            things.StepUseKey(releaseX.UseHeld, 0.05f, eye, forward);
 
             PlayerInputFrame dpadDown = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button13, Edge = InputEdge.Pressed }], 0.05f);
             Check.Equal(1, dpadDown.HoldListSteps, "controller D-pad Down moves hold list forward");
@@ -657,10 +673,12 @@ Check.Section("Keyboard and controller input select second action in hold list w
             things.MoveHoldList(dpadDown.HoldListSteps);
             Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "controller D-pad Down selects Look inside");
 
-            PlayerInputFrame releaseX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Released }], 0.05f);
-            (_, string? padOutcome) = things.StepUseKey(releaseX.UseHeld, 0.05f, eye, forward);
+            PlayerInputFrame confirmX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Pressed }], 0.05f);
+            (_, string? padOutcome) = things.StepUseKey(confirmX.UseHeld, 0.05f, eye, forward);
+            PlayerInputFrame confirmXRelease = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Released }], 0.05f);
+            things.StepUseKey(confirmXRelease.UseHeld, 0.05f, eye, forward);
             Check.That(padOutcome is not null && padOutcome.Contains("holds:", StringComparison.OrdinalIgnoreCase),
-                $"releasing controller X runs Inspect choice ({padOutcome ?? "null"})");
+                $"confirming controller X runs Inspect choice ({padOutcome ?? "null"})");
             Check.Equal(bandagesBefore, holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count),
                 "selecting Look inside via controller leaves inventory untouched");
             _ = frame;
@@ -682,7 +700,8 @@ Check.Section("Swinging door waits for live creature synced via LiveOccupants un
         using (things)
         {
             BuildPieceSet pieces = new();
-            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
+            // z = -8 in 0.25 m grid units puts the doorway at Z = -2.0 m.
+            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -8, Turn: 0));
             things.SyncBuiltStructures(pieces, new BlockEntityIndex());
 
             Vector3 front = new(0f, 1.2f, 0f);
@@ -815,6 +834,8 @@ Check.Section("Placed BlockDoor leaves open doorway passable to rays and retains
                 terrain.Update(MakeStep(i, 0.05d));
 
             BlockEntityIndex entities = new();
+            using BlockEntityStore entityStore = new(engine, store, terrain, entities);
+            entityStore.Start();
             BuildModule build = new(terrain, entities, _ => false);
             Holdings holdings = new(engine, store, terrain.SaveIdentity);
             holdings.Start();
@@ -827,6 +848,7 @@ Check.Section("Placed BlockDoor leaves open doorway passable to rays and retains
                 $"BuildModule.Door registers BlockEntityKind.Door ({placed})");
             Check.Equal(TerrainConstants.EmptyMaterial, terrain.MaterialAt(doorCell),
                 "placed BlockDoor leaves doorway voxel empty air instead of solid stone");
+            entityStore.Update(MakeStep(1, 0.1d));
 
             things.SyncBuiltStructures(new BuildPieceSet(), entities);
             string doorId = WorldThingsModule.BlockDoorId(doorCell);
@@ -834,17 +856,14 @@ Check.Section("Placed BlockDoor leaves open doorway passable to rays and retains
             Vector3 toB = frame.ToLocal(doorCell.X + 0.5, doorCell.Y + 0.5, doorCell.Z - 2.0);
             Check.That(barriers.Stops(Reaching.Hand, fromA, toB), "shut BlockDoor blocks passage via WorldBarriers");
 
+            // Stand within reach of the placed door before opening it.
+            things.RefreshGaze(fromA + new Vector3(0f, 1.1f, 0f), Vector3.Normalize(toB - fromA));
             things.UseThing(doorId, WorldThingsModule.OpenVerb.Name);
             for (int i = 1; i <= 10; i++) things.Update(MakeStep(i, 0.1d));
             Check.That(!barriers.Stops(Reaching.Hand, fromA, toB), "opened BlockDoor lets rays and movement pass cleanly with no stone left behind");
             Check.Equal(TerrainConstants.EmptyMaterial, terrain.MaterialAt(doorCell), "opened BlockDoor cell remains empty air");
 
-            // BlockEntityStore save + reload keeps BlockEntityKind.Door even though cell is air!
-            using (BlockEntityStore entityStore = new(engine, store, terrain, entities))
-            {
-                entityStore.Start();
-                entityStore.Update(MakeStep(1, 0.1d));
-            }
+            // BlockEntityStore reload keeps BlockEntityKind.Door even though cell is air!
             BlockEntityIndex reloadedEntities = new();
             using (BlockEntityStore entityStore2 = new(engine, store, terrain, reloadedEntities))
             {
@@ -874,7 +893,8 @@ Check.Section("Occluded boat and dungeon fallback respect barriers while seated 
         {
             VoxelMaterialRules.Apply(host.Engine, session);
             BuildPieceSet pieces = new();
-            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -2, Turn: 0));
+            // z = -8 in 0.25 m grid units puts the doorway at Z = -2.0 m.
+            pieces.Add(new PlacedPiece(PieceKind.Doorway, PieceMaterial.Timber, 0, 0, -8, Turn: 0));
             things.SyncBuiltStructures(pieces, new BlockEntityIndex());
 
             int boatCalls = 0;
@@ -1055,7 +1075,7 @@ Check.Section("Real solid voxel tower gate shell opens via one transition (leaf,
     finally { Directory.Delete(dir, true); }
 });
 
-Console.WriteLine("Things checks: all 13 sections passed (B1 baseline + R13108-1..R13108-7).");
+return Check.Finish("Things");
 
 sealed class TestSessionSpace(SpatialSession session) : CreatureSpace
 {
