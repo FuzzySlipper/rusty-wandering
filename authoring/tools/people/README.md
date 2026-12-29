@@ -337,11 +337,27 @@ node authoring/tools/people/gear/build.mjs "$studio" "$src/../fitted-hats/gear.j
 ```
 
 The `grooming` rows in `gear.json` name Studio sources and lock maps relative to that file.
-The optional `wrap` fit clears bulky neckwear on a style named in `wrapHair`. Facial settings
-locate the mouth and chin in bind-space metres. Check the upper lip and nose in profile.
-The lock roots take the speaking deltas of the skin triangle they grow from. Keep the head's
-morph target names and order on the beard. Inspect open and rounded lips in conversation as
-well as the resting mesh. To rebuild from the character recipes, unpack `Preparation.zip` into
+The optional `wrap` fit clears bulky neckwear on a style named in `wrapHair`.
+The `beards` array on each face or notable in `wardrobe.json` sets its cuts. The first entry
+is the default for recipes that omit grooming. Include `none` for a clean-shaven option.
+The `facial` entry in `gear.json` supplies the joined head, dry brush, colour and seed.
+The fitter samples the face half of the Studio UV atlas for each root's position, normal
+and speech motion. Keep the head's morph target names and order on the beard.
+
+To rebuild only facial hair with the paths above, run
+
+```sh
+for batch in "$src" "$src/../named-cast"; do
+  node authoring/tools/people/gear/build.mjs "$studio" "$batch/gear.json" "$parts" "$parts/gear" --beards
+done
+node --test authoring/tools/people/wardrobe/*.test.mjs
+```
+
+Append face IDs after `--beards` to narrow a batch. The tests sample the mouth opening
+from the front at rest and in speech poses. Inspect noses, lips and sideburns in profile
+and watch the beard move in conversation before refreshing the Wardrobe photos.
+
+To rebuild from the character recipes, unpack `Preparation.zip` into
 an empty folder and run `bash prepare.sh /absolute/path/to/rusty-wandering /absolute/path/to/asset-studio`.
 Use the archive in the same batch as the source. For `face-variety`, the
 preparation command reads the two Studio recipes per hairstyle and writes to

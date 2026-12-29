@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { BufferAttribute } from "three";
 import { decodePng, encodePng } from "@studio/skin/png";
 import { open, geometry, save } from "./part.js";
+import { beardSurface } from "./beard-surface.js";
 import { whiskers } from "./whiskers.js";
 
 const png = (bytes) => ({ mimeType: "image/png", bytes });
@@ -61,11 +62,11 @@ export function hair(source, brush, wrap) {
   return pieces;
 }
 
-export function exportGrooming(plan, folder, destination, filter) {
+export function exportGrooming(plan, folder, destination, filter, beards, facialOnly) {
   mkdirSync(destination, { recursive: true });
   for (const { id, styles, facial } of plan) {
     if (filter.length && !filter.includes(id)) continue;
-    for (const [name, { file, brush, wrap }] of Object.entries(styles)) {
+    for (const [name, { file, brush, wrap }] of Object.entries(facialOnly ? {} : styles)) {
       const source = open(join(folder, file));
       save(
         join(destination, id + "-" + name + ".glb"),
@@ -76,8 +77,10 @@ export function exportGrooming(plan, folder, destination, filter) {
     if (!facial) continue;
     const rig = open(join(folder, facial.file));
     const strokes = read(join(folder, facial.brush, "dry.png"));
-    for (const style of facial.styles) {
-      const item = whiskers(rig, facial, style, strokes);
+    const surface = beardSurface(rig);
+    for (const style of beards.get(id) ?? facial.styles) {
+      if (style === "none") continue;
+      const item = whiskers(rig, facial, style, strokes, surface);
       save(join(destination, id + "-" + style + ".glb"), rig, [item]);
     }
   }

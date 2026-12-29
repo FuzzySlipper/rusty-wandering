@@ -1,162 +1,375 @@
-// Grow small overlapping tufts directly on the speaking surface. Each root
-// interpolates a triangle's four facial targets, including the moving chin.
-// All linear dimensions are metres in the MetaHuman bind pose.
+// A painted foundation follows the skin, with locks combed over it.
+// Layout is in face-tile units. Lift and fall are measured in metres.
 import { BufferAttribute, BufferGeometry, Vector3 } from "three";
 import { bind, joint } from "./part.js";
 
-const up = new Vector3(0, 1, 0);
-const smooth = (a, b, x) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+const clamp = (x) => Math.max(0, Math.min(1, x));
+function smooth(a, b, x) {
+  const t = clamp((x - a) / (b - a));
   return t * t * (3 - 2 * t);
-};
+}
+function curve(points, x) {
+  for (let i = 1; i < points.length; i++) {
+    const [a, start] = points[i - 1],
+      [b, end] = points[i];
+    if (x <= b) return start + (end - start) * clamp((x - a) / (b - a));
+  }
+  return points.at(-1)[1];
+}
 
-export function whiskers(rig, profile, style, brush) {
-  const { doc } = rig;
-  const faceNode = doc.nodes.find((n) => n.name === "Character");
-  const mesh = doc.meshes[faceNode.mesh];
-  const primitive = mesh.primitives[0];
-  const xyz = rig.read(primitive.attributes.POSITION);
-  const normals = rig.read(primitive.attributes.NORMAL);
-  const triangles = rig.read(primitive.indices);
-  const speech = primitive.targets.map((t) => rig.read(t.POSITION));
-  const deltas = speech.map(() => []);
-  const positions = [],
-    directions = [],
-    uv = [],
-    indices = [],
-    colors = [];
-  const full = style === "full",
-    sides = style === "whiskers";
-  const { mouthY, chinY, upperLipY, eyes, seed, tint, silver } = profile;
-  // Reserve the highlights in the material factor. Scaling both terms
-  // by powers of two keeps the painted product intact and COLOR_0 in [0,1].
-  const range = profile.sheen ? 4 : 2;
-  let state = seed;
+// Top edge on the lower lip, corners, cheeks and temples. The return
+// edge follows the underside of the jaw back to the front of the ear.
+const cheek = [
+  [0, 638],
+  [16, 640],
+  [36, 654],
+  [51, 655],
+  [72, 641],
+  [90, 609],
+  [100, 577],
+  [119, 576],
+  [148, 580],
+  [193, 566],
+  [228, 531],
+  [252, 483],
+  [269, 421],
+  [279, 374],
+  [295, 358],
+  [306, 385],
+  [314, 458],
+];
+const jaw = [
+  [0, 742],
+  [68, 745],
+  [154, 737],
+  [210, 720],
+  [254, 693],
+  [288, 662],
+  [309, 620],
+  [314, 530],
+];
+const curtain = [
+  [0, 665],
+  [66, 662],
+  [125, 637],
+  [195, 595],
+  [222, 568],
+  [253, 474],
+  [274, 393],
+];
+const sideburn = [
+  [202, 604],
+  [214, 580],
+  [230, 549],
+  [244, 511],
+  [258, 459],
+  [274, 393],
+  [287, 363],
+];
+const chops = [
+  [106, 620],
+  [117, 604],
+  [153, 583],
+  [194, 555],
+  [226, 517],
+  [256, 448],
+  [280, 370],
+];
+const point = [
+  [0, 636],
+  [18, 641],
+  [38, 648],
+  [59, 653],
+  [78, 658],
+  [92, 663],
+  [110, 671],
+];
+
+function outline(style, x) {
+  let top = curve(cheek, x),
+    bottom = curve(jaw, x);
+  if (style === "whiskers") {
+    top = Math.max(top, curve(sideburn, x));
+    bottom = Math.min(
+      bottom,
+      curve(
+        [
+          [202, 607],
+          [211, 624],
+          [229, 633],
+          [264, 608],
+          [298, 563],
+          [314, 514],
+        ],
+        x,
+      ),
+    );
+  } else if (style === "mutton-chops") {
+    top = x < 278 ? curve(chops, x) : top;
+    bottom = Math.min(
+      bottom,
+      curve(
+        [
+          [106, 622],
+          [122, 650],
+          [171, 680],
+          [230, 694],
+          [300, 666],
+        ],
+        x,
+      ),
+    );
+  } else if (style === "chin-curtain") {
+    top = Math.max(top, curve(curtain, x));
+  } else if (style === "van-dyke") {
+    top = curve(point, x);
+    bottom = curve(
+      [
+        [0, 733],
+        [48, 721],
+        [76, 701],
+        [93, 689],
+        [110, 674],
+      ],
+      x,
+    );
+  }
+  return [top, bottom];
+}
+
+export function whiskers(rig, profile, style, brush, face) {
+  // A misspelled cut would otherwise produce an ordinary beard with the
+  // wrong name, silently replacing a distinct style in the wardrobe.
+  if (
+    !["trim", "full", "whiskers", "moustache", "van-dyke", "swept", "mutton-chops", "chin-curtain"].includes(
+      style,
+    )
+  )
+    throw Error("Unknown beard style: " + style);
+  let state = profile.seed;
   function rand() {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 4294967296;
   }
-
-  function tuft(p, normal, movement, lip, coverage) {
-    const x = Math.abs(p.x),
-      side = Math.sign(p.x);
-    const corner = smooth(0.007, 0.032, x);
-    const chin = 1 - smooth(0.018, 0.067, x);
-    const lower = 1 - smooth(chinY, mouthY, p.y);
-    const accent = rand() < 0.27;
-    const width = (accent ? 0.00152 : 0.0035) * (0.65 + rand() * 0.65) * (lip ? 0.77 : 1);
-    const amount = (0.73 + rand() * 0.42) * (0.55 + coverage * 0.45);
-    const length =
-      amount *
-      (lip
-        ? 0.0064 + 0.003 * corner
-        : sides
-          ? 0.015
-          : full
-            ? 0.017 + 0.019 * chin * lower
-            : 0.008 + 0.005 * chin * lower);
-    const thickness = (lip ? 0.0045 : full ? 0.012 : 0.006) * (0.58 + rand() * 0.49);
-    const tx = lip ? side * (0.55 + 0.55 * corner) : -p.x * (sides ? 1 : 3.6);
-    const travel = new Vector3(tx + (rand() - 0.5) * 0.32, -1, lip ? 0.06 : 0.16);
-    const across = normal.clone().cross(travel).normalize();
-    if (across.lengthSq() < 0.01) across.crossVectors(normal, up).normalize();
-    const tone = (rand() < silver ? 1.85 : 0.55 + rand() * 0.7) * (accent ? 1.23 : 0.92);
-    const u = rand(),
-      v = rand();
-    const base = positions.length / 3;
-    for (const t of [0, 0.48, 1]) {
-      const depth = -0.0011 + thickness * (1 - (1 - t) ** 3) + (accent ? 0.001 * t : 0);
-      const centre = p
-        .clone()
-        .addScaledVector(normal, depth)
-        .addScaledVector(travel, t * length);
-      const catches = profile.sheen && accent && t > 0 ? 1.48 : 1;
-      const light = Math.min(
-        profile.sheen ? 2.15 : 1.7,
-        tone * catches * (t === 0 ? 0.47 : t === 1 ? 0.88 : 1.03)
-      );
-      for (const sign of [-1, 1]) {
-        const point = centre.clone().addScaledVector(across, sign * width * (t === 1 ? 0.1 : 1));
-        positions.push(...point.toArray());
-        directions.push(
-          ...normal
-            .clone()
-            .addScaledVector(across, sign * 0.24)
-            .normalize()
-            .toArray()
-        );
-        uv.push(u + sign * 0.049, v + 0.56 * t);
-        const value = light / range;
-        colors.push(value, value, value);
-        for (let k = 0; k < movement.length; k++) deltas[k].push(...movement[k].toArray());
-      }
+  const full = style === "full",
+    pointed = style === "van-dyke";
+  const broad = style === "mutton-chops",
+    narrow = style === "whiskers";
+  const curtain = style === "chin-curtain",
+    swept = style === "swept";
+  const single = style === "moustache" || swept;
+  const start = narrow ? 202 : broad ? 106 : 0;
+  const end = pointed ? 110 : 314;
+  const positions = [],
+    normals = [],
+    colors = [],
+    uv = [],
+    indices = [];
+  const deltas = face.targets.map(() => []);
+  const phase = rand() * 6.28;
+  const wave = (x, y) => Math.sin(x * 0.13 + y * 0.043 + phase) * 0.62 + Math.cos(x * 0.38 - y * 0.06) * 0.38;
+  function moustache(x, t) {
+    // The seam and the under-nose crease have stable UVs. The vertical
+    // distance between them varies, and a deep lip can bulge in front of
+    // the philtrum. Drape the hairs in 3D between the two landmarks.
+    const a = Math.abs(x),
+      edge = smooth(55, 111, a);
+    const corner = smooth(16, 95, a),
+      cleft = 1 - smooth(0, 17, a);
+    const lip = face.sample(x, 575);
+    const root = face.sample(x, 525 + corner * 12);
+    const hem = lip.skin.y + 0.0041 + 0.0008 * cleft - 0.0055 * corner;
+    const thickness = Math.min(0.014, (root.skin.y - hem) * 0.89) * (1 - 0.54 * edge - 0.33 * cleft);
+    const ceiling = hem + thickness;
+    const height = ceiling - t * thickness;
+    // Follow the surface down to the vermilion edge, then hang the last
+    // few millimetres in front of the lip instead of curving into it.
+    let first = 523,
+      last = 562;
+    for (let i = 0; i < 6; i++) {
+      const mid = (first + last) / 2;
+      if (face.sample(x, mid).skin.y > height) first = mid;
+      else last = mid;
     }
-    for (let i = base; i < base + 4; i += 2) indices.push(i, i + 2, i + 1, i + 2, i + 3, i + 1);
+    const y = (first + last) / 2;
+    const data = face.sample(x, y);
+    const p = new Vector3().copy(data.skin);
+    const n = new Vector3().copy(data.normal).normalize();
+    n.y = 0.22 - 0.4 * t;
+    n.normalize();
+    const rim = face.sample(x, 554);
+    const slope = Math.max(0, rim.skin.z - p.z);
+    const fan = (single || pointed ? 0.0068 : 0.0053) * (1 - 0.55 * edge - 0.29 * cleft);
+    const lift = 0.00075 + fan * Math.sin(t * 2.42);
+    p.y = height + (swept ? 0.007 : single ? -0.0015 : -0.004) * edge * edge;
+    p.z += slope * smooth(0, 0.78, t) + lift;
+    p.x += Math.sign(x) * ((swept ? 0.009 : 0.001) * edge + 0.001 * t);
+    return { motion: data.motion, normal: n, p, y, lipY: lip.skin.y };
+  }
+  function foundation(x, t, lip) {
+    if (lip) return moustache(x, t);
+    const a = Math.abs(x),
+      sign = Math.sign(x);
+
+    const [top, bottom] = outline(style, a);
+    const lead = style === "trim" ? 10 * smooth(106, 145, a) * (1 - smooth(200, 261, a)) : 0;
+    const edge = 2.9 * wave(x, top) + lead;
+    const y = top + (bottom - top) * t + edge * (1 - t) * smooth(5, 32, bottom - top);
+    const crown = smooth(388, 551, y);
+    const rim =
+      smooth(0, 27, y - top) *
+      smooth(0, 32, bottom - y) *
+      smooth(end, end - 28, a) *
+      (start ? smooth(start, start + 20, a) : 1);
+    const centre = 1 - smooth(27, 204, a);
+    const low = smooth(548, 700, y);
+    const bulk = full ? 0.014 : pointed ? 0.012 : broad ? 0.013 : curtain ? 0.01 : 0.005;
+    const length = full
+      ? 0.011 + 0.01 * centre
+      : pointed
+        ? 0.031 * (1 - a / end)
+        : broad
+          ? 0.015
+          : curtain
+            ? 0.013
+            : 0.004;
+    const lift = 0.00025 + rim * (0.0016 + bulk * crown * (0.35 + 0.65 * low));
+    const fall = rim * length * low * low;
+    const sweep = (broad ? -0.004 : -0.002) * sign * rim * low;
+    const data = face.sample(x, y);
+    const n = new Vector3().copy(data.normal).normalize();
+    // The longer hair hangs with gravity instead of turning in under the chin.
+    n.y *= 0.72;
+    n.normalize();
+    const p = new Vector3().copy(data.skin).addScaledVector(n, lift);
+    p.x += sweep;
+    p.y -= fall;
+    return { motion: data.motion, normal: n, p, y };
   }
 
-  // Sample by skin area so the dense lip topology does not grow more hair
-  // than the cheeks. Keep the lip opening and the lower edge of the nose clear.
-  for (let i = 0; i < triangles.length; i += 3) {
-    const a = triangles[i] * 3,
-      b = triangles[i + 1] * 3,
-      c = triangles[i + 2] * 3;
-    if (xyz[a + 1] < chinY - 0.026 || xyz[a + 1] > eyes - 0.005 || xyz[a + 2] < 0) continue;
-    const va = new Vector3().fromArray(xyz, a);
-    const ab = new Vector3().fromArray(xyz, b).sub(va);
-    const ac = new Vector3().fromArray(xyz, c).sub(va);
-    const area = ab.clone().cross(ac).length() * 0.5;
-    const samples = Math.floor(
-      area * (Math.abs(xyz[a + 1] - mouthY - 0.008) < 0.013 && Math.abs(xyz[a]) < 0.034 ? 290000 : 88000) +
-        rand()
-    );
-    for (let j = 0; j < samples; j++) {
-      const r = Math.sqrt(rand()),
-        s = rand() * r;
-      const at = (data) =>
-        new Vector3()
-          .fromArray(data, a)
-          .multiplyScalar(1 - r)
-          .addScaledVector(new Vector3().fromArray(data, b), r - s)
-          .addScaledVector(new Vector3().fromArray(data, c), s);
-      const p = at(xyz),
-        n = at(normals).normalize(),
-        x = Math.abs(p.x);
-      const h = p.y - mouthY;
-      if (n.y > 0.6 || n.z < -0.34 || p.z < 0.019 || x > 0.078 || p.y < chinY - 0.004) continue;
-      const lip =
-        x < 0.032 &&
-        p.z < profile.lipDepth &&
-        h > 0.006 - 0.004 * smooth(0.012, 0.031, x) &&
-        h < Math.min(0.015, upperLipY - mouthY + 0.006) - 0.007 * smooth(0.008, 0.034, x) &&
-        p.z > 0.092 &&
-        n.z > 0.55;
-      if (lip && !sides) {
-        tuft(p, n, speech.map(at), true, 1);
-        continue;
+  // Leave headroom for the warm highlights in the vertex paint.
+  const range = 2;
+  function vertex(at, p, n, u, v, light, silver) {
+    positions.push(...p.toArray());
+    normals.push(...n.toArray());
+    uv.push(u, v);
+    const value = Math.min(light / range, 1);
+    colors.push(value, value * (silver ? 1 : 0.98), value * (silver ? 1 : 0.94));
+    at.motion.forEach((delta, i) => deltas[i].push(delta.x, delta.y, delta.z));
+  }
+
+  function quad(a, b, c, d) {
+    indices.push(a, c, b, b, c, d);
+  }
+  // A continuous layer of brushed colour prevents gaps at town distance.
+  // The overlapping tapered locks give the grain depth at portrait distance.
+  function sheet(left, right, lip) {
+    const cols = Math.ceil((right - left) / (lip ? 5 : 8));
+    const rows = lip ? 5 : 13;
+    for (let j = 0; j <= rows; j++) {
+      for (let i = 0; i <= cols; i++) {
+        const x = left + ((right - left) * i) / cols,
+          t = j / rows;
+        const at = foundation(x, t, lip);
+        const base = positions.length / 3;
+        const light = 0.6 + 0.09 * wave(x, at.y) + 0.11 * profile.silver;
+        vertex(at, at.p, at.normal, 0.5 + x / 310, lip ? t * 0.31 : at.y / 380, light, false);
+        if (i < cols && j < rows) quad(base, base + 1, base + cols + 1, base + cols + 2);
       }
-      if (style === "moustache") continue;
-      const cheek = smooth(0.02, 0.069, x);
-      const line = -0.016 + 0.017 * smooth(0.018, 0.036, x) + 0.017 * cheek + 0.04 * smooth(0.054, 0.071, x);
-      const blend = smooth(0, 0.009, line - h + (rand() - 0.5) * 0.006);
-      if (
-        blend < rand() ||
-        p.z < 0.062 - 0.043 * cheek ||
-        (sides && x < 0.054 - 0.007 * smooth(-0.032, 0.02, h))
-      )
-        continue;
-      tuft(p, n, speech.map(at), false, blend);
+    }
+  }
+
+  function lock(x, t, lip) {
+    const at = foundation(x, t, lip),
+      { p, normal: n, y } = at;
+    const a = Math.abs(x),
+      side = Math.sign(x),
+      fringe = rand() < 0.28;
+    const chin = 1 - smooth(0, 140, a),
+      bottom = smooth(590, 710, y);
+    const flow = wave(x, y);
+    const width = (lip ? 0.0024 : 0.0039) * (fringe ? 0.36 : 1) * (0.72 + rand() * 0.54);
+    const bulk = full || pointed || broad || curtain;
+    const length =
+      (lip
+        ? 0.0038 + 0.005 * smooth(0, 65, a)
+        : (bulk ? 0.022 : 0.012) + (full || pointed ? 0.007 * bottom * chin : 0)) *
+      (0.63 + 0.53 * rand()) *
+      (0.88 + flow * 0.21);
+    const move = lip
+      ? new Vector3(
+          side * (0.74 + smooth(0, 48, a) * 1.24),
+          -1 + smooth(56, 108, a) * (swept ? 1.9 : 0.23),
+          -0.2,
+        )
+      : new Vector3(-side * (broad ? 0.44 : 0.28) * (1 - chin) + 0.19 * flow, -1, 0.16 + 0.16 * flow);
+    move.normalize();
+    const across = n.clone().cross(move).normalize();
+    const offset = 0.001 + rand() * (lip ? 0.00235 : 0.0038);
+    const silver = rand() < profile.silver;
+    const sheen = profile.sheen ? 1.18 : 1;
+    const tone = (0.96 + rand() * 0.33 + 0.2 * flow) * (silver ? 1.41 : 1) * (fringe ? 1.34 * sheen : 1);
+    const u = rand(),
+      v = rand() * 0.28,
+      base = positions.length / 3;
+    for (const h of [0, 0.47, 1]) {
+      const height = -0.00025 + offset * Math.sin(h * 2.5);
+      const c = p
+        .clone()
+        .addScaledVector(n, height)
+        .addScaledVector(move, h * length);
+      if (!lip && t < 0.13) c.addScaledVector(move, -(1 - h) * 0.004 * clamp((a - 96) / 28));
+      if (lip && a < 15) c.x += side * 0.0014 * (1 - h) * (1 - a / 15);
+      c.addScaledVector(across, 0.08 * flow * length * Math.sin(h * Math.PI));
+      const size = width * (h === 1 ? 0.08 : h === 0 ? 0.42 : 1);
+      for (const sign of [-1, 1]) {
+        const end = c.clone().addScaledVector(across, sign * size);
+        // Leave a fine margin along the mouth opening. Tips at the
+        // corners can hang lower, clear of the red of the lip.
+        if (lip) end.y += smooth(75, 48, a) * Math.max(0, at.lipY + 0.001 - end.y);
+        const dir = n
+          .clone()
+          .addScaledVector(across, sign * 0.24)
+          .normalize();
+        vertex(
+          at,
+          end,
+          dir,
+          u + sign * 0.01,
+          v + h * 0.45,
+          tone * (h === 0 ? 0.48 : h === 1 ? 0.77 : 1),
+          silver,
+        );
+      }
+    }
+    quad(base, base + 1, base + 2, base + 3);
+    quad(base + 2, base + 3, base + 4, base + 5);
+  }
+  for (const sign of [-1, 1]) {
+    if (!single) {
+      sheet(sign < 0 ? -end : start, sign < 0 ? -start : end, false);
+      for (let u = start + 2; u < end; u += 6.7) {
+        const [top, base] = outline(style, u);
+        const count = Math.ceil((base - top) / 17);
+        for (let i = 0; i < count; i++) lock(sign * (u + rand() * 4 - 2), (i + rand()) / count, false);
+      }
+    }
+    if (!narrow && !broad && !curtain) {
+      sheet(sign < 0 ? -111 : 0, sign < 0 ? 0 : 111, true);
+      for (let u = 1; u < 111; u += 3.1)
+        for (let i = 0; i < 3; i++) lock(sign * (u + rand() * 2 - 1), (i + rand()) / 3, true);
     }
   }
   const shape = new BufferGeometry();
   const attr = (array, size = 3) => new BufferAttribute(Float32Array.from(array), size);
   shape.setAttribute("position", attr(positions));
-  shape.setAttribute("normal", attr(directions));
+  shape.setAttribute("normal", attr(normals));
   shape.setAttribute("uv", attr(uv, 2));
   shape.setAttribute("color", attr(colors));
   shape.setIndex(indices);
   shape.morphAttributes.position = deltas.map((data, i) => {
     const a = attr(data);
-    a.name = mesh.extras.targetNames[i];
+    a.name = face.targets[i];
     return a;
   });
   bind(shape, joint(rig, "head"));
@@ -167,7 +380,7 @@ export function whiskers(rig, profile, style, brush) {
       name: style,
       doubleSided: true,
       pbrMetallicRoughness: {
-        baseColorFactor: [...tint.map((c) => c * range), 1],
+        baseColorFactor: [...profile.tint.map((c) => c * range), 1],
         roughnessFactor: 0.92,
         metallicFactor: 0,
         baseColorTexture: { index: 0 },

@@ -85,7 +85,16 @@ export async function fit(people, source, outfits, dest, filter) {
   const take = (id, tint) => asset(paths.get(id), tint);
   mkdirSync(dest, { recursive: true });
   if (plan.winterHat) await winterHat(dirname(source), join(people, "fitted"), outfits, dest, plan.winterHat);
-  if (plan.grooming) exportGrooming(plan.grooming, dirname(source), join(outfits, "groom"), filter);
+  if (plan.grooming) {
+    // The game catalog owns the cuts offered on each resident, including
+    // the private outfits. Keep older Studio recipes useful as source art.
+    const { frames } = json(join(people, "fitted/wardrobe.json"));
+    const beards = new Map(frames.flatMap(f => [...f.faces, ...f.notables]).map(f => [f.id, f.beards]));
+    const facialOnly = filter.includes("--beards");
+    const ids = filter.filter(name => name !== "--beards");
+    exportGrooming(plan.grooming, dirname(source), join(outfits, "groom"), ids, beards, facialOnly);
+    if (facialOnly) return;
+  }
   for (const [id, spec] of Object.entries({ ...plan.headwear, ...plan.neckwear })) {
     if (filter.length && !filter.includes(id)) continue;
     for (const who of spec.faces) {
