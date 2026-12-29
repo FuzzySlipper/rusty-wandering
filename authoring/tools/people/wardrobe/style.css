@@ -259,6 +259,13 @@ textarea {
 #sidebar h4 {
   margin: 0 0 7px;
 }
+.mixKey div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
 .heading {
   justify-content: space-between;
   align-items: end;

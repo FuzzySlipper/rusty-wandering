@@ -232,6 +232,17 @@ export function mountWardrobe(root, db, photos, host = {}) {
   const link = (s, text, family = "") =>
     `<button class="link" data-section="${s}" data-group="${family}">${escape(text)}</button>`;
   const rowTags = (row, f) => unique(display(row).flatMap((o) => o[f] ?? []));
+  const reference = (id) => db.plan.portraits.references?.[id] ?? human(id);
+  function townMix() {
+    const pools = db.townFacePools ?? [];
+    const total = pools.reduce((sum, pool) => sum + pool.weight, 0);
+    if (!total) return "";
+    return `<h4>Town mix</h4>
+      <div class="mixKey">${join(pools, ({ id, weight }) =>
+        `<div><span>${escape(reference(id))}</span><b>${Number(((100 * weight) / total).toFixed(1))}%</b></div>`
+      )}</div>
+      <p>Target shares for town faces. Names and trades are chosen separately.</p>`;
+  }
   const projection = {
     gender: ["Frame", (r) => rowTags(r, "gender").concat(r.gender ?? []), person],
     group: ["Pattern family", (r) => rowTags(r, "group"), (id) => group(id)?.name],
@@ -246,13 +257,14 @@ export function mountWardrobe(root, db, photos, host = {}) {
     mesh: ["Shared cut", (r) => [r.mesh], (name) => human(name.replace(".glb", ""))],
     face: ["Wearer", (r) => unique(r.looks?.map((l) => l.face) ?? [r.face]), human],
     age: ["Age", (r) => [r.age], portraits?.label],
+    townPool: ["Town reference", (r) => [r.townPool ?? "custom"], reference],
     hairstyle: ["Hairstyle", (r) => r.hair, portraits?.label],
     whiskers: ["Facial hair", (r) => r.beards, portraits?.label],
     hat: ["Hat", (r) => r.hats, portraits?.label],
   };
   const controls = {
     outfits: ["group", "pass", "gender", "profile", "pin", "stage"],
-    faces: ["gender", "age", "hairstyle", "whiskers", "hat", "stage"],
+    faces: ["gender", "age", "townPool", "hairstyle", "whiskers", "hat", "stage"],
     fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
@@ -435,7 +447,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         : '<button id="export">Save list</button>');
     $("sidebar").innerHTML =
       section === "faces"
-        ? `<h4>Fitted portraits</h4><p>Choose a hairstyle or beard to preview it across compatible faces. Open a card and drag to rotate.</p>${proofLinks(db.plan.portraits)}<p>${link("hair", "Original hair & beards →")}</p>`
+        ? `${townMix()}${proofLinks(db.plan.portraits)}<p>${link("hair", "Original hair & beards →")}</p>`
         : proofLinks(db.plan.passes[filters.pass - 1]) +
           `<h4>Conversion</h4><p>${db.outfits.filter((r) => r.fitted?.length).length} of ${db.outfits.length} outfits linked to in-game fits · ${progress()} marked checked.</p>
     <p>${link("plan", "Open conversion plan →")}</p><p>★ &nbsp; Named look or ingredient</p>

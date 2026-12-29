@@ -1,0 +1,7 @@
+{
+  "studio": "1becf1a",
+  "source": "Wandering town fits from the Studio character and paint recipes in ../face-variety. The same two fitted frames, Firmer paint and Dry brush hair are used for both generations.",
+  "limits": "The town-faces.mjs tool constrains the Studio edits. The earlier named fits remain available as curated examples. The edited batch uses the preset skull, a smaller range on the chin and limits on combined nose and jaw edits.",
+  "selection": "The game picks an eligible townFacePools entry from fitted/wardrobe.json before selecting an identity. Reference labels describe the art direction, independent of names, trades and factions.",
+  "proofs": "Changes.png compares previous controls, the unedited preset and the revised recipe on the same frame in neutral Studio lighting. The two end portraits and Before.png compare Port Lee dialogue with the earlier face-variety captures. Port.png uses the exact initial roster recipes in townseed, in their returned order under Studio lights. Portraits.png, New.png and Kits.png are frame-correlated game views. Port-Lee.zip holds the captures and roster. Checks.zip includes the comparison scripts and mesh probes."
+}

@@ -70,5 +70,53 @@
     "gender": "f",
     "source": "Lani",
     "eyePaint": "vivian"
+  },
+  {
+    "id": "jian",
+    "gender": "m",
+    "source": "Kelvin",
+    "eyePaint": "victor"
+  },
+  {
+    "id": "wen",
+    "gender": "m",
+    "source": "Bo",
+    "eyePaint": "victor"
+  },
+  {
+    "id": "shan",
+    "gender": "m",
+    "source": "Aoi",
+    "eyePaint": "victor"
+  },
+  {
+    "id": "samuel",
+    "gender": "m",
+    "source": "Cameron",
+    "eyePaint": "victor"
+  },
+  {
+    "id": "lin",
+    "gender": "f",
+    "source": "Tuya",
+    "eyePaint": "vivian"
+  },
+  {
+    "id": "mei",
+    "gender": "f",
+    "source": "Sook-ja",
+    "eyePaint": "vivian"
+  },
+  {
+    "id": "ines",
+    "gender": "f",
+    "source": "Jelena",
+    "eyePaint": "vivian"
+  },
+  {
+    "id": "maren",
+    "gender": "f",
+    "source": "Celeste",
+    "eyePaint": "vivian"
   }
 ]

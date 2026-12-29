@@ -1,6 +1,6 @@
 {
-  "studio": "45ba84c",
-  "source": "Six pairs of hand-shaped MetaHuman heads on the existing medium narrow frames. The character recipe stores each shape with explicit soft tissue adjustments. The matching outfit recipe stores the skin, scalp colour, hair and paint settings. The second hairstyle keeps the same head. Eye UVs and eye paint come from the fitted heads identified in cast.json.",
+  "studio": "1becf1a",
+  "source": "Fitted faces on the two existing medium narrow frames. Identity files store the shape, outfit files the skin, hair and paint settings. A second haircut keeps the same character file. The earlier twelve-face comparison is retained here, with the town revisions and additional faces documented in ../port-faces.",
   "build": "Preparation.zip contains the Studio adapter for Firmer skin and Dry brush locks, the shared clips and the commands to bake from the character and outfit files. The men and women groups use the collar references in ../fitted-faces. The runtime wardrobe lists permitted combinations. The grooming, spectacles and scarves are described in ../fitted-faces/gear.json and the hat patterns in ../fitted-hats/gear.json.",
   "proofs": "Shapes.png uses neutral material at a common scale. Paint.png shows the painted skin without the separate groom. Faces.png, Portraits.png and Residents.png use live Port Lee views. Talking.mp4 compares three pairs at normal and half speed using 10 samples per second of in-game dialogue. Port-Lee.zip holds original frames and recipe receipts. Checks.zip contains study and assembly scripts."
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
 import { selectSamples, displayWraps } from "./samples.mjs";
 import { studyShots } from "./render.mjs";
+import { townLimits, townShape } from "../town-faces.mjs";
 
 const project = fileURLToPath(new URL("../../../../", import.meta.url));
 const source = readCatalog(
@@ -192,6 +193,36 @@ test("everyday fabrics preserve the original ensembles and share the settled gar
   const day = model.fits.filter((f) => f.ensemble === "parlor-day-dress");
   assert.equal(new Set(day.map((f) => f.mesh)).size, 1);
   assert.ok(new Set(day.map((f) => f.fabric)).size >= 4);
+});
+
+test("town studies stay inside the facial controls for either haircut", () => {
+  const dir = project + "authoring/assets/parahuman-work/metahuman-tailoring/face-variety/";
+  const { faces, townFacePools } = catalog(source, []);
+  const participants = townFacePools.flatMap((p) => p.faces);
+  assert.equal(participants.length, new Set(participants).size);
+  assert.ok(townFacePools.every((p) => p.weight > 0 && p.faces.length));
+  for (const id of participants) assert.ok(faces.some((f) => f.id === id), id);
+  for (const { id } of JSON.parse(readFileSync(dir + "cast.json"))) {
+    const face = faces.find((f) => f.id === id);
+    assert.ok(face.townPool, id);
+    const { recipe } = face.study.character;
+    assert.deepEqual(townShape(recipe), recipe, id);
+    const other = JSON.parse(readFileSync(dir + id + "-alt/identity.character.json"));
+    assert.deepEqual(other, face.study.character, id);
+  }
+});
+
+test("stacking nose edits or jaw edits stays within a shared budget", () => {
+  for (const sign of [-1, 1]) {
+    const strong = Object.fromEntries(Object.keys(townLimits).map((key) => [key, sign * 20]));
+    const fit = townShape(strong);
+    assert.deepEqual(townShape(fit), fit);
+    for (const key of ["skullWidth", "skullHeight", "skullBack", "forehead"]) assert.equal(fit[key], 0);
+    for (const key of ["bridge", "noseTip", "tipAngle", "jawWidth", "chinLength", "chinDepth"])
+      assert.ok(Math.abs(fit[key]) < townLimits[key]);
+    assert.equal(fit.mouthWidth, sign * townLimits.mouthWidth);
+    assert.equal(townShape({ noseTip: 0.6 }).noseTip, 0.6);
+  }
 });
 
 test("each face study keeps the fitted frame, scale and eye height across materials and views", () => {

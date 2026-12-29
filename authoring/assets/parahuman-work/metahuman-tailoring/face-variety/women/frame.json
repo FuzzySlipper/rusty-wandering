@@ -25,6 +25,22 @@
     {
       "face": "ruth",
       "file": "ruth.glb"
+    },
+    {
+      "face": "lin",
+      "file": "lin.glb"
+    },
+    {
+      "face": "mei",
+      "file": "mei.glb"
+    },
+    {
+      "face": "ines",
+      "file": "ines.glb"
+    },
+    {
+      "face": "maren",
+      "file": "maren.glb"
     }
   ]
 }

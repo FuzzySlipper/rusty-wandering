@@ -96,6 +96,22 @@ adjustments and download the Studio character or its source outfit and paint.
 The source outfit belongs to the head bake. The clothing selected for the
 turntable and game is specified separately in `wardrobe.json`.
 
+**Town reference** filters the contact sheet by casting pool. The shares in
+**Town mix** come from `townFacePools` in `content/game/people/fitted/wardrobe.json`.
+The game filters by frame and age, then draws a pool by weight and a face
+within that pool. Pool membership is independent of name, trade and faction.
+List a face once for regular town use. Omit it from every pool for explicit
+selection only. Use a named recipe to preview such a character.
+
+For new town studies, save a Studio character and run
+`node authoring/tools/people/town-faces.mjs input.character.json > town.character.json`.
+Keep the input and output paths separate. This copies the body and restricts
+the shape edits, retaining the preset cranium and limiting the combined
+effect of related sliders. Check the resulting clay front and profile against
+the unedited preset. Use the same character file with both hair recipes.
+The `face-variety` preparation script applies these limits in its working
+folder as well. The curated heads in `fitted-faces` have their own source fits.
+
 For example, `craft.people.fit walter+side-parted+whiskers/woodsman/oat/trapline butcher`
 selects a face, hair, facial hair, clothing, dye and accessories. A plain face ID uses the first
 hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes

@@ -25,6 +25,22 @@
     {
       "face": "oswin",
       "file": "oswin.glb"
+    },
+    {
+      "face": "jian",
+      "file": "jian.glb"
+    },
+    {
+      "face": "wen",
+      "file": "wen.glb"
+    },
+    {
+      "face": "shan",
+      "file": "shan.glb"
+    },
+    {
+      "face": "samuel",
+      "file": "samuel.glb"
     }
   ]
 }

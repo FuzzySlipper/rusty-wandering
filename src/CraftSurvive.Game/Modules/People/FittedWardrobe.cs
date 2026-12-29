@@ -7,7 +7,7 @@ namespace CraftSurvive.Game.Modules.People;
 /// <summary>A fitted frame is the unit of compatibility. The colour card belongs to the cut,
 /// so one named palette can dye wool and tartan differently while keeping brass and skin intact.</summary>
 internal sealed record FittedFace(string Id, float Eyes, string Town, string Portrait,
-    string Age, string[] Hair, string[] Beards, Color Skin, string? WrapHair)
+    string Age, string[] Hair, string[] Beards, Color Skin, string? WrapHair, string? TownPool)
 {
     internal bool Fits(PersonAgeBand band) => band switch
     {
@@ -61,7 +61,7 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
 }
 
 internal sealed record FittedFrame(string Id, PersonGender Gender, string[] BlockedHats, string[] Bonnets,
-    FittedFace[] Faces, FittedCut[] Outfits)
+    FittedFace[] Faces, FittedCut[] Outfits, IReadOnlyDictionary<string, double> TownWeights)
 {
     internal static FittedFrame[] Read(string json)
     {
@@ -80,19 +80,28 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             return new Color(rgb[0].GetSingle(), rgb[1].GetSingle(), rgb[2].GetSingle(), 1);
         }
 
+        Dictionary<string, double> weights = [];
+        Dictionary<string, string> poolByFace = [];
+        foreach (var pool in doc.RootElement.GetProperty("townFacePools").EnumerateArray())
+        {
+            string id = Text(pool, "id");
+            weights[id] = pool.GetProperty("weight").GetDouble();
+            foreach (string face in Names(pool, "faces")) poolByFace[face] = id;
+        }
         return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
             new FittedFrame(Text(frame, "id"),
                 PeopleCatalog.ParseGender(Text(frame, "gender"), FittedWardrobe.Catalog),
                 Names(frame, "blockedHats"), Names(frame, "bonnets"),
                 [.. frame.GetProperty("faces").EnumerateArray().Select(face =>
                     new FittedFace(Text(face, "id"), face.GetProperty("eyes").GetSingle(), Text(face, "town"), Text(face, "portrait"),
-                        Text(face, "age"), Names(face, "hair"), Names(face, "beards"), Tint(face, "skin"), Optional(face, "wrapHair")))],
+                        Text(face, "age"), Names(face, "hair"), Names(face, "beards"), Tint(face, "skin"), Optional(face, "wrapHair"),
+                        poolByFace.GetValueOrDefault(Text(face, "id"))))],
                 [.. frame.GetProperty("outfits").EnumerateArray().Select(cut =>
                     new FittedCut(Text(cut, "id"), Text(cut, "mesh"),
                         Names(cut, "profiles"),
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
-                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))]))];
+                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))], weights))];
     }
 
     // Keep signature outfits on notables and use only adult frames that fit the resident.
@@ -120,6 +129,19 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         return fallback;
     }
 
+    // Pick a pool after eligibility filtering, then an identity within it.
+    // Adding a head must not increase its pool's share. Unlisted custom
+    // heads are available by name only, including in the preview commands.
+    private FittedFace[] TownFaces(ulong seed)
+    {
+        Dictionary<string, double> available = [];
+        foreach (var (pool, weight) in TownWeights)
+            if (weight > 0 && Faces.Any(face => face.TownPool == pool)) available[pool] = weight;
+        if (available.Count == 0) return [];
+        string chosen = TownPopulation.WeightedPick(available, TownPopulation.Unit($"recipe|{seed:x16}|face-pool"));
+        return [.. Faces.Where(face => face.TownPool == chosen)];
+    }
+
     /// <summary>Independent rolls keep someone's face stable when the outfit selection changes.</summary>
     internal FittedLook? Resolve(ulong seed, string faceId, string cutId, string dyeId, string? kitId = null)
     {
@@ -135,7 +157,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         // any of the cuts and whiskers fitted to that particular head.
         string[] parts = faceId.Split('+');
         if (parts.Length is not (1 or 3)) return null;
-        var face = Pick(Faces, parts[0], "identity", f => f.Id);
+        var face = Pick(parts[0] == "seed" ? TownFaces(seed) : Faces, parts[0], "identity", f => f.Id);
         var cut = Pick(Outfits, cutId, "ensemble", c => c.Id);
         var dye = cut is null ? null : Pick(cut.Dyes, dyeId, "colorway", d => d.Id);
         if (face is null || cut is null || dye is null) return null;

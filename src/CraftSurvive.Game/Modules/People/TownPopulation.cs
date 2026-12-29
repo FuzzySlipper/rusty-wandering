@@ -540,7 +540,7 @@ internal static class TownPopulation
         return items[start];
     }
 
-    private static T WeightedPick<T>(IReadOnlyDictionary<T, double> weights, double unit) where T : notnull
+    internal static T WeightedPick<T>(IReadOnlyDictionary<T, double> weights, double unit) where T : notnull
     {
         double total = 0;
         foreach (double weight in weights.Values)

@@ -1,11 +1,15 @@
 {
   "portraits": {
+    "references": {
+      "northern": "Northern Europe",
+      "iberian": "Spain",
+      "heartland": "Heartland China",
+      "wider-world": "Wider world"
+    },
     "proofs": [
-      ["Twelve new faces","parahuman-work/metahuman-tailoring/face-variety/Faces.png"],
-      ["Face shaping","parahuman-work/metahuman-tailoring/face-variety/Shapes.png"],
-      ["Skin and hair","parahuman-work/metahuman-tailoring/face-variety/Paint.png"],
-      ["In conversation","parahuman-work/metahuman-tailoring/face-variety/Portraits.png"],
-      ["Speaking pairs","parahuman-work/metahuman-tailoring/face-variety/Talking.mp4"],
+      ["Shape revisions","parahuman-work/metahuman-tailoring/port-faces/Changes.png"],
+      ["Port Lee residents","parahuman-work/metahuman-tailoring/port-faces/Port.png"],
+      ["In conversation","parahuman-work/metahuman-tailoring/port-faces/Portraits.png"],
       ["Winter hats","parahuman-work/metahuman-tailoring/fitted-winter/Winter.png"],
       ["Cold afternoon","parahuman-work/metahuman-tailoring/fitted-winter/Cold.png"],
       ["Winter portraits","parahuman-work/metahuman-tailoring/fitted-winter/Portraits.png"],

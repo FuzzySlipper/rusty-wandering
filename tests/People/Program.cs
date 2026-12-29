@@ -328,6 +328,11 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
 {
     FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog));
     FittedFrame body = frames.Single(frame => frame.Id == "m_med_nrw");
+    var custom = body.Faces[0] with { Id = "custom", TownPool = null };
+    var limited = body with { Faces = [custom, body.Faces[1]] };
+    Check.That(limited.Resolve(TestWorldSeed, custom.Id, "tartan", "hearth")?.Face == custom &&
+        limited.Resolve(TestWorldSeed, "seed", "tartan", "hearth")?.Face == body.Faces[1],
+        "a custom head stays addressable but never participates in the automatic mix");
     HashSet<string> keys = [];
     HashSet<string> parts = [];
     foreach (string face in new[] { "victor", "lorenzo" })
@@ -2756,6 +2761,22 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
         FittedLook? fieldLook = FittedFrame.ForResident(frames, scholar);
         Check.That(fieldLook?.Face.Fits(scholar.AgeBand) == true && fieldLook == FittedFrame.ForResident(frames.Reverse(), scholar),
             "the scholar keeps an age-compatible identity regardless of frame order");
+        foreach (var wearer in new[] { dockhand, scholar })
+        foreach (var age in new[] { PersonAgeBand.YoungAdult, PersonAgeBand.Adult, PersonAgeBand.MiddleAged, PersonAgeBand.Elder })
+        {
+            const int samples = 4096;
+            var sampleFrame = frames.Single(f => f.Gender == wearer.Gender);
+            var eligible = sampleFrame.Faces.Where(f => f.Fits(age) && f.TownPool != null).ToArray();
+            var picks = Enumerable.Range(0, samples).Select(n =>
+                FittedFrame.ForResident(frames, wearer with { AgeBand = age, RecipeSeed = (ulong)n })!.Face).ToArray();
+            Check.That(picks.ToHashSet().SetEquals(eligible), $"all and only eligible town faces appear for {wearer.Gender} {age}");
+            foreach (var (pool, weight) in sampleFrame.TownWeights)
+            {
+                double share = (double)picks.Count(f => f.TownPool == pool) / samples;
+                Check.That(Math.Abs(share - weight / sampleFrame.TownWeights.Values.Sum()) < 0.03,
+                    $"{wearer.Gender} {age} samples {pool} by weight, independent of the number of faces ({share:P1})");
+            }
+        }
         foreach (var frameFit in frames)
         foreach (var trade in frameFit.Outfits.Where(c => c.Ensemble != null))
         {
