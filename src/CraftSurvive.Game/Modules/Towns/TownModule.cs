@@ -78,11 +78,18 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>Resolves the speaking keeper's name from <c>Modules/People/</c> residents (#11642); falls back to the service role if unset.</summary>
     internal Func<TownSite, string, string?>? KeeperName { get; set; }
 
+    /// <summary>
+    /// Whether a staffed service's live keeper is currently attending their counter/workpost (#13114 R13114-1).
+    /// Applies only to services with a keeper spot (<see cref="PlacedService.Keeper"/> non-null); door-only services
+    /// without a keeper remain independently interactive. When unset (offline unit tests), all services remain available.
+    /// </summary>
+    internal Func<TownSite, string, bool>? IsServiceAttended { get; set; }
+
     /// <summary>Whether a live 3D portrait view is attached to <see cref="PortraitAnchor"/> during conversations (#11642).</summary>
     internal bool HasPortrait { get; set; }
 
     /// <summary>The keeper the traveller faces now, by service, or none.</summary>
-    internal string Focused => presence?.Services.FirstOrDefault(s => s.Id == hover)?.Service ?? "";
+    internal string Focused => presence?.Services.FirstOrDefault(s => s.Id == hover && IsPlaceAttended(s))?.Service ?? "";
 
     /// <summary>
     /// Follows the town standing in the world: a new one starts its own services (a meal taken is spent until the traveller
@@ -127,6 +134,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         if (Open || site is null || presence is null) return;
         foreach (PlacedService place in presence.Services)
         {
+            if (!IsPlaceAttended(place)) continue;
             Vector3 worldPoint = place.Keeper is (double kx, double ky, double kz)
                 ? new Vector3((float)kx, (float)ky + KeeperHeight, (float)kz)
                 : new Vector3((float)place.Entrance.X, (float)place.Entrance.Y, (float)place.Entrance.Z);
@@ -175,7 +183,8 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>Talks to a service's keeper by name, as the use key does (debug assistance): only within reach and in sight.</summary>
     internal bool Select(string service)
     {
-        if (Open || presence?.Services.FirstOrDefault(s => s.Service == service) is not PlacedService place) return false;
+        if (Open || presence?.Services.FirstOrDefault(s => s.Service == service) is not PlacedService place || !IsPlaceAttended(place))
+            return false;
         return Interactions.UseTarget(new(place.Id, standing)).Performed;
     }
 
@@ -223,7 +232,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         // Computed from the world on every read: the drawing frame moves under a walking traveller.
         SpatialEntityCollider[] colliders = [.. presence.Services.Select(service => Collider(service.Id, service.Min, service.Max)),
             .. presence.Blockers.Select((box, i) => Collider(ProductIds.TownBlockerBase + (ulong)i, box.Min, box.Max))];
-        InteractionCandidate[] candidates = [.. presence.Services.Select(place =>
+        InteractionCandidate[] candidates = [.. presence.Services.Where(IsPlaceAttended).Select(place =>
         {
             Vector3 point = TalkPoint(place);
             return new InteractionCandidate(new(place.Id, standing), Talker(place), point, TalkReach,
@@ -237,7 +246,8 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     public InteractionActionResult UseInteraction(InteractionTarget target)
     {
         if (Open || site is null || services is null || target.Revision != standing
-            || presence?.Services.FirstOrDefault(s => s.Id == target.Id) is not PlacedService place)
+            || presence?.Services.FirstOrDefault(s => s.Id == target.Id) is not PlacedService place
+            || !IsPlaceAttended(place))
             return new(false, "No keeper is there to talk to.");
         conditions = ConditionsNow(site);
         visit++;
@@ -254,6 +264,11 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
 
     /// <summary>Local-frame interaction point for <paramref name="place"/> (keeper face or entrance), for unified <c>E</c> prompts (#13108).</summary>
     internal Vector3 KeeperLocalPosition(PlacedService place) => TalkPoint(place);
+
+    /// <summary>Whether <paramref name="place"/> may be interacted with now (always true for keeper-less doors or when attendance gating is unset).</summary>
+    private bool IsPlaceAttended(PlacedService place) =>
+        site is not null
+        && (place.Keeper is null || IsServiceAttended is null || IsServiceAttended(site, place.Service));
 
     /// <summary>"Margot Thibodeau at The Tidewater": the keeper by name (or role fallback) where they keep.</summary>
     private string Talker(PlacedService place) => $"{KeeperName?.Invoke(site!, place.Service) ?? content.Services[place.Service].Role} at {place.Name}";
@@ -298,7 +313,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
             talking = 0;
         }
 
-        PlacedService? faced = Open ? null : presence?.Services.FirstOrDefault(s => s.Id == hover);
+        PlacedService? faced = Open ? null : presence?.Services.FirstOrDefault(s => s.Id == hover && IsPlaceAttended(s));
         string promptSpeaker = faced is null || site is null
             ? ""
             : KeeperName?.Invoke(site, faced.Service) ?? content.Services[faced.Service].Role;

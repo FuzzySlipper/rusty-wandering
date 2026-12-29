@@ -1132,11 +1132,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         // 2. Town keepers within range (open world only)
-        if (!player.InSeparateSpace && !town.Open && townPresence?.Site is not null)
+        if (!player.InSeparateSpace && !town.Open && townPresence?.Site is TownSite keeperSite)
         {
             System.Numerics.Vector3 eyeLocal = player.LocalEyePosition;
             foreach (PlacedService place in townPresence.Services)
             {
+                if (place.Keeper is not null && !IsServiceKeeperAtCounter(keeperSite, place.Service))
+                    continue;
                 System.Numerics.Vector3 pos = town.KeeperLocalPosition(place);
                 if (System.Numerics.Vector3.DistanceSquared(eyeLocal, pos) > 12f * 12f) continue;
                 string serviceKey = place.Service;

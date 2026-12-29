@@ -187,16 +187,36 @@ public sealed partial class CraftSurviveProduct
         return worldNotables;
     }
 
-    /// <summary>Resolves the real <see cref="PersonRecord"/> keeping a named service in <paramref name="site"/> (#11642).</summary>
-    private PersonRecord? ResolveServiceKeeper(TownSite site, string service)
+    private TownRoster CachedRosterFor(TownSite site)
     {
+        if (townPeople is not null && ReferenceEquals(townPeople.ActiveSite, site) && townPeople.ActiveRoster is TownRoster active)
+            return active;
         if (!ReferenceEquals(cachedKeeperSite, site) || cachedKeeperRoster is null)
         {
             cachedKeeperSite = site;
             cachedKeeperRoster = ResolvePeople(site);
         }
 
-        return WorldNotables.ResolveServiceKeeper(cachedKeeperRoster, service, actors.Folk is TownFolk folk ? folk.IsDown : null);
+        return cachedKeeperRoster;
+    }
+
+    /// <summary>Resolves the real <see cref="PersonRecord"/> keeping a named service in <paramref name="site"/> (#11642).</summary>
+    private PersonRecord? ResolveServiceKeeper(TownSite site, string service) =>
+        WorldNotables.ResolveServiceKeeper(CachedRosterFor(site), service, actors.Folk is TownFolk folk ? folk.IsDown : null);
+
+    /// <summary>
+    /// Resolves the live <see cref="PersonRecord"/> currently physically attending <paramref name="service"/> at their
+    /// counter/workpost in <paramref name="site"/> (or any living keeper when live town simulation is inactive, #13114 R13114-1).
+    /// </summary>
+    private PersonRecord? ResolveAttendingServiceKeeper(TownSite site, string service)
+    {
+        TownRoster roster = CachedRosterFor(site);
+        bool liveActive = townPeople is not null && ReferenceEquals(townPeople.ActiveSite, site);
+        return WorldNotables.ResolveServiceKeeper(
+            roster,
+            service,
+            person => (actors.Folk is TownFolk folk && folk.IsDown(person))
+                || (liveActive && !townPeople!.IsKeeperAttending(person.Id)));
     }
 
     /// <summary>Synchronizes the 3D <see cref="CharacterLod.Medium"/> parahuman portrait with the open town conversation (#11642).</summary>
@@ -209,7 +229,7 @@ public sealed partial class CraftSurviveProduct
             return;
         }
 
-        PersonRecord? keeper = ResolveServiceKeeper(site, selected.Service);
+        PersonRecord? keeper = ResolveAttendingServiceKeeper(site, selected.Service) ?? ResolveServiceKeeper(site, selected.Service);
         peoplePortrait.Show(peoplePresence, keeper, town.IsTalking, player.ViewCamera);
     }
 
@@ -218,7 +238,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (townPeople is null) return;
         if (town.Open && town.Selected is PlacedService selected && town.Site is TownSite site && !player.InSeparateSpace
-            && ResolveServiceKeeper(site, selected.Service) is PersonRecord keeper)
+            && (ResolveAttendingServiceKeeper(site, selected.Service) ?? ResolveServiceKeeper(site, selected.Service)) is PersonRecord keeper)
         {
             townPeople.BeginTalk(keeper.Id, player.WorldFeetPosition);
         }
@@ -258,6 +278,7 @@ public sealed partial class CraftSurviveProduct
             pendingResidencyAdmissions: terrain.PendingResidencyAdmissions,
             trail: trailFolk,
             waterRevision: terrain.WaterRevision);
+        SyncTownCounters();
         if (player.InSeparateSpace) trailFolk.Release();
         else trailFolk.Update(notables, worldSeed, conditions.Time, player.WorldFeetPosition, deltaSeconds);
         if (System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= SlowModuleMs)
@@ -523,17 +544,12 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>
-    /// True when a service keeper is physically attending their shop counter in the active town
-    /// (not asleep indoors, sheltering, recovering, downed, or away on an errand, #13114).
+    /// True when a service keeper has physically arrived at and is currently attending their counter/workpost
+    /// in the active town (not awaiting dispatch, walking to work, asleep indoors, sheltering, recovering,
+    /// downed, or away on an errand, #13114 R13114-1).
     /// </summary>
-    private bool IsServiceKeeperAtCounter(TownSite site, string service)
-    {
-        PersonRecord? keeper = ResolveServiceKeeper(site, service);
-        if (keeper is null) return false;
-        if (townPeople is not null && ReferenceEquals(townPeople.ActiveSite, site))
-            return townPeople.IsKeeperAttending(keeper.Id);
-        return true;
-    }
+    private bool IsServiceKeeperAtCounter(TownSite site, string service) =>
+        ResolveAttendingServiceKeeper(site, service) is not null;
 
     /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident plus live sim/doorway/clip state and <see cref="RustyWorlds.Days.Reasons.Explain"/> (#13114).</summary>
     private string InspectPersonReadout(string query, string townName)

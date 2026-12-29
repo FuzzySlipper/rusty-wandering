@@ -56,7 +56,7 @@ public sealed partial class CraftSurviveProduct
     private (double X, double Z)? townsLookedFrom;
     private readonly TownCollision townCollision;
     private ulong townCollided;
-    private (TownSite Site, int FateChanges)? countersSeen;
+    private (TownSite Site, int FateChanges, bool PeopleActive, int AttendanceRevision)? countersSeen;
 
     /// <summary>
     /// This world's walked places (#11452, #11453), each stood as a town when the traveller first comes near it (#11514), and the
@@ -142,7 +142,8 @@ public sealed partial class CraftSurviveProduct
         townPresence = new TownPresence(engine, townContent, frame, TownGroundAt);
         town.Blocked = TownBlocked;
         town.ConditionsNow = TownConditionsNow;
-        town.KeeperName = (site, service) => ResolveServiceKeeper(site, service)?.FullName;
+        town.KeeperName = (site, service) => (ResolveAttendingServiceKeeper(site, service) ?? ResolveServiceKeeper(site, service))?.FullName;
+        town.IsServiceAttended = IsServiceKeeperAtCounter;
         town.HasPortrait = true;
         creatures.Sanctuary = (x, z) => townSites.Any(site =>
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
@@ -196,12 +197,30 @@ public sealed partial class CraftSurviveProduct
         townPresence.Follow(townSites, feet.X, feet.Z);
         townPresence.Advance(hostSeconds);
         town.Stand(townPresence, frame);
-        // Who keeps a counter changes when somebody goes down or gets up again (#12612).
-        (TownSite Site, int FateChanges)? counters = townPresence.Site is TownSite here && actors.Folk is TownFolk folk ? (here, folk.FateChanges) : null;
+        SyncTownCounters();
+
+        town.Aim(player.InSeparateSpace ? null : player.LocalEyePosition, player.AimForward);
+    }
+
+    /// <summary>
+    /// Keeps <see cref="TownPresence.LeaveCounters"/> and walking collision synchronized with live keeper workpost
+    /// attendance as well as town changes and knockdowns (#12612, #13114 R13114-1).
+    /// </summary>
+    private void SyncTownCounters()
+    {
+        if (townPresence is null) return;
+        TownSite? here = townPresence.Site;
+        bool peopleActive = here is not null && townPeople is not null && ReferenceEquals(townPeople.ActiveSite, here);
+        int attendanceRevision = peopleActive ? townPeople!.AttendanceRevision : 0;
+        (TownSite Site, int FateChanges, bool PeopleActive, int AttendanceRevision)? counters =
+            here is not null && actors.Folk is TownFolk folk
+                ? (here, folk.FateChanges, peopleActive, attendanceRevision)
+                : null;
         if (counters != countersSeen)
         {
             countersSeen = counters;
-            if (counters is not null) townPresence.LeaveCounters(service => ResolveServiceKeeper(counters.Value.Site, service) is null);
+            if (counters is not null)
+                townPresence.LeaveCounters(service => !IsServiceKeeperAtCounter(counters.Value.Site, service));
         }
 
         if (townPresence.Revision != townCollided)
@@ -211,8 +230,6 @@ public sealed partial class CraftSurviveProduct
             terrain.TownCollision = solids.Length == 0 ? null
                 : (assets, vertices, triangles, instances) => townCollision.Add(solids, assets, vertices, triangles, instances);
         }
-
-        town.Aim(player.InSeparateSpace ? null : player.LocalEyePosition, player.AimForward);
     }
 
     /// <summary>Talks to the keeper the traveller faces, for the use key; false when there is none.</summary>
@@ -495,9 +512,11 @@ public sealed partial class CraftSurviveProduct
         {
             (double kx, double ky, double kz) = place.Keeper ?? place.Entrance;
             double distance = Math.Sqrt(Math.Pow(kx - eye.X, 2) + Math.Pow(ky - eye.Y, 2) + Math.Pow(kz - eye.Z, 2));
-            string keeperName = ResolveServiceKeeper(site, place.Service)?.FullName ?? townContent.Services[place.Service].Role;
+            bool attending = place.Keeper is null || IsServiceKeeperAtCounter(site, place.Service);
+            string keeperName = (ResolveAttendingServiceKeeper(site, place.Service) ?? ResolveServiceKeeper(site, place.Service))?.FullName
+                ?? townContent.Services[place.Service].Role;
             return string.Create(CultureInfo.InvariantCulture,
-                $"{place.Service} '{place.Name}' keeper={keeperName}@{kx:F1},{ky:F1},{kz:F1} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
+                $"{place.Service} '{place.Name}' keeper={keeperName}@{kx:F1},{ky:F1},{kz:F1} attending={attending} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
         }));
     }
 
@@ -579,7 +598,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (TradeSiteNow() is not TownSite site) return "no town stands near";
         if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
-        TradeOutcome result = trade.Buy(site, service, item, (int)Math.Clamp(count, 1L, 99L));
+        TradeOutcome result = trade.Buy(site, service, item, (int)Math.Clamp(count, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service));
         return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
     }
 
@@ -587,7 +606,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (TradeSiteNow() is not TownSite site) return "no town stands near";
         if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
-        TradeOutcome result = trade.Sell(site, service, item, (int)Math.Clamp(count, 1L, 99L));
+        TradeOutcome result = trade.Sell(site, service, item, (int)Math.Clamp(count, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service));
         return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
     }
 
@@ -596,7 +615,7 @@ public sealed partial class CraftSurviveProduct
         if (TradeSiteNow() is not TownSite site) return "no town stands near";
         if (!ItemCatalog.TryFind(buyId, out CatalogItem buyItem)) return $"unknown item '{buyId}'";
         if (!ItemCatalog.TryFind(offerId, out CatalogItem offerItem)) return $"unknown item '{offerId}'";
-        TradeOutcome result = trade.Swap(site, service, buyItem, (int)Math.Clamp(buyCount, 1L, 99L), offerItem, (int)Math.Clamp(offerCount, 1L, 99L));
+        TradeOutcome result = trade.Swap(site, service, buyItem, (int)Math.Clamp(buyCount, 1L, 99L), offerItem, (int)Math.Clamp(offerCount, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service));
         return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
     }
 

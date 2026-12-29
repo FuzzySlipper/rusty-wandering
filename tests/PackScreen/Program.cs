@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
@@ -16,8 +17,10 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Trading;
+using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyWorlds.Playing;
@@ -741,6 +744,203 @@ host.Call(engine =>
                 "11.27 Unequipped stolen hat carries ownership mark back to pack slot (R13113-2)");
             Check(!reloadedTrade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.Hat, 1, sourcePackSlot: unequippedSlot).Succeeded,
                 "11.28 Unequipped stolen hat remains unsellable after equip/save/reload/unequip (R13113-2)");
+        }
+
+        // =========================================================================
+        // 12. Live shop attendance across before-dispatch, walk, arrival, and night sleep + independent door (#13114 R13114-1)
+        // =========================================================================
+        {
+            const ulong LiveSeed = 19UL;
+            const double FlatY = 10d;
+            static double FlatGround(double _, double __) => FlatY;
+
+            TownContent liveTowns = TownContent.Read(productContent);
+            TownCulture liveCulture = TownCulture.Read(productContent.ReadText("culture/catalog.json"));
+            PeopleCatalog livePeople = PeopleCatalog.Read(productContent, liveCulture);
+
+            Settlement livePort = new("Port Lee", SettlementKind.Port, -183_800, 133_400, 0, SettlementReason.Mouth, 1)
+            {
+                Capital = true,
+                Walked = true,
+                Ground = TownGround.Stood(SettlementKind.Port, "town:Port Lee", -183_800, 133_400, 1, 0, FlatY) with { WheelWater = ulong.MaxValue },
+            };
+            TownSite liveSite = TownSite.For(livePort, liveTowns, FlatGround)!;
+            TownRoster liveRoster = TownPopulation.Resolve(LiveSeed, liveSite, liveTowns, "valley:Port Lee", liveCulture, livePeople);
+            PersonRecord prov = WorldNotables.ResolveServiceKeeper(liveRoster, TradeCatalog.ProvisionerService)!;
+            Vector3 townOrigin = new((float)liveSite.Frame.X, 0f, (float)liveSite.Frame.Z);
+            Vector3 townArrival = new((float)liveSite.Arrival.X, (float)FlatY, (float)liveSite.Arrival.Z);
+
+            SpatialSession townSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            {
+                TownCollision townCol = new(productContent);
+                List<StaticMeshAsset> assets = [];
+                List<Vector3> verts = [];
+                List<Triangle> tris = [];
+                List<StaticMeshInstance> insts = [];
+                const float PadThick = 2f;
+                float padHalf = (float)(liveSite.Settlement.Ground.ReachMetres + 32.0);
+                List<TownSolid> colSolids =
+                [
+                    new TownSolid(TownCollision.Box, (liveSite.Frame.X, FlatY - (PadThick * 0.5), liveSite.Frame.Z), Quaternion.Identity,
+                        new Vector3(padHalf * 2f, PadThick, padHalf * 2f)),
+                ];
+                foreach (StoodPiece piece in TownStanding.Pieces(liveSite, liveTowns.Kit, 0))
+                    colSolids.Add(new TownSolid(piece.Kit.Mesh, piece.Origin, piece.Turn));
+                foreach (StoodPiece edge in TownStanding.Edges(liveSite, liveTowns.Kit, 0))
+                    colSolids.Add(new TownSolid(edge.Kit.Mesh, edge.Origin, edge.Turn));
+                townCol.Add(colSolids, assets, verts, tris, insts);
+                for (int i = 0; i < insts.Count; i++)
+                    insts[i] = insts[i] with { Transform = insts[i].Transform with { Translation = insts[i].Transform.Translation - townOrigin } };
+                engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(townSession, assets.ToArray(), verts.ToArray(), tris.ToArray(), insts.ToArray()));
+            }
+            WorldFrame townFrame = new();
+            townFrame.Commit((long)townOrigin.X, (long)townOrigin.Y, (long)townOrigin.Z);
+            TownPresence townPresence = new(engine, liveTowns, townFrame, FlatGround);
+            townPresence.Follow([liveSite], liveSite.Frame.X + 1, liveSite.Frame.Z);
+
+            TownPeopleNavigation townNav = new(engine, townSession, w => w - townOrigin, l => l + townOrigin, FlatGround);
+            TownActors townActors = new();
+            TownPeopleSim peopleSim = new(liveTowns, livePeople, townNav, FlatGround, townActors.Folk, maxRoutePlansPerUpdate: 1);
+
+            bool ProvAttended() =>
+                WorldNotables.ResolveServiceKeeper(
+                    liveRoster,
+                    TradeCatalog.ProvisionerService,
+                    p => townActors.Folk.IsDown(p) || !peopleSim.IsKeeperAttending(p.Id)) is not null;
+
+            TownUiFacts townLatest = default;
+            TownModule liveTown = new(engine, liveTowns, f => townLatest = f)
+            {
+                ConditionsNow = s => new(false, false, s.Port),
+                KeeperName = (_, svc) => (WorldNotables.ResolveServiceKeeper(liveRoster, svc, p => townActors.Folk.IsDown(p) || !peopleSim.IsKeeperAttending(p.Id))
+                    ?? WorldNotables.ResolveServiceKeeper(liveRoster, svc))?.FullName,
+                IsServiceAttended = (_, svc) => WorldNotables.ResolveServiceKeeper(liveRoster, svc, p => townActors.Folk.IsDown(p) || !peopleSim.IsKeeperAttending(p.Id)) is not null,
+            };
+            liveTown.Stand(townPresence, townFrame);
+
+            // Place an independent swinging doorway in clear air above the ground (mirrors a door standing near the shop).
+            BuildPieceSet doorPieces = new();
+            int doorGridY = (int)Math.Ceiling(Math.Max(terrain.GroundAt(0, 0), terrain.GroundAt(0, -2)) * 4d) + 8;
+            float doorWorldY = doorGridY * 0.25f;
+            PlacedPiece shopDoor = new(PieceKind.Doorway, PieceMaterial.Timber, 0, doorGridY, -8, Turn: 0);
+            doorPieces.Add(shopDoor);
+            string doorId = WorldThingsModule.PieceDoorId(shopDoor);
+            worldThings.SyncBuiltStructures(doorPieces, null);
+            Check(worldThings.DoorCount >= 1 && !worldThings.IsDoorOpen(doorId), "12.0 Independent swinging door starts shut");
+
+            void SyncKeeperDynamicThing()
+            {
+                List<DynamicWorldThing> dynamics = [];
+                if (ProvAttended())
+                {
+                    PlacedService p = townPresence.Services.First(s => s.Service == TradeCatalog.ProvisionerService);
+                    dynamics.Add(new DynamicWorldThing(
+                        Id: $"keeper:{p.Service}:{p.Id}",
+                        Action: "talk",
+                        Label: $"Talk to {liveTown.KeeperDisplayName(p)}",
+                        Detail: p.Name,
+                        LocalPosition: new Vector3(2f, 11.5f, -2f),
+                        ReachMetres: 3.8f,
+                        HalfExtents: new Vector3(0.55f, 0.95f, 0.55f),
+                        Run: () => "ok"));
+                }
+                worldThings.SyncDynamicThings(dynamics);
+            }
+
+            TownAnchorSet townAnchors = TownAnchors.Build(liveSite, liveTowns, 0);
+            int jitter = PeopleSchedulePolicy.EvaluateComponents(
+                LiveSeed, prov, townAnchors, livePeople, new WorldTime(2, 7.0 / 24.0), EnvironmentChannels.Clear, PeopleShelterElapsed.Settled).UsualDay.JitterMinutes;
+            int workMinute = 450 + jitter;
+            int startMinute = workMinute - 3;
+
+            WorldTime clock = new(Day: 2, DayFraction: startMinute / 1440.0);
+            peopleSim.Update(liveSite, _ => liveRoster, clock, EnvironmentChannels.Clear, townArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+            Townsperson provLive = townActors.Townspeople().Single(p => p.Person.Id == prov.Id);
+            Townsperson earlier = townActors.Townspeople().First(p => p.Person.Id != prov.Id && p.State == TownPersonState.Anchored);
+            TownAnchor farSpot = peopleSim.ActiveAnchors!.All
+                .Where(a => a.Kind is TownAnchorKind.MarketSpot or TownAnchorKind.StreetStroll or TownAnchorKind.Quay)
+                .OrderByDescending(a => Math.Pow(a.WorldPos.X - earlier.WorldPos.X, 2) + Math.Pow(a.WorldPos.Z - earlier.WorldPos.Z, 2))
+                .First();
+
+            for (int m = startMinute + 1; m < workMinute; m++)
+            {
+                clock = new WorldTime(Day: 2, DayFraction: m / 1440.0);
+                peopleSim.Update(liveSite, _ => liveRoster, clock, EnvironmentChannels.Clear, townArrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false);
+            }
+            peopleSim.BeginErrand(earlier.Person.Id, "block-dispatch", "block-dispatch", farSpot, indoors: false, durationSeconds: 60d);
+            clock = new WorldTime(Day: 2, DayFraction: workMinute / 1440.0);
+            peopleSim.Update(liveSite, _ => liveRoster, clock, EnvironmentChannels.Clear, townArrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false);
+
+            // 12a. Before dispatch: Reasons already says 'work', yet OpenShop & Buy refuse and keeper dynamic thing is absent!
+            Check(peopleSim.BeingOf(prov.Id)?.Stay.Does == "work" && provLive.State == TownPersonState.Anchored && provLive.Activity != "work",
+                "12.1 Provisioner is awaiting dispatch while Reasons already says work (#13114 R13114-1)");
+            Check(screen.OpenShop(liveSite, TradeCatalog.ProvisionerService, ProvAttended) is not null,
+                "12.2 OpenShop refuses trade before keeper dispatch (#13114 R13114-1)");
+            Check(!trade.Buy(liveSite, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1, keeperAtCounter: ProvAttended).Succeeded,
+                "12.3 Direct Buy refuses before keeper dispatch (#13114 R13114-1)");
+            SyncKeeperDynamicThing();
+            Check(!worldThings.Things.TryGet($"keeper:{TradeCatalog.ProvisionerService}:{townPresence.Services.First(s => s.Service == TradeCatalog.ProvisionerService).Id}", out RustyWorlds.Handling.Usable _),
+                "12.4 Unified E omits unattended keeper before dispatch (#13114 R13114-1)");
+
+            // 12b. During walk to work: OpenShop & Buy still refuse!
+            for (int step = 0; step < liveRoster.People.Count + 10 && provLive.State != TownPersonState.Walking; step++)
+            {
+                clock = WorldClock.Advance(clock, 0.05);
+                peopleSim.Update(liveSite, _ => liveRoster, clock, EnvironmentChannels.Clear, townArrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false);
+            }
+            Check(provLive.State == TownPersonState.Walking && provLive.Activity == "work",
+                $"12.5 Provisioner is Walking to workpost (state={provLive.State}, act={provLive.Activity}, #13114 R13114-1)");
+            Check(screen.OpenShop(liveSite, TradeCatalog.ProvisionerService, ProvAttended) is not null,
+                "12.6 OpenShop refuses trade while keeper is Walking to workpost (#13114 R13114-1)");
+            Check(!trade.Buy(liveSite, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1, keeperAtCounter: ProvAttended).Succeeded,
+                "12.7 Direct Buy refuses while keeper is Walking to workpost (#13114 R13114-1)");
+
+            // 12c. After arrival: OpenShop opens cleanly, Buy succeeds, and unified E registers keeper!
+            for (int step = 0; step < 600 && provLive.State != TownPersonState.Anchored; step++)
+            {
+                clock = WorldClock.Advance(clock, 0.2);
+                peopleSim.Update(liveSite, _ => liveRoster, clock, EnvironmentChannels.Clear, townArrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+            }
+            Check(provLive.State == TownPersonState.Anchored && provLive.TargetAnchor.Kind == TownAnchorKind.Counter && ProvAttended(),
+                "12.8 Provisioner arrived at Counter and is attending (#13114 R13114-1)");
+            trade.SetPurseCoins(crowns: 2UL, silvers: 0UL, coppers: 0UL);
+            Check(screen.OpenShop(liveSite, TradeCatalog.ProvisionerService, ProvAttended) is null,
+                $"12.9 OpenShop succeeds after keeper arrives at Counter (lastSaid={screen.LastSaid}, #13114 R13114-1)");
+            Check(trade.Buy(liveSite, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1, keeperAtCounter: ProvAttended).Succeeded,
+                "12.10 Buy succeeds after keeper arrives at Counter (#13114 R13114-1)");
+            SyncKeeperDynamicThing();
+            string provThingId = $"keeper:{TradeCatalog.ProvisionerService}:{townPresence.Services.First(s => s.Service == TradeCatalog.ProvisionerService).Id}";
+            Check(worldThings.Things.TryGet(provThingId, out RustyWorlds.Handling.Usable _),
+                "12.11 Unified E registers keeper prompt once keeper arrives (#13114 R13114-1)");
+            screen.CloseOpenSide();
+
+            // 12d. While asleep at night (02:00): OpenShop & Buy refuse, keeper prompt disappears,
+            //      AND independent swinging door still opens and shuts cleanly via WorldThingsModule!
+            peopleSim.Update(liveSite, _ => liveRoster, new WorldTime(Day: 3, DayFraction: 2.0 / 24.0), EnvironmentChannels.Clear, townArrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+            Check(provLive.State == TownPersonState.IndoorsOffStage && !ProvAttended(),
+                "12.12 Provisioner is asleep at 02:00 and not attending (#13114 R13114-1)");
+            Check(screen.OpenShop(liveSite, TradeCatalog.ProvisionerService, ProvAttended) is not null,
+                "12.13 OpenShop refuses trade while keeper sleeps (#13114 R13114-1)");
+            Check(!trade.Buy(liveSite, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1, keeperAtCounter: ProvAttended).Succeeded,
+                "12.14 Direct Buy refuses while keeper sleeps (#13114 R13114-1)");
+            SyncKeeperDynamicThing();
+            Check(!worldThings.Things.TryGet(provThingId, out RustyWorlds.Handling.Usable _),
+                "12.15 Unified E removes sleeping keeper prompt (#13114 R13114-1)");
+
+            // Independent swinging door remains usable while shopkeeper is asleep!
+            Vector3 doorEye = new(0f, doorWorldY + 1.25f, 0f);
+            worldThings.RefreshGaze(doorEye, -Vector3.UnitZ);
+            string openedDoor = worldThings.UseThing(doorId, WorldThingsModule.OpenVerb.Name);
+            Check(!openedDoor.StartsWith("refused:", StringComparison.Ordinal) && worldThings.IsDoorOpen(doorId),
+                $"12.16 Independent swinging door opens cleanly while shopkeeper sleeps ({openedDoor}, #13114 R13114-1)");
+            string shutDoor = worldThings.UseThing(doorId, WorldThingsModule.ShutVerb.Name);
+            worldThings.Update(new ProductStep(1, 1, WorldThingsModule.DoorSwingSeconds + 0.1d));
+            Check(!shutDoor.StartsWith("refused:", StringComparison.Ordinal) && !worldThings.IsDoorOpen(doorId),
+                $"12.17 Independent swinging door shuts cleanly while shopkeeper sleeps ({shutDoor}, #13114 R13114-1)");
+
+            liveTown.Dispose();
+            townPresence.Dispose();
+            townSession.Dispose();
         }
     }
     finally

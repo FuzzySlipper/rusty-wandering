@@ -17,6 +17,7 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
+using Rusty.Engine.Interaction;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Developing;
@@ -4894,6 +4895,174 @@ Check.Section("WanderingPeopleDays drives Reasons, SetOut errands, inn seating, 
         RustyWorlds.Days.Being? downBeing = sim.BeingOf(keeper.Person.Id);
         Check.That(downBeing is not null && downBeing.Reason == WanderingPeopleDays.ReasonWhatBecame,
             $"downed resident governed by Reason.WhatBecame ('what became of them', got {downBeing?.Reason}, #13114)");
+    });
+});
+
+Check.Section("live shop attendance gates counter presence and keeper interaction across morning-yard, walk, arrival, and sleep (#13114 R13114-1)", () =>
+{
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite site = TownSite.For(port, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Port Lee", culture, people);
+    PersonRecord provRecord = WorldNotables.ResolveServiceKeeper(roster, "provisioner")!;
+    Check.That(provRecord.Work?.Service == "provisioner", $"Port Lee staffs provisioner ({provRecord.FullName}, #13114 R13114-1)");
+
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        WorldFrame frame = new();
+        frame.Commit((long)origin.X, (long)origin.Y, (long)origin.Z);
+        TownPresence presence = new(engine, towns, frame, Flat);
+        presence.Follow([site], site.Frame.X + 1, site.Frame.Z);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, nav, Flat, actors.Folk, maxRoutePlansPerUpdate: 1);
+
+        bool IsServiceAttended(TownSite s, string service) =>
+            WorldNotables.ResolveServiceKeeper(
+                roster,
+                service,
+                p => actors.Folk.IsDown(p) || !sim.IsKeeperAttending(p.Id)) is not null;
+
+        TownUiFacts latest = default;
+        TownModule town = new(engine, towns, facts => latest = facts)
+        {
+            ConditionsNow = s => new(false, false, s.Port),
+            KeeperName = (s, svc) => (WorldNotables.ResolveServiceKeeper(roster, svc, p => actors.Folk.IsDown(p) || !sim.IsKeeperAttending(p.Id))
+                ?? WorldNotables.ResolveServiceKeeper(roster, svc))?.FullName,
+            IsServiceAttended = IsServiceAttended,
+        };
+        town.Stand(presence, frame);
+
+        PlacedService provPlace = presence.Services.First(s => s.Service == "provisioner");
+        Vector3 provDoor = frame.ToLocal(provPlace.Entrance.X, provPlace.Entrance.Y, provPlace.Entrance.Z);
+        Vector3 provMid = frame.ToLocal((provPlace.Min.X + provPlace.Max.X) / 2, provPlace.Entrance.Y, (provPlace.Min.Z + provPlace.Max.Z) / 2);
+        Vector3 outward = Vector3.Normalize((provDoor - provMid) with { Y = 0 });
+        Vector3 provFace = frame.ToLocal(provPlace.Keeper!.Value.X, provPlace.Keeper.Value.Y, provPlace.Keeper.Value.Z) + new Vector3(0f, 1.5f, 0f);
+        Vector3 eye = provFace + (outward * 2f) + new Vector3(0f, 0.1f, 0f);
+        Vector3 look = Vector3.Normalize(provFace - eye);
+
+        // Compute the provisioner's exact morning-yard -> work start minute (450 + jitter).
+        TownAnchorSet anchors = TownAnchors.Build(site, towns, 0);
+        int jitter = PeopleSchedulePolicy.EvaluateComponents(
+            TestWorldSeed, provRecord, anchors, people, new WorldTime(2, 7.0 / 24.0), EnvironmentChannels.Clear, PeopleShelterElapsed.Settled).UsualDay.JitterMinutes;
+        int workStartMinute = 450 + jitter;
+        int morningMinute = workStartMinute - 4;
+
+        WorldTime t = new(Day: 2, DayFraction: morningMinute / 1440.0);
+        sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Townsperson provLive = actors.Townspeople().Single(p => p.Person.Id == provRecord.Id);
+
+        Check.That(provLive.State == TownPersonState.Anchored && provLive.Activity != "work",
+            $"provisioner starts in morning-yard before shift (state={provLive.State}, act={provLive.Activity}, #13114 R13114-1)");
+        Check.That(!sim.IsKeeperAttending(provRecord.Id),
+            "provisioner is NOT attending during morning-yard (#13114 R13114-1)");
+
+        // Queue a distant errand on an earlier resident so maxRoutePlansPerUpdate=1 consumes tick 1's route budget
+        // ahead of provLive, reliably exposing the normal awaiting-dispatch frame when Reasons already says 'work'.
+        Townsperson? earlierResident = actors.Townspeople().FirstOrDefault(p => p.Person.Id != provRecord.Id && p.State == TownPersonState.Anchored);
+        Check.That(earlierResident is not null, "found an earlier resident to share the transition minute");
+        TownAnchor farSpot = sim.ActiveAnchors!.All
+            .Where(a => a.Kind is TownAnchorKind.MarketSpot or TownAnchorKind.StreetStroll or TownAnchorKind.Quay)
+            .OrderByDescending(a => Math.Pow(a.WorldPos.X - earlierResident!.WorldPos.X, 2) + Math.Pow(a.WorldPos.Z - earlierResident.WorldPos.Z, 2))
+            .First();
+
+        // Advance minute-by-minute in normal steps into workStartMinute.
+        for (int m = morningMinute + 1; m < workStartMinute; m++)
+        {
+            t = new WorldTime(Day: 2, DayFraction: m / 1440.0);
+            sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false);
+        }
+
+        // Start errand on earlierResident right at the work-start transition so it dispatches ahead of provLive.
+        sim.BeginErrand(earlierResident!.Person.Id, "morning-check", "morning-check", farSpot, indoors: false, durationSeconds: 60d);
+        t = new WorldTime(Day: 2, DayFraction: workStartMinute / 1440.0);
+        sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false);
+
+        // 1. BEFORE DISPATCH: Reasons already says 'work', yet keeper is still at morning-yard awaiting dispatch!
+        Check.Equal("work", sim.BeingOf(provRecord.Id)?.Stay.Does,
+            "Reasons already reports 'work' on transition minute (#13114 R13114-1)");
+        Check.That(provLive.State == TownPersonState.Anchored && provLive.Activity != "work",
+            $"provisioner is still awaiting dispatch at yard (state={provLive.State}, act={provLive.Activity}, anchor={provLive.TargetAnchor.Id}, #13114 R13114-1)");
+        Check.That(!sim.IsKeeperAttending(provRecord.Id) && !IsServiceAttended(site, "provisioner"),
+            "IsKeeperAttending is false while awaiting dispatch even though Reasons says work (#13114 R13114-1)");
+        presence.LeaveCounters(svc => !IsServiceAttended(site, svc));
+        Check.That(!presence.Solids.Any(s => s.Keeper == "provisioner"),
+            "counter has no solid keeper box before dispatch (#13114 R13114-1)");
+        town.Aim(eye, look);
+        Check.That(town.Focused == "" && latest.Prompt == "" && !town.Talk() && !town.Select("provisioner"),
+            "keeper interaction refused before dispatch (#13114 R13114-1)");
+
+        // 2. DURING THE WALK TO WORK: drain queue in normal ticks until provisioner enters Walking!
+        for (int step = 0; step < roster.People.Count + 10 && provLive.State != TownPersonState.Walking; step++)
+        {
+            t = WorldClock.Advance(t, 0.05);
+            sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.05, enforceRange: false);
+        }
+        Check.That(provLive.State == TownPersonState.Walking && provLive.Activity == "work" && provLive.TargetAnchor.Kind == TownAnchorKind.Counter,
+            $"provisioner dispatched and is Walking to Counter (state={provLive.State}, act={provLive.Activity}, target={provLive.TargetAnchor.Id}/{provLive.TargetAnchor.Kind}, #13114 R13114-1)");
+        Check.That(!sim.IsKeeperAttending(provRecord.Id) && !IsServiceAttended(site, "provisioner"),
+            "IsKeeperAttending is false while Walking to workpost (#13114 R13114-1)");
+        presence.LeaveCounters(svc => !IsServiceAttended(site, svc));
+        Check.That(!presence.Solids.Any(s => s.Keeper == "provisioner"),
+            "counter still has no solid keeper box while Walking to workpost (#13114 R13114-1)");
+        town.Aim(eye, look);
+        Check.That(town.Focused == "" && latest.Prompt == "" && !town.Talk() && !town.Select("provisioner"),
+            "keeper interaction refused while Walking to workpost (#13114 R13114-1)");
+
+        // 3. AFTER ARRIVAL AT WORKPOST: step until anchored at Counter!
+        int revBeforeArrival = sim.AttendanceRevision;
+        for (int step = 0; step < 600 && provLive.State != TownPersonState.Anchored; step++)
+        {
+            t = WorldClock.Advance(t, 0.2);
+            sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        }
+        Check.That(provLive.State == TownPersonState.Anchored && provLive.Activity == "work" && provLive.TargetAnchor.Kind == TownAnchorKind.Counter,
+            $"provisioner arrived at Counter (state={provLive.State}, act={provLive.Activity}, target={provLive.TargetAnchor.Id}, #13114 R13114-1)");
+        Check.That(sim.AttendanceRevision > revBeforeArrival,
+            $"AttendanceRevision bumped upon workpost arrival ({revBeforeArrival} -> {sim.AttendanceRevision}, #13114 R13114-1)");
+        Check.That(sim.IsKeeperAttending(provRecord.Id) && IsServiceAttended(site, "provisioner"),
+            "IsKeeperAttending is true after arrival at Counter (#13114 R13114-1)");
+        presence.LeaveCounters(svc => !IsServiceAttended(site, svc));
+        Check.That(presence.Solids.Any(s => s.Keeper == "provisioner"),
+            "LeaveCounters restores counter solid after keeper arrives (#13114 R13114-1)");
+        town.Aim(eye, look);
+        Check.Equal("provisioner", town.Focused, "provisioner focuses after arrival (#13114 R13114-1)");
+        Check.That(latest.Prompt.Contains(provRecord.FullName, StringComparison.Ordinal),
+            $"prompt names live arriving keeper ({latest.Prompt}, #13114 R13114-1)");
+        InteractionTarget provDayTarget = town.ReadInteraction().Candidates.ToArray().Single(c => c.Target.Id == provPlace.Id).Target;
+        Check.That(town.Talk() && town.Open && town.Selected?.Service == "provisioner",
+            "keeper conversation opens after arrival (#13114 R13114-1)");
+        town.Back();
+
+        // 4. WHILE ASLEEP AT NIGHT (02:00): off-stage indoors, counter unkept, conversation & stale target refused!
+        int revBeforeNight = sim.AttendanceRevision;
+        WorldTime night = new(Day: 3, DayFraction: 2.0 / 24.0);
+        sim.Update(site, _ => roster, night, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.That(provLive.State == TownPersonState.IndoorsOffStage && sim.BeingOf(provRecord.Id)?.Stay.Does == "sleep",
+            $"provisioner is asleep indoors at 02:00 (state={provLive.State}, does={sim.BeingOf(provRecord.Id)?.Stay.Does}, #13114 R13114-1)");
+        Check.That(sim.AttendanceRevision > revBeforeNight,
+            $"AttendanceRevision bumped when keeper went to sleep ({revBeforeNight} -> {sim.AttendanceRevision}, #13114 R13114-1)");
+        Check.That(!sim.IsKeeperAttending(provRecord.Id) && !IsServiceAttended(site, "provisioner"),
+            "sleeping provisioner is NOT attending (#13114 R13114-1)");
+        presence.LeaveCounters(svc => !IsServiceAttended(site, svc));
+        Check.That(!presence.Solids.Any(s => s.Keeper == "provisioner"),
+            "LeaveCounters removes counter solid while keeper sleeps (#13114 R13114-1)");
+        town.Aim(eye, look);
+        Check.That(town.Focused == "" && latest.Prompt == ""
+            && !town.ReadInteraction().Candidates.ToArray().Any(c => c.Target.Id == provPlace.Id)
+            && !town.Talk() && !town.Select("provisioner")
+            && !town.UseInteraction(provDayTarget).Performed,
+            "sleeping keeper offers no named conversation and refuses ReadInteraction/UseInteraction/Select (#13114 R13114-1)");
+
+        town.Dispose();
+        presence.Dispose();
     });
 });
 

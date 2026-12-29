@@ -137,6 +137,7 @@ internal sealed class TownPeopleSim
     private PersonId? talkingTo;
     private ScheduledActivity[]? pendingSchedule;
     private int pendingScheduleCursor;
+    private ulong attendanceSignature;
 
     internal TownPeopleSim(
         TownContent townContent,
@@ -170,6 +171,9 @@ internal sealed class TownPeopleSim
     internal int StuckRecoveries { get; private set; }
     internal PersonId? TalkingTo => talkingTo;
     internal int PendingScheduleCount => pendingSchedule is null ? 0 : Math.Max(0, people.Count - pendingScheduleCursor);
+
+    /// <summary>Increments whenever any resident's live workpost attendance state changes (#13114 R13114-1).</summary>
+    internal int AttendanceRevision { get; private set; }
 
     /// <summary>Snapshot of every currently visible (outdoors) resident for rendering or inspection.</summary>
     internal IReadOnlyList<ActiveTownPersonSnapshot> VisiblePeople()
@@ -227,16 +231,25 @@ internal sealed class TownPeopleSim
     }
 
     /// <summary>
-    /// True when <paramref name="personId"/> is currently attending their counter/workpost in the active town
-    /// (not asleep indoors, sheltering, recovering, downed, or away on an errand, #13114).
+    /// True when <paramref name="personId"/> has physically arrived at and is currently attending their counter/workpost
+    /// in the active town (anchored on duty at their workpost — not awaiting dispatch in the morning yard, walking to work,
+    /// asleep indoors, sheltering, recovering, downed, or away on an errand, #13114 R13114-1).
     /// </summary>
     internal bool IsKeeperAttending(PersonId personId)
     {
         Townsperson? live = people.Find(one => one.Person.Id == personId);
-        if (live is null) return true;
-        if (live.State is TownPersonState.IndoorsOffStage or TownPersonState.Down or TownPersonState.Rising)
+        return live is not null && IsLivePersonAtWorkpost(live);
+    }
+
+    private bool IsLivePersonAtWorkpost(Townsperson live)
+    {
+        if (live.State != TownPersonState.Anchored || live.Arrives || live.EnteringIndoors)
             return false;
         if (live.KeepsToTheHouse || nowSeconds < live.AfraidUntil)
+            return false;
+        if (!string.Equals(live.Activity, "work", StringComparison.Ordinal))
+            return false;
+        if (!IsAtAssignedWorkpost(live))
             return false;
         if (days is not null)
         {
@@ -254,7 +267,53 @@ internal sealed class TownPeopleSim
                     return false;
             }
         }
+
         return true;
+    }
+
+    private bool IsAtAssignedWorkpost(Townsperson live)
+    {
+        if (live.Person.Work is not PersonAnchorRef work)
+            return live.TargetAnchor.Kind is TownAnchorKind.Counter or TownAnchorKind.WorkPost
+                or TownAnchorKind.GardenSpot or TownAnchorKind.Quay or TownAnchorKind.MarketSpot;
+
+        TownAnchor? expected = activeAnchors?.WorkAnchorFor(work, live.Person.Id.Value);
+        if (expected is not null)
+        {
+            if (live.TargetAnchor.Kind != expected.Kind)
+                return false;
+            if (work.Service is not null)
+            {
+                return string.Equals(live.TargetAnchor.Id, expected.Id, StringComparison.Ordinal)
+                    || live.TargetAnchor.Id.StartsWith(expected.Id + "#", StringComparison.Ordinal);
+            }
+
+            return true;
+        }
+
+        return live.TargetAnchor.Kind is TownAnchorKind.Counter or TownAnchorKind.WorkPost;
+    }
+
+    private void RefreshAttendanceRevision()
+    {
+        const ulong FnvOffset = 14695981039346656037UL;
+        const ulong FnvPrime = 1099511628211UL;
+        ulong sig = FnvOffset;
+        for (int i = 0; i < people.Count; i++)
+        {
+            Townsperson one = people[i];
+            if (!IsLivePersonAtWorkpost(one)) continue;
+            sig ^= one.Person.Id.Value;
+            sig *= FnvPrime;
+            sig ^= (ulong)one.TargetAnchor.Kind;
+            sig *= FnvPrime;
+        }
+
+        if (sig != attendanceSignature)
+        {
+            attendanceSignature = sig;
+            AttendanceRevision++;
+        }
     }
 
     /// <summary>Starts a live <see cref="SetOut"/> errand for one resident and queues their live walk (#13114).</summary>
@@ -273,6 +332,7 @@ internal sealed class TownPeopleSim
         ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
         days.BeginErrand(who, what, activity, destination, indoors, nowSeconds + Math.Max(1d, durationSeconds), nowSeconds, reasonTag);
         stirred = true;
+        RefreshAttendanceRevision();
         return true;
     }
 
@@ -285,6 +345,7 @@ internal sealed class TownPeopleSim
         ActorId who = live.Who.Value != 0 ? live.Who : new ActorId(live.Person.Id.Value);
         if (!days.EndErrand(who, what, nowSeconds)) return false;
         stirred = true;
+        RefreshAttendanceRevision();
         return true;
     }
 
@@ -462,6 +523,8 @@ internal sealed class TownPeopleSim
         talkingTo = null;
         pendingSchedule = null;
         pendingScheduleCursor = 0;
+        attendanceSignature = 0;
+        AttendanceRevision++;
         shelterClock.Reset();
         navigation.Clear();
     }
@@ -538,6 +601,7 @@ internal sealed class TownPeopleSim
             lastSevereFlag = PeopleWeatherShelterClock.IsSevere(weather);
             reconciled = true;
             FollowPeople();
+            RefreshAttendanceRevision();
             return;
         }
 
@@ -574,6 +638,7 @@ internal sealed class TownPeopleSim
         if (dt > 0.0)
             StepPeople(playerWorldPos, (float)dt, ref routeBudget, ref navWorkBudget, ref facingBudget);
         FollowPeople();
+        RefreshAttendanceRevision();
     }
 
     internal string LiveReadout(string filter = "")
@@ -633,6 +698,7 @@ internal sealed class TownPeopleSim
         if (fate == Fate.Down)
             days?.EndAllErrands(one.Who, nowSeconds);
         stirred = true;
+        RefreshAttendanceRevision();
     }
 
     private ScheduledActivity[] EvaluateTownViaDays(WorldTime time, EnvironmentChannels weather, PeopleShelterElapsed elapsed)

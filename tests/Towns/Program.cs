@@ -1454,6 +1454,49 @@ host.Call(engine =>
         Check.That(town.Talk() && town.Choose("inn", "meal", ulong.Parse(latest.Visit, CultureInfo.InvariantCulture)) is not null,
             "coming back to the town, its keepers serve again");
         town.Back();
+
+        // Live shop attendance gates ReadInteraction, UseInteraction, Select, Aim candidates, and LeaveCounters
+        // while keeping attended services and keeper-less doors independently usable (#13114 R13114-1).
+        PlacedService prov = presence.Services.First(s => s.Service == "provisioner");
+        (Vector3 provEye, Vector3 provLook) = Facing(prov, 2);
+        town.Aim(provEye, provLook);
+        InteractionTarget provDayTarget = town.ReadInteraction().Candidates.ToArray().Single(c => c.Target.Id == prov.Id).Target;
+        bool provAttended = false;
+        town.IsServiceAttended = (_, svc) => svc != "provisioner" || provAttended;
+        presence.LeaveCounters(svc => svc == "provisioner" && !provAttended);
+
+        town.Aim(provEye, provLook);
+        Check.Equal("", town.Focused, "unattended provisioner is not focused (#13114 R13114-1)");
+        Check.Equal("", latest.Prompt, "unattended provisioner publishes no named prompt (#13114 R13114-1)");
+        Check.That(!town.ReadInteraction().Candidates.ToArray().Any(c => c.Target.Id == prov.Id),
+            "ReadInteraction omits unattended provisioner (#13114 R13114-1)");
+        List<InteractionCandidate> aimList = [];
+        town.CollectAimCandidates(new Vector3((float)prov.Keeper!.Value.X, (float)prov.Keeper.Value.Y + 1.5f, (float)prov.Keeper.Value.Z), aimList);
+        Check.That(!aimList.Any(c => (c.Target.Id & 0xFFFF_FFFFUL) == prov.Id),
+            "CollectAimCandidates omits unattended provisioner (#13114 R13114-1)");
+        Check.That(!town.Talk() && !town.Select("provisioner") && !town.UseInteraction(provDayTarget).Performed,
+            "Talk, Select, and stale UseInteraction all refuse unattended provisioner (#13114 R13114-1)");
+        Check.That(!presence.Solids.Any(s => s.Keeper == "provisioner"),
+            "LeaveCounters removes solid keeper box for unattended provisioner (#13114 R13114-1)");
+
+        // Meanwhile another attended service (inn) stays independently usable!
+        town.Aim(at, toward);
+        Check.Equal("inn", town.Focused, "attended inn remains focusable while provisioner is unattended (#13114 R13114-1)");
+        Check.That(town.Talk() && town.Open, "attended inn remains talkable while provisioner is unattended (#13114 R13114-1)");
+        town.Back();
+
+        // Restoring provisioner attendance restores focus, solids, and conversation cleanly.
+        provAttended = true;
+        presence.LeaveCounters(svc => svc == "provisioner" && !provAttended);
+        town.Aim(provEye, provLook);
+        Check.Equal("provisioner", town.Focused, "attended provisioner is focusable again (#13114 R13114-1)");
+        Check.That(presence.Solids.Any(s => s.Keeper == "provisioner"),
+            "LeaveCounters restores solid keeper box when provisioner attends (#13114 R13114-1)");
+        Check.That(town.Talk() && town.Open && town.Selected?.Service == "provisioner",
+            "attended provisioner opens conversation cleanly (#13114 R13114-1)");
+        town.Back();
+        town.IsServiceAttended = null;
+
         for (int i = 0; i < 180; i++) town.Present(Step, inTown: false);
         Check.Equal(voices, engine.Audio.Read().ActiveVoices, "walking out releases the soundscape after fading");
         Check.Equal(1f, town.OutdoorGain, "the outdoors regains its sound");

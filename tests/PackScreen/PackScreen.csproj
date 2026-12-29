@@ -16,6 +16,7 @@
     <ProjectReference Include="../../external/rusty-chemistry/src/RustyChemistry/RustyChemistry.csproj" />
     <Compile Include="$(ProductModules)**/*.cs" LinkBase="Product" />
     <Compile Include="../Holdings/TerrainGeneratorSource.cs" LinkBase="Product" />
+    <Compile Include="../People/TownActors.cs" LinkBase="Tests" />
     <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
