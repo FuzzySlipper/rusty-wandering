@@ -269,7 +269,13 @@ function createDomEnv() {
       return out;
     }
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
-    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
+    getBoundingClientRect() {
+      if (this.classList.contains('wy-select-option') && this.parentElement) {
+        const idx = this.parentElement.children.indexOf(this);
+        return { left: 0, top: idx * 32, width: 220, height: 32, right: 220, bottom: (idx + 1) * 32 };
+      }
+      return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    }
     getClientRects() { return this.hidden ? [] : [this.getBoundingClientRect()]; }
     showModal() {
       this.open = true;
@@ -333,13 +339,45 @@ function createDomEnv() {
     }
     click() {
       if (this.disabled) return;
-      this.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true }));
+      this.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
     }
   }
 
   class FakeHTMLButtonElement extends FakeElement {}
   class FakeHTMLInputElement extends FakeElement {}
-  class FakeHTMLSelectElement extends FakeElement { constructor(tag, doc) { super(tag, doc); this.options = []; this.selectedIndex = 0; } }
+  class FakeHTMLOptionElement extends FakeElement {
+    get index() {
+      const select = this.closest('select');
+      return select ? select.options.indexOf(this) : -1;
+    }
+    get label() { return this.textContent; }
+  }
+  class FakeHTMLSelectElement extends FakeElement {
+    constructor(tag, doc) {
+      super(tag, doc);
+      this._selectedIndex = 0;
+      this.multiple = false;
+      this.size = 0;
+      this.labels = [];
+    }
+    get options() { return this.querySelectorAll('option'); }
+    get selectedIndex() { return this._selectedIndex; }
+    set selectedIndex(idx) {
+      this._selectedIndex = idx;
+      const opt = this.options[idx];
+      this._value = opt ? opt.value : '';
+    }
+    get value() {
+      if (this._value !== undefined) return this._value;
+      return this.options[this._selectedIndex]?.value ?? '';
+    }
+    set value(v) {
+      const str = String(v ?? '');
+      this._value = str;
+      const idx = this.options.findIndex((o) => o.value === str);
+      if (idx >= 0) this._selectedIndex = idx;
+    }
+  }
 
   const FakeMutationObserver = class { observe() {} disconnect() {} };
   const fakeGetComputedStyle = () => ({ fontSize: '16px', visibility: 'visible', overflowY: 'visible' });
@@ -380,6 +418,7 @@ function createDomEnv() {
       if (lower === 'button') return new FakeHTMLButtonElement(tag, doc);
       if (lower === 'input') return new FakeHTMLInputElement(tag, doc);
       if (lower === 'select') return new FakeHTMLSelectElement(tag, doc);
+      if (lower === 'option') return new FakeHTMLOptionElement(tag, doc);
       return new FakeElement(tag, doc);
     },
     createElementNS(_ns, tag) { return new FakeElement(tag, doc); },
@@ -464,6 +503,9 @@ function createFakePorts(initialValue) {
     emitControllerButton(button, edge = 'pressed') {
       for (const fn of inputSubs) fn({ fact: { kind: 'controller-button', button, edge } });
     },
+    emitControllerAxis(axis, value) {
+      for (const fn of inputSubs) fn({ fact: { kind: 'controller-axis', axis, value } });
+    },
     intents: {
       claim(intent, payload) { claims.push({ intent, data: payload.data }); },
     },
@@ -474,7 +516,8 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
   const screensPath = join(compiledRoot, 'screens.js');
   const navPath = join(compiledRoot, 'navigation.js');
   const confirmPath = join(compiledRoot, 'confirm.js');
-  if (!existsSync(screensPath) || !existsSync(navPath) || !existsSync(confirmPath)) {
+  const selectListPath = join(compiledRoot, 'select-list.js');
+  if (!existsSync(screensPath) || !existsSync(navPath) || !existsSync(confirmPath) || !existsSync(selectListPath)) {
     t.skip('Run UI build before running mounted Player Menu tests');
     return;
   }
@@ -484,6 +527,7 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
     const { mountScreens } = await import(screensPath);
     const { mountNavigation } = await import(navPath);
     const { mountConfirm } = await import(confirmPath);
+    const { mountSelectList } = await import(selectListPath);
 
     const makeWorldsPack = (overrides = {}) => ({
       revision: 1,
@@ -592,6 +636,7 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
     const ports = createFakePorts(baseState);
     let nav;
     const confirm = mountConfirm(env.shell, () => nav?.refresh());
+    const selectList = mountSelectList(env.shell, () => nav?.refresh());
     const screens = mountScreens(env.shell, ports.intents, ports.projection, {
       confirm,
       onStateChange: () => nav?.refresh(),
@@ -606,9 +651,10 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
       },
     }, {
       onPlayEscape: () => screens.pause(),
-      captureButton: (btn) => !confirm.open() && screens.handlePackButton(btn),
-      captureKey: (ev) => !confirm.open() && screens.handlePackKey(ev),
+      captureButton: (btn) => !confirm.open() && !selectList.isOpen() && screens.handlePackButton(btn),
+      captureKey: (ev) => !confirm.open() && !selectList.isOpen() && screens.handlePackKey(ev),
     });
+    nav.register({ name: 'select-list', root: selectList.dialog, layer: 105, isOpen: selectList.isOpen, back: selectList.close, showHints: false });
     nav.register({ name: 'confirm', root: confirm.dialog, layer: 100, isOpen: confirm.open, back: confirm.cancel });
     nav.register({
       name: 'screens',
@@ -949,8 +995,86 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
       closeBtn.focus();
       ports.emitControllerButton('button-0');
       assert.equal(screens.isOpen(), false, 'Deliberate focus on Close + A still closes dialog (R13110-3)');
+
+      // 8. R13110-4: Pure controller-only route from fresh Pack entry -> toolbar -> Bind formula/action picker -> select & place with A
+      screens.open('pack');
+      ports.pushProjection(baseState); // chosen: 9 (row 2 of 9-col pack)
+      assert.equal(env.doc.activeElement, packGrid, 'Fresh Pack open focuses Pack grid before controller-only flow (R13110-4)');
+
+      // Step up from row 2 (slot 9) to row 0 (slot 0) in grid: emits go(0, -1) and stays on grid
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-12'); // D-pad Up
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: 0, dy: -1 });
+      assert.equal(env.doc.activeElement, packGrid, 'D-pad Up from row 2 keeps focus on Pack grid');
+
+      // Update projection to top row (chosen: 0), then D-pad Up crosses into Pack toolbar!
+      ports.pushProjection({ ...baseState, worldsPack: makeWorldsPack({ sides: null, chosen: 0 }) });
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-12'); // D-pad Up at top row -> toolbar
+      assert.equal(env.doc.activeElement, sledToggle, 'D-pad Up from top pack row moves focus to Pack toolbar (R13110-4)');
+      assert.equal(ports.claims.length, 0, 'Crossing to toolbar does not send a dead-end go');
+
+      // Step right across toolbar with D-pad Right: Sled Cargo -> Arrange Hotbar -> Bind select
+      ports.emitControllerButton('button-15'); // D-pad Right -> Arrange Hotbar
+      assert.equal(env.doc.activeElement, arrangeBtn, 'D-pad Right steps to Arrange Hotbar on toolbar (R13110-4)');
+      ports.emitControllerButton('button-15'); // D-pad Right -> Bind formula/action select
+      assert.equal(env.doc.activeElement, bindSelect, 'D-pad Right steps to Bind formula/action select (R13110-4)');
+
+      // Press A on Bind select -> opens real select-list picker dialog on layer 105
+      ports.emitControllerButton('button-0'); // A
+      assert.equal(selectList.isOpen(), true, 'Controller A on Bind select opens skinned select-list picker (R13110-4)');
+
+      // Choose Formula: Composed with D-pad Down + A -> emits arrange-bind and returns focus to Pack grid
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-13'); // D-pad Down to Formula: Composed
+      ports.emitControllerButton('button-0'); // A to select Formula: Composed
+      assert.equal(selectList.isOpen(), false, 'Selecting formula closes select-list picker');
+      assert.deepEqual(
+        ports.claims.at(-1)?.data,
+        { action: 'pack-nav', op: 'arrange-bind', arg: 'formula:composed' },
+        'Pure controller flow emits arrange-bind for Formula: Composed (R13110-4)',
+      );
+      assert.equal(env.doc.activeElement, packGrid, 'After selecting binding, focus returns automatically to Pack grid for hotbar placement (R13110-4)');
+
+      // Hotbar arranging opens with Formula: Composed in hand -> D-pad Right + A places it onto hotbar!
+      ports.pushProjection({
+        ...baseState,
+        worldsHotbar: makeWorldsHotbar({
+          open: true,
+          lies: {
+            ...makeWorldsHotbar().lies,
+            carried: { key: 'formula:composed', words: 'Composed', picture: '' },
+          },
+        }),
+      });
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-15'); // D-pad Right on hotbar
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: 1, dy: 0 });
+      ports.emitControllerButton('button-0'); // A places Formula: Composed on hotbar
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'pick' }, 'Controller A places chosen non-item binding onto hotbar (R13110-4)');
+
+      // While arranging hotbar with empty hands on row 0, D-pad Up ALSO crosses into Pack toolbar (to reach Bind or Finish Hotbar)
+      ports.pushProjection({ ...baseState, worldsHotbar: makeWorldsHotbar({ open: true }) });
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-12'); // D-pad Up from hotbar row 0 (not carrying) -> toolbar
+      assert.equal(env.doc.activeElement, sledToggle, 'D-pad Up from hotbar arrange mode (empty hand) reaches Pack toolbar (R13110-4)');
+      ports.emitControllerButton('button-13'); // D-pad Down -> returns to grid
+      assert.equal(env.doc.activeElement, packGrid, 'D-pad Down returns focus from toolbar to hotbar arrange grid');
+      ports.pushProjection({ ...baseState, worldsPack: makeWorldsPack({ sides: null, chosen: 0 }), worldsHotbar: makeWorldsHotbar({ open: false }) });
+
+      // Left stick also reaches toolbar at top edge, steps across toolbar, and returns to Pack grid on Down!
+      ports.emitControllerAxis('axis-1', -1.0); // Stick Up at top edge -> toolbar
+      ports.emitControllerAxis('axis-1', 0.0);
+      assert.equal(env.doc.activeElement, sledToggle, 'Left stick Up at top edge moves focus to Pack toolbar (R13110-4)');
+      ports.emitControllerAxis('axis-0', 1.0); // Stick Right -> Arrange Hotbar
+      ports.emitControllerAxis('axis-0', 0.0);
+      assert.equal(env.doc.activeElement, arrangeBtn, 'Left stick Right steps across Pack toolbar (R13110-4)');
+      ports.emitControllerAxis('axis-1', 1.0); // Stick Down -> returns to Pack grid
+      ports.emitControllerAxis('axis-1', 0.0);
+      assert.equal(env.doc.activeElement, packGrid, 'Left stick Down from toolbar returns focus to Pack grid (R13110-4)');
     } finally {
       nav.dispose();
+      selectList.dispose();
       screens.dispose();
       confirm.dispose();
     }

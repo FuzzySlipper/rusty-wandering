@@ -1606,7 +1606,7 @@ internal sealed class WanderingPackScreen :
 
     private string PackKeysHelp() => onController()
         ? (search.Carried is null
-            ? "D-pad: move · A: pick up · LT: pick half · X: use · View: next action · Y: filter · RT: switch side · L3: sort · R3: hotbar · LB/RB: tabs · B: close"
+            ? "D-pad: move (Up at top: toolbar) · A: pick up · LT: pick half · X: use · View: next action · Y: filter · RT: switch side · L3: sort · R3: hotbar · LB/RB: tabs · B: close"
             : "D-pad: choose place · A: put down · B: cancel")
         : (search.Carried is null
             ? "Arrows / click: move · Space / drag: pick up · H / right-click: half · E: use · Q: next action · -/+: amount · F: filter · X: switch side · Z: sort · B: hotbar · [ / ]: tabs · Esc: close"

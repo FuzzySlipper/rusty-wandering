@@ -214,13 +214,17 @@ export function mountScreens(
   const closeContainerBtn = button('Close Container');
   closeContainerBtn.dataset.packAction = 'close-container';
   closeContainerBtn.hidden = true;
-  closeContainerBtn.addEventListener('click', () => packNav('close-open'));
+  closeContainerBtn.addEventListener('click', () => {
+    packNav('close-open');
+    focusPackGrid();
+  });
 
   const arrangeHotbarBtn = button('Arrange Hotbar');
   arrangeHotbarBtn.dataset.packAction = 'arrange-hotbar';
   arrangeHotbarBtn.addEventListener('click', () => {
     if (latestWorldsHotbar?.open) {
       intents?.claim(HOTBAR_INTENT, { kind: 'product-payload', contract: HOTBAR_CONTRACT, data: { act: 'close' } });
+      focusPackGrid();
     } else {
       packNav('arrange-open');
       focusPackGrid();
@@ -242,6 +246,22 @@ export function mountScreens(
   });
 
   packToolbar.append(sledToggleBtn, closeContainerBtn, arrangeHotbarBtn, bindSelect);
+  packToolbar.addEventListener(DIRECTION_EVENT, (event) => {
+    if (!dialog.open || activeTab !== 'pack') return;
+    const dir = (event as CustomEvent<Direction>).detail;
+    if (dir === 'left') {
+      event.preventDefault();
+      stepPackToolbar(-1);
+    } else if (dir === 'right') {
+      event.preventDefault();
+      stepPackToolbar(1);
+    } else if (dir === 'down') {
+      event.preventDefault();
+      focusPackGrid();
+    } else if (dir === 'up') {
+      event.preventDefault();
+    }
+  });
 
   const packMountHost = doc.createElement('div');
   packMountHost.className = 'wy-worlds-pack-host';
@@ -252,6 +272,10 @@ export function mountScreens(
   packMountHost.addEventListener(DIRECTION_EVENT, (event) => {
     if (!dialog.open || activeTab !== 'pack') return;
     const dir = (event as CustomEvent<Direction>).detail;
+    if (dir === 'up' && isAtPackTopEdge() && focusPackToolbar()) {
+      event.preventDefault();
+      return;
+    }
     const delta = dir === 'left' ? { dx: -1, dy: 0 }
       : dir === 'right' ? { dx: 1, dy: 0 }
       : dir === 'up' ? { dx: 0, dy: -1 }
@@ -326,6 +350,9 @@ export function mountScreens(
   let latest: Values | null = null;
   let latestWorldsPack: PackFacts | null = null;
   let latestWorldsHotbar: HotbarFacts | null = null;
+  let latestHotbarHasCarried = false;
+  let packOwnColumns = 9;
+  let packOpenColumns = 1;
   let openSideKind: 'none' | 'sled' | 'container' = 'none';
   let drawnBindablesKey = '';
   let selectedRecipeId: string | null = null;
@@ -380,6 +407,7 @@ export function mountScreens(
     if (activeTab !== 'pack' || values === null) {
       latestWorldsPack = null;
       latestWorldsHotbar = null;
+      latestHotbarHasCarried = false;
       openSideKind = 'none';
       worldsPack.show(null);
       worldsHotbar.show(null);
@@ -391,8 +419,15 @@ export function mountScreens(
     const hotbarFacts = readProjectedWorldsHotbar(values);
     latestWorldsPack = packFacts;
     latestWorldsHotbar = hotbarFacts;
+    if (hotbarFacts === null || !hotbarFacts.open) {
+      latestHotbarHasCarried = false;
+    } else if (hotbarFacts.lies !== null) {
+      latestHotbarHasCarried = hotbarFacts.lies.carried !== null;
+    }
 
     if (packFacts?.sides) {
+      packOwnColumns = Math.max(1, packFacts.sides.own.columns || 9);
+      packOpenColumns = Math.max(1, packFacts.sides.open?.columns || 1);
       const openTitle = packFacts.sides.open?.title ?? '';
       openSideKind = openTitle === '' ? 'none' : /sled/i.test(openTitle) ? 'sled' : 'container';
     } else if (packFacts === null) {
@@ -738,6 +773,48 @@ export function mountScreens(
     }
   };
 
+  const visiblePackToolbarControls = (): HTMLElement[] =>
+    [sledToggleBtn, closeContainerBtn, arrangeHotbarBtn, bindSelect].filter((el) => !el.hidden && !el.disabled);
+
+  const packToolbarFocusIndex = (): number => {
+    const active = doc.activeElement;
+    if (!(active instanceof HTMLElement)) return -1;
+    return visiblePackToolbarControls().indexOf(active);
+  };
+
+  const focusPackToolbar = (): boolean => {
+    if (!dialog.open || activeTab !== 'pack') return false;
+    const controls = visiblePackToolbarControls();
+    if (controls.length === 0) return false;
+    controls[0]!.focus();
+    return true;
+  };
+
+  const stepPackToolbar = (direction: -1 | 1): boolean => {
+    const controls = visiblePackToolbarControls();
+    if (controls.length === 0) return false;
+    const current = packToolbarFocusIndex();
+    const next = current < 0
+      ? (direction > 0 ? 0 : controls.length - 1)
+      : (current + direction + controls.length) % controls.length;
+    controls[next]!.focus();
+    return true;
+  };
+
+  const isAtPackTopEdge = (): boolean => {
+    if (latestWorldsHotbar?.open === true) {
+      return !latestHotbarHasCarried && latestWorldsHotbar.row <= 0;
+    }
+    if (latestWorldsPack === null) return true;
+    if (latestWorldsPack.carried !== null && latestWorldsPack.carried !== undefined) return false;
+    if (latestWorldsPack.onOwn) {
+      const chosenWorn = latestWorldsPack.chosenWorn ?? -1;
+      if (chosenWorn >= 0) return chosenWorn < 2;
+      return latestWorldsPack.chosen < packOwnColumns;
+    }
+    return latestWorldsPack.chosen < packOpenColumns;
+  };
+
   const initialFocus = (): HTMLElement | null =>
     activeTab === 'pack' && packMountHost.isConnected ? packMountHost : null;
 
@@ -756,6 +833,14 @@ export function mountScreens(
 
   const handlePackKey = (event: KeyboardEvent): boolean => {
     if (!dialog.open || activeTab !== 'pack' || event.ctrlKey || event.altKey || event.metaKey) return false;
+    const toolbarIdx = packToolbarFocusIndex();
+    if (toolbarIdx >= 0) {
+      if (event.code === 'ArrowLeft') { stepPackToolbar(-1); return true; }
+      if (event.code === 'ArrowRight') { stepPackToolbar(1); return true; }
+      if (event.code === 'ArrowDown') { focusPackGrid(); return true; }
+      if (event.code === 'ArrowUp') return true;
+      return false;
+    }
     if (isFormControlFocused()) return false;
     // Allow normal activation when user explicitly tabbed onto top tabs, Close, or toolbar controls.
     if (isMenuChromeButtonFocused() && (event.code === 'Enter' || event.code === 'Space' || event.code === 'Tab')) {
@@ -765,7 +850,11 @@ export function mountScreens(
     switch (event.code) {
       case 'ArrowLeft': focusPackGrid(); packNav('go', { dx: -1, dy: 0 }); return true;
       case 'ArrowRight': focusPackGrid(); packNav('go', { dx: 1, dy: 0 }); return true;
-      case 'ArrowUp': focusPackGrid(); packNav('go', { dx: 0, dy: -1 }); return true;
+      case 'ArrowUp':
+        if (isAtPackTopEdge() && focusPackToolbar()) return true;
+        focusPackGrid();
+        packNav('go', { dx: 0, dy: -1 });
+        return true;
       case 'ArrowDown': focusPackGrid(); packNav('go', { dx: 0, dy: 1 }); return true;
       case 'Space':
       case 'Enter':
@@ -822,12 +911,27 @@ export function mountScreens(
 
   const handlePackButton = (btn: string): boolean => {
     if (!dialog.open || activeTab !== 'pack') return false;
+    // Controller navigation while focused on the Pack toolbar (Sled Cargo, Arrange Hotbar, Bind formula/action picker, R13110-4).
+    const toolbarIdx = packToolbarFocusIndex();
+    if (toolbarIdx >= 0) {
+      switch (btn) {
+        case CONTROLLER.left: stepPackToolbar(-1); return true;
+        case CONTROLLER.right: stepPackToolbar(1); return true;
+        case CONTROLLER.down: focusPackGrid(); return true;
+        case CONTROLLER.up: return true;
+        default: return false;
+      }
+    }
     if (isFormControlFocused()) return false;
 
     switch (btn) {
       case CONTROLLER.left: focusPackGrid(); packNav('go', { dx: -1, dy: 0 }); return true;
       case CONTROLLER.right: focusPackGrid(); packNav('go', { dx: 1, dy: 0 }); return true;
-      case CONTROLLER.up: focusPackGrid(); packNav('go', { dx: 0, dy: -1 }); return true;
+      case CONTROLLER.up:
+        if (isAtPackTopEdge() && focusPackToolbar()) return true;
+        focusPackGrid();
+        packNav('go', { dx: 0, dy: -1 });
+        return true;
       case CONTROLLER.down: focusPackGrid(); packNav('go', { dx: 0, dy: 1 }); return true;
       case CONTROLLER.accept:
         if (isMenuChromeButtonFocused()) return false;
