@@ -728,7 +728,9 @@ internal sealed class WanderingPackScreen :
 
     public string Call(in SearchLine line) => ItemCatalog.Of(line.Lot.Item).Name;
 
-    public string? Picture(in SearchLine line) => null;
+    public string? Picture(in SearchLine line) => PictureForItem(ItemCatalog.Of(line.Lot.Item));
+
+    internal static string PictureForItem(CatalogItem item) => $"pictures/{item.Id}.png";
 
     public string About(in SearchLine line)
     {
@@ -1035,6 +1037,7 @@ internal sealed class WanderingPackScreen :
         {
             Search = search,
             Call = DescribeHotbarLaying,
+            Picture = PictureForHotbarLaying,
         };
 
         SyncFromTruth(force: true);
@@ -1598,12 +1601,15 @@ internal sealed class WanderingPackScreen :
         return string.Empty;
     }
 
+    private static string? PictureForHotbarLaying(Asked? asked, Lot? lot) =>
+        lot is Lot pile ? PictureForItem(ItemCatalog.Of(pile.Item)) : null;
+
     private string PackKeysHelp() => onController()
         ? (search.Carried is null
-            ? "D-pad: move · A: pick up · LT: pick half · X: use · Y: filter · L3: sort · R3: hotbar · LB/RB: tabs · B: close"
+            ? "D-pad: move · A: pick up · LT: pick half · X: use · View: next action · Y: filter · RT: switch side · L3: sort · R3: hotbar · LB/RB: tabs · B: close"
             : "D-pad: choose place · A: put down · B: cancel")
         : (search.Carried is null
-            ? "Arrows / click: move · Space / drag: pick up · H / right-click: half · E: use · F: filter · Z: sort · B: hotbar · [ / ]: tabs · Esc: close"
+            ? "Arrows / click: move · Space / drag: pick up · H / right-click: half · E: use · Q: next action · -/+: amount · F: filter · X: switch side · Z: sort · B: hotbar · [ / ]: tabs · Esc: close"
             : "Arrows / click: choose place · Space: put down · Esc: let go");
 
     private string HotbarKeysHelp() => onController()

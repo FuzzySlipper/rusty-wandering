@@ -271,7 +271,12 @@ function createDomEnv() {
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
     getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
     getClientRects() { return this.hidden ? [] : [this.getBoundingClientRect()]; }
-    showModal() { this.open = true; }
+    showModal() {
+      this.open = true;
+      // Match real browser/Servo <dialog>.showModal() focusing the first focusable control (e.g. Close).
+      const first = this.querySelector('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href],summary,[tabindex="0"]');
+      if (first) first.focus();
+    }
     close() {
       if (!this.open) return;
       this.open = false;
@@ -614,6 +619,7 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
       panel: screens.stepTab,
       page: screens.pageScroll,
       pageHint: screens.pageHint,
+      initialFocus: screens.initialFocus,
     });
 
     try {
@@ -797,6 +803,152 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
       assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: -1, dy: 0 });
       env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyE', bubbles: true, cancelable: true }));
       assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'use' });
+
+      // 5. R13110-1: Controller View (button-8) cycles secondary Pack verb (e.g. Eat -> Drop) and X (button-2) executes it
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-8');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'another', count: 1 }, 'controller View cycles secondary Pack verb (R13110-1)');
+      ports.emitControllerButton('button-2');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'use' }, 'controller X invokes the selected secondary Pack verb (R13110-1)');
+
+      // 6. R13110-2: Item pictures from PackPage/HotbarPage render <img class="picture"> with .pictured and .drawn
+      const origFetch = globalThis.fetch;
+      const origCreateObjectURL = URL.createObjectURL;
+      const origRevokeObjectURL = URL.revokeObjectURL;
+      const loadedImgUrls = [];
+      try {
+        globalThis.fetch = async (addr) => {
+          loadedImgUrls.push(String(addr));
+          return { ok: true, status: 200, blob: async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) };
+        };
+        URL.createObjectURL = () => 'blob:test-picture';
+        URL.revokeObjectURL = () => {};
+        const origCreateElement = env.doc.createElement.bind(env.doc);
+        env.doc.createElement = (tag) => {
+          const el = origCreateElement(tag);
+          if (tag.toLowerCase() === 'img') {
+            Object.defineProperty(el, 'src', {
+              get() { return this._src ?? ''; },
+              set(v) {
+                this._src = String(v);
+                queueMicrotask(() => this.dispatchEvent(new env.FakeEvent('load', { bubbles: false })));
+              },
+              configurable: true,
+            });
+          }
+          return el;
+        };
+        try {
+          ports.pushProjection({
+            ...baseState,
+            worldsPack: makeWorldsPack({
+              revision: 3,
+              sides: {
+                open: null,
+                own: {
+                  ...makeWorldsPack().sides.own,
+                  places: [
+                    { key: 'slot.0:torch', text: 'Torch', picture: 'content/pictures/torch.png', count: 4, about: 'Light · load 4', faded: false },
+                    { key: 'slot.1:ration', text: 'Ration', picture: 'content/pictures/ration.png', count: 2, about: 'Food +40 · load 2', faded: false },
+                  ],
+                  marks: ['1', '2'],
+                },
+                worn: {
+                  ...makeWorldsPack().sides.worn,
+                  places: makeWorldsPack().sides.worn.places.map((p) =>
+                    p.id === 'main-hand'
+                      ? { ...p, holds: { ...p.holds, picture: 'content/pictures/blade.png' } }
+                      : p),
+                },
+              },
+            }),
+            worldsHotbar: makeWorldsHotbar({
+              revision: 2,
+              lies: {
+                rows: [
+                  {
+                    name: 'Hotbar',
+                    places: [
+                      { label: '1', key: 'slot.0:torch', text: 'Torch ×4', picture: 'content/pictures/torch.png', carried: false, whyNot: '', becomes: '' },
+                      { label: '2', key: 'slot.1:ration', text: 'Ration ×2', picture: 'content/pictures/ration.png', carried: false, whyNot: '', becomes: '' },
+                    ],
+                  },
+                ],
+                carried: null,
+              },
+            }),
+          });
+          await new Promise((r) => setTimeout(r, 10));
+          const rationCell = screens.dialog.querySelectorAll('.worlds-pack .side.own .place')[1];
+          assert.equal(rationCell.classList.contains('pictured'), true, 'Pack item with picture gets .pictured (R13110-2)');
+          assert.equal(rationCell.classList.contains('drawn'), true, 'Loaded Pack item picture gets .drawn (R13110-2)');
+          assert.equal(rationCell.querySelector('img.picture')?.hidden, false, 'Pack item renders visible <img class="picture"> (R13110-2)');
+          const wornMainHand = screens.dialog.querySelectorAll('.worlds-pack .side.gear .place')[4];
+          assert.equal(wornMainHand.classList.contains('pictured'), true, 'Worn gear item gets .pictured (R13110-2)');
+          const hotbarCell1 = screens.dialog.querySelectorAll('.worlds-hotbar .place')[0];
+          assert.equal(hotbarCell1.classList.contains('pictured'), true, 'Hotbar item gets .pictured (R13110-2)');
+          assert.ok(loadedImgUrls.includes('content/pictures/ration.png'), 'worlds-pictures fetched the projected ration picture URL');
+        } finally {
+          env.doc.createElement = origCreateElement;
+        }
+      } finally {
+        globalThis.fetch = origFetch;
+        URL.createObjectURL = origCreateObjectURL;
+        URL.revokeObjectURL = origRevokeObjectURL;
+      }
+
+      // 7. R13110-3: Opening Pack directly & moving in the grid owns focus so Accept never clicks Close or toggles Arrange Hotbar off
+      screens.close();
+      assert.equal(screens.isOpen(), false);
+      screens.open('pack');
+      ports.pushProjection(baseState);
+      const packGrid = screens.dialog.querySelector('[data-pack-grid]');
+      const closeBtn = screens.dialog.querySelector('.wy-screen-head button');
+      assert.ok(packGrid && closeBtn, 'Pack grid host and Close button exist');
+      assert.equal(env.doc.activeElement, packGrid, 'Fresh Pack open moves initial focus off Close onto Pack grid (R13110-3)');
+
+      // Even if DOM focus starts on Close (e.g. after showModal or Tab), ArrowRight moves focus back to Pack grid so Enter/Space pick instead of closing
+      closeBtn.focus();
+      assert.equal(env.doc.activeElement, closeBtn);
+      ports.claims.length = 0;
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'ArrowRight', bubbles: true, cancelable: true }));
+      assert.equal(env.doc.activeElement, packGrid, 'ArrowRight moves focus from Close to Pack grid (R13110-3)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: 1, dy: 0 });
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'Enter', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), true, 'Enter after ArrowRight does NOT activate Close (R13110-3)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'pick' });
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), true, 'Space after ArrowRight does NOT activate Close (R13110-3)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'pick' });
+
+      // Same check with controller: focus Close -> D-pad Right moves focus to Pack grid -> A sends pick without closing
+      closeBtn.focus();
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-15'); // D-pad Right
+      assert.equal(env.doc.activeElement, packGrid, 'D-pad Right moves focus from Close to Pack grid (R13110-3)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: 1, dy: 0 });
+      ports.emitControllerButton('button-0'); // A
+      assert.equal(screens.isOpen(), true, 'Controller A after D-pad Right does NOT activate Close (R13110-3)');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'pick' });
+
+      // Arrange Hotbar: activating Arrange Hotbar moves focus back to Pack grid so D-pad + A places onto hotbar instead of toggling Arrange off
+      const arrangeBtn = screens.dialog.querySelector('[data-pack-action="arrange-hotbar"]');
+      arrangeBtn.focus();
+      ports.claims.length = 0;
+      arrangeBtn.click();
+      assert.equal(env.doc.activeElement, packGrid, 'Activating Arrange Hotbar hands focus back to Pack grid (R13110-3)');
+      ports.pushProjection({ ...baseState, worldsHotbar: makeWorldsHotbar({ open: true }) });
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-15');
+      ports.emitControllerButton('button-0');
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'pick' }, 'Controller A places entry onto hotbar rather than toggling Arrange Hotbar off (R13110-3)');
+      assert.equal(ports.claims.some((c) => c.intent === 'worlds.hotbar' && c.data.act === 'close'), false, 'Arrange Hotbar was NOT toggled closed');
+      ports.pushProjection({ ...baseState, worldsHotbar: makeWorldsHotbar({ open: false }) });
+
+      // Deliberate chrome navigation: focusing Close directly and pressing controller A still closes the dialog
+      closeBtn.focus();
+      ports.emitControllerButton('button-0');
+      assert.equal(screens.isOpen(), false, 'Deliberate focus on Close + A still closes dialog (R13110-3)');
     } finally {
       nav.dispose();
       screens.dispose();

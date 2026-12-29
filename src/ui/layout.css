@@ -1914,6 +1914,10 @@
   gap: .65rem;
 }
 
+.wy-worlds-pack-host:focus {
+  outline: none;
+}
+
 .wy-pack-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2145,6 +2149,18 @@
   color: var(--ink-chrome-dim);
 }
 
+.worlds-pack .place .picture {
+  width: 2.15rem;
+  height: 2.15rem;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.worlds-pack .side.list .place .picture {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .worlds-pack .place .text {
   font-family: var(--font-body);
   font-size: .74rem;
@@ -2313,6 +2329,14 @@
   font-size: .76rem;
 }
 
+.worlds-pack .in-hand .picture,
+.worlds-hotbar .in-hand .picture {
+  width: 1.5rem;
+  height: 1.5rem;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
 /* Shared Rusty Worlds Hotbar bar pinned at bottom-center while Pack is open (#13110) */
 .worlds-hotbar {
   display: flex;
@@ -2416,6 +2440,13 @@
   font-size: .64rem;
   font-weight: 700;
   color: var(--ink-chrome-dim);
+}
+
+.worlds-hotbar .place .picture {
+  width: 1.85rem;
+  height: 1.85rem;
+  object-fit: contain;
+  flex: 0 0 auto;
 }
 
 .worlds-hotbar .place .text {

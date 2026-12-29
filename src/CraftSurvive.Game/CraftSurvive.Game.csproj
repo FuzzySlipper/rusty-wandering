@@ -126,6 +126,7 @@
   <Import Project="TerrainGeneratorSource.targets" />
 
   <ItemGroup>
+    <RustyEngineProductUiContent Include="pictures" />
     <RustyEngineProductUiInput Include="$(MSBuildThisFileDirectory)../../package.json;$(MSBuildThisFileDirectory)../../pnpm-lock.yaml;$(MSBuildThisFileDirectory)../../scripts/ui-tsc.mjs;$(RustyEngineProductUiTypes)" />
     <RustyEngineProductUiInput Include="$(MSBuildThisFileDirectory)../ui/*.css" />
     <RustyEngineProductUiInput Include="$(MSBuildThisFileDirectory)../ui/fonts/*" />

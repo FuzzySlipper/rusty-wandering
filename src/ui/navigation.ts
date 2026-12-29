@@ -53,6 +53,7 @@ export const FOCUSABLE = 'button:not(:disabled),select:not(:disabled),input:not(
 export const CONTROLLER = Object.freeze({
   accept: 'button-0',
   back: 'button-1',
+  view: 'button-8',
   menu: 'button-9',
   previousPanel: 'button-4',
   nextPanel: 'button-5',

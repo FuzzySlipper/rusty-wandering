@@ -457,6 +457,67 @@ host.Call(engine =>
         screen.HandleInput([HotbarInput(new { act = "empty", row = 0, place = 4, key = "stale-key" })]);
         Check(actions.SnapshotExplicitBindings().TryGetValue(3, out Asked stillRest) && stillRest.Do == "rest",
             "7.3 Stale key empty on HotbarPage leaves Rest binding untouched (#12779)");
+
+        // =========================================================================
+        // 8. R13110-1: Controller/keyboard `another` selects secondary verb (Drop) on Ration without eating it
+        // =========================================================================
+        inventory.Grant("ration", 2);
+        screen.Update();
+        int foodSlot = inventory.Held().First(s => s.Item == ItemCatalog.Ration).Slot;
+        string foodKey = screen.Search.Mine.Places[foodSlot]!.Value.Lot.Key;
+        // Move cursor onto Ration and verify primary offered verb is Eat (index 0) and secondary is Drop (index 1).
+        screen.HandleInput([PackInput(new { act = "choose", own = true, place = foodSlot, key = foodKey })]);
+        Check(screen.Search.Offered.Count >= 2, "8.1 Ration offers at least two pack verbs (Eat and Drop)");
+        Check(screen.Search.Offered[screen.Search.Doing].Verb == WanderingPackScreen.EatVerb,
+            $"8.2 Ration default selected verb is Eat (got '{screen.Search.Offered[screen.Search.Doing].Verb.Name}')");
+
+        // Record satiety & ground bag count, then cycle with `another` (controller View / keyboard Q) and invoke `use` (X / E).
+        double satietyBefore = survival.State.Satiety;
+        int rationBagsBefore = worldThings.BuildSnapshot().Containers
+            .Where(c => c.Kind == WorldContainerKind.GroundBag)
+            .Sum(c => c.Items.Where(i => i.ItemCode == ItemCatalog.Ration.Code).Sum(i => i.Count));
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "another", Count: 1)) is null,
+            "8.3 pack-nav another advances selected verb");
+        Check(screen.Search.Offered[screen.Search.Doing].Verb == WanderingPackScreen.DropVerb,
+            $"8.4 After another, selected verb is Drop (got '{screen.Search.Offered[screen.Search.Doing].Verb.Name}')");
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null,
+            "8.5 pack-nav use executes Drop on Ration");
+
+        int rationBagsAfter = worldThings.BuildSnapshot().Containers
+            .Where(c => c.Kind == WorldContainerKind.GroundBag)
+            .Sum(c => c.Items.Where(i => i.ItemCode == ItemCatalog.Ration.Code).Sum(i => i.Count));
+        Check(rationBagsAfter >= rationBagsBefore + 2,
+            $"8.6 Dropped Ration landed in Ground Bag ({rationBagsBefore} -> {rationBagsAfter})");
+        Check(Math.Abs(survival.State.Satiety - satietyBefore) < 0.001d,
+            $"8.7 Ration was dropped without being eaten (Satiety {satietyBefore:F2} -> {survival.State.Satiety:F2})");
+
+        // =========================================================================
+        // 9. R13110-2: Every CatalogItem maps to a real PNG in content/game/pictures/ and projects via PackPage & HotbarPage
+        // =========================================================================
+        int missingPictures = 0;
+        foreach (CatalogItem catalogItem in ItemCatalog.All)
+        {
+            string rel = WanderingPackScreen.PictureForItem(catalogItem);
+            string full = Path.Combine(contentRoot, rel);
+            if (!File.Exists(full))
+                missingPictures++;
+        }
+        Check(missingPictures == 0, $"9.1 All {ItemCatalog.All.Count} CatalogItems have staged PNG files under content/game/pictures/ (missing={missingPictures})");
+
+        // Close and reopen Sled with a fresh PackPage/HotbarPage projection (or verify Pictures.AddressOf via fresh write after revision bump).
+        inventory.Grant("ration", 1);
+        holdings.Stow(ItemCatalog.Torch, 1);
+        Check(screen.OpenSled() is null, "9.2 OpenSled succeeds for picture projection check");
+        string fullPackPicJson = WritePackJson();
+        string fullHotbarPicJson = WriteHotbarJson();
+        Check(fullPackPicJson.Contains("pictures/ration.png", StringComparison.Ordinal),
+            "9.3 PackPage projects non-empty picture URL for pack item (ration.png)");
+        Check(fullPackPicJson.Contains("pictures/hatchet.png", StringComparison.Ordinal),
+            "9.4 PackPage projects non-empty picture URL for worn gear item (hatchet.png)");
+        Check(fullPackPicJson.Contains("pictures/torch.png", StringComparison.Ordinal),
+            "9.5 PackPage projects non-empty picture URL for open container / sled item (torch.png)");
+        Check(fullHotbarPicJson.Contains("pictures/", StringComparison.Ordinal),
+            "9.6 HotbarPage projects non-empty picture URL for hotbar item slot");
     }
     finally
     {

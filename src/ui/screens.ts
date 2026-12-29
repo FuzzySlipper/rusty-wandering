@@ -10,7 +10,7 @@ import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
 import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
-import { CONTROLLER, FOCUSABLE } from './navigation.js';
+import { CONTROLLER, DIRECTION_EVENT, FOCUSABLE, type Direction } from './navigation.js';
 import {
   readProjectedBindableEntries,
   readProjectedWorldsHotbar,
@@ -83,6 +83,7 @@ export interface PlayerScreens {
   stepTab(direction: -1 | 1): void;
   pageScroll(direction: -1 | 1): void;
   pageHint(): string | null;
+  initialFocus(): HTMLElement | null;
   /** Handles a controller button bound to Pack, Character, Fieldcraft, or Journal (#12646 R12646-7). */
   handleShortcutButton(button: string): boolean;
   /** Routes keyboard controls to shared Rusty Worlds Pack/Hotbar while the Pack tab owns focus (#13110). */
@@ -155,6 +156,7 @@ export function mountScreens(
   title.id = 'wy-screen-title';
   title.className = 'wy-frame-title';
   const closeBtn = button('Close');
+  closeBtn.dataset.rustyBack = '';
   closeBtn.addEventListener('click', () => close());
   heading.append(title, closeBtn);
 
@@ -221,6 +223,7 @@ export function mountScreens(
       intents?.claim(HOTBAR_INTENT, { kind: 'product-payload', contract: HOTBAR_CONTRACT, data: { act: 'close' } });
     } else {
       packNav('arrange-open');
+      focusPackGrid();
     }
   });
 
@@ -234,6 +237,7 @@ export function mountScreens(
     bindSelect.value = '';
     if (spec.length > 0) {
       packNav('arrange-bind', { arg: spec });
+      focusPackGrid();
     }
   });
 
@@ -241,6 +245,22 @@ export function mountScreens(
 
   const packMountHost = doc.createElement('div');
   packMountHost.className = 'wy-worlds-pack-host';
+  packMountHost.tabIndex = 0;
+  packMountHost.setAttribute('role', 'region');
+  packMountHost.setAttribute('aria-label', 'Pack grid');
+  packMountHost.dataset.packGrid = '';
+  packMountHost.addEventListener(DIRECTION_EVENT, (event) => {
+    if (!dialog.open || activeTab !== 'pack') return;
+    const dir = (event as CustomEvent<Direction>).detail;
+    const delta = dir === 'left' ? { dx: -1, dy: 0 }
+      : dir === 'right' ? { dx: 1, dy: 0 }
+      : dir === 'up' ? { dx: 0, dy: -1 }
+      : dir === 'down' ? { dx: 0, dy: 1 }
+      : null;
+    if (delta === null) return;
+    event.preventDefault();
+    packNav('go', delta);
+  });
   packTabRoot.append(packToolbar, packMountHost);
 
   const worldsPack = mountPack(packMountHost, {
@@ -366,6 +386,7 @@ export function mountScreens(
       return;
     }
 
+    const wasArranging = latestWorldsHotbar?.open === true;
     const packFacts = readProjectedWorldsPack(values);
     const hotbarFacts = readProjectedWorldsHotbar(values);
     latestWorldsPack = packFacts;
@@ -396,6 +417,7 @@ export function mountScreens(
 
     worldsPack.show(packFacts);
     worldsHotbar.show(hotbarFacts);
+    if (!wasArranging && hotbarFacts?.open === true) focusPackGrid();
   };
 
   const journalView = (values: Values): HTMLElement => {
@@ -684,6 +706,7 @@ export function mountScreens(
       packNav('open-sled');
     }
     draw();
+    if (which === 'pack') focusPackGrid();
     openLayer('screen', activeTab !== null && (dialog.open || suspended));
     onStateChange?.();
   };
@@ -709,6 +732,15 @@ export function mountScreens(
     selectTab(next);
   };
 
+  const focusPackGrid = (): void => {
+    if (dialog.open && activeTab === 'pack' && packMountHost.isConnected && doc.activeElement !== packMountHost) {
+      packMountHost.focus();
+    }
+  };
+
+  const initialFocus = (): HTMLElement | null =>
+    activeTab === 'pack' && packMountHost.isConnected ? packMountHost : null;
+
   const isFormControlFocused = (): boolean => {
     const active = doc.activeElement;
     if (!(active instanceof HTMLElement) || !dialog.contains(active)) return false;
@@ -731,43 +763,54 @@ export function mountScreens(
     }
 
     switch (event.code) {
-      case 'ArrowLeft': packNav('go', { dx: -1, dy: 0 }); return true;
-      case 'ArrowRight': packNav('go', { dx: 1, dy: 0 }); return true;
-      case 'ArrowUp': packNav('go', { dx: 0, dy: -1 }); return true;
-      case 'ArrowDown': packNav('go', { dx: 0, dy: 1 }); return true;
+      case 'ArrowLeft': focusPackGrid(); packNav('go', { dx: -1, dy: 0 }); return true;
+      case 'ArrowRight': focusPackGrid(); packNav('go', { dx: 1, dy: 0 }); return true;
+      case 'ArrowUp': focusPackGrid(); packNav('go', { dx: 0, dy: -1 }); return true;
+      case 'ArrowDown': focusPackGrid(); packNav('go', { dx: 0, dy: 1 }); return true;
       case 'Space':
       case 'Enter':
+        focusPackGrid();
         packNav('pick', event.shiftKey ? { count: 1 } : undefined);
         return true;
       case 'KeyH':
+        focusPackGrid();
         packNav('pick', { count: 1 });
         return true;
       case 'KeyE':
+        focusPackGrid();
         packNav(latestWorldsHotbar?.open ? 'empty' : 'use');
         return true;
       case 'KeyQ':
+        focusPackGrid();
         packNav('another', { count: 1 });
         return true;
       case 'KeyX':
+        focusPackGrid();
         packNav('turn');
         return true;
       case 'KeyF':
+        focusPackGrid();
         packNav('filter', { count: 1 });
         return true;
       case 'KeyZ':
+        focusPackGrid();
         packNav('sort');
         return true;
       case 'KeyB':
+        focusPackGrid();
         packNav('to-hotbar');
         return true;
       case 'Minus':
+        focusPackGrid();
         packNav('more', { count: -1 });
         return true;
       case 'Equal':
+        focusPackGrid();
         packNav('more', { count: 1 });
         return true;
       case 'Backspace':
         if (latestWorldsHotbar?.open) {
+          focusPackGrid();
           packNav('empty');
           return true;
         }
@@ -782,30 +825,42 @@ export function mountScreens(
     if (isFormControlFocused()) return false;
 
     switch (btn) {
-      case CONTROLLER.left: packNav('go', { dx: -1, dy: 0 }); return true;
-      case CONTROLLER.right: packNav('go', { dx: 1, dy: 0 }); return true;
-      case CONTROLLER.up: packNav('go', { dx: 0, dy: -1 }); return true;
-      case CONTROLLER.down: packNav('go', { dx: 0, dy: 1 }); return true;
+      case CONTROLLER.left: focusPackGrid(); packNav('go', { dx: -1, dy: 0 }); return true;
+      case CONTROLLER.right: focusPackGrid(); packNav('go', { dx: 1, dy: 0 }); return true;
+      case CONTROLLER.up: focusPackGrid(); packNav('go', { dx: 0, dy: -1 }); return true;
+      case CONTROLLER.down: focusPackGrid(); packNav('go', { dx: 0, dy: 1 }); return true;
       case CONTROLLER.accept:
         if (isMenuChromeButtonFocused()) return false;
+        focusPackGrid();
         packNav('pick');
         return true;
       case 'button-2': // X: Use / Take off hotbar
+        focusPackGrid();
         packNav(latestWorldsHotbar?.open ? 'empty' : 'use');
         return true;
+      case CONTROLLER.view: // View / Select: Cycle secondary action (e.g. Eat -> Drop) (#13110 R13110-1)
+        if (latestWorldsHotbar?.open) return false;
+        focusPackGrid();
+        packNav('another', { count: 1 });
+        return true;
       case 'button-3': // Y: Cycle filter
+        focusPackGrid();
         packNav('filter', { count: 1 });
         return true;
       case CONTROLLER.previousPage: // LT: Pick half
+        focusPackGrid();
         packNav('pick', { count: 1 });
         return true;
       case CONTROLLER.nextPage: // RT: Turn side (Pack <-> Worn / Sled / Container)
+        focusPackGrid();
         packNav('turn');
         return true;
       case 'button-10': // L3: Sort pack
+        focusPackGrid();
         packNav('sort');
         return true;
       case 'button-11': // R3: Send to hotbar
+        focusPackGrid();
         packNav('to-hotbar');
         return true;
       default:
@@ -920,6 +975,7 @@ export function mountScreens(
     stepTab,
     pageScroll,
     pageHint,
+    initialFocus,
     handleShortcutButton,
     handlePackKey,
     handlePackButton,
@@ -929,6 +985,7 @@ export function mountScreens(
       if (suspended && dialog.open) dialog.close();
       else if (!suspended && activeTab !== null && !dialog.open) {
         dialog.showModal();
+        if (activeTab === 'pack') focusPackGrid();
         scrollbar.update();
       }
       syncFullscreenClass();

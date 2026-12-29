@@ -300,6 +300,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       panel: screens.stepTab,
       page: screens.pageScroll,
       pageHint: screens.pageHint,
+      initialFocus: screens.initialFocus,
     }),
     navigation.register({ name: 'travel-event', root: world.eventDialog, layer: 60, isOpen: world.hasEvent }),
     navigation.register({
