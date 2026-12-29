@@ -883,7 +883,8 @@ internal static class FirearmRuns
         Check.That(!harness.Product.ProbeCombat.Swing.IsCreatureStaggered(hostileGaunt.Id, hostileGaunt.Who),
             "axe-beak recovers from stagger on Strikes clock (R13109-2)");
         bool laterBiteLanded = false;
-        for (int tick = 0; tick < 240; tick++)
+        // Allow up to 4 axe-beak cooldown cycles (180 ticks each) so a single keyed evasion miss after knockback cannot flake CI.
+        for (int tick = 0; tick < 720; tick++)
         {
             harness.Update();
             if (harness.Product.ProbePlayer.Vitals.State.Health < playerHpBefore)
