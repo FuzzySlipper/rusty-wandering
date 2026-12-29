@@ -12,6 +12,10 @@ internal static class ActionChecks
     internal static void Run()
     {
         Check.Equal(new PlayerAction(PlayerActionKind.Blast, 2), Parse("""{"action":"blast","radius":2}"""), "a blast carries its radius");
+        Check.Equal(new PlayerAction(PlayerActionKind.BlastLight), Parse("""{"action":"light-charge"}"""), "light-charge lights a charge in hand");
+        Check.Equal(new PlayerAction(PlayerActionKind.BlastThrow), Parse("""{"action":"throw-charge"}"""), "throw-charge throws a charge");
+        Check.Equal(new PlayerAction(PlayerActionKind.BlastPlace), Parse("""{"action":"place-keg"}"""), "place-keg places a default-radius powder keg");
+        Check.Equal(new PlayerAction(PlayerActionKind.BlastPlace, 3), Parse("""{"action":"place-keg","radius":3}"""), "place-keg carries an optional radius");
         Check.Equal(new PlayerAction(PlayerActionKind.Plate, 3, 4, BuildPalette.Default), Parse("""{"action":"plate","width":3,"depth":4}"""), "a floor carries width then depth, and the palette's default block");
         Check.Equal(new PlayerAction(PlayerActionKind.Wall, 4, 3, BlockId.Brick), Parse("""{"action":"wall","length":4,"height":3,"material":"brick"}"""), "a wall carries length, height and the palette block it names");
         foreach (BlockId block in BuildPalette.Blocks)

@@ -435,4 +435,140 @@ internal static class BlastRuns
             harness.Product.ProbeTerrain.MaterialHardnessOverride = originalHardness;
         }
     }
+
+    /// <summary>
+    /// Proves that ordinary player input — ZERO debug commands and ZERO direct <see cref="BlastModule"/>
+    /// probe action calls — places chain-ignitable powder kegs, lights a charge in hand, cooks it, throws
+    /// the burning charge via Primary click (and via direct UI / hotbar / words actions), and chain-ignites
+    /// the placed keg beside a hostile creature (#13111 R13111-1).
+    /// </summary>
+    internal static void PlayerInputChargesAndChains()
+    {
+        using ProductHarness harness = new();
+        harness.Call(p =>
+        {
+            p.ProbePlayer.EnterDebugRoom(BlastLab);
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(4f, 4f), new Vector2(28f, 28f));
+            // Stand at (16.5, 2, 20.5) facing -Z -> placing a keg puts it 2.0 m ahead at (16.5, 2, 18.5).
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 20.5f)));
+            p.ProbePlayer.LookTo(0d, 0d);
+            // Spawn a hostile collector right beside the keg spot at (17.2, 2, 18.0).
+            p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "collector", room.ToSession(new Vector3(17.2f, 2f, 18.0f)), 1, "idle");
+        });
+        for (int i = 0; i < 4; i++) harness.Update();
+
+        Creature targetFoe = harness.Call(p =>
+        {
+            foreach (ActorId who in p.ProbeActors.Roster.Awake)
+            {
+                if (who != p.ProbeActors.Player
+                    && p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor)
+                    && actor.TryGet(out Creature? creature))
+                    return creature;
+            }
+            throw new InvalidOperationException("Target ruin collector not found in BlastLab");
+        });
+        int foeHpBefore = targetFoe.HealthLeft;
+        long chainsBefore = harness.Product.ProbeBlast.ChainsTriggered;
+        long firedBefore = harness.Product.ProbeBlast.Fired;
+
+        // 1. Place a chain-ignitable powder keg through the ordinary Command Radial UI action (place-keg).
+        harness.Update(InputEvents.UiAction("""{"action":"place-keg"}"""));
+        Check.Equal(1, harness.Product.ProbeBlast.PlacedCount,
+            "ordinary UI action place-keg places a chain-ignitable powder keg ahead of the player (#13111 R13111-1)");
+
+        // 2. Step back to throwing range, aim down at the placed keg ahead of the dividing stone wall,
+        //    light a charge in hand through ordinary UI action (blast-light), cook it, and release with Primary click!
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 24.5f)));
+            p.ProbePlayer.LookTo(0d, -0.32d);
+        });
+        harness.Update();
+
+        harness.Update(InputEvents.UiAction("""{"action":"light-charge"}"""));
+        Check.That(harness.Product.ProbeBlast.HasLitChargeInHand,
+            "ordinary UI action light-charge lights a black-powder charge in the player's hand (#13111 R13111-1)");
+        Check.Equal(1, harness.Product.ProbeBlast.LitCount,
+            "one burning charge active in player hand after light-charge (#13111 R13111-1)");
+
+        // Cook the fuse in hand for ~0.4 s.
+        for (int i = 0; i < 24; i++) harness.Update();
+        Check.That(harness.Product.ProbeBlast.HasLitChargeInHand,
+            "charge stays burning in hand while cooking before Primary release (#13111 R13111-1)");
+
+        // Release the burning charge via ordinary Primary mouse button (Left-Click / RT).
+        harness.Update(
+            InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        for (int i = 0; i < 15; i++) harness.Update(); // past 0.14 s throw windup
+        Check.That(!harness.Product.ProbeBlast.HasLitChargeInHand,
+            "clicking Primary while holding a lit charge throws it out of the player's hand (#13111 R13111-1)");
+        Check.Equal(1, harness.Product.ProbeBlast.LitCount,
+            "thrown burning charge stays lit while flying/rolling toward the placed keg (#13111 R13111-1)");
+
+        // Advance until the thrown charge detonates and chain-ignites the placed powder keg.
+        for (int i = 0; i < 160; i++) harness.Update();
+        Check.Equal(0, harness.Product.ProbeBlast.PlacedCount,
+            "thrown charge blast chain-ignited and removed the player-placed powder keg (#13111 R13111-1)");
+        Check.Equal(0, harness.Product.ProbeBlast.LitCount,
+            "both thrown charge and chained powder keg completed detonation (#13111 R13111-1)");
+        Check.That(harness.Product.ProbeBlast.ChainsTriggered >= chainsBefore + 1L,
+            $"ordinary player input triggered chain ignition on placed keg (chains {chainsBefore} -> {harness.Product.ProbeBlast.ChainsTriggered}, #13111 R13111-1)");
+        Check.That(harness.Product.ProbeBlast.Fired >= firedBefore + 2L,
+            $"both thrown charge and chained keg detonated (fired {firedBefore} -> {harness.Product.ProbeBlast.Fired}, #13111 R13111-1)");
+        Check.That(targetFoe.HealthLeft < foeHpBefore,
+            $"player-thrown charge + chained keg damaged nearby ruin collector ({foeHpBefore} -> {targetFoe.HealthLeft}, #13111 R13111-1)");
+
+        // 3. Hotbar binding + direct blast-throw (throws a freshly lit charge in one action) + words parity.
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 20.5f)));
+            p.ProbePlayer.LookTo(0d, 0d);
+        });
+        harness.Update();
+
+        // Bind place-keg to hotbar slot 8 (index 7) and trigger it with Key8!
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":7,"kind":"action","id":"place-keg"}"""));
+        harness.Update(InputEvents.Key(KeyboardControl.Digit8, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit8, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbeBlast.PlacedCount,
+            "hotbar-bound place-keg places a powder keg when pressing its hotbar key (#13111 R13111-1)");
+
+        // Step back and trigger direct blast-throw (Command Radial -> Field Tools -> Throw Charge) without pre-lighting.
+        harness.Call(p =>
+        {
+            DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+            p.ProbePlayer.MoveWithinSeparateSpace(room.ToSession(new Vector3(16.5f, 2f, 24.5f)));
+            p.ProbePlayer.LookTo(0d, -0.32d);
+        });
+        harness.Update();
+
+        long chainsBeforeDirect = harness.Product.ProbeBlast.ChainsTriggered;
+        harness.Update(InputEvents.UiAction("""{"action":"throw-charge"}"""));
+        for (int i = 0; i < 180; i++) harness.Update();
+        Check.Equal(0, harness.Product.ProbeBlast.PlacedCount,
+            "direct throw-charge action lights, throws, and chain-ignites the placed keg (#13111 R13111-1)");
+        Check.That(harness.Product.ProbeBlast.ChainsTriggered >= chainsBeforeDirect + 1L,
+            $"direct throw-charge triggered chain ignition (chains {chainsBeforeDirect} -> {harness.Product.ProbeBlast.ChainsTriggered}, #13111 R13111-1)");
+
+        // Words commands route through the exact same WanderingActions catalog.
+        string placeWords = harness.Call(p => p.ProbeActions.ExecuteWords("place keg"));
+        Check.That(!placeWords.StartsWith("refused", StringComparison.OrdinalIgnoreCase),
+            $"words 'place keg' succeeds through WanderingActions ({placeWords}, #13111 R13111-1)");
+        Check.Equal(1, harness.Product.ProbeBlast.PlacedCount, "words 'place keg' placed 1 keg (#13111 R13111-1)");
+
+        string lightWords = harness.Call(p => p.ProbeActions.ExecuteWords("light charge"));
+        Check.That(!lightWords.StartsWith("refused", StringComparison.OrdinalIgnoreCase),
+            $"words 'light charge' succeeds through WanderingActions ({lightWords}, #13111 R13111-1)");
+        Check.That(harness.Product.ProbeBlast.HasLitChargeInHand, "words 'light charge' lit charge in hand (#13111 R13111-1)");
+
+        string throwWords = harness.Call(p => p.ProbeActions.ExecuteWords("throw charge"));
+        Check.That(!throwWords.StartsWith("refused", StringComparison.OrdinalIgnoreCase),
+            $"words 'throw charge' succeeds through WanderingActions ({throwWords}, #13111 R13111-1)");
+        for (int i = 0; i < 15; i++) harness.Update();
+        Check.That(!harness.Product.ProbeBlast.HasLitChargeInHand, "words 'throw charge' released burning charge from hand (#13111 R13111-1)");
+    }
 }

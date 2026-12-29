@@ -30,6 +30,7 @@ internal sealed class WanderingActionBindings
     internal Func<bool>? HasPickaxeInHand { get; init; }
     internal Func<bool>? HasBuildToolInHand { get; init; }
     internal Func<bool>? HasFirearmInHand { get; init; }
+    internal Func<bool>? HasLitChargeInHand { get; init; }
     internal Func<bool>? IsSwingBusy { get; init; }
     internal Func<bool>? IsPackUseBusy { get; init; }
     internal Func<string>? PackUseBusyReason { get; init; }
@@ -83,6 +84,12 @@ internal sealed class WanderingActionBindings
     internal Func<string?>? WouldRefuseEnterCave { get; init; }
     internal Func<string?>? LeaveCave { get; init; }
     internal Func<string?>? WouldRefuseLeaveCave { get; init; }
+    internal Func<string?>? LightCharge { get; init; }
+    internal Func<string?>? WouldRefuseLightCharge { get; init; }
+    internal Func<string?>? ThrowCharge { get; init; }
+    internal Func<string?>? WouldRefuseThrowCharge { get; init; }
+    internal Func<int?, string?>? PlaceKeg { get; init; }
+    internal Func<string?>? WouldRefusePlaceKeg { get; init; }
     internal Func<string, Vector3?>? ResolveDirection { get; init; }
 }
 
@@ -132,6 +139,7 @@ internal sealed class WanderingActions : IDisposable
     private readonly WanderingUseKey useKey;
 
     private readonly PlayerKey strikeKey = PlayerKey.Once(new Asked("strike"));
+    private readonly PlayerKey throwChargeKey = PlayerKey.Once(new Asked("throw-charge"));
     private readonly PlayerKey digSwingKey = PlayerKey.Once(new Asked("dig-swing"));
     private readonly PlayerKey digHoldKey = PlayerKey.While(new Asked("dig-hold-begin"), new Asked("dig-hold-end"));
     private readonly PlayerKey buildPlaceKey = PlayerKey.Once(new Asked("build-place"));
@@ -156,6 +164,7 @@ internal sealed class WanderingActions : IDisposable
 
     private bool primaryBeganAsDig;
     private bool primaryBeganAsBuild;
+    private bool primaryBeganAsThrow;
     private bool aimBeganAsBuildRemove;
     private bool aimSwitchActive;
     private string lastWordOutcome = string.Empty;
@@ -694,6 +703,56 @@ internal sealed class WanderingActions : IDisposable
                 ? new Refusal(RefusalKind.AgainstTheRules, why)
                 : null,
         });
+
+        // Ordinary-play black-powder charge & chain-ignitable powder keg actions (#13111).
+        catalog.Add(new WorldPlayerAction("light-charge", "Light a black-powder charge in your hand", _ =>
+        {
+            lastWordOutcome = bindings.LightCharge?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.WouldRefuseLightCharge?.Invoke() is string why
+                    ? new Refusal(RefusalKind.AgainstTheRules, why)
+                    : null;
+            },
+        });
+
+        catalog.Add(new WorldPlayerAction("throw-charge", "Throw a lit (or freshly lit) black-powder charge where you look", _ =>
+        {
+            lastWordOutcome = bindings.ThrowCharge?.Invoke() ?? string.Empty;
+        })
+        {
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                if (bindings.IsSwingBusy?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
+                return bindings.WouldRefuseThrowCharge?.Invoke() is string why
+                    ? new Refusal(RefusalKind.AgainstTheRules, why)
+                    : null;
+            },
+        });
+
+        catalog.Add(new WorldPlayerAction("place-keg", "Place a chain-ignitable powder keg ahead of you", asked =>
+        {
+            int? radius = asked.Much is double m && m >= 1d ? (int)Math.Round(m) : null;
+            lastWordOutcome = bindings.PlaceKeg?.Invoke(radius) ?? string.Empty;
+        })
+        {
+            Much = new Amount("radius", PlayerAction.MinimumBlastRadius, PlayerAction.MaximumBlastRadius),
+            Refuses = _ =>
+            {
+                if (PackUseBusy() is Refusal busy)
+                    return busy;
+                return bindings.WouldRefusePlaceKeg?.Invoke() is string why
+                    ? new Refusal(RefusalKind.AgainstTheRules, why)
+                    : null;
+            },
+        });
     }
 
     /// <summary>Routes one physical <see cref="ActionEvent"/> from <see cref="PlayerControls.Happened"/> into <see cref="Presses"/>.</summary>
@@ -703,9 +762,14 @@ internal sealed class WanderingActions : IDisposable
         {
             if (ev.Edge == ActionEdge.Pressed)
             {
-                primaryBeganAsBuild = bindings.HasBuildToolInHand?.Invoke() == true;
-                primaryBeganAsDig = !primaryBeganAsBuild && bindings.HasPickaxeInHand?.Invoke() == true;
-                if (primaryBeganAsBuild)
+                primaryBeganAsThrow = bindings.HasLitChargeInHand?.Invoke() == true;
+                primaryBeganAsBuild = !primaryBeganAsThrow && bindings.HasBuildToolInHand?.Invoke() == true;
+                primaryBeganAsDig = !primaryBeganAsThrow && !primaryBeganAsBuild && bindings.HasPickaxeInHand?.Invoke() == true;
+                if (primaryBeganAsThrow)
+                {
+                    presses.Take(throwChargeKey, ActionEdge.Pressed);
+                }
+                else if (primaryBeganAsBuild)
                 {
                     presses.Take(buildPlaceKey, ActionEdge.Pressed);
                 }
@@ -721,7 +785,13 @@ internal sealed class WanderingActions : IDisposable
             }
             else
             {
-                if (primaryBeganAsBuild)
+                if (primaryBeganAsThrow)
+                {
+                    presses.Take(throwChargeKey, ev.Edge);
+                    if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
+                        primaryBeganAsThrow = false;
+                }
+                else if (primaryBeganAsBuild)
                 {
                     presses.Take(buildPlaceKey, ev.Edge);
                     if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
@@ -887,6 +957,7 @@ internal sealed class WanderingActions : IDisposable
     {
         primaryBeganAsDig = false;
         primaryBeganAsBuild = false;
+        primaryBeganAsThrow = false;
         aimBeganAsBuildRemove = false;
         aimSwitchActive = false;
         pendingPlaceRequest = null;
@@ -1065,7 +1136,11 @@ internal sealed class WanderingActions : IDisposable
 
         Asked? asked;
         pendingPlaceRequest = null;
-        if (TryParsePlaceWords(trimmed, out SpotPlacementRequest parsedPlace))
+        if (TryParseChargeWords(trimmed, out Asked chargeAsked))
+        {
+            asked = chargeAsked;
+        }
+        else if (TryParsePlaceWords(trimmed, out SpotPlacementRequest parsedPlace))
         {
             LastPlacementRequest = parsedPlace;
             pendingPlaceRequest = parsedPlace;
@@ -1108,6 +1183,29 @@ internal sealed class WanderingActions : IDisposable
             ? lastWordOutcome
             : string.Create(CultureInfo.InvariantCulture, $"{parsed.Do}{(parsed.To is { Length: > 0 } to ? $" {to}" : "")}");
         return null;
+    }
+
+    private static bool TryParseChargeWords(string line, out Asked asked)
+    {
+        string normalized = string.Join(' ', line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToLowerInvariant();
+        if (normalized is "light charge" or "light powder charge" or "light-charge")
+        {
+            asked = new Asked("light-charge");
+            return true;
+        }
+        if (normalized is "throw charge" or "throw powder charge" or "throw-charge")
+        {
+            asked = new Asked("throw-charge");
+            return true;
+        }
+        if (normalized is "place keg" or "place powder keg" or "place charge" or "place-keg")
+        {
+            asked = new Asked("place-keg");
+            return true;
+        }
+        asked = default!;
+        return false;
     }
 
     private Refusal? PackUseBusy() =>

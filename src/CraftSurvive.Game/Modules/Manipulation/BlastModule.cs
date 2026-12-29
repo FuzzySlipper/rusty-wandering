@@ -67,9 +67,10 @@ internal sealed class BlastModule : IProductModule, ILiveBlastSink
     private const float ChargeBounceRestitution = 0.35f;
     private const float ChargeGravityMetresPerSecondSquared = 9.81f;
     private const int ThrownChargeRadius = 2;
-    private const int PlacedKegDefaultRadius = 2;
+    internal const int PlacedKegDefaultRadius = 2;
     private const float PlacedChargeHalfExtentMetres = 0.35f;
     private const float PlacedChargeHeightMetres = 0.75f;
+    private const float PlaceAheadMetres = 2.0f;
     private const float MinimumShareForEffect = 0.01f;
 
     internal const string ThrownChargeName = "powder-charge";
@@ -191,6 +192,24 @@ internal sealed class BlastModule : IProductModule, ILiveBlastSink
     internal int PlacedCount => placedCharges.Count;
     internal int LitCount => fighting?.LiveBlasts is Blasts b ? b.Lit.Length : 0;
     internal IReadOnlyList<BurstMet> LastMet => lastMetSnapshot;
+
+    /// <summary>True while the player is holding a burning black-powder charge in hand (#13111).</summary>
+    internal bool HasLitChargeInHand
+    {
+        get
+        {
+            if (fighting?.LiveBlasts is not Blasts liveBlasts || actors is not { Started: true })
+                return false;
+            ActorId playerId = actors.Player;
+            ReadOnlySpan<Lit> lit = liveBlasts.Lit;
+            for (int i = 0; i < lit.Length; i++)
+            {
+                if (lit[i].Holder == playerId)
+                    return true;
+            }
+            return false;
+        }
+    }
 
     public void Start()
     {
@@ -411,25 +430,136 @@ internal sealed class BlastModule : IProductModule, ILiveBlastSink
         return Readout();
     }
 
-    internal string PlaceFromCommand(long radius = PlacedKegDefaultRadius)
+    /// <summary>Returns a player-facing refusal reason if lighting a charge in hand is currently disallowed, or null.</summary>
+    internal string? WouldRefuseLightCharge()
     {
-        if (player is null) return "blast: no player";
-        Vector3 ahead = player.WorldFeetPosition + (new Vector3(player.AimForward.X, 0f, player.AimForward.Z) is Vector3 flat && flat.LengthSquared() > 1e-6f
-            ? Vector3.Normalize(flat) * 2.0f
-            : -Vector3.UnitZ * 2.0f);
-        ulong id = PlaceCharge(ahead, (int)Math.Clamp(radius, 1, MaximumRadius));
-        return string.Create(CultureInfo.InvariantCulture, $"placed charge id={id} at {ahead.X:F1},{ahead.Y:F1},{ahead.Z:F1} r={radius}; {Readout()}");
+        if (fighting?.LiveBlasts is null || actors is not { Started: true } || player is null)
+            return "blasts are not ready";
+        if (player.Vitals.IsDown)
+            return "cannot light a charge while down";
+        if (HasLitChargeInHand)
+            return "already holding a lit charge";
+        return null;
     }
 
+    /// <summary>Returns a player-facing refusal reason if throwing a charge is currently disallowed, or null.</summary>
+    internal string? WouldRefuseThrowCharge()
+    {
+        if (fighting?.LiveBlasts is null || actors is not { Started: true } || player is null)
+            return "blasts are not ready";
+        if (player.Vitals.IsDown)
+            return "cannot throw a charge while down";
+        if (fighting.Busy)
+            return "hands are busy";
+        return null;
+    }
+
+    /// <summary>Returns a player-facing refusal reason if placing a powder keg is currently disallowed, or null.</summary>
+    internal string? WouldRefusePlaceKeg()
+    {
+        if (fighting?.LiveBlasts is null || actors is not { Started: true } || player is null)
+            return "blasts are not ready";
+        if (player.Vitals.IsDown)
+            return "cannot place a powder keg while down";
+        return null;
+    }
+
+    /// <summary>
+    /// Ordinary-play placement of a chain-ignitable powder keg: uses the aimed open terrain face in the overworld
+    /// when within edit reach, or <see cref="PlaceAheadMetres"/> ahead of the player's feet in separate spaces / open air (#13111).
+    /// </summary>
+    internal bool TryPlaceChargeAhead(int radius, out string outcome)
+    {
+        if (WouldRefusePlaceKeg() is string why)
+        {
+            outcome = why;
+            lastOutcome = $"refused: {why}";
+            return false;
+        }
+
+        int clamped = Math.Clamp(radius > 0 ? radius : PlacedKegDefaultRadius, 1, MaximumRadius);
+        Vector3 at;
+        if (!player!.InSeparateSpace && player.Aim() is { Outcome: TerrainPickOutcome.Picked } aim)
+        {
+            at = new Vector3(aim.Adjacent.X + CellCentre, aim.Adjacent.Y, aim.Adjacent.Z + CellCentre);
+        }
+        else
+        {
+            Vector3 flat = new(player.AimForward.X, 0f, player.AimForward.Z);
+            Vector3 dir = flat.LengthSquared() > 1e-6f ? Vector3.Normalize(flat) : -Vector3.UnitZ;
+            at = player.WorldFeetPosition + (dir * PlaceAheadMetres);
+        }
+
+        ulong id = PlaceCharge(at, clamped);
+        Vector3 cuePos = player.InSeparateSpace ? at : frame.ToLocal(at.X, at.Y, at.Z);
+        cues.RaiseAt(Cue.Place, cuePos);
+        outcome = string.Create(CultureInfo.InvariantCulture,
+            $"placed powder keg id={id} at {at.X:F1},{at.Y:F1},{at.Z:F1} r={clamped}");
+        lastOutcome = outcome;
+        return true;
+    }
+
+    /// <summary>Ordinary-play hand-lighting of a black-powder charge (#13111).</summary>
+    internal bool TryLightChargeInHand(out string outcome)
+    {
+        if (WouldRefuseLightCharge() is string why)
+        {
+            outcome = why;
+            lastOutcome = $"refused: {why}";
+            return false;
+        }
+
+        if (!LightChargeInHand())
+        {
+            outcome = "cannot light charge in hand";
+            lastOutcome = $"refused: {outcome}";
+            return false;
+        }
+
+        outcome = string.Create(CultureInfo.InvariantCulture,
+            $"lit powder charge in hand (fuse={DefaultFuseSeconds:F1}s)");
+        lastOutcome = outcome;
+        return true;
+    }
+
+    /// <summary>Ordinary-play throw of a lit (or freshly lit) black-powder charge along player aim (#13111).</summary>
+    internal bool TryThrowCharge(float? speedMetresPerSecond, out string outcome)
+    {
+        if (WouldRefuseThrowCharge() is string why)
+        {
+            outcome = why;
+            lastOutcome = $"refused: {why}";
+            return false;
+        }
+
+        float speed = speedMetresPerSecond ?? DefaultThrowSpeedMetresPerSecond;
+        if (!ThrowCharge(null, speed))
+        {
+            outcome = "cannot throw charge right now";
+            lastOutcome = $"refused: {outcome}";
+            return false;
+        }
+
+        outcome = string.Create(CultureInfo.InvariantCulture,
+            $"threw powder charge (speed={speed:F1}m/s)");
+        lastOutcome = outcome;
+        return true;
+    }
+
+    internal string PlaceFromCommand(long radius = PlacedKegDefaultRadius) =>
+        TryPlaceChargeAhead((int)Math.Clamp(radius, 1, MaximumRadius), out string outcome)
+            ? $"{outcome}; {Readout()}"
+            : $"blast: {outcome}; {Readout()}";
+
     internal string LightFromCommand() =>
-        LightChargeInHand()
-            ? $"lit powder charge in hand (fuse={DefaultFuseSeconds:F1}s); {Readout()}"
-            : $"cannot light charge in hand; {Readout()}";
+        TryLightChargeInHand(out string outcome)
+            ? $"{outcome}; {Readout()}"
+            : $"{outcome}; {Readout()}";
 
     internal string ThrowFromCommand(float speed = DefaultThrowSpeedMetresPerSecond) =>
-        ThrowCharge(null, speed)
-            ? $"threw powder charge (speed={speed:F1}m/s); {Readout()}"
-            : $"cannot throw charge right now; {Readout()}";
+        TryThrowCharge(speed, out string outcome)
+            ? $"{outcome}; {Readout()}"
+            : $"{outcome}; {Readout()}";
 
     internal string Readout() =>
         FormattableString.Invariant(

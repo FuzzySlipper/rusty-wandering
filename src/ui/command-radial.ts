@@ -261,6 +261,27 @@ export function mountCommandRadial(
             run: () => { close(); claim({ action: 'undo' }); },
           },
           {
+            id: 'light-charge',
+            label: 'Light Charge',
+            glyph: 'LC',
+            available: intents !== undefined,
+            run: () => { close(); claim({ action: 'light-charge' }); },
+          },
+          {
+            id: 'throw-charge',
+            label: 'Throw Charge',
+            glyph: 'TC',
+            available: intents !== undefined,
+            run: () => { close(); claim({ action: 'throw-charge' }); },
+          },
+          {
+            id: 'place-keg',
+            label: 'Place Powder Keg',
+            glyph: 'KG',
+            available: intents !== undefined,
+            run: () => { close(); claim({ action: 'place-keg' }); },
+          },
+          {
             id: 'back-root',
             label: 'Back',
             glyph: '←',

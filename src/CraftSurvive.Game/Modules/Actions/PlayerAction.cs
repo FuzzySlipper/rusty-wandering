@@ -8,6 +8,9 @@ namespace CraftSurvive.Game.Modules.Actions;
 internal enum PlayerActionKind
 {
     Blast,
+    BlastLight,
+    BlastThrow,
+    BlastPlace,
     Plate,
     Wall,
     Door,
@@ -114,6 +117,10 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
         return action.GetString() switch
         {
             "blast" => new(PlayerActionKind.Blast, Size(root, "radius", MinimumBlastRadius, MaximumBlastRadius)),
+            "light-charge" => new(PlayerActionKind.BlastLight),
+            "throw-charge" => new(PlayerActionKind.BlastThrow),
+            "place-keg" => new(PlayerActionKind.BlastPlace,
+                root.TryGetProperty("radius", out _) ? Size(root, "radius", MinimumBlastRadius, MaximumBlastRadius) : 0),
             "plate" => new(PlayerActionKind.Plate, Size(root, "width", 1, MaximumStampSide), Size(root, "depth", 1, MaximumStampSide), NamedMaterial(root)),
             "wall" => new(PlayerActionKind.Wall, Size(root, "length", 1, MaximumStampSide), Size(root, "height", 1, MaximumWallHeight), NamedMaterial(root)),
             "door" => new(PlayerActionKind.Door),

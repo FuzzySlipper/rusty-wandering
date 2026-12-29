@@ -233,6 +233,9 @@ internal sealed class PlayerActionModule : IDisposable
                     "place-torch" => (new Asked("place-torch"), "Place Torch"),
                     "ready-weapon" => (new Asked("ready-weapon"), "Ready Weapon"),
                     "cast" => (new Asked("cast"), "Cast Formula"),
+                    "light-charge" => (new Asked("light-charge"), "Light Charge"),
+                    "throw-charge" => (new Asked("throw-charge"), "Throw Charge"),
+                    "place-keg" => (new Asked("place-keg"), "Place Powder Keg"),
                     _ => ((Asked?)null, (string?)null),
                 };
                 if (resolved is not Asked act || name is null) return false;
@@ -395,6 +398,7 @@ internal sealed class PlayerActionModule : IDisposable
         HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
         HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
         HasFirearmInHand = () => combat?.HasFirearmInHand == true,
+        HasLitChargeInHand = () => blast.HasLitChargeInHand,
         IsSwingBusy = () => combat?.Swing.Busy == true,
         IsPackUseBusy = () => PackUses.IsBusy,
         PackUseBusyReason = () => PackUses.BusyReason,
@@ -487,6 +491,27 @@ internal sealed class PlayerActionModule : IDisposable
             return outcome;
         },
         WouldRefuseLeaveCave = () => dungeons.WouldRefuseLeave(),
+        LightCharge = () =>
+        {
+            bool ok = blast.TryLightChargeInHand(out string outcome);
+            Settle("light-charge", outcome, !ok);
+            return ok ? outcome : $"refused: {outcome}";
+        },
+        WouldRefuseLightCharge = () => blast.WouldRefuseLightCharge(),
+        ThrowCharge = () =>
+        {
+            bool ok = blast.TryThrowCharge(null, out string outcome);
+            Settle("throw-charge", outcome, !ok);
+            return ok ? outcome : $"refused: {outcome}";
+        },
+        WouldRefuseThrowCharge = () => blast.WouldRefuseThrowCharge(),
+        PlaceKeg = radius =>
+        {
+            bool ok = blast.TryPlaceChargeAhead(radius ?? BlastModule.PlacedKegDefaultRadius, out string outcome);
+            Settle("place-keg", outcome, !ok);
+            return ok ? outcome : $"refused: {outcome}";
+        },
+        WouldRefusePlaceKeg = () => blast.WouldRefusePlaceKeg(),
         ResolveDirection = word => player.ResolveDirection(word),
     }, PackUses.PlayTime);
 
@@ -1001,6 +1026,32 @@ internal sealed class PlayerActionModule : IDisposable
             return;
         }
 
+        if (action.Kind == PlayerActionKind.BlastLight)
+        {
+            AskShared("light-charge");
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.BlastThrow)
+        {
+            AskShared("throw-charge");
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.BlastPlace)
+        {
+            Asked asked = action.Radius > 0
+                ? new Asked("place-keg", Much: action.Radius)
+                : new Asked("place-keg");
+            if (Unified.Catalog.Ask(asked) is Refusal refusal)
+            {
+                Refuse(refusal.Why.StartsWith("place-keg:", StringComparison.OrdinalIgnoreCase)
+                    ? refusal.Why
+                    : $"place-keg: {refusal.Why}");
+            }
+            return;
+        }
+
         TerrainPick aim = player.Aim();
         if (aim.Outcome != TerrainPickOutcome.Picked)
         {
@@ -1127,6 +1178,9 @@ internal sealed class PlayerActionModule : IDisposable
                     "place-torch" => (new Asked("place-torch"), "Place Torch"),
                     "ready-weapon" => (new Asked("ready-weapon"), "Ready Weapon"),
                     "cast" => (new Asked("cast"), "Cast Formula"),
+                    "light-charge" => (new Asked("light-charge"), "Light Charge"),
+                    "throw-charge" => (new Asked("throw-charge"), "Throw Charge"),
+                    "place-keg" => (new Asked("place-keg"), "Place Powder Keg"),
                     _ => ((Asked?)null, (string?)null),
                 };
                 if (actionAsked is not Asked resolvedAction || actionLabel is null)
@@ -1607,6 +1661,9 @@ internal sealed class PlayerActionModule : IDisposable
         options.Add(new HotbarBindOption("action", "leave", "Action: Leave Cave"));
         options.Add(new HotbarBindOption("action", "undo", "Action: Undo Build"));
         options.Add(new HotbarBindOption("action", "ready-weapon", "Action: Ready Weapon"));
+        options.Add(new HotbarBindOption("action", "light-charge", "Action: Light Charge"));
+        options.Add(new HotbarBindOption("action", "throw-charge", "Action: Throw Charge"));
+        options.Add(new HotbarBindOption("action", "place-keg", "Action: Place Powder Keg"));
         options.Add(new HotbarBindOption("technique", "steady", "Technique: Steady Footing"));
         return options;
     }
@@ -1700,6 +1757,9 @@ internal sealed class PlayerActionModule : IDisposable
             "place-torch" => "Place Torch",
             "ready-weapon" => "Ready Weapon",
             "cast" => "Cast Formula",
+            "light-charge" => "Light Charge",
+            "throw-charge" => "Throw Charge",
+            "place-keg" => "Place Powder Keg",
             _ => actionId,
         };
         return new HotbarSlotBinding(slot, "action", actionId, actionLabel, "action", 0, usable, refusal);
