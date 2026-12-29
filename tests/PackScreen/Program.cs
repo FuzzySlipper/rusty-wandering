@@ -1,0 +1,482 @@
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Building;
+using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Discovery;
+using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Survival;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
+using RustyWorlds.Playing;
+using RustyWorlds.Presentation;
+using EngineUiValueBuilder = Rusty.Engine.UiValueBuilder;
+using ProductAction = CraftSurvive.Game.Modules.Actions.PlayerAction;
+using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
+
+// Focused managed verification for Bucket B2 (#13110): Rusty Worlds shared Pack & Hotbar screens
+// (WanderingPackScreen, Search, Gear, Wearing, PackLayout, PackFilter, PackPage, Arranging, HotbarPage).
+
+int checks = 0;
+int failures = 0;
+
+void Check(bool condition, string label)
+{
+    checks++;
+    if (!condition)
+    {
+        failures++;
+        Console.Error.WriteLine($"FAIL: {label}");
+    }
+}
+
+static ProductInputEvent PackInput(object data) => new()
+{
+    Kind = InputEventKind.DirectProductPayload,
+    ValueKind = InputValueKind.ProductPayload,
+    Intent = Encoding.UTF8.GetBytes("worlds.pack"),
+    PayloadContract = Encoding.UTF8.GetBytes("worlds.pack.v1"),
+    PayloadData = JsonSerializer.SerializeToUtf8Bytes(data),
+};
+
+static ProductInputEvent HotbarInput(object data) => new()
+{
+    Kind = InputEventKind.DirectProductPayload,
+    ValueKind = InputValueKind.ProductPayload,
+    Intent = Encoding.UTF8.GetBytes("worlds.hotbar"),
+    PayloadContract = Encoding.UTF8.GetBytes("worlds.hotbar.v1"),
+    PayloadData = JsonSerializer.SerializeToUtf8Bytes(data),
+};
+
+string tempRoot = Path.Combine(Path.GetTempPath(), $"rw-packscreen-{Guid.NewGuid():N}");
+Directory.CreateDirectory(tempRoot);
+static string FindContentRoot()
+{
+    string? dir = AppContext.BaseDirectory;
+    while (!string.IsNullOrEmpty(dir))
+    {
+        string candidate = Path.Combine(dir, "content", "game");
+        if (Directory.Exists(candidate)) return candidate;
+        dir = Directory.GetParent(dir)?.FullName;
+    }
+    throw new DirectoryNotFoundException("Could not locate content/game");
+}
+string contentRoot = FindContentRoot();
+string[] unread = ["audio/", "people/parahuman/"];
+Dictionary<string, ReadOnlyMemory<byte>> contentFiles = Directory.EnumerateFiles(contentRoot, "*", SearchOption.AllDirectories)
+    .Select(path => (Path: path, Name: Path.GetRelativePath(contentRoot, path).Replace('\\', '/')))
+    .Where(file => !unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal)))
+    .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
+ProductContent productContent = new(contentFiles.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray());
+
+try
+{
+using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = tempRoot, Content = contentFiles });
+host.Call(engine =>
+{
+    WorldFrame frame = new();
+    ProductStore store = new(engine);
+    ProductUiPublisher ui = new(engine);
+    Cues cues = new();
+    TerrainConfiguration config = new(TerrainConstants.DefaultSeed, 256);
+    TerrainWorld terrain = new(engine, productContent, config, frame, store, ui);
+    terrain.Start();
+    PlayerInputState inputState = new(engine);
+    PlayerController player = new(engine, terrain, frame, store, ui, cues, Vector2.Zero, inputState);
+    DayNightSky sky = new(engine, () => Vector3.Zero, () => terrain.ActiveSession);
+    WorldConditionsModule conditions = new(engine, store, terrain.SaveIdentity, sky, () => false, ui);
+    Holdings holdings = new(engine, store, terrain.SaveIdentity);
+    SurvivalModule survival = new(holdings, player, conditions, ui, () => 999d, () => default, () => "Clear");
+    DiscoveryModule discovery = new(engine, terrain, player, store, ui);
+    InventoryModule inventory = new(holdings, terrain.SaveIdentity.Seed, player, discovery, survival, ui, cues);
+    DungeonModule dungeons = new(engine, terrain, player, conditions, sky, ui);
+    BlockEntityIndex entities = new();
+    BlastModule blast = new(terrain, frame, entities, cues);
+    BuildModule build = new(terrain, entities, player.Occupies);
+    WorldBarriers barriers = new(engine.Spatial, () => player.Session, () => terrain.Session);
+
+    bool sledNear = true;
+    Vector3 playerFeet = new(0f, 10f, 0f);
+    WorldThingsModule worldThings = new(
+        engine,
+        store,
+        terrain.SaveIdentity,
+        holdings,
+        barriers,
+        frame,
+        (_, _) => 10d,
+        () => false,
+        onInventoryMutated: inventory.RefreshAfterExternalTransfer);
+
+    inventory.OnDropToWorld = (item, count) =>
+    {
+        worldThings.DropToGround(playerFeet, 0f, -Vector3.UnitZ, item, count);
+        return true;
+    };
+
+    PlayerActionModule actions = new(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame,
+        combat: null, engine: engine, store: store, saveIdentity: terrain.SaveIdentity);
+
+    WanderingPackScreen screen = new(
+        engine.Spatial,
+        () => player.Session,
+        holdings,
+        inventory,
+        actions,
+        worldThings,
+        isSledNear: () => sledNear,
+        playerWorldFeet: () => playerFeet);
+
+    terrain.Start();
+    player.Start();
+    conditions.Start();
+    survival.Start();
+    discovery.Start();
+    inventory.Start();
+    worldThings.Start();
+
+    string WritePackJson()
+    {
+        EngineUiValueBuilder builder = new();
+        screen.WritePack(builder);
+        return Encoding.UTF8.GetString(builder.Utf8);
+    }
+
+    string WriteHotbarJson()
+    {
+        EngineUiValueBuilder builder = new();
+        screen.WriteHotbar(builder);
+        return Encoding.UTF8.GetString(builder.Utf8);
+    }
+
+    try
+    {
+        // =========================================================================
+        // 1. Open Pack, Projection, & KeptPart revision caching
+        // =========================================================================
+        inventory.Grant("torch", 6);
+        inventory.Grant("ration", 4);
+        inventory.Grant("bandage", 3);
+        inventory.Grant("coat", 1);
+        inventory.Grant("hatchet", 1);
+        inventory.Grant("bowie", 1);
+
+        Check(screen.OpenPack() is null, "1.1 OpenPack succeeds");
+        Check(screen.IsOpen, "1.2 screen reports IsOpen");
+
+        string firstJson = WritePackJson();
+        Check(firstJson.Contains("Your pack", StringComparison.Ordinal), "1.3 PackPage writes own side title");
+        Check(firstJson.Contains("Sort pack", StringComparison.Ordinal), "1.4 PackPage writes Sort pack button");
+        Check(firstJson.Contains("Oilskin Greatcoat", StringComparison.Ordinal), "1.5 PackPage writes wearable coat");
+        Check(firstJson.Contains("Frontier Blade", StringComparison.Ordinal), "1.6 PackPage writes worn Frontier Blade in Gear");
+        Check(firstJson.Contains("Weapon Frontier Blade", StringComparison.Ordinal), "1.7 PackPage writes Wears stats summary");
+        Check(firstJson.Contains("Supplies", StringComparison.Ordinal) && firstJson.Contains("Light & Gear", StringComparison.Ordinal),
+            "1.8 PackPage writes category filters");
+
+        // Acknowledge revision 1 -> subsequent cursor step does NOT resend full sides!
+        screen.HandleInput([PackInput(new { act = "have", revision = 1 })]);
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Size1: 1, Size2: 0, Name: "go"));
+        string stepJson = WritePackJson();
+        Check(!stepJson.Contains("Your pack", StringComparison.Ordinal), "1.9 KeptPart omits sides on cursor step after revision ack");
+
+        // =========================================================================
+        // 2. Same-side drag/move, split-half, and Sort pack leaving hotbar 0..8 alone
+        // =========================================================================
+        // Move Torch from its slot onto slot 0 (hotbar 1) and Ration onto slot 15 (pack).
+        int torchSlot = inventory.Held().First(s => s.Item == ItemCatalog.Torch).Slot;
+        string torchKey = screen.Search.Mine.Places[torchSlot]!.Value.Lot.Key;
+        if (torchSlot != 0)
+        {
+            screen.HandleInput([
+                PackInput(new { act = "pick", own = true, place = torchSlot, key = torchKey }),
+                PackInput(new { act = "put", own = true, place = 0, key = screen.Search.Mine.Places[0]?.Lot.Key, carries = torchKey, dragged = true }),
+            ]);
+        }
+        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 6), "2.1 Drag moves Torch onto hotbar slot 0");
+
+        // Split half of Torch (6 -> 3) from slot 0 into empty pack slot 20
+        string torchKey0 = screen.Search.Mine.Places[0]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = 0, key = torchKey0, half = true }),
+            PackInput(new { act = "put", own = true, place = 20, key = (string?)null, carries = torchKey0, dragged = true }),
+        ]);
+        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 3), "2.2 Split-half leaves 3 Torch in slot 0");
+        Check(inventory.Held().Any(s => s.Slot == 20 && s.Item == ItemCatalog.Torch && s.Count == 3), "2.3 Split-half places 3 Torch in slot 20");
+
+        // Sort pack: must leave hotbar slot 0 (Torch x3) untouched and pack slots 9..35 sorted & compacted from slot 9!
+        screen.HandleInput([PackInput(new { act = "sort", own = true })]);
+        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 3), "2.4 Sort pack leaves hotbar slot 0 untouched");
+        Check(inventory.Held().Where(s => s.Slot >= InventorySlots.HotbarSlots).All(s => s.Slot < 20), "2.5 Sort pack compacts pack slots starting at slot 9");
+
+        // =========================================================================
+        // 3. 2x3 Worn Gear places + #11804 carry-capacity swap validation
+        // =========================================================================
+        int coatSlot = inventory.Held().First(s => s.Item == ItemCatalog.Coat).Slot;
+        string coatKey = screen.Search.Mine.Places[coatSlot]!.Value.Lot.Key;
+
+        // Invalid socket (Head) refuses Coat without equipping
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = coatSlot, key = coatKey }),
+            PackInput(new { act = "put", own = true, place = -1, worn = "head", key = (string?)null, carries = coatKey, dragged = true }),
+        ]);
+        Check(!holdings.Worn.ContainsKey(EquipmentSlot.Head) && !holdings.Worn.ContainsKey(EquipmentSlot.Body),
+            "3.1 Dragging Oilskin Greatcoat onto Head socket is refused");
+        Check(screen.Search.Carried is null, "3.2 Refused drag ends with nothing left in hand");
+
+        // Valid socket (Body) equips Oilskin Greatcoat and updates Armour / Warmth / Waterproof summary
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = coatSlot, key = coatKey }),
+            PackInput(new { act = "put", own = true, place = -1, worn = "body", key = (string?)null, carries = coatKey, dragged = true }),
+        ]);
+        Check(holdings.Worn.TryGetValue(EquipmentSlot.Body, out CatalogItem? wornBody) && wornBody == ItemCatalog.Coat,
+            "3.3 Dragging Oilskin Greatcoat onto Body socket equips it in Holdings.Worn");
+        Check(screen.Wears(screen.Search).Any(line => line.Contains("Armour 6", StringComparison.Ordinal)),
+            "3.4 Wears summary reflects equipped Armour 6");
+
+        // Drag Oilskin Greatcoat off Body directly to specific pack slot 25
+        string wornCoatKey = screen.Search.Mine.Worn.First(w => w.Place.Id.Value == "body").Line!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = -1, worn = "body", key = wornCoatKey }),
+            PackInput(new { act = "put", own = true, place = 25, key = (string?)null, carries = wornCoatKey, dragged = true }),
+        ]);
+        Check(!holdings.Worn.ContainsKey(EquipmentSlot.Body), "3.5 Dragging Coat off Body unequips it");
+        Check(inventory.Held().Any(s => s.Slot == 25 && s.Item == ItemCatalog.Coat), "3.6 Unequipped Coat lands in exact requested pack slot 25");
+
+        // #11804 carry-capacity edge: fill PackLoad to exact CarryLimit (120)
+        int neededLoad = (int)(ItemCatalog.CarryLimit - holdings.PackLoad);
+        inventory.Grant("cloth", neededLoad);
+        Check(holdings.PackLoad == ItemCatalog.CarryLimit, $"3.7 Pack filled to exact CarryLimit ({holdings.PackLoad}/{ItemCatalog.CarryLimit})");
+        screen.Update();
+
+        // At 120/120, taking off Frontier Blade (weight 2) to empty slot 28 must be REFUSED
+        string bladeKey = screen.Search.Mine.Worn.First(w => w.Place.Id.Value == "main-hand").Line!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = -1, worn = "main-hand", key = bladeKey }),
+            PackInput(new { act = "put", own = true, place = 28, key = (string?)null, carries = bladeKey, dragged = true }),
+        ]);
+        Check(holdings.Worn[EquipmentSlot.MainHand] == ItemCatalog.Blade, "3.8 Unequipping Blade at 120/120 carry limit is refused");
+        Check(screen.LastSaid.Contains("heavy", StringComparison.OrdinalIgnoreCase), $"3.9 Refusal explains pack is too heavy (got: '{screen.LastSaid}')");
+
+        // At 120/120, swapping Blade (weight 2) with Bowie Knife (weight 1) adds +1 net weight -> REFUSED
+        int bowieSlot = inventory.Held().First(s => s.Item == ItemCatalog.Bowie).Slot;
+        string bowieKey = screen.Search.Mine.Places[bowieSlot]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = bowieSlot, key = bowieKey }),
+            PackInput(new { act = "put", own = true, place = -1, worn = "main-hand", key = bladeKey, carries = bowieKey, dragged = true }),
+        ]);
+        Check(holdings.Worn[EquipmentSlot.MainHand] == ItemCatalog.Blade, "3.10 Swapping weight-2 Blade for weight-1 Bowie at 120/120 is refused");
+
+        // At 120/120, swapping Blade (weight 2) with Hatchet (weight 2) has net weight delta 0 -> ALLOWED!
+        int hatchetSlot = inventory.Held().First(s => s.Item == ItemCatalog.Hatchet).Slot;
+        string hatchetKey = screen.Search.Mine.Places[hatchetSlot]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = hatchetSlot, key = hatchetKey }),
+            PackInput(new { act = "put", own = true, place = -1, worn = "main-hand", key = bladeKey, carries = hatchetKey, dragged = true }),
+        ]);
+        Check(holdings.Worn[EquipmentSlot.MainHand] == ItemCatalog.Hatchet, "3.11 Weight-neutral swap (Blade <-> Hatchet) succeeds at 120/120");
+        Check(inventory.Held().Any(s => s.Slot == hatchetSlot && s.Item == ItemCatalog.Blade), "3.12 Previous Blade stows into Hatchet's former slot");
+
+        // Drop filler cloth so pack has headroom again
+        int clothSlot = inventory.Held().First(s => s.Item == ItemCatalog.Cloth).Slot;
+        inventory.Drop(clothSlot, neededLoad, ItemCatalog.Cloth.Id);
+        screen.Update();
+
+        // =========================================================================
+        // 4. Category PackFilter cycling (fades non-matching without moving)
+        // =========================================================================
+        Check(screen.Search.Filter == -1, "4.1 Filter starts at All (-1)");
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "filter", Count: 1));
+        Check(screen.Search.Filter == 0, "4.2 Filter cycles to Supplies (0)");
+        int rationSlot = inventory.Held().First(s => s.Item == ItemCatalog.Ration).Slot;
+        Check(!screen.Search.Fades(screen.Search.Mine.Places[rationSlot]!.Value.Lot), "4.3 Ration is NOT faded under Supplies");
+        Check(screen.Search.Fades(screen.Search.Mine.Places[0]!.Value.Lot), "4.4 Torch IS faded under Supplies");
+        screen.HandleInput([PackInput(new { act = "filter", filter = -1 })]);
+        Check(screen.Search.Filter == -1, "4.5 Clicking Everything resets filter to -1");
+
+        // =========================================================================
+        // 5. Two-sided Sled Cargo + World Cache / Placed Chest / Ground Bag transfers
+        // =========================================================================
+        holdings.Stow(ItemCatalog.Ration, 2);
+        Check(screen.OpenSled() is null, "5.1 OpenSled opens two-sided Sled view");
+        Check(screen.OpenContainerId == WanderingPackScreen.SledThingId, "5.2 OpenContainerId reports sled");
+        Check(screen.Search.Open.Places.Count > 0, "5.3 Sled side lists stowed Ration");
+
+        // Drag 2 Ration from Sled directly into pack slot 29
+        string sledRationKey = screen.Search.Open.Places[0]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = false, place = 0, key = sledRationKey }),
+            PackInput(new { act = "put", own = true, place = 29, key = (string?)null, carries = sledRationKey, dragged = true }),
+        ]);
+        Check(inventory.Held().Any(s => s.Slot == 29 && s.Item == ItemCatalog.Ration && s.Count == 2),
+            "5.4 Dragging from Sled onto pack slot 29 lands Ration in slot 29");
+        Check(holdings.OnSled(ItemCatalog.Ration) == 0, "5.5 Sled Ration count decremented to 0");
+
+        // Drag 1 Torch from Pack slot 0 onto Sled
+        string packTorchKey = screen.Search.Mine.Places[0]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = 0, key = packTorchKey }),
+            PackInput(new { act = "put", own = false, place = -1, key = (string?)null, carries = packTorchKey, dragged = true }),
+        ]);
+        Check(holdings.OnSled(ItemCatalog.Torch) == 3, "5.6 Dragging Torch from Pack to Sled stows all 3");
+
+        // Moving away from Sled closes the open side while keeping Pack open
+        sledNear = false;
+        screen.Update();
+        Check(screen.IsOpen && screen.OpenContainerId is null, "5.7 Walking away from Sled closes Sled side while keeping Pack open");
+        sledNear = true;
+
+        // Drop a Ground Bag via Pack Drop verb, then open that Ground Bag in two-sided Pack and take everything -> bag disappears!
+        int bagsBefore = worldThings.GroundBagCount;
+        int bandageSlot = inventory.Held().First(s => s.Item == ItemCatalog.Bandage).Slot;
+        string bandageKey = screen.Search.Mine.Places[bandageSlot]!.Value.Lot.Key;
+        screen.HandleInput([PackInput(new { act = "choose", own = true, place = bandageSlot, key = bandageKey })]);
+        int dropIdx = Enumerable.Range(0, screen.Search.Offered.Count).FirstOrDefault(i => screen.Search.Offered[i].Verb == WanderingPackScreen.DropVerb, -1);
+        if (dropIdx < 0)
+            throw new InvalidOperationException($"DropVerb not offered! OnOwn={screen.Search.OnOwn} Chosen={screen.Search.Chosen} BandageSlot={bandageSlot} LastSaid='{screen.LastSaid}' Offered=[{string.Join(", ", screen.Search.Offered.Select(u => $"{u.Verb.Name}:{u.Words}:{u.WhyNot}"))}]");
+        string dropWords = screen.Search.Says(dropIdx);
+        screen.HandleInput([PackInput(new { act = "use", own = true, place = bandageSlot, key = bandageKey, verb = "drop", words = dropWords, press = 101L })]);
+        Check(worldThings.GroundBagCount >= bagsBefore + 1 || worldThings.ContainerCount > 0, "5.8 Pack Drop creates/merges a real Ground Bag in WorldThingsModule");
+
+        // Open the ground bag directly and take its contents through two-sided Search
+        string bagId = worldThings.BuildSnapshot().Containers.First(c => c.Kind == WorldContainerKind.GroundBag && c.Items.Any(i => i.ItemCode == ItemCatalog.Bandage.Code)).Id;
+        Check(screen.OpenWorldContainer(bagId) is null, "5.9 OpenWorldContainer opens ground bag on left side");
+        Check(screen.OpenContainerId == bagId, "5.10 OpenContainerId reports ground bag id");
+        // Putting items into a read-only ground bag must be refused
+        int rationSlotNow = inventory.Held().First(s => s.Item == ItemCatalog.Ration).Slot;
+        string rationKeyNow = screen.Search.Mine.Places[rationSlotNow]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = rationSlotNow, key = rationKeyNow }),
+            PackInput(new { act = "put", own = false, place = 0, key = screen.Search.Open.Places[0]!.Value.Lot.Key, carries = rationKeyNow, dragged = true }),
+        ]);
+        Check(inventory.Held().Any(s => s.Slot == rationSlotNow && s.Item == ItemCatalog.Ration), "5.11 Putting items into read-only ground bag is refused");
+
+        // Take Bandage back from Ground Bag -> succeeds
+        int bagBandagePlace = Enumerable.Range(0, screen.Search.Open.Places.Count)
+            .First(i => screen.Search.Open.Places[i]?.Lot.Item == ItemCatalog.Bandage.DefinitionId);
+        string bagBandageKey = screen.Search.Open.Places[bagBandagePlace]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = false, place = bagBandagePlace, key = bagBandageKey }),
+            PackInput(new { act = "put", own = true, place = 27, key = (string?)null, carries = bagBandageKey, dragged = true }),
+        ]);
+        Check(inventory.Held().Any(s => s.Slot == 27 && s.Item == ItemCatalog.Bandage && s.Count == 3),
+            "5.12 Dragging Bandage back from Ground Bag puts it into pack slot 27");
+
+        // Placed Chest (TakesIn = true): put Ration in and verify chest holds it
+        BlockEntityIndex chestEntities = new();
+        chestEntities.Place(BlockEntityKind.Container, new TerrainVoxelAddress(1, 10, 1));
+        worldThings.SyncBuiltStructures(null, chestEntities);
+        string chestId = WorldThingsModule.PlacedContainerId(new TerrainVoxelAddress(1, 10, 1));
+        Check(screen.OpenWorldContainer(chestId) is null, "5.13 OpenWorldContainer opens PlacedContainer chest");
+        int rationSlotChest = inventory.Held().First(s => s.Item == ItemCatalog.Ration).Slot;
+        string rationKeyChest = screen.Search.Mine.Places[rationSlotChest]!.Value.Lot.Key;
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = rationSlotChest, key = rationKeyChest }),
+            PackInput(new { act = "put", own = false, place = -1, key = (string?)null, carries = rationKeyChest, dragged = true }),
+        ]);
+        Check(worldThings.TryGetContainerInfo(chestId, out var chestInfo) && chestInfo.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 2),
+            "5.14 Dragging Ration into PlacedContainer chest stores it persistently");
+        screen.CloseOpenSide();
+
+        // =========================================================================
+        // 6. Hotbar Arranging + HotbarPage (drag pack -> hotbar, bind action, swap, empty)
+        // =========================================================================
+        string hotbarJson = WriteHotbarJson();
+        Check(hotbarJson.Contains("Hotbar", StringComparison.Ordinal), "6.1 HotbarPage writes Hotbar row while Pack is open");
+
+        // Drag Bandage (slot 27) onto Hotbar place 4 (slot 3) via worlds.pack pick + worlds.hotbar put
+        string bandageKey27 = screen.Search.Mine.Places[27]!.Value.Lot.Key;
+        string? slot4BeforeBandage = screen.Arranging.KeyOf(0, 4);
+        screen.HandleInput([
+            PackInput(new { act = "pick", own = true, place = 27, key = bandageKey27 }),
+            HotbarInput(new { act = "put", row = 0, place = 4, key = slot4BeforeBandage, carries = bandageKey27 }),
+        ]);
+        Check(inventory.Held().Any(s => s.Slot == 3 && s.Item == ItemCatalog.Bandage && s.Count == 3),
+            "6.2 Dragging Bandage from Pack slot 27 onto Hotbar 4 moves it into hotbar slot 3");
+
+        // Bind Action: Rest onto Hotbar place 5 (slot 4, currently holding Frontier Blade -> auto-relocates Blade to pack >= 9!)
+        Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "arrange-bind", Other: "action:rest")) is null,
+            "6.3 arrange-bind puts Rest request in hand");
+        Check(screen.IsArrangingHotbar, "6.4 Arranging is open with Rest in hand");
+        string restKey = screen.Arranging.Carried!.Key;
+        string? slot5BeforeRest = screen.Arranging.KeyOf(0, 5);
+        screen.HandleInput([HotbarInput(new { act = "put", row = 0, place = 5, key = slot5BeforeRest, carries = restKey })]);
+        Check(actions.SnapshotExplicitBindings().TryGetValue(4, out Asked boundRest) && boundRest.Do == "rest",
+            "6.5 Dropping Rest onto Hotbar 5 persists explicit binding in PlayerActionModule");
+        Check(inventory.Held().Any(s => s.Slot >= InventorySlots.HotbarSlots && s.Item == ItemCatalog.Blade),
+            "6.5b Dropping Rest onto occupied Hotbar 5 relocates Frontier Blade into a free pack slot (>= 9)");
+
+        // Swap Hotbar place 4 (Bandage item) with Hotbar place 5 (Rest action) via HotbarPage pick + put
+        string slot4Key = screen.Arranging.KeyOf(0, 4)!;
+        string slot5Key = screen.Arranging.KeyOf(0, 5)!;
+        screen.HandleInput([
+            HotbarInput(new { act = "pick", row = 0, place = 4, key = slot4Key }),
+            HotbarInput(new { act = "put", row = 0, place = 5, key = slot5Key, carries = slot4Key }),
+        ]);
+        Check(inventory.Held().Any(s => s.Slot == 4 && s.Item == ItemCatalog.Bandage),
+            "6.6 Swapping Hotbar 4 (item) and Hotbar 5 (action) moves Bandage into slot 4");
+        Check(actions.SnapshotExplicitBindings().TryGetValue(3, out Asked swappedRest) && swappedRest.Do == "rest",
+            "6.7 Swapping Hotbar 4 (item) and Hotbar 5 (action) moves Rest binding into slot 3");
+
+        // Empty Hotbar place 5 (Bandage) -> moves Bandage off the hotbar into a free pack slot >= 9!
+        string slot5AfterSwap = screen.Arranging.KeyOf(0, 5)!;
+        screen.HandleInput([HotbarInput(new { act = "empty", row = 0, place = 5, key = slot5AfterSwap })]);
+        Check(!inventory.Held().Any(s => s.Slot == 4), "6.8 Emptying Hotbar 5 vacates hotbar slot 4");
+        Check(inventory.Held().Any(s => s.Slot >= InventorySlots.HotbarSlots && s.Item == ItemCatalog.Bandage),
+            "6.9 Emptied Bandage moves cleanly into a free pack slot (>= 9)");
+        screen.HandleInput([HotbarInput(new { act = "close" })]);
+
+        // =========================================================================
+        // 7. Stale-target protection (#12779) on PackPage and HotbarPage
+        // =========================================================================
+        int testSlot = inventory.Held().First(s => s.Item == ItemCatalog.Bandage).Slot;
+        string staleBandageKey = screen.Search.Mine.Places[testSlot]!.Value.Lot.Key;
+        // Mutate slot behind the UI's back: remove Bandage and grant Meat into the same slot
+        inventory.Drop(testSlot, 3, ItemCatalog.Bandage.Id);
+        inventory.Grant("meat", 2);
+        int meatSlot = inventory.Held().First(s => s.Item == ItemCatalog.Meat).Slot;
+        if (meatSlot != testSlot) inventory.Move(meatSlot, testSlot, 0, ItemCatalog.Meat.Id);
+        screen.Update();
+
+        // Attempting to pick or drop using the stale Bandage key must REFUSE without touching Meat!
+        screen.HandleInput([PackInput(new { act = "pick", own = true, place = testSlot, key = staleBandageKey })]);
+        Check(screen.Search.Carried is null, "7.1 Stale key pick is refused without picking up Meat (#12779)");
+        Check(inventory.Held().Any(s => s.Slot == testSlot && s.Item == ItemCatalog.Meat && s.Count == 2),
+            "7.2 Meat in mutated slot remains untouched after stale pick");
+
+        // Stale key on HotbarPage empty refuses without clearing Rest binding on slot 3
+        screen.HandleInput([HotbarInput(new { act = "empty", row = 0, place = 4, key = "stale-key" })]);
+        Check(actions.SnapshotExplicitBindings().TryGetValue(3, out Asked stillRest) && stillRest.Do == "rest",
+            "7.3 Stale key empty on HotbarPage leaves Rest binding untouched (#12779)");
+    }
+    finally
+    {
+        screen.Dispose();
+        actions.Dispose();
+        worldThings.Dispose();
+        inventory.Dispose();
+        player.Dispose();
+        terrain.Dispose();
+        sky.Dispose();
+        ui.Dispose();
+        store.Dispose();
+        inputState.Dispose();
+    }
+});
+}
+finally
+{
+    try { Directory.Delete(tempRoot, recursive: true); } catch { }
+}
+
+Console.WriteLine($"PackScreen checks: {checks - failures}/{checks} passed");
+return failures == 0 ? 0 : 1;

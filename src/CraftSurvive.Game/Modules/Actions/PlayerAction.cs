@@ -44,6 +44,9 @@ internal enum PlayerActionKind
 
     /// <summary>Draw or put away the equipped weapon from the Command Radial (controller path for <c>KeyV</c>, #12728).</summary>
     ReadyWeapon,
+
+    /// <summary>Keyboard/controller navigation and container-side switches for shared <c>WanderingPackScreen</c> (#13110).</summary>
+    PackNav,
 }
 
 /// <summary>Which actions build (#9811 review): they are taken only while the player is building.</summary>
@@ -134,6 +137,12 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
                 Name: NamedToken(root, "equipSlot")),
             "talk" => new(PlayerActionKind.Talk),
             "ready-weapon" => new(PlayerActionKind.ReadyWeapon),
+            "pack-nav" => new(PlayerActionKind.PackNav,
+                Size1: root.TryGetProperty("dx", out _) ? Size(root, "dx", -1, 1) : 0,
+                Size2: root.TryGetProperty("dy", out _) ? Size(root, "dy", -1, 1) : 0,
+                Name: NamedToken(root, "op"),
+                Count: root.TryGetProperty("count", out _) ? Size(root, "count", -MaximumMoveCount, MaximumMoveCount) : 0,
+                Other: root.TryGetProperty("arg", out _) ? BindIdOptional(root, "arg") : string.Empty),
             "move" => new(PlayerActionKind.Move, Size(root, "from", 0, InventorySlots.Count - 1), Size(root, "to", 0, InventorySlots.Count - 1),
                 Name: NamedOptional(root, "item"),
                 Count: root.TryGetProperty("count", out _) ? Size(root, "count", 0, MaximumMoveCount) : 0),
@@ -197,7 +206,7 @@ internal readonly record struct PlayerAction(PlayerActionKind Kind, int Size1 = 
         string text = value.GetString() ?? string.Empty;
         if (text.Length == 0) return string.Empty;
         if (text.Length > MaximumBindIdLength
-            || !text.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-' || c == '_' || c == ' '))
+            || !text.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-' || c == '_' || c == ' ' || c == ':'))
         {
             throw new FormatException($"\"{name}\" must be a short lower-case binding identifier.");
         }

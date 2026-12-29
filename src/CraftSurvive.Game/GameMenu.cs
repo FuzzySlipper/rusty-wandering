@@ -164,9 +164,16 @@ public sealed partial class CraftSurviveProduct
         PublishMenu();
     }
 
-    /// <summary>Requests a Player Menu screen (pack/character/fieldcraft/journal) from locked gameplay (#12646 R12646-7).</summary>
+    /// <summary>Requests a Player Menu screen (pack/character/fieldcraft/journal/sled) from locked gameplay (#12646 R12646-7, #13110).</summary>
     private void RequestScreenOpen(string tab)
     {
+        if (worldBuilt)
+        {
+            if (string.Equals(tab, "sled", StringComparison.Ordinal))
+                packScreen.OpenSled();
+            else if (string.Equals(tab, "pack", StringComparison.Ordinal) && !packScreen.IsOpen)
+                packScreen.OpenPack();
+        }
         screenOpenSequence++;
         screenOpenTarget = tab;
         if (worldBuilt) player.ClearInput();

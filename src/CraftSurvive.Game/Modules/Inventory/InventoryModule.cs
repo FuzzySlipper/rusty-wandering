@@ -480,6 +480,196 @@ internal sealed class InventoryModule : IProductModule
     }
 
     /// <summary>
+    /// Sorts pack slots from <paramref name="fromSlot"/> onward (defaulting to <see cref="InventorySlots.HotbarSlots"/>
+    /// so hotbar slots 0..8 are left alone, #13110): merges partial stacks up to <see cref="CatalogItem.MaxStack"/>
+    /// and orders by category then catalogue code in one atomic inventory edit.
+    /// </summary>
+    internal string SortPack(int fromSlot = InventorySlots.HotbarSlots)
+    {
+        int start = Math.Clamp(fromSlot, 0, InventorySlots.Count);
+        IReadOnlyList<SlotContents> held = Held();
+        List<SlotContents> sorted = [];
+        foreach (SlotContents slot in held)
+        {
+            if (slot.Slot < start) sorted.Add(slot);
+        }
+
+        List<SlotContents> tail = [];
+        Dictionary<CatalogItem, int> totals = [];
+        foreach (SlotContents slot in held)
+        {
+            if (slot.Slot < start || slot.Count <= 0) continue;
+            totals[slot.Item] = totals.TryGetValue(slot.Item, out int existing) ? existing + slot.Count : slot.Count;
+        }
+
+        int cursor = start;
+        foreach (KeyValuePair<CatalogItem, int> entry in totals.OrderBy(kv => SortCategoryOrder(kv.Key.Use)).ThenBy(kv => kv.Key.Code))
+        {
+            int left = entry.Value;
+            int max = (int)entry.Key.MaxStack;
+            while (left > 0 && cursor < InventorySlots.Count)
+            {
+                int amount = Math.Min(left, max);
+                tail.Add(new SlotContents(cursor++, entry.Key, amount));
+                left -= amount;
+            }
+        }
+
+        sorted.AddRange(tail);
+        if (CommitPackLayout(sorted, "sorted pack") is string failed)
+            return Refuse($"sort refused: {failed}");
+        return last;
+    }
+
+    /// <summary>
+    /// Atomically commits a full 36-slot pack arrangement (e.g. from <see cref="WanderingPackScreen"/> same-side
+    /// arrange, hotbar swap, or sort, #13110). Verifies total item counts match <see cref="Holdings.Held"/> before
+    /// touching the container so no item can be created or lost.
+    /// </summary>
+    internal string? CommitPackLayout(IReadOnlyList<SlotContents> layout, string outcome)
+    {
+        Dictionary<CatalogItem, int> expected = [];
+        foreach (SlotContents slot in Held())
+        {
+            if (slot.Count <= 0) continue;
+            expected[slot.Item] = expected.TryGetValue(slot.Item, out int c) ? c + slot.Count : slot.Count;
+        }
+
+        Dictionary<CatalogItem, int> incoming = [];
+        HashSet<int> seenSlots = [];
+        foreach (SlotContents slot in layout)
+        {
+            if (slot.Count <= 0) continue;
+            if (!InventorySlots.IsSlot(slot.Slot) || !seenSlots.Add(slot.Slot) || (ulong)slot.Count > slot.Item.MaxStack)
+                return "invalid pack slot layout";
+            incoming[slot.Item] = incoming.TryGetValue(slot.Item, out int c) ? c + slot.Count : slot.Count;
+        }
+
+        if (expected.Count != incoming.Count || expected.Any(kv => !incoming.TryGetValue(kv.Key, out int got) || got != kv.Value))
+            return "pack contents changed";
+
+        string? failed = holdings.Change(edit =>
+        {
+            edit.Empty(holdings.Pack);
+            foreach (SlotContents slot in layout)
+            {
+                if (slot.Count <= 0) continue;
+                holdings.Give(edit, new SlotChange(slot.Slot, slot.Item, slot.Count));
+            }
+            return null;
+        });
+        if (failed is not null)
+            return failed;
+
+        last = outcome;
+        Publish();
+        return null;
+    }
+
+    /// <summary>
+    /// Moves up to <paramref name="count"/> from a specific pack slot onto the sled (#13110), saving atomically.
+    /// </summary>
+    internal string TransferSlotToSled(int fromSlot, CatalogItem item, int count, out int moved)
+    {
+        moved = 0;
+        if (!InventorySlots.IsSlot(fromSlot) || count <= 0)
+            return "Choose something to stow.";
+
+        SlotContents? source = Held().FirstOrDefault(c => c.Slot == fromSlot && c.Item == item) is { Count: > 0 } found ? found : null;
+        if (source is not SlotContents existing)
+            return "It isn't there any more.";
+
+        int room = Math.Max(0, ItemCatalog.SledLimit - holdings.SledLoad);
+        int wanted = Math.Min(count, existing.Count);
+        int amount = Math.Min(wanted, room);
+        if (amount <= 0)
+            return "The sled is full.";
+
+        string? failed = holdings.Change(edit =>
+        {
+            holdings.Take(edit, new SlotChange(fromSlot, item, amount));
+            edit.Add(holdings.Sled, item.DefinitionId, (ulong)amount, WhenFull.RefuseAll);
+            return null;
+        });
+        if (failed is not null)
+            return "The sled is full.";
+
+        moved = amount;
+        last = $"stowed {moved} {item.Id}";
+        Publish();
+        SaveNow();
+        string name = item.Name.ToLowerInvariant();
+        return moved < wanted
+            ? $"Stowed {moved} of {wanted} {name} on the sled; the sled is full."
+            : $"Stowed {moved} {name} on the sled.";
+    }
+
+    /// <summary>
+    /// Moves up to <paramref name="count"/> from the sled into <paramref name="targetSlot"/> (or auto-fills when -1, #13110).
+    /// </summary>
+    internal string TransferFromSledToSlot(CatalogItem item, int count, int targetSlot, out int moved)
+    {
+        moved = 0;
+        if (count <= 0)
+            return "Choose something to take.";
+
+        int available = holdings.OnSled(item);
+        int wanted = Math.Min(count, available);
+        if (wanted <= 0)
+            return "It isn't there any more.";
+
+        ulong carryRoom = holdings.PackLoad >= ItemCatalog.CarryLimit ? 0UL : (ItemCatalog.CarryLimit - holdings.PackLoad) / Math.Max(1UL, item.CarryCost);
+        int byWeight = (int)Math.Min((ulong)wanted, carryRoom);
+        if (byWeight <= 0)
+            return "The pack is full.";
+
+        if (InventorySlots.IsSlot(targetSlot))
+        {
+            SlotContents? existing = Held().FirstOrDefault(c => c.Slot == targetSlot) is { Count: > 0 } found ? found : null;
+            int slotRoom = existing is null
+                ? (int)item.MaxStack
+                : existing.Value.Item == item ? Math.Max(0, (int)item.MaxStack - existing.Value.Count) : 0;
+            int amount = Math.Min(byWeight, slotRoom);
+            if (amount <= 0)
+                return existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.";
+
+            string? failed = holdings.Change(edit =>
+            {
+                edit.Use(holdings.Sled, item.DefinitionId, (ulong)amount);
+                holdings.Give(edit, new SlotChange(targetSlot, item, amount));
+                return null;
+            });
+            if (failed is not null)
+                return "The pack is full.";
+
+            moved = amount;
+        }
+        else
+        {
+            moved = holdings.Unstow(item, wanted, ReservedHotbarSlots?.Invoke());
+            if (moved <= 0)
+                return "The pack is full.";
+        }
+
+        last = $"took {moved} {item.Id}";
+        Publish();
+        SaveNow();
+        string name = item.Name.ToLowerInvariant();
+        return moved < wanted
+            ? $"Took {moved} of {wanted} {name} from the sled; the pack is full."
+            : $"Took {moved} {name} from the sled.";
+    }
+
+    private static int SortCategoryOrder(ItemUse use) => use switch
+    {
+        ItemUse.Equipment => 0,
+        ItemUse.Food => 1,
+        ItemUse.Healing => 2,
+        ItemUse.Light => 3,
+        _ => 4,
+    };
+
+    /// <summary>
     /// Equips the wearable item in <paramref name="slot"/> into its matching <see cref="EquipmentSlot"/> (#11804).
     /// When <paramref name="targetSlot"/> is provided (e.g. drag-to-socket), validates that the item fits that socket.
     /// Swaps any previously equipped item cleanly back into the pack as one atomic inventory edit.

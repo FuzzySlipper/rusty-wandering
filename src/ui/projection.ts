@@ -1,4 +1,6 @@
 import type { Values } from './hud.js';
+import type { HotbarFacts } from './worlds/worlds-hotbar.js';
+import type { PackFacts } from './worlds/worlds-pack.js';
 
 export type StatusSeverity = 'positive' | 'neutral' | 'warn' | 'danger' | 'arcane' | 'cold' | 'wet';
 
@@ -460,4 +462,18 @@ export function readProjectedBindableEntries(values: Values): readonly Projected
     out.push({ kind, id, label });
   }
   return out;
+}
+
+/** Validates the shared Rusty Worlds `worldsPack` projection (`RustyWorlds.Presentation.PackPage`, #13110). */
+export function readProjectedWorldsPack(values: Values): PackFacts | null {
+  const raw = values['worldsPack'];
+  if (!isRecord(raw) || typeof raw['revision'] !== 'number') return null;
+  return raw as unknown as PackFacts;
+}
+
+/** Validates the shared Rusty Worlds `worldsHotbar` projection (`RustyWorlds.Presentation.HotbarPage`, #13110). */
+export function readProjectedWorldsHotbar(values: Values): HotbarFacts | null {
+  const raw = values['worldsHotbar'];
+  if (!isRecord(raw) || typeof raw['revision'] !== 'number') return null;
+  return raw as unknown as HotbarFacts;
 }

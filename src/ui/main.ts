@@ -231,7 +231,16 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       if (liveBindings.matchesButton(RADIAL_ACTIONS, button) && commandRadial.isOpen()) {
         return commandRadial.consumeToggleButton();
       }
+      if (!confirm.open() && !selectList.isOpen() && !isOptionsOpen() && !world.hasEvent() && !commandRadial.isOpen() && !castingRing.isOpen()) {
+        if (screens.handlePackButton(button)) return true;
+      }
       return false;
+    },
+    captureKey: (event) => {
+      if (loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent() || commandRadial.isOpen() || castingRing.isOpen()) {
+        return false;
+      }
+      return screens.handlePackKey(event);
     },
     onButton: (button) => {
       if (confirm.open() || selectList.isOpen() || isOptionsOpen()) return;

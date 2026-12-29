@@ -89,6 +89,9 @@ internal sealed class Holdings
     /// <summary>Underlying pack container shared with <see cref="RustyWorlds.Handling.HoldsThings"/> and <see cref="RustyWorlds.Handling.PackUses"/> (#12730).</summary>
     internal Container Pack => pack;
 
+    /// <summary>Underlying sled cargo container shared with <see cref="InventoryModule"/> and <see cref="WanderingPackScreen"/> (#13110).</summary>
+    internal Container Sled => sled;
+
     /// <summary>What the pack holds, in slot order.</summary>
     internal IReadOnlyList<SlotContents> Held() => Slots(store.View(pack.Owner));
 

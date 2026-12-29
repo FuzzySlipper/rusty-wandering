@@ -372,6 +372,8 @@ public sealed partial class CraftSurviveProduct
         ReleaseTowns();
         townPresence?.AfterAppearanceSnapshot();
         DisposeTowns();
+        packScreen?.Close();
+        packScreen?.Dispose();
         foreach (IProductModule module in gameplay.Reverse()) module.Dispose();
         sled.Save();
         sled.Dispose();

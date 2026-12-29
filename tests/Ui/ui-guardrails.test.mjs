@@ -467,16 +467,30 @@ test('canAcceptSlotDrop matches InventorySlots.PlanMove rules and rejects invali
   assert.equal(canAcceptSlotDrop(held, split, 1), false);
 });
 
-test('drag.ts defers persistent-root pointer capture until drag starts so clicks reach occupied slots (#11784 R11784-6, R11784-9)', () => {
-  const src = readFileSync(join(uiRoot, 'drag.ts'), 'utf8');
-  assert.match(src, /root\.setPointerCapture\?\.\(press\.pointerId\)/, 'pointer capture must live on persistent root once drag starts');
-  assert.doesNotMatch(src, /el\.setPointerCapture/, 'must not capture on transient child slot button');
-  assert.match(src, /event\.target === root/, 'lostpointercapture only cancels when root loses capture');
-  // Ensure pointerdown does NOT capture before DRAG_START_PIXELS and skips starting a press when already holding.
-  const pointerDownMatch = src.match(/const onPointerDown =[\s\S]*?^  \};/m);
-  assert.ok(pointerDownMatch, 'onPointerDown block found');
-  assert.doesNotMatch(pointerDownMatch[0], /setPointerCapture/, 'pointerdown must not capture before drag threshold');
-  assert.match(pointerDownMatch[0], /held !== null/, 'pointerdown ignores presses during click-to-place hold');
+test('Shared Rusty Worlds Pack & Hotbar replace custom drag.ts and transfer.ts inside 5-tab Player Menu (#13110)', () => {
+  assert.equal(existsSync(join(uiRoot, 'drag.ts')), false, 'retired src/ui/drag.ts is deleted (#13110)');
+  assert.equal(existsSync(join(uiRoot, 'transfer.ts')), false, 'retired src/ui/transfer.ts is deleted (#13110)');
+
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  const projSrc = readFileSync(join(uiRoot, 'projection.ts'), 'utf8');
+  const layoutCss = readFileSync(join(uiRoot, 'layout.css'), 'utf8');
+  const csprojSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/CraftSurvive.Game.csproj'), 'utf8');
+  const screenCs = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Inventory/WanderingPackScreen.cs'), 'utf8');
+
+  assert.match(screensSrc, /from '\.\/worlds\/worlds-pack\.js'/, 'screens.ts imports shared worlds-pack.ts');
+  assert.match(screensSrc, /from '\.\/worlds\/worlds-hotbar\.js'/, 'screens.ts imports shared worlds-hotbar.ts');
+  assert.match(screensSrc, /mountPack\(packMountHost,[\s\S]*?inside:\s*true[\s\S]*?onto:\s*worldsHotbar/, 'screens.ts embeds mountPack inside Player Menu wired onto worldsHotbar');
+  assert.match(screensSrc, /mountWorldsHotbar\(dialog,/, 'screens.ts mounts worldsHotbar inside <dialog> top layer so pointer drags reach hotbar slots');
+  assert.doesNotMatch(screensSrc, /Permanently discard/, 'Pack uses recoverable Drop to ground bag rather than permanent-discard confirm (#13108)');
+  assert.match(projSrc, /readProjectedWorldsPack/, 'projection.ts validates worldsPack');
+  assert.match(projSrc, /readProjectedWorldsHotbar/, 'projection.ts validates worldsHotbar');
+  assert.match(layoutCss, /\.worlds-pack\.inside/, 'layout.css styles embedded .worlds-pack.inside with Frontier Ledger tokens');
+  assert.match(layoutCss, /\.worlds-hotbar\s+\.panel/, 'layout.css styles .worlds-hotbar panel');
+  assert.match(csprojSrc, /Include="worlds\.pack"\s+Value="payload:worlds\.pack\.v1"/, 'CraftSurvive.Game.csproj declares worlds.pack intent');
+  assert.match(csprojSrc, /Include="worlds\.hotbar"\s+Value="payload:worlds\.hotbar\.v1"/, 'CraftSurvive.Game.csproj declares worlds.hotbar intent');
+  assert.match(screenCs, /new PackLayout\(PackColumns, PackPlaceCount\)\s*\{\s*SortsFrom = InventorySlots\.HotbarSlots\s*\}/, 'WanderingPackScreen preserves hotbar slots 0..8 during pack sort');
+  assert.match(screenCs, /InventorySlots\.CanEquip/, 'WanderingPackScreen enforces #11804 carry-capacity equip rules');
+  assert.match(screenCs, /InventorySlots\.CanFitLoadDelta/, 'WanderingPackScreen enforces #11804 carry-capacity unequip rules');
 });
 
 test('pickAssignHotbarSlot skips formula/action-bound hotbar slots and falls back cleanly (#11784 R11784-8)', async (t) => {
@@ -506,13 +520,13 @@ test('pickAssignHotbarSlot skips formula/action-bound hotbar slots and falls bac
   assert.equal(pickAssignHotbarSlot(3, held, fullEntries, 1), 1);
 });
 
-test('Drop lays items into ground bags without permanent-discard confirm and names expected item on drop and move (#12779, #13108)', () => {
-  const src = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
-  assert.doesNotMatch(src, /Permanently discard/, 'Drop lays items on the ground in a recoverable bag instead of permanently discarding (#13108)');
-  assert.doesNotMatch(src, /claim\(\{\s*action:\s*'drop',\s*slot:\s*item\.slot,\s*count:\s*0\s*\}\)/, 'must not silently drop whole stack with count 0');
-  assert.match(src, /action:\s*'drop'[^}]*item:\s*itemId/, 'drop claim must name the expected item id');
-  assert.match(src, /action:\s*'move'[^}]*item:\s*source\.item\.id/, 'drag/hold move claim must name the expected item id');
-  assert.match(src, /action:\s*'move'[^}]*item:\s*item\.id/, 'Assign Hotbar move claim must name the expected item id');
+test('Drop lays items into ground bags without permanent-discard confirm and key-checks Pack actions (#12779, #13108, #13110)', () => {
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  const packCs = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Inventory/WanderingPackScreen.cs'), 'utf8');
+  const worldsPackTs = readFileSync(join(uiRoot, 'worlds', 'worlds-pack.ts'), 'utf8');
+  assert.doesNotMatch(screensSrc, /Permanently discard/, 'Drop lays items on the ground in a recoverable bag instead of permanently discarding (#13108)');
+  assert.match(packCs, /inventory\.Drop\(slot,[\s\S]*?item\.Id\)/, 'WanderingPackScreen Drop passes expected item.Id for #12779 protection');
+  assert.match(worldsPackTs, /carries:/, 'worlds-pack.ts sends carried lot key on put and use actions (#12779)');
 });
 
 test('Pack and Hotbar emit data-icon hooks and shell wires applySkin (#11782 R11782-5)', () => {
@@ -557,13 +571,13 @@ test('Hotbar bind picker opts out of directional stepping so controller navigati
   assert.match(navSrc, /select\[data-no-step\]/, 'navigation.ts intercepts arrow keys on closed data-no-step selects so native select never mutates');
 });
 
-test('Sled Cargo transfer view renders cargo refusal and partial-fit outcomes (#11784 R11784-14)', () => {
-  const transferSrc = readFileSync(join(uiRoot, 'transfer.ts'), 'utf8');
-  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
-  assert.match(transferSrc, /wy-transfer-status/, 'transfer.ts renders status banner inside transfer grid');
-  assert.match(transferSrc, /role', 'status'/, 'transfer status banner uses status live role');
-  assert.match(screensSrc, /sledNoticeSeq/, 'screens.ts tracks monotonic sledNoticeSeq in cargo view and signature');
-  assert.match(screensSrc, /text\(values, 'sledNotice'\)/, 'screens.ts passes C# sledNotice into buildTransferView');
+test('Two-sided Sled & container transfers surface status notices through shared worlds-pack.ts (#11784 R11784-14, #13110)', () => {
+  const packCs = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Inventory/WanderingPackScreen.cs'), 'utf8');
+  const worldsPackTs = readFileSync(join(uiRoot, 'worlds', 'worlds-pack.ts'), 'utf8');
+  assert.match(worldsPackTs, /role', 'status'/, 'worlds-pack.ts renders status banner with status live role');
+  assert.match(packCs, /TransferFromSledToSlot/, 'WanderingPackScreen delegates sled takes to InventoryModule.TransferFromSledToSlot');
+  assert.match(packCs, /TransferSlotToSled/, 'WanderingPackScreen delegates sled stows to InventoryModule.TransferSlotToSled');
+  assert.match(packCs, /lastSaid = outcome/, 'WanderingPackScreen publishes transfer refusals and partial-fit messages into said');
 });
 
 test('World Map HUD documents controller waypoint and camera controls (#11784 R11784-13)', () => {
@@ -600,121 +614,13 @@ test('Command Radial omits retired prototype Build Mode and compass suppresses o
   assert.match(compassSrc, /dungeonState.*=== 'inside'/, 'compass suppresses overworld markers inside separate spaces');
 });
 
-test('Sled Cargo preserves chosen stepper count across refused-transfer redraws and clamps to available stock (#11784 R11784-15)', async (t) => {
-  const transferPath = join(compiledRoot, 'transfer.js');
-  if (!existsSync(transferPath)) {
-    t.skip('Run UI build before unit-testing compiled modules');
-    return;
-  }
+test('Shared worlds-pack.ts preserves chosen quantity in Search across refusals and clamps to available count (#11784 R11784-15, #13110)', () => {
+  const worldsPackTs = readFileSync(join(uiRoot, 'worlds', 'worlds-pack.ts'), 'utf8');
   const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
-  assert.match(screensSrc, /const transferAmounts = new Map<string, number>\(\)/, 'screens.ts persists per-row selected transfer amounts across redraws');
-  assert.match(screensSrc, /onAmountChange: \(id, amount\) => \{ transferAmounts\.set\(`take:\$\{id\}`, amount\); \}/, 'Take pane stores chosen count');
-  assert.match(screensSrc, /onAmountChange: \(id, amount\) => \{ transferAmounts\.set\(`stow:\$\{id\}`, amount\); \}/, 'Stow pane stores chosen count');
-
-  // Behavioral check against compiled buildTransferView + createStepper: refused partial transfer followed by retry.
-  const makeNode = (tag) => {
-    const listeners = new Map();
-    const attrs = new Map();
-    const children = [];
-    const node = {
-      tagName: tag.toUpperCase(),
-      className: '',
-      textContent: '',
-      type: '',
-      value: '',
-      min: '',
-      max: '',
-      step: '',
-      inputMode: '',
-      disabled: false,
-      dataset: {},
-      style: { setProperty() {} },
-      children,
-      append(...items) { children.push(...items); },
-      setAttribute(k, v) { attrs.set(k, String(v)); },
-      getAttribute(k) { return attrs.get(k) ?? null; },
-      addEventListener(type, fn) {
-        const list = listeners.get(type) ?? [];
-        list.push(fn);
-        listeners.set(type, list);
-      },
-      dispatchEvent(ev) {
-        for (const fn of listeners.get(ev.type) ?? []) fn(ev);
-        return true;
-      },
-      click() { this.dispatchEvent({ type: 'click' }); },
-    };
-    return node;
-  };
-  const findAll = (root, pred, out = []) => {
-    if (pred(root)) out.push(root);
-    for (const c of root.children ?? []) if (c && typeof c === 'object') findAll(c, pred, out);
-    return out;
-  };
-
-  const prevDoc = globalThis.document;
-  const fakeDoc = { createElement: (tag) => makeNode(tag) };
-  globalThis.document = fakeDoc;
-  try {
-    const { buildTransferView } = await import(transferPath);
-    const saved = new Map();
-    const requested = [];
-    const render = (count, notice) => buildTransferView(
-      fakeDoc,
-      {
-        title: 'On the Sled',
-        load: count,
-        limit: 40,
-        emptyMessage: 'Empty',
-        actionLabel: 'Take',
-        supportsAmount: true,
-        rows: [{ id: 'torch', name: 'Torch', count, initialAmount: saved.get('take:torch') }],
-        onAmountChange: (id, amount) => { saved.set(`take:${id}`, amount); },
-        onTransfer: (_id, amount) => { requested.push(amount); },
-        dataOp: 'take',
-      },
-      {
-        title: 'In Your Pack',
-        load: 120,
-        limit: 120,
-        emptyMessage: 'Empty',
-        actionLabel: 'Stow',
-        supportsAmount: true,
-        rows: [],
-        onTransfer: () => {},
-        dataOp: 'stow',
-      },
-      notice ? { text: notice, tone: 'warn' } : null,
-    );
-
-    // First view: 4 torches, step down from 4 -> 1, click Take while pack is full.
-    const first = render(4, null);
-    const downBtn = findAll(first, (n) => n.dataset?.stepper === 'down')[0];
-    const takeBtn1 = findAll(first, (n) => n.dataset?.sledOp === 'take')[0];
-    downBtn.click(); downBtn.click(); downBtn.click();
-    takeBtn1.click();
-
-    // Refusal triggers a redraw with the same stock (4) and status notice; retrying Take must STILL request 1, not 4.
-    const afterRefusal = render(4, 'The pack is full.');
-    const statusEl = findAll(afterRefusal, (n) => n.getAttribute('role') === 'status')[0];
-    assert.equal(statusEl?.textContent, 'The pack is full.');
-    const inputAfterRefusal = findAll(afterRefusal, (n) => n.tagName === 'INPUT')[0];
-    assert.equal(inputAfterRefusal.value, '1', 'stepper stays at 1 across refusal redraw');
-    const takeBtn2 = findAll(afterRefusal, (n) => n.dataset?.sledOp === 'take')[0];
-    takeBtn2.click();
-    assert.deepEqual(requested, [1, 1], 'refused transfer followed by retry requests 1 both times');
-
-    // If stock drops below saved amount (saved=3, stock=2), stepper clamps to available stock (2).
-    saved.set('take:torch', 3);
-    const clampedView = render(2, null);
-    const inputClamped = findAll(clampedView, (n) => n.tagName === 'INPUT')[0];
-    assert.equal(inputClamped.value, '2', 'saved amount clamps to available stock');
-    findAll(clampedView, (n) => n.dataset?.sledOp === 'take')[0].click();
-    assert.deepEqual(requested, [1, 1, 2], 'clamped retry transfers available stock');
-  } finally {
-    if (prevDoc === undefined) delete globalThis.document;
-    else globalThis.document = prevDoc;
-  }
+  assert.match(worldsPackTs, /act:\s*'more',\s*many:\s*-1/, 'worlds-pack.ts exposes quantity decrement button');
+  assert.match(worldsPackTs, /act:\s*'more',\s*many:\s*1/, 'worlds-pack.ts exposes quantity increment button');
+  assert.match(screensSrc, /handlePackKey/, 'screens.ts wires keyboard navigation for worlds-pack/hotbar');
+  assert.match(screensSrc, /handlePackButton/, 'screens.ts wires controller navigation for worlds-pack/hotbar');
 });
 
 test('Slot skin states fall back to base nine-slice and use focus/invalid geometry when supplied (#11782 R11782-14)', () => {

@@ -340,6 +340,8 @@ internal sealed class ProductUiPublisher : IDisposable
     private SledUiFacts? sled;
     private ChemistryUiFacts? chemistry;
     private ThingsPromptSnapshot? thingsPrompt;
+    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsPackWriter;
+    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsHotbarWriter;
 
     // Monotonic C#-owned outcome log merged across actions, edit refusals, survival harm, and discoveries (#11785).
     private const int MaximumOutcomeLog = 6;
@@ -408,8 +410,16 @@ internal sealed class ProductUiPublisher : IDisposable
     internal void ResetWorld()
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
-        chemistry = null; thingsPrompt = null;
+        chemistry = null; thingsPrompt = null; worldsPackWriter = null; worldsHotbarWriter = null;
         ResetOutcomes();
+    }
+
+    internal void BindWorldsPack(
+        Func<Rusty.Engine.UiValueBuilder, uint>? packWriter,
+        Func<Rusty.Engine.UiValueBuilder, uint>? hotbarWriter)
+    {
+        worldsPackWriter = packWriter;
+        worldsHotbarWriter = hotbarWriter;
     }
 
     internal void PublishThingsPrompt(ThingsPromptSnapshot? prompt)
@@ -559,7 +569,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, menu, town,
-                chemistry, outcomeLog, thingsPrompt)));
+                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter)));
     }
 
     public void Dispose()

@@ -11,12 +11,13 @@ green path and the conventions from `../rusty-dagger`, fitted to Wandering Years
 `hotbar.ts` — top compass strip with no minimap, mixed-slot hotbar + mode cue, smooth vitals + status
 effect badges, unified contextual prompt, reading-pace outcome feed), the controller-friendly **Command
 Radial** (`command-radial.ts`, `X` / pad `Select`), the unified tabbed **RPG Player Menu** (`screens.ts`:
-Pack & Gear with Item Action Bar, pointer + keyboard/controller `drag.ts`, and two-pane Sled/Container
-`transfer.ts`; Character & Status sheet `character.ts`; split-pane Fieldcraft `fieldcraft.ts`; paper
-Journal & Local Map `map.ts`), the provisional casting ring (`radial.ts`, reachable from the Command
-Radial's Field Tools submenu), town conversations (`town.ts`), the 3D world map HUD (`world.ts`), the
-modal loading screen (`loading.ts`), the Title screen (`title.ts`), and the Engine standard options
-menu (`@rusty-engine/options-menu` + `@rusty-engine/screen-navigation`, `#12646`). It obeys Servo
+Pack & Gear embedding Rusty Worlds' shared `worlds-pack.ts` + `worlds-hotbar.ts` with 2×3 worn places,
+filters, load bars, two-sided Sled/container transfers, and drag/keyboard/controller hotbar arrangement;
+Character & Status sheet `character.ts`; split-pane Fieldcraft `fieldcraft.ts`; paper Journal & Local Map
+`map.ts`), the provisional casting ring (`radial.ts`, reachable from the Command Radial's Field Tools
+submenu), town conversations (`town.ts`), the 3D world map HUD (`world.ts`), the modal loading screen
+(`loading.ts`), the Title screen (`title.ts`), and the Engine standard options menu
+(`@rusty-engine/options-menu` + `@rusty-engine/screen-navigation`, `#12646`). It obeys Servo
 window rules and is verified in `rusty dev --output window` at 1920×1080 or larger.
 
 **Diagnostic UI** (`developer.ts`, `actions.ts`, `casting.ts`, `hud.ts`, backed by Rusty Worlds' shared

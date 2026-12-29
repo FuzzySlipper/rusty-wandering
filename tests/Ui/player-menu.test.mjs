@@ -105,7 +105,17 @@ function createDomEnv() {
         if (matchesSimple(el, inner)) return false;
         return base.trim() ? matchesSimple(el, base.trim()) : true;
       }
-      if (s.includes(' ')) return false;
+      if (s.includes(' ')) {
+        const parts = s.split(/\s+/).filter(Boolean);
+        if (!matchesSimple(el, parts[parts.length - 1])) return false;
+        let cur = el.parentElement;
+        for (let i = parts.length - 2; i >= 0; i--) {
+          while (cur && !matchesSimple(cur, parts[i])) cur = cur.parentElement;
+          if (!cur) return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      }
       let rest = s;
       const tagMatch = rest.match(/^[a-zA-Z0-9_-]+/);
       if (tagMatch) {
@@ -335,6 +345,7 @@ function createDomEnv() {
     Element: FakeElement,
     HTMLElement: FakeElement,
     MutationObserver: FakeMutationObserver,
+    performance: { now: () => performance.now() },
     setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
     clearTimeout: (id) => globalThis.clearTimeout(id),
     getComputedStyle: fakeGetComputedStyle,
@@ -353,9 +364,12 @@ function createDomEnv() {
     },
   };
 
+  let pointTarget = null;
   const doc = {
     defaultView: win,
     get activeElement() { return activeElement; },
+    setPointTarget(el) { pointTarget = el; },
+    elementFromPoint() { return pointTarget; },
     createElement(tag) {
       const lower = tag.toLowerCase();
       if (lower === 'button') return new FakeHTMLButtonElement(tag, doc);
@@ -451,7 +465,7 @@ function createFakePorts(initialValue) {
   };
 }
 
-test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRules split/move, Action Bar, and Sled partial transfer (#11784 R11784-4, R11784-5, R11784-7, R11784-16)', async (t) => {
+test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar inside 5-tab Player Menu with mouse, keyboard, and controller controls (#11784, #12826, #13110)', async (t) => {
   const screensPath = join(compiledRoot, 'screens.js');
   const navPath = join(compiledRoot, 'navigation.js');
   const confirmPath = join(compiledRoot, 'confirm.js');
@@ -466,6 +480,87 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
     const { mountNavigation } = await import(navPath);
     const { mountConfirm } = await import(confirmPath);
 
+    const makeWorldsPack = (overrides = {}) => ({
+      revision: 1,
+      sides: {
+        open: null,
+        own: {
+          title: 'Your pack',
+          holds: '9 / 120',
+          load: { has: 9, most: 120 },
+          columns: 9,
+          hasPlaces: true,
+          sort: 'Sort pack',
+          places: [
+            { key: 'slot.0:torch', text: 'Torch', picture: '', count: 4, about: 'Light · load 4', faded: false },
+            { key: 'slot.1:ration', text: 'Ration', picture: '', count: 2, about: 'Food +40 · load 2', faded: false },
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            { key: 'slot.9:bandage', text: 'Bandage', picture: '', count: 3, about: 'Heals +8 · load 3', faded: false },
+            { key: 'u10:coat', text: 'Oilskin Greatcoat', picture: '', count: 0, about: 'Armour +6 · Warmth +25%', faded: false },
+          ],
+          marks: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', ''],
+          whyNot: [],
+        },
+        worn: {
+          places: [
+            { id: 'head', name: 'Head', column: 0, row: 0, holds: null },
+            { id: 'body', name: 'Body', column: 1, row: 0, holds: null },
+            { id: 'hands', name: 'Hands', column: 0, row: 1, holds: null },
+            { id: 'feet', name: 'Feet', column: 1, row: 1, holds: null },
+            { id: 'main-hand', name: 'Main hand', column: 0, row: 2, holds: { key: 'w4:blade', text: 'Frontier Blade', picture: '', count: 0, about: 'Weapon', faded: false } },
+            { id: 'off-hand', name: 'Off hand', column: 1, row: 2, holds: null },
+          ],
+          lines: ['Armour 0', 'Warmth 0%', 'Waterproof 0%', 'Weapon Frontier Blade'],
+          whyNot: [],
+        },
+      },
+      onOwn: true,
+      chosen: 9,
+      chosenWorn: -1,
+      many: 3,
+      carried: null,
+      uses: [
+        { verb: 'bandage', words: 'Apply Bandage', whyNot: '', minded: false },
+        { verb: 'drop', words: 'Drop 3', whyNot: '', minded: false },
+      ],
+      doing: 0,
+      filters: ['Supplies', 'Light & Gear', 'Materials'],
+      filter: -1,
+      said: '',
+      keys: 'Arrows / click: move · Space / drag: pick up',
+      ...overrides,
+    });
+
+    const makeWorldsHotbar = (overrides = {}) => ({
+      open: false,
+      revision: 1,
+      lies: {
+        rows: [
+          {
+            name: 'Hotbar',
+            places: [
+              { label: '1', key: 'slot.0:torch', text: 'Torch ×4', picture: '', carried: false, whyNot: '', becomes: '' },
+              { label: '2', key: 'slot.1:ration', text: 'Ration ×2', picture: '', carried: false, whyNot: '', becomes: '' },
+              { label: '3', key: 'formula:composed', text: 'Composed', picture: '', carried: false, whyNot: '', becomes: '' },
+              { label: '4', key: null, text: '', picture: '', carried: false, whyNot: '', becomes: '' },
+            ],
+          },
+        ],
+        carried: null,
+      },
+      row: 0,
+      place: 1,
+      said: '',
+      keys: '',
+      ...overrides,
+    });
+
     const baseState = {
       menuPaused: 0,
       menuQuit: 1,
@@ -477,32 +572,16 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       packLoad: 9,
       packLimit: 120,
       packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|bandage|Bandage|3|healing;10|coat|Oilskin Greatcoat|1|equipment',
-      hotbarEntries: [
-        { slot: 0, kind: 'item', id: 'torch', label: 'Torch', count: 4, use: 'light', usable: true },
-        { slot: 1, kind: 'item', id: 'ration', label: 'Ration', count: 2, use: 'food', usable: true },
-        { slot: 2, kind: 'formula', id: 'composed', label: 'Composed', count: 0, use: 'formula', usable: true },
+      bindableHotbarEntries: [
+        { kind: 'formula', id: 'composed', label: 'Formula: Composed' },
+        { kind: 'action', id: 'rest', label: 'Action: Rest' },
       ],
-      slotDropRules: {
-        '0': { move: [1, 2, 3, 4], split: [2, 3, 4], equipSlot: '' },
-        '1': { move: [0, 2, 3, 4], split: [2, 3, 4], equipSlot: '' },
-        '9': { move: [0, 1, 2, 3], split: [2, 3], equipSlot: '' },
-        '10': { move: [0, 1, 2, 3, 11], split: [], equipSlot: 'body' },
-      },
-      equipment: [
-        { slotId: 'head', label: 'Head', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
-        { slotId: 'body', label: 'Body', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
-        { slotId: 'hands', label: 'Hands', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
-        { slotId: 'feet', label: 'Feet', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
-        { slotId: 'main-hand', label: 'Main hand', equipped: true, itemId: 'blade', itemName: 'Frontier Blade', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: 'blade', summary: 'Balanced cutting steel.', unequipTargets: [2, 3, 11] },
-        { slotId: 'off-hand', label: 'Off hand', equipped: false, itemId: '', itemName: '', armour: 0, guardBonus: 0, warmth: 0, waterproof: 0, weaponId: '', summary: '', unequipTargets: [] },
-      ],
-      equipmentSummary: { armour: 6, guardBonus: 2, warmth: 25, waterproof: 30, weapon: 'Frontier Blade' },
       sledNear: 1,
       sledLoad: 4,
-      sledLimit: 40,
+      sledLimit: 400,
       sledCargo: 'torch|Torch|4',
-      sledNotice: '',
-      sledNoticeSeq: 0,
+      worldsPack: makeWorldsPack(),
+      worldsHotbar: makeWorldsHotbar(),
     };
 
     const ports = createFakePorts(baseState);
@@ -522,6 +601,8 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       },
     }, {
       onPlayEscape: () => screens.pause(),
+      captureButton: (btn) => !confirm.open() && screens.handlePackButton(btn),
+      captureKey: (ev) => !confirm.open() && screens.handlePackKey(ev),
     });
     nav.register({ name: 'confirm', root: confirm.dialog, layer: 100, isOpen: confirm.open, back: confirm.cancel });
     nav.register({
@@ -536,35 +617,45 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
     });
 
     try {
-      // 1. Unified Pause & Tab Cycle (R11784-4, R11784-16): menuPaused=1 opens the SAME dialog on System (narrow)
+      // 1. Unified Pause & 5-Tab Cycle (R11784-4, R11784-16): menuPaused=1 opens unified dialog on System (narrow)
       ports.pushProjection({ ...baseState, menuPaused: 1 });
       assert.equal(screens.isOpen(), true, 'menuPaused=1 opens unified Player Menu dialog');
       assert.equal(screens.dialog.dataset.size, 'narrow', 'System main menu uses narrow size');
       assert.equal(screens.dialog.querySelector('#wy-screen-title').textContent, 'Paused');
 
-      // Step forward with controller RB (button-5): System -> Pack & Gear (wide) -> Character (wide) -> Fieldcraft (wide) -> Journal & Map (full) -> System (narrow)
+      // Step forward with controller RB (button-5): System -> Pack & Gear (wide)
+      ports.claims.length = 0;
       ports.emitControllerButton('button-5');
       assert.equal(screens.dialog.dataset.size, 'wide', 'Pack & Gear uses wide size');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true');
+      assert.ok(screens.dialog.querySelector('.worlds-pack.inside'), 'Pack tab embeds shared worlds-pack.inside (#13110)');
+      assert.ok(screens.dialog.querySelector('.worlds-hotbar'), 'Pack tab mounts shared worlds-hotbar inside <dialog> top layer (#13110)');
+      assert.ok(ports.claims.some((c) => c.intent === 'worlds.pack' && c.data.act === 'have' && c.data.revision === 1), 'worlds-pack acknowledges sides revision via KeptPart');
 
-      // While STILL paused (menuPaused=1), Pack actions (e.g. Assign Hotbar) stay interactive and emit C# move intents (#11784 R11784-22)
-      screens.dialog.querySelector('[data-slot="9"]').click();
-      const pausedAssignBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Assign Hotbar');
-      assert.ok(pausedAssignBtn, 'Assign Hotbar is available while paused');
-      pausedAssignBtn.click();
-      const pausedMove = ports.claims.find((c) => c.data.action === 'move');
-      assert.deepEqual(pausedMove?.data, { action: 'move', from: 9, to: 3, item: 'bandage' }, 'Assign Hotbar emits move intent naming item while paused');
+      // Subsequent update with sides: null keeps rendered places and worn gear intact (KeptPart delta contract)
+      ports.pushProjection({ ...baseState, menuPaused: 1, worldsPack: makeWorldsPack({ sides: null, chosen: 10 }) });
+      const packPlacesAfterDelta = screens.dialog.querySelectorAll('.worlds-pack .side.own .place');
+      assert.equal(packPlacesAfterDelta.length, 11, 'KeptPart retains own pack places when sides is null');
+      assert.equal(packPlacesAfterDelta[10].classList.contains('chosen'), true, 'chosen highlight moves without resending sides');
+      const wornPlaces = screens.dialog.querySelectorAll('.worlds-pack .side.gear .place');
+      assert.equal(wornPlaces.length, 6, '2x3 Worn Gear renders all 6 equipment places');
+      assert.ok(screens.dialog.querySelector('.worlds-pack .beside').textContent.includes('Weapon Frontier Blade'), 'Worn Gear beside lines display live totals');
+
+      // Controller navigation on Pack tab (while still paused) routes cleanly to pack-nav without leaving Pack
       ports.claims.length = 0;
+      ports.emitControllerButton('button-15'); // D-pad Right
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: 1, dy: 0 });
+      ports.emitControllerButton('button-3'); // Y -> filter
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'filter', count: 1 });
+      ports.emitControllerButton('button-10'); // L3 -> sort
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'sort' });
+      ports.emitControllerButton('button-11'); // R3 -> send to hotbar
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'to-hotbar' });
 
-      // Bound non-item hotbar slots (formula/action/technique) disable Activate while paused so world actions stay gated (#11784 R11784-23)
-      screens.dialog.querySelector('[data-slot="2"]').click();
-      const pausedActivateBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Activate');
-      assert.ok(pausedActivateBtn, 'Activate button renders for bound formula slot');
-      assert.equal(pausedActivateBtn.disabled, true, 'Activate is disabled while paused');
-      assert.match(pausedActivateBtn.dataset.tooltip ?? '', /Resume play/i, 'Disabled Activate explains why');
-
+      // Step through Character -> Fieldcraft -> Journal (full) -> System (narrow)
       ports.emitControllerButton('button-5');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="character"]').getAttribute('aria-selected'), 'true');
+      assert.ok(ports.claims.some((c) => c.intent === 'worlds.pack' && c.data.act === 'close'), 'leaving Pack tab asks worlds-pack to close');
       ports.emitControllerButton('button-5');
       assert.equal(screens.dialog.querySelector('[data-screen-tab="fieldcraft"]').getAttribute('aria-selected'), 'true');
       ports.emitControllerButton('button-5');
@@ -588,13 +679,11 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true', 'Pack tab stays active while frozen');
       assert.deepEqual(ports.claims.at(-1)?.data, { action: 'menu-resume', stopOnly: true }, 'first Escape while passing emits stopOnly menu-resume claim (R12826-1)');
 
-      // Start (button-9 / screens.close() from main.ts) while menuPassing=1 also freezes without closing
       ports.claims.length = 0;
       screens.close();
       assert.equal(screens.isOpen(), true, 'Start while menuPassing=1 keeps paused Pack dialog open (R12826-1)');
       assert.deepEqual(ports.claims.at(-1)?.data, { action: 'menu-resume', stopOnly: true }, 'Start while passing emits stopOnly menu-resume claim (R12826-1)');
 
-      // Product publishes menuPassing=0 (frozen in pause) -> Pack stays open, and next Back/Escape closes and resumes!
       ports.pushProjection({ ...baseState, menuPaused: 1, menuPassing: 0 });
       assert.equal(screens.isOpen(), true, 'Pack stays open after PlayTime.Stop publishes menuPassing=0');
       ports.claims.length = 0;
@@ -606,155 +695,108 @@ test('Mounted unified Player Menu drives Pause/System tab cycle, C# slotDropRule
       ports.pushProjection({ ...baseState, menuPaused: 0, menuPassing: 0 });
       ports.claims.length = 0;
 
-      // 2. Pack Split-half driven by C# slotDropRules (R11784-5): invalid drop refused without ending placement; valid drop emits move
+      // 2. Live Pack tab: filters, sort, Drop without permanent-discard confirm, and Rule 3 Back-releases-carried-first (#13110)
       screens.open('pack');
-      const slotBtn = (idx) => screens.dialog.querySelector(`[data-slot="${idx}"]`);
-      // Once unpaused (menuPaused=0), bound formula slot Activate is enabled and claims use (#11784 R11784-23)
-      slotBtn(2).click();
-      const unpausedActivateBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Activate');
-      assert.equal(unpausedActivateBtn?.disabled, false, 'Activate is enabled when unpaused');
-      unpausedActivateBtn.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'use', slot: 2 }, 'Unpaused Activate emits itemless slot use');
-      slotBtn(0).click();
-      ports.claims.length = 0;
-      const splitBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.includes('Split half'));
-      assert.ok(splitBtn, 'Split half action is shown for multi-count Torch stack');
-      splitBtn.click();
-
-      assert.equal(slotBtn(0).classList.contains('is-drop-invalid'), true, 'source slot 0 is invalid');
-      assert.equal(slotBtn(1).classList.contains('is-drop-invalid'), true, 'different-item slot 1 is invalid per C# slotDropRules.split');
-      assert.equal(slotBtn(2).classList.contains('is-drop-valid'), true, 'empty slot 2 is valid per C# slotDropRules.split');
-
-      // Clicking invalid slot 1 must NOT send a move intent and must keep placement active
-      slotBtn(1).click();
-      assert.equal(ports.claims.length, 0, 'refused split target emits no move intent');
-      assert.equal(slotBtn(2).classList.contains('is-drop-valid'), true, 'placement stays active after invalid target');
-
-      // Clicking valid slot 2 completes the split move with exact count=2 and expected item id
-      slotBtn(2).click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 0, to: 2, count: 2, item: 'torch' });
+      ports.pushProjection(baseState);
       ports.claims.length = 0;
 
-      // 3. Action Bar: Assign Hotbar skips occupied slots 0/1 and formula-bound slot 2 -> picks slot 3
-      slotBtn(9).click();
-      const assignBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Assign Hotbar');
-      assert.ok(assignBtn, 'Assign Hotbar action appears for pack slot 9');
-      assignBtn.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'move', from: 9, to: 3, item: 'bandage' });
+      // Filter button emits worlds.pack { act: 'filter', filter: 0 }
+      const suppliesFilter = screens.dialog.querySelectorAll('.worlds-pack .filter').find((el) => el.textContent === 'Supplies');
+      assert.ok(suppliesFilter, 'Supplies category filter button renders');
+      suppliesFilter.click();
+      assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.pack', data: { act: 'filter', filter: 0 } });
+
+      // Sort pack button emits worlds.pack { act: 'sort', own: true }
+      const sortBtn = screens.dialog.querySelector('.worlds-pack .side.own .sort');
+      assert.equal(sortBtn.textContent, 'Sort pack');
+      sortBtn.click();
+      assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.pack', data: { act: 'sort', own: true } });
+
+      // Drop use button emits worlds.pack { act: 'use', verb: 'drop', key: 'slot.9:bandage', ... } with NO confirm modal (#12779, #13108)
       ports.claims.length = 0;
+      const dropUseBtn = screens.dialog.querySelectorAll('.worlds-pack .use').find((el) => el.textContent === 'Drop 3');
+      assert.ok(dropUseBtn, 'Drop 3 button renders in worlds-pack uses');
+      dropUseBtn.click();
+      assert.equal(confirm.open(), false, 'Drop never opens a permanent-discard confirm dialog (#13108)');
+      const dropClaim = ports.claims.at(-1);
+      assert.equal(dropClaim?.intent, 'worlds.pack');
+      assert.equal(dropClaim?.data.act, 'use');
+      assert.equal(dropClaim?.data.verb, 'drop');
+      assert.equal(dropClaim?.data.key, 'slot.9:bandage');
 
-      // Equipment sockets, C# slotDropRules.equipSlot pick-up-and-place, Action Bar Equip & Unequip (#11804)
-      const bodySocket = () => screens.dialog.querySelector('[data-equip-slot="body"]');
-      const headSocket = () => screens.dialog.querySelector('[data-equip-slot="head"]');
-      const mainHandSocket = () => screens.dialog.querySelector('[data-equip-slot="main-hand"]');
-      assert.equal(mainHandSocket().dataset.itemId, 'blade', 'Main hand socket renders equipped Frontier Blade');
-      assert.equal(bodySocket().dataset.itemId, undefined, 'Body socket starts empty');
-
-      // Select wearable Oilskin Greatcoat (slot 10) -> Action Bar Equip emits equip intent
-      slotBtn(10).click();
-      const equipBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Equip');
-      assert.ok(equipBtn, 'Equip button appears for wearable Oilskin Greatcoat');
-      equipBtn.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'equip', slot: 10 });
-      ports.claims.length = 0;
-
-      // Pick-up-and-place coat -> ONLY body socket is valid per C# slotDropRules.equipSlot; dropping sends target:'body'
-      slotBtn(10).click();
-      const moveCoatBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move');
-      moveCoatBtn.click();
-      assert.equal(bodySocket().classList.contains('is-drop-valid'), true, 'Body socket is valid drop target for Oilskin Greatcoat');
-      assert.equal(headSocket().classList.contains('is-drop-invalid'), true, 'Head socket is invalid drop target for Oilskin Greatcoat');
-      bodySocket().click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'equip', slot: 10, target: 'body' });
-      ports.claims.length = 0;
-
-      // Click occupied Main hand socket -> Action Bar shows Unequip & Move to slot
-      mainHandSocket().click();
-      const unequipBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Unequip');
-      assert.ok(unequipBtn, 'Unequip button appears when selecting occupied Main hand socket');
-      unequipBtn.click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'unequip', equipSlot: 'main-hand' });
-      ports.claims.length = 0;
-
-      // Pick-up-and-place from Main hand socket to empty pack slot 11 -> sends targeted unequip
-      mainHandSocket().click();
-      const moveOutBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move to slot');
-      assert.ok(moveOutBtn, 'Move to slot button appears for equipped gear');
-      moveOutBtn.click();
-      assert.equal(slotBtn(11).classList.contains('is-drop-valid'), true, 'Empty pack slot 11 in C# unequipTargets accepts unequipped gear');
-      assert.equal(slotBtn(9).classList.contains('is-drop-invalid'), true, 'Incompatible occupied slot 9 refuses unequipped Main hand');
-      slotBtn(11).click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'unequip', equipSlot: 'main-hand', slot: 11 });
-      ports.claims.length = 0;
-
-      // At carry limit (C# projects unequipTargets: []), empty pack slots are NOT highlighted as valid (#11804 R11804-1)
+      // Rule 3: while carrying a stack, Back/Escape emits let-go and keeps Player Menu OPEN
       ports.pushProjection({
         ...baseState,
-        packLoad: 120,
-        equipment: baseState.equipment.map((e) => e.slotId === 'main-hand' ? { ...e, unequipTargets: [] } : e),
+        worldsPack: makeWorldsPack({ carried: { own: true, key: 'slot.9:bandage', words: 'Bandage' } }),
       });
-      mainHandSocket().click();
-      screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move to slot').click();
-      assert.equal(slotBtn(11).classList.contains('is-drop-valid'), false, 'Empty pack slot 11 is NOT marked valid when C# unequipTargets is empty at carry limit');
-      assert.equal(slotBtn(11).classList.contains('is-drop-invalid'), true, 'Empty pack slot 11 is marked invalid at carry limit');
-      screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Cancel move').click();
+      ports.claims.length = 0;
+      screens.close();
+      assert.equal(screens.isOpen(), true, 'Back while carrying keeps Pack open (docs/screens.md Rule 3)');
+      assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.pack', data: { act: 'let-go' } });
+
+      // 3. Dragging from worlds-pack onto worlds-hotbar drops via onto.drop -> worlds.hotbar { act: 'put', ... }
       ports.pushProjection(baseState);
       ports.claims.length = 0;
-
-      // Action Bar: Drop lays items into a ground bag without permanent-discard confirmation while naming expected item (#12779, #13108)
-      slotBtn(9).click();
-      const dropOneBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Drop 1');
-      assert.ok(dropOneBtn, 'Drop 1 button is present for stack > 1 (#13108)');
-      dropOneBtn.click();
-      assert.equal(confirm.open(), false, 'Drop does not open a permanent-discard confirmation modal (#13108)');
+      const packBandage = screens.dialog.querySelectorAll('.worlds-pack .side.own .place')[9];
+      const hotbarSlot4 = screens.dialog.querySelectorAll('.worlds-hotbar .place')[3];
+      packBandage.dispatchEvent(new env.FakeEvent('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 10, bubbles: true, cancelable: true }));
+      env.doc.setPointTarget(hotbarSlot4);
+      packBandage.dispatchEvent(new env.FakeEvent('pointermove', { button: 0, buttons: 1, pointerId: 1, clientX: 40, clientY: 200, bubbles: true, cancelable: true }));
+      packBandage.dispatchEvent(new env.FakeEvent('pointerup', { button: 0, buttons: 0, pointerId: 1, clientX: 40, clientY: 200, bubbles: true, cancelable: true }));
+      assert.ok(ports.claims.some((c) => c.intent === 'worlds.pack' && c.data.act === 'pick' && c.data.place === 9), 'drag start asks worlds.pack to pick slot 9');
       assert.deepEqual(
-        ports.claims.at(-1)?.data,
-        { action: 'drop', slot: 9, count: 1, item: 'bandage' },
-        'Drop 1 sends the expected item id so stale-slot drops refuse cleanly (#12779)',
+        ports.claims.at(-1),
+        { intent: 'worlds.hotbar', data: { act: 'put', row: 0, place: 4, key: null, carries: 'slot.9:bandage' } },
+        'dropping onto worlds-hotbar emits worlds.hotbar put with carried key',
       );
-      ports.claims.length = 0;
 
-      const dropBtn = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Drop all'));
-      assert.ok(dropBtn, 'Drop all button is present for stack > 1 (#13108)');
-      dropBtn.click();
-      assert.equal(confirm.open(), false, 'Drop all does not open a permanent-discard confirmation modal (#13108)');
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'drop', slot: 9, count: 3, item: 'bandage' });
+      // 4. Bind dropdown & Sled Cargo two-sided toggle
       ports.claims.length = 0;
-      ports.pushProjection(baseState);
+      const bindSelect = screens.dialog.querySelector('.wy-bind-select');
+      assert.ok(bindSelect && !bindSelect.hidden, 'Bind formula/action select renders in Pack toolbar');
+      bindSelect.value = 'formula:composed';
+      bindSelect.dispatchEvent(new env.FakeEvent('change', { bubbles: true }));
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'arrange-bind', arg: 'formula:composed' });
 
-      // Stale move protection (#12779): picking up Bandage in slot 9, mutating slot 9 to Ration in flight,
-      // and placing onto slot 3 still names the originally held item id ('bandage') so C# refuses it cleanly.
-      slotBtn(9).click();
-      screens.dialog.querySelectorAll('button').find((b) => b.textContent === 'Move').click();
+      ports.claims.length = 0;
+      const sledToggle = screens.dialog.querySelector('[data-pack-action="toggle-sled"]');
+      assert.ok(sledToggle && !sledToggle.hidden, 'Sled Cargo toggle renders when sledNear=1');
+      sledToggle.click();
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'open-sled' });
+
+      // When C# publishes two-sided Sled view, worlds-pack renders the left-hand Sled side and load bar
       ports.pushProjection({
         ...baseState,
-        packItems: '0|torch|Torch|4|light;1|ration|Ration|2|food;9|ration|Ration|5|food;10|coat|Oilskin Greatcoat|1|equipment',
+        worldsPack: makeWorldsPack({
+          revision: 2,
+          sides: {
+            ...makeWorldsPack().sides,
+            open: {
+              title: 'On the sled',
+              holds: '4 / 400',
+              load: { has: 4, most: 400 },
+              columns: 1,
+              hasPlaces: false,
+              sort: '',
+              places: [{ key: 'sled.8:torch', text: 'Torch', picture: '', count: 4, about: 'Light · load 4', faded: false }],
+              marks: [''],
+              whyNot: [],
+            },
+          },
+          said: 'The pack is full.',
+        }),
       });
-      slotBtn(3).click();
-      assert.deepEqual(
-        ports.claims.at(-1)?.data,
-        { action: 'move', from: 9, to: 3, item: 'bandage' },
-        'completing move after slot mutation sends the originally picked-up item id (#12779)',
-      );
-      ports.claims.length = 0;
-      ports.pushProjection(baseState);
+      const openSide = screens.dialog.querySelector('.worlds-pack .side.open');
+      assert.equal(openSide.hidden, false, 'two-sided Sled view shows left open pane');
+      assert.equal(openSide.querySelector('.title').textContent, 'On the sled');
+      assert.equal(screens.dialog.querySelector('.worlds-pack .said').textContent, 'The pack is full.');
 
-      // 4. Two-pane Sled Cargo partial transfer + refusal quantity persistence
-      const sledTab = screens.dialog.querySelectorAll('button').find((b) => b.textContent.startsWith('Sled Cargo'));
-      assert.ok(sledTab, 'Sled Cargo sub-view tab is present when near sled');
-      sledTab.click();
-      const takeSteppers = screens.dialog.querySelectorAll('[data-stepper="down"]');
-      assert.ok(takeSteppers.length > 0, 'Sled Cargo renders quantity steppers');
-      // Step Torch count on Sled down from 4 -> 1 and click Take
-      takeSteppers[0].click(); takeSteppers[0].click(); takeSteppers[0].click();
-      screens.dialog.querySelector('[data-sled-op="take"]').click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'sled', op: 'take', item: 'torch', count: 1 });
-
-      // Refusal redraw preserves chosen count 1
+      // Keyboard navigation works cleanly on Pack tab
       ports.claims.length = 0;
-      ports.pushProjection({ ...baseState, sledNotice: 'The pack is full.', sledNoticeSeq: 2 });
-      screens.dialog.querySelector('[data-sled-op="take"]').click();
-      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'sled', op: 'take', item: 'torch', count: 1 });
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'ArrowLeft', bubbles: true, cancelable: true }));
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'go', dx: -1, dy: 0 });
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { code: 'KeyE', bubbles: true, cancelable: true }));
+      assert.deepEqual(ports.claims.at(-1)?.data, { action: 'pack-nav', op: 'use' });
     } finally {
       nav.dispose();
       screens.dispose();

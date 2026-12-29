@@ -74,6 +74,7 @@ internal sealed class PlayerActionModule : IDisposable
     private readonly List<UiOutcomeEntry> outcomes = [];
     private readonly HashSet<int> explicitBoundSlots = [];
     private readonly Dictionary<int, string> explicitActionIds = [];
+    private long hotbarRevision = 1L;
 
     internal PlayerActionModule(PlayerController player, BlastModule blast, BuildModule build, InventoryModule inventory,
         SurvivalModule survival, WorldConditionsModule conditions, DungeonModule dungeons, ProductUiPublisher ui, Cues cues, WorldFrame frame,
@@ -115,6 +116,138 @@ internal sealed class PlayerActionModule : IDisposable
         {
             this.combat.OnStepped = dt => Unified.Stepped(dt);
             this.combat.IsHandBusy = () => PackUses.IsBusy;
+        }
+    }
+
+    /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to route Pack &amp; Hotbar keyboard/controller actions to <c>WanderingPackScreen</c> (#13110).</summary>
+    internal Func<PlayerAction, string?>? PackNavHandler { get; set; }
+
+    /// <summary>Monotonic revision incremented whenever explicit hotbar bindings or hotbar selection change (#13110).</summary>
+    internal long HotbarRevision => hotbarRevision;
+
+    /// <summary>Snapshot of explicit non-item bindings currently placed on hotbar slots 0..8 (#13110).</summary>
+    internal Dictionary<int, Asked> SnapshotExplicitBindings()
+    {
+        EnsureHotbarReady();
+        SyncHotbarPackSlots();
+        Dictionary<int, Asked> map = [];
+        foreach (int slot in explicitBoundSlots)
+        {
+            if (SharedHotbar[slot + 1] is Asked asked)
+                map[slot] = asked;
+        }
+        return map;
+    }
+
+    /// <summary>Replaces explicit non-item bindings on hotbar slots 0..8 after shared <see cref="RustyWorlds.Hotbars.Arranging"/> edits (#13110).</summary>
+    internal void ApplyExplicitBindings(IReadOnlyDictionary<int, Asked> next)
+    {
+        EnsureHotbarReady();
+        explicitBoundSlots.Clear();
+        explicitActionIds.Clear();
+        for (int s = 0; s < InventorySlots.HotbarSlots; s++)
+        {
+            if (next.TryGetValue(s, out Asked asked))
+            {
+                explicitBoundSlots.Add(s);
+                if (string.Equals(asked.Do, "place-torch", StringComparison.OrdinalIgnoreCase))
+                    explicitActionIds[s] = "place-torch";
+                SharedHotbar.Put(s + 1, asked);
+            }
+            else
+            {
+                SharedHotbar.Put(s + 1, null);
+            }
+        }
+        hotbarRevision++;
+        SyncHotbarPackSlots();
+        SaveHotbarNow();
+        PublishActionsSnapshot();
+    }
+
+    /// <summary>Human-readable label for a hotbar <see cref="Asked"/> request (#13110).</summary>
+    internal string DescribeAskedLabel(Asked asked)
+    {
+        if (string.Equals(asked.Do, "formula", StringComparison.OrdinalIgnoreCase))
+        {
+            string id = asked.To ?? "composed";
+            return id == "composed" && Casting is not null
+                ? Casting.Composed.Label
+                : Casting?.Formulas.FirstOrDefault(f => string.Equals(f.Id, id, StringComparison.Ordinal))?.Label ?? id;
+        }
+
+        if (string.Equals(asked.Do, "technique", StringComparison.OrdinalIgnoreCase))
+            return string.Equals(asked.To, "steady", StringComparison.OrdinalIgnoreCase) ? "Steady Footing" : (asked.To ?? "Technique");
+
+        if (string.Equals(asked.Do, "use-item", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(asked.To)
+            && ItemCatalog.TryFind(asked.To, out CatalogItem item))
+            return item.Name;
+
+        return asked.Do switch
+        {
+            "rest" => "Rest",
+            "enter" => "Enter Cave",
+            "leave" => "Leave Cave",
+            "undo" => "Undo Build",
+            "light" => "Place Light",
+            "place-torch" => "Place Torch",
+            "ready-weapon" => "Ready Weapon",
+            "cast" => "Cast Formula",
+            _ => asked.ToString(),
+        };
+    }
+
+    /// <summary>Resolves a bindable entry spec (<c>kind:id</c>) into a live <see cref="Asked"/> request for <see cref="RustyWorlds.Hotbars.Arranging"/> (#13110).</summary>
+    internal bool TryResolveBindSpec(string spec, out Asked asked, out string label)
+    {
+        asked = default;
+        label = string.Empty;
+        int sep = spec.IndexOf(':');
+        if (sep <= 0 || sep >= spec.Length - 1) return false;
+        string kind = spec[..sep];
+        string id = spec[(sep + 1)..];
+        switch (kind)
+        {
+            case "formula":
+                if (Casting is null) return false;
+                if (string.Equals(id, "composed", StringComparison.Ordinal))
+                {
+                    asked = new Asked("formula", To: "composed");
+                    label = Casting.Composed.Label;
+                    return true;
+                }
+                var formula = Casting.Formulas.FirstOrDefault(f => string.Equals(f.Id, id, StringComparison.Ordinal));
+                if (formula is null) return false;
+                asked = new Asked("formula", To: formula.Id);
+                label = formula.Label;
+                return true;
+
+            case "action":
+                (Asked? resolved, string? name) = id switch
+                {
+                    "rest" => (new Asked("rest"), "Rest"),
+                    "enter" => (new Asked("enter"), "Enter Cave"),
+                    "leave" => (new Asked("leave"), "Leave Cave"),
+                    "undo" => (new Asked("undo"), "Undo Build"),
+                    "light" => (new Asked("place-torch"), "Place Light"),
+                    "place-torch" => (new Asked("place-torch"), "Place Torch"),
+                    "ready-weapon" => (new Asked("ready-weapon"), "Ready Weapon"),
+                    "cast" => (new Asked("cast"), "Cast Formula"),
+                    _ => ((Asked?)null, (string?)null),
+                };
+                if (resolved is not Asked act || name is null) return false;
+                asked = act;
+                label = name;
+                return true;
+
+            case "technique":
+                if (!string.Equals(id, "steady", StringComparison.Ordinal)) return false;
+                asked = new Asked("technique", To: id);
+                label = "Steady Footing";
+                return true;
+
+            default:
+                return false;
         }
     }
 
@@ -457,7 +590,8 @@ internal sealed class PlayerActionModule : IDisposable
         or PlayerActionKind.Unequip
         or PlayerActionKind.Craft
         or PlayerActionKind.Select
-        or PlayerActionKind.Bind => true,
+        or PlayerActionKind.Bind
+        or PlayerActionKind.PackNav => true,
         PlayerActionKind.Use => !string.IsNullOrEmpty(action.Name),
         _ => false,
     };
@@ -797,6 +931,19 @@ internal sealed class PlayerActionModule : IDisposable
         if (action.Kind == PlayerActionKind.ReadyWeapon)
         {
             AskShared("ready-weapon");
+            return;
+        }
+
+        if (action.Kind == PlayerActionKind.PackNav)
+        {
+            if (PackNavHandler is null)
+            {
+                Refuse("pack-nav: pack screen is not ready");
+                return;
+            }
+            string? refusal = PackNavHandler(action);
+            if (!string.IsNullOrEmpty(refusal)) Refuse(refusal);
+            else applied++;
             return;
         }
 
@@ -1229,6 +1376,7 @@ internal sealed class PlayerActionModule : IDisposable
         if (uiActionId is not null) explicitActionIds[slot] = uiActionId;
         else explicitActionIds.Remove(slot);
         SharedHotbar.Put(slot + 1, asked);
+        hotbarRevision++;
         SaveHotbarNow();
     }
 
@@ -1239,6 +1387,7 @@ internal sealed class PlayerActionModule : IDisposable
         explicitActionIds.Remove(slot);
         if (removed)
         {
+            hotbarRevision++;
             SyncHotbarPackSlots();
             SaveHotbarNow();
         }

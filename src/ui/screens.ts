@@ -5,26 +5,41 @@ import { buildCharacterView } from './character.js';
 import type { ConfirmPrompt } from './confirm.js';
 import { mountDebugStarts } from './debugStarts.js';
 import { button, isolateEvents } from './dom.js';
-import { mountDrag } from './drag.js';
 import { buildFieldcraftView } from './fieldcraft.js';
 import { number, projectionValues, text, type Values } from './hud.js';
 import { layers, open as openLayer } from './layers.js';
 import { drawMap, mark, places, standing } from './map.js';
 import { buildDiagnosticDisclosure, buildNewWorldForm } from './menu.js';
-import { FOCUSABLE } from './navigation.js';
-import { readProjectedBindableEntries, readProjectedEquipment, readProjectedEquipmentSummary, readProjectedHotbar, readProjectedSlotDropRules, type ProjectedBindOption, type ProjectedEquipmentSlot, type ProjectedHotbarEntry } from './projection.js';
+import { CONTROLLER, FOCUSABLE } from './navigation.js';
+import {
+  readProjectedBindableEntries,
+  readProjectedWorldsHotbar,
+  readProjectedWorldsPack,
+  type ProjectedBindOption,
+} from './projection.js';
 import { redraw } from './redraw.js';
 import { mountScrollbar } from './scrollbar.js';
-import { createEquipmentButton, createSlotButton, EQUIPMENT, formatGearStats, hotbarSlots, packSlots, pickAssignHotbarSlot, renderSlotFace, selectedSlot, slotItems, type SlotItem } from './slots.js';
-import { buildTransferView } from './transfer.js';
+import { pickAssignHotbarSlot } from './slots.js';
 import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
+import {
+  HOTBAR_CONTRACT,
+  HOTBAR_INTENT,
+  mountHotbar as mountWorldsHotbar,
+  type HotbarFacts,
+  type HotbarRequest,
+} from './worlds/worlds-hotbar.js';
+import {
+  mountPack,
+  PACK_CONTRACT,
+  PACK_INTENT,
+  type PackFacts,
+  type PackRequest,
+} from './worlds/worlds-pack.js';
 
 const MAP_VIEW_SIZE = 300;
 const MAP_REACH_METRES = 800;
 const MAP_MARGIN = 18;
 const JOURNAL_STEP_METRES = 5;
-const ROW_SLOTS = 9;
-const REFUSAL_MS = 2400;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
 export { pickAssignHotbarSlot };
@@ -51,43 +66,7 @@ const TAB_LABELS: Readonly<Record<ScreenTab, string>> = {
   system: 'System',
 };
 
-type PackFilter = 'all' | 'supplies' | 'light' | 'material';
-const PACK_FILTERS: readonly { readonly id: PackFilter; readonly label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'supplies', label: 'Supplies' },
-  { id: 'light', label: 'Light & Gear' },
-  { id: 'material', label: 'Materials' },
-];
-
 type JournalFilter = 'all' | 'visited' | 'seen';
-
-const matchesFilter = (item: SlotItem, filter: PackFilter): boolean => {
-  if (filter === 'all') return true;
-  if (filter === 'supplies') return item.use === 'food' || item.use === 'healing';
-  if (filter === 'light') return item.use === 'light' || item.use === 'equipment';
-  return item.use === filter;
-};
-
-const defaultEquipmentSlots = (): readonly ProjectedEquipmentSlot[] =>
-  EQUIPMENT.map((label) => ({
-    slotId: label.toLowerCase().replace(/\s+/g, '-'),
-    label,
-    equipped: false,
-    itemId: '',
-    itemName: '',
-    armour: 0,
-    guardBonus: 0,
-    warmth: 0,
-    waterproof: 0,
-    weaponId: '',
-    summary: '',
-    unequipTargets: new Set<number>(),
-  }));
-
-const resolveEquipmentSlots = (values: Values | null): readonly ProjectedEquipmentSlot[] => {
-  const projected = values !== null ? readProjectedEquipment(values) : null;
-  return projected !== null && projected.length > 0 ? projected : defaultEquipmentSlots();
-};
 
 const bearing = (dx: number, dz: number): string => {
   const degrees = (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;
@@ -106,6 +85,10 @@ export interface PlayerScreens {
   pageHint(): string | null;
   /** Handles a controller button bound to Pack, Character, Fieldcraft, or Journal (#12646 R12646-7). */
   handleShortcutButton(button: string): boolean;
+  /** Routes keyboard controls to shared Rusty Worlds Pack/Hotbar while the Pack tab owns focus (#13110). */
+  handlePackKey(event: KeyboardEvent): boolean;
+  /** Routes controller buttons to shared Rusty Worlds Pack/Hotbar while the Pack tab is open (#13110). */
+  handlePackButton(button: string): boolean;
   setSuspended(suspended: boolean): void;
   dispose(): void;
 }
@@ -120,20 +103,20 @@ export interface PlayerScreensCallbacks {
   readonly onStateChange?: () => void;
 }
 
-type DragPayload =
-  | { readonly kind: 'pack'; readonly item: SlotItem; readonly count: number }
-  | { readonly kind: 'equip'; readonly slot: ProjectedEquipmentSlot };
-
 /**
  * Unified Tabbed RPG Player Menu (`<dialog class="wy-screen-dialog wy-frame">`):
- * - **Pack & Gear (`I`)**: Equipment sockets, category filter tabs, Item Action Bar (zero drag-only
- *   actions), Pack & Hotbar grids with pointer-capture drag + keyboard/controller pick-up-and-place
- *   (`drag.ts`), and a clean two-pane Sled Cargo transfer view (`transfer.ts`) when near the sled.
+ * - **Pack & Gear (`I`)**: Embeds Rusty Worlds' shared `mountPack(..., { inside: true })`
+ *   and `mountHotbar(...)` (`#13110`, `docs/screens.md`): 9×4 pack places with hotbar marks 1–9,
+ *   2×3 worn gear places with carry-capacity swap rules (`#11804`), category filter tabs, load bars,
+ *   Sort pack (leaving hotbar 1–9 untouched), two-sided Sled & world-container transfers, and
+ *   drag/keyboard/controller hotbar arrangement.
  * - **Character (`U`)**: Active status effect cards with focusable tooltips (`#11091`), full body &
  *   exposure meters, traveller record, and attributes/Winter-Work hooks.
  * - **Fieldcraft (`K`)**: Split-pane recipe catalog and crafting view.
  * - **Journal & Map (`M`)**: Paper reading surface (`data-surface="paper"`), Servo-safe SVG local
  *   map, filterable place directory, and World Map handoff.
+ * - **System (`Esc`)**: Pause menu, Options, World Map, New Expedition, Return to Title, Quit, and
+ *   Diagnostic Disclosure.
  */
 export function mountScreens(
   host: HTMLElement,
@@ -150,18 +133,8 @@ export function mountScreens(
   const worldClaim = (data: Readonly<Record<string, string | number | boolean>>): void => {
     intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data });
   };
-
-  const refusal = doc.createElement('div');
-  refusal.className = 'wy-refusal';
-  refusal.setAttribute('role', 'status');
-  refusal.hidden = true;
-  let refusalTimer = 0;
-
-  const showRefusal = (why: string): void => {
-    refusal.textContent = why;
-    refusal.hidden = false;
-    window.clearTimeout(refusalTimer);
-    refusalTimer = window.setTimeout(() => { refusal.hidden = true; }, REFUSAL_MS);
+  const packNav = (op: string, extra?: Readonly<Record<string, string | number>>): void => {
+    claim({ action: 'pack-nav', op, ...extra });
   };
 
   // Unified Player Menu modal dialog
@@ -173,7 +146,7 @@ export function mountScreens(
   isolateEvents(dialog);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
-    if (!drag.release()) close();
+    close();
   });
 
   const heading = doc.createElement('div');
@@ -209,7 +182,75 @@ export function mountScreens(
   const body = doc.createElement('div');
   dialog.append(heading, tablist, body);
   const scrollbar = mountScrollbar(dialog);
-  host.append(dialog, refusal);
+  host.append(dialog);
+
+  // Persistent Pack & Hotbar surface backed by Rusty Worlds (`worlds-pack.ts` + `worlds-hotbar.ts`, #13110).
+  // Kept mounted across projection redraws so pointer capture, KeptPart revision cache, and held-button
+  // state survive every snapshot update; worldsHotbar mounts inside <dialog> top layer so pointer drags
+  // from worldsPack hit hotbar cells via elementFromPoint cleanly.
+  const worldsHotbar = mountWorldsHotbar(dialog, {
+    ask: (data: HotbarRequest) => {
+      intents?.claim(HOTBAR_INTENT, { kind: 'product-payload', contract: HOTBAR_CONTRACT, data });
+    },
+    labels: { empty: 'Take off hotbar', close: 'Done' },
+  });
+
+  const packTabRoot = doc.createElement('div');
+  packTabRoot.className = 'wy-worlds-pack-shell';
+
+  const packToolbar = doc.createElement('div');
+  packToolbar.className = 'wy-pack-toolbar';
+
+  const sledToggleBtn = button('Open Sled Cargo');
+  sledToggleBtn.dataset.packAction = 'toggle-sled';
+  sledToggleBtn.hidden = true;
+  sledToggleBtn.addEventListener('click', () => {
+    if (openSideKind === 'sled') packNav('close-open');
+    else packNav('open-sled');
+  });
+
+  const closeContainerBtn = button('Close Container');
+  closeContainerBtn.dataset.packAction = 'close-container';
+  closeContainerBtn.hidden = true;
+  closeContainerBtn.addEventListener('click', () => packNav('close-open'));
+
+  const arrangeHotbarBtn = button('Arrange Hotbar');
+  arrangeHotbarBtn.dataset.packAction = 'arrange-hotbar';
+  arrangeHotbarBtn.addEventListener('click', () => {
+    if (latestWorldsHotbar?.open) {
+      intents?.claim(HOTBAR_INTENT, { kind: 'product-payload', contract: HOTBAR_CONTRACT, data: { act: 'close' } });
+    } else {
+      packNav('arrange-open');
+    }
+  });
+
+  const bindSelect = doc.createElement('select');
+  bindSelect.className = 'wy-bind-select';
+  bindSelect.dataset.noStep = '';
+  bindSelect.setAttribute('aria-label', 'Bind a formula, action, or technique to the hotbar');
+  bindSelect.hidden = true;
+  bindSelect.addEventListener('change', () => {
+    const spec = bindSelect.value;
+    bindSelect.value = '';
+    if (spec.length > 0) {
+      packNav('arrange-bind', { arg: spec });
+    }
+  });
+
+  packToolbar.append(sledToggleBtn, closeContainerBtn, arrangeHotbarBtn, bindSelect);
+
+  const packMountHost = doc.createElement('div');
+  packMountHost.className = 'wy-worlds-pack-host';
+  packTabRoot.append(packToolbar, packMountHost);
+
+  const worldsPack = mountPack(packMountHost, {
+    inside: true,
+    ask: (data: PackRequest) => {
+      intents?.claim(PACK_INTENT, { kind: 'product-payload', contract: PACK_CONTRACT, data });
+    },
+    onto: worldsHotbar,
+    labels: { sort: 'Sort pack', all: 'Everything', nothing: 'Empty' },
+  });
 
   // Persistent System tab inside the unified Player Menu (#11784 R11784-4); Options opens @rusty-engine/options-menu (#12646).
   type SystemSubPage = 'main' | 'world' | 'debug';
@@ -263,12 +304,10 @@ export function mountScreens(
   let passingInPause = false;
   let suspended = false;
   let latest: Values | null = null;
-  let packSubView: 'pack' | 'sled' = 'pack';
-  let openedSledNoticeSeq = 0;
-  const transferAmounts = new Map<string, number>();
-  let packFilter: PackFilter = 'all';
-  let inspectedSlot: number | null = null;
-  let inspectedEquipSlot: string | null = null;
+  let latestWorldsPack: PackFacts | null = null;
+  let latestWorldsHotbar: HotbarFacts | null = null;
+  let openSideKind: 'none' | 'sled' | 'container' = 'none';
+  let drawnBindablesKey = '';
   let selectedRecipeId: string | null = null;
   let journalFilter: JournalFilter = 'all';
 
@@ -297,623 +336,66 @@ export function mountScreens(
   };
   showSystemPage('main');
 
-  const drag = mountDrag<DragPayload>({
-    root: body,
-    sourceSelector: '[data-slot][data-item-id], [data-equip-slot][data-item-id]',
-    targetSelector: '[data-slot], [data-equip-slot]',
-    source(element, event) {
-      if (latest === null) return null;
-      if (element.dataset.equipSlot !== undefined) {
-        const eq = resolveEquipmentSlots(latest).find((s) => s.slotId === element.dataset.equipSlot && s.equipped);
-        return eq ? { kind: 'equip', slot: eq } : null;
-      }
-      const slotIndex = Number(element.dataset.slot);
-      const item = slotItems(latest).get(slotIndex);
-      if (!item) return null;
-      const half = event ? (event.shiftKey || event.button === 2) : false;
-      return { kind: 'pack', item, count: half && item.count > 1 ? Math.ceil(item.count / 2) : 0 };
-    },
-    accepts(source, target) {
-      if (latest === null) return false;
-      // Drop/split/equip eligibility comes solely from C#'s slotDropRules projection (#11784 R11784-5, #11804).
-      const rules = readProjectedSlotDropRules(latest);
-      if (source.kind === 'pack') {
-        if (rules === null) return false;
-        const entry = rules.get(source.item.slot);
-        if (!entry) return false;
-        if (target.dataset.equipSlot !== undefined) {
-          return source.count === 0 && entry.equipSlot !== '' && entry.equipSlot === target.dataset.equipSlot;
-        }
-        if (target.dataset.slot === undefined) return false;
-        const to = Number(target.dataset.slot);
-        return (source.count > 0 ? entry.split : entry.move).has(to);
-      }
-      if (target.dataset.slot === undefined) return false;
-      const to = Number(target.dataset.slot);
-      // Unequip/swap destinations come solely from C#'s capacity-checked unequipTargets (#11804 R11804-1).
-      const liveEq = resolveEquipmentSlots(latest).find((s) => s.slotId === source.slot.slotId && s.equipped);
-      return liveEq !== undefined && liveEq.unequipTargets.has(to);
-    },
-    drop(source, target) {
-      if (source.kind === 'pack') {
-        if (target.dataset.equipSlot !== undefined) {
-          claim({ action: 'equip', slot: source.item.slot, target: target.dataset.equipSlot });
-          inspectedSlot = null;
-          inspectedEquipSlot = target.dataset.equipSlot;
-          return;
-        }
-        const to = Number(target.dataset.slot);
-        if (to !== source.item.slot) {
-          claim(source.count > 0
-            ? { action: 'move', from: source.item.slot, to, count: source.count, item: source.item.id }
-            : { action: 'move', from: source.item.slot, to, item: source.item.id });
-        }
-        inspectedEquipSlot = null;
-        inspectedSlot = to;
-        return;
-      }
-      const to = Number(target.dataset.slot);
-      claim({ action: 'unequip', equipSlot: source.slot.slotId, slot: to });
-      inspectedEquipSlot = null;
-      inspectedSlot = to;
-    },
-    renderGhost(source) {
-      if (source.kind === 'equip') {
-        return renderSlotFace(doc, { slot: -1, id: source.slot.itemId, name: source.slot.itemName, count: 1, use: 'equipment' });
-      }
-      const shown = source.count > 0 ? { ...source.item, count: source.count } : source.item;
-      return renderSlotFace(doc, shown);
-    },
-    onHold() { draw(); },
-    onRefused(source, target) {
-      if (source.kind === 'pack') {
-        if (target.dataset.equipSlot !== undefined) {
-          claim({ action: 'equip', slot: source.item.slot, target: target.dataset.equipSlot });
-        } else if (target.dataset.slot !== undefined) {
-          const to = Number(target.dataset.slot);
-          if (to === source.item.slot) showRefusal('Choose a different slot to place the stack.');
-          else if (latest !== null && slotItems(latest).get(source.item.slot)?.id !== source.item.id) showRefusal('That slot changed — nothing was moved.');
-          else showRefusal('A split stack can only go into an empty slot or onto the same item.');
-        }
-      } else if (target.dataset.slot !== undefined) {
-        showRefusal('Pack capacity or slot contents prevent unequipping there.');
-      } else if (target.dataset.equipSlot !== undefined) {
-        showRefusal('Drag equipped gear to a pack slot to unequip it.');
-      }
-    },
-    onEnd() { draw(); },
-  });
-
-  const sledClaim = (op: 'stow' | 'take', item: string, count: number): void => {
-    intents?.claim(WORLD_INTENT, { kind: 'product-payload', contract: WORLD_CONTRACT, data: { action: 'sled', op, item, count } });
+  const syncBindOptions = (bindables: readonly ProjectedBindOption[]): void => {
+    const key = bindables.map((b) => `${b.kind}:${b.id}:${b.label}`).join('|');
+    if (key === drawnBindablesKey) return;
+    drawnBindablesKey = key;
+    bindSelect.hidden = bindables.length === 0;
+    bindSelect.disabled = intents === undefined;
+    const placeholder = doc.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Bind formula / action…';
+    const opts = [placeholder];
+    for (const entry of bindables) {
+      const option = doc.createElement('option');
+      option.value = `${entry.kind}:${entry.id}`;
+      option.textContent = entry.label;
+      opts.push(option);
+    }
+    bindSelect.replaceChildren(...opts);
+    bindSelect.value = '';
   };
 
-  const grid = (columns: number, cells: HTMLElement[]): HTMLElement => {
-    const box = doc.createElement('div');
-    box.className = 'wy-slot-grid';
-    box.style.gridTemplateColumns = `repeat(${columns}, var(--slot-size))`;
-    box.append(...cells);
-    return box;
-  };
-
-  const buildSledTransfer = (values: Values, held: Map<number, SlotItem>): HTMLElement => {
-    const activeKeys = new Set<string>();
-    const cargoRows = (text(values, 'sledCargo') ?? '').split(';').filter(Boolean).map((entry) => {
-      const [id = '', name = '', count = '0'] = entry.split('|');
-      const total = Number(count);
-      const key = `take:${id}`;
-      activeKeys.add(key);
-      const saved = transferAmounts.get(key);
-      const initialAmount = saved !== undefined ? Math.max(1, Math.min(total, saved)) : undefined;
-      if (initialAmount !== undefined) transferAmounts.set(key, initialAmount);
-      return { id, name, count: total, initialAmount, disabled: intents === undefined };
-    });
-
-    const carriedMap = new Map<string, { name: string; count: number }>();
-    for (const item of held.values()) {
-      const seen = carriedMap.get(item.id);
-      carriedMap.set(item.id, { name: item.name, count: (seen?.count ?? 0) + item.count });
-    }
-    const packRows = [...carriedMap.entries()].map(([id, item]) => {
-      const key = `stow:${id}`;
-      activeKeys.add(key);
-      const saved = transferAmounts.get(key);
-      const initialAmount = saved !== undefined ? Math.max(1, Math.min(item.count, saved)) : undefined;
-      if (initialAmount !== undefined) transferAmounts.set(key, initialAmount);
-      return {
-        id,
-        name: item.name,
-        count: item.count,
-        initialAmount,
-        disabled: intents === undefined,
-      };
-    });
-    for (const key of [...transferAmounts.keys()]) {
-      if (!activeKeys.has(key)) transferAmounts.delete(key);
+  const syncPackSurface = (values: Values | null): void => {
+    if (activeTab !== 'pack' || values === null) {
+      latestWorldsPack = null;
+      latestWorldsHotbar = null;
+      openSideKind = 'none';
+      worldsPack.show(null);
+      worldsHotbar.show(null);
+      return;
     }
 
-    const sledNotice = text(values, 'sledNotice') ?? '';
-    const sledNoticeSeq = number(values, 'sledNoticeSeq') ?? 0;
-    const transferStatus = sledNoticeSeq > openedSledNoticeSeq && sledNotice.length > 0
-      ? {
-          text: sledNotice,
-          tone: (/full|cannot|choose|stand beside|must be/i.test(sledNotice) ? 'warn' : 'info') as 'warn' | 'info',
-        }
-      : null;
+    const packFacts = readProjectedWorldsPack(values);
+    const hotbarFacts = readProjectedWorldsHotbar(values);
+    latestWorldsPack = packFacts;
+    latestWorldsHotbar = hotbarFacts;
 
-    const view = buildTransferView(
-      doc,
-      {
-        title: 'On the Sled',
-        load: number(values, 'sledLoad') ?? 0,
-        limit: number(values, 'sledLimit') ?? 0,
-        emptyMessage: 'The sled is empty.',
-        actionLabel: 'Take',
-        supportsAmount: true,
-        rows: cargoRows,
-        onAmountChange: (id, amount) => { transferAmounts.set(`take:${id}`, amount); },
-        onTransfer: (id, amount) => sledClaim('take', id, amount),
-        dataOp: 'take',
-      },
-      {
-        title: 'In Your Pack',
-        load: number(values, 'packLoad') ?? 0,
-        limit: number(values, 'packLimit') ?? 0,
-        emptyMessage: 'Your pack is empty.',
-        actionLabel: 'Stow',
-        supportsAmount: true,
-        rows: packRows,
-        onAmountChange: (id, amount) => { transferAmounts.set(`stow:${id}`, amount); },
-        onTransfer: (id, amount) => sledClaim('stow', id, amount),
-        dataOp: 'stow',
-      },
-      transferStatus,
-    );
-    view.dataset.sled = 'near';
-    return view;
-  };
-
-  const buildActionBar = (
-    held: Map<number, SlotItem>,
-    hotbarCount: number,
-    hotbarEntries: readonly ProjectedHotbarEntry[] | null,
-    bindables: readonly ProjectedBindOption[],
-    equipmentSlots: readonly ProjectedEquipmentSlot[],
-  ): HTMLElement => {
-    const bar = doc.createElement('div');
-    bar.className = 'wy-action-bar wy-panel';
-    bar.setAttribute('role', 'region');
-    bar.setAttribute('aria-label', 'Item actions');
-
-    const activeDrag = drag.held();
-    if (activeDrag !== null) {
-      const prompt = doc.createElement('span');
-      prompt.className = 'wy-action-summary';
-      if (activeDrag.kind === 'equip') {
-        prompt.textContent = `Placing ${activeDrag.slot.itemName} — choose an empty pack slot or matching gear to swap, or press Back to cancel.`;
-      } else {
-        const qty = activeDrag.count > 0 ? activeDrag.count : activeDrag.item.count;
-        prompt.textContent = `Placing ${activeDrag.item.name} ×${qty} — choose a highlighted slot or press Back to cancel.`;
-      }
-      const cancelMove = button('Cancel move');
-      cancelMove.dataset.redrawKey = 'action-cancel-move';
-      cancelMove.addEventListener('click', () => { drag.release(); draw(); });
-      bar.append(prompt, cancelMove);
-      return bar;
+    if (packFacts?.sides) {
+      const openTitle = packFacts.sides.open?.title ?? '';
+      openSideKind = openTitle === '' ? 'none' : /sled/i.test(openTitle) ? 'sled' : 'container';
+    } else if (packFacts === null) {
+      openSideKind = 'none';
     }
 
-    if (inspectedEquipSlot !== null) {
-      const eq = equipmentSlots.find((s) => s.slotId === inspectedEquipSlot);
-      if (eq) {
-        const summary = doc.createElement('span');
-        summary.className = 'wy-action-summary';
-        const stats = eq.equipped ? formatGearStats(eq) : '';
-        summary.textContent = eq.equipped
-          ? `${eq.label}: ${eq.itemName}${stats ? ` · ${stats}` : ''}`
-          : `${eq.label} (empty)`;
-        const actions = doc.createElement('div');
-        actions.className = 'wy-action-buttons';
-        if (eq.equipped) {
-          const unequipBtn = button('Unequip');
-          unequipBtn.dataset.redrawKey = 'action-unequip';
-          unequipBtn.disabled = intents === undefined;
-          unequipBtn.addEventListener('click', () => {
-            claim({ action: 'unequip', equipSlot: eq.slotId });
-            inspectedEquipSlot = null;
-          });
-          const moveOutBtn = button('Move to slot');
-          moveOutBtn.dataset.redrawKey = 'action-unequip-move';
-          moveOutBtn.disabled = intents === undefined;
-          moveOutBtn.addEventListener('click', () => { drag.hold({ kind: 'equip', slot: eq }); });
-          actions.append(unequipBtn, moveOutBtn);
-        }
-        const clearBtn = button('Clear');
-        clearBtn.dataset.redrawKey = 'action-clear';
-        clearBtn.addEventListener('click', () => { inspectedEquipSlot = null; draw(); });
-        actions.append(clearBtn);
-        bar.append(summary, actions);
-        return bar;
-      }
-      inspectedEquipSlot = null;
-    }
-
-    const buildBindControls = (slotIdx: number, boundEntry: ProjectedHotbarEntry | undefined): HTMLElement[] => {
-      const nodes: HTMLElement[] = [];
-      if (bindables.length > 0) {
-        const bindSelect = doc.createElement('select');
-        bindSelect.className = 'wy-bind-select';
-        bindSelect.dataset.noStep = '';
-        bindSelect.dataset.redrawKey = `action-bind-select-${slotIdx}`;
-        bindSelect.setAttribute('aria-label', `Bind formula, action, or technique to hotbar slot ${slotIdx + 1}`);
-        bindSelect.disabled = intents === undefined;
-        const placeholder = doc.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = boundEntry && boundEntry.kind !== 'empty' && boundEntry.kind !== 'item'
-          ? `Rebind slot ${slotIdx + 1}…`
-          : `Bind slot ${slotIdx + 1}…`;
-        bindSelect.append(placeholder);
-        for (const opt of bindables) {
-          const option = doc.createElement('option');
-          option.value = `${opt.kind}:${opt.id}`;
-          option.textContent = opt.label;
-          bindSelect.append(option);
-        }
-        bindSelect.addEventListener('change', () => {
-          const raw = bindSelect.value;
-          const sep = raw.indexOf(':');
-          if (sep > 0) {
-            claim({ action: 'bind', slot: slotIdx, kind: raw.slice(0, sep), id: raw.slice(sep + 1) });
-          }
-          bindSelect.value = '';
-        });
-        nodes.push(bindSelect);
-      }
-      if (boundEntry && boundEntry.kind !== 'empty' && boundEntry.kind !== 'item') {
-        const unbindBtn = button('Clear binding');
-        unbindBtn.dataset.redrawKey = 'action-unbind-hotbar';
-        unbindBtn.disabled = intents === undefined;
-        unbindBtn.addEventListener('click', () => claim({ action: 'bind', slot: slotIdx, kind: 'empty' }));
-        nodes.push(unbindBtn);
-      }
-      return nodes;
-    };
-
-    const inspectedEntry = inspectedSlot !== null && inspectedSlot < hotbarCount
-      ? hotbarEntries?.find((e) => e.slot === inspectedSlot)
-      : undefined;
-    const isBoundNonItem = inspectedEntry !== undefined && inspectedEntry.kind !== 'empty' && inspectedEntry.kind !== 'item';
-    const item = inspectedSlot !== null && !isBoundNonItem ? held.get(inspectedSlot) : undefined;
-
-    if (inspectedSlot !== null && inspectedSlot < hotbarCount && item === undefined) {
-      const summary = doc.createElement('span');
-      summary.className = 'wy-action-summary';
-      summary.textContent = isBoundNonItem
-        ? `Hotbar ${inspectedSlot + 1}: ${inspectedEntry.label} (${inspectedEntry.kind})`
-        : `Hotbar slot ${inspectedSlot + 1} (empty)`;
-      const actions = doc.createElement('div');
-      actions.className = 'wy-action-buttons';
-      const readyBtn = button('Ready slot');
-      readyBtn.dataset.redrawKey = 'action-select-hotbar';
-      readyBtn.disabled = intents === undefined;
-      readyBtn.addEventListener('click', () => claim({ action: 'select', slot: inspectedSlot! }));
-      actions.append(readyBtn);
-      if (isBoundNonItem) {
-        const activateBtn = button('Activate');
-        activateBtn.dataset.redrawKey = 'action-activate-binding';
-        activateBtn.disabled = intents === undefined || paused || !inspectedEntry.usable;
-        if (paused) activateBtn.dataset.tooltip = 'Resume play to activate hotbar bindings.';
-        else if (inspectedEntry.refusal) activateBtn.dataset.tooltip = inspectedEntry.refusal;
-        activateBtn.addEventListener('click', () => claim({ action: 'use', slot: inspectedSlot! }));
-        actions.append(activateBtn);
-      }
-      actions.append(...buildBindControls(inspectedSlot, inspectedEntry));
-      const clearBtn = button('Clear');
-      clearBtn.dataset.redrawKey = 'action-clear';
-      clearBtn.addEventListener('click', () => { inspectedSlot = null; draw(); });
-      actions.append(clearBtn);
-      bar.append(summary, actions);
-      return bar;
-    }
-
-    if (item === undefined || inspectedSlot === null) {
-      const hint = doc.createElement('span');
-      hint.className = 'wy-action-summary wy-muted';
-      hint.textContent = 'Select any item or hotbar slot for actions & bindings, or drag stacks (Shift/right-drag for half).';
-      bar.append(hint);
-      return bar;
-    }
-
-    const summary = doc.createElement('span');
-    summary.className = 'wy-action-summary';
-    summary.textContent = `${item.name} ×${item.count}`;
-
-    const actions = doc.createElement('div');
-    actions.className = 'wy-action-buttons';
-
-    const usable = item.use === 'food' || item.use === 'healing';
-    const useBtn = button(item.use === 'food' ? 'Eat' : item.use === 'healing' ? 'Apply' : 'Use');
-    useBtn.dataset.redrawKey = 'action-use';
-    useBtn.disabled = intents === undefined || !usable;
-    if (!usable) {
-      useBtn.dataset.tooltip = item.use === 'equipment'
-        ? `Equip ${item.name} to wear or wield it.`
-        : `${item.name} cannot be consumed directly from the pack.`;
-    }
-    useBtn.addEventListener('click', () => claim({ action: 'use', item: item.id, slot: item.slot }));
-
-    const equipBtn = button('Equip');
-    equipBtn.dataset.redrawKey = 'action-equip';
-    equipBtn.disabled = intents === undefined;
-    equipBtn.addEventListener('click', () => {
-      claim({ action: 'equip', slot: item.slot });
-      if (item.use === 'equipment') inspectedSlot = null;
-    });
-
-    const moveBtn = button('Move');
-    moveBtn.dataset.redrawKey = 'action-move';
-    moveBtn.disabled = intents === undefined;
-    moveBtn.addEventListener('click', () => { drag.hold({ kind: 'pack', item, count: 0 }); });
-
-    const splitBtn = button('Split half');
-    splitBtn.dataset.redrawKey = 'action-split';
-    splitBtn.disabled = intents === undefined || item.count <= 1;
-    if (item.count <= 1) splitBtn.dataset.tooltip = 'Requires more than one item in the stack.';
-    splitBtn.addEventListener('click', () => { drag.hold({ kind: 'pack', item, count: Math.ceil(item.count / 2) }); });
-
-    actions.append(useBtn, equipBtn);
-
-    if (inspectedSlot < hotbarCount) {
-      const selectBtn = button('Ready slot');
-      selectBtn.dataset.redrawKey = 'action-select-hotbar';
-      selectBtn.disabled = intents === undefined;
-      selectBtn.addEventListener('click', () => claim({ action: 'select', slot: item.slot }));
-      actions.append(selectBtn, ...buildBindControls(inspectedSlot, inspectedEntry));
-    } else if (hotbarCount > 0) {
-      const assignBtn = button('Assign Hotbar');
-      assignBtn.dataset.redrawKey = 'action-assign-hotbar';
-      assignBtn.disabled = intents === undefined;
-      assignBtn.addEventListener('click', () => {
-        // Prefer a hotbar slot free of both items and typed bindings; fall back to selected slot (C# clears any prior binding on move).
-        const targetSlot = pickAssignHotbarSlot(hotbarCount, held, hotbarEntries, latest !== null ? selectedSlot(latest) : 0);
-        claim({ action: 'move', from: item.slot, to: targetSlot, item: item.id });
-        inspectedSlot = targetSlot;
-      });
-      actions.append(assignBtn);
-    }
-
-    const requestDrop = (amount: number): void => {
-      const slot = item.slot;
-      const itemId = item.id;
-      const count = Math.max(1, Math.min(amount, item.count));
-      const all = count >= item.count;
-      // Drops land in a persistent ground bag at your feet and can be picked up again (#13108),
-      // while still naming the expected item id so stale-slot drops are refused cleanly (#12779).
-      claim({ action: 'drop', slot, count, item: itemId });
-      if (all) inspectedSlot = null;
-    };
-
-    const clearBtn = button('Clear');
-    clearBtn.dataset.redrawKey = 'action-clear';
-    clearBtn.addEventListener('click', () => { inspectedSlot = null; draw(); });
-
-    actions.append(moveBtn, splitBtn);
-    if (item.count > 1) {
-      const dropOneBtn = button('Drop 1');
-      dropOneBtn.dataset.redrawKey = 'action-drop-one';
-      dropOneBtn.dataset.tooltip = 'Lay 1 item on the ground in a bag you can pick up again.';
-      dropOneBtn.disabled = intents === undefined;
-      dropOneBtn.addEventListener('click', () => requestDrop(1));
-
-      const dropAllBtn = button(`Drop all (${item.count})`);
-      dropAllBtn.dataset.redrawKey = 'action-drop-all';
-      dropAllBtn.dataset.tooltip = 'Lay the entire stack on the ground in a bag you can pick up again.';
-      dropAllBtn.disabled = intents === undefined;
-      dropAllBtn.addEventListener('click', () => requestDrop(item.count));
-      actions.append(dropOneBtn, dropAllBtn);
-    } else {
-      const dropBtn = button('Drop');
-      dropBtn.dataset.redrawKey = 'action-drop';
-      dropBtn.dataset.tooltip = 'Lay this item on the ground in a bag you can pick up again.';
-      dropBtn.disabled = intents === undefined;
-      dropBtn.addEventListener('click', () => requestDrop(1));
-      actions.append(dropBtn);
-    }
-    actions.append(clearBtn);
-
-    bar.append(summary, actions);
-    return bar;
-  };
-
-  const packView = (values: Values): HTMLElement => {
-    const view = doc.createElement('div');
-    view.className = 'wy-pack-layout';
-    const held = slotItems(values);
-    const first = hotbarSlots(values);
     const sledNear = number(values, 'sledNear') === 1;
-    if (!sledNear && packSubView === 'sled') packSubView = 'pack';
-
+    sledToggleBtn.hidden = !sledNear;
     if (sledNear) {
-      const subRow = doc.createElement('div');
-      subRow.className = 'wy-subtab-row';
-      const packBtn = button('Pack & Gear');
-      packBtn.dataset.redrawKey = 'sub-pack';
-      packBtn.setAttribute('aria-pressed', String(packSubView === 'pack'));
-      packBtn.addEventListener('click', () => { packSubView = 'pack'; transferAmounts.clear(); draw(); });
-
-      const sledBtn = button(`Sled Cargo (${number(values, 'sledLoad') ?? 0}/${number(values, 'sledLimit') ?? 0})`);
-      sledBtn.dataset.redrawKey = 'sub-sled';
-      sledBtn.setAttribute('aria-pressed', String(packSubView === 'sled'));
-      sledBtn.addEventListener('click', () => {
-        if (packSubView !== 'sled') openedSledNoticeSeq = number(values, 'sledNoticeSeq') ?? 0;
-        packSubView = 'sled';
-        draw();
-      });
-
-      subRow.append(packBtn, sledBtn);
-      view.append(subRow);
+      const sledLoad = number(values, 'sledLoad') ?? 0;
+      const sledLimit = number(values, 'sledLimit') ?? 0;
+      sledToggleBtn.textContent = openSideKind === 'sled'
+        ? `Hide Sled Cargo (${sledLoad}/${sledLimit})`
+        : `Sled Cargo (${sledLoad}/${sledLimit})`;
+      sledToggleBtn.setAttribute('aria-pressed', String(openSideKind === 'sled'));
     }
 
-    if (packSubView === 'sled' && sledNear) {
-      view.append(buildSledTransfer(values, held));
-      return view;
-    }
+    closeContainerBtn.hidden = openSideKind !== 'container';
+    arrangeHotbarBtn.textContent = hotbarFacts?.open ? 'Finish Hotbar' : 'Arrange Hotbar';
+    arrangeHotbarBtn.setAttribute('aria-pressed', String(hotbarFacts?.open === true));
+    syncBindOptions(readProjectedBindableEntries(values));
 
-    const load = number(values, 'packLoad') ?? 0;
-    const limit = number(values, 'packLimit') ?? 0;
-
-    const top = doc.createElement('div');
-    top.className = 'wy-pack-columns';
-
-    // Left column: Equipment + Gear Totals + Carrying load
-    const worn = doc.createElement('section');
-    worn.className = 'wy-pack-section wy-panel wy-pack-equip-pane';
-    const wornHeading = doc.createElement('h3');
-    wornHeading.className = 'wy-section-label';
-    wornHeading.textContent = 'Equipment';
-
-    const equipmentSlots = resolveEquipmentSlots(values);
-    const equipSummary = readProjectedEquipmentSummary(values);
-    const onEquipSelect = (eq: ProjectedEquipmentSlot): void => {
-      inspectedSlot = null;
-      inspectedEquipSlot = inspectedEquipSlot === eq.slotId ? null : eq.slotId;
-      draw();
-    };
-    const onDoubleUnequip = (eq: ProjectedEquipmentSlot): void => {
-      if (eq.equipped) {
-        claim({ action: 'unequip', equipSlot: eq.slotId });
-        inspectedEquipSlot = null;
-      }
-    };
-
-    const meter = doc.createElement('div');
-    meter.className = 'wy-pack-load';
-    const loadLabel = doc.createElement('span');
-    loadLabel.textContent = 'Load';
-    const bar = doc.createElement('span');
-    bar.className = 'wy-bar';
-    bar.style.setProperty('--bar-fill', 'var(--vital-stamina)');
-    const fill = doc.createElement('span');
-    fill.style.width = `${limit > 0 ? Math.min(100, (load / limit) * 100) : 0}%`;
-    bar.append(fill);
-    const loadValue = doc.createElement('span');
-    loadValue.textContent = `${load} / ${limit}`;
-    meter.append(loadLabel, bar, loadValue);
-
-    worn.append(
-      wornHeading,
-      grid(2, equipmentSlots.map((eq) => createEquipmentButton(doc, eq, {
-        active: inspectedEquipSlot === eq.slotId,
-        onSelect: onEquipSelect,
-        onDoubleUnequip,
-      }))),
-    );
-    if (equipSummary !== null) {
-      const statsList = doc.createElement('dl');
-      statsList.className = 'wy-equip-summary';
-      const addStat = (term: string, val: string): void => {
-        const dt = doc.createElement('dt');
-        dt.textContent = term;
-        const dd = doc.createElement('dd');
-        dd.textContent = val;
-        statsList.append(dt, dd);
-      };
-      addStat('Armour', equipSummary.guardBonus > 0 ? `${equipSummary.armour} (+${equipSummary.guardBonus})` : String(equipSummary.armour));
-      addStat('Warmth', `${Math.round(equipSummary.warmth)}%`);
-      addStat('Waterproof', `${Math.round(equipSummary.waterproof)}%`);
-      worn.append(statsList);
-    }
-    worn.append(meter);
-
-    // Right column: Category filters, Item Action Bar, Pack grid, Hotbar row
-    const packPane = doc.createElement('section');
-    packPane.className = 'wy-pack-section wy-pack-grid-pane';
-
-    const filterRow = doc.createElement('div');
-    filterRow.className = 'wy-subtab-row';
-    for (const filter of PACK_FILTERS) {
-      const btn = button(filter.label);
-      btn.dataset.redrawKey = `filter-${filter.id}`;
-      btn.setAttribute('aria-pressed', String(packFilter === filter.id));
-      btn.addEventListener('click', () => { packFilter = filter.id; draw(); });
-      filterRow.append(btn);
-    }
-
-    const onSlotActivate = (slotIndex: number, item: SlotItem | undefined): void => {
-      if (item !== undefined || slotIndex < first) {
-        inspectedEquipSlot = null;
-        inspectedSlot = inspectedSlot === slotIndex ? null : slotIndex;
-        if (slotIndex < first && item === undefined) {
-          claim({ action: 'select', slot: slotIndex });
-        }
-        draw();
-      }
-    };
-    const onDoubleUse = (item: SlotItem): void => {
-      if (item.use === 'equipment') {
-        claim({ action: 'equip', slot: item.slot });
-        inspectedSlot = null;
-      } else {
-        claim({ action: 'use', item: item.id, slot: item.slot });
-      }
-    };
-
-    const packHeading = doc.createElement('h3');
-    packHeading.className = 'wy-section-label';
-    packHeading.textContent = 'Pack';
-
-    const hotbarHeading = doc.createElement('h3');
-    hotbarHeading.className = 'wy-section-label';
-    hotbarHeading.textContent = 'Hotbar';
-
-    const chosenHotbar = selectedSlot(values);
-    const projectedHotbar = readProjectedHotbar(values);
-    const bindables = readProjectedBindableEntries(values);
-    const hotbarBySlot = new Map<number, ProjectedHotbarEntry>();
-    if (projectedHotbar) {
-      for (const entry of projectedHotbar) hotbarBySlot.set(entry.slot, entry);
-    }
-    packPane.append(
-      filterRow,
-      buildActionBar(held, first, projectedHotbar, bindables, equipmentSlots),
-      packHeading,
-      grid(ROW_SLOTS, Array.from({ length: packSlots(values) }, (_, index) => {
-        const slotIndex = first + index;
-        const item = held.get(slotIndex);
-        return createSlotButton(doc, slotIndex, item, {
-          active: inspectedSlot === slotIndex,
-          dimmed: item !== undefined && !matchesFilter(item, packFilter),
-          onActivate: onSlotActivate,
-          onDoubleUse,
-        });
-      })),
-      hotbarHeading,
-      grid(ROW_SLOTS, Array.from({ length: first }, (_, slot) => {
-        const projected = hotbarBySlot.get(slot);
-        const boundNonItem = projected !== undefined && projected.kind !== 'empty' && projected.kind !== 'item';
-        const item = boundNonItem ? undefined : held.get(slot);
-        return createSlotButton(doc, slot, item, {
-          hotbar: true,
-          selected: slot === chosenHotbar,
-          active: inspectedSlot === slot,
-          dimmed: item !== undefined && !matchesFilter(item, packFilter),
-          binding: projected,
-          onActivate: onSlotActivate,
-          onDoubleUse,
-        });
-      })),
-    );
-
-    top.append(worn, packPane);
-    view.append(top);
-
-    const last = text(values, 'lastInventory');
-    if (last !== null && last !== '' && last !== 'none') {
-      const note = doc.createElement('p');
-      note.className = 'wy-pack-hint';
-      note.textContent = last;
-      view.append(note);
-    }
-    return view;
+    worldsPack.show(packFacts);
+    worldsHotbar.show(hotbarFacts);
   };
 
   const journalView = (values: Values): HTMLElement => {
@@ -1001,26 +483,7 @@ export function mountScreens(
 
   const screenSignature = (values: Values | null): string => {
     if (values === null) return 'waiting';
-    if (activeTab === 'pack') {
-      const heldDrag = drag.held();
-      const dragSig = heldDrag === null ? ''
-        : heldDrag.kind === 'equip' ? `equip:${heldDrag.slot.slotId}:${heldDrag.slot.itemId}`
-        : `pack:${heldDrag.item.slot}:${heldDrag.item.id}:${heldDrag.count}`;
-      return [
-        packSubView,
-        packFilter,
-        String(inspectedSlot ?? ''),
-        String(inspectedEquipSlot ?? ''),
-        dragSig,
-        String(openedSledNoticeSeq),
-        String(paused),
-        ...['packItems', 'packLoad', 'packLimit', 'lastInventory', 'hotbarSelected', 'sledNear', 'sledLoad', 'sledLimit', 'sledCargo', 'sledNotice', 'sledNoticeSeq']
-          .map((key) => String(values[key])),
-        JSON.stringify(values['hotbarEntries'] ?? null),
-        JSON.stringify(values['equipment'] ?? null),
-        JSON.stringify(values['equipmentSummary'] ?? null),
-      ].join('/');
-    }
+    if (activeTab === 'pack') return 'pack-worlds-persistent';
     if (activeTab === 'character') {
       return [
         'health', 'maximumHealth', 'stamina', 'maximumStamina', 'satiety', 'breath', 'maximumBreath',
@@ -1044,6 +507,7 @@ export function mountScreens(
 
   const closeAll = (resumeIfPaused = true): void => {
     const wasPaused = paused;
+    const wasPack = activeTab === 'pack';
     if (activeTab === null && !wasPaused) return;
     // #12787 / #12826 R12826-1: while a paused pack deed is actively passing time, the first
     // Escape/Start/Back press stops time from passing and keeps the Player Menu open until a second press resumes.
@@ -1051,13 +515,16 @@ export function mountScreens(
       worldClaim({ action: 'menu-resume', stopOnly: true });
       return;
     }
+    if (wasPack || latestWorldsPack !== null) {
+      worldsPack.close();
+      worldsPack.show(null);
+      worldsHotbar.show(null);
+    }
     activeTab = null;
-    inspectedSlot = null;
-    inspectedEquipSlot = null;
-    openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
-    transferAmounts.clear();
+    latestWorldsPack = null;
+    latestWorldsHotbar = null;
+    openSideKind = 'none';
     showSystemPage('main');
-    drag.release();
     if (dialog.open) dialog.close();
     syncFullscreenClass();
     if (wasPaused && resumeIfPaused) worldClaim({ action: 'menu-resume' });
@@ -1093,6 +560,7 @@ export function mountScreens(
       if (nowPaused !== paused) {
         paused = nowPaused;
         if (paused) {
+          if (activeTab === 'pack') worldsPack.close();
           systemSubPage = 'main';
           activeTab = 'system';
           showSystemPage('main');
@@ -1113,7 +581,10 @@ export function mountScreens(
         return;
       }
     }
-    if (activeTab === null) return;
+    if (activeTab === null) {
+      syncPackSurface(null);
+      return;
+    }
 
     const onWorldMap = latest !== null && number(latest, 'worldMapOpen') === 1;
     tablist.hidden = onWorldMap;
@@ -1132,9 +603,13 @@ export function mountScreens(
     }
 
     const sig = `${activeTab}:${screenSignature(latest)}`;
-    const rebuilt = redraw(body, sig, () => {
+    redraw(body, sig, () => {
       if (activeTab === 'system') {
         body.replaceChildren(systemRoot);
+        return;
+      }
+      if (activeTab === 'pack') {
+        body.replaceChildren(packTabRoot);
         return;
       }
       if (latest === null) {
@@ -1144,8 +619,7 @@ export function mountScreens(
         body.replaceChildren(waiting);
         return;
       }
-      if (activeTab === 'pack') body.replaceChildren(packView(latest));
-      else if (activeTab === 'character') body.replaceChildren(buildCharacterView(doc, latest));
+      if (activeTab === 'character') body.replaceChildren(buildCharacterView(doc, latest));
       else if (activeTab === 'fieldcraft') {
         body.replaceChildren(buildFieldcraftView(doc, latest, {
           selectedId: selectedRecipeId,
@@ -1157,12 +631,23 @@ export function mountScreens(
         body.replaceChildren(journalView(latest));
       }
     });
-    if (rebuilt && activeTab === 'pack') drag.remark();
+    syncPackSurface(latest);
     scrollbar.update();
   };
 
   const close = (): void => {
     if (activeTab === null) return;
+    // docs/screens.md Rule 3: Back takes one step at a time — first release hotbar arranging / carried stack, then leave sub-page, then close Player Menu.
+    if (activeTab === 'pack') {
+      if (latestWorldsHotbar?.open) {
+        packNav('back');
+        return;
+      }
+      if (latestWorldsPack?.carried !== null && latestWorldsPack?.carried !== undefined) {
+        intents?.claim(PACK_INTENT, { kind: 'product-payload', contract: PACK_CONTRACT, data: { act: 'let-go' } });
+        return;
+      }
+    }
     if (activeTab === 'system' && systemSubPage !== 'main') {
       showSystemPage('main');
       return;
@@ -1176,19 +661,28 @@ export function mountScreens(
     return which !== 'system' && number(latest, 'worldMapOpen') === 1;
   };
 
-  const selectTab = (which: ScreenTab): void => {
+  const selectTab = (which: ScreenTab, openSledAfter = false): void => {
     // Never open or leak `layers.screen` while the World Map (for gameplay tabs) or Title Screen owns the view (#11784 R11784-12).
     if (isBlockedByWorldOrTitle(which)) {
       if (!paused) closeAll(false);
       return;
     }
-    drag.release();
-    if (which === 'pack' && activeTab !== 'pack') {
-      openedSledNoticeSeq = latest !== null ? (number(latest, 'sledNoticeSeq') ?? 0) : 0;
-      transferAmounts.clear();
+    const leavingPack = activeTab === 'pack' && which !== 'pack';
+    const enteringPack = activeTab !== 'pack' && which === 'pack';
+    if (leavingPack) {
+      worldsPack.close();
+      worldsPack.show(null);
+      worldsHotbar.show(null);
     }
     activeTab = which;
     if (!suspended && !dialog.open) dialog.showModal();
+    if (enteringPack) {
+      const alreadyOpen = latest !== null && readProjectedWorldsPack(latest) !== null;
+      if (openSledAfter) packNav('open-sled');
+      else if (!alreadyOpen) worldsPack.open();
+    } else if (which === 'pack' && openSledAfter) {
+      packNav('open-sled');
+    }
     draw();
     openLayer('screen', activeTab !== null && (dialog.open || suspended));
     onStateChange?.();
@@ -1213,6 +707,110 @@ export function mountScreens(
     const index = TABS.indexOf(activeTab);
     const next = TABS[(index + direction + TABS.length) % TABS.length]!;
     selectTab(next);
+  };
+
+  const isFormControlFocused = (): boolean => {
+    const active = doc.activeElement;
+    if (!(active instanceof HTMLElement) || !dialog.contains(active)) return false;
+    const tag = active.tagName;
+    return tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA';
+  };
+
+  const isMenuChromeButtonFocused = (): boolean => {
+    const active = doc.activeElement;
+    if (!(active instanceof HTMLElement) || !dialog.contains(active)) return false;
+    return active === closeBtn || tablist.contains(active) || packToolbar.contains(active);
+  };
+
+  const handlePackKey = (event: KeyboardEvent): boolean => {
+    if (!dialog.open || activeTab !== 'pack' || event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (isFormControlFocused()) return false;
+    // Allow normal activation when user explicitly tabbed onto top tabs, Close, or toolbar controls.
+    if (isMenuChromeButtonFocused() && (event.code === 'Enter' || event.code === 'Space' || event.code === 'Tab')) {
+      return false;
+    }
+
+    switch (event.code) {
+      case 'ArrowLeft': packNav('go', { dx: -1, dy: 0 }); return true;
+      case 'ArrowRight': packNav('go', { dx: 1, dy: 0 }); return true;
+      case 'ArrowUp': packNav('go', { dx: 0, dy: -1 }); return true;
+      case 'ArrowDown': packNav('go', { dx: 0, dy: 1 }); return true;
+      case 'Space':
+      case 'Enter':
+        packNav('pick', event.shiftKey ? { count: 1 } : undefined);
+        return true;
+      case 'KeyH':
+        packNav('pick', { count: 1 });
+        return true;
+      case 'KeyE':
+        packNav(latestWorldsHotbar?.open ? 'empty' : 'use');
+        return true;
+      case 'KeyQ':
+        packNav('another', { count: 1 });
+        return true;
+      case 'KeyX':
+        packNav('turn');
+        return true;
+      case 'KeyF':
+        packNav('filter', { count: 1 });
+        return true;
+      case 'KeyZ':
+        packNav('sort');
+        return true;
+      case 'KeyB':
+        packNav('to-hotbar');
+        return true;
+      case 'Minus':
+        packNav('more', { count: -1 });
+        return true;
+      case 'Equal':
+        packNav('more', { count: 1 });
+        return true;
+      case 'Backspace':
+        if (latestWorldsHotbar?.open) {
+          packNav('empty');
+          return true;
+        }
+        return false;
+      default:
+        return false;
+    }
+  };
+
+  const handlePackButton = (btn: string): boolean => {
+    if (!dialog.open || activeTab !== 'pack') return false;
+    if (isFormControlFocused()) return false;
+
+    switch (btn) {
+      case CONTROLLER.left: packNav('go', { dx: -1, dy: 0 }); return true;
+      case CONTROLLER.right: packNav('go', { dx: 1, dy: 0 }); return true;
+      case CONTROLLER.up: packNav('go', { dx: 0, dy: -1 }); return true;
+      case CONTROLLER.down: packNav('go', { dx: 0, dy: 1 }); return true;
+      case CONTROLLER.accept:
+        if (isMenuChromeButtonFocused()) return false;
+        packNav('pick');
+        return true;
+      case 'button-2': // X: Use / Take off hotbar
+        packNav(latestWorldsHotbar?.open ? 'empty' : 'use');
+        return true;
+      case 'button-3': // Y: Cycle filter
+        packNav('filter', { count: 1 });
+        return true;
+      case CONTROLLER.previousPage: // LT: Pick half
+        packNav('pick', { count: 1 });
+        return true;
+      case CONTROLLER.nextPage: // RT: Turn side (Pack <-> Worn / Sled / Container)
+        packNav('turn');
+        return true;
+      case 'button-10': // L3: Sort pack
+        packNav('sort');
+        return true;
+      case 'button-11': // R3: Send to hotbar
+        packNav('to-hotbar');
+        return true;
+      default:
+        return false;
+    }
   };
 
   const SCREEN_SHORTCUTS: readonly ScreenTab[] = ['pack', 'character', 'fieldcraft', 'journal'];
@@ -1246,10 +844,10 @@ export function mountScreens(
     }
   };
 
-  const handleShortcutButton = (button: string): boolean => {
+  const handleShortcutButton = (btn: string): boolean => {
     if (!canTriggerShortcut()) return false;
     for (const tab of SCREEN_SHORTCUTS) {
-      if (!bindings.matchesButton(tab, button)) continue;
+      if (!bindings.matchesButton(tab, btn)) continue;
       if (dialog.open && activeTab === tab && performance.now() - openedViaProjectionAt < OPENING_PRESS_MS) return true;
       show(tab);
       return true;
@@ -1268,9 +866,8 @@ export function mountScreens(
       lastScreenOpenSeq = openSeq;
       const target = latest === null ? null : text(latest, 'screenOpenTarget');
       if (target === 'sled' && canTriggerShortcut()) {
-        packSubView = 'sled';
         openedViaProjectionAt = performance.now();
-        show('pack');
+        selectTab('pack', true);
       } else if (target !== null && SCREEN_SHORTCUTS.includes(target as ScreenTab) && canTriggerShortcut()) {
         openedViaProjectionAt = performance.now();
         show(target as ScreenTab);
@@ -1324,6 +921,8 @@ export function mountScreens(
     pageScroll,
     pageHint,
     handleShortcutButton,
+    handlePackKey,
+    handlePackButton,
     setSuspended(next: boolean) {
       if (suspended === next) return;
       suspended = next;
@@ -1338,17 +937,16 @@ export function mountScreens(
       unsubscribe?.();
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
-      window.clearTimeout(refusalTimer);
       onPackOpenChange?.(false);
       host.classList.remove('is-fullscreen-dialog');
       openLayer('menu', false);
       openLayer('screen', false);
       scrollbar.dispose();
       sysDebugStarts.dispose();
-      drag.dispose();
+      worldsPack.dispose();
+      worldsHotbar.dispose();
       if (dialog.open) dialog.close();
       dialog.remove();
-      refusal.remove();
     },
   };
 }

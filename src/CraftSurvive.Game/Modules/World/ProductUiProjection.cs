@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using CraftSurvive.Game.Modules.Player;
 using Rusty.Engine;
+using EngineUiValueBuilder = Rusty.Engine.UiValueBuilder;
 
 namespace CraftSurvive.Game.Modules.World;
 
@@ -26,9 +28,11 @@ internal static class ProductUiProjection
         TownUiFacts? town = null,
         ChemistryUiFacts? chemistry = null,
         IReadOnlyList<UiOutcomeEntry>? outcomeLog = null,
-        ThingsPromptSnapshot? thingsPrompt = null)
+        ThingsPromptSnapshot? thingsPrompt = null,
+        Func<EngineUiValueBuilder, uint>? writeWorldsPack = null,
+        Func<EngineUiValueBuilder, uint>? writeWorldsHotbar = null)
     {
-        UiValueBuilder builder = new();
+        EngineUiValueBuilder builder = new();
         List<(string Key, uint Value)> fields = [];
 
         void AddNumber(string key, double value) => fields.Add((key, builder.Number(value)));
@@ -255,7 +259,7 @@ internal static class ProductUiProjection
                 ("description", builder.String(status.Description))));
         }
 
-        fields.Add(("statuses", builder.Array(statusNodes)));
+        fields.Add(("statuses", builder.Array(CollectionsMarshal.AsSpan(statusNodes))));
 
         // Unified C#-owned contextual prompt (#11308, #11785, #12646, #13108): dynamic Controls.Label(Use) for last gameplay device.
         fields.Add(("prompt", BuildPrompt(builder, player, town, dungeon, thingsPrompt)));
@@ -277,7 +281,7 @@ internal static class ProductUiProjection
                 ("tone", builder.String(entry.Tone))));
         }
 
-        fields.Add(("outcomeLog", builder.Array(logNodes)));
+        fields.Add(("outcomeLog", builder.Array(CollectionsMarshal.AsSpan(logNodes))));
 
         // Structured compass markers: journal landmarks + sled + home/camp + active waypoint (#11783 R11783-3, R11783-12).
         fields.Add(("compassMarkers", BuildCompassMarkers(builder, player, discovery, sled, dungeon, map)));
@@ -297,14 +301,24 @@ internal static class ProductUiProjection
                     ("label", builder.String(opt.Label))));
             }
 
-            fields.Add(("bindableHotbarEntries", builder.Array(bindNodes)));
+            fields.Add(("bindableHotbarEntries", builder.Array(CollectionsMarshal.AsSpan(bindNodes))));
         }
 
-        return builder.Build(builder.Object(fields));
+        if (writeWorldsPack is not null)
+        {
+            fields.Add(("worldsPack", writeWorldsPack(builder)));
+        }
+
+        if (writeWorldsHotbar is not null)
+        {
+            fields.Add(("worldsHotbar", writeWorldsHotbar(builder)));
+        }
+
+        return builder.Build(builder.Object(CollectionsMarshal.AsSpan(fields)));
     }
 
     private static uint BuildCompassMarkers(
-        UiValueBuilder builder,
+        EngineUiValueBuilder builder,
         PlayerUiFacts? player,
         DiscoveryUiFacts? discovery,
         SledUiFacts? sled,
@@ -403,11 +417,11 @@ internal static class ProductUiProjection
             }
         }
 
-        return builder.Array(nodes);
+        return builder.Array(CollectionsMarshal.AsSpan(nodes));
     }
 
     private static uint BuildRadialContext(
-        UiValueBuilder builder,
+        EngineUiValueBuilder builder,
         PlayerUiFacts? player,
         SurvivalUiFacts? survival,
         DungeonUiFacts? dungeon,
@@ -449,7 +463,7 @@ internal static class ProductUiProjection
     }
 
     private static uint BuildPrompt(
-        UiValueBuilder builder,
+        EngineUiValueBuilder builder,
         PlayerUiFacts? player,
         TownUiFacts? town,
         DungeonUiFacts? dungeon,
@@ -493,7 +507,7 @@ internal static class ProductUiProjection
                 ("device", builder.String(deviceName)),
                 ("showingList", builder.Boolean(liveThing.ShowingList)),
                 ("chosenIndex", builder.Number(liveThing.ChosenIndex)),
-                ("choices", builder.Array(choiceNodes)));
+                ("choices", builder.Array(CollectionsMarshal.AsSpan(choiceNodes))));
         }
 
         if (town is TownUiFacts visit && !string.IsNullOrEmpty(visit.Prompt))
@@ -544,7 +558,7 @@ internal static class ProductUiProjection
     }
 
     private static uint BuildCharacter(
-        UiValueBuilder builder,
+        EngineUiValueBuilder builder,
         PlayerUiFacts? player,
         ConditionsUiFacts? conditions,
         SurvivalUiFacts? survival,
@@ -607,14 +621,14 @@ internal static class ProductUiProjection
             entries.Add(("placesVisited", builder.Number(disc.Visited)));
         }
 
-        return builder.Object(entries);
+        return builder.Object(CollectionsMarshal.AsSpan(entries));
     }
 
     /// <summary>
     /// Emits typed mixed-slot hotbar entries merging C#-owned non-item bindings (<c>formula</c>,
     /// <c>action</c>, <c>technique</c>) with inventory <c>item</c> slots and <c>empty</c> slots (#11785).
     /// </summary>
-    private static uint BuildSlotDropRulesNode(UiValueBuilder builder, IReadOnlyList<SlotDropRule>? rules)
+    private static uint BuildSlotDropRulesNode(EngineUiValueBuilder builder, IReadOnlyList<SlotDropRule>? rules)
     {
         if (rules is null || rules.Count == 0) return builder.Object([]);
         List<(string Key, uint Value)> entries = new(rules.Count);
@@ -625,15 +639,15 @@ internal static class ProductUiProjection
             List<uint> splitNodes = new(rule.SplitTargets.Count);
             foreach (int slot in rule.SplitTargets) splitNodes.Add(builder.Number(slot));
             entries.Add((rule.Slot.ToString(CultureInfo.InvariantCulture), builder.Object(
-                ("move", builder.Array(moveNodes)),
-                ("split", builder.Array(splitNodes)),
+                ("move", builder.Array(CollectionsMarshal.AsSpan(moveNodes))),
+                ("split", builder.Array(CollectionsMarshal.AsSpan(splitNodes))),
                 ("equipSlot", builder.String(rule.EquipSlot ?? string.Empty)))));
         }
 
-        return builder.Object(entries);
+        return builder.Object(CollectionsMarshal.AsSpan(entries));
     }
 
-    private static uint BuildEquipmentNode(UiValueBuilder builder, IReadOnlyList<EquippedSlotUiFact> slots)
+    private static uint BuildEquipmentNode(EngineUiValueBuilder builder, IReadOnlyList<EquippedSlotUiFact> slots)
     {
         List<uint> nodes = new(slots.Count);
         foreach (EquippedSlotUiFact slot in slots)
@@ -656,13 +670,13 @@ internal static class ProductUiProjection
                 ("waterproof", builder.Number(Math.Round(slot.Waterproof * 100d))),
                 ("weaponId", builder.String(slot.WeaponId)),
                 ("summary", builder.String(slot.Summary)),
-                ("unequipTargets", builder.Array(unequipNodes))));
+                ("unequipTargets", builder.Array(CollectionsMarshal.AsSpan(unequipNodes)))));
         }
 
-        return builder.Array(nodes);
+        return builder.Array(CollectionsMarshal.AsSpan(nodes));
     }
 
-    private static uint BuildEquipmentSummaryNode(UiValueBuilder builder, EquipmentSummaryUiFact summary) =>
+    private static uint BuildEquipmentSummaryNode(EngineUiValueBuilder builder, EquipmentSummaryUiFact summary) =>
         builder.Object(
             ("armour", builder.Number(summary.Armour)),
             ("guardBonus", builder.Number(summary.GuardBonus)),
@@ -670,7 +684,7 @@ internal static class ProductUiProjection
             ("waterproof", builder.Number(Math.Round(summary.Waterproof * 100d))),
             ("weapon", builder.String(summary.WeaponName)));
 
-    private static uint BuildHotbarEntries(UiValueBuilder builder, InventoryUiFacts carried, ActionUiFacts? actions)
+    private static uint BuildHotbarEntries(EngineUiValueBuilder builder, InventoryUiFacts carried, ActionUiFacts? actions)
     {
         int slotCount = Math.Max(0, (int)Math.Round(carried.HotbarSlots));
         Dictionary<int, HotbarSlotBinding> bound = [];
@@ -769,6 +783,6 @@ internal static class ProductUiProjection
             }
         }
 
-        return builder.Array(nodes);
+        return builder.Array(CollectionsMarshal.AsSpan(nodes));
     }
 }

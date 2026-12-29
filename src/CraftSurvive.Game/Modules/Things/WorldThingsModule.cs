@@ -243,6 +243,190 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <summary>Non-fatal warnings collected by <see cref="RustyWorlds.Handling.Things"/> (<c>docs/things.md</c> Rule 8).</summary>
     internal IReadOnlyList<string> Warnings => warnings;
 
+    /// <summary>Optional callback invoked when the player chooses <c>Look inside</c> on a cache, chest, or ground bag to open the two-sided pack screen (#13110).</summary>
+    internal Func<string, bool>? OnOpenContainer { get; set; }
+
+    /// <summary>Snapshot of a world container (cache, chest, or ground bag) for two-sided Pack transfers (#13110).</summary>
+    internal readonly record struct WorldContainerInfo(
+        string Id,
+        string Title,
+        bool TakesIn,
+        bool GoesWhenEmpty,
+        double WorldX,
+        double WorldY,
+        double WorldZ,
+        bool Ephemeral,
+        IReadOnlyList<ItemCount> Items);
+
+    /// <summary>Reads current contents and metadata for <paramref name="containerId"/>, rolling a tower cache on first open (#13110).</summary>
+    internal bool TryGetContainerInfo(string containerId, out WorldContainerInfo info)
+    {
+        if (!containersById.TryGetValue(containerId, out TrackedContainer? entry))
+        {
+            info = default;
+            return false;
+        }
+
+        EnsureTowerCachePopulated(entry);
+        entry.Opened = true;
+        List<ItemCount> items = [];
+        foreach (SavedWorldItem saved in SnapshotItems(entry))
+        {
+            if (saved.Count > 0 && ItemCatalog.TryFind(saved.ItemCode, out CatalogItem item))
+                items.Add(new ItemCount(item, saved.Count));
+        }
+
+        info = new WorldContainerInfo(
+            entry.Id,
+            ContainerDisplayName(entry.Kind),
+            TakesIn: entry.Kind == WorldContainerKind.PlacedContainer,
+            GoesWhenEmpty: entry.Kind == WorldContainerKind.GroundBag,
+            entry.WorldX,
+            entry.WorldY,
+            entry.WorldZ,
+            entry.Ephemeral,
+            items);
+        return true;
+    }
+
+    /// <summary>True while <paramref name="containerId"/> exists in the active space and lies within <paramref name="maxMetres"/> of the player (#13110).</summary>
+    internal bool IsContainerWithinReach(string containerId, Vector3 playerWorldFeet, float maxMetres = 5.0f)
+    {
+        if (!containersById.TryGetValue(containerId, out TrackedContainer? entry))
+            return false;
+        if (entry.Ephemeral != inSeparateSpace())
+            return false;
+        double dx = entry.WorldX - playerWorldFeet.X;
+        double dy = entry.WorldY - playerWorldFeet.Y;
+        double dz = entry.WorldZ - playerWorldFeet.Z;
+        return (dx * dx) + (dy * dy) + (dz * dz) <= (double)maxMetres * maxMetres;
+    }
+
+    /// <summary>
+    /// Moves up to <paramref name="count"/> of <paramref name="item"/> from world container <paramref name="containerId"/>
+    /// into <see cref="Holdings.Pack"/> (preferring <paramref name="targetPackSlot"/> when given), removing empty ground bags (#13110).
+    /// </summary>
+    internal (int Moved, string Outcome) TransferFromContainer(string containerId, CatalogItem item, int count, int targetPackSlot = -1)
+    {
+        if (count <= 0 || !containersById.TryGetValue(containerId, out TrackedContainer? source))
+            return (0, "It isn't there any more.");
+
+        EnsureTowerCachePopulated(source);
+        source.Opened = true;
+        int available = holdings.Store.View(source.Container.Owner).Stacks
+            .Where(s => s.Definition == item.DefinitionId)
+            .Sum(s => (int)s.Quantity);
+        int wanted = Math.Min(count, available);
+        if (wanted <= 0)
+            return (0, "It isn't there any more.");
+
+        ulong carryRoom = holdings.PackLoad >= ItemCatalog.CarryLimit ? 0UL : (ItemCatalog.CarryLimit - holdings.PackLoad) / Math.Max(1UL, item.CarryCost);
+        int byWeight = (int)Math.Min((ulong)wanted, carryRoom);
+        if (byWeight <= 0)
+            return (0, "The pack is full.");
+
+        int moved = 0;
+        if (InventorySlots.IsSlot(targetPackSlot))
+        {
+            SlotContents? existing = holdings.Held().FirstOrDefault(c => c.Slot == targetPackSlot) is { Count: > 0 } occ ? occ : null;
+            int slotRoom = existing is null
+                ? (int)item.MaxStack
+                : existing.Value.Item == item ? Math.Max(0, (int)item.MaxStack - existing.Value.Count) : 0;
+            int amount = Math.Min(byWeight, slotRoom);
+            if (amount <= 0)
+                return (0, existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.");
+
+            string? failed = holdings.Change(edit =>
+            {
+                edit.Use(source.Container, item.DefinitionId, (ulong)amount);
+                holdings.Give(edit, new SlotChange(targetPackSlot, item, amount));
+                return null;
+            });
+            if (failed is not null)
+                return (0, "The pack is full.");
+            moved = amount;
+        }
+        else
+        {
+            using ContainerEdit edit = holdings.Containers.Edit();
+            ContainerAddition added = holdings.Add(edit, item, wanted, whenFull: WhenFull.MoveWhatFits);
+            if (added.Added > 0)
+            {
+                edit.Use(source.Container, item.DefinitionId, added.Added);
+                if (edit.Publish()) moved = (int)added.Added;
+            }
+            if (moved <= 0)
+                return (0, "The pack is full.");
+        }
+
+        if (source.Kind == WorldContainerKind.GroundBag && TotalItemCount(source) == 0)
+            RemoveContainerThing(source, markDirty: !source.Ephemeral);
+
+        if (!source.Ephemeral)
+        {
+            dirty = true;
+            holdings.SaveIfUnsaved();
+            SaveNow();
+        }
+        else
+        {
+            holdings.SaveIfUnsaved();
+        }
+        onInventoryMutated?.Invoke();
+
+        string label = ContainerDisplayName(source.Kind).ToLowerInvariant();
+        string name = item.Name.ToLowerInvariant();
+        string outcome = moved < wanted
+            ? $"Took {moved} of {wanted} {name} from the {label}; the pack is full."
+            : $"Took {moved} {name} from the {label}.";
+        lastOutcome = outcome;
+        return (moved, outcome);
+    }
+
+    /// <summary>
+    /// Moves up to <paramref name="count"/> of <paramref name="item"/> from pack slot <paramref name="sourcePackSlot"/>
+    /// into a <see cref="WorldContainerKind.PlacedContainer"/> chest (#13110).
+    /// </summary>
+    internal (int Moved, string Outcome) TransferToContainer(string containerId, int sourcePackSlot, CatalogItem item, int count)
+    {
+        if (count <= 0 || !containersById.TryGetValue(containerId, out TrackedContainer? target))
+            return (0, "It isn't there any more.");
+        if (target.Kind != WorldContainerKind.PlacedContainer)
+            return (0, $"You cannot put things into the {ContainerDisplayName(target.Kind).ToLowerInvariant()}.");
+        if (!InventorySlots.IsSlot(sourcePackSlot))
+            return (0, "It isn't there any more.");
+
+        SlotContents? source = holdings.Held().FirstOrDefault(c => c.Slot == sourcePackSlot && c.Item == item) is { Count: > 0 } occ ? occ : null;
+        if (source is not SlotContents existing)
+            return (0, "It isn't there any more.");
+
+        int amount = Math.Min(count, existing.Count);
+        string? failed = holdings.Change(edit =>
+        {
+            holdings.Take(edit, new SlotChange(sourcePackSlot, item, amount));
+            edit.Add(target.Container, item.DefinitionId, (ulong)amount, WhenFull.RefuseAll);
+            return null;
+        });
+        if (failed is not null)
+            return (0, "It does not fit there.");
+
+        if (!target.Ephemeral)
+        {
+            dirty = true;
+            holdings.SaveIfUnsaved();
+            SaveNow();
+        }
+        else
+        {
+            holdings.SaveIfUnsaved();
+        }
+        onInventoryMutated?.Invoke();
+
+        string outcome = $"Put {amount} {item.Name.ToLowerInvariant()} in the {ContainerDisplayName(target.Kind).ToLowerInvariant()}.";
+        lastOutcome = outcome;
+        return (amount, outcome);
+    }
+
     internal Action? OnInventoryMutated { get => onInventoryMutated; set => onInventoryMutated = value; }
     internal Action<string>? OnNotice { get => onNotice; set => onNotice = value; }
     internal Action<string>? OnRefused { get => onRefused; set => onRefused = value; }
@@ -1323,6 +1507,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         EnsureTowerCachePopulated(source);
         source.Opened = true;
+        if (OnOpenContainer is { } openHandler && openHandler(source.Id))
+        {
+            string titleOpen = ContainerDisplayName(source.Kind);
+            lastOutcome = $"Opened {titleOpen.ToLowerInvariant()}.";
+            return lastOutcome;
+        }
+
         List<SavedWorldItem> items = SnapshotItems(source);
         string title = ContainerDisplayName(source.Kind);
         string msg = items.Count == 0

@@ -79,6 +79,7 @@ export interface NavigationOptions {
   readonly onButton?: (button: string) => void;
   readonly onButtonRelease?: (button: string) => void;
   readonly captureButton?: (button: string) => boolean;
+  readonly captureKey?: (event: KeyboardEvent) => boolean;
   /** Returns true while diagnostic developer tools hold focus outside the game shell. */
   readonly isBlocked?: () => boolean;
 }
@@ -118,7 +119,9 @@ export function mountNavigation(
     if ('button' in control) {
       return Boolean(options.isBlocked?.() || options.captureButton?.(control.button));
     }
-    if (options.isBlocked?.() || control.ctrlKey || control.altKey || control.metaKey) return false;
+    if (options.isBlocked?.()) return false;
+    if (options.captureKey?.(control)) return true;
+    if (control.ctrlKey || control.altKey || control.metaKey) return false;
     const target = control.target instanceof Element ? control.target : null;
     if (!target?.matches('select[data-no-step]')) return false;
     if (control.code === 'PageUp' || control.code === 'PageDown') return true;
