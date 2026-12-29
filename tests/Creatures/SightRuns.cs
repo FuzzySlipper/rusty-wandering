@@ -615,12 +615,25 @@ internal static class SightRuns
             NoticingSaveData prunedSave = noticing.CaptureSaveData();
             Check.Equal(0, prunedSave.Traces.Each.Count, "CaptureSaveData calls Traces.Forget(now - MaxTraceLifetimeSeconds) before saving (#13123)");
 
-            // Fresh trace + knowledge survive binary codec round-trip cleanly.
+            // Fresh trace + knowledge survive binary codec round-trip cleanly, while ephemeral creature:* noticers
+            // are excluded and future-Looked persistent noticers are clamped on restore so reloads never freeze looks.
             noticing.ReportSporeCloud(100, victimPos);
+            NoticingSaveData captured = noticing.CaptureSaveData();
+            Check.That(captured.Noticers.All(n => !WanderingNoticingIds.TryParseCreatureId(n.Who, out _)),
+                "CaptureSaveData excludes ephemeral per-session creature:* noticers");
             NoticingSaveData roundTripped = new NoticingStateCodec(new SaveIdentity(1, 0x13112UL)).Decode(
-                new NoticingStateCodec(new SaveIdentity(1, 0x13112UL)).Encode(noticing.CaptureSaveData()));
+                new NoticingStateCodec(new SaveIdentity(1, 0x13112UL)).Encode(captured));
             Check.Equal(1, roundTripped.Traces.Each.Count, "fresh trace survives NoticingStateCodec round-trip");
             Check.That(roundTripped.Knowledge.Holders.Count > 0, "witness knowledge survives NoticingStateCodec round-trip");
+
+            NoticingSaveData futureSkewed = roundTripped with
+            {
+                Noticers = [new Noticer(lucHolder, (long)Math.Ceiling((clock + 30.0) * RustyWorlds.Noticing.Noticing.Often), [], [])],
+            };
+            noticing.RestoreSaveData(futureSkewed);
+            IReadOnlyList<Noticer> afterRestore = noticing.Live.Read();
+            Check.That(afterRestore.All(n => n.Looked <= (long)Math.Floor(clock * RustyWorlds.Noticing.Noticing.Often)),
+                "RestoreSaveData clamps any future-skewed Looked tick so reloaded watchers resume looking immediately");
 
             // 8. NoticingOverlay registers and draws cleanly under shared Overlays.
             IOverlay overlay = noticing.CreateOverlay();

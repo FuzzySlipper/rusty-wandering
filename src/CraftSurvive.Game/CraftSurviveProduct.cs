@@ -572,6 +572,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             OnCreatureAlerted = creatures.AlertFromNoticing,
             OnWildlifeStartled = wildlife.StartleFromNoticing,
             OnPersonFrightened = (shortHex, _, _) => townPeople?.FrightenFromNoticing(shortHex),
+            AutosaveManaged = true,
         };
         creatures.Noticing = noticing;
         wildlife.Noticing = noticing;

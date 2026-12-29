@@ -281,6 +281,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     internal Traces Traces => traces;
     internal RustyWorlds.Noticing.Noticing Live => EnsureBound();
     internal bool Unsaved => unsaved;
+    internal bool AutosaveManaged { get; set; }
     internal long SoundsEmitted => soundsEmitted;
     internal long TracesLeft => tracesLeft;
     internal long WitnessesNotified => witnessesNotified;
@@ -337,7 +338,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     public void Dispose()
     {
         if (disposed) return;
-        if (started) SaveIfUnsaved();
+        if (started && !AutosaveManaged) SaveIfUnsaved();
         disposed = true;
         if (frame is not null) frame.Rebased -= OnFrameRebased;
     }
@@ -645,10 +646,14 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         double now = clockSeconds();
         // Mandatory per Worlds 0.1.102-dev (#13123): prune expired traces BEFORE saving so saves never grow unboundedly.
         traces.Forget(now - WanderingNoticingIds.MaxTraceLifetimeSeconds);
+        // CreatureModule assigns ephemeral per-session Creature.Id values starting at 1; do not persist
+        // ephemeral creature:* noticing minds across restarts so reloaded creatures never inherit stale Looked/Where state.
+        IReadOnlyList<Noticer> persistentNoticers = [.. EnsureBound().Read()
+            .Where(n => !WanderingNoticingIds.TryParseCreatureId(n.Who, out _))];
         return new NoticingSaveData(
             knowledge.Read(now),
             traces.Read(),
-            EnsureBound().Read(),
+            persistentNoticers,
             nextHappening);
     }
 
@@ -657,7 +662,19 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         ArgumentNullException.ThrowIfNull(data);
         knowledge.Restore(data.Knowledge);
         traces.Restore(data.Traces);
-        EnsureBound().Restore(data.Noticers);
+        double now = clockSeconds();
+        long maxLooked = (long)Math.Floor(now * RustyWorlds.Noticing.Noticing.Often);
+        List<Noticer> restored = [];
+        for (int i = 0; i < data.Noticers.Count; i++)
+        {
+            Noticer one = data.Noticers[i];
+            if (WanderingNoticingIds.TryParseCreatureId(one.Who, out _)) continue;
+            // Guard against any clock rollback/quantization so restored watchers never freeze waiting for Looked to catch up.
+            if (one.Looked > maxLooked)
+                one = one with { Looked = long.MinValue };
+            restored.Add(one);
+        }
+        EnsureBound().Restore(restored);
         nextHappening = Math.Max(1L, data.NextHappening);
         unsaved = false;
     }

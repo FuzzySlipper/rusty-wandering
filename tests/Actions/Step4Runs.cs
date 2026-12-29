@@ -817,6 +817,8 @@ internal static class Step4Runs
         int bandageSlot = -1;
         harness.Call(p =>
         {
+            // Restore full HP first so any earlier melee damage from the Combat Lab gaunt cannot drop HP to 0 (downed).
+            p.ProbePlayer.Vitals.Heal(p.ProbePlayer.Vitals.MaximumHealth);
             p.ProbePlayer.Vitals.TakeHit(20, "controller-run");
             if (p.ProbeInventory.Count(ItemCatalog.Bandage) == 0)
                 p.ProbeInventory.Grant("bandage", 1);

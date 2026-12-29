@@ -810,7 +810,7 @@ internal sealed partial class CreatureModule : IProductModule
                 Forward: forward,
                 Body: new BodySize(cap.Shape.Radius, cap.Shape.StandingHeight),
                 Looks: !hunter.Floats && creature.Behavior.State != CreatureState.Dead,
-                Keen: creature.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking,
+                Keen: creature.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking or CreatureState.Searching,
                 IsResting: creature.Behavior.State == CreatureState.Resting,
                 IsFogFoe: hunter.Floats,
                 IsPuzzle: isPuzzle,
@@ -1760,6 +1760,9 @@ internal sealed partial class CreatureModule : IProductModule
                 {
                     // It knows that somebody is here: one with a tree or a hill between goes and looks (#12746).
                     Creature comes = Come(new HerdRecord($"{hunter.Id}@ambush#{++hunterRegions}", hunter.Id, at, 1) { Passing = true }, hunter, walking, site, at, null, 0);
+                    Vector2 toPlayer = new Vector2(feet.X, feet.Z) - at;
+                    if (toPlayer.LengthSquared() > 1e-6f)
+                        comes.Hunter.Member.Yaw = MathF.Atan2(toPlayer.X, -toPlayer.Y);
                     comes.Behavior = comes.Behavior with { State = CreatureState.Alert };
                     comes.LastSeen = feet;
                     ambushers.Add(comes);
