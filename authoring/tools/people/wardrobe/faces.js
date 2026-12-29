@@ -1,6 +1,6 @@
 // The same contact sheets feed Studio and the portable wardrobe. Every
 // selection names actual meshes, a game recipe, and a set of rendered views.
-export function faceBook({ escape, human, pic, join, photos, fitName, download }) {
+export function faceBook({ escape, human, pic, join, photos, fitName, download, eyeColours = {} }) {
   const titles = {
     none: "Clean shaven",
     whiskers: "Sideburns",
@@ -99,6 +99,14 @@ export function faceBook({ escape, human, pic, join, photos, fitName, download }
           ],
           ([title, id]) => `<button data-angle="${id}">${title}</button>`
         )}</div>
+        <div class="eyeStudy">
+          <label>Eye colour
+            <select id="eyeColour"><option value="">Resident’s own</option>${join(
+              Object.keys(eyeColours), (key) => `<option value="${escape(key)}">${label(key)}</option>`
+            )}</select>
+          </label>
+          <div id="eyeSample"></div>
+        </div>
       </div>
       <div class="styling">
         <div class="over">${label(face.age)} &nbsp; / &nbsp; ${escape(face.frame)}</div>
@@ -150,8 +158,15 @@ export function faceBook({ escape, human, pic, join, photos, fitName, download }
       for (const button of panel.querySelectorAll("[data-angle]"))
         button.setAttribute("aria-pressed", Number(button.dataset.angle) === state.angle);
       get("kitText").textContent = v.dressed ? [fitName(face.cut), ...pieces].join(" · ") : fitName(face.cut);
+      const eyes = get("eyeColour").value;
+      const sample = photos[`iris-${face.id}-${eyes}`];
+      get("eyeSample").innerHTML = !eyes
+        ? "Choose a colour to see it close up and try it in game. The turntable keeps its reference eyes."
+        : sample
+          ? `<img src="${sample}" alt="${label(eyes)} eyes on ${escape(face.name)}">`
+          : "Rebuild fitted previews to see the close-up.";
       get("fitKey").textContent =
-        "craft.people.fit " + v.recipe + (face.gender === "male" ? " butcher" : " inn");
+        "craft.people.fit " + v.recipe + (eyes ? "@" + eyes : "") + (face.gender === "male" ? " butcher" : " inn");
       get("copyFit").textContent = "Copy command";
     }
     function turn(angle) {
@@ -181,6 +196,7 @@ export function faceBook({ escape, human, pic, join, photos, fitName, download }
       }
     };
     slider.oninput = () => turn(Number(slider.value));
+    get("eyeColour").onchange = draw;
     let drag;
     portrait.onpointerdown = (e) => {
       drag = { x: e.clientX, angle: state.angle };

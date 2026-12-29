@@ -98,8 +98,11 @@ turntable and game is specified separately in `wardrobe.json`.
 
 **Town reference** filters the contact sheet by casting pool. The shares in
 **Town mix** come from `townFacePools` in `content/game/people/fitted/wardrobe.json`.
-The game filters by frame and age, then draws a pool by weight and a face
-within that pool. Pool membership is independent of name, trade and faction.
+The game filters by frame and age, then draws a pool by weight and a preferred
+face within that pool. When seeding a town it matches the roster together,
+moving a resident to another eligible face in the same pool if that frees a
+head for someone with fewer choices. Once the pool runs out, repeats go to
+the least used eligible faces. Pool membership is independent of name, trade and faction.
 List a face once for regular town use. Omit it from every pool for explicit
 selection only. Use a named recipe to preview such a character.
 
@@ -117,6 +120,14 @@ selects a face, hair, facial hair, clothing, dye and accessories. A plain face I
 hair and beard entries in its catalog row. `none` removes the beard. The `bare` kit removes
 accessories and keeps hair and facial hair. `craft.people.fit seed town` picks age-compatible
 identities and uses separate seeded choices for hair and beard. The trial remains opt-in.
+
+**Eye colour** changes the close-up and the game command. The turntable
+keeps its reference eyes. Append a colour to the recipe, for example
+`craft.people.fit hugh/tartan/hearth@blue butcher`. Omit the suffix to
+use the resident's own colour. Both eyes share one material and one uniform
+draw from `eyeColours` in `content/game/people/looks.json`, keyed to the
+resident independently of culture, face and grooming. The fitted head export
+writes shared paints under `people/fitted/eyes/` for both detail levels.
 
 To rebuild heads and grooming from the saved Studio fits, restore the authoring assets and run
 

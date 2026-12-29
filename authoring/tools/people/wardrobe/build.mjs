@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { readCatalog, catalog, sheets, csv } from "./catalog.mjs";
 import { selectSamples, exportSamples, displayWraps } from "./samples.mjs";
-import { render, shots, printCatalog, portraitShots, studyShots } from "./render.mjs";
+import { render, shots, printCatalog, portraitShots, studyShots, eyeShots } from "./render.mjs";
 
 const string = { type: "string" };
 const { values: args } = parseArgs({
@@ -89,6 +89,7 @@ try {
       ...[...model.gear, ...model.cloth].flatMap((p) => [p.photo, p.sample]),
       ...model.studies.map((s) => s.photo),
       ...studyShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
+      ...eyeShots(model.faces, "", model.eyeColours).flatMap((job) => job.views.map((v) => v.id)),
       ...portraitShots(model.faces, "").flatMap((job) => job.views.map((v) => v.id)),
       ...model.fits.flatMap((f) => f.looks.flatMap((l) => [l.photo, l.photo + "-back"])),
     ].filter(Boolean)

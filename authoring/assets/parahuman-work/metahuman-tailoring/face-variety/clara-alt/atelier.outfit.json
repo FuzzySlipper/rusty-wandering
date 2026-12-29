@@ -1,0 +1,113 @@
+{
+  "schema": "parahuman/1",
+  "params": {
+    "outfit.accentColor": "#462a1a",
+    "outfit.armor": "none",
+    "outfit.armorColor": "#9aa3af",
+    "outfit.belt": "cinched",
+    "outfit.bootCuffHeight": 0.03,
+    "outfit.bootFlare": 0.04,
+    "outfit.bootHeight": 0.55,
+    "outfit.bottom": "long-skirt",
+    "outfit.bottomColor": "#783718",
+    "outfit.cloak": "none",
+    "outfit.cloakColor": "#2a2b30",
+    "outfit.fit": 0.68,
+    "outfit.fullness": 0.69,
+    "outfit.hemFlare": 0.105,
+    "outfit.hemLength": -0.124,
+    "outfit.neckDepth": 0.01,
+    "outfit.neckWidth": -0.006,
+    "outfit.neckline": "standing",
+    "outfit.shoeColor": "#503325",
+    "outfit.shoes": "low-shoes",
+    "outfit.sleeveLength": 1.1,
+    "outfit.top": "shirt",
+    "outfit.topColor": "#727f69",
+    "style.eyeColor": "#4c3526",
+    "style.facialHair": "none",
+    "style.hairBangs": "none",
+    "style.hairColor": "#74645a",
+    "style.hairLength": 0.56,
+    "style.hairPart": "style",
+    "style.hairStyle": "low-bun",
+    "style.hairVolume": 0.52,
+    "style.skinTone": "#bc855f",
+    "outfit.clothThickness": 2.5,
+    "style.hairRecede": 0.29,
+    "style.hairWave": 0.36,
+    "outfit.waistcoat": "none"
+  },
+  "clothQuality": "medium",
+  "quality": "medium",
+  "paint": {
+    "schema": "parahuman-paint/1",
+    "style": "oil",
+    "seed": 3271,
+    "dials": {
+      "contrast": 1.04,
+      "form": 0.76,
+      "breaks": 1.15,
+      "flush": 0.87,
+      "freckles": 0.48,
+      "age": 1.15,
+      "brows": 0.79,
+      "folds": 1.15,
+      "wear": 0.54,
+      "dirt": 0.22,
+      "stubble": 0
+    },
+    "garments": {
+      "top": {
+        "print": {
+          "motif": "sprig",
+          "size": 42,
+          "color": "#485f4f",
+          "second": "#c3c8a1"
+        },
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "cuff",
+              "neck"
+            ],
+            "width": 18,
+            "inset": 0,
+            "color": "#374739",
+            "second": "#c9b179"
+          }
+        ]
+      },
+      "bottom": {
+        "trims": [
+          {
+            "motif": "piped",
+            "edges": [
+              "hem"
+            ],
+            "width": 27,
+            "inset": 17,
+            "color": "#592517",
+            "second": "#bd8151"
+          },
+          {
+            "motif": "vine",
+            "edges": [
+              "hem"
+            ],
+            "width": 33,
+            "inset": 55,
+            "color": "#65311d",
+            "second": "#bb794b"
+          }
+        ]
+      }
+    }
+  },
+  "solve": {
+    "fit": "loose",
+    "fabric": "linen",
+    "looseness": 0.82
+  }
+}

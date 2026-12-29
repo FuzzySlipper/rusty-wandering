@@ -30,7 +30,7 @@ internal enum HatFit { Standard, Blocked, Bonnet }
 internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes,
     string? Ensemble, string? Fabric, FittedKit[] Kits);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye, FittedKit? Kit,
-    string Hair, string Beard, HatFit Headwear)
+    string Hair, string Beard, HatFit Headwear, string? EyeColour = null)
 {
     private string Identity => Hair == Face.Hair[0] && Beard == Face.Beards[0]
         ? Face.Id : $"{Face.Id}+{Hair}+{Beard}";
@@ -45,6 +45,7 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
         }
     }
     internal string? BeardMesh => Beard == "none" ? null : $"groom/{Face.Id}-{Beard}.glb";
+    internal string? EyePaint => EyeColour is null ? null : $"eyes/{EyeColour[1..]}.png";
 
     internal IEnumerable<string> Accessories()
     {
@@ -106,6 +107,62 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
 
     // Keep signature outfits on notables and use only adult frames that fit the resident.
     internal static FittedLook? ForResident(IEnumerable<FittedFrame> frames, PersonRecord person)
+        => Choose(frames, person) is { } look ? look with { EyeColour = person.Look.EyeColour } : null;
+
+    // A town is cast together. Keep the regional draw, outfit and eye colour,
+    // but use as many distinct eligible heads as the roster permits.
+    internal static Dictionary<PersonId, FittedLook> ForTown(FittedFrame[] frames, IEnumerable<PersonRecord> roster)
+    {
+        var residents = roster.Select(p => (Person: p, Look: ForResident(frames, p)))
+            .Where(item => item.Look != null).ToArray();
+        var result = residents.ToDictionary(item => item.Person.Id, item => item.Look!);
+        foreach (var group in residents.GroupBy(item => (item.Look!.Frame, item.Look.Face.TownPool)))
+        {
+            var frame = frames.Single(f => f.Id == group.Key.Frame);
+            var choices = group.ToDictionary(item => item.Person, item => frame.Faces
+                .Where(f => f.TownPool == group.Key.TownPool && f.Fits(item.Person.AgeBand))
+                .OrderByDescending(f => f == item.Look!.Face)
+                .ThenBy(f => TownPopulation.Hash($"face|{item.Person.RecipeSeed:x16}|{f.Id}")).ToArray());
+            var owner = new Dictionary<FittedFace, PersonRecord>();
+            var overflow = new List<PersonRecord>();
+
+            // Try unused heads first. If only a flexible wearer stands in
+            // the way of a unique fit, move that wearer to another choice.
+            bool Match(PersonRecord person, HashSet<FittedFace> tried)
+            {
+                foreach (var face in choices[person].OrderBy(owner.ContainsKey))
+                {
+                    if (!tried.Add(face)) continue;
+                    if (owner.TryGetValue(face, out var other) && !Match(other, tried)) continue;
+                    owner[face] = person;
+                    return true;
+                }
+                return false;
+            }
+            foreach (var person in choices.Keys.OrderBy(p => choices[p].Length).ThenBy(p => p.Id.Value))
+                if (!Match(person, [])) overflow.Add(person);
+
+            void Assign(PersonRecord person, FittedFace face)
+            {
+                var look = result[person.Id];
+                if (look.Face == face) return;
+                var single = frame with { Faces = [face] };
+                var changed = single.Resolve(person.RecipeSeed, "seed", look.Cut.Id, look.Dye.Id, look.Kit?.Id);
+                if (changed != null) result[person.Id] = changed with { EyeColour = look.EyeColour };
+            }
+            foreach (var (face, person) in owner) Assign(person, face);
+            var uses = owner.Keys.ToDictionary(f => f, _ => 1);
+            foreach (var person in overflow)
+            {
+                var face = choices[person].MinBy(f => uses[f])!;
+                uses[face]++;
+                Assign(person, face);
+            }
+        }
+        return result;
+    }
+
+    private static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord person)
     {
         if (person.Origin != PersonOriginKind.TownSlot || person.AgeBand == PersonAgeBand.Child) return null;
         // A trade-specific cut follows the resident's original choice. A shared
@@ -197,9 +254,9 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
 {
     internal const string Root = "people/fitted/";
     internal const string Catalog = Root + "wardrobe.json";
-    private const float ClothRoughness = 0.9f;
+    private const float ClothRoughness = 0.9f, EyeRoughness = 0.69f;
     private readonly Dictionary<string, RenderResource> pieces = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (RenderResource Texture, Material Material)> fabrics = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (RenderResource Texture, Material Material)> paints = new(StringComparer.Ordinal);
 
     private RenderResource Open(string name)
     {
@@ -211,32 +268,33 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         return mesh;
     }
 
-    private Material? Fabric(string? path)
+    private Material? Paint(string? path, float roughness)
     {
         if (path is null) return null;
-        if (fabrics.TryGetValue(path, out var saved)) return saved.Material;
+        if (paints.TryGetValue(path, out var saved)) return saved.Material;
         var texture = engine.Graphics.OpenResource(new RenderResourceRequest(Root + path, TextureFilter.Linear, TextureWrap.Clamp)).Handle;
         Color white = new(1, 1, 1, 1);
-        var material = engine.Graphics.CreateMaterial(new MaterialRequest(white, texture, ClothRoughness, white, Vector3.Zero, 0, true));
-        fabrics.Add(path, (texture, material));
+        var material = engine.Graphics.CreateMaterial(new MaterialRequest(white, texture, roughness, white, Vector3.Zero, 0, true));
+        paints.Add(path, (texture, material));
         return material;
     }
 
     internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId) =>
         new(engine, look, Open(portrait ? look.Face.Portrait : look.Face.Town), Open(look.Cut.Mesh),
-            Fabric(look.Cut.Fabric), Open(look.HairMesh), look.BeardMesh is string file ? Open(file) : null,
+            Paint(look.Cut.Fabric, ClothRoughness), Paint(look.EyePaint, EyeRoughness),
+            Open(look.HairMesh), look.BeardMesh is string file ? Open(file) : null,
             look.Accessories().Select(Open), firstId);
 
     public void Dispose()
     {
         foreach (RenderResource mesh in pieces.Values) mesh.Dispose();
         pieces.Clear();
-        foreach (var (texture, material) in fabrics.Values)
+        foreach (var (texture, material) in paints.Values)
         {
             material.Dispose();
             texture.Dispose();
         }
-        fabrics.Clear();
+        paints.Clear();
     }
 }
 
@@ -255,6 +313,7 @@ internal sealed class FittedFigure : IDisposable
     private const float MouthRange = 0.40f;
     private const float MouthRound = 0.23f;
     private const uint Outer = 1, Shirt = 2, Legs = 3, Skin = 4;
+    private const uint Eyes = 1;
     private readonly IEngineContext engine;
     private readonly ulong id;
     private readonly Appearance[] pieces;
@@ -268,7 +327,7 @@ internal sealed class FittedFigure : IDisposable
     internal PersonPresenceDebugState Motion => new(true, false, playing is not null, playing, 1f);
 
     internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit,
-        Material? fabric, RenderResource hair, RenderResource? beard, IEnumerable<RenderResource> accessories, ulong firstId)
+        Material? fabric, Material? iris, RenderResource hair, RenderResource? beard, IEnumerable<RenderResource> accessories, ulong firstId)
     {
         this.engine = engine;
         Look = look;
@@ -280,8 +339,9 @@ internal sealed class FittedFigure : IDisposable
         pieces = beard is null
             ? [Wear(identity), clothes, Wear(hair), .. accessories.Select(Wear)]
             : [Wear(identity), clothes, Wear(hair), Wear(beard), .. accessories.Select(Wear)];
-        // Only cloth takes fabric overrides. Exposed hands and neck share
-        // the face's complexion, leaving footwear and hardware untouched.
+        if (iris is not null)
+            engine.Animation.UpdateAnimatedMeshMaterials(new(pieces[0], new MeshMaterialBinding[] { new(Eyes, iris) }));
+        // Exposed hands and neck share the face's complexion.
         if (fabric is not null)
             engine.Animation.UpdateAnimatedMeshMaterials(new(clothes, new MeshMaterialBinding[]
             {

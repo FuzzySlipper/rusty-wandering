@@ -656,7 +656,7 @@ internal static class WorldNotables
 
         string skin = shading.SkinTones[(int)(TownPopulation.Hash($"notable-skin|{seed}") % (ulong)shading.SkinTones.Length)];
         string hair = PickWeighted(shading.HairColours, TownPopulation.Unit($"notable-hair|{seed}"));
-        string eyes = PickWeighted(shading.EyeColours, TownPopulation.Unit($"notable-eye|{seed}"));
+        string eyes = looks.Eyes(TownPopulation.Unit($"notable-eye|{seed}"));
 
         return new PersonLookSpec(
             profile.Id,

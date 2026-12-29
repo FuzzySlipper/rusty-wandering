@@ -901,3 +901,8 @@ pre {
 .faceRecipe dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px 22px}
 .faceRecipe dl div {display:flex;align-items:baseline;justify-content:space-between;gap:6px}
 .faceRecipe dd {margin:0;color:var(--rust);font-variant-numeric:tabular-nums}
+.eyeStudy {margin-top:15px}
+.eyeStudy label {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.eyeStudy select {width:auto}
+#eyeSample {margin-top:8px;font-size:13px;color:var(--muted)}
+#eyeSample img {width:100%;display:block;border-radius:6px}

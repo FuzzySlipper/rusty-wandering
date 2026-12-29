@@ -41,6 +41,50 @@
     {
       "face": "samuel",
       "file": "samuel.glb"
+    },
+    {
+      "face": "hugh",
+      "file": "hugh.glb"
+    },
+    {
+      "face": "edwin",
+      "file": "edwin.glb"
+    },
+    {
+      "face": "silas",
+      "file": "silas.glb"
+    },
+    {
+      "face": "tomas",
+      "file": "tomas.glb"
+    },
+    {
+      "face": "rui",
+      "file": "rui.glb"
+    },
+    {
+      "face": "diego",
+      "file": "diego.glb"
+    },
+    {
+      "face": "ming",
+      "file": "ming.glb"
+    },
+    {
+      "face": "tao",
+      "file": "tao.glb"
+    },
+    {
+      "face": "jun",
+      "file": "jun.glb"
+    },
+    {
+      "face": "nico",
+      "file": "nico.glb"
+    },
+    {
+      "face": "idris",
+      "file": "idris.glb"
     }
   ]
 }

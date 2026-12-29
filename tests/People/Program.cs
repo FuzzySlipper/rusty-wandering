@@ -2747,6 +2747,34 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             Look = innKeeper.Look with { ProfileId = "townsman-dockside", EnsembleId = null },
         };
         Check.That(FittedFrame.ForResident(frames, dockhand)?.Cut.Id == "tartan", "a dockhand uses a working cut");
+        var palette = people.Looks.EyeColours.Values.ToArray();
+        for (int i = 0; i < palette.Length; i++)
+        {
+            Check.Equal(palette[i], people.Looks.Eyes((i + 0.5) / palette.Length), "each eye colour gets one equal interval");
+            Check.That(files.ContainsKey(FittedWardrobe.Root + "eyes/" + palette[i][1..] + ".png"), "every iris has shared paint");
+        }
+        // Make everyone request exactly the same initial look. There are
+        // enough residents to fill this particular pool more than twice.
+        var first = FittedFrame.ForResident(frames, dockhand)!;
+        var twinPool = frames.Single(f => f.Id == first.Frame).Faces
+            .Where(face => face.Fits(dockhand.AgeBand) && face.TownPool == first.Face.TownPool).ToArray();
+        var twins = Enumerable.Range(1, 2 * twinPool.Length + 1).Select(i => dockhand with
+        {
+            Id = new PersonId((ulong)i),
+            Look = dockhand.Look with { EyeColour = palette[i % palette.Length] }
+        }).ToArray();
+        var cast = FittedFrame.ForTown(frames, twins);
+        var reversed = FittedFrame.ForTown(frames, twins.Reverse());
+        var usage = cast.Values.GroupBy(l => l.Face).Select(g => g.Count()).ToArray();
+        Check.That(usage.Length == twinPool.Length && usage.Max() - usage.Min() == 1, "use every eligible head before repeating one");
+        foreach (var twin in twins)
+        {
+            var look = cast[twin.Id];
+            Check.That(look == reversed[twin.Id] && look.Face.TownPool == first.Face.TownPool &&
+                look.Face.Fits(twin.AgeBand) && look.Cut == first.Cut && look.Dye == first.Dye &&
+                look.Kit == first.Kit && look.EyeColour == twin.Look.EyeColour,
+                "town casting is independent of enumeration order and preserves pool, clothing and both eyes");
+        }
         Check.That(FittedFrame.ForResident(frames, dockhand with { Origin = PersonOriginKind.Notable }) == null,
             "the automatic trial preserves named outfits");
         Check.That(FittedFrame.ForResident(frames, dockhand with { Gender = PersonGender.Female }) == null,

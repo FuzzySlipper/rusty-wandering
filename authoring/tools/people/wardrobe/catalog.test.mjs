@@ -4,7 +4,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalog, csv, readCatalog } from "./catalog.mjs";
 import { selectSamples, displayWraps } from "./samples.mjs";
-import { studyShots } from "./render.mjs";
+import { eyeShots, studyShots } from "./render.mjs";
+import { open } from "../fit-glb.mjs";
 import { townLimits, townShape } from "../town-faces.mjs";
 
 const project = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -222,6 +223,34 @@ test("stacking nose edits or jaw edits stays within a shared budget", () => {
       assert.ok(Math.abs(fit[key]) < townLimits[key]);
     assert.equal(fit.mouthWidth, sign * townLimits.mouthWidth);
     assert.equal(townShape({ noseTip: 0.6 }).noseTip, 0.6);
+  }
+});
+
+test("the town and portrait heads bind both eyes to the same paint slot", () => {
+  const { faces, eyeColours } = catalog(source, []);
+  const paints = Object.values(eyeColours);
+  assert.equal(new Set(paints).size, paints.length);
+  const root = project + "content/game/people/fitted/";
+  for (const hex of paints) {
+    const texture = readFileSync(root + "eyes/" + hex.slice(1) + ".png");
+    assert.equal(texture.toString("ascii", 1, 4), "PNG");
+  }
+  const jobs = eyeShots(faces, root, eyeColours);
+  for (const [i, face] of faces.entries()) {
+    assert.deepEqual(jobs[i].views.map((view) => view.iris), Object.keys(eyeColours));
+    for (const path of [face.portrait, face.town]) {
+      const g = open(root + path);
+      assert.equal(g.j.materials[1].name, "eyes", path);
+      const eyes = g.j.meshes.flatMap((mesh) => mesh.primitives).filter((p) => p.material === 1);
+      assert.equal(eyes.length, 1, path);
+      const positions = g.get(eyes[0].attributes.POSITION);
+      const sides = new Set();
+      for (const v of g.get(eyes[0].indices)) {
+        assert.ok(Math.abs(positions[v * 3 + 1] - face.eyes) < 0.019, path);
+        sides.add(Math.sign(positions[v * 3]));
+      }
+      assert.deepEqual(sides, new Set([-1, 1]), path);
+    }
   }
 });
 

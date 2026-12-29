@@ -352,7 +352,7 @@ internal static class TownPopulation
 
         string skinTone = Pick(shading.SkinTones, Unit($"{memberKey}|skin"));
         string hairColour = WeightedPick(shading.HairColours, Unit($"{memberKey}|hair"));
-        string eyeColour = WeightedPick(shading.EyeColours, Unit($"{memberKey}|eyes"));
+        string eyeColour = looks.Eyes(Unit($"{memberKey}|eyes"));
 
         // Prefer tradition palette bias when present, mixed with shading palette bias.
         string[] palettePool = traditionMod is { PaletteBias.Length: > 0 }

@@ -138,6 +138,7 @@ export function readCatalog(people, characters, planFile) {
     }
   }
   const wardrobe = json(join(people, "fitted/wardrobe.json"));
+  const looks = json(join(people, "looks.json"));
   return {
     shapes,
     archetypes,
@@ -147,7 +148,8 @@ export function readCatalog(people, characters, planFile) {
     pieces: json(join(overlay, manifest.wardrobeIndex)).pieces,
     frames: wardrobe.frames,
     townFacePools: wardrobe.townFacePools,
-    profiles: json(join(people, "looks.json")).profiles,
+    profiles: looks.profiles,
+    eyeColours: looks.eyeColours,
     roles: json(join(people, "roles.json")).roles,
     notables: json(join(people, "notables.json")).notables,
   };
@@ -349,6 +351,7 @@ export function catalog(source, records) {
     gear,
     fits,
     townFacePools: source.townFacePools,
+    eyeColours: source.eyeColours,
     faces: frames.flatMap(portraits).map((face) => {
       const study = source.shapes?.[face.id];
       return {

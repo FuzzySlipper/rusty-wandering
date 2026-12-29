@@ -55,6 +55,22 @@ export function portraitShots(faces, fitted) {
   );
 }
 
+// Only the eyes change here, so share one close view per colour and head
+// across all the outfit, grooming and expression combinations.
+export function eyeShots(faces, fitted, palette) {
+  return faces.map((face) => ({
+    files: [join(fitted, face.portrait)],
+    views: Object.keys(palette).map((iris) => ({
+      ...figure(`iris-${face.id}-${iris}`, 0),
+      width: 420,
+      height: 142,
+      eyes: face.eyes + 0.039,
+      radius: 0.0235,
+      iris,
+    })),
+  }));
+}
+
 export function shots(picks, pack, mesh, studies, wraps) {
   const jobs = [],
     cloth = new Set(),
@@ -82,9 +98,10 @@ export function shots(picks, pack, mesh, studies, wraps) {
     jobs.push({ files: [join(mesh, key + ".glb")], views });
   }
   const fitted = join(pack, "../fitted");
+  const { eyeColours } = json(join(fitted, "../looks.json"));
   for (const frame of json(join(fitted, "wardrobe.json")).frames) {
     const faces = portraits(frame);
-    jobs.push(...studyShots(faces, fitted), ...portraitShots(faces, fitted));
+    jobs.push(...studyShots(faces, fitted), ...eyeShots(faces, fitted, eyeColours), ...portraitShots(faces, fitted));
     for (const cut of frame.outfits) {
       for (const look of fittedLooks(frame, cut)) {
         const key = look.photo;
@@ -174,6 +191,12 @@ export async function render(jobs, pack, destination, options) {
     await page.goto("http://wardrobe.local/");
     await page.waitForFunction(() => !!window.photograph);
     await page.evaluate((input) => window.installClips(input), glb(join(pack, "townsfolk.clips.glb")));
+    const { eyeColours } = json(join(pack, "../looks.json"));
+    const irises = Object.entries(eyeColours).map(([name, hex]) => [
+      name,
+      "data:image/png;base64," + glb(join(pack, "../fitted/eyes", hex.slice(1) + ".png")),
+    ]);
+    await page.evaluate((images) => window.installIrises(images), irises);
     // Consecutive recipes often change only the dye. Keep common pieces on
     // the turntable instead of transferring and skinning them again.
     let previous = new Set();

@@ -102,7 +102,8 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         string.Join('\n', Assigned.Select(p =>
             $"person={p.Key.ShortHex} frame={p.Value.Frame} recipe={p.Value.Key} " +
             (visible.TryGetValue(p.Key, out var w) && w.Model.Look == p.Value
-                ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2}") : "visible=False")));
+                ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2}") : "visible=False") +
+            $" eyes={p.Value.EyeColour}"));
 
     public void Dispose()
     {

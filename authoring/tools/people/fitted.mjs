@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { coveredThighs, fitSkirt, fitHem, fitApron, updateBounds } from "./skirt.mjs";
 import { fitOuter } from "./coat.mjs";
+import { open, index } from "./fit-glb.mjs";
+import { fitEyes, eyePaint } from "./irises.mjs";
 const [studioDir, sourceDir, outputDir] = process.argv.slice(2).map((p) => resolve(p));
 const plan = JSON.parse(read(join(sourceDir, "frame.json")));
 const s = studioDir,
@@ -13,7 +15,7 @@ const { build } = await import(join(s, "node_modules/esbuild/lib/main.js"));
 const bundle = await build({
   bundle: true,
   stdin: {
-    contents: "export { makeLightCopy } from './light/index';export {decodePng} from './skin/png';",
+    contents: "export { makeLightCopy } from './light/index';export {decodePng, encodePng} from './skin/png';",
     resolveDir: p + "/src",
     loader: "ts",
   },
@@ -22,62 +24,9 @@ const bundle = await build({
   write: false,
   nodePaths: [p + "/node_modules", s + "/node_modules"],
 });
-const { decodePng, makeLightCopy } = await import(
+const { decodePng, encodePng, makeLightCopy } = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64")
 );
-function open(file) {
-  const raw = Buffer.isBuffer(file) ? file : read(file),
-    n = raw.readUInt32LE(12),
-    j = JSON.parse(raw.subarray(20, 20 + n)),
-    bin = raw.subarray(28 + n);
-  const bodies = [bin];
-  let off = bin.length;
-  function get(i) {
-    const a = j.accessors[i],
-      v = j.bufferViews[a.bufferView],
-      data = { 5126: Float32Array, 5123: Uint16Array, 5121: Uint8Array, 5125: Uint32Array }[a.componentType];
-    return new data(
-      bin.buffer,
-      bin.byteOffset + (v.byteOffset || 0) + (a.byteOffset || 0),
-      a.count * { VEC3: 3, VEC4: 4, VEC2: 2, MAT4: 16, SCALAR: 1 }[a.type],
-    );
-  }
-  function save(path) {
-    j.buffers[0].byteLength = off;
-    const json = Buffer.from(JSON.stringify(j));
-    const padding = Buffer.alloc(-json.length & 3, 32);
-    const len = json.length + padding.length;
-    const head = Buffer.from(new Uint32Array([0x46546c67, 2, 28 + len + off, len, 0x4e4f534a]).buffer);
-    const packed = Buffer.concat([
-      head,
-      json,
-      padding,
-      Buffer.from(new Uint32Array([off, 0x004e4942]).buffer),
-      ...bodies,
-    ]);
-    if (path) write(path, packed);
-    return packed;
-  }
-  function add(data) {
-    const raw = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    const padding = Buffer.alloc(-data.byteLength & 3);
-    let v = j.bufferViews.push({ buffer: 0, byteOffset: off, byteLength: raw.length }) - 1;
-    bodies.push(raw, padding);
-    off += raw.length + padding.length;
-    return v;
-  }
-  function mesh(id) {
-    const node = j.nodes.find((n) => n.name === id),
-      p = j.meshes[node.mesh].primitives[0];
-    const attributes = Object.fromEntries(Object.entries(p.attributes).map(([k, v]) => [k, get(v)]));
-    return { node, p, ...attributes, tris: get(p.indices), mat: j.materials[p.material] };
-  }
-  function image(index) {
-    const v = j.bufferViews[j.images[index].bufferView];
-    return bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength);
-  }
-  return { j, get, mesh, save, add, image };
-}
 const frame = open(join(sourceDir, plan.collar)).mesh("Character");
 // Studio removes skin hidden by each collar before export. The reusable
 // head contains only the face-tile triangles of its original collar. A wider
@@ -210,14 +159,6 @@ for (const { file, cut } of plan.fits) {
 const slots = ["details", "outer", "shirt", "legs", "skin"];
 const defaultDyes = { outer: ["coat", "waistcoat"], shirt: ["shirt"], legs: ["trousers"] };
 const movingCloth = [trouserShell, "garment.skirt", "garment.robe", "garment.apron"];
-function index(g, mesh, list) {
-  const old = g.j.accessors[mesh.p.indices];
-  const data = new mesh.tris.constructor(list);
-  const view = g.add(data);
-  g.j.bufferViews[view].target = 34963;
-  const accessor = { bufferView: view, componentType: old.componentType, type: "SCALAR", count: list.length };
-  return g.j.accessors.push(accessor) - 1;
-}
 const decoderOpts = { decode, picture: 2048 };
 // Give the same settled panels a second brush pass. Keep only its atlas. A
 // different packing would put, for example, a cuff print on the trousers.
@@ -246,6 +187,7 @@ async function fabricAtlas(input, options, base, { id, maps }) {
 }
 const dir = outputDir;
 mkdir(dir, { recursive: true });
+const referenceEyes = plan.fits.some((fit) => fit.face) ? eyePaint(dir, encodePng) : null;
 for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, outerFit, fabrics = [] } of plan.fits) {
   const path = join(sourceDir, file);
   const zones = new Map();
@@ -312,7 +254,7 @@ for (const { face: id, file, cut, dyeParts = defaultDyes, skirt, apron, outerFit
       const { glb, report } = await makeLightCopy(input, options);
       console.log(target, report.triangles, report.cleaned, report.shapes, report.notes);
       if (head) {
-        write(target, glb);
+        write(target, fitEyes(Buffer.from(glb), referenceEyes));
         continue;
       }
       const g = open(Buffer.from(glb));

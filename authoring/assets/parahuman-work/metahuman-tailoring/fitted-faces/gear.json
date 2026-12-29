@@ -129,6 +129,111 @@
       "scale": 0.97,
       "width": 0.144,
       "nose": 0.045
+    },
+    "hugh": {
+      "scale": 1.005,
+      "width": 0.154,
+      "nose": 0.051
+    },
+    "edwin": {
+      "scale": 1.005,
+      "width": 0.155,
+      "nose": 0.04
+    },
+    "silas": {
+      "scale": 1.005,
+      "width": 0.155,
+      "nose": 0.044
+    },
+    "elsie": {
+      "scale": 0.97,
+      "width": 0.142,
+      "nose": 0.044
+    },
+    "agnes": {
+      "scale": 0.97,
+      "width": 0.15,
+      "nose": 0.04
+    },
+    "alba": {
+      "scale": 0.97,
+      "width": 0.145,
+      "nose": 0.047
+    },
+    "tomas": {
+      "scale": 1.005,
+      "width": 0.157,
+      "nose": 0.048
+    },
+    "rui": {
+      "scale": 1.005,
+      "width": 0.156,
+      "nose": 0.045
+    },
+    "diego": {
+      "scale": 1.005,
+      "width": 0.169,
+      "nose": 0.044
+    },
+    "rosa": {
+      "scale": 0.97,
+      "width": 0.139,
+      "nose": 0.044
+    },
+    "lara": {
+      "scale": 0.97,
+      "width": 0.145,
+      "nose": 0.046
+    },
+    "clara": {
+      "scale": 0.97,
+      "width": 0.145,
+      "nose": 0.038
+    },
+    "ming": {
+      "scale": 1.005,
+      "width": 0.16,
+      "nose": 0.04
+    },
+    "tao": {
+      "scale": 1.005,
+      "width": 0.158,
+      "nose": 0.037
+    },
+    "jun": {
+      "scale": 1.005,
+      "width": 0.173,
+      "nose": 0.037
+    },
+    "hua": {
+      "scale": 0.97,
+      "width": 0.148,
+      "nose": 0.037
+    },
+    "an": {
+      "scale": 0.97,
+      "width": 0.149,
+      "nose": 0.036
+    },
+    "yan": {
+      "scale": 0.97,
+      "width": 0.141,
+      "nose": 0.034
+    },
+    "nico": {
+      "scale": 1.005,
+      "width": 0.148,
+      "nose": 0.034
+    },
+    "qi": {
+      "scale": 0.97,
+      "width": 0.148,
+      "nose": 0.037
+    },
+    "idris": {
+      "scale": 1.005,
+      "width": 0.153,
+      "nose": 0.048
     }
   },
   "carry": {},
@@ -160,7 +265,28 @@
         "lin",
         "mei",
         "ines",
-        "maren"
+        "maren",
+        "hugh",
+        "edwin",
+        "silas",
+        "elsie",
+        "agnes",
+        "alba",
+        "tomas",
+        "rui",
+        "diego",
+        "rosa",
+        "lara",
+        "clara",
+        "ming",
+        "tao",
+        "jun",
+        "hua",
+        "an",
+        "yan",
+        "nico",
+        "qi",
+        "idris"
       ],
       "width": 0.947,
       "depth": 0.165,
@@ -198,7 +324,28 @@
         "lin",
         "mei",
         "ines",
-        "maren"
+        "maren",
+        "hugh",
+        "edwin",
+        "silas",
+        "elsie",
+        "agnes",
+        "alba",
+        "tomas",
+        "rui",
+        "diego",
+        "rosa",
+        "lara",
+        "clara",
+        "ming",
+        "tao",
+        "jun",
+        "hua",
+        "an",
+        "yan",
+        "nico",
+        "qi",
+        "idris"
       ],
       "width": 0.87,
       "depth": 0.024,
@@ -239,7 +386,28 @@
         "lin",
         "mei",
         "ines",
-        "maren"
+        "maren",
+        "hugh",
+        "edwin",
+        "silas",
+        "elsie",
+        "agnes",
+        "alba",
+        "tomas",
+        "rui",
+        "diego",
+        "rosa",
+        "lara",
+        "clara",
+        "ming",
+        "tao",
+        "jun",
+        "hua",
+        "an",
+        "yan",
+        "nico",
+        "qi",
+        "idris"
       ],
       "size": [
         0.254,
@@ -288,7 +456,28 @@
         "lin",
         "mei",
         "ines",
-        "maren"
+        "maren",
+        "hugh",
+        "edwin",
+        "silas",
+        "elsie",
+        "agnes",
+        "alba",
+        "tomas",
+        "rui",
+        "diego",
+        "rosa",
+        "lara",
+        "clara",
+        "ming",
+        "tao",
+        "jun",
+        "hua",
+        "an",
+        "yan",
+        "nico",
+        "qi",
+        "idris"
       ],
       "size": [
         0.246,
@@ -324,7 +513,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.227,
@@ -373,7 +573,28 @@
         "lin",
         "mei",
         "ines",
-        "maren"
+        "maren",
+        "hugh",
+        "edwin",
+        "silas",
+        "elsie",
+        "agnes",
+        "alba",
+        "tomas",
+        "rui",
+        "diego",
+        "rosa",
+        "lara",
+        "clara",
+        "ming",
+        "tao",
+        "jun",
+        "hua",
+        "an",
+        "yan",
+        "nico",
+        "qi",
+        "idris"
       ],
       "size": [
         0.487,
@@ -409,7 +630,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.196,
@@ -445,7 +677,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.264,
@@ -481,7 +724,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.243,
@@ -517,7 +771,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.264,
@@ -570,7 +835,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.227,
@@ -623,7 +899,18 @@
         "jian",
         "wen",
         "shan",
-        "samuel"
+        "samuel",
+        "hugh",
+        "edwin",
+        "silas",
+        "tomas",
+        "rui",
+        "diego",
+        "ming",
+        "tao",
+        "jun",
+        "nico",
+        "idris"
       ],
       "size": [
         0.227,
@@ -676,7 +963,17 @@
         "lin",
         "mei",
         "ines",
-        "maren"
+        "maren",
+        "elsie",
+        "agnes",
+        "alba",
+        "rosa",
+        "lara",
+        "clara",
+        "hua",
+        "an",
+        "yan",
+        "qi"
       ],
       "size": [
         0.246,
@@ -1438,6 +1735,510 @@
           "file": "../face-variety/maren-alt/atelier.glb",
           "brush": "../face-variety/maren-alt"
         }
+      }
+    },
+    {
+      "id": "hugh",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/hugh.glb",
+          "brush": "../face-variety/hugh"
+        },
+        "side-parted": {
+          "file": "../face-variety/hugh-alt/atelier.glb",
+          "brush": "../face-variety/hugh-alt"
+        }
+      },
+      "facial": {
+        "id": "hugh",
+        "lipDepth": 0.1399,
+        "mouthY": 1.5682897567749023,
+        "chinY": 1.5069803808471223,
+        "upperLipY": 1.5733380317687988,
+        "eyes": 1.62531,
+        "seed": 343109,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.326,
+          0.196,
+          0.12
+        ],
+        "file": "../face-variety/men/hugh.glb",
+        "brush": "../face-variety/hugh",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "edwin",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/edwin.glb",
+          "brush": "../face-variety/edwin"
+        },
+        "short": {
+          "file": "../face-variety/edwin-alt/atelier.glb",
+          "brush": "../face-variety/edwin-alt"
+        }
+      },
+      "facial": {
+        "id": "edwin",
+        "lipDepth": 0.1288,
+        "mouthY": 1.5484830141067505,
+        "chinY": 1.5032369623623256,
+        "upperLipY": 1.5579719543457031,
+        "eyes": 1.62307,
+        "seed": 343162,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.484,
+          0.375,
+          0.245
+        ],
+        "file": "../face-variety/men/edwin.glb",
+        "brush": "../face-variety/edwin",
+        "styles": [
+          "moustache"
+        ]
+      }
+    },
+    {
+      "id": "silas",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/silas.glb",
+          "brush": "../face-variety/silas"
+        },
+        "short": {
+          "file": "../face-variety/silas-alt/atelier.glb",
+          "brush": "../face-variety/silas-alt"
+        }
+      },
+      "facial": {
+        "id": "silas",
+        "lipDepth": 0.1179,
+        "mouthY": 1.5450105667114258,
+        "chinY": 1.5022439311645512,
+        "upperLipY": 1.5520671606063843,
+        "eyes": 1.62059,
+        "seed": 343215,
+        "sheen": false,
+        "silver": 0.38,
+        "tint": [
+          0.449,
+          0.413,
+          0.342
+        ],
+        "file": "../face-variety/men/silas.glb",
+        "brush": "../face-variety/silas",
+        "styles": [
+          "full"
+        ]
+      }
+    },
+    {
+      "id": "elsie",
+      "styles": {
+        "one-braid": {
+          "file": "../face-variety/women/elsie.glb",
+          "brush": "../face-variety/elsie"
+        },
+        "low-bun": {
+          "file": "../face-variety/elsie-alt/atelier.glb",
+          "brush": "../face-variety/elsie-alt"
+        }
+      }
+    },
+    {
+      "id": "agnes",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/agnes.glb",
+          "brush": "../face-variety/agnes"
+        },
+        "one-braid": {
+          "file": "../face-variety/agnes-alt/atelier.glb",
+          "brush": "../face-variety/agnes-alt"
+        }
+      }
+    },
+    {
+      "id": "alba",
+      "styles": {
+        "loose": {
+          "file": "../face-variety/women/alba.glb",
+          "brush": "../face-variety/alba"
+        },
+        "low-bun": {
+          "file": "../face-variety/alba-alt/atelier.glb",
+          "brush": "../face-variety/alba-alt"
+        }
+      }
+    },
+    {
+      "id": "tomas",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/tomas.glb",
+          "brush": "../face-variety/tomas"
+        },
+        "short": {
+          "file": "../face-variety/tomas-alt/atelier.glb",
+          "brush": "../face-variety/tomas-alt"
+        }
+      },
+      "facial": {
+        "id": "tomas",
+        "lipDepth": 0.1256,
+        "mouthY": 1.5426195859909058,
+        "chinY": 1.4999771071167598,
+        "upperLipY": 1.5505315065383911,
+        "eyes": 1.62203,
+        "seed": 343427,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.176,
+          0.122,
+          0.099
+        ],
+        "file": "../face-variety/men/tomas.glb",
+        "brush": "../face-variety/tomas",
+        "styles": [
+          "whiskers"
+        ]
+      }
+    },
+    {
+      "id": "rui",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/rui.glb",
+          "brush": "../face-variety/rui"
+        },
+        "side-parted": {
+          "file": "../face-variety/rui-alt/atelier.glb",
+          "brush": "../face-variety/rui-alt"
+        }
+      },
+      "facial": {
+        "id": "rui",
+        "lipDepth": 0.131,
+        "mouthY": 1.5462424755096436,
+        "chinY": 1.5056272739346528,
+        "upperLipY": 1.556470513343811,
+        "eyes": 1.62431,
+        "seed": 343480,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.115,
+          0.087,
+          0.082
+        ],
+        "file": "../face-variety/men/rui.glb",
+        "brush": "../face-variety/rui",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "diego",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/diego.glb",
+          "brush": "../face-variety/diego"
+        },
+        "side-parted": {
+          "file": "../face-variety/diego-alt/atelier.glb",
+          "brush": "../face-variety/diego-alt"
+        }
+      },
+      "facial": {
+        "id": "diego",
+        "lipDepth": 0.12,
+        "mouthY": 1.5405209064483643,
+        "chinY": 1.4962634827344476,
+        "upperLipY": 1.5491186380386353,
+        "eyes": 1.6103,
+        "seed": 343533,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.209,
+          0.156,
+          0.122
+        ],
+        "file": "../face-variety/men/diego.glb",
+        "brush": "../face-variety/diego",
+        "styles": [
+          "moustache"
+        ]
+      }
+    },
+    {
+      "id": "rosa",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/rosa.glb",
+          "brush": "../face-variety/rosa"
+        },
+        "one-braid": {
+          "file": "../face-variety/rosa-alt/atelier.glb",
+          "brush": "../face-variety/rosa-alt"
+        }
+      }
+    },
+    {
+      "id": "lara",
+      "styles": {
+        "loose": {
+          "file": "../face-variety/women/lara.glb",
+          "brush": "../face-variety/lara"
+        },
+        "low-bun": {
+          "file": "../face-variety/lara-alt/atelier.glb",
+          "brush": "../face-variety/lara-alt"
+        }
+      }
+    },
+    {
+      "id": "clara",
+      "styles": {
+        "one-braid": {
+          "file": "../face-variety/women/clara.glb",
+          "brush": "../face-variety/clara"
+        },
+        "low-bun": {
+          "file": "../face-variety/clara-alt/atelier.glb",
+          "brush": "../face-variety/clara-alt"
+        }
+      }
+    },
+    {
+      "id": "ming",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/ming.glb",
+          "brush": "../face-variety/ming"
+        },
+        "side-parted": {
+          "file": "../face-variety/ming-alt/atelier.glb",
+          "brush": "../face-variety/ming-alt"
+        }
+      },
+      "facial": {
+        "id": "ming",
+        "lipDepth": 0.1267,
+        "mouthY": 1.542452335357666,
+        "chinY": 1.5063083194183615,
+        "upperLipY": 1.5570998191833496,
+        "eyes": 1.63072,
+        "seed": 343745,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.115,
+          0.094,
+          0.087
+        ],
+        "file": "../face-variety/men/ming.glb",
+        "brush": "../face-variety/ming",
+        "styles": [
+          "whiskers"
+        ]
+      }
+    },
+    {
+      "id": "tao",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/tao.glb",
+          "brush": "../face-variety/tao"
+        },
+        "short": {
+          "file": "../face-variety/tao-alt/atelier.glb",
+          "brush": "../face-variety/tao-alt"
+        }
+      },
+      "facial": {
+        "id": "tao",
+        "lipDepth": 0.1292,
+        "mouthY": 1.549554705619812,
+        "chinY": 1.5045009965004088,
+        "upperLipY": 1.5560193061828613,
+        "eyes": 1.63016,
+        "seed": 343798,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.145,
+          0.112,
+          0.112
+        ],
+        "file": "../face-variety/men/tao.glb",
+        "brush": "../face-variety/tao",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "jun",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/jun.glb",
+          "brush": "../face-variety/jun"
+        },
+        "short": {
+          "file": "../face-variety/jun-alt/atelier.glb",
+          "brush": "../face-variety/jun-alt"
+        }
+      },
+      "facial": {
+        "id": "jun",
+        "lipDepth": 0.1256,
+        "mouthY": 1.5523114204406738,
+        "chinY": 1.5110759896195285,
+        "upperLipY": 1.5602632761001587,
+        "eyes": 1.62379,
+        "seed": 343851,
+        "sheen": false,
+        "silver": 0.38,
+        "tint": [
+          0.359,
+          0.331,
+          0.296
+        ],
+        "file": "../face-variety/men/jun.glb",
+        "brush": "../face-variety/jun",
+        "styles": [
+          "full"
+        ]
+      }
+    },
+    {
+      "id": "hua",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/hua.glb",
+          "brush": "../face-variety/hua"
+        },
+        "one-braid": {
+          "file": "../face-variety/hua-alt/atelier.glb",
+          "brush": "../face-variety/hua-alt"
+        }
+      }
+    },
+    {
+      "id": "an",
+      "styles": {
+        "one-braid": {
+          "file": "../face-variety/women/an.glb",
+          "brush": "../face-variety/an"
+        },
+        "low-bun": {
+          "file": "../face-variety/an-alt/atelier.glb",
+          "brush": "../face-variety/an-alt"
+        }
+      }
+    },
+    {
+      "id": "yan",
+      "styles": {
+        "low-bun": {
+          "file": "../face-variety/women/yan.glb",
+          "brush": "../face-variety/yan"
+        },
+        "one-braid": {
+          "file": "../face-variety/yan-alt/atelier.glb",
+          "brush": "../face-variety/yan-alt"
+        }
+      }
+    },
+    {
+      "id": "nico",
+      "styles": {
+        "side-parted": {
+          "file": "../face-variety/men/nico.glb",
+          "brush": "../face-variety/nico"
+        },
+        "short": {
+          "file": "../face-variety/nico-alt/atelier.glb",
+          "brush": "../face-variety/nico-alt"
+        }
+      },
+      "facial": {
+        "id": "nico",
+        "lipDepth": 0.1203,
+        "mouthY": 1.5329957008361816,
+        "chinY": 1.4926934788770376,
+        "upperLipY": 1.548132061958313,
+        "eyes": 1.61291,
+        "seed": 344063,
+        "sheen": false,
+        "silver": 0.02,
+        "tint": [
+          0.125,
+          0.084,
+          0.071
+        ],
+        "file": "../face-variety/men/nico.glb",
+        "brush": "../face-variety/nico",
+        "styles": [
+          "trim"
+        ]
+      }
+    },
+    {
+      "id": "qi",
+      "styles": {
+        "loose": {
+          "file": "../face-variety/women/qi.glb",
+          "brush": "../face-variety/qi"
+        },
+        "low-bun": {
+          "file": "../face-variety/qi-alt/atelier.glb",
+          "brush": "../face-variety/qi-alt"
+        }
+      }
+    },
+    {
+      "id": "idris",
+      "styles": {
+        "short": {
+          "file": "../face-variety/men/idris.glb",
+          "brush": "../face-variety/idris"
+        },
+        "side-parted": {
+          "file": "../face-variety/idris-alt/atelier.glb",
+          "brush": "../face-variety/idris-alt"
+        }
+      },
+      "facial": {
+        "id": "idris",
+        "lipDepth": 0.1253,
+        "mouthY": 1.5426265001296997,
+        "chinY": 1.4999771071167598,
+        "upperLipY": 1.5502824783325195,
+        "eyes": 1.62203,
+        "seed": 344169,
+        "sheen": false,
+        "silver": 0.38,
+        "tint": [
+          0.393,
+          0.367,
+          0.331
+        ],
+        "file": "../face-variety/men/idris.glb",
+        "brush": "../face-variety/idris",
+        "styles": [
+          "full"
+        ]
       }
     }
   ]

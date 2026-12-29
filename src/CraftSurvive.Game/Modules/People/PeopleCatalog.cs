@@ -73,7 +73,6 @@ internal sealed record CulturalShadingSpec(
     string[] Surnames,
     string[] SkinTones,
     IReadOnlyDictionary<string, double> HairColours,
-    IReadOnlyDictionary<string, double> EyeColours,
     string[] PaletteBias,
     string[] WardrobeTags,
     ScheduleNudges ScheduleNudges);
@@ -109,9 +108,14 @@ internal sealed record LookProfileSpec(
 internal sealed record PeopleLooksConfig(
     string SkinMode,
     int IrisPx,
+    IReadOnlyDictionary<string, string> EyeColours,
     IReadOnlyDictionary<PersonAgeBand, FloatRange> AgeRanges,
     IReadOnlyDictionary<string, string> Palettes,
-    IReadOnlyDictionary<string, LookProfileSpec> Profiles);
+    IReadOnlyDictionary<string, LookProfileSpec> Profiles)
+{
+    // One independent draw per person. The shared palette is uniform.
+    internal string Eyes(double unit) => EyeColours.Values.ElementAt((int)(unit * EyeColours.Count));
+}
 
 /// <summary>Semantic anchor target referenced by one daily schedule block (#11639).</summary>
 internal enum ScheduleTargetKind
@@ -597,6 +601,17 @@ internal sealed class PeopleCatalog
         JsonElement root = RequireObject(doc.RootElement, LooksFile);
         string skinMode = ValidateId(RequireText(root, "skinMode", LooksFile), $"{LooksFile}.skinMode");
         int irisPx = RequireInt(root, "irisPx", LooksFile, MinIrisPx, MaxIrisPx);
+        var eyeColours = new Dictionary<string, string>(StringComparer.Ordinal);
+        const string eyes = "eyeColours";
+        foreach (JsonProperty entry in RequireObject(RequireProperty(root, eyes, LooksFile), $"{LooksFile}.{eyes}").EnumerateObject())
+        {
+            string key = ValidateId(entry.Name, $"{LooksFile}.{eyes}");
+            string path = $"{LooksFile}.{eyes}.{key}";
+            eyeColours[key] = RequireHexColour(RequireStringValue(entry.Value, path), path);
+        }
+        // No resident can draw a valid iris texture from an empty palette.
+        if (eyeColours.Count == 0)
+            throw new InvalidDataException($"{LooksFile}.{eyes} needs at least one iris colour.");
 
         Dictionary<PersonAgeBand, FloatRange> ageRanges = [];
         JsonElement arEl = RequireObject(RequireProperty(root, "ageRanges", LooksFile), $"{LooksFile}.ageRanges");
@@ -680,6 +695,7 @@ internal sealed class PeopleCatalog
         return new PeopleLooksConfig(
             skinMode,
             irisPx,
+            new ReadOnlyDictionary<string, string>(eyeColours),
             new ReadOnlyDictionary<PersonAgeBand, FloatRange>(ageRanges),
             new ReadOnlyDictionary<string, string>(palettes),
             new ReadOnlyDictionary<string, LookProfileSpec>(profiles));
@@ -705,7 +721,6 @@ internal sealed class PeopleCatalog
             string[] skinTones = [.. ReadStringList(obj, "skinTones", ctx, requiredNonEmpty: true)
                 .Select(c => RequireHexColour(c, $"{ctx}.skinTones"))];
             Dictionary<string, double> hairColours = ReadColourWeights(obj, "hairColours", ctx);
-            Dictionary<string, double> eyeColours = ReadColourWeights(obj, "eyeColours", ctx);
             string[] paletteBias = ReadStringList(obj, "paletteBias", ctx, requiredNonEmpty: true);
             foreach (string paletteId in paletteBias)
                 if (!palettes.ContainsKey(paletteId))
@@ -722,7 +737,6 @@ internal sealed class PeopleCatalog
                 surnames,
                 skinTones,
                 new ReadOnlyDictionary<string, double>(hairColours),
-                new ReadOnlyDictionary<string, double>(eyeColours),
                 paletteBias,
                 wardrobeTags,
                 nudges);

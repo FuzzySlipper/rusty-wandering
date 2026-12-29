@@ -6,6 +6,16 @@
   ],
   "skinMode": "amiga-pixel",
   "irisPx": 9,
+  "eyeColours": {
+    "dark-brown": "#533728",
+    "brown": "#885535",
+    "amber": "#9f6837",
+    "hazel": "#806541",
+    "green": "#63785b",
+    "grey": "#7d8888",
+    "blue-grey": "#617988",
+    "blue": "#517696"
+  },
   "ageRanges": {
     "child": [0.05, 0.14],
     "youngAdult": [0.18, 0.28],

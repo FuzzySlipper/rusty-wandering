@@ -207,7 +207,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
   function installPictures(node) {
     for (const image of node.querySelectorAll("img[data-photo]")) image.src = photos[image.dataset.photo];
   }
-  const portraits = host.faceBook?.({ escape, human, pic, join, photos, fitName, download });
+  const portraits = host.faceBook?.({ escape, human, pic, join, photos, fitName, download, eyeColours: db.eyeColours });
   const mini = (row) =>
     row
       ? `<button class="mini" data-key="${escape(row.key)}">${pic(preview(row), "")}<span>${escape(title(row))}</span></button>`

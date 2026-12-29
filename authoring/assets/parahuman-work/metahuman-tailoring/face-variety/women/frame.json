@@ -41,6 +41,46 @@
     {
       "face": "maren",
       "file": "maren.glb"
+    },
+    {
+      "face": "elsie",
+      "file": "elsie.glb"
+    },
+    {
+      "face": "agnes",
+      "file": "agnes.glb"
+    },
+    {
+      "face": "alba",
+      "file": "alba.glb"
+    },
+    {
+      "face": "rosa",
+      "file": "rosa.glb"
+    },
+    {
+      "face": "lara",
+      "file": "lara.glb"
+    },
+    {
+      "face": "clara",
+      "file": "clara.glb"
+    },
+    {
+      "face": "hua",
+      "file": "hua.glb"
+    },
+    {
+      "face": "an",
+      "file": "an.glb"
+    },
+    {
+      "face": "yan",
+      "file": "yan.glb"
+    },
+    {
+      "face": "qi",
+      "file": "qi.glb"
     }
   ]
 }

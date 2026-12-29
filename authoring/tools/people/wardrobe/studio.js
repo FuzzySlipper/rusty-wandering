@@ -5,6 +5,13 @@ import { GLTFLoader } from "/examples/jsm/loaders/GLTFLoader.js";
 const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setClearColor(0, 0);
 const loader = new GLTFLoader();
+const irises = new Map();
+window.installIrises = (images) => Promise.all(images.map(async ([key, url]) => {
+  const paint = await new T.TextureLoader().loadAsync(url);
+  paint.flipY = false;
+  paint.colorSpace = T.SRGBColorSpace;
+  irises.set(key, paint);
+}));
 const scene = new T.Scene();
 const clay = new T.MeshStandardMaterial({ color: 0xc7b99e, roughness: 1, side: T.DoubleSide });
 const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 50);
@@ -29,6 +36,7 @@ function picture(group, meshes, view) {
   const box = new T.Box3();
   for (const mesh of meshes) {
     const material = mesh.material.name;
+    if (view.iris && material === "eyes") mesh.material.map = irises.get(view.iris);
     const target = material.split("/")[1]?.split(":")[0];
     const zone =
       target === "cloak"

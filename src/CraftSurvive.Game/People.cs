@@ -54,9 +54,8 @@ public sealed partial class CraftSurviveProduct
         if (recipe == "seed" && target == "town")
         {
             fittings.Assigned.Clear();
-            foreach (PersonRecord resident in roster.People)
-                if (FittedFrame.ForResident(fittedFrames.Value, resident) is FittedLook selected)
-                    fittings.Assigned[resident.Id] = selected;
+            foreach (var (id, selected) in FittedFrame.ForTown(fittedFrames.Value, roster.People))
+                fittings.Assigned[id] = selected;
             return $"seeded {fittings.Assigned.Count} fitted residents in {site.Key}";
         }
 
@@ -65,12 +64,20 @@ public sealed partial class CraftSurviveProduct
         if (person is null) return $"No service keeper or resident matching '{target}' here.";
         if (recipe == "seed")
         {
-            if (FittedFrame.ForResident(fittedFrames.Value, person) is not { } seeded)
+            if (!FittedFrame.ForTown(fittedFrames.Value, roster.People).TryGetValue(person.Id, out var seeded))
                 return $"No fitted outfit for {person.FullName}. Choose a face/outfit/dye to preview one.";
             fittings.Assigned[person.Id] = seeded;
             return $"{person.FullName} {person.Id.ShortHex} {seeded.Frame} {seeded.Key}";
         }
-        string[] parts = recipe.Split('/');
+        string[] preview = recipe.Split('@', 2);
+        string iris = person.Look.EyeColour;
+        if (preview.Length == 2)
+        {
+            if (!peopleCatalog.Looks.EyeColours.TryGetValue(preview[1], out var colour))
+                return $"Choose an eye colour from {string.Join(", ", peopleCatalog.Looks.EyeColours.Keys)}.";
+            iris = colour;
+        }
+        string[] parts = preview[0].Split('/');
         if (parts.Length is 3 or 4)
         {
             foreach (FittedFrame body in fittedFrames.Value)
@@ -78,8 +85,8 @@ public sealed partial class CraftSurviveProduct
                 // An explicit face or cut can preview a different frame on the same actor.
                 if (parts[0] == "seed" && parts[1] == "seed" && body.Gender != person.Gender) continue;
                 if (body.Resolve(person.RecipeSeed, parts[0], parts[1], parts[2], parts.ElementAtOrDefault(3)) is not FittedLook look) continue;
-                fittings.Assigned[person.Id] = look;
-                return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key}";
+                fittings.Assigned[person.Id] = look with { EyeColour = iris };
+                return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key} eyes={iris}";
             }
         }
         return "Choose face/outfit/dye with an optional accessory set, e.g. vivian/dress/field or walter+short+full/woodsman/oat/trapline.";

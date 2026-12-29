@@ -1,0 +1,7 @@
+{
+  "source": "The fitted town batch uses the two existing frames, the port shape limits, Firmer paint and Dry brush hair. The character recipes and shared collar references are in ../face-variety. The fitted exporter gives both eyes a single material using the eight colours in content/game/people/looks.json.",
+  "portraits": "Faces.png and Kits.png use Port Lee conversation captures. Each face keeps the same preview colour across outfits. Eyes.png pairs the Studio eye close-up on Elsie with actual captures of Elsie and Ming at each setting.",
+  "count": "One resident beyond the first using a given face counts as one repeat, regardless of outfit, skin, eye colour, hair and beard. counts.json compares the identical resident IDs from the earlier Port Lee test and the enlarged cast, then replays the keyed draw to isolate the effect of the new selection step.",
+  "sweep": "sweep.csv uses TownPopulation.Resolve for seeds 1 through 500 at the People test Port Lee site. Each row reports eligible residents and distinct heads for the previous catalog, the larger catalog with individual draws, and town matching. The comparison probe in sweep.inc runs after resolving the service roster.",
+  "comparison": "Port.png uses the two recorded sets of resident recipes in matching positions under Studio lighting. Both views use the same new eye colour per resident. Labels identify the fitted face, not the resident's name. Roster.png shows the new set alone. Port-Lee.zip contains the game captures and readouts. Checks.zip includes the probes and presentation scripts."
+}

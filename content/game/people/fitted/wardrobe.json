@@ -1,9 +1,9 @@
 {
   "townFacePools": [
-    {"id":"northern","weight":4,"faces":["victor","merritt","walter","oswin","nell","maren","hetty"]},
-    {"id":"iberian","weight":4,"faces":["mateo","gideon","lorenzo","abel","vivian","ines","ruth"]},
-    {"id":"heartland","weight":4,"faces":["jian","wen","shan","aera","lin","mei"]},
-    {"id":"wider-world","weight":3,"faces":["isaiah","reuben","cedric","samuel","leela","mina","esther","zuri","grace"]}
+    {"id":"northern","weight":4,"faces":["victor","merritt","walter","oswin","nell","maren","hetty","hugh","edwin","silas","elsie","agnes","alba"]},
+    {"id":"iberian","weight":4,"faces":["mateo","gideon","lorenzo","abel","vivian","ines","ruth","tomas","rui","diego","rosa","lara","clara","nico"]},
+    {"id":"heartland","weight":4,"faces":["jian","wen","shan","aera","lin","mei","ming","tao","jun","hua","an","yan","qi"]},
+    {"id":"wider-world","weight":3,"faces":["isaiah","reuben","cedric","samuel","leela","mina","esther","zuri","grace","idris"]}
   ],
   "frames": [
     {
@@ -331,6 +331,237 @@
             0.299
           ],
           "preview": "greatcoat/charcoal/town"
+        },
+        {
+          "id": "hugh",
+          "eyes": 1.62531,
+          "town": "hugh-town.glb",
+          "portrait": "hugh-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "none",
+            "trim"
+          ],
+          "skin": [
+            1.256,
+            1.502,
+            1.594
+          ],
+          "preview": "greatcoat/charcoal/road"
+        },
+        {
+          "id": "edwin",
+          "eyes": 1.62307,
+          "town": "edwin-town.glb",
+          "portrait": "edwin-portrait.glb",
+          "age": "young",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "moustache"
+          ],
+          "skin": [
+            1.357,
+            1.728,
+            2.166
+          ],
+          "preview": "surveyor/moss/pack"
+        },
+        {
+          "id": "silas",
+          "eyes": 1.62059,
+          "town": "silas-town.glb",
+          "portrait": "silas-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "full"
+          ],
+          "skin": [
+            1.183,
+            1.366,
+            1.512
+          ],
+          "preview": "capote/fjord/collar"
+        },
+        {
+          "id": "tomas",
+          "eyes": 1.62203,
+          "town": "tomas-town.glb",
+          "portrait": "tomas-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "whiskers"
+          ],
+          "skin": [
+            0.853,
+            0.788,
+            0.701
+          ],
+          "preview": "postrider/mire/mail"
+        },
+        {
+          "id": "rui",
+          "eyes": 1.62431,
+          "town": "rui-town.glb",
+          "portrait": "rui-portrait.glb",
+          "age": "young",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "none",
+            "trim"
+          ],
+          "skin": [
+            1.171,
+            1.256,
+            1.23
+          ],
+          "preview": "reefer/sea/mariner"
+        },
+        {
+          "id": "diego",
+          "eyes": 1.6103,
+          "town": "diego-town.glb",
+          "portrait": "diego-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "none",
+            "moustache"
+          ],
+          "skin": [
+            0.784,
+            0.692,
+            0.665
+          ],
+          "preview": "merchant/chestnut/street"
+        },
+        {
+          "id": "ming",
+          "eyes": 1.63072,
+          "town": "ming-town.glb",
+          "portrait": "ming-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "none",
+            "whiskers"
+          ],
+          "skin": [
+            0.894,
+            0.921,
+            0.737
+          ],
+          "preview": "shearling/saddle/snow"
+        },
+        {
+          "id": "tao",
+          "eyes": 1.63016,
+          "town": "tao-town.glb",
+          "portrait": "tao-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "trim"
+          ],
+          "skin": [
+            1.195,
+            1.562,
+            1.678
+          ],
+          "preview": "surveyor/moss/satchel"
+        },
+        {
+          "id": "jun",
+          "eyes": 1.62379,
+          "town": "jun-town.glb",
+          "portrait": "jun-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "full"
+          ],
+          "skin": [
+            1.067,
+            1.366,
+            1.304
+          ],
+          "preview": "warden/navy/duty"
+        },
+        {
+          "id": "nico",
+          "eyes": 1.61291,
+          "town": "nico-town.glb",
+          "portrait": "nico-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "side-parted",
+            "short"
+          ],
+          "beards": [
+            "none",
+            "trim"
+          ],
+          "skin": [
+            0.925,
+            0.952,
+            0.775
+          ],
+          "preview": "merchant/chestnut/street"
+        },
+        {
+          "id": "idris",
+          "eyes": 1.62203,
+          "town": "idris-town.glb",
+          "portrait": "idris-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "short",
+            "side-parted"
+          ],
+          "beards": [
+            "none",
+            "full"
+          ],
+          "skin": [
+            0.506,
+            0.432,
+            0.347
+          ],
+          "preview": "capote/fjord/pack"
         }
       ],
       "outfits": [
@@ -1125,6 +1356,206 @@
             1.318
           ],
           "preview": "habit/indigo/plume"
+        },
+        {
+          "id": "elsie",
+          "eyes": 1.4917,
+          "town": "elsie-town.glb",
+          "portrait": "elsie-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "one-braid",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.287,
+            1.63,
+            1.611
+          ],
+          "preview": "habit/indigo/plume"
+        },
+        {
+          "id": "agnes",
+          "eyes": 1.49809,
+          "town": "agnes-town.glb",
+          "portrait": "agnes-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "low-bun",
+            "one-braid"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.054,
+            0.985,
+            0.759
+          ],
+          "preview": "hearth/madder/doorstep"
+        },
+        {
+          "id": "alba",
+          "eyes": 1.4771,
+          "town": "alba-town.glb",
+          "portrait": "alba-portrait.glb",
+          "age": "young",
+          "hair": [
+            "loose",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.386,
+            1.708,
+            1.933
+          ],
+          "preview": "spencer/mulberry/clerk"
+        },
+        {
+          "id": "rosa",
+          "eyes": 1.49171,
+          "town": "rosa-town.glb",
+          "portrait": "rosa-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "low-bun",
+            "one-braid"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.099,
+            1,
+            0.711
+          ],
+          "preview": "naturalist/fern/field"
+        },
+        {
+          "id": "lara",
+          "eyes": 1.4942,
+          "town": "lara-town.glb",
+          "portrait": "lara-portrait.glb",
+          "age": "young",
+          "hair": [
+            "loose",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            0.906,
+            0.776,
+            0.524
+          ],
+          "preview": "stroll/lake/reading"
+        },
+        {
+          "id": "clara",
+          "eyes": 1.48843,
+          "town": "clara-town.glb",
+          "portrait": "clara-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "one-braid",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            0.947,
+            0.913,
+            0.711
+          ],
+          "preview": "pelisse/mulberry/fur"
+        },
+        {
+          "id": "hua",
+          "eyes": 1.48841,
+          "town": "hua-town.glb",
+          "portrait": "hua-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "low-bun",
+            "one-braid"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            0.807,
+            0.75,
+            0.511
+          ],
+          "preview": "stroll/lake/walk"
+        },
+        {
+          "id": "an",
+          "eyes": 1.49076,
+          "town": "an-town.glb",
+          "portrait": "an-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "one-braid",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.088,
+            1.076,
+            0.858
+          ],
+          "preview": "spencer/mulberry/calling"
+        },
+        {
+          "id": "yan",
+          "eyes": 1.4915,
+          "town": "yan-town.glb",
+          "portrait": "yan-portrait.glb",
+          "age": "elder",
+          "hair": [
+            "low-bun",
+            "one-braid"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.099,
+            1.139,
+            0.927
+          ],
+          "preview": "mantle/iris/evening"
+        },
+        {
+          "id": "qi",
+          "eyes": 1.48841,
+          "town": "qi-town.glb",
+          "portrait": "qi-portrait.glb",
+          "age": "adult",
+          "hair": [
+            "loose",
+            "low-bun"
+          ],
+          "beards": [
+            "none"
+          ],
+          "skin": [
+            1.133,
+            1.304,
+            1.114
+          ],
+          "preview": "spencer/mulberry/calling"
         }
       ],
       "outfits": [
