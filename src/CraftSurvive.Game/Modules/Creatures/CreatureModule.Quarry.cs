@@ -229,14 +229,14 @@ internal sealed partial class CreatureModule
         Vector3 target = space.ToLocal(ChestOf(foe).Chest);
         if (!IsOpen(space, eye, target)) return false;
         if (seals.Count > 0 && SealedOff(creature, Feet(foe))) return false;
-        if (!creature.Hunter.Floats && SmokeBlocksSight is not null && SmokeBlocksSight(space.Session, space == walking, eye, target)) return false;
+        if (!creature.Hunter.Floats && !Rooted(creature) && SmokeBlocksSight is not null && SmokeBlocksSight(space.Session, space == walking, eye, target)) return false;
         return true;
     }
 
     /// <summary>
     /// Whether nothing of the world stands between a creature and the player's middle, or their eyes, and no whole seal (#12708)
-    /// or dense smoke below <c>PowderSmokeRules.SightHiddenBelow</c> on geometry-clear rays (#12436, #13112 R13112-5).
-    /// For what strikes by nearness alone and direct bite / immediate loss-of-sight checks.
+    /// or dense smoke below <c>PowderSmokeRules.SightHiddenBelow</c> on geometry-clear rays for sighted hunters (#12436, #13112 R13112-5).
+    /// Rooted puzzle fixtures (niche-unfolder, vault-filter, folding-bower) and blind fog foes strike by nearness/hearing rather than sight.
     /// </summary>
     private bool HasClearLineToPlayer(Creature creature)
     {
@@ -250,7 +250,7 @@ internal sealed partial class CreatureModule
         bool eyeOpen = IsOpen(space, from, eyeLocal);
         if (!midOpen && !eyeOpen) return false;
 
-        if (!creature.Hunter.Floats && SmokeBlocksSight is not null)
+        if (!creature.Hunter.Floats && !Rooted(creature) && SmokeBlocksSight is not null)
         {
             bool isOverworld = space == walking;
             bool midClear = midOpen && !SmokeBlocksSight(space.Session, isOverworld, from, midLocal);
