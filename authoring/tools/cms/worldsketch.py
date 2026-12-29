@@ -88,8 +88,8 @@ class WorldSketchStore:
         raise NotFoundError("A design is tracked or working.")
 
     def design_file(self, source, name):
-        if not NAME.match(name or ""):
-            raise NotFoundError("A design's name is lower case letters, digits, dots, dashes and underscores.")
+        if not NAME.match(name or "") or (name or "").endswith(".names"):
+            raise NotFoundError("A design's name is lower case letters, digits, dots, dashes and underscores (and cannot end with .names).")
         return self.folder(source) / f"{name}.json"
 
     def _design_row(self, source, path):
@@ -109,7 +109,11 @@ class WorldSketchStore:
         for source in SOURCES:
             folder = self.folder(source)
             if folder.is_dir():
-                rows += [self._design_row(source, path) for path in sorted(folder.glob("*.json")) if NAME.match(path.stem)]
+                rows += [
+                    self._design_row(source, path)
+                    for path in sorted(folder.glob("*.json"))
+                    if not path.name.endswith(".names.json") and NAME.match(path.stem)
+                ]
         return rows
 
     def design(self, source, name):

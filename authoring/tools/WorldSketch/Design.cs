@@ -85,9 +85,25 @@ internal sealed record WorldDesign
         PropertyNameCaseInsensitive = true,
     };
 
-    internal static WorldDesign Load(string path) =>
-        JsonSerializer.Deserialize<WorldDesign>(File.ReadAllText(path), Json)
-        ?? throw new InvalidDataException($"{path} holds no world design.");
+    internal static WorldDesign Load(string path)
+    {
+        string text = File.ReadAllText(path);
+        using (JsonDocument doc = JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }))
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException($"{path} is not a JSON object.");
+            bool hasLabels = doc.RootElement.TryGetProperty("labels", out _);
+            bool hasWorld = doc.RootElement.TryGetProperty("Land", out _)
+                || doc.RootElement.TryGetProperty("land", out _)
+                || doc.RootElement.TryGetProperty("Random", out _)
+                || doc.RootElement.TryGetProperty("random", out _);
+            if (hasLabels && !hasWorld)
+                throw new InvalidDataException($"{path} is a globe names file, not a world design; select the design itself (it reads Names automatically) or pass this file with --names.");
+        }
+
+        return JsonSerializer.Deserialize<WorldDesign>(text, Json)
+            ?? throw new InvalidDataException($"{path} holds no world design.");
+    }
 }
 
 /// <summary>A landmass outline. <see cref="Chaos"/> makes its interior a source of the bad country's chaos (0 to 1).</summary>

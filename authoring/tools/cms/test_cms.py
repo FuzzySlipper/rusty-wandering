@@ -263,8 +263,14 @@ class ServerTests(unittest.TestCase):
         root = Path(self.temp.name)
         write(root / "authoring/tools/WorldSketch/designs/globe.json",
               '// a "quoted" comment\n{ "Name": "globe", "Seed": 11, /* inline */ "Land": [], }\n')
+        write(root / "authoring/tools/WorldSketch/designs/globe.names.json",
+              '{ "labels": { "land:Example": { "name": "Example" } } }\n')
         overview = json.loads(self.get("/api/worldsketch")[1])
         self.assertEqual([(d["source"], d["name"], d["seed"]) for d in overview["designs"]], [("tracked", "globe", 11)])
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            self.get("/api/worldsketch/designs/tracked/globe.names")
+        self.assertEqual(raised.exception.code, 404)
+        raised.exception.close()
         design = json.loads(self.get("/api/worldsketch/designs/tracked/globe")[1])
         self.assertIn('"Seed": 11', design["text"])
         saved = self.post("/api/worldsketch/designs/working/globe-draft", {"text": design["text"].replace("11", "12")})
