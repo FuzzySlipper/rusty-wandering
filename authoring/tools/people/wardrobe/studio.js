@@ -35,9 +35,9 @@ function picture(group, meshes, view) {
   group.updateMatrixWorld(true);
   const box = new T.Box3();
   for (const mesh of meshes) {
-    if (view.build && mesh.morphTargetDictionary?.[view.build] !== undefined) {
-      mesh.morphTargetInfluences.fill(0);
-      mesh.morphTargetInfluences[mesh.morphTargetDictionary[view.build]] = 1;
+    if (mesh.morphTargetInfluences) {
+      for (const [name, i] of Object.entries(mesh.morphTargetDictionary))
+        mesh.morphTargetInfluences[i] = +(name === view.build || name === view.hairFit);
     }
     const material = mesh.material.name;
     if (view.iris && material === "eyes") mesh.material.map = irises.get(view.iris);
@@ -64,7 +64,7 @@ function picture(group, meshes, view) {
           beard_drape: view.beardDrape ?? 0,
         };
         for (const [name, i] of Object.entries(mesh.morphTargetDictionary))
-          mesh.morphTargetInfluences[i] = name === view.build ? 1 : weights[name] ?? 0;
+          mesh.morphTargetInfluences[i] = weights[name] ?? mesh.morphTargetInfluences[i];
       }
       continue;
     }

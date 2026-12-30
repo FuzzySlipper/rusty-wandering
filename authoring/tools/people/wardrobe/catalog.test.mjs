@@ -488,8 +488,53 @@ test("portrait turns and speech poses use the selected skin and collar", () => {
     for (const [i, option] of face.variants.entries()) {
       const job = jobs[i];
       assert.equal(job.facePaint, option.facePaint && root + option.facePaint);
+      const frame = source.frames.find(f => f.id === face.frame);
+      const cut = frame.outfits.find(c => c.id === face.cut);
+      const lay = (option.dressed && face.kit.hairFit) || cut.hairFit;
+      assert.ok(job.views.every(v => v.hairFit === lay), option.recipe);
       const drape = option.dressed ? (face.kit.beardDrape ?? 0) : 0;
       assert.ok(job.views.every(v => (v.beardDrape ?? 0) === drape), option.recipe);
+    }
+  }
+});
+
+test("loose cuts carry the body and clothing fits and swing only below the head", () => {
+  const root = project + "content/game/people/fitted/";
+  const { cuts, hairLays } = JSON.parse(readFileSync(
+    project + "authoring/assets/parahuman-work/metahuman-tailoring/fitted-faces/gear.json"
+  ));
+  const frame = source.frames.find(f => f.gender === "female");
+  const requested = frame.outfits.flatMap(c => [c.hairFit, ...(c.kits ?? []).map(k => k.hairFit)]);
+  assert.deepEqual(new Set(requested.filter(Boolean)), new Set(Object.keys(hairLays)));
+  const builds = open(root + "day.glb").j.meshes[0].extras.targetNames;
+  for (const face of frame.faces) for (const style of face.hair) {
+    if (cuts[style]?.style !== "loose") continue;
+    for (const suffix of ["", "-hat"]) {
+      const id = face.id + "-" + style + suffix;
+      const g = open(root + "groom/" + id + ".glb");
+      const mesh = g.j.meshes[0];
+      const prim = mesh.primitives[0];
+      const p = g.get(prim.attributes.POSITION);
+      const targets = mesh.extras.targetNames;
+      assert.deepEqual(targets, [...builds, ...Object.keys(hairLays)], id);
+      const walk = g.j.animations.find(a => a.name === "Walk");
+      const tip = g.j.nodes.findIndex(n => n.name === "hairTips");
+      const channel = walk.channels.find(c => c.target.node === tip && c.target.path === "translation");
+      const motion = g.get(walk.samplers[channel.sampler].output);
+      assert.ok(motion.some(x => Math.abs(x) > 0.001), id);
+      const bones = g.get(prim.attributes.JOINTS_0), shares = g.get(prim.attributes.WEIGHTS_0);
+      const joint = g.j.skins[0].joints.indexOf(tip);
+      let free = 0;
+      for (let i = 0; i < bones.length; i++) {
+        if (bones[i] !== joint || shares[i] === 0) continue;
+        assert.ok(p[3 * Math.floor(i / 4) + 1] < face.eyes, id + " swings at the scalp");
+        free++;
+      }
+      assert.ok(free > 0, id);
+      for (const layer of Object.keys(hairLays)) {
+        const delta = g.get(prim.targets[targets.indexOf(layer)].POSITION);
+        assert.ok(delta.some(value => Math.abs(value) > 0.001), id + "/" + layer);
+      }
     }
   }
 });

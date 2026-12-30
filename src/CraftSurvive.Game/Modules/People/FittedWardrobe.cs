@@ -21,7 +21,7 @@ internal sealed record FittedFace(string Id, float Eyes, string Town, string Por
 }
 internal sealed record FittedDye(string Id, Color Outer, Color Shirt, Color Legs);
 internal sealed record FittedKit(string Id, string? Hat, string? Glasses, string? Neck, string? Carry,
-    float BeardDrape = 0)
+    float BeardDrape = 0, string? HairFit = null)
 {
     internal static readonly FittedKit Bare = new("bare", null, null, null, null);
 }
@@ -31,7 +31,7 @@ internal enum HatFit { Standard, Blocked, Bonnet }
 
 // A fabric can borrow another cut's mesh and specify a matching painted atlas.
 internal sealed record FittedCut(string Id, string Mesh, string[] Profiles, FittedDye[] Dyes,
-    string? Ensemble, string? Fabric, FittedKit[] Kits);
+    string? Ensemble, string? Fabric, FittedKit[] Kits, string? HairFit = null);
 internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, FittedDye Dye, FittedKit? Kit,
     string Hair, string Beard, HatFit Headwear, FittedBody Body, string? EyeColour = null)
 {
@@ -48,6 +48,7 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
         }
     }
     internal string? BeardMesh => Beard is "none" or "shadow" ? null : $"groom/{Face.Id}-{Beard}.glb";
+    internal string? HairFit => Kit?.HairFit ?? Cut.HairFit;
     internal bool ExposedScalp { get; init; }
     internal string? FacePaint(bool portrait)
     {
@@ -93,7 +94,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         static FittedKit[] Kits(JsonElement cut) => cut.TryGetProperty("kits", out var kits)
             ? [.. kits.EnumerateArray().Select(k => new FittedKit(Text(k, "id"), Optional(k, "hat"),
                 Optional(k, "glasses"), Optional(k, "neck"), Optional(k, "carry"),
-                k.TryGetProperty("beardDrape", out var amount) ? amount.GetSingle() : 0))] : [];
+                k.TryGetProperty("beardDrape", out var amount) ? amount.GetSingle() : 0, Optional(k, "hairFit")))] : [];
         static Color Tint(JsonElement e, string area)
         {
             JsonElement rgb = e.GetProperty(area);
@@ -132,7 +133,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                         Names(cut, "profiles"),
                         [.. cut.GetProperty("dyes").EnumerateObject().Select(dye =>
                             new FittedDye(dye.Name, Tint(dye.Value, "outer"), Tint(dye.Value, "shirt"), Tint(dye.Value, "legs")))],
-                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut)))], weights,
+                        Optional(cut, "ensemble"), Optional(cut, "fabric"), Kits(cut), Optional(cut, "hairFit")))], weights,
                 new FittedBodies(bodies.RootElement, Text(frame, "id")),
                 frame.GetProperty("notables").EnumerateArray().ToDictionary(
                     n => TownPopulation.NotablePersonId(Text(n, "notable")),
@@ -432,16 +433,17 @@ internal sealed class FittedFigure : IDisposable
         pieces = beard is null
             ? [Wear(identity), clothes, Wear(hair), .. gear.Select(Wear)]
             : [Wear(identity), clothes, Wear(hair), Wear(beard), .. gear.Select(Wear)];
-        void BindShape(int slot, RenderResource mesh)
+        void BindShape(int slot, RenderResource mesh, string? layer = null)
         {
             var names = engine.Animation.ReadMorphTargets(mesh).Span;
             if (names.Length == 0) return; // Hats and spectacles stay with the head.
             float[] shape = new float[names.Length];
             for (int i = 0; i < names.Length; i++)
-                if (names[i].Name == look.Body.Key) shape[i] = 1;
+                if (names[i].Name == look.Body.Key || names[i].Name == layer) shape[i] = 1;
             shapes.Add((slot, shape));
         }
         BindShape(1, outfit);
+        BindShape(2, hair, look.HairFit);
         for (int i = 0; i < gear.Length; i++) BindShape(pieces.Length - gear.Length + i, gear[i]);
         if (facePaint != null || iris != null)
         {

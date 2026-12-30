@@ -477,9 +477,19 @@ The fitter redirects gathered locks around the measured head, adds the pinned
 lengths, then measures both bonnets before pressing the hair for other hats.
 The high coil gets extra depth at the top of the back panel.
 
+For loose hair, `pitch` sets the distance between curls, `bend` their radius and
+`sway` the travel of the tip joint in the walk clip, all in metres. Studio lays
+the locks over the day dress and the surfaces in `hairLays`. The fitter follows
+each lock by distance from its root so the length stays consistent as the
+shoulders change. It exports one skinned mesh with separate shapes for the
+body and clothing. The kit's `hairFit` takes precedence over the outfit's.
+An outfit with neither uses the day-dress fit. Inspect both a large and a
+small build in motion when changing the lay or swing.
+
 To regenerate just these hairpieces, their pressed copies, fitted bonnets and
 matching scalp paints, append `--hairlines` to the hat build above, optionally followed by face IDs.
-Regenerate them after changing a head or its paint.
+Use `--loose` to narrow the rebuild to loose waves and curls. Build the
+clothes and neckwear first. Refit after changing a head, paint or supporting garment.
 
 The watch cap, fur cap and coonskin cap share the peaked caps' band fit.
 `gear/winter.js` shapes each crown and cuff, then adds the knit or fur strokes

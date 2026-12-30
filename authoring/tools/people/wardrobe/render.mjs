@@ -36,7 +36,7 @@ export function studyShots(faces, fitted) {
 
 export function portraitShots(faces, fitted) {
   return faces.flatMap((face) =>
-    face.variants.map(({ photo, files, hat, dressed, facePaint }) => ({
+    face.variants.map(({ photo, files, hat, dressed, facePaint, hairFit }) => ({
       files: files.map((file) => join(fitted, file)),
       facePaint: facePaint && join(fitted, facePaint),
       fabric: face.fabric && join(fitted, face.fabric),
@@ -50,6 +50,7 @@ export function portraitShots(faces, fitted) {
         width: 384,
         height: 384,
         eyes: face.eyes,
+        hairFit,
         beardDrape: dressed ? face.kit.beardDrape : 0,
         radius: hat ? (hat === "stovepipe-hat" ? 0.294 : 0.247) : 0.204,
       })),

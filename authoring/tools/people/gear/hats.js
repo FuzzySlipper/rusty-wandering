@@ -9,6 +9,7 @@ import { encodePng } from "@studio/skin/png";
 import { bind, joint, open, save } from "./part.js";
 import { hair } from "./groom.js";
 import { growCut } from "./hairlines.js";
+import { looseFit } from "./loose-hair.js";
 import { scalpPaint } from "./scalp.js";
 import { winterCap, winterStyle, paintWinter } from "./winter.js";
 import { bonnet, cap, capSeat } from "./millinery.js";
@@ -216,9 +217,10 @@ function hairPoints(items) {
 
 export async function exportHats(plan, folder, fitted, outfits, destination, filter) {
   const figures = resolve(folder, plan.figures);
-  const { grooming, cuts = {} } = json(join(figures, "gear.json"));
-  const hairOnly = filter.includes("--hairlines");
-  filter = filter.filter((id) => id !== "--hairlines");
+  const { grooming, cuts = {}, hairLays } = json(join(figures, "gear.json"));
+  const hairOnly = filter.includes("--hairlines") || filter.includes("--loose");
+  const looseOnly = filter.includes("--loose");
+  filter = filter.filter((id) => id !== "--hairlines" && id !== "--loose");
   const groomDir = join(outfits, "groom");
   mkdirSync(destination, { recursive: true });
   mkdirSync(groomDir, { recursive: true });
@@ -228,7 +230,7 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
     // attached to their signature outfit.
     const named = plan.named && frame.notables;
     for (const { id, hair: stylesForFace, kit, cut } of named || frame.faces) {
-      const newCuts = stylesForFace.filter((name) => cuts[name]);
+      const newCuts = stylesForFace.filter((name) => cuts[name] && (!looseOnly || cuts[name].style === "loose"));
       if (hairOnly && !newCuts.length) continue;
       const pinned = named && frame.outfits.find((o) => o.id === cut)?.kits?.find((k) => k.id === kit)?.hat;
       const wanted = (h) => !filter.length || filter.includes(id) || filter.includes(h);
@@ -252,13 +254,14 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
       const grown = new Map();
       for (const name of newCuts) {
         const spec = cuts[name];
-        const base = spec.dressing
+        const base = spec.dressing || spec.style === "loose"
           ? Object.values(styles).find((style) => style.brush && !style.wrap)
           : styles.short;
         const head = open(join(figures, base.file));
-        const items = growCut(head, skull, hair(head, join(figures, base.brush)), spec, facial?.seed ?? 0);
-        save(join(groomDir, id + "-" + name + ".glb"), head, items);
-        grown.set(name, { head, items });
+        const lay = spec.style === "loose" ? looseFit(fitted, skull, head, spec, id, hairLays) : null;
+        const items = growCut(head, skull, hair(head, join(figures, base.brush)), { ...spec, ...lay }, facial?.seed ?? 0);
+        save(join(groomDir, id + "-" + name + ".glb"), head, items, lay?.swing);
+        grown.set(name, { head, items, swing: lay?.swing });
       }
       if (sewn.length) {
         for (const style of hairOnly ? newCuts : stylesForFace) {
@@ -291,11 +294,11 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
         const base = styles[style];
         const head = grown.get(style)?.head ?? open(join(figures, base.file));
         const items = grown.get(style)?.items ?? hair(head, base.brush && join(figures, base.brush), base.wrap);
-        const long = !grown.has(style) && /braid|loose/.test(style);
+        const long = cuts[style]?.style === "loose" || (!grown.has(style) && /braid|loose/.test(style));
         for (const { shape } of items) {
           pressUnder(skull, seat, shape.attributes.position.array, long ? 0.034 : 0.05, long ? 0.012 : 0.016);
         }
-        save(join(groomDir, id + "-" + style + "-hat.glb"), head, items);
+        save(join(groomDir, id + "-" + style + "-hat.glb"), head, items, grown.get(style)?.swing);
       }
     }
   }

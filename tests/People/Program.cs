@@ -443,6 +443,12 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         loose.Kit!.BeardDrape == 0 && scarf.Kit!.BeardDrape is > 0 and <= 1,
         "a scarf lifts the same long beard worn over an open shirt");
     var wrapped = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "walk")!;
+    var waves = botanist.Resolve(TestWorldSeed, "elsie+long-waves+none", "pelisse", "mulberry", "bare")!;
+    var withFur = botanist.Resolve(TestWorldSeed, "elsie+long-waves+none", "pelisse", "mulberry", "fur")!;
+    var withShawl = botanist.Resolve(TestWorldSeed, "elsie+long-waves+none", "stroll", "lake", "reading")!;
+    Check.That(waves.HairMesh == withFur.HairMesh && waves.HairMesh == withShawl.HairMesh &&
+        waves.HairFit == "hair_coat" && withFur.HairFit == "hair_fur" && withShawl.HairFit == "hair_wrap",
+        "the same loose hair lies over the active coat or the extra layer worn over it");
     var uncovered = botanist.Resolve(TestWorldSeed, "zuri", "stroll", "lake", "bare")!;
     Check.That(wrapped.Hair == uncovered.Hair && wrapped.HairMesh != uncovered.HairMesh &&
         files.ContainsKey(FittedWardrobe.Root + wrapped.HairMesh), "the same braids clear the shawl");

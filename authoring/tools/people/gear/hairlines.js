@@ -6,6 +6,7 @@ import { ease, unit, add, dot, cross, sub } from "@studio/kernel/skull";
 import { BufferAttribute, BufferGeometry } from "three";
 import { bind, joint } from "./part.js";
 import { pinHair } from "./pinned-hair.js";
+import { curl, hairTargets } from "./loose-hair.js";
 
 // Coordinates are measured in skull radii, with the nape at negative z.
 // A positive margin means the root lies inside the remaining hair.
@@ -127,10 +128,11 @@ function feather(skull, cut, cap, locks, seed) {
 
 export function growCut(source, skull, items, cut, seed) {
   cut = { ...cut, shift: 0.045 * Math.sin(seed) };
-  const meshes = buildScalpHair(skull, { ...cut, quality: cut.fringe || cut.crown ? "high" : "medium" });
+  const meshes = buildScalpHair(skull, { ...cut, quality: cut.fringe || cut.crown ? "high" : cut.ground ? "low" : "medium" });
   const cap = meshes.find((m) => m.name === "hair.scalp");
   return meshes.map((mesh) => {
     if (cut.dressing && mesh.name === "hair.main") mesh = pinHair(mesh, skull, cut);
+    if (cut.ground && mesh.name === "hair.main") mesh = curl(mesh, skull, cut, source);
     const shape = new BufferGeometry();
     let indices = cut.crown || cut.fringe ? thin(mesh, skull, cut) : mesh.indices;
     if (mesh.name === "hair.main" && cut.recede > 0.6) {
@@ -150,7 +152,8 @@ export function growCut(source, skull, items, cut, seed) {
       used.forEach((v, i) => buffer.set(data.subarray(v * width, (v + 1) * width), i * width));
       shape.setAttribute(name, new BufferAttribute(buffer, width));
     }
-    bind(shape, joint(source, "head"));
+    bind(shape, mesh.weights ? i => mesh.weights[used[i]] : joint(source, "head"));
+    if (cut.ground) hairTargets(shape, mesh, used, cut);
     const base = items.find((item) => item.name === mesh.name);
     // The baked highlight is part of the brush. Avoid a second white rim from anisotropy.
     delete base.material.extensions;

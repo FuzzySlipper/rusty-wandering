@@ -1225,6 +1225,7 @@
           "hair": [
             "low-bun",
             "high-bun",
+            "soft-waves",
             "looped-braids",
             "one-braid"
           ],
@@ -1270,6 +1271,7 @@
           "hair": [
             "two-braids",
             "crown-braid",
+            "long-waves",
             "braided-bun",
             "low-bun"
           ],
@@ -1292,6 +1294,7 @@
           "hair": [
             "one-braid",
             "high-bun",
+            "ringlets",
             "chignon",
             "loose"
           ],
@@ -1314,6 +1317,7 @@
           "hair": [
             "one-braid",
             "braided-bun",
+            "soft-waves",
             "looped-braids",
             "low-bun"
           ],
@@ -1336,6 +1340,7 @@
           "hair": [
             "low-bun",
             "high-bun",
+            "long-waves",
             "crown-braid",
             "two-braids"
           ],
@@ -1359,6 +1364,7 @@
           "hair": [
             "low-bun",
             "chignon",
+            "short-curls",
             "braided-bun",
             "one-braid"
           ],
@@ -1381,6 +1387,7 @@
           "hair": [
             "loose",
             "looped-braids",
+            "ringlets",
             "high-bun",
             "two-braids"
           ],
@@ -1426,6 +1433,7 @@
           "hair": [
             "low-bun",
             "crown-braid",
+            "short-curls",
             "chignon",
             "one-braid"
           ],
@@ -1448,6 +1456,7 @@
           "hair": [
             "low-bun",
             "high-bun",
+            "ringlets",
             "looped-braids",
             "one-braid"
           ],
@@ -1492,6 +1501,7 @@
           "hair": [
             "one-braid",
             "chignon",
+            "soft-waves",
             "looped-braids",
             "loose"
           ],
@@ -1514,6 +1524,7 @@
           "hair": [
             "low-bun",
             "high-bun",
+            "long-waves",
             "crown-braid",
             "one-braid"
           ],
@@ -1536,6 +1547,10 @@
           "hair": [
             "one-braid",
             "high-bun",
+            "soft-waves",
+            "long-waves",
+            "short-curls",
+            "ringlets",
             "chignon",
             "crown-braid",
             "braided-bun",
@@ -1561,6 +1576,7 @@
           "hair": [
             "low-bun",
             "chignon",
+            "short-curls",
             "braided-bun",
             "one-braid"
           ],
@@ -1583,6 +1599,7 @@
           "hair": [
             "loose",
             "crown-braid",
+            "ringlets",
             "looped-braids",
             "low-bun"
           ],
@@ -1605,6 +1622,7 @@
           "hair": [
             "low-bun",
             "crown-braid",
+            "long-waves",
             "high-bun",
             "one-braid"
           ],
@@ -1627,6 +1645,7 @@
           "hair": [
             "loose",
             "looped-braids",
+            "ringlets",
             "braided-bun",
             "low-bun"
           ],
@@ -1671,6 +1690,7 @@
           "hair": [
             "low-bun",
             "braided-bun",
+            "short-curls",
             "high-bun",
             "one-braid"
           ],
@@ -1693,6 +1713,7 @@
           "hair": [
             "one-braid",
             "high-bun",
+            "soft-waves",
             "looped-braids",
             "low-bun"
           ],
@@ -1737,6 +1758,7 @@
           "hair": [
             "loose",
             "crown-braid",
+            "long-waves",
             "looped-braids",
             "low-bun"
           ],
@@ -1966,7 +1988,7 @@
           }
         },
         {
-          "id": "spencer", "mesh": "spencer.glb",
+          "id": "spencer", "mesh": "spencer.glb", "hairFit": "hair_coat",
           "ensemble": "parlor-spencer", "profiles": ["townswoman-merchant","townswoman-scholar"],
           "kits": [
             {"id":"clerk","hat":"poke-bonnet","glasses":"pince-nez-spectacles"},
@@ -1978,7 +2000,7 @@
           }
         },
         {
-          "id": "habit", "mesh": "habit.glb",
+          "id": "habit", "mesh": "habit.glb", "hairFit": "hair_coat",
           "ensemble": "equestrian-spencer", "profiles": ["townswoman-gentry"],
           "kits": [
             {"id":"plume","hat":"ladies-riding-hat"},
@@ -1990,7 +2012,7 @@
           }
         },
         {
-          "id": "naturalist", "mesh": "naturalist.glb",
+          "id": "naturalist", "mesh": "naturalist.glb", "hairFit": "hair_coat",
           "ensemble": "field-naturalist", "profiles": ["townswoman-scholar","explorer-female"],
           "kits": [
             {"id":"field","hat":"straw-sunhat","glasses":"round-spectacles","carry":"field-bag"},
@@ -2002,11 +2024,11 @@
           }
         },
         {
-          "id": "pelisse", "mesh": "pelisse.glb",
+          "id": "pelisse", "mesh": "pelisse.glb", "hairFit": "hair_coat",
           "ensemble": "parlor-pelisse", "profiles": ["townswoman-gentry"],
           "kits": [
-            {"id":"fur","hat":"poke-bonnet","neck":"fur-collar","glasses":"round-spectacles"},
-            {"id":"promenade","hat":"ladies-riding-hat","neck":"oat-wool"}
+            {"id":"fur","hat":"poke-bonnet","neck":"fur-collar","hairFit":"hair_fur","glasses":"round-spectacles"},
+            {"id":"promenade","hat":"ladies-riding-hat","neck":"oat-wool","hairFit":"hair_cape"}
           ],
           "dyes": {
             "mulberry": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -2014,10 +2036,10 @@
           }
         },
         {
-          "id": "hearth", "mesh": "hearth.glb",
+          "id": "hearth", "mesh": "hearth.glb", "hairFit": "hair_cape",
           "ensemble": "hearth-shawl-dress", "profiles": ["townswoman-working","townswoman-frontier"],
           "kits": [
-            {"id":"fireside","hat":"knit-watchcap","neck":"berry-wool"},
+            {"id":"fireside","hat":"knit-watchcap","neck":"berry-wool","hairFit":"hair_cape"},
             {"id":"doorstep","hat":"sun-bonnet"}
           ],
           "dyes": {
@@ -2026,11 +2048,11 @@
           }
         },
         {
-          "id": "stroll", "mesh": "stroll.glb",
+          "id": "stroll", "mesh": "stroll.glb", "hairFit": "hair_stroll",
           "ensemble": "shawl-stroll", "profiles": ["townswoman-merchant"],
           "kits": [
-            {"id":"walk","hat":"poke-bonnet","neck":"walking-wrap"},
-            {"id":"reading","hat":"sun-bonnet","neck":"walking-wrap","glasses":"round-spectacles"}
+            {"id":"walk","hat":"poke-bonnet","neck":"walking-wrap","hairFit":"hair_wrap"},
+            {"id":"reading","hat":"sun-bonnet","neck":"walking-wrap","hairFit":"hair_wrap","glasses":"round-spectacles"}
           ],
           "dyes": {
             "lake": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
@@ -2038,11 +2060,11 @@
           }
         },
         {
-          "id": "mantle", "mesh": "mantle.glb",
+          "id": "mantle", "mesh": "mantle.glb", "hairFit": "hair_coat",
           "ensemble": "carriage-mantle", "profiles": ["townswoman-gentry"],
           "kits": [
-            {"id":"coach","hat":"sun-bonnet","neck":"oat-wool","glasses":"round-spectacles"},
-            {"id":"evening","hat":"poke-bonnet","neck":"berry-wool"}
+            {"id":"coach","hat":"sun-bonnet","neck":"oat-wool","hairFit":"hair_cape","glasses":"round-spectacles"},
+            {"id":"evening","hat":"poke-bonnet","neck":"berry-wool","hairFit":"hair_cape"}
           ],
           "dyes": {
             "iris": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},

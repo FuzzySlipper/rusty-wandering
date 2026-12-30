@@ -1,5 +1,17 @@
 {
+  "hairLays": {
+    "hair_coat": ["pelisse.glb"],
+    "hair_cape": ["hearth.glb", "gear/{id}-berry-wool.glb"],
+    "hair_fur": ["pelisse.glb", "gear/{id}-fur-collar.glb"],
+    "hair_wrap": ["stroll.glb", "gear/{id}-walking-wrap.glb"],
+    "hair_stroll": ["stroll.glb"]
+  },
   "cuts": {
+    "soft-waves": {"style":"loose","part":"left","length":0.65,"volume":0.55,"wave":0.38,"fall":"style","bend":0.012,"pitch":0.146,"sway":0.014},
+    "long-waves": {"style":"loose","part":"center","length":1.12,"volume":0.59,"wave":0.30,"fall":"style","bend":0.016,"pitch":0.195,"sway":0.023},
+    "ringlets": {"style":"loose","part":"right","length":0.80,"volume":0.72,"wave":0.52,"fall":"front","bend":0.013,"pitch":0.081,"sway":0.018},
+    "short-curls": {"style":"loose","part":"swept","length":0.425,"volume":0.8,"wave":0.75,"fall":"style","bend":0.015,"pitch":0.072,"sway":0.009},
+
     "high-bun": {"style":"low-bun","part":"swept","volume":0.44,"wave":0.16,"dressing":"coil"},
     "chignon": {"style":"low-bun","part":"left","volume":0.52,"wave":0.18,"dressing":"roll"},
     "crown-braid": {"style":"low-bun","part":"center","volume":0.27,"wave":0.20,"dressing":"crown"},
