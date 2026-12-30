@@ -62,7 +62,8 @@ export function portraits(frame) {
           variants.push({
             hair,
             beard,
-            facePaint: beard === "shadow" ? `groom/${face.id}-shadow-portrait.png` : undefined,
+            facePaint: frame.scalpCuts?.includes(hair) ? `groom/${face.id}-scalp-portrait.png`
+              : beard === "shadow" ? `groom/${face.id}-shadow-portrait.png` : undefined,
             hat,
             dressed: !!hat,
             recipe,

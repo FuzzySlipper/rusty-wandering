@@ -9,6 +9,7 @@
     {
       "id": "m_med_nrw",
       "gender": "male",
+      "scalpCuts": ["receding", "thinning", "balding"],
       "children": [
         {"id":"child-6-8-trey","band":"6-8","hair":["short","side-parted"],"eyes":1.12695,"source":"Trey","cuts":["shirt","pullover"],"winter":{"style":"woodsman","swatch":"spruce","hat":"knit-watchcap","scarf":"berry-wool"}},
         {"id":"child-6-8-mateo","band":"6-8","hair":["short","side-parted"],"eyes":1.12823,"source":"Mateo","cuts":["shirt","flannel"],"winter":{"style":"capote","swatch":"brick","hat":"fur-cap","scarf":"oat-wool"}},
@@ -38,7 +39,8 @@
           "age": "adult",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "waves"
           ],
           "beards": [
             "none",
@@ -62,6 +64,8 @@
           "age": "elder",
           "hair": [
             "side-parted",
+            "balding",
+            "receding",
             "short"
           ],
           "beards": [
@@ -86,6 +90,9 @@
           "age": "elder",
           "hair": [
             "short",
+            "balding",
+            "thinning",
+            "receding",
             "side-parted"
           ],
           "beards": [
@@ -134,7 +141,8 @@
           "age": "young",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "waves"
           ],
           "beards": [
             "moustache",
@@ -158,7 +166,8 @@
           "age": "young",
           "hair": [
             "short",
-            "side-parted"
+            "side-parted",
+            "combed-back"
           ],
           "beards": [
             "none",
@@ -182,7 +191,8 @@
           "age": "adult",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "receding"
           ],
           "beards": [
             "none",
@@ -206,7 +216,8 @@
           "age": "adult",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "receding"
           ],
           "beards": [
             "none",
@@ -230,7 +241,8 @@
           "age": "adult",
           "hair": [
             "short",
-            "side-parted"
+            "side-parted",
+            "receding"
           ],
           "beards": [
             "none",
@@ -254,6 +266,8 @@
           "age": "elder",
           "hair": [
             "side-parted",
+            "balding",
+            "receding",
             "short"
           ],
           "beards": [
@@ -278,6 +292,8 @@
           "age": "elder",
           "hair": [
             "short",
+            "balding",
+            "thinning",
             "side-parted"
           ],
           "beards": [
@@ -302,7 +318,8 @@
           "age": "young",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "combed-back"
           ],
           "beards": [
             "none",
@@ -350,6 +367,8 @@
           "age": "elder",
           "hair": [
             "short",
+            "thinning",
+            "receding",
             "side-parted"
           ],
           "beards": [
@@ -374,6 +393,8 @@
           "age": "elder",
           "hair": [
             "side-parted",
+            "thinning",
+            "receding",
             "short"
           ],
           "beards": [
@@ -399,7 +420,8 @@
           "age": "adult",
           "hair": [
             "short",
-            "side-parted"
+            "side-parted",
+            "waves"
           ],
           "beards": [
             "none",
@@ -423,7 +445,8 @@
           "age": "young",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "waves"
           ],
           "beards": [
             "none",
@@ -447,6 +470,7 @@
           "age": "elder",
           "hair": [
             "side-parted",
+            "thinning",
             "short"
           ],
           "beards": [
@@ -519,7 +543,8 @@
           "age": "adult",
           "hair": [
             "short",
-            "side-parted"
+            "side-parted",
+            "combed-back"
           ],
           "beards": [
             "none",
@@ -543,7 +568,8 @@
           "age": "adult",
           "hair": [
             "short",
-            "side-parted"
+            "side-parted",
+            "combed-back"
           ],
           "beards": [
             "none",
@@ -567,7 +593,8 @@
           "age": "adult",
           "hair": [
             "side-parted",
-            "short"
+            "short",
+            "receding"
           ],
           "beards": [
             "none",
@@ -591,6 +618,8 @@
           "age": "elder",
           "hair": [
             "side-parted",
+            "balding",
+            "receding",
             "short"
           ],
           "beards": [
@@ -639,6 +668,8 @@
           "age": "elder",
           "hair": [
             "short",
+            "balding",
+            "thinning",
             "side-parted"
           ],
           "beards": [

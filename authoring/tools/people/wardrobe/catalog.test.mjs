@@ -234,7 +234,7 @@ test("everyday fabrics preserve the original ensembles and share the settled gar
   assert.ok(new Set(day.map((f) => f.fabric)).size >= 4);
 });
 
-test("town studies stay inside the facial controls for either haircut", () => {
+test("town studies stay inside the facial controls for both source fits", () => {
   const dir = project + "authoring/assets/parahuman-work/metahuman-tailoring/face-variety/";
   const { faces, townFacePools } = catalog(source, []);
   const participants = townFacePools.flatMap((p) => p.faces);
@@ -248,6 +248,43 @@ test("town studies stay inside the facial controls for either haircut", () => {
     assert.deepEqual(townShape(recipe), recipe, id);
     const other = JSON.parse(readFileSync(dir + id + "-alt/identity.character.json"));
     assert.deepEqual(other, face.study.character, id);
+  }
+});
+
+test("receding hair keeps crown coverage, thinning and balding open it up", () => {
+  const root = project + "content/game/people/fitted/groom/";
+  const { cuts } = JSON.parse(readFileSync(
+    project + "authoring/assets/parahuman-work/metahuman-tailoring/fitted-faces/gear.json"
+  ));
+  for (const frame of source.frames) {
+    const exposed = frame.scalpCuts ?? [];
+    for (const face of frame.faces) {
+      const styles = face.hair.filter(name => cuts[name]);
+      if (face.age === "elder" && frame.gender === "male") {
+        assert.ok(styles.some(name => exposed.includes(name)), face.id);
+        assert.ok(face.hair.some(name => !exposed.includes(name)), face.id);
+      }
+      for (const style of styles) {
+        const key = root + face.id + "-" + style;
+        const bare = open(key + ".glb"), pressed = open(key + "-hat.glb");
+        const layer = (file, mode) =>
+          file.j.meshes[0].primitives.find(p => file.j.materials[p.material].alphaMode === mode);
+        const locks = file => file.get(layer(file, "MASK").attributes.POSITION);
+        const normal = locks(bare), hat = locks(pressed);
+        assert.equal(normal.length, hat.length, key);
+        assert.ok(normal.some((v, i) => v !== hat[i]), key);
+        const cap = layer(bare, "BLEND");
+        const p = bare.get(cap.attributes.POSITION), colour = bare.get(cap.attributes.COLOR_0);
+        // Sample a small disc just behind the top of the head. Check the
+        // undercoat, since loose ends can sweep across bare skin.
+        let covered = false;
+        for (let i = 0; i < p.length / 3; i++) {
+          if (colour[4 * i + 3] > 0.35 && p[3 * i + 1] > face.eyes + 0.05 &&
+              Math.hypot(p[3 * i], p[3 * i + 2] + 0.02) < 0.026) covered = true;
+        }
+        assert.equal(covered, !cuts[style].fringe && !cuts[style].crown, key);
+      }
+    }
   }
 });
 
@@ -397,7 +434,7 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
     const look = fit.looks.find((l) => l.recipe === face.id + "/" + face.preview);
     assert.equal(fit.frame, face.frame);
     assert.deepEqual(look.skin, face.skin);
-    const { blockedHats, bonnets } = source.frames.find((f) => f.id === face.frame);
+    const { blockedHats, bonnets, scalpCuts = [] } = source.frames.find((f) => f.id === face.frame);
     assert.deepEqual(face.hats, [...new Set([look.kit.hat, ...blockedHats, ...bonnets])]);
     assert.equal(face.variants.length, face.hair.length * face.beards.length * (1 + face.hats.length));
     assert.equal(face.photo, face.variants[0].photo);
@@ -416,7 +453,8 @@ test("a portrait uses its own head, skin and grooming with the same shoulder lay
       const pressed = blockedHats.includes(option.hat);
       const crown = bonnets.includes(option.hat) ? "-" + hair : "";
       const gear = [`gear/${id}-${option.hat}${crown}.glb`, ...look.gear.slice(1)];
-      assert.equal(option.facePaint, beard === "shadow" ? `groom/${id}-shadow-portrait.png` : undefined);
+      const paint = scalpCuts.includes(hair) ? "scalp" : beard === "shadow" ? "shadow" : null;
+      assert.equal(option.facePaint, paint ? `groom/${id}-${paint}-portrait.png` : undefined);
       assert.deepEqual(option.files, [
         face.portrait,
         fit.mesh,

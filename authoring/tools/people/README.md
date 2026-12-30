@@ -460,8 +460,20 @@ braids need extra room over neckwear. A bonnet uses the unpressed hair and a
 `<face>-<bonnet>-<hair>.glb` shell measured around it. The normal and wrapped
 braids share the same bonnet. Rebuild the affected faces when a hat or hairstyle
 changes. Leave these hat IDs out of the scaled accessory lists in
-the other `gear.json` files. Check both hairstyles from the side and back, then
+the other `gear.json` files. Check each hairstyle from the side and back, then
 refresh **Fitted previews** for the portable page and Hub.
+
+The hat build also grows the cuts defined in `fitted-faces/gear.json` on the heads
+that list them in `wardrobe.json`. Each uses the head's short-hair brush and
+Studio scalp measurements. Adjust `recede` for the temples, `crown` for the
+opening at the back or `fringe` for hair remaining around the sides and nape.
+Include cuts that expose skin in the frame's `scalpCuts` list. Their town and
+portrait paints replace the cropped hair underneath the locks. A painted shaving
+shadow also uses this texture slot, so use the separate bristle mesh on these heads.
+
+To regenerate just these hairpieces, their pressed copies and the matching scalp
+paints, append `--hairlines` to the hat build above, optionally followed by face IDs.
+Regenerate them after changing a head or its paint.
 
 The watch cap, fur cap and coonskin cap share the peaked caps' band fit.
 `gear/winter.js` shapes each crown and cuff, then adds the knit or fur strokes

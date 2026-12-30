@@ -48,8 +48,13 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
         }
     }
     internal string? BeardMesh => Beard is "none" or "shadow" ? null : $"groom/{Face.Id}-{Beard}.glb";
-    internal string? FacePaint(bool portrait) => Beard == "shadow"
-        ? $"groom/{Face.Id}-shadow-{(portrait ? "portrait" : "town")}.png" : null;
+    internal bool ExposedScalp { get; init; }
+    internal string? FacePaint(bool portrait)
+    {
+        // The usual skin carries painted hair underneath the locks.
+        string? paint = ExposedScalp ? "scalp" : Beard == "shadow" ? "shadow" : null;
+        return paint == null ? null : $"groom/{Face.Id}-{paint}-{(portrait ? "portrait" : "town")}.png";
+    }
     internal string? EyePaint => EyeColour is null ? null : $"eyes/{EyeColour[1..]}.png";
 
     internal IEnumerable<string> Accessories()
@@ -74,6 +79,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     IReadOnlyDictionary<PersonId, SignatureFit> Signatures)
 {
     internal ChildFit[] Children { get; init; } = [];
+    private string[] ScalpCuts { get; init; } = [];
 
     internal static FittedFrame[] Read(string json, string builds)
     {
@@ -133,7 +139,8 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                     n => new SignatureFit(Text(n, "notable"), Head(n), Text(n, "cut"), Text(n, "dye"),
                         Optional(n, "kit"), Optional(n, "glasses"), Text(n, "build"), n.GetProperty("heightCm").GetInt32())))
             {
-                Children = [.. frame.GetProperty("children").EnumerateArray().Select(Child)]
+                Children = [.. frame.GetProperty("children").EnumerateArray().Select(Child)],
+                ScalpCuts = frame.TryGetProperty("scalpCuts", out _) ? Names(frame, "scalpCuts") : []
             })];
     }
 
@@ -303,7 +310,10 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             string name when BlockedHats.Contains(name) => HatFit.Blocked,
             _ => HatFit.Standard,
         };
-        return new FittedLook(Id, face, cut, dye, kit, hair, beard, fit, Bodies.Pick(seed, SettlementKind.Town));
+        return new FittedLook(Id, face, cut, dye, kit, hair, beard, fit, Bodies.Pick(seed, SettlementKind.Town))
+        {
+            ExposedScalp = ScalpCuts.Contains(hair)
+        };
     }
 }
 

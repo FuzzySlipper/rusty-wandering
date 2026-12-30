@@ -1,4 +1,11 @@
 {
+  "cuts": {
+    "receding": {"style":"short","part":"swept","recede":0.985,"length":1.12,"volume":0.32,"wave":0.18},
+    "thinning": {"style":"short","part":"right","recede":0.72,"length":0.86,"volume":0.14,"wave":0.12,"crown":0.452},
+    "balding": {"style":"short","part":"swept","recede":1.1,"length":0.89,"volume":0.30,"wave":0.25,"fringe":true},
+    "waves": {"style":"side-parted","part":"right","recede":0.14,"length":1.11,"volume":0.69,"wave":0.82},
+    "combed-back": {"style":"side-parted","part":"swept","recede":0.38,"length":1.02,"volume":0.38,"wave":0.24}
+  },
   "faces": {
     "walter": {
       "scale": 1.005,

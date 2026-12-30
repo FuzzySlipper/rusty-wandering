@@ -39,7 +39,7 @@ export function hair(source, brush, wrap) {
     }
     const material = structuredClone(doc.materials[primitive.material]);
     const pbr = material.pbrMetallicRoughness;
-    const item = { shape, material };
+    const item = { name: node.name, shape, material };
     const image = (texture) => source.chunk(doc.images[doc.textures[texture.index].source].bufferView);
     if (pbr.baseColorTexture) {
       const base = image(pbr.baseColorTexture);
@@ -47,9 +47,13 @@ export function hair(source, brush, wrap) {
       if (brush) {
         const mask = decodePng(base);
         const { width, height, data } = decodePng(read(join(brush, "dry.png")));
-        for (let i = 0; i < width * height; i++) {
-          data[4 * i + 3] = mask.channels === 4 ? mask.data[4 * i + 3] : 255;
-        }
+        // The scalp mask can be smaller than the lock brush. Map it by
+        // UV so the lower rows don't become transparent on the new cap.
+        for (let y = 0; y < height; y++)
+          for (let x = 0; x < width; x++) {
+            const i = Math.floor(y * mask.height / height) * mask.width + Math.floor(x * mask.width / width);
+            data[4 * (y * width + x) + 3] = mask.channels === 4 ? mask.data[4 * i + 3] : 255;
+          }
         item.picture = png(encodePng({ width, height, data, channels: 4 }));
       }
       pbr.roughnessFactor = node.name === "hair.scalp" ? 0.95 : 0.68;

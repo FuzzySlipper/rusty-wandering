@@ -418,7 +418,16 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         Check.That(files.ContainsKey(FittedWardrobe.Root + chosen.HairMesh) &&
             (chosen.BeardMesh is not string piece || files.ContainsKey(FittedWardrobe.Root + piece)),
             $"the selected grooming exists for {chosen.Key}");
-        if (beard == "shadow")
+        if (hair is "receding" or "thinning" or "balding")
+        {
+            Check.That(face.Age != "young" && beard != "shadow" &&
+                chosen.FacePaint(true) == $"groom/{face.Id}-scalp-portrait.png" &&
+                chosen.FacePaint(false) == $"groom/{face.Id}-scalp-town.png" &&
+                files.ContainsKey(FittedWardrobe.Root + chosen.FacePaint(true)) &&
+                files.ContainsKey(FittedWardrobe.Root + chosen.FacePaint(false)),
+                "exposed scalp has its own paint on both heads and keeps the beard slot free");
+        }
+        else if (beard == "shadow")
         {
             Check.That(chosen.BeardMesh == null && chosen.FacePaint(true) != chosen.FacePaint(false) &&
                 files.ContainsKey(FittedWardrobe.Root + chosen.FacePaint(true)) &&
