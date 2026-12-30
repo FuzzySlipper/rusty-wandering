@@ -978,8 +978,10 @@ export function mountScreens(
   const OPENING_PRESS_MS = 200;
   let openedViaProjectionAt = -Infinity;
 
-  const canTriggerShortcut = (): boolean =>
-    !layers.loading && !layers.menu && !layers.options && !layers.title && !layers.town && !layers.ring && !layers.use && !layers.developer && !isBlockedByWorldOrTitle();
+  const canOpenFromProjection = (): boolean =>
+    !layers.loading && !layers.menu && !layers.options && !layers.title && !layers.town && !layers.ring && !layers.developer && !isBlockedByWorldOrTitle();
+
+  const canTriggerShortcut = (): boolean => !layers.use && canOpenFromProjection();
 
   const onKey = (event: KeyboardEvent): void => {
     if (event.repeat || !canTriggerShortcut()) return;
@@ -1026,10 +1028,10 @@ export function mountScreens(
     if (openSeq !== null && openSeq > lastScreenOpenSeq) {
       lastScreenOpenSeq = openSeq;
       const target = latest === null ? null : text(latest, 'screenOpenTarget');
-      if (target === 'sled' && canTriggerShortcut()) {
+      if (target === 'sled' && canOpenFromProjection()) {
         openedViaProjectionAt = performance.now();
         selectTab('pack', true);
-      } else if (target !== null && SCREEN_SHORTCUTS.includes(target as ScreenTab) && canTriggerShortcut()) {
+      } else if (target !== null && SCREEN_SHORTCUTS.includes(target as ScreenTab) && canOpenFromProjection()) {
         openedViaProjectionAt = performance.now();
         show(target as ScreenTab);
       }

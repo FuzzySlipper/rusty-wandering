@@ -1291,3 +1291,174 @@ test('Rebinding Radial & screen shortcuts, dynamic Controls Help, and shared Eng
     }
   });
 });
+
+test('Choosing Look inside from Use list opens two-sided container Pack once while U shortcut stays blocked during Use (#13195 R13195-5)', async (t) => {
+  const screensPath = join(compiledRoot, 'screens.js');
+  const useMenuPath = join(compiledRoot, 'use-menu.js');
+  const confirmPath = join(compiledRoot, 'confirm.js');
+  const layersPath = join(compiledRoot, 'layers.js');
+  if (!existsSync(screensPath) || !existsSync(useMenuPath) || !existsSync(confirmPath) || !existsSync(layersPath)) {
+    t.skip('Run pnpm run check:ui first to emit compiled JS');
+    return;
+  }
+
+  const env = createDomEnv();
+  await withGlobals(env.globals, async () => {
+    const { mountScreens } = await import(screensPath);
+    const { mountUseMenu } = await import(useMenuPath);
+    const { mountConfirm } = await import(confirmPath);
+    const { layers } = await import(layersPath);
+
+    Object.assign(layers, {
+      screen: false, ring: false, menu: false, options: false, title: false,
+      town: false, use: false, developer: false, loading: false, scene: false,
+    });
+
+    const sampleUse = {
+      thing: 'bag:1',
+      title: 'Ground bag',
+      chosen: 0,
+      lines: [
+        { label: '1', verb: 'inspect', words: 'Look inside', whyNot: '', minded: false },
+        { label: '2', verb: 'take', words: 'Take all', whyNot: '', minded: false },
+      ],
+      said: '',
+      keys: '1–9 or click: act',
+    };
+
+    const twoSidedBagPack = {
+      revision: 2,
+      sides: {
+        open: {
+          title: 'Ground bag',
+          holds: '2 / 20',
+          load: { has: 2, most: 20 },
+          columns: 1,
+          hasPlaces: false,
+          sort: '',
+          places: [{ key: 'bag.1:ration', text: 'Ration', picture: '', count: 2, about: 'Food', faded: false }],
+          marks: [''],
+          whyNot: [],
+        },
+        own: {
+          title: 'Your pack',
+          holds: '4 / 40',
+          load: { has: 4, most: 40 },
+          columns: 9,
+          hasPlaces: true,
+          sort: 'Name',
+          places: [{ key: 'slot.0:bandage', text: 'Bandage', picture: '', count: 1, about: 'Heals', faded: false }],
+          marks: ['1'],
+          whyNot: [],
+        },
+        worn: null,
+      },
+      onOwn: true,
+      chosen: 0,
+      chosenWorn: -1,
+      many: 1,
+      carried: null,
+      uses: [],
+      doing: 0,
+      filters: ['Supplies'],
+      filter: -1,
+      said: '',
+      keys: '',
+    };
+
+    const baseState = {
+      menuPaused: 0,
+      menuTitle: 0,
+      worldMapOpen: 0,
+      hotbarSlots: 9,
+      packSlots: 27,
+      hotbarSelected: 0,
+      packItems: '',
+      screenOpenSequence: 0,
+      screenOpenTarget: '',
+      worldsUse: null,
+      worldsPack: null,
+      worldsHotbar: null,
+    };
+
+    const ports = createFakePorts(baseState);
+    const confirm = mountConfirm(env.shell);
+    let openTransitions = 0;
+    let wasScreenOpen = false;
+
+    // Mount in exact src/ui/main.ts product order: mountScreens (line 212) BEFORE mountUseMenu (line 243).
+    let screens;
+    screens = mountScreens(env.shell, ports.intents, ports.projection, {
+      confirm,
+      onStateChange: () => {
+        if (!screens) return;
+        const nowOpen = screens.isOpen();
+        if (nowOpen && !wasScreenOpen) openTransitions += 1;
+        wasScreenOpen = nowOpen;
+      },
+    });
+    const useMenu = mountUseMenu(env.shell, ports.intents, ports.projection, {
+      busy: () => screens.isOpen(),
+    });
+
+    try {
+      // 1. Hold E on ground bag -> Use menu opens and sets layers.use = true.
+      ports.pushProjection({ ...baseState, worldsUse: sampleUse });
+      assert.equal(useMenu.isOpen(), true);
+      assert.equal(layers.use, true);
+
+      // Manual shortcut U (Character) remains blocked while Use list is open.
+      env.doc.dispatchEvent(new env.FakeEvent('keydown', { key: 'u', code: 'KeyU', bubbles: true, cancelable: true }));
+      assert.equal(screens.isOpen(), false, 'U shortcut must not open Character while Use menu is open');
+      assert.equal(openTransitions, 0);
+
+      // 2. Choose "Look inside" -> C# closes Use (worldsUse: null) and increments screenOpenSequence for 'pack' in the same projection.
+      // Because mountScreens subscribed before mountUseMenu, layers.use is still true when screens runs!
+      ports.pushProjection({
+        ...baseState,
+        worldsUse: null,
+        worldsPack: twoSidedBagPack,
+        screenOpenSequence: 1,
+        screenOpenTarget: 'pack',
+      });
+      assert.equal(screens.isOpen(), true, 'container Pack must open when Look inside increments screenOpenSequence');
+      assert.equal(openTransitions, 1, 'container Pack opens exactly once');
+      assert.equal(screens.dialog.querySelector('[data-screen-tab="pack"]').getAttribute('aria-selected'), 'true');
+      const openSide = screens.dialog.querySelector('.worlds-pack .side.open');
+      assert.equal(openSide.hidden, false, 'two-sided container Pack pane is visible');
+      assert.equal(openSide.querySelector('.title').textContent, 'Ground bag');
+      assert.equal(useMenu.isOpen(), false);
+      assert.equal(layers.use, false);
+
+      // 3. Also cover the mid-UseKey.Choose two-projection sequence: screenOpenSequence arrives while worldsUse is still non-null, then worldsUse clears.
+      screens.close();
+      wasScreenOpen = false;
+      ports.pushProjection({ ...baseState, worldsUse: sampleUse, screenOpenSequence: 1, screenOpenTarget: 'pack' });
+      assert.equal(useMenu.isOpen(), true);
+      assert.equal(layers.use, true);
+      ports.pushProjection({
+        ...baseState,
+        worldsUse: sampleUse,
+        worldsPack: twoSidedBagPack,
+        screenOpenSequence: 2,
+        screenOpenTarget: 'pack',
+      });
+      assert.equal(screens.isOpen(), true, 'Pack opens even if RequestScreenOpen publishes before UseKey.Close');
+      assert.equal(openTransitions, 2, 'second transition opens Pack exactly once');
+      ports.pushProjection({
+        ...baseState,
+        worldsUse: null,
+        worldsPack: twoSidedBagPack,
+        screenOpenSequence: 2,
+        screenOpenTarget: 'pack',
+      });
+      assert.equal(screens.isOpen(), true, 'Pack stays open after UseKey.Close clears worldsUse');
+      assert.equal(useMenu.isOpen(), false);
+      assert.equal(layers.use, false);
+    } finally {
+      useMenu.dispose();
+      screens.dispose();
+      confirm.dispose();
+    }
+  });
+});
