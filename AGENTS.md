@@ -144,6 +144,11 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   `CraftSurvive.Game`, and the `tests/` lanes the change touches. Run
   `rusty build --project ... --aot` (the SDK's `VerifyRustyEngineAot`) only when a
   task explicitly requires fidelity/release evidence.
+- Run `tests/` lanes from a worktree under `~/dev/` or `~/build/` rather than
+  the main checkout: `den-build-spread` offloads `dotnet run --project tests/…`
+  from worktrees to the bigger worker machines automatically without copying
+  the main checkout's full Git history (filtered runs with `--` args or
+  `RECORD_RUNS` stay local).
 - CI is `scripts/check-product.sh --managed` (the `verify` workflow, on the
   self-hosted runners of den-k8 and den-m5), which runs automatically on every
   push to `main` (and can also be dispatched on a short branch via
