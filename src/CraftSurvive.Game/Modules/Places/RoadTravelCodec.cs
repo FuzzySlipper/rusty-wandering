@@ -304,6 +304,8 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
                 throw new InvalidOperationException($"{Key.Key} holds an invalid JourneyState.");
             if (j.Held is Held jh && (!Enum.IsDefined(jh.Kind) || string.IsNullOrWhiteSpace(jh.By)))
                 throw new InvalidOperationException($"{Key.Key} holds an invalid JourneyState.Held.");
+            if (j.Across is Across ja && (string.IsNullOrWhiteSpace(ja.What) || !double.IsFinite(ja.Metres) || ja.Metres < 0d))
+                throw new InvalidOperationException($"{Key.Key} holds an invalid JourneyState.Across.");
             if (j.Back is not null && j.Back.Count > MaxBackPoints)
                 throw new InvalidOperationException($"{Key.Key} exceeds JourneyState.Back bounds.");
         }
@@ -629,6 +631,12 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         foreach (ActorId who in journey.People)
             w.Write(who.Value);
         WriteNullableHeld(w, journey.Held);
+        w.Write(journey.Across is not null);
+        if (journey.Across is Across across)
+        {
+            WriteString(w, across.What);
+            w.Write(across.Metres);
+        }
         w.Write(journey.Back is not null);
         if (journey.Back is not null)
         {
@@ -1052,6 +1060,9 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         for (int i = 0; i < peopleCount; i++)
             people.Add(new ActorId(ReadUInt64(body, ref offset, "journey person")));
         Held? held = ReadNullableHeld(body, ref offset);
+        Across? across = ReadBool(body, ref offset, "journey hasAcross")
+            ? new Across(ReadString(body, ref offset, "journey across what"), ReadFiniteDouble(body, ref offset, "journey across metres"))
+            : null;
         IReadOnlyList<Vector3>? back = null;
         if (ReadBool(body, ref offset, "journey hasBack"))
         {
@@ -1065,6 +1076,7 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         return new JourneyState(name, road, metres, since, speed, passed, people)
         {
             Held = held,
+            Across = across,
             Back = back,
             Rejoins = rejoins,
         };

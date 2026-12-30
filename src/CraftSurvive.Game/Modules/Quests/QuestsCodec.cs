@@ -206,6 +206,13 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
             if (q.EndedAt is double endedAt && !double.IsFinite(endedAt))
                 throw new InvalidOperationException($"{Key.Key} quest '{q.Name}' has non-finite EndedAt.");
             if (q.Fault is not null) ValidateString(q.Fault, required: true, "quest fault");
+            if (q.Asker is not null) ValidateString(q.Asker, required: true, "quest asker");
+            if (q.AskedAt is double askedAt && !double.IsFinite(askedAt))
+                throw new InvalidOperationException($"{Key.Key} quest '{q.Name}' has non-finite AskedAt.");
+            if (!Enum.IsDefined(q.Answer))
+                throw new InvalidOperationException($"{Key.Key} quest '{q.Name}' has unknown QuestAnswer {q.Answer}.");
+            if (q.AnsweredAt is double answeredAt && !double.IsFinite(answeredAt))
+                throw new InvalidOperationException($"{Key.Key} quest '{q.Name}' has non-finite AnsweredAt.");
         }
 
         if (state.Asks.Count > MaxAsks)
@@ -330,6 +337,10 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
             WriteNullableString(w, q.End);
             WriteNullableDouble(w, q.EndedAt);
             WriteNullableString(w, q.Fault);
+            WriteNullableString(w, q.Asker);
+            WriteNullableDouble(w, q.AskedAt);
+            w.Write((byte)q.Answer);
+            WriteNullableDouble(w, q.AnsweredAt);
         }
     }
 
@@ -364,6 +375,10 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
             string? end = ReadNullableString(r, "quest end");
             double? endedAt = ReadNullableFiniteDouble(r, "quest endedAt");
             string? fault = ReadNullableString(r, "quest fault");
+            string? asker = ReadNullableString(r, "quest asker");
+            double? askedAt = ReadNullableFiniteDouble(r, "quest askedAt");
+            QuestAnswer answer = ReadQuestAnswer(r);
+            double? answeredAt = ReadNullableFiniteDouble(r, "quest answeredAt");
 
             list.Add(new QuestState(name, kind, began)
             {
@@ -373,9 +388,22 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
                 End = end,
                 EndedAt = endedAt,
                 Fault = fault,
+                Asker = asker,
+                AskedAt = askedAt,
+                Answer = answer,
+                AnsweredAt = answeredAt,
             });
         }
         return new QuestsState(taken, list);
+    }
+
+    private static QuestAnswer ReadQuestAnswer(BinaryReader r)
+    {
+        byte raw = r.ReadByte();
+        QuestAnswer answer = (QuestAnswer)raw;
+        if (!Enum.IsDefined(answer))
+            throw new InvalidOperationException($"{Key.Key} has unknown QuestAnswer {raw}.");
+        return answer;
     }
 
     private static FrontierAskAnswer ReadAskAnswer(BinaryReader r)

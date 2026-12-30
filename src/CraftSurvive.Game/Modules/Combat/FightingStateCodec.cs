@@ -181,21 +181,13 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
                 w.Write(sp.Left);
                 w.Write(sp.Threats.Count);
                 foreach (ThreatOf threat in sp.Threats)
-                {
-                    w.Write(threat.Who.Value);
-                    w.Write(threat.State.SinceKnown);
-                    w.Write(threat.State.HasShot);
-                }
+                    WriteThreatOf(w, threat);
             }
 
             w.Write(state.PlayerPressureLeft);
             w.Write(state.ActorThreats.Count);
             foreach (ThreatOf threat in state.ActorThreats)
-            {
-                w.Write(threat.Who.Value);
-                w.Write(threat.State.SinceKnown);
-                w.Write(threat.State.HasShot);
-            }
+                WriteThreatOf(w, threat);
 
             // 7. Durable ActorOrigin identity map (so unhurt actors omitted by ActorLedger still remap cleanly on fresh load).
             w.Write(state.ActorOrigins.Count);
@@ -291,12 +283,7 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
             int threatCount = ReadCount(body, ref offset, MaxThreats, "strikes pressure threats");
             List<ThreatOf> threats = new(threatCount);
             for (int i = 0; i < threatCount; i++)
-            {
-                ActorId who = new(ReadUInt64(body, ref offset, "threat actor"));
-                float sinceKnown = ReadFiniteFloat(body, ref offset, "threat since known");
-                bool hasShot = ReadBool(body, ref offset, "threat has shot");
-                threats.Add(new ThreatOf(who, new ThreatState { SinceKnown = sinceKnown, HasShot = hasShot }));
-            }
+                threats.Add(ReadThreatOf(body, ref offset, "threat"));
             strikesPressure = new PressureState(left, threats);
         }
 
@@ -304,12 +291,7 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         int actorThreatCount = ReadCount(body, ref offset, MaxThreats, "actor threats");
         List<ThreatOf> actorThreats = new(actorThreatCount);
         for (int i = 0; i < actorThreatCount; i++)
-        {
-            ActorId who = new(ReadUInt64(body, ref offset, "actor threat id"));
-            float sinceKnown = ReadFiniteFloat(body, ref offset, "actor threat since known");
-            bool hasShot = ReadBool(body, ref offset, "actor threat has shot");
-            actorThreats.Add(new ThreatOf(who, new ThreatState { SinceKnown = sinceKnown, HasShot = hasShot }));
-        }
+            actorThreats.Add(ReadThreatOf(body, ref offset, "actor threat"));
 
         // 7. Durable ActorOrigin identity map
         int actorOriginCount = ReadCount(body, ref offset, MaxActorDoings, "actor origins");
@@ -396,7 +378,11 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         {
             if (!float.IsFinite(sp.Left) || sp.Left < 0f || sp.Threats.Count > MaxThreats)
                 throw new InvalidOperationException($"{Key.Key} holds an invalid Strikes pressure record.");
+            foreach (ThreatOf threat in sp.Threats)
+                ValidateThreatState(threat.State);
         }
+        foreach (ThreatOf threat in state.ActorThreats)
+            ValidateThreatState(threat.State);
         foreach (UnderWayState one in state.Strikes.UnderWay)
         {
             ValidateHandName(one.Hand);
@@ -474,6 +460,44 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
     {
         if (!Enum.IsDefined(guard.Does))
             throw new InvalidOperationException($"{Key.Key} holds an unknown GuardState.Does value.");
+    }
+
+    private static void ValidateThreatState(in ThreatState threat)
+    {
+        if (!float.IsFinite(threat.SinceKnown) || threat.SinceKnown < 0f
+            || !float.IsFinite(threat.Waited) || threat.Waited < 0f
+            || !float.IsFinite(threat.SinceAsked) || threat.SinceAsked < 0f)
+        {
+            throw new InvalidOperationException($"{Key.Key} holds an invalid ThreatState timer value.");
+        }
+    }
+
+    private static void WriteThreatOf(BinaryWriter w, in ThreatOf threat)
+    {
+        w.Write(threat.Who.Value);
+        w.Write(threat.State.SinceKnown);
+        w.Write(threat.State.HasShot);
+        w.Write(threat.State.WantsTurn);
+        w.Write(threat.State.Waited);
+        w.Write(threat.State.SinceAsked);
+    }
+
+    private static ThreatOf ReadThreatOf(ReadOnlySpan<byte> body, ref int offset, string label)
+    {
+        ActorId who = new(ReadUInt64(body, ref offset, $"{label} id"));
+        float sinceKnown = ReadFiniteFloat(body, ref offset, $"{label} since known");
+        bool hasShot = ReadBool(body, ref offset, $"{label} has shot");
+        bool wantsTurn = ReadBool(body, ref offset, $"{label} wants turn");
+        float waited = ReadFiniteFloat(body, ref offset, $"{label} waited");
+        float sinceAsked = ReadFiniteFloat(body, ref offset, $"{label} since asked");
+        return new ThreatOf(who, new ThreatState
+        {
+            SinceKnown = sinceKnown,
+            HasShot = hasShot,
+            WantsTurn = wantsTurn,
+            Waited = waited,
+            SinceAsked = sinceAsked,
+        });
     }
 
     // --- Writers ---

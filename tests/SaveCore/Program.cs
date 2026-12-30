@@ -440,9 +440,9 @@ SavedForm[] forms =
             [
                 new SavedActorDoing(new ActorId(77UL), new DoingState { Is = DoingIs.Stagger, Into = 0.2f, Lasts = 0.85f, Fallen = 1.75f, SinceFlinch = 0.2f, Count = 2u }),
             ],
-            StrikesPlayerPressure: new PressureState(0.9f, [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = true })]),
+            StrikesPlayerPressure: new PressureState(0.9f, [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = true, WantsTurn = true, Waited = 1.25f, SinceAsked = 0.05f })]),
             PlayerPressureLeft: 0.75f,
-            ActorThreats: [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = false })],
+            ActorThreats: [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = false, WantsTurn = true, Waited = 0.6f, SinceAsked = 0.02f })],
             ActorOrigins:
             [
                 new SavedActorOrigin(new ActorId(1UL), ActorOrigin.Named("player")),
@@ -582,6 +582,7 @@ SavedForm[] forms =
                 new JourneyState("caravan-1", "trip-leg-0", 430.0, 1249.0, 6.0, 0, [new ActorId(42UL), new ActorId(43UL)])
                 {
                     Held = null,
+                    Across = new Across("fallen-pine", 485.5),
                     Back = [new Vector3(430f, 14f, 0f)],
                     Rejoins = 432.0,
                 },
@@ -744,6 +745,7 @@ SavedForm[] forms =
             && left.Meeting == right.Meeting
             && left.Journeys.Count == right.Journeys.Count
             && left.Journeys[0].Name == right.Journeys[0].Name
+            && left.Journeys[0].Across == right.Journeys[0].Across
             && left.Journeys[0].People.SequenceEqual(right.Journeys[0].People)
             && (left.Journeys[0].Back ?? []).SequenceEqual(right.Journeys[0].Back ?? [])
             && left.Roads.Count == right.Roads.Count
@@ -890,6 +892,10 @@ SavedForm[] forms =
                             new QuestCame(SilentSignalPost.WordReachesYou, 400.0),
                             new QuestCame(SilentSignalPost.Accepted, 420.0),
                         ],
+                        Asker = "Margot Thibodeau",
+                        AskedAt = 400.0,
+                        Answer = QuestAnswer.Yes,
+                        AnsweredAt = 420.0,
                     },
                 ]),
             Asks:
@@ -931,6 +937,10 @@ SavedForm[] forms =
             && left.Quests.Quests[0].Waits.SequenceEqual(right.Quests.Quests[0].Waits)
             && left.Quests.Quests[0].Limits.SequenceEqual(right.Quests.Quests[0].Limits)
             && left.Quests.Quests[0].Came.SequenceEqual(right.Quests.Quests[0].Came)
+            && left.Quests.Quests[0].Asker == right.Quests.Quests[0].Asker
+            && left.Quests.Quests[0].AskedAt == right.Quests.Quests[0].AskedAt
+            && left.Quests.Quests[0].Answer == right.Quests.Quests[0].Answer
+            && left.Quests.Quests[0].AnsweredAt == right.Quests.Quests[0].AnsweredAt
             && left.Asks.SequenceEqual(right.Asks)
             && left.Notes.SequenceEqual(right.Notes),
         seed => new QuestsCodec(identity with { Seed = seed })),
@@ -1631,6 +1641,49 @@ Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
     new ClockState(10d), new QuestsState(0, []), [],
     [new FrontierAskNote("n1", "q, 1", "H", "S", 1d, "B", false), new FrontierAskNote("n1", "q, 1", "H", "S", 2d, "B", true)]))),
     "QuestsCodec refuses duplicate note ids");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d),
+    new QuestsState(1, [new QuestState("q, 1", "k", 1d) { Asker = "   " }]), [], []))),
+    "QuestsCodec refuses blank QuestState.Asker (#13263)");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d),
+    new QuestsState(1, [new QuestState("q, 1", "k", 1d) { Answer = (QuestAnswer)99 }]), [], []))),
+    "QuestsCodec refuses unknown QuestState.Answer (#13263)");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d),
+    new QuestsState(1, [new QuestState("q, 1", "k", 1d) { AskedAt = double.NaN }]), [], []))),
+    "QuestsCodec refuses non-finite QuestState.AskedAt (#13263)");
+
+// FightingStateCodec fail-closed semantic validation for ThreatState turn-wait fields (#13263)
+FightingStateCodec fightingCodec = new(identity);
+Check.That(Throws(() => fightingCodec.Encode(FightingSaveSnapshot.Empty with
+{
+    StrikesPlayerPressure = new PressureState(0.5f, [new ThreatOf(new ActorId(9UL), new ThreatState { SinceKnown = 0.2f, WantsTurn = true, Waited = -0.1f })]),
+})), "FightingStateCodec refuses negative ThreatState.Waited in StrikesPlayerPressure (#13263)");
+Check.That(Throws(() => fightingCodec.Encode(FightingSaveSnapshot.Empty with
+{
+    ActorThreats = [new ThreatOf(new ActorId(9UL), new ThreatState { SinceKnown = 0.2f, SinceAsked = float.NaN })],
+})), "FightingStateCodec refuses non-finite ThreatState.SinceAsked in ActorThreats (#13263)");
+
+// RoadTravelCodec fail-closed semantic validation for JourneyState.Across (#13263)
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Journeys = [new JourneyState("j1", "r1", 10d, 100d, 5d, 0, [new ActorId(1UL)]) { Across = new Across("   ", 50d) }],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses blank JourneyState.Across.What (#13263)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Journeys = [new JourneyState("j1", "r1", 10d, 100d, 5d, 0, [new ActorId(1UL)]) { Across = new Across("fallen-pine", -5d) }],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses negative JourneyState.Across.Metres (#13263)");
 
 // RoadTravelCodec fail-closed semantic validation for RoadSightings & FieldRoadState (#13245)
 Check.That(Throws(() =>
