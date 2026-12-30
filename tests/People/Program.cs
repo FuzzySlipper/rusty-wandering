@@ -2203,8 +2203,9 @@ Check.Section("Coherent data-driven archetype ensembles: all 12 archetypes, 2400
             Check.That(arch.Ensembles.ContainsKey(ensId), $"profile '{prof.Id}' references unknown ensemble '{ensId}' on '{prof.ArchetypeId}'");
     }
 
-    // Stress-test 200 seeds per archetype (2,400 rolls total): verify 0 collisions, valid asset IDs, tintable coverage, and no poncho leak while pre-0801b43d5.
+    // Stress-test 200 seeds per archetype (2,400 rolls total): verify 0 collisions, valid asset IDs, tintable coverage, and live poncho cloak support (#11712).
     int checkedRolls = 0;
+    int ponchoRolls = 0;
     foreach (ParahumanArchetype arch in archetypes.All.Values.OrderBy(a => a.Id, StringComparer.Ordinal))
     {
         Check.That(arch.EnsembleList.Length >= 2, $"archetype '{arch.Id}' should define at least 2 coherent ensembles");
@@ -2245,7 +2246,7 @@ Check.Section("Coherent data-driven archetype ensembles: all 12 archetypes, 2400
                 $"apron belt collision on {arch.Id} seed {s}: belt={belt} rigidBelt={hasRigidBelt}");
             Check.That(!(top == "robe" && arch.Gender == PersonGender.Female && hasRigidBelt),
                 $"female robe dress must omit rigid 3D belt on {arch.Id} seed {s}");
-            Check.That(cloak != "poncho", $"poncho cloak must remain guarded until Engine pair 0801b43d5 ({arch.Id} seed {s})");
+            if (cloak == "poncho") ponchoRolls++;
 
             if (root.TryGetProperty("garmentTextures", out System.Text.Json.JsonElement gt))
             {
@@ -2269,6 +2270,7 @@ Check.Section("Coherent data-driven archetype ensembles: all 12 archetypes, 2400
         }
     }
     Check.Equal(2400, checkedRolls, "expected 2,400 archetype rolls validated");
+    Check.That(ponchoRolls > 0, $"expected live poncho rolls across 2,400 archetype draws once guard lifted (#11712, got {ponchoRolls})");
 
     // Notable signature pinning: Chief Reckoner Gideon Caldwell must always wear formal official attire (never flannel) across 50 world seeds.
     Settlement portLee = Seated("Port Lee", SettlementKind.Port, -183_801, 133_434, capital: true);
@@ -5196,6 +5198,507 @@ Check.Section("live shop attendance gates counter presence and keeper interactio
 
         town.Dispose();
         presence.Dispose();
+    });
+});
+
+Check.Section("Weather & seasonal clothing modulation: fitted adults/children/notables, hysteresis, portrait parity, debug overrides, and live poncho runtime (#11712)", () =>
+{
+    // 1. Continuous-channel resolution & hysteresis (never a weather enum; aligned with PeopleWeatherShelterClock & SimulationTimeControl presets).
+    Check.Equal(ClothingWeatherTier.Fair, PeopleWeatherClothing.Resolve(EnvironmentChannels.Clear), "clear -> Fair");
+    Check.Equal(ClothingWeatherTier.Rain, PeopleWeatherClothing.Resolve(SimulationTimeControl.LightRainChannels), "light-rain -> Rain");
+    Check.Equal(ClothingWeatherTier.Rain, PeopleWeatherClothing.Resolve(SimulationTimeControl.HeavyRainChannels), "heavy-rain -> Rain");
+    Check.Equal(ClothingWeatherTier.Rain, PeopleWeatherClothing.Resolve(SimulationTimeControl.StormChannels), "temperate storm (Cold=0.45) stays Rain");
+    Check.Equal(ClothingWeatherTier.Cold, PeopleWeatherClothing.Resolve(SimulationTimeControl.ColdChannels), "cold override (Cold=0.85) -> Cold");
+    Check.Equal(ClothingWeatherTier.Cold, PeopleWeatherClothing.Resolve(WeatherKinds.Snowstorm.Channels), "snowstorm (Cold=1.0, Precip=0.9) prioritizes Cold over Rain");
+
+    // Rain hysteresis around [0.12, 0.20]: no flicker when precipitation oscillates inside the band.
+    ClothingWeatherTier rTier = ClothingWeatherTier.Fair;
+    rTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(Precipitation: 0.19, 0, 0, 0, 0, 0), rTier);
+    Check.Equal(ClothingWeatherTier.Fair, rTier, "0.19 below engage stays Fair");
+    rTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(Precipitation: 0.20, 0, 0, 0, 0, 0), rTier);
+    Check.Equal(ClothingWeatherTier.Rain, rTier, "0.20 engages Rain");
+    rTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(Precipitation: 0.15, 0, 0, 0, 0, 0), rTier);
+    Check.Equal(ClothingWeatherTier.Rain, rTier, "0.15 inside band holds Rain");
+    rTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(Precipitation: 0.12, 0, 0, 0, 0, 0), rTier);
+    Check.Equal(ClothingWeatherTier.Rain, rTier, "0.12 at release boundary holds Rain");
+    rTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(Precipitation: 0.11, 0, 0, 0, 0, 0), rTier);
+    Check.Equal(ClothingWeatherTier.Fair, rTier, "0.11 releases Rain back to Fair");
+    rTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(Precipitation: 0.18, 0, 0, 0, 0, 0), rTier);
+    Check.Equal(ClothingWeatherTier.Fair, rTier, "0.18 after release stays Fair without flicker");
+
+    // Cold hysteresis around [0.46, 0.55] and direct Cold -> Storm transition.
+    ClothingWeatherTier cTier = ClothingWeatherTier.Fair;
+    cTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(0, 0, 0, Cold: 0.54, 0, 0), cTier);
+    Check.Equal(ClothingWeatherTier.Fair, cTier, "Cold 0.54 below engage stays Fair");
+    cTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(0, 0, 0, Cold: 0.55, 0, 0), cTier);
+    Check.Equal(ClothingWeatherTier.Cold, cTier, "Cold 0.55 engages Cold");
+    cTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(0, 0, 0, Cold: 0.46, 0, 0), cTier);
+    Check.Equal(ClothingWeatherTier.Cold, cTier, "Cold 0.46 inside band holds Cold");
+    cTier = PeopleWeatherClothing.Resolve(SimulationTimeControl.StormChannels, cTier);
+    Check.Equal(ClothingWeatherTier.Rain, cTier, "Cold -> Storm (Cold=0.45, Precip=0.90) shifts cleanly to Rain");
+    cTier = PeopleWeatherClothing.Resolve(new EnvironmentChannels(0, 0, 0, Cold: 0.50, 0, 0), ClothingWeatherTier.Fair);
+    Check.Equal(ClothingWeatherTier.Fair, cTier, "Cold 0.50 after release stays Fair without flicker");
+
+    // Seasonal freezing air feeds Cold smoothly without touching warm days or null diagnostic bypasses.
+    Check.Equal(0d, PeopleWeatherClothing.SeasonalColdFromAir(Seasons.Freezing + 0.08), "warm seasonal air adds zero cold");
+    Check.That(PeopleWeatherClothing.SeasonalColdFromAir(Seasons.Freezing) >= PeopleWeatherClothing.ColdEngageThreshold,
+        "freezing air (Seasons.Freezing) crosses ColdEngageThreshold");
+    Check.Equal(EnvironmentChannels.Clear, PeopleWeatherClothing.WithSeasonalCold(EnvironmentChannels.Clear, null),
+        "null air preserves diagnostic channel override verbatim");
+    Check.Equal(ClothingWeatherTier.Cold,
+        PeopleWeatherClothing.Resolve(PeopleWeatherClothing.WithSeasonalCold(EnvironmentChannels.Clear, Seasons.Freezing)),
+        "clear freezing winter air triggers winter clothing");
+
+    // 2. Full combinatorial fitted asset & identity integrity across ALL adult faces/hairs/beards/profiles, ALL 22 children, and ALL 6 notables.
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    Lazy<FittedFrame[]> wardrobeFrames = new(() => frames);
+
+    void VerifyStagedLook(FittedLook look, string label)
+    {
+        Check.That(files.ContainsKey(FittedWardrobe.Root + look.Face.Town), $"{label}: missing town head {look.Face.Town}");
+        Check.That(files.ContainsKey(FittedWardrobe.Root + look.Face.Portrait), $"{label}: missing portrait head {look.Face.Portrait}");
+        Check.That(files.ContainsKey(FittedWardrobe.Root + look.Cut.Mesh), $"{label}: missing cut mesh {look.Cut.Mesh}");
+        if (look.Cut.Fabric is string fab)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + fab), $"{label}: missing fabric {fab}");
+        Check.That(files.ContainsKey(FittedWardrobe.Root + look.HairMesh), $"{label}: missing hair {look.HairMesh}");
+        if (look.BeardMesh is string beard)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + beard), $"{label}: missing beard {beard}");
+        if (look.FacePaint(true) is string fpPortrait)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + fpPortrait), $"{label}: missing portrait face paint {fpPortrait}");
+        if (look.FacePaint(false) is string fpTown)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + fpTown), $"{label}: missing town face paint {fpTown}");
+        if (look.EyePaint is string eye)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + eye), $"{label}: missing eye paint {eye}");
+        string[] gear = [.. look.Accessories()];
+        Check.That((ulong)gear.Length + 4 <= FittedFigure.Slots, $"{label}: accessories fit inside FittedFigure.Slots");
+        foreach (string piece in gear)
+            Check.That(files.ContainsKey(FittedWardrobe.Root + piece), $"{label}: missing gear {piece}");
+    }
+
+    Settlement portLee = Seated("Port Lee", SettlementKind.Port, -183_801, 133_434, capital: true);
+    TownSite portSite = TownSite.For(portLee, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    PersonRecord sampleAdult = portRoster.People.First(p => p.AgeBand != PersonAgeBand.Child);
+
+    int adultCombinations = 0;
+    foreach (FittedFrame frame in frames)
+    {
+        string[] profilesForGender = [.. people.Looks.Profiles.Values.Where(p => p.Genders.Contains(frame.Gender)).Select(p => p.Id)];
+        FittedCut baseCut = frame.Outfits[0];
+        foreach (FittedFace face in frame.Faces)
+        foreach (string hair in face.Hair)
+        foreach (string beard in face.Beards)
+        {
+            FittedLook baseLook = frame.Resolve(TestWorldSeed, $"{face.Id}+{hair}+{beard}", baseCut.Id, baseCut.Dyes[0].Id)! with
+            {
+                EyeColour = sampleAdult.Look.EyeColour,
+            };
+            foreach (string profileId in profilesForGender)
+            {
+                for (ulong s = 0; s < 4; s++)
+                {
+                    PersonRecord person = sampleAdult with
+                    {
+                        Origin = PersonOriginKind.TownSlot,
+                        Gender = frame.Gender,
+                        RecipeSeed = TestWorldSeed ^ ((ulong)adultCombinations * 0x9E3779B97F4A7C15UL) ^ s,
+                        Look = sampleAdult.Look with { ProfileId = profileId },
+                    };
+                    foreach (ClothingWeatherTier tier in new[] { ClothingWeatherTier.Rain, ClothingWeatherTier.Cold })
+                    {
+                        FittedLook mod = PeopleWeatherClothing.ModulateFitted(frames, person, baseLook, tier);
+                        Check.That(mod.Face == baseLook.Face && mod.Body == baseLook.Body && mod.Hair == baseLook.Hair
+                            && mod.Beard == baseLook.Beard && mod.EyeColour == baseLook.EyeColour
+                            && mod.ExposedScalp == baseLook.ExposedScalp,
+                            $"identity preserved for {frame.Id}/{face.Id}+{hair}+{beard} {profileId} {tier}");
+                        Check.That(mod.Cut != baseLook.Cut,
+                            $"everyday base cut {baseLook.Cut.Id} shifts to weather cut for {profileId} {tier} (got {mod.Cut.Id})");
+                        VerifyStagedLook(mod, $"{frame.Id}/{face.Id}+{hair}+{beard}/{profileId}/{tier}");
+                        adultCombinations++;
+                    }
+                }
+            }
+        }
+    }
+    Check.That(adultCombinations > 1000, $"expected extensive adult weather combinations verified (got {adultCombinations})");
+
+    // Verify all 22 children across all 3 bands and every hairstyle.
+    int childChecks = 0;
+    PersonRecord sampleChild = portRoster.People.First(p => p.AgeBand == PersonAgeBand.Child);
+    foreach (FittedFrame frame in frames)
+    foreach (ChildFit childFit in frame.Children)
+    foreach (string hair in childFit.Face.Hair)
+    {
+        ChildBand band = ChildBand.All.Single(b => b.Id == childFit.Face.Age);
+        PersonRecord childRec = sampleChild with
+        {
+            Gender = frame.Gender,
+            Look = sampleChild.Look with { Childhood = band },
+        };
+        FittedLook everyday = new(childFit.Face.Id, childFit.Face, childFit.Cuts[0], childFit.Cuts[0].Dyes[0],
+            null, hair, "none", HatFit.Standard, new(band.Id, band.HeightCm, 1f), childRec.Look.EyeColour);
+        FittedLook rain = PeopleWeatherClothing.ModulateFitted(frames, childRec, everyday, ClothingWeatherTier.Rain);
+        Check.Equal(everyday, rain, $"child {childFit.Face.Id} keeps everyday fit in warm rain");
+        FittedLook winter = PeopleWeatherClothing.ModulateFitted(frames, childRec, everyday, ClothingWeatherTier.Cold);
+        Check.That(winter.Face == everyday.Face && winter.Body == everyday.Body && winter.Hair == everyday.Hair
+            && winter.EyeColour == everyday.EyeColour && winter.Headwear == HatFit.Blocked
+            && winter.Cut.Mesh == $"{childFit.Face.Id}-winter.glb"
+            && winter.Kit?.Hat is not null && winter.Kit?.Neck is not null,
+            $"child {childFit.Face.Id} ({hair}) bundles up cleanly in Cold");
+        VerifyStagedLook(winter, $"child/{childFit.Face.Id}+{hair}/Cold");
+        childChecks++;
+    }
+    Check.Equal(44, childChecks, "all 22 staged children x 2 hairstyles verified for winter modulation");
+
+    // Verify all 6 world notables in Fair, Rain, and Cold.
+    IReadOnlyList<ResolvedNotable> resolvedNotables = WorldNotables.ResolveAll(TestWorldSeed, RecordedWorld().Item1, people);
+    Check.Equal(6, resolvedNotables.Count, "all 6 world notables resolved");
+    foreach (ResolvedNotable entry in resolvedNotables)
+    {
+        WorldNotable n = entry.Notable;
+        PersonRecord person = sampleAdult with
+        {
+            Id = n.Id,
+            Origin = PersonOriginKind.Notable,
+            Gender = n.Gender,
+            AgeBand = n.AgeBand,
+            RecipeSeed = n.RecipeSeed,
+            Look = n.Look,
+        };
+        FittedLook fairLook = FittedFrame.ForResident(frames, person)!;
+        VerifyStagedLook(fairLook, $"notable/{n.NotableId}/Fair");
+        foreach (ClothingWeatherTier tier in new[] { ClothingWeatherTier.Rain, ClothingWeatherTier.Cold })
+        {
+            FittedLook mod = PeopleWeatherClothing.ModulateFitted(frames, person, fairLook, tier);
+            Check.That(mod.Face == fairLook.Face && mod.Body == fairLook.Body && mod.Hair == fairLook.Hair
+                && mod.Beard == fairLook.Beard && mod.EyeColour == fairLook.EyeColour,
+                $"notable {n.NotableId} keeps signature identity in {tier}");
+            Check.That(mod.Cut.Id != fairLook.Cut.Id,
+                $"notable {n.NotableId} shifts coat in {tier} ({fairLook.Cut.Id} -> {mod.Cut.Id})");
+            Check.Equal(fairLook.Kit?.Glasses, mod.Kit?.Glasses,
+                $"notable {n.NotableId} preserves signature glasses in {tier}");
+            VerifyStagedLook(mod, $"notable/{n.NotableId}/{tier}");
+        }
+    }
+
+    // 3. Parahuman/1 recipe weather modulation across all 12 archetypes (Rain & Cold: 0 collisions, valid textures/wardrobe, identity preserved).
+    ParahumanArchetypeCatalog archetypes = people.Archetypes!;
+    int rainPonchos = 0;
+    int coldWinterCloaks = 0;
+    foreach (ParahumanArchetype arch in archetypes.All.Values.OrderBy(a => a.Id, StringComparer.Ordinal))
+    {
+        for (ulong s = 1; s <= 40; s++)
+        {
+            PersonLookSpec synth = new(
+                ProfileId: $"wx-{arch.Id}", ArchetypeId: arch.Id, SkinMode: "amiga-pixel", IrisPx: 9,
+                HeightMetres: arch.Gender == PersonGender.Male ? 1.78 : 1.64,
+                AgeParam: 0.42, MuscleParam: 0.45, FatParam: 0.25,
+                SkinTone: "#ddb496", HairColour: "#3b2a1e", EyeColour: "#4d6a7a",
+                PaletteId: "slate-blue", AccentColour: "#4c6278",
+                GarmentSlots: new Dictionary<string, string>(), WardrobeTags: []);
+            ulong seed = (s * 2654435761UL) ^ (ulong)arch.Id.GetHashCode(StringComparison.Ordinal);
+
+            using System.Text.Json.JsonDocument fairDoc = System.Text.Json.JsonDocument.Parse(
+                PersonRecipeBuilder.BuildUtf8(synth, arch.Gender, seed, archetypes, includeGarments: true, weather: EnvironmentChannels.Clear));
+            string fairFace = fairDoc.RootElement.GetProperty("faceLayers").GetProperty("eyes").GetString()!;
+            string? fairHair = fairDoc.RootElement.GetProperty("wardrobe").TryGetProperty("hair", out var fh) ? fh.GetString() : null;
+            string? fairBeard = fairDoc.RootElement.GetProperty("wardrobe").TryGetProperty("beard", out var fb) ? fb.GetString() : null;
+
+            foreach ((EnvironmentChannels ch, string tag) in new[]
+            {
+                (SimulationTimeControl.HeavyRainChannels, "rain"),
+                (SimulationTimeControl.ColdChannels, "cold"),
+            })
+            {
+                byte[] bytes = PersonRecipeBuilder.BuildUtf8(synth, arch.Gender, seed, archetypes, includeGarments: true, weather: ch);
+                using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(bytes);
+                System.Text.Json.JsonElement root = doc.RootElement;
+                System.Text.Json.JsonElement prm = root.GetProperty("params");
+                string top = prm.GetProperty("outfit.top").GetString()!;
+                string bottom = prm.GetProperty("outfit.bottom").GetString()!;
+                string cloak = prm.GetProperty("outfit.cloak").GetString()!;
+                string belt = prm.GetProperty("outfit.belt").GetString()!;
+                System.Text.Json.JsonElement wd = root.GetProperty("wardrobe");
+                bool hasRigidBelt = wd.TryGetProperty("belt", out _);
+
+                Check.Equal(fairFace, root.GetProperty("faceLayers").GetProperty("eyes").GetString()!, $"{arch.Id} {tag} keeps face");
+                Check.Equal(fairHair, wd.TryGetProperty("hair", out var h) ? h.GetString() : null, $"{arch.Id} {tag} keeps hair");
+                Check.Equal(fairBeard, wd.TryGetProperty("beard", out var b) ? b.GetString() : null, $"{arch.Id} {tag} keeps beard");
+                Check.That(cloak != "none", $"{arch.Id} {tag} seed {s} wears outer rain/winter cloak");
+                Check.That(!(top == "robe" && (bottom == "long-skirt" || cloak is "coat" or "waistcoat")), $"{arch.Id} {tag} robe collision");
+                Check.That(!(cloak == "apron" && (belt != "none" || hasRigidBelt)), $"{arch.Id} {tag} apron belt collision");
+                Check.That(!(top == "robe" && arch.Gender == PersonGender.Female && hasRigidBelt), $"{arch.Id} {tag} female robe belt");
+
+                if (root.TryGetProperty("garmentTextures", out System.Text.Json.JsonElement gt))
+                {
+                    bool hasTints = root.TryGetProperty("garmentTints", out System.Text.Json.JsonElement tints);
+                    foreach (System.Text.Json.JsonProperty slot in gt.EnumerateObject())
+                    {
+                        string texId = slot.Value.GetString()!;
+                        Check.That(archetypes.KnownGarments.Contains(texId), $"unknown weather garment texture '{texId}'");
+                        if (archetypes.IsGarmentTintable(texId))
+                            Check.That(hasTints && tints.TryGetProperty(slot.Name, out _), $"missing garmentTints.{slot.Name} for '{texId}'");
+                    }
+                }
+                foreach (System.Text.Json.JsonProperty wSlot in wd.EnumerateObject())
+                    Check.That(archetypes.KnownWardrobe.Contains(wSlot.Value.GetString()!), $"unknown weather wardrobe piece '{wSlot.Value.GetString()}'");
+
+                if (tag == "rain" && cloak == "poncho") rainPonchos++;
+                if (tag == "cold" && cloak is "coat" or "long" or "poncho" or "waistcoat" or "short") coldWinterCloaks++;
+            }
+        }
+    }
+    Check.That(rainPonchos > 50, $"expected generous live poncho/shawl rainwear in Rain (got {rainPonchos})");
+    Check.That(coldWinterCloaks == 480, $"expected every resident in Cold to wear winter outerwear (got {coldWinterCloaks}/480)");
+
+    // 4. Live EngineTestHost verification:
+    //    (a) live ICharactersService.CreateBody for all 9 wy-poncho-* textures (Low + Medium LOD),
+    //    (b) live FittedResidents town & trail weather modulation, hysteresis, portrait parity, and debug-override preservation,
+    //    (c) live PeoplePresence fallback parahuman/1 weather modulation & portrait parity.
+    Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
+    Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        // (a) Verify pinned Engine runtime supports outfit.cloak = "poncho" across all 9 overlay poncho/shawl/serape textures!
+        using ContentReference clipsRef = engine.Content.OpenReference(new(people.Animations.ClipPackPath));
+        using RenderResource clipPack = engine.Animation.OpenAnimationClipPackFromContent(new(clipsRef));
+        CharacterBundleHandle bundle = engine.Characters.OpenBundle(new CharacterBundleRequest(PeoplePresence.BaseBundlePath));
+        try
+        {
+            engine.Characters.ExtendBundle(new CharacterBundleOverlayRequest(bundle, PeoplePresence.OverlayBundlePath));
+            (string Texture, string Gender, bool Tintable)[] allPonchos =
+            [
+                ("wy-poncho-indigo-blanket", "male", false),
+                ("wy-poncho-moss-wool-wrap", "female", false),
+                ("wy-poncho-oilskin-cape", "male", false),
+                ("wy-poncho-oilskin-tintable", "male", true),
+                ("wy-poncho-paisley-shawl", "female", false),
+                ("wy-poncho-plaid-shawl", "female", false),
+                ("wy-poncho-serape", "male", false),
+                ("wy-poncho-serape-tintable", "male", true),
+                ("wy-poncho-shawl-tintable", "female", true),
+            ];
+            for (int i = 0; i < allPonchos.Length; i++)
+            {
+                (string tex, string gender, bool tintable) = allPonchos[i];
+                CharacterLod lod = i < 2 ? CharacterLod.Medium : CharacterLod.Low;
+                string tintsJson = tintable ? ",\"garmentTints\":{\"cloak\":\"#4c6278\"}" : "";
+                string top = gender == "female" ? "robe" : "shirt";
+                string bottom = gender == "female" ? "none" : "trousers";
+                string belt = gender == "female" ? "none" : "cinched";
+                string recipeJson =
+                    $"{{\"schema\":\"parahuman/1\",\"preset\":\"mpfb-wayfarer\",\"gender\":\"{gender}\",\"quality\":\"low\",\"clothQuality\":\"medium\",\"surfaceMode\":\"styled\",\"pose\":\"portrait\",\"mittenHands\":false,\"seed\":{100 + i}," +
+                    "\"wardrobe\":{}," +
+                    $"\"params\":{{\"body.archetype\":\"neutral\",\"body.gender\":{(gender == "male" ? 1 : 0)},\"body.age\":0.42,\"body.muscle\":0.45,\"body.weight\":0.45,\"body.height\":1.72,\"body.proportions\":0.48,\"body.chestShape\":0.2,\"frame.headSize\":1.06," +
+                    $"\"outfit.top\":\"{top}\",\"outfit.neckline\":\"crew\",\"outfit.neckDepth\":0,\"outfit.neckWidth\":0,\"outfit.hemLength\":-0.06,\"outfit.sleeveLength\":1.04,\"outfit.bottom\":\"{bottom}\",\"outfit.armor\":\"none\",\"outfit.belt\":\"{belt}\",\"outfit.cloak\":\"poncho\",\"outfit.shoes\":\"boots\"," +
+                    "\"outfit.topColor\":\"#d6ccb8\",\"outfit.bottomColor\":\"#3b3e46\",\"outfit.cloakColor\":\"#4c6278\",\"outfit.shoeColor\":\"#32241b\",\"outfit.accentColor\":\"#4c6278\",\"outfit.fit\":0.6,\"outfit.fullness\":0.52," +
+                    "\"style.skinTone\":\"#ddb496\",\"style.eyeColor\":\"#4d6a7a\",\"style.hairStyle\":\"crop\",\"style.hairColor\":\"#3b2a1e\",\"style.facialHair\":\"none\"}," +
+                    $"\"garmentTextures\":{{\"cloak\":\"{tex}\"}}{tintsJson}," +
+                    "\"faceLayers\":{\"skinMode\":\"amiga-pixel\",\"irises\":\"amiga-crisp\",\"nearest\":true,\"irisPx\":9,\"browColor\":\"#3b2a1e\",\"eyeColor\":\"#4d6a7a\"}}";
+                CharacterBody ponchoBody = engine.Characters.CreateBody(new CharacterBodyRequest(
+                    bundle, Encoding.UTF8.GetBytes(recipeJson), lod, clipPack, 256U, Nearest: true, Deferred: false, SoftSlots: "", SolvedSlots: ""));
+                Check.That(ponchoBody.Ready && ponchoBody.Height > 1.0f,
+                    $"live CreateBody supports outfit.cloak='poncho' with {tex} at {lod} (#11712)");
+                ponchoBody.Mesh.Dispose();
+            }
+        }
+        finally
+        {
+            engine.Characters.CloseBundle(bundle);
+        }
+
+        // (b) Live FittedResidents + PeoplePortraitView + Trail Travellers + Debug Override preservation.
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, portSite, towns, content, origin);
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim sim = new(towns, people, nav, Flat, new TownActors().Folk);
+        sim.Update(portSite, _ => portRoster, new WorldTime(1, 10.0 / 24.0), EnvironmentChannels.Clear, arrival, 1, 0.1, enforceRange: false);
+
+        using PeoplePresence presence = new(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false);
+        using PeoplePortraitView portrait = new(engine);
+        Camera mainCamera = engine.CameraView.CreateCamera(new CameraDescriptor(
+            default, CameraBasisMode.Derived, default,
+            new CameraProjection(CameraProjectionKind.Perspective, 60f, 0d, 0.1f, 200f), CameraViewports.Full));
+        try
+        {
+            PersonRecord adultMan = portRoster.People.First(p => p.Origin == PersonOriginKind.TownSlot && p.AgeBand != PersonAgeBand.Child && p.Gender == PersonGender.Male);
+            PersonRecord adultWoman = portRoster.People.First(p => p.Origin == PersonOriginKind.TownSlot && p.AgeBand != PersonAgeBand.Child && p.Gender == PersonGender.Female);
+            PersonRecord[] localChildren = [.. portRoster.People.Where(p => p.AgeBand == PersonAgeBand.Child)];
+            Check.That(localChildren.Length >= 2, "Port Lee has multiple children for weather modulation test");
+
+            // Fair weather cast
+            presence.Fittings.Cast(portRoster, wardrobeFrames, weather: EnvironmentChannels.Clear);
+            FittedLook fairMan = presence.FittedFor(adultMan.Id)!;
+            FittedLook fairWoman = presence.FittedFor(adultWoman.Id)!;
+            FittedLook fairChild0 = presence.FittedFor(localChildren[0].Id)!;
+            Check.Equal(ClothingWeatherTier.Fair, presence.Fittings.WeatherTierFor(adultMan.Id), "clear starts in Fair tier");
+
+            // Light rain -> adults shift to rainwear, children stay everyday, portrait tracks live rain outfit!
+            presence.Fittings.Cast(portRoster, wardrobeFrames, weather: SimulationTimeControl.LightRainChannels);
+            FittedLook rainMan = presence.FittedFor(adultMan.Id)!;
+            FittedLook rainWoman = presence.FittedFor(adultWoman.Id)!;
+            Check.Equal(ClothingWeatherTier.Rain, presence.Fittings.WeatherTierFor(adultMan.Id), "light-rain engages Rain tier");
+            Check.That(rainMan.Face == fairMan.Face && rainMan.Body == fairMan.Body && rainMan.Hair == fairMan.Hair && rainMan.Beard == fairMan.Beard,
+                "male resident preserves identity in Rain");
+            Check.That(rainWoman.Face == fairWoman.Face && rainWoman.Body == fairWoman.Body && rainWoman.Hair == fairWoman.Hair,
+                "female resident preserves identity in Rain");
+            Check.Equal(fairChild0, presence.FittedFor(localChildren[0].Id)!, "child stays in everyday clothes in warm light rain");
+
+            portrait.Show(presence, adultMan, isTalking: true, mainCamera);
+            Check.Equal($"fitted:{rainMan.Key}:talk", portrait.Readout, "3D portrait follows live rain outfit");
+            engine.Graphics.PublishSnapshot(portrait.Facts());
+            portrait.AfterAppearanceSnapshot(presence, 0.1);
+
+            // Hysteresis hold: precipitation dips to 0.15 -> stays in Rain (zero flicker)!
+            presence.Fittings.Cast(portRoster, wardrobeFrames, weather: new EnvironmentChannels(Precipitation: 0.15, 0, 0, 0, 0, 0));
+            Check.Equal(ClothingWeatherTier.Rain, presence.Fittings.WeatherTierFor(adultMan.Id), "0.15 precip holds Rain via hysteresis");
+            Check.Equal(rainMan, presence.FittedFor(adultMan.Id)!, "no outfit flicker inside hysteresis band");
+
+            // Cold -> adults shift to winter coats/caps/scarves, ALL children bundle up, portrait follows both!
+            presence.Fittings.Cast(portRoster, wardrobeFrames, weather: SimulationTimeControl.ColdChannels);
+            FittedLook coldMan = presence.FittedFor(adultMan.Id)!;
+            FittedLook coldChild0 = presence.FittedFor(localChildren[0].Id)!;
+            Check.Equal(ClothingWeatherTier.Cold, presence.Fittings.WeatherTierFor(adultMan.Id), "Cold override engages Cold tier");
+            Check.That(coldMan.Face == fairMan.Face && coldMan.Body == fairMan.Body && coldMan.Cut != rainMan.Cut,
+                "male resident shifts from rainwear into winter gear in Cold");
+            Check.That(localChildren.All(c => presence.FittedFor(c.Id)!.Headwear == HatFit.Blocked && presence.FittedFor(c.Id)!.Cut.Mesh.EndsWith("-winter.glb", StringComparison.Ordinal)),
+                "all 3 child age bands bundle up automatically in Cold");
+
+            portrait.Show(presence, adultMan, isTalking: true, mainCamera);
+            Check.Equal($"fitted:{coldMan.Key}:talk", portrait.Readout, "adult portrait updates immediately from Rain to Cold");
+            engine.Graphics.PublishSnapshot(portrait.Facts());
+            portrait.AfterAppearanceSnapshot(presence, 0.1);
+
+            portrait.Show(presence, localChildren[0], isTalking: true, mainCamera);
+            Check.Equal($"fitted:{coldChild0.Key}:talk", portrait.Readout, "child portrait updates immediately to bundled winter look");
+            engine.Graphics.PublishSnapshot(portrait.Facts());
+            portrait.AfterAppearanceSnapshot(presence, 0.1);
+
+            // Clear -> returns cleanly to exact original everyday looks
+            presence.Fittings.Cast(portRoster, wardrobeFrames, weather: EnvironmentChannels.Clear);
+            Check.Equal(fairMan, presence.FittedFor(adultMan.Id)!, "Clear restores exact male everyday look");
+            Check.Equal(fairWoman, presence.FittedFor(adultWoman.Id)!, "Clear restores exact female everyday look");
+            Check.Equal(fairChild0, presence.FittedFor(localChildren[0].Id)!, "Clear restores exact child everyday look");
+
+            // Debug overrides survive live weather transitions:
+            // (1) Explicit manual recipe on adultMan, (2) craft.people.fit winter preview on child0
+            FittedLook manualLook = frames.Single(f => f.Id == "m_med_nrw").Resolve(adultMan.RecipeSeed, "victor", "forge", "work")!;
+            presence.Fittings.SetManual(adultMan.Id, manualLook);
+            Check.Equal(1, presence.Fittings.PreviewWinter(frames, localChildren[0].Id), "manual winter preview on child0");
+            FittedLook previewChild0 = presence.FittedFor(localChildren[0].Id)!;
+
+            foreach (EnvironmentChannels wx in new[] { SimulationTimeControl.HeavyRainChannels, SimulationTimeControl.ColdChannels, EnvironmentChannels.Clear })
+            {
+                presence.Fittings.Cast(portRoster, wardrobeFrames, weather: wx);
+                Check.Equal(manualLook, presence.FittedFor(adultMan.Id)!, $"manual adult override survives {wx}");
+                Check.Equal(previewChild0, presence.FittedFor(localChildren[0].Id)!, $"manual child winter preview survives {wx}");
+            }
+            Check.Equal(fairWoman, presence.FittedFor(adultWoman.Id)!, "non-overridden residents still follow Clear");
+
+            // craft.people.fit off (Disable) survives weather changes
+            presence.Fittings.Disable();
+            presence.Fittings.Cast(portRoster, wardrobeFrames, weather: SimulationTimeControl.ColdChannels);
+            Check.Equal(0, presence.Fittings.Assigned.Count, "Disable() survives live Cold weather updates");
+
+            // craft.people.fit seed town (reset: true) re-enables automatic weather modulation immediately
+            presence.Fittings.Cast(portRoster, wardrobeFrames, reset: true, weather: SimulationTimeControl.ColdChannels);
+            Check.Equal(coldMan, presence.FittedFor(adultMan.Id)!, "reset: true restores weather-modulated casting");
+
+            // Trail traveller live-position weather modulation & town-gate handover
+            ResolvedNotable luc = resolvedNotables.First(n => n.Spec.Id == "explorer-luc-bouchard");
+            PersonRecord lucOnRoad = WorldNotables.OnTrail(luc.Notable, luc.CircuitLegs[0], people);
+            ActiveTownPersonSnapshot lucSnapA = sim.VisiblePeople()[0] with { Person = lucOnRoad, WorldPos = new Vector3(0f, 0f, 0f), State = TownPersonState.Walking };
+            ActiveTownPersonSnapshot lucSnapB = lucSnapA with { WorldPos = new Vector3(200f, 0f, 0f) };
+            ActiveTownPersonSnapshot lucSnapC = lucSnapA with { WorldPos = new Vector3(400f, 0f, 0f) };
+            EnvironmentChannels TrailWx(Vector3 pos) => pos.X >= 350f
+                ? SimulationTimeControl.ColdChannels
+                : pos.X >= 150f ? SimulationTimeControl.HeavyRainChannels : EnvironmentChannels.Clear;
+
+            presence.Fittings.Cast(null, wardrobeFrames, travellers: [lucSnapA], travellerWeather: TrailWx);
+            FittedLook lucFair = presence.FittedFor(luc.Notable.Id)!;
+            Check.Equal("surveyor", lucFair.Cut.Id, "Luc Bouchard wears surveyor in fair weather on trail");
+
+            presence.Fittings.Cast(null, wardrobeFrames, travellers: [lucSnapB], travellerWeather: TrailWx);
+            FittedLook lucRain = presence.FittedFor(luc.Notable.Id)!;
+            Check.Equal("duster", lucRain.Cut.Id, "Luc Bouchard shifts to duster when walking into rain zone on trail");
+            Check.Equal(lucFair.Face, lucRain.Face, "Luc keeps private head on trail");
+
+            presence.Fittings.Cast(null, wardrobeFrames, travellers: [lucSnapC], travellerWeather: TrailWx);
+            FittedLook lucCold = presence.FittedFor(luc.Notable.Id)!;
+            Check.Equal("capote", lucCold.Cut.Id, "Luc Bouchard shifts to capote when walking into cold zone on trail");
+
+            // Town-gate handover into a cold town keeps cold look seamlessly (and carries hysteresis into 0.50 cold band!)
+            TownRoster withLuc = portRoster with { People = [.. portRoster.People, lucOnRoad] };
+            presence.Fittings.Cast(withLuc, wardrobeFrames, weather: new EnvironmentChannels(0, 0, 0, Cold: 0.50, 0, 0));
+            Check.Equal(lucCold, presence.FittedFor(luc.Notable.Id)!,
+                "trail-to-town handover preserves Cold hysteresis tier across the town gate");
+
+            // (c) Live PeoplePresence fallback parahuman/1 weather modulation & portrait parity (when fitted wardrobe is off)
+            presence.Fittings.Disable();
+            List<ActiveTownPersonSnapshot> fallbackSample = [.. sim.VisiblePeople().Take(2)];
+            bool sample0ChangesFairToCold = !PersonRecipeBuilder.BuildUtf8(fallbackSample[0].Person, people.Archetypes, true, ClothingWeatherTier.Fair)
+                .AsSpan()
+                .SequenceEqual(PersonRecipeBuilder.BuildUtf8(fallbackSample[0].Person, people.Archetypes, true, ClothingWeatherTier.Cold));
+            presence.Sync(portSite.Key, fallbackSample, arrival, weather: EnvironmentChannels.Clear);
+            Check.Equal(ClothingWeatherTier.Fair, presence.FallbackWeatherTierFor(fallbackSample[0].Person.Id), "fallback starts Fair");
+            AppearanceFact[] fbFair = presence.Facts(visible: true);
+            Check.Equal(fallbackSample.Count, fbFair.Length, "fallback builds bodies in Fair");
+            ulong fairObjId0 = fbFair[0].ObjectId;
+            engine.Graphics.PublishSnapshot(fbFair);
+            presence.AfterAppearanceSnapshot(drawn: true);
+
+            // Shift to Cold -> fallback updates tier cleanly (renting fresh ObjectId when recipe changes; keeping existing mesh when identical!)
+            presence.Sync(portSite.Key, fallbackSample, arrival, weather: SimulationTimeControl.ColdChannels);
+            Check.Equal(ClothingWeatherTier.Cold, presence.FallbackWeatherTierFor(fallbackSample[0].Person.Id), "fallback shifts to Cold");
+            Check.Equal(0, presence.FailedBodyCount, "fallback Cold rebuild has zero failures");
+            AppearanceFact[] fbCold = presence.Facts(visible: true);
+            Check.Equal(fallbackSample.Count, fbCold.Length, "fallback emits ready bodies in Cold");
+            if (sample0ChangesFairToCold)
+                Check.That(fbCold[0].ObjectId != fairObjId0, "rebuilt weather body rents distinct ObjectId before retiring old mesh");
+            engine.Graphics.PublishSnapshot(fbCold);
+            presence.AfterAppearanceSnapshot(drawn: true);
+
+            // Fallback 3D portrait follows live weather tier seamlessly
+            portrait.Show(presence, fallbackSample[0].Person, isTalking: true, mainCamera);
+            Check.Equal("parahuman:talk", portrait.Readout, "fallback portrait active in Cold");
+            engine.Graphics.PublishSnapshot(portrait.Facts());
+            portrait.AfterAppearanceSnapshot(presence, 0.1);
+
+            // Hysteresis holds Cold at 0.50 on fallback path
+            presence.Sync(portSite.Key, fallbackSample, arrival, weather: new EnvironmentChannels(0, 0, 0, Cold: 0.50, 0, 0));
+            Check.Equal(ClothingWeatherTier.Cold, presence.FallbackWeatherTierFor(fallbackSample[0].Person.Id), "fallback holds Cold via hysteresis");
+
+            // Drop to Rain -> fallback shifts to Rain and portrait rebuilds cleanly
+            presence.Sync(portSite.Key, fallbackSample, arrival, weather: SimulationTimeControl.HeavyRainChannels);
+            Check.Equal(ClothingWeatherTier.Rain, presence.FallbackWeatherTierFor(fallbackSample[0].Person.Id), "fallback shifts from Cold to Rain");
+            Check.Equal(0, presence.FailedBodyCount, "fallback Rain rebuild has zero failures");
+            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+            presence.AfterAppearanceSnapshot(drawn: true);
+
+            portrait.Show(presence, fallbackSample[0].Person, isTalking: false, mainCamera);
+            Check.Equal("parahuman:rest", portrait.Readout, "fallback portrait rebuilds cleanly for Rain");
+            engine.Graphics.PublishSnapshot(portrait.Facts());
+            portrait.AfterAppearanceSnapshot(presence, 0.1);
+
+            // Full round-trip back to Clear after retirement flush
+            presence.Sync(portSite.Key, fallbackSample, arrival, weather: EnvironmentChannels.Clear);
+            Check.Equal(ClothingWeatherTier.Fair, presence.FallbackWeatherTierFor(fallbackSample[0].Person.Id), "fallback returns cleanly to Fair");
+            Check.Equal(0, presence.FailedBodyCount, "fallback Clear round-trip has zero failures");
+            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+            presence.AfterAppearanceSnapshot(drawn: true);
+
+            portrait.Hide(mainCamera);
+            presence.ReleaseTown();
+            engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+            presence.AfterAppearanceSnapshot(drawn: false);
+            portrait.AfterAppearanceSnapshot(presence);
+        }
+        finally
+        {
+            mainCamera.Dispose();
+        }
     });
 });
 

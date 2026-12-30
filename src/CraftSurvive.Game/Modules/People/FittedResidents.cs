@@ -1,11 +1,13 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Town fittings on live residents. Keep selection through trips indoors, but release
-/// their instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
+/// <summary>Town fittings on live residents. Keep selection through trips indoors, modulate automatically
+/// from continuous <see cref="EnvironmentChannels"/> with hysteresis, preserve manual debug overrides,
+/// and release retired instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
 internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vector3> toLocal) : IDisposable
 {
     private sealed class Wearer(ulong index)
@@ -16,55 +18,230 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         internal float Yaw { get; set; }
     }
 
+    private sealed record AutoFit(
+        PersonRecord Person,
+        FittedLook Base,
+        FittedLook Applied,
+        ClothingWeatherTier Tier);
+
     private readonly PeoplePresence.AppearanceIdPool slots = new(0, ProductIds.PeopleAppearanceLimit);
     private readonly Dictionary<PersonId, Wearer> visible = [];
     private readonly List<Wearer> leaving = [];
-    internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
-    internal int Count => visible.Count;
-    private TownRoster? current;
+    private readonly Dictionary<PersonId, AutoFit> autoFits = [];
+    private readonly HashSet<PersonId> manualOverrides = [];
     private readonly HashSet<PersonId> onTrail = [];
 
-    internal void Cast(TownRoster? roster, Lazy<FittedFrame[]> frames, bool reset = false,
-        IReadOnlyList<ActiveTownPersonSnapshot>? travellers = null)
+    internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
+    internal int Count => visible.Count;
+
+    private TownRoster? current;
+    private bool disabled;
+
+    /// <summary>Disables fitted wardrobe presentation until re-seeded or entering another town (<c>craft.people.fit off</c>).</summary>
+    internal void Disable()
+    {
+        disabled = true;
+        manualOverrides.Clear();
+        Assigned.Clear();
+    }
+
+    /// <summary>Applies a manual debug wardrobe override that live weather updates will never overwrite.</summary>
+    internal void SetManual(PersonId id, FittedLook look)
+    {
+        disabled = false;
+        manualOverrides.Add(id);
+        Assigned[id] = look;
+    }
+
+    /// <summary>Clears any manual override on one resident and restores their weather-modulated town casting.</summary>
+    internal FittedLook? ResetResident(
+        PersonRecord person,
+        TownRoster roster,
+        FittedFrame[] frames,
+        EnvironmentChannels weather = default)
+    {
+        if (!FittedFrame.ForTown(frames, roster.People, roster.Kind).TryGetValue(person.Id, out FittedLook? baseLook))
+            return null;
+
+        disabled = false;
+        manualOverrides.Remove(person.Id);
+        ClothingWeatherTier tier = PeopleWeatherClothing.Resolve(weather, ClothingWeatherTier.Fair);
+        FittedLook applied = PeopleWeatherClothing.ModulateFitted(frames, person, baseLook, tier);
+        Assigned[person.Id] = applied;
+        autoFits[person.Id] = new AutoFit(person, baseLook, applied, tier);
+        return applied;
+    }
+
+    /// <summary>Returns the currently active weather clothing tier for one automatically managed resident.</summary>
+    internal ClothingWeatherTier WeatherTierFor(PersonId id) =>
+        autoFits.TryGetValue(id, out AutoFit? fit) ? fit.Tier : ClothingWeatherTier.Fair;
+
+    internal void Cast(
+        TownRoster? roster,
+        Lazy<FittedFrame[]> frames,
+        bool reset = false,
+        IReadOnlyList<ActiveTownPersonSnapshot>? travellers = null,
+        EnvironmentChannels weather = default,
+        Func<Vector3, EnvironmentChannels>? travellerWeather = null)
     {
         if (reset || !ReferenceEquals(roster, current))
         {
+            bool sameTown = !reset
+                && roster is not null
+                && current is not null
+                && string.Equals(roster.SettlementKey, current.SettlementKey, StringComparison.Ordinal);
+
+            // Preserve hysteresis tiers across trail-to-town handovers and same-town visitor arrival updates (#11712).
+            Dictionary<PersonId, ClothingWeatherTier>? previousTiers = !reset && autoFits.Count > 0
+                ? autoFits.ToDictionary(kv => kv.Key, kv => kv.Value.Tier)
+                : null;
+            Dictionary<PersonId, FittedLook>? preservedManual = null;
+            if (sameTown && !disabled)
+            {
+                foreach (PersonId id in manualOverrides)
+                {
+                    if (Assigned.TryGetValue(id, out FittedLook? custom))
+                        (preservedManual ??= [])[id] = custom;
+                }
+            }
+
+            if (reset || !sameTown)
+            {
+                disabled = false;
+                manualOverrides.Clear();
+            }
+
             current = roster;
             Assigned.Clear();
+            autoFits.Clear();
             onTrail.Clear();
-            if (roster != null)
-                foreach (var (id, look) in FittedFrame.ForTown(frames.Value, roster.People, roster.Kind))
-                    Assigned[id] = look;
+
+            if (roster != null && !disabled)
+            {
+                FittedFrame[] loaded = frames.Value;
+                Dictionary<PersonId, FittedLook> townBase = FittedFrame.ForTown(loaded, roster.People, roster.Kind);
+                foreach (PersonRecord person in roster.People)
+                {
+                    if (!townBase.TryGetValue(person.Id, out FittedLook? baseLook))
+                        continue;
+
+                    ClothingWeatherTier prevTier = previousTiers is not null && previousTiers.TryGetValue(person.Id, out ClothingWeatherTier prior)
+                        ? prior
+                        : ClothingWeatherTier.Fair;
+                    ClothingWeatherTier tier = PeopleWeatherClothing.Resolve(weather, prevTier);
+                    FittedLook applied = PeopleWeatherClothing.ModulateFitted(loaded, person, baseLook, tier);
+                    autoFits[person.Id] = new AutoFit(person, baseLook, applied, tier);
+
+                    if (preservedManual is not null && preservedManual.TryGetValue(person.Id, out FittedLook? manualLook))
+                        Assigned[person.Id] = manualLook;
+                    else
+                        Assigned[person.Id] = applied;
+                }
+
+                if (preservedManual is not null)
+                    manualOverrides.IntersectWith(Assigned.Keys);
+                else if (sameTown)
+                    manualOverrides.Clear();
+            }
         }
-        // A road has no active town roster. Keep the same ID, gear and
-        // appearance instance when a visitor changes hands at a town gate.
+        else if (!disabled && autoFits.Count > 0)
+        {
+            FittedFrame[]? loaded = null;
+            List<(PersonId Id, AutoFit Updated)>? updates = null;
+            foreach ((PersonId id, AutoFit auto) in autoFits)
+            {
+                if (onTrail.Contains(id) || manualOverrides.Contains(id))
+                    continue;
+                // Respect direct Assigned.Clear() (`craft.people.fit off`) or direct manual writes in Assigned.
+                if (!Assigned.TryGetValue(id, out FittedLook? currentLook) || currentLook != auto.Applied)
+                    continue;
+
+                ClothingWeatherTier nextTier = PeopleWeatherClothing.Resolve(weather, auto.Tier);
+                if (nextTier == auto.Tier)
+                    continue;
+
+                loaded ??= frames.Value;
+                FittedLook nextLook = PeopleWeatherClothing.ModulateFitted(loaded, auto.Person, auto.Base, nextTier);
+                Assigned[id] = nextLook;
+                (updates ??= []).Add((id, auto with { Applied = nextLook, Tier = nextTier }));
+            }
+
+            if (updates is not null)
+            {
+                foreach ((PersonId id, AutoFit updated) in updates)
+                    autoFits[id] = updated;
+            }
+        }
+
+        // A road has no active town roster. Keep the same ID, gear, and appearance instance when
+        // a visitor changes hands at a town gate, modulating from weather at their live world position.
         if (onTrail.Count > 0)
             onTrail.RemoveWhere(id =>
             {
                 if (travellers != null && travellers.Any(t => t.Person.Id == id)) return false;
                 Assigned.Remove(id);
+                autoFits.Remove(id);
+                manualOverrides.Remove(id);
                 return true;
             });
-        if (travellers == null) return;
-        foreach (var snap in travellers)
+
+        if (travellers == null || disabled) return;
+
+        FittedFrame[]? trailFrames = null;
+        foreach (ActiveTownPersonSnapshot snap in travellers)
         {
-            var person = snap.Person;
-            if (Assigned.ContainsKey(person.Id) || FittedFrame.ForResident(frames.Value, person) is not { } look) continue;
-            Assigned[person.Id] = look;
+            PersonRecord person = snap.Person;
+            EnvironmentChannels spotWeather = travellerWeather is not null ? travellerWeather(snap.WorldPos) : weather;
+
+            if (onTrail.Contains(person.Id))
+            {
+                if (manualOverrides.Contains(person.Id)
+                    || !autoFits.TryGetValue(person.Id, out AutoFit? auto)
+                    || !Assigned.TryGetValue(person.Id, out FittedLook? currentLook)
+                    || currentLook != auto.Applied)
+                {
+                    continue;
+                }
+
+                ClothingWeatherTier nextTier = PeopleWeatherClothing.Resolve(spotWeather, auto.Tier);
+                if (nextTier == auto.Tier)
+                    continue;
+
+                trailFrames ??= frames.Value;
+                FittedLook nextLook = PeopleWeatherClothing.ModulateFitted(trailFrames, person, auto.Base, nextTier);
+                Assigned[person.Id] = nextLook;
+                autoFits[person.Id] = auto with { Applied = nextLook, Tier = nextTier };
+                continue;
+            }
+
+            if (Assigned.ContainsKey(person.Id))
+                continue;
+
+            trailFrames ??= frames.Value;
+            if (FittedFrame.ForResident(trailFrames, person) is not FittedLook baseLook)
+                continue;
+
+            ClothingWeatherTier tier = PeopleWeatherClothing.Resolve(spotWeather, ClothingWeatherTier.Fair);
+            FittedLook applied = PeopleWeatherClothing.ModulateFitted(trailFrames, person, baseLook, tier);
+            Assigned[person.Id] = applied;
+            autoFits[person.Id] = new AutoFit(person, baseLook, applied, tier);
             onTrail.Add(person.Id);
         }
     }
 
     // A wardrobe preview only. No household, daily schedule or save changes.
+    // Marks previewed children as manual overrides so live weather updates never revert the preview.
     internal int PreviewWinter(FittedFrame[] frames, PersonId? subject = null)
     {
         var fits = frames.SelectMany(frame => frame.Children).ToDictionary(child => child.Face.Id);
         int count = 0;
-        foreach (var (id, look) in Assigned)
+        foreach (var (id, look) in Assigned.ToArray())
         {
             if (subject.HasValue && id != subject.Value) continue;
             if (!fits.TryGetValue(look.Face.Id, out var fit)) continue;
-            Assigned[id] = fit.BundleUp(look);
+            FittedLook source = autoFits.TryGetValue(id, out AutoFit? auto) ? auto.Base : look;
+            Assigned[id] = fit.BundleUp(source);
+            manualOverrides.Add(id);
             count++;
         }
         return count;
@@ -158,5 +335,8 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         ClearVisible();
         AfterSnapshot(0);
         Assigned.Clear();
+        autoFits.Clear();
+        manualOverrides.Clear();
+        onTrail.Clear();
     }
 }

@@ -310,17 +310,19 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                 Pick(choices, parts.Length == 1 ? "seed" : parts[index], purpose, name => name);
         string? hair = Style(face.Hair, 1, "hair"), beard = Style(face.Beards, 2, "beard");
         if (hair is null || beard is null) return null;
-        var fit = kit?.Hat switch
-        {
-            string name when Bonnets.Contains(name) => HatFit.Bonnet,
-            string name when BlockedHats.Contains(name) => HatFit.Blocked,
-            _ => HatFit.Standard,
-        };
+        var fit = HatFitFor(kit?.Hat);
         return new FittedLook(Id, face, cut, dye, kit, hair, beard, fit, Bodies.Pick(seed, SettlementKind.Town))
         {
             ExposedScalp = ScalpCuts.Contains(hair)
         };
     }
+
+    internal HatFit HatFitFor(string? hat) => hat switch
+    {
+        string name when Bonnets.Contains(name) => HatFit.Bonnet,
+        string name when BlockedHats.Contains(name) => HatFit.Blocked,
+        _ => HatFit.Standard,
+    };
 }
 
 /// <summary>Only the fitted pieces are resources. Each wearer owns its playback and material choices.</summary>

@@ -38,6 +38,42 @@ public sealed partial class CraftSurviveProduct
     private TownRoster? cachedKeeperRoster;
 
     private PersonId? portraitPreview;
+    private readonly Dictionary<string, (Vector2 At, double Hours, int Revision, EnvironmentChannels Channels)> clothingWeatherCache = new(StringComparer.Ordinal);
+
+    private EnvironmentChannels ClothingWeatherForSpot(string cacheKey, double x, double z)
+    {
+        if (weather.DiagnosticOverride is EnvironmentChannels ov)
+            return ov;
+
+        double hours = weather.Hours;
+        int revision = weather.Field.Revision;
+        Vector2 here = new((float)x, (float)z);
+        if (clothingWeatherCache.TryGetValue(cacheKey, out var cached)
+            && cached.Revision == revision
+            && Math.Abs(hours - cached.Hours) < WeatherHere.RefreshHours
+            && Vector2.DistanceSquared(here, cached.At) < WeatherHere.RefreshMetres * WeatherHere.RefreshMetres)
+        {
+            return cached.Channels;
+        }
+
+        EnvironmentChannels local = weather.LocalChannelsAt(x, z);
+        EnvironmentChannels combined = PeopleWeatherClothing.WithSeasonalCold(local, weather.AirAt(x, z));
+        if (clothingWeatherCache.Count >= 64)
+            clothingWeatherCache.Clear();
+        clothingWeatherCache[cacheKey] = (here, hours, revision, combined);
+        return combined;
+    }
+
+    private EnvironmentChannels CurrentTownClothingWeather() =>
+        townPeople?.ActiveSite is TownSite activeSite
+            ? ClothingWeatherForSpot($"town:{activeSite.Key}", activeSite.Frame.X, activeSite.Frame.Z)
+            : ClothingWeatherForSpot("player", player.WorldFeetPosition.X, player.WorldFeetPosition.Z);
+
+    private EnvironmentChannels ClothingWeatherAt(Vector3 worldPos) =>
+        ClothingWeatherForSpot(
+            string.Create(CultureInfo.InvariantCulture, $"pt:{Math.Floor(worldPos.X / WeatherHere.RefreshMetres):F0},{Math.Floor(worldPos.Z / WeatherHere.RefreshMetres):F0}"),
+            worldPos.X,
+            worldPos.Z);
 
     private string FitResident(string recipe, string target)
     {
@@ -60,7 +96,7 @@ public sealed partial class CraftSurviveProduct
         if (recipe == "off")
         {
             portraitPreview = null;
-            fittings.Assigned.Clear();
+            fittings.Disable();
             return "fitted wardrobe off";
         }
 
@@ -78,7 +114,7 @@ public sealed partial class CraftSurviveProduct
         }
         if (recipe == "seed" && target == "town")
         {
-            fittings.Cast(roster, fittedFrames, reset: true);
+            fittings.Cast(roster, fittedFrames, reset: true, weather: CurrentTownClothingWeather());
             return $"seeded {fittings.Assigned.Count} fitted residents in {site.Key}";
         }
 
@@ -91,14 +127,13 @@ public sealed partial class CraftSurviveProduct
             if (frame.Signature(namedId) is not { } named) continue;
             var notable = ResolveWorldNotables().FirstOrDefault(n => n.Notable.Id == namedId)?.Notable;
             var eyes = notable?.Look.EyeColour ?? person.Look.EyeColour;
-            fittings.Assigned[person.Id] = named with { EyeColour = eyes };
+            fittings.SetManual(person.Id, named with { EyeColour = eyes });
             return $"{recipe} {person.Id.ShortHex} {named.Frame} {named.Key} eyes={eyes} body={named.Body.Key} heightCm={named.Body.HeightCm}";
         }
         if (recipe == "seed")
         {
-            if (!FittedFrame.ForTown(fittedFrames.Value, roster.People, roster.Kind).TryGetValue(person.Id, out var seeded))
+            if (fittings.ResetResident(person, roster, fittedFrames.Value, CurrentTownClothingWeather()) is not { } seeded)
                 return $"No fitted outfit for {person.FullName}. Choose a face/outfit/dye to preview one.";
-            fittings.Assigned[person.Id] = seeded;
             return $"{person.FullName} {person.Id.ShortHex} {seeded.Frame} {seeded.Key}";
         }
         string[] build = recipe.Split('~', 2);
@@ -127,7 +162,7 @@ public sealed partial class CraftSurviveProduct
                         return $"Choose an approved build and height for {body.Id}, e.g. ~{shape.Key}:{shape.HeightCm}.";
                     shape = chosen;
                 }
-                fittings.Assigned[person.Id] = look with { EyeColour = iris, Body = shape };
+                fittings.SetManual(person.Id, look with { EyeColour = iris, Body = shape });
                 return $"{person.FullName} {person.Id.ShortHex} {look.Frame} {look.Key} eyes={iris} body={shape.Key} heightCm={shape.HeightCm}";
             }
         }
@@ -325,8 +360,20 @@ public sealed partial class CraftSurviveProduct
                 ? townVisible
                 : townVisible.Count == 0 ? trailVisible : [.. townVisible, .. trailVisible];
             string? presenceKey = townPeople.ActiveSite?.Key ?? (combined.Count > 0 ? TrailPresenceKey : null);
-            peoplePresence?.Fittings.Cast(townPeople.ActiveRoster, fittedFrames, travellers: trailVisible);
-            peoplePresence?.Sync(presenceKey, combined, player.WorldFeetPosition);
+            EnvironmentChannels townClothingWeather = CurrentTownClothingWeather();
+            Func<Vector3, EnvironmentChannels>? travellerClothingWeather = trailVisible.Count > 0 ? ClothingWeatherAt : null;
+            peoplePresence?.Fittings.Cast(
+                townPeople.ActiveRoster,
+                fittedFrames,
+                travellers: trailVisible,
+                weather: townClothingWeather,
+                travellerWeather: travellerClothingWeather);
+            peoplePresence?.Sync(
+                presenceKey,
+                combined,
+                player.WorldFeetPosition,
+                weather: townClothingWeather,
+                weatherAt: travellerClothingWeather);
         }
 
         SyncPeoplePortrait();
@@ -342,6 +389,7 @@ public sealed partial class CraftSurviveProduct
 
     private void ReleaseTownPeople()
     {
+        clothingWeatherCache.Clear();
         peoplePortrait?.Hide(player.ViewCamera);
         townPeople?.Release();
         trailFolk?.Release();
@@ -352,6 +400,7 @@ public sealed partial class CraftSurviveProduct
 
     private void DisposeTownPeople()
     {
+        clothingWeatherCache.Clear();
         peoplePortrait?.Dispose();
         peoplePortrait = null;
         townPeople?.Release();

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 
@@ -95,12 +96,14 @@ internal sealed class PeoplePresence : IDisposable
         internal AnimationJointWeight[] JointWeights { get; } = jointWeights;
     }
 
-    private sealed class ResidentBody(PersonId personId, ulong objectId, CharacterBody body, ulong recipeSeed)
+    private sealed class ResidentBody(PersonId personId, ulong objectId, CharacterBody body, ulong recipeSeed, ClothingWeatherTier weatherTier, byte[] recipe)
     {
         internal PersonId PersonId { get; } = personId;
         internal ulong ObjectId { get; } = objectId;
         internal CharacterBody Body { get; set; } = body;
         internal ulong RecipeSeed { get; } = recipeSeed;
+        internal ClothingWeatherTier WeatherTier { get; set; } = weatherTier;
+        internal byte[] Recipe { get; } = recipe;
         internal Appearance? Appearance { get; set; }
         internal AnimationInstance? Instance { get; set; }
         internal bool Ready { get; set; }
@@ -139,6 +142,7 @@ internal sealed class PeoplePresence : IDisposable
         internal AnimationInstance? Instance { get; init; }
         internal Appearance? Appearance { get; init; }
         internal RenderResource? Mesh { get; init; }
+        internal byte[]? Recipe { get; init; }
     }
 
     /// <summary>
@@ -218,6 +222,7 @@ internal sealed class PeoplePresence : IDisposable
     private string? initError;
     private string? activeTownKey;
     private Vector3 lastPlayerWorldPos;
+    private ClothingWeatherTier currentWeatherTier = ClothingWeatherTier.Fair;
     private double animClockSeconds;
     private bool disposed;
 
@@ -254,6 +259,9 @@ internal sealed class PeoplePresence : IDisposable
     internal int LayeredCount => residents.Values.Count(r => r.ActiveLayerId is not null);
     internal int LookAtCount => residents.Values.Count(r => r.LookAtApplied);
     internal int FailedBodyCount => residents.Values.Count(r => r.Failed);
+    internal ClothingWeatherTier CurrentWeatherTier => currentWeatherTier;
+    internal ClothingWeatherTier? FallbackWeatherTierFor(PersonId personId) =>
+        residents.TryGetValue(personId, out ResidentBody? entry) ? entry.WeatherTier : null;
 
     /// <summary>Looks up one resident's live runtime parahuman body and clip playback state for debug inspection (#11668, #11720).</summary>
     internal bool TryGetDebugState(PersonId personId, out PersonPresenceDebugState state)
@@ -305,10 +313,16 @@ internal sealed class PeoplePresence : IDisposable
     /// Does not touch Engine snapshots directly; call <see cref="Facts"/> before <c>PublishSnapshot</c> and
     /// <see cref="AfterAppearanceSnapshot"/> immediately after.
     /// </summary>
-    internal void Sync(string? townKey, IReadOnlyList<ActiveTownPersonSnapshot> visible, Vector3 playerWorldPos)
+    internal void Sync(
+        string? townKey,
+        IReadOnlyList<ActiveTownPersonSnapshot> visible,
+        Vector3 playerWorldPos,
+        EnvironmentChannels weather = default,
+        Func<Vector3, EnvironmentChannels>? weatherAt = null)
     {
         if (disposed) return;
         lastPlayerWorldPos = playerWorldPos;
+        currentWeatherTier = PeopleWeatherClothing.Resolve(weather, currentWeatherTier);
 
         if (townKey is null || visible.Count == 0)
         {
@@ -328,18 +342,48 @@ internal sealed class PeoplePresence : IDisposable
             if (Fittings.TryPlace(snap)) continue;
             if (!EnsureResourcesLoaded()) continue;
             seenThisFrame.Add(snap.Person.Id);
+            EnvironmentChannels spotWeather = weatherAt is not null ? weatherAt(snap.WorldPos) : weather;
             if (!residents.TryGetValue(snap.Person.Id, out ResidentBody? entry))
             {
-                if (!idPool.TryRent(out ulong objectId)) continue;
+                ClothingWeatherTier initialTier = PeopleWeatherClothing.Resolve(spotWeather, ClothingWeatherTier.Fair);
+                byte[] initialRecipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments, initialTier);
+                if (HasPendingRetiredRecipe(initialRecipe) || !idPool.TryRent(out ulong objectId)) continue;
                 try
                 {
-                    entry = CreateResidentBody(snap, objectId);
+                    entry = CreateResidentBody(snap, objectId, initialTier, initialRecipe);
                     residents[snap.Person.Id] = entry;
                 }
                 catch
                 {
                     idPool.Release(objectId);
                     throw;
+                }
+            }
+            else
+            {
+                ClothingWeatherTier nextTier = PeopleWeatherClothing.Resolve(spotWeather, entry.WeatherTier);
+                if (nextTier != entry.WeatherTier)
+                {
+                    byte[] nextRecipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments, nextTier);
+                    if (nextRecipe.AsSpan().SequenceEqual(entry.Recipe))
+                    {
+                        entry.WeatherTier = nextTier;
+                    }
+                    else if (!HasPendingRetiredRecipe(nextRecipe) && idPool.TryRent(out ulong newObjectId))
+                    {
+                        try
+                        {
+                            ResidentBody replacement = CreateResidentBody(snap, newObjectId, nextTier, nextRecipe);
+                            RetireEntry(entry);
+                            residents[snap.Person.Id] = replacement;
+                            entry = replacement;
+                        }
+                        catch
+                        {
+                            idPool.Release(newObjectId);
+                            throw;
+                        }
+                    }
                 }
             }
 
@@ -545,13 +589,21 @@ internal sealed class PeoplePresence : IDisposable
     /// body with the 8 facial expression morph targets and eyeballs ready for <see cref="ApplyPortrait"/>.
     /// Caller owns the returned <see cref="CharacterBody.Mesh"/> resource.
     /// </summary>
-    internal CharacterBody? CreatePortraitBody(PersonRecord person, bool withGarments = true)
+    internal CharacterBody? CreatePortraitBody(PersonRecord person, bool withGarments = true) =>
+        CreatePortraitBody(person, withGarments, currentWeatherTier);
+
+    /// <summary>Builds a weather-modulated <see cref="CharacterLod.Medium"/> 3D portrait body from continuous <see cref="EnvironmentChannels"/> (#11712).</summary>
+    internal CharacterBody? CreatePortraitBody(PersonRecord person, bool withGarments, EnvironmentChannels weather) =>
+        CreatePortraitBody(person, withGarments, PeopleWeatherClothing.Resolve(weather));
+
+    /// <summary>Builds a weather-modulated <see cref="CharacterLod.Medium"/> 3D portrait body for an explicit <see cref="ClothingWeatherTier"/> (#11712).</summary>
+    internal CharacterBody? CreatePortraitBody(PersonRecord person, bool withGarments, ClothingWeatherTier weatherTier)
     {
         ArgumentNullException.ThrowIfNull(person);
         if (disposed || !EnsureResourcesLoaded() || bundle is not CharacterBundleHandle b || clipPack is not RenderResource pack)
             return null;
 
-        byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, archetypes, withGarments);
+        byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, archetypes, withGarments, weatherTier);
         CharacterBody body = engine.Characters.CreateBody(
             new CharacterBodyRequest(b, recipe, CharacterLod.Medium, pack, PortraitSkinTextureSize, Nearest: true, Deferred: false, SoftSlots: "", SolvedSlots: ""));
         engine.Animation.AssociateAnimationClipPackByJointNames(new(body.Mesh, pack, ClipProducer, ClipLicense));
@@ -651,9 +703,19 @@ internal sealed class PeoplePresence : IDisposable
         }
     }
 
-    private ResidentBody CreateResidentBody(ActiveTownPersonSnapshot snap, ulong objectId)
+    private bool HasPendingRetiredRecipe(byte[] recipe)
     {
-        byte[] recipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments);
+        for (int i = 0; i < retired.Count; i++)
+        {
+            if (retired[i].Recipe is byte[] old && old.AsSpan().SequenceEqual(recipe))
+                return true;
+        }
+
+        return false;
+    }
+
+    private ResidentBody CreateResidentBody(ActiveTownPersonSnapshot snap, ulong objectId, ClothingWeatherTier weatherTier, byte[] recipe)
+    {
         CharacterBodyRequest request = new(
             bundle!.Value, recipe, CharacterLod.Low, clipPack!, CrowdSkinTextureSize, Nearest: true, Deferred: deferredBodies, SoftSlots: "", SolvedSlots: "");
         CharacterBody body = engine.Characters.CreateBody(request);
@@ -661,7 +723,7 @@ internal sealed class PeoplePresence : IDisposable
         ulong? propObjectId = propBinding is not null
             ? ProductIds.PeopleHeldPropBase + (objectId - ProductIds.PeopleAppearanceBase)
             : null;
-        ResidentBody entry = new(snap.Person.Id, objectId, body, snap.Person.RecipeSeed)
+        ResidentBody entry = new(snap.Person.Id, objectId, body, snap.Person.RecipeSeed, weatherTier, recipe)
         {
             LastSnapshot = snap,
             LastActivity = snap.Activity,
@@ -948,6 +1010,7 @@ internal sealed class PeoplePresence : IDisposable
             Instance = entry.Instance,
             Appearance = entry.Appearance,
             Mesh = entry.Body.Mesh,
+            Recipe = entry.Recipe,
         });
         entry.Instance = null;
         entry.Appearance = null;

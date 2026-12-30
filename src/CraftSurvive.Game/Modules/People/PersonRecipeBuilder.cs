@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Weather;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -15,10 +16,6 @@ internal static class PersonRecipeBuilder
     private const string Schema = "parahuman/1";
     private const string Preset = "mpfb-wayfarer";
     private const string DefaultIrisId = "amiga-crisp";
-
-    // Pre-0801b43d5 Engine pair runtime guard (#11712): keep `cloak:poncho` filtered to each ensemble's
-    // validated non-poncho cloak fallback until the pinned Engine pair includes `outfit.cloak = "poncho"`.
-    private const bool EnablePonchoRuntime = false;
 
     // Grounded MPFB2 morph ranges consumed by parahuman-core (`morph.rs`): keeps proportions near neutral (~7.0-7.4
     // heads tall) instead of activating `idealproportions` at 0.80, and maps LookSpec.FatParam into Townsfolk weight.
@@ -54,15 +51,28 @@ internal static class PersonRecipeBuilder
     internal static byte[] BuildUtf8(
         PersonRecord person,
         ParahumanArchetypeCatalog? archetypes = null,
-        bool includeGarments = true)
+        bool includeGarments = true,
+        EnvironmentChannels weather = default)
     {
         ArgumentNullException.ThrowIfNull(person);
-        return BuildUtf8(person.Look, person.Gender, person.RecipeSeed, archetypes, includeGarments);
+        return BuildUtf8(person.Look, person.Gender, person.RecipeSeed, archetypes, includeGarments,
+            PeopleWeatherClothing.Resolve(weather));
+    }
+
+    /// <summary>Builds a deterministic UTF-8 <c>parahuman/1</c> JSON recipe for one resident under a pre-resolved weather tier (#11712).</summary>
+    internal static byte[] BuildUtf8(
+        PersonRecord person,
+        ParahumanArchetypeCatalog? archetypes,
+        bool includeGarments,
+        ClothingWeatherTier weatherTier)
+    {
+        ArgumentNullException.ThrowIfNull(person);
+        return BuildUtf8(person.Look, person.Gender, person.RecipeSeed, archetypes, includeGarments, weatherTier);
     }
 
     /// <summary>Backwards-compatible overload preserving existing test call sites.</summary>
     internal static byte[] BuildUtf8(PersonRecord person, bool includeGarments) =>
-        BuildUtf8(person, archetypes: null, includeGarments: includeGarments);
+        BuildUtf8(person, archetypes: null, includeGarments: includeGarments, weatherTier: ClothingWeatherTier.Fair);
 
     /// <summary>Builds a deterministic UTF-8 <c>parahuman/1</c> JSON recipe from decoupled look inputs and loaded overlay archetypes.</summary>
     internal static byte[] BuildUtf8(
@@ -70,7 +80,18 @@ internal static class PersonRecipeBuilder
         PersonGender gender,
         ulong recipeSeed,
         ParahumanArchetypeCatalog? archetypes = null,
-        bool includeGarments = true)
+        bool includeGarments = true,
+        EnvironmentChannels weather = default) =>
+        BuildUtf8(look, gender, recipeSeed, archetypes, includeGarments, PeopleWeatherClothing.Resolve(weather));
+
+    /// <summary>Builds a deterministic UTF-8 <c>parahuman/1</c> JSON recipe under a pre-resolved weather tier (#11712).</summary>
+    internal static byte[] BuildUtf8(
+        PersonLookSpec look,
+        PersonGender gender,
+        ulong recipeSeed,
+        ParahumanArchetypeCatalog? archetypes,
+        bool includeGarments,
+        ClothingWeatherTier weatherTier)
     {
         ArgumentNullException.ThrowIfNull(look);
 
@@ -88,16 +109,23 @@ internal static class PersonRecipeBuilder
         double noseLength = (Unit(recipeSeed, "nose-len") * 2.0 - 1.0) * FacialMorphHalfRange;
         double noseWidth = (Unit(recipeSeed, "nose-w") * 2.0 - 1.0) * FacialMorphHalfRange;
 
-        ParahumanArchetype? arch = archetypes?.Resolve(look.ArchetypeId, gender);
-        ParahumanEnsemble? ensemble = arch is not null ? SelectEnsemble(arch, look.EnsembleId, recipeSeed) : null;
-        ParahumanColorway? colorway = arch is not null ? SelectColorway(arch, ensemble, recipeSeed) : null;
+        ParahumanArchetype? baseArch = archetypes?.Resolve(look.ArchetypeId, gender);
 
-        // Face, hair, and optional facial hair strictly from the archetype's curated pools.
-        ParahumanFaceSet? face = arch is not null ? SelectFace(arch.FaceSets, look.AgeParam, recipeSeed) : null;
-        string? hairId = arch is not null ? PickWardrobe(arch.WardrobePools, "hair", Unit(recipeSeed, "hair")) : null;
-        string? beardId = isMale && look.AgeParam >= BeardMinAgeParam && arch is not null
-            ? PickWardrobe(arch.WardrobePools, "beard", Unit(recipeSeed, "beard"))
+        // Face, hair, and optional facial hair stay anchored to the resident's own archetype so weather shifts never alter identity.
+        ParahumanFaceSet? face = baseArch is not null ? SelectFace(baseArch.FaceSets, look.AgeParam, recipeSeed) : null;
+        string? hairId = baseArch is not null ? PickWardrobe(baseArch.WardrobePools, "hair", Unit(recipeSeed, "hair")) : null;
+        string? beardId = isMale && look.AgeParam >= BeardMinAgeParam && baseArch is not null
+            ? PickWardrobe(baseArch.WardrobePools, "beard", Unit(recipeSeed, "beard"))
             : null;
+
+        ParahumanArchetype? clothingArch = baseArch;
+        ParahumanEnsemble? ensemble = null;
+        if (baseArch is not null && archetypes is not null)
+        {
+            (clothingArch, ensemble) = PeopleWeatherClothing.SelectParahumanEnsemble(archetypes, baseArch, gender, recipeSeed, weatherTier);
+            ensemble ??= SelectEnsemble(clothingArch, look.EnsembleId, recipeSeed);
+        }
+        ParahumanColorway? colorway = clothingArch is not null ? SelectColorway(clothingArch, ensemble, recipeSeed) : null;
 
         // Resolve colorway slots + subtle cultural/tradition accent modulation (never breaking harmony).
         bool austere = look.WardrobeTags.Contains("austere-trim", StringComparer.OrdinalIgnoreCase);
@@ -148,7 +176,7 @@ internal static class PersonRecipeBuilder
         if (hairId is not null) wardrobe["hair"] = hairId;
         if (beardId is not null) wardrobe["beard"] = beardId;
 
-        if (includeGarments && ensemble is not null && arch is not null)
+        if (includeGarments && ensemble is not null && clothingArch is not null)
         {
             ParahumanOutfitChoice? topChoice = PickWeightedOutfit(ensemble.Top, Unit(recipeSeed, "ens-top"));
             if (topChoice is not null && !string.Equals(topChoice.Style, "none", StringComparison.Ordinal))
@@ -175,9 +203,7 @@ internal static class PersonRecipeBuilder
                     bottomTint = bottomColour;
             }
 
-            ParahumanOutfitChoice[] cloakPool = EnablePonchoRuntime
-                ? ensemble.Cloak
-                : [.. ensemble.Cloak.Where(c => !string.Equals(c.Style, "poncho", StringComparison.Ordinal))];
+            ParahumanOutfitChoice[] cloakPool = PeopleWeatherClothing.ModulateParahumanCloaks(ensemble.Cloak, weatherTier);
             ParahumanOutfitChoice? cloakChoice = PickWeightedOutfit(cloakPool, Unit(recipeSeed, "ens-cloak"));
             if (cloakChoice is not null && !string.Equals(cloakChoice.Style, "none", StringComparison.Ordinal))
             {
@@ -194,9 +220,9 @@ internal static class PersonRecipeBuilder
             string[] accessorySlots = ["boots", "belt", "hat", "neck", "eyewear", "satchel", "pack", "bandolier"];
             foreach (string slot in accessorySlots)
             {
-                string? pieceId = PickWardrobe(ensemble.Wardrobe, slot, Unit(recipeSeed, $"ens-w-{slot}"));
+                string? pieceId = PickWardrobe(ensemble.Wardrobe, slot, Unit(recipeSeed, $"ens-w-{slot}"), weatherTier);
                 if (pieceId is null && slot == "boots")
-                    pieceId = PickWardrobe(arch.WardrobePools, "boots", Unit(recipeSeed, "arch-boots"));
+                    pieceId = PickWardrobe(clothingArch.WardrobePools, "boots", Unit(recipeSeed, "arch-boots"));
                 if (pieceId is null) continue;
 
                 wardrobe[slot] = pieceId;
@@ -219,6 +245,10 @@ internal static class PersonRecipeBuilder
             if (look.GarmentSlots.TryGetValue("bottom", out string? bs) && bs != "none") outfitBottom = bs == "skirt:long" ? "long-skirt" : bs;
             if (look.GarmentSlots.TryGetValue("cloak", out string? cs) && cs != "none") outfitCloak = cs;
             if (look.GarmentSlots.TryGetValue("shoes", out string? ss) && ss != "none") outfitShoes = ss;
+            if (weatherTier == ClothingWeatherTier.Rain)
+                outfitCloak = "poncho";
+            else if (weatherTier == ClothingWeatherTier.Cold)
+                outfitCloak = string.Equals(outfitTop, "robe", StringComparison.Ordinal) ? "long" : "coat";
             if (outfitCloak != "apron") outfitBelt = "cinched";
         }
 
@@ -394,11 +424,13 @@ internal static class PersonRecipeBuilder
     private static string? PickWardrobe(
         IReadOnlyDictionary<string, ParahumanWardrobeChoice[]> pools,
         string slot,
-        double unit)
+        double unit,
+        ClothingWeatherTier weatherTier = ClothingWeatherTier.Fair)
     {
         if (!pools.TryGetValue(slot, out ParahumanWardrobeChoice[]? choices) || choices.Length == 0)
             return null;
-        return PickWeighted(choices, static c => c.Weight, unit).Id;
+        ParahumanWardrobeChoice[] effective = PeopleWeatherClothing.ModulateParahumanAccessoryPool(choices, slot, weatherTier);
+        return PickWeighted(effective, static c => c.Weight, unit).Id;
     }
 
     private static T PickWeighted<T>(T[] items, Func<T, double> weightOf, double unit)

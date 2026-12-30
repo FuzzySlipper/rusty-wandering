@@ -118,6 +118,14 @@ internal sealed class WeatherModule : IProductModule
         ? ov
         : WeatherMapBridge.ApplyHills(Field.Sample(x, z, Hours), Bridge.RainShareAt(x, z, Hours));
 
+    /// <summary>
+    /// Local air temperature at (<paramref name="x"/>, <paramref name="z"/>) in product units (freezing at <see cref="Seasons.Freezing"/>),
+    /// or <see langword="null"/> while a diagnostic continuous-channel override is active so diagnostic weather presets stay exact.
+    /// </summary>
+    internal double? AirAt(double x, double z) => diagnosticOverride is not null
+        ? null
+        : SnowCover.AirAt(Field, x, z, Hours, Field.Sample(x, z, Hours));
+
     /// <summary>Hill-modulated precipitation share for <see cref="SnowCover"/> cells on the near weather map (falling back to 1.0 beyond it, #12358).</summary>
     internal double SnowRainShareAt(double x, double z, double hours) => diagnosticOverride is not null
         ? 1d

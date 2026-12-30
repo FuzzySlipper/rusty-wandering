@@ -60,6 +60,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private Light? keyLight;
     private Light? fillLight;
     private PersonId? shownPersonId;
+    private ClothingWeatherTier shownWeatherTier;
     private CharacterBody? body;
     private Appearance? appearance;
     private AnimationInstance? instance;
@@ -96,7 +97,9 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         }
 
         FittedLook? selected = presence.FittedFor(person.Id);
-        if (shownPersonId != person.Id || !Active || fitted.Look != selected)
+        ClothingWeatherTier portraitTier = presence.FallbackWeatherTierFor(person.Id) ?? presence.CurrentWeatherTier;
+        bool fallbackWeatherChanged = selected is null && shownWeatherTier != portraitTier;
+        if (shownPersonId != person.Id || !Active || fitted.Look != selected || fallbackWeatherChanged)
         {
             RetireCurrent();
             if (selected is not null)
@@ -107,7 +110,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
             }
             else
             {
-                CharacterBody? built = presence.CreatePortraitBody(person, withGarments: true);
+                CharacterBody? built = presence.CreatePortraitBody(person, withGarments: true, weatherTier: portraitTier);
                 if (built is not { Ready: true } readyBody)
                 {
                     Hide(mainCamera);
@@ -119,6 +122,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
                 EnsurePortraitCamera(MathF.Max(1.0f, readyBody.Height) - PortraitEyeDrop);
             }
             shownPersonId = person.Id;
+            shownWeatherTier = portraitTier;
         }
 
         bool stateChanged = talking != isTalking || mood != portraitMood;
