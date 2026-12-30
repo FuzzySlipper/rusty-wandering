@@ -21,7 +21,7 @@ import { mountTooltips } from './tooltip.js';
 import { mountTown } from './town.js';
 import { mountUseMenu } from './use-menu.js';
 import { mountWordsLog } from './words-log.js';
-import { mountWorld } from './world.js';
+import { mountWorld, WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 import { mountEscape, type EscapeInputPort, type EscapeLayer } from './worlds/worlds-escape.js';
 
 /** Tab layout and Lighting tab placement for `@rusty-engine/options-menu` (#12646). */
@@ -406,6 +406,32 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     navigation.register({ name: 'world-map', root: world.screen, layer: 40, isOpen: world.isOpen, back: () => screens.pause(), showHints: false }),
   ];
 
+  // Report UI-owned screen focus ownership (open, tab-switch, close) to C# StickControl so Radial,
+  // Journal, Character, Fieldcraft, Pack, System, Options, Casting Ring, Confirm, and Select-List keep
+  // ControlFocus.Screen for their full lifetime and preserve two-way per-stick latches (#13264).
+  const desiredUiScreenFocusOwner = (): string => {
+    if (title.isOpen() || loading.isOpen()) return '';
+    if (isOptionsOpen()) return 'options';
+    if (selectList.isOpen()) return 'select-list';
+    if (confirm.open()) return 'confirm';
+    const openTab = screens.isOpen() ? screens.activeTab() : null;
+    if (openTab !== null) return openTab;
+    if (commandRadial.isOpen()) return 'radial';
+    if (castingRing.isOpen()) return 'casting-ring';
+    return '';
+  };
+  let lastClaimedScreenFocusOwner = '';
+  const syncScreenFocusOwner = (): void => {
+    const next = desiredUiScreenFocusOwner();
+    if (next === lastClaimedScreenFocusOwner) return;
+    lastClaimedScreenFocusOwner = next;
+    context.intents?.claim(WORLD_INTENT, {
+      kind: 'product-payload',
+      contract: WORLD_CONTRACT,
+      data: { action: 'menu-screen-focus', owner: next },
+    });
+  };
+
   const interaction = mountInteraction(context.ui, {
     onLockLostInPlay: () => {
       if (!loading.isOpen() && !title.isOpen() && !screens.isOpen() && !isOptionsOpen()) screens.pause();
@@ -417,6 +443,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       applyModalSuspension();
       confirm.dropIfOwnerClosed();
       navigation.refresh();
+      syncScreenFocusOwner();
     },
   });
   sync = (focus = false) => interaction.sync(focus);

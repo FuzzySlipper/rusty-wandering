@@ -428,6 +428,7 @@ internal static class Step5Runs
         long radialBefore = harness.Product.ProbeRadialOpenSequence;
         harness.Update(InputEvents.Key(KeyboardControl.KeyX, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyX, InputEdge.Released));
         Check.Equal(radialBefore + 1, harness.Product.ProbeRadialOpenSequence, "Command Radial stays active in Building context set (#12729)");
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
 
         // 3. Cycle piece (KeyQ / D-pad Down Button13) & cycle material (KeyZ / D-pad Right Button15) in Building!
         PieceKind kind0 = harness.Product.ProbePlayer.Pieces!.Kind;

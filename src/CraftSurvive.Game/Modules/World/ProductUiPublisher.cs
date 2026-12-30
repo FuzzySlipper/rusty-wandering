@@ -265,7 +265,11 @@ internal readonly record struct GameMenuUiFacts(
     long RadialOpenSequence = 0,
     long ScreenOpenSequence = 0,
     string ScreenOpenTarget = "",
-    bool PassingInPause = false);
+    bool PassingInPause = false,
+    bool ScreenStickOwned = false,
+    float ScreenStickX = 0f,
+    float ScreenStickY = 0f,
+    string ScreenFocusOwner = "");
 
 /// <summary>
 /// Talking in a walked town (#9895, #11405): whether a conversation is open, the service and its place, the conversation's

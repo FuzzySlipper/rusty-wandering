@@ -23,22 +23,98 @@ public sealed partial class CraftSurviveProduct
         MenuResumeAction = "menu-resume",
         MenuPlayAction = "menu-play",
         MenuTitleAction = "menu-title",
+        MenuScreenFocusAction = "menu-screen-focus",
+        MenuScreenStickAction = "menu-screen-stick",
         DebugStartAction = "debug-start",
         DebugRoomLeaveAction = "debug-room-leave",
         DebugRoomResetAction = "debug-room-reset";
 
     private const string QuitUnavailable = "Quitting is only available in the desktop window.";
+    private const int MaximumScreenFocusOwnerLength = 32;
 
     private readonly StartupMenu startupMenu = new();
+    private readonly ProductInputEvent[] interfaceAxisScratch = new ProductInputEvent[1];
     private DebugStartPlan? pendingDebugStart;
     private bool paused;
     private bool pauseHandledThisUpdate;
     private bool lastPublishedMenuPassing;
+    private bool lastPublishedScreenStickOwned;
+    private Vector2 lastPublishedScreenStick;
+    private string lastPublishedScreenFocusOwner = string.Empty;
     private long radialOpenSequence;
     private long screenOpenSequence;
     private string screenOpenTarget = string.Empty;
 
     private bool OnTitle => startupMenu.OnTitle;
+
+    private string? ResolveUnpausedScreenFocusOwner() =>
+        explicitScreenFocusOwner ?? (packScreen.IsOpen ? "pack" : null);
+
+    private string? ResolvePausedScreenFocusOwner() =>
+        explicitScreenFocusOwner ?? (packScreen.IsOpen ? "pack" : null);
+
+    private (ControlFocus Focus, string? Owner) ResolveControlFocus()
+    {
+        if (!watched) return (ControlFocus.Suspended, "unwatched");
+        if (OnTitle) return (ControlFocus.Suspended, "title");
+        if (town.Open) return (ControlFocus.Screen, explicitScreenFocusOwner ?? "town");
+        if (mapOpen) return (ControlFocus.Screen, explicitScreenFocusOwner ?? "map");
+        if (awaitingWeatherReveal) return (ControlFocus.Screen, "weather-reveal");
+        if (observerCamera.Active) return (ControlFocus.ExternalView, "observer");
+        if (paused)
+        {
+            string? pauseOwner = ResolvePausedScreenFocusOwner();
+            return pauseOwner is not null
+                ? (ControlFocus.Screen, pauseOwner)
+                : (ControlFocus.Suspended, "pause");
+        }
+        if (ResolveUnpausedScreenFocusOwner() is string screenOwner)
+            return (ControlFocus.Screen, screenOwner);
+        if (worldThings.IsUseMenuOpen)
+            return (ControlFocus.Screen, "use-menu");
+        return (ControlFocus.World, null);
+    }
+
+    private void SyncControlFocus()
+    {
+        if (!worldBuilt) return;
+        ControlFocus before = player.Focus;
+        (ControlFocus focus, string? owner) = ResolveControlFocus();
+        bool inMenuContext = OnTitle || paused || town.Open || mapOpen || awaitingWeatherReveal
+            || explicitScreenFocusOwner is not null || packScreen.IsOpen;
+        player.SetMenuContext(inMenuContext);
+        player.SetControlFocus(focus, actions.Unified.Presses, owner);
+        if (before == ControlFocus.Screen && focus == ControlFocus.World)
+            player.ClearHoldsForFocusHandoff();
+        SyncScreenStickProjection();
+    }
+
+    private bool CurrentScreenStickOwned => worldBuilt && !OnTitle;
+
+    private Vector2 CurrentPublishedScreenStick =>
+        worldBuilt && !OnTitle && player.Focus == ControlFocus.Screen
+            ? player.ScreenStick
+            : Vector2.Zero;
+
+    private string CurrentPublishedScreenFocusOwner =>
+        worldBuilt && !OnTitle && player.Focus == ControlFocus.Screen
+            ? ResolveControlFocus().Owner ?? string.Empty
+            : string.Empty;
+
+    private void SyncScreenStickProjection()
+    {
+        bool owned = CurrentScreenStickOwned;
+        Vector2 stick = CurrentPublishedScreenStick;
+        string owner = CurrentPublishedScreenFocusOwner;
+        bool stickChanged = (stick == Vector2.Zero) != (lastPublishedScreenStick == Vector2.Zero)
+            || Vector2.DistanceSquared(stick, lastPublishedScreenStick) > 1e-6f;
+        if (owned != lastPublishedScreenStickOwned
+            || stickChanged
+            || !string.Equals(owner, lastPublishedScreenFocusOwner, StringComparison.Ordinal))
+        {
+            PublishMenu();
+        }
+    }
 
     /// <summary>Hold the game under the pause menu, or let it run again.</summary>
     private void SetPaused(bool hold)
@@ -48,24 +124,17 @@ public sealed partial class CraftSurviveProduct
         paused = hold;
         if (worldBuilt)
         {
-            player.SetMenuContext(hold);
             if (hold)
             {
-                bool screenOpen = packScreen.IsOpen || explicitScreenFocusOwner is not null;
-                player.SetControlFocus(
-                    screenOpen ? ControlFocus.Screen : ControlFocus.Suspended,
-                    actions.Unified.Presses,
-                    packScreen.IsOpen ? "pack" : explicitScreenFocusOwner ?? "pause");
-                if (!screenOpen) player.ClearInput();
+                if (!packScreen.IsOpen)
+                    explicitScreenFocusOwner = "system";
+                SyncControlFocus();
             }
             else
             {
-                bool screenOpen = packScreen.IsOpen || explicitScreenFocusOwner is not null;
-                player.SetControlFocus(
-                    screenOpen ? ControlFocus.Screen : ControlFocus.World,
-                    actions.Unified.Presses,
-                    screenOpen ? (packScreen.IsOpen ? "pack" : explicitScreenFocusOwner) : null);
-                if (!screenOpen) player.ClearInput();
+                if (string.Equals(explicitScreenFocusOwner, "system", StringComparison.Ordinal))
+                    explicitScreenFocusOwner = null;
+                SyncControlFocus();
             }
         }
         town.ClearInput();
@@ -163,6 +232,9 @@ public sealed partial class CraftSurviveProduct
     private void PublishMenu()
     {
         lastPublishedMenuPassing = CurrentMenuPassing;
+        lastPublishedScreenStickOwned = CurrentScreenStickOwned;
+        lastPublishedScreenStick = CurrentPublishedScreenStick;
+        lastPublishedScreenFocusOwner = CurrentPublishedScreenFocusOwner;
         ui.PublishMenu(new GameMenuUiFacts(
             Paused: paused,
             QuitAvailable: QuitAvailable,
@@ -174,32 +246,110 @@ public sealed partial class CraftSurviveProduct
             RadialOpenSequence: radialOpenSequence,
             ScreenOpenSequence: screenOpenSequence,
             ScreenOpenTarget: screenOpenTarget,
-            PassingInPause: lastPublishedMenuPassing));
+            PassingInPause: lastPublishedMenuPassing,
+            ScreenStickOwned: lastPublishedScreenStickOwned,
+            ScreenStickX: lastPublishedScreenStick.X,
+            ScreenStickY: lastPublishedScreenStick.Y,
+            ScreenFocusOwner: lastPublishedScreenFocusOwner));
     }
 
-    /// <summary>Requests the UI Command Radial when the player presses Y or Select in locked gameplay (#11783, #13264).</summary>
+    /// <summary>Requests the UI Command Radial when the player presses Y, Select, or X in locked gameplay (#11783, #13264).</summary>
     private void RequestRadialOpen()
     {
         radialOpenSequence++;
-        if (worldBuilt) player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "radial");
+        if (worldBuilt)
+        {
+            explicitScreenFocusOwner = "radial";
+            SyncControlFocus();
+        }
         PublishMenu();
     }
 
     /// <summary>Requests a Player Menu screen (pack/character/fieldcraft/journal/sled) from locked gameplay (#12646 R12646-7, #13110, #13264).</summary>
     private void RequestScreenOpen(string tab)
     {
+        string owner = string.IsNullOrEmpty(tab)
+            ? "screen"
+            : string.Equals(tab, "sled", StringComparison.Ordinal)
+                ? "pack"
+                : tab;
         if (worldBuilt)
         {
             if (string.Equals(tab, "sled", StringComparison.Ordinal))
                 packScreen.OpenSled();
             else if (string.Equals(tab, "pack", StringComparison.Ordinal) && !packScreen.IsOpen)
                 packScreen.OpenPack();
+            explicitScreenFocusOwner = owner;
+            SyncControlFocus();
         }
         screenOpenSequence++;
         screenOpenTarget = tab;
-        if (worldBuilt) player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, string.IsNullOrEmpty(tab) ? "screen" : tab);
         PublishMenu();
     }
+
+    /// <summary>
+    /// Updates UI-owned screen focus ownership (<c>radial</c>, <c>journal</c>, <c>character</c>, <c>fieldcraft</c>,
+    /// <c>pack</c>, <c>system</c>, <c>options</c>, <c>casting-ring</c>, <c>confirm</c>, <c>select-list</c>, or empty
+    /// when all UI overlays close) so <see cref="StickControl"/> keeps <see cref="ControlFocus.Screen"/> for the
+    /// overlay's full lifetime and preserves two-way per-stick latches on open and close (#13264).
+    /// </summary>
+    private void SetUiScreenFocus(string? owner)
+    {
+        string? normalized = NormalizeScreenFocusOwner(owner);
+        if (string.Equals(explicitScreenFocusOwner, normalized, StringComparison.Ordinal))
+        {
+            if (worldBuilt) SyncControlFocus();
+            return;
+        }
+        explicitScreenFocusOwner = normalized;
+        if (worldBuilt)
+        {
+            if (normalized is null && packScreen.IsOpen)
+                packScreen.Close();
+            SyncControlFocus();
+        }
+    }
+
+    private static string? NormalizeScreenFocusOwner(string? owner)
+    {
+        if (string.IsNullOrEmpty(owner)) return null;
+        if (owner.Length > MaximumScreenFocusOwnerLength
+            || !owner.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-' || c == '_'))
+        {
+            throw new FormatException("Screen focus owner must be a short lower-case identifier or empty.");
+        }
+        return owner;
+    }
+
+    /// <summary>
+    /// Feeds a single interface-mode controller stick axis forwarded from <c>navigation.ts</c> through shared
+    /// <see cref="StickControl"/> without clobbering other axes already held in <c>FpsInput.Physical</c>, so real
+    /// desktop/browser sessions keep full dead-zone, stick-swap, and two-way independent latch parity (#13264).
+    /// </summary>
+    private void ApplyInterfaceScreenStickAxis(ControllerAxis axis, float value)
+    {
+        if (!worldBuilt || player.Focus != ControlFocus.Screen) return;
+        interfaceAxisScratch[0] = InterfaceStickAxisEvent(axis, value);
+        player.ConsumeNonWorldInput(interfaceAxisScratch, 0f, worldHeld: true);
+        if (worldThings.IsUseMenuOpen && worldThings.PushScreenStick(player.ScreenStick))
+        {
+            ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+            ui.Publish();
+        }
+        SyncScreenStickProjection();
+    }
+
+    private static ProductInputEvent InterfaceStickAxisEvent(ControllerAxis axis, float value) => default(ProductInputEvent) with
+    {
+        Kind = InputEventKind.ControllerAxis,
+        Device = InputDevice.Controller,
+        Channel = InputChannel.Axis,
+        ControllerAxis = axis,
+        ValueKind = InputValueKind.Axis,
+        Phase = InputPhase.Axis,
+        Provenance = InputProvenance.Physical,
+        X = Math.Clamp(float.IsFinite(value) ? value : 0f, -1f, 1f),
+    };
 
     private bool QuitAvailable => engine.Host.Read().ExitAvailable;
 
@@ -298,6 +448,8 @@ public sealed partial class CraftSurviveProduct
             new DebugStartHostHooks(
                 CloseTransientSurfaces: () =>
                 {
+                    explicitScreenFocusOwner = null;
+                    if (packScreen.IsOpen) packScreen.Close();
                     town.Back();
                     if (mapOpen) CloseMap();
                 },

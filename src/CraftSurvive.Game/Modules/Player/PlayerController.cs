@@ -523,10 +523,10 @@ internal sealed partial class PlayerController : IDisposable
     /// Routes through shared <see cref="StickControl"/> so screen-focus latches stay live.
     /// Returns true if <see cref="WanderingControls.Pause"/> was pressed this update.
     /// </summary>
-    internal bool ConsumeMenuControls(ReadOnlySpan<ProductInputEvent> events, float hostSeconds = 0f)
+    internal bool ConsumeMenuControls(ReadOnlySpan<ProductInputEvent> events, float hostSeconds = 0f, bool worldHeld = true)
     {
         input.SetLiveSet(WanderingControls.MenuOpen);
-        input.ConsumeNonWorld(events, hostSeconds, worldHeld: true);
+        input.ConsumeNonWorld(events, hostSeconds, worldHeld: worldHeld);
         return input.Controls.Pressed(WanderingControls.Pause);
     }
 
@@ -914,6 +914,7 @@ internal sealed partial class PlayerController : IDisposable
             letGoPending = false;
             onFoot.ReleaseInput();
             seizedSprintSwitched = false;
+            lastMoveStep = default;
             if (leavingWorld && !string.Equals(ownerName, "use-menu", StringComparison.Ordinal))
                 OnInputCleared?.Invoke();
         }
@@ -1594,6 +1595,30 @@ internal sealed partial class PlayerController : IDisposable
     internal void ClearInput()
     {
         input.Reset();
+        jumpPending = false;
+        impulsePending = false;
+        jumpHeld = false;
+        impulseHeld = false;
+        letGoPending = false;
+        onFoot.ReleaseInput();
+        seizedSprintSwitched = false;
+        lastMoveStep = default;
+        OnInputCleared?.Invoke();
+    }
+
+    /// <summary>
+    /// Drops held gameplay keys/buttons, toggles, sprint/crouch/jump holds, and buffered presses across a
+    /// focus handoff (such as screen or map open/close) without resetting <see cref="StickControl"/> or
+    /// physical controller stick axes, preserving independent per-stick post-deadzone latches (#13264).
+    /// </summary>
+    internal void ClearHoldsForFocusHandoff()
+    {
+        input.ClearGameplayHoldsPreservingLookAxes();
+        jumpPending = false;
+        impulsePending = false;
+        jumpHeld = false;
+        impulseHeld = false;
+        letGoPending = false;
         onFoot.ReleaseInput();
         seizedSprintSwitched = false;
         lastMoveStep = default;

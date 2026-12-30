@@ -219,6 +219,13 @@ function createDomEnv() {
       if (k === 'hidden') this.hidden = false;
       if (k === 'disabled') this.disabled = false;
     }
+    toggleAttribute(k, force) {
+      const has = this.attrs.has(k);
+      const next = force === undefined ? !has : Boolean(force);
+      if (next) this.setAttribute(k, '');
+      else this.removeAttribute(k);
+      return next;
+    }
     append(...items) {
       for (const item of items) {
         if (item == null) continue;
@@ -422,6 +429,8 @@ function createDomEnv() {
       return new FakeElement(tag, doc);
     },
     createElementNS(_ns, tag) { return new FakeElement(tag, doc); },
+    createTextNode(text) { return { nodeValue: String(text ?? ''), textContent: String(text ?? ''), remove() {} }; },
+    getElementById(id) { return doc.documentElement.querySelector(`#${id}`); },
     addEventListener(type, fn, capture = false) {
       const key = `${type}:${Boolean(capture)}`;
       const list = docListeners.get(key) ?? [];
@@ -1463,6 +1472,232 @@ test('Choosing Look inside from Use list opens two-sided container Pack once whi
       useMenu.dispose();
       screens.dispose();
       confirm.dispose();
+    }
+  });
+});
+
+test('Latched ScreenStick projection drives Command Radial & Journal navigation while suppressing raw held walking stick (#13264 R13264-1)', async (t) => {
+  const radialPath = join(compiledRoot, 'command-radial.js');
+  const screensPath = join(compiledRoot, 'screens.js');
+  const navPath = join(compiledRoot, 'navigation.js');
+  if (!existsSync(radialPath) || !existsSync(screensPath) || !existsSync(navPath)) {
+    t.skip('Run UI build before running latched ScreenStick navigation tests');
+    return;
+  }
+
+  const env = createDomEnv();
+  await withGlobals(env.globals, async () => {
+    const { mountCommandRadial } = await import(radialPath);
+    const { mountScreens } = await import(screensPath);
+    const { mountNavigation, DIRECTION_EVENT } = await import(navPath);
+
+    const baseState = {
+      menuPaused: 0,
+      menuTitle: 0,
+      worldMapOpen: 0,
+      hotbarSlots: 9,
+      packSlots: 27,
+      hotbarSelected: 0,
+      packItems: '',
+      radialOpenSequence: 0,
+      screenOpenSequence: 0,
+      screenOpenTarget: '',
+      screenStickOwned: 1,
+      screenStickX: 0,
+      screenStickY: 0,
+      screenFocusOwner: '',
+    };
+
+    const ports = createFakePorts(baseState);
+    let packOpened = 0;
+    const screens = mountScreens(env.shell, ports.intents, ports.projection, {});
+    const radial = mountCommandRadial(env.shell, ports.intents, ports.projection, {
+      openPack: () => { packOpened++; screens.open('pack'); },
+      openCharacter: () => screens.open('character'),
+      openFieldcraft: () => screens.open('fieldcraft'),
+      openJournal: () => screens.open('journal'),
+      openWorldMap: () => {},
+      openMenu: () => {},
+      openCastingRing: () => {},
+      isWorldMapOpen: () => false,
+    });
+    const fakeUi = { active: () => true, interactionMode: () => 'interface', setInteractionMode() {}, focusGameplay() {} };
+    const nav = mountNavigation(env.shell, { input: ports.input, ui: fakeUi, projection: ports.projection }, {
+      onButtonRelease: (btn) => { if (btn === 'button-3' && radial.isOpen()) radial.releaseToggleButton(); },
+    });
+    const unregScreens = nav.register({ name: 'screens', root: screens.dialog, layer: 90, isOpen: screens.isOpen, back: screens.close, panel: screens.stepTab });
+    const unregRadial = nav.register({ name: 'command-radial', root: radial.dialog, layer: 85, isOpen: radial.isOpen, back: radial.back, showHints: false });
+
+    const radialDirections = [];
+    radial.dialog.addEventListener(DIRECTION_EVENT, (ev) => radialDirections.push(ev.detail));
+    const screenDirections = [];
+    screens.dialog.addEventListener(DIRECTION_EVENT, (ev) => screenDirections.push(ev.detail));
+
+    try {
+      // 1. Open Command Radial via C# radialOpenSequence while raw Left Stick is held forward (-0.85)
+      //    and C# StickControl projects latched ScreenStick = (0, 0).
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: 'radial' });
+      nav.refresh();
+      assert.equal(radial.isOpen(), true, 'radial opens on C# radialOpenSequence');
+      const initialFocus = env.doc.activeElement;
+
+      ports.emitControllerAxis('axis-1', -0.85);
+      ports.emitControllerAxis('axis-1', -0.95);
+      assert.equal(radialDirections.length, 0, 'raw held forward stick must NOT steer a radial slice while screenStickOwned=1');
+      assert.equal(env.doc.activeElement, initialFocus, 'radial focus stays on initial slice while latched');
+
+      // Releasing Pad Y without a fresh unlatched push keeps radial open and does NOT auto-select Pack!
+      ports.emitControllerButton('button-3', 'released');
+      assert.equal(radial.isOpen(), true, 'releasing Y after latched hold does not auto-select top slice');
+      assert.equal(packOpened, 0, 'Pack was not auto-selected while stick stayed latched');
+
+      // 2. Fresh push after C# unlatches projects screenStickY = +0.85 -> drives screen-navigation UP once!
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: 'radial', screenStickX: 0, screenStickY: 0.85 });
+      assert.deepEqual(radialDirections, ['up'], 'fresh projected ScreenStick +Y fires DIRECTION_EVENT up on radial');
+      assert.equal(nav.engine.device(), 'controller', 'projected ScreenStick switches screen-navigation device to controller');
+
+      // Diagonal push fires at most once in the dominant direction (no spurious double-fire).
+      radialDirections.length = 0;
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: 'radial', screenStickX: 0, screenStickY: 0 });
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: 'radial', screenStickX: 0.72, screenStickY: 0.8 });
+      assert.deepEqual(radialDirections, ['up'], 'diagonal projected ScreenStick fires once in dominant direction');
+
+      // 3. Re-open radial via hold-Y, steer via projected ScreenStick, release Y -> executes steered slice!
+      radial.close();
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: '', screenStickX: 0, screenStickY: 0 });
+      ports.pushProjection({ ...baseState, radialOpenSequence: 2, screenFocusOwner: 'radial', screenStickX: 0, screenStickY: 0 });
+      nav.refresh();
+      assert.equal(radial.isOpen(), true);
+      ports.pushProjection({ ...baseState, radialOpenSequence: 2, screenFocusOwner: 'radial', screenStickX: 0, screenStickY: 0.85 });
+      radial.dialog.querySelector('[data-command="pack"]').focus();
+      ports.emitControllerButton('button-3', 'released');
+      assert.equal(radial.isOpen(), false, 'releasing Y after fresh projected ScreenStick steer closes radial');
+      assert.equal(packOpened, 1, 'releasing Y after fresh projected ScreenStick steer executes steered command');
+      screens.close();
+
+      // 4. Open Journal via C# screenOpenSequence: raw held stick suppressed while latched; fresh projected ScreenStick navigates!
+      ports.pushProjection({ ...baseState, radialOpenSequence: 2, screenOpenSequence: 1, screenOpenTarget: 'journal', screenFocusOwner: 'journal', screenStickX: 0, screenStickY: 0 });
+      nav.refresh();
+      assert.equal(screens.isOpen(), true, 'Journal opens on C# screenOpenSequence');
+      assert.equal(screens.activeTab(), 'journal', 'screens.activeTab reports journal');
+      screenDirections.length = 0;
+      ports.emitControllerAxis('axis-1', -0.85);
+      assert.equal(screenDirections.length, 0, 'raw held stick cannot scroll Journal while latched');
+      ports.pushProjection({ ...baseState, radialOpenSequence: 2, screenOpenSequence: 1, screenOpenTarget: 'journal', screenFocusOwner: 'journal', screenStickX: 0, screenStickY: -0.85 });
+      assert.deepEqual(screenDirections, ['down'], 'fresh projected ScreenStick -Y steers Journal downward');
+    } finally {
+      unregRadial();
+      unregScreens();
+      nav.dispose();
+      radial.dispose();
+      screens.dispose();
+    }
+  });
+});
+
+test('mountProductUi reports real menu-screen-focus lifecycle (radial -> journal -> close) and routes radial navigation through latched ScreenStick (#13264 R13264-1)', async (t) => {
+  const mainPath = join(compiledRoot, 'main.js');
+  const navPath = join(compiledRoot, 'navigation.js');
+  if (!existsSync(mainPath) || !existsSync(navPath)) {
+    t.skip('Run UI build before running full mountProductUi focus lifecycle test');
+    return;
+  }
+
+  const env = createDomEnv();
+  await withGlobals(env.globals, async () => {
+    const { mountProductUi } = await import(mainPath);
+    const { DIRECTION_EVENT } = await import(navPath);
+
+    const baseState = {
+      menuPaused: 0,
+      menuTitle: 0,
+      menuHasWorld: 1,
+      worldMapOpen: 0,
+      hotbarSlots: 9,
+      packSlots: 27,
+      hotbarSelected: 0,
+      packItems: '',
+      radialOpenSequence: 0,
+      screenOpenSequence: 0,
+      screenOpenTarget: '',
+      screenStickOwned: 1,
+      screenStickX: 0,
+      screenStickY: 0,
+      screenFocusOwner: '',
+    };
+
+    const ports = createFakePorts(baseState);
+    let interactionMode = 'gameplay';
+    env.doc.head = env.doc.createElement('head');
+    env.doc.documentElement.append(env.doc.head);
+    const root = env.doc.createElement('div');
+    env.shell.append(root);
+    const mounted = mountProductUi(root, {
+      ui: {
+        active: () => true,
+        interactionMode: () => interactionMode,
+        setInteractionMode(next) { interactionMode = next; },
+        setCursorMode() {},
+        focusGameplay() {},
+      },
+      input: {
+        subscribe: ports.input.subscribe,
+        onMenuButton: () => () => {},
+      },
+      intents: ports.intents,
+      projection: ports.projection,
+      viewport: {
+        anchor: () => ({ dispose() {} }),
+      },
+      debug: { available: false },
+    });
+
+    const focusClaims = () => ports.claims
+      .filter((c) => c.intent === 'craftsurvive.world' && c.data?.action === 'menu-screen-focus')
+      .map((c) => c.data.owner);
+
+    const radialDialog = root.querySelector('.wy-cmd-radial-dialog');
+    const screenDialog = root.querySelector('.wy-screen-dialog');
+    const radialDirs = [];
+    radialDialog.addEventListener(DIRECTION_EVENT, (ev) => radialDirs.push(ev.detail));
+
+    try {
+      assert.deepEqual(focusClaims(), [], 'no menu-screen-focus claim emitted in idle gameplay');
+
+      // 1. C# bumps radialOpenSequence while Left Stick is held forward -> UI opens radial and reports owner "radial".
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: 'radial' });
+      assert.equal(radialDialog.open, true, 'mountProductUi opens Command Radial on radialOpenSequence');
+      assert.deepEqual(focusClaims(), ['radial'], 'mountProductUi reports menu-screen-focus owner="radial"');
+
+      // Raw held axis-1 while C# projects ScreenStick=(0,0) cannot steer a slice,
+      // and forwards live interface stick axes to C# via menu-screen-stick so C# StickControl stays live in interface mode!
+      ports.claims.length = 0;
+      ports.emitControllerAxis('axis-1', -0.85);
+      assert.equal(radialDirs.length, 0, 'raw held forward stick does not steer radial slice in mountProductUi');
+      assert.deepEqual(
+        ports.claims.filter((c) => c.intent === 'craftsurvive.world' && c.data?.action === 'menu-screen-stick').map((c) => c.data),
+        [{ action: 'menu-screen-stick', axis: 'axis-1', value: -0.85 }],
+        'mountProductUi forwards interface-mode controller axes to C# via menu-screen-stick',
+      );
+
+      // Fresh projected push steers radial cleanly.
+      ports.pushProjection({ ...baseState, radialOpenSequence: 1, screenFocusOwner: 'radial', screenStickY: 0.85 });
+      assert.deepEqual(radialDirs, ['up'], 'fresh projected ScreenStick steers radial in mountProductUi');
+
+      // 2. Clicking "Journal & Map" on radial hands over cleanly from "radial" -> "journal" with no empty gap!
+      ports.claims.length = 0;
+      radialDialog.querySelector('[data-command="journal"]').click();
+      assert.equal(radialDialog.open, false, 'radial closes on Journal handover');
+      assert.equal(screenDialog.open, true, 'Journal screen opens from radial');
+      assert.deepEqual(focusClaims(), ['journal'], 'radial-to-journal handover claims owner="journal" directly');
+
+      // 3. Closing Journal via controller Back (button-1) claims owner="" so C# restores ControlFocus.World with latches!
+      ports.claims.length = 0;
+      ports.emitControllerButton('button-1', 'pressed');
+      assert.equal(screenDialog.open, false, 'controller Back closes Journal');
+      assert.deepEqual(focusClaims(), [''], 'closing Journal reports menu-screen-focus owner="" to C#');
+    } finally {
+      mounted.dispose();
     }
   });
 });

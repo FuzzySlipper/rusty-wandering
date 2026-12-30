@@ -205,6 +205,40 @@ internal sealed class PlayerInputState : IDisposable
     /// </summary>
     internal PlayerInputFrame LastFrame { get; private set; } = PlayerInputFrame.Neutral();
 
+    private bool ShouldPreserveLatchOnClear(in ProductInputEvent ev) =>
+        ev.Kind == InputEventKind.Clear
+        && ev.ClearReason is InputClearReason.InteractionModeLoss or InputClearReason.PointerLockLoss
+        && (stick.Focus == ControlFocus.Screen || stick.MoveStickLatched || stick.LookStickLatched);
+
+    private ReadOnlySpan<ProductInputEvent> FilterModeLossClears(
+        ReadOnlySpan<ProductInputEvent> events,
+        out bool droppedModeLossClear)
+    {
+        droppedModeLossClear = false;
+        bool usingFiltered = false;
+        for (int i = 0; i < events.Length; i++)
+        {
+            ProductInputEvent ev = events[i];
+            if (ShouldPreserveLatchOnClear(in ev))
+            {
+                droppedModeLossClear = true;
+                if (!usingFiltered)
+                {
+                    usingFiltered = true;
+                    filteredScratch.Clear();
+                    for (int j = 0; j < i; j++) filteredScratch.Add(events[j]);
+                }
+                continue;
+            }
+
+            if (usingFiltered) filteredScratch.Add(ev);
+        }
+
+        return usingFiltered
+            ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(filteredScratch)
+            : events;
+    }
+
     /// <summary>
     /// Consumes input while focus is non-world (<see cref="ControlFocus.Screen"/>, <see cref="ControlFocus.ExternalView"/>,
     /// or <see cref="ControlFocus.Suspended"/>) so <see cref="StickControl"/> tracks live post-deadzone stick deflections
@@ -212,8 +246,11 @@ internal sealed class PlayerInputState : IDisposable
     /// </summary>
     internal StickFrame ConsumeNonWorld(ReadOnlySpan<ProductInputEvent> events, float hostSeconds, bool worldHeld = false)
     {
+        ReadOnlySpan<ProductInputEvent> toConsume = FilterModeLossClears(events, out bool droppedModeLossClear);
+        if (droppedModeLossClear)
+            ClearGameplayHoldsPreservingLookAxes();
         stick.BeginUpdate(hostSeconds);
-        lastStickFrame = stick.Consume(fpsInput, events, consumeInterval: true, fineAim: false, worldHeld: worldHeld);
+        lastStickFrame = stick.Consume(fpsInput, toConsume, consumeInterval: true, fineAim: false, worldHeld: worldHeld);
         if (lastStickFrame.FocusCleared)
             wheelTravel = 0f;
         LastFrame = PlayerInputFrame.Neutral();
@@ -230,8 +267,11 @@ internal sealed class PlayerInputState : IDisposable
         float lookDeltaSeconds,
         bool fineAim = false)
     {
+        ReadOnlySpan<ProductInputEvent> toConsume = FilterModeLossClears(events, out bool droppedModeLossClear);
+        if (droppedModeLossClear)
+            ClearGameplayHoldsPreservingLookAxes();
         stick.BeginUpdate(MathF.Max(0f, lookDeltaSeconds));
-        StickFrame sf = stick.Consume(fpsInput, events, consumeInterval: true, fineAim: fineAim || FineAimOverride, worldHeld: true);
+        StickFrame sf = stick.Consume(fpsInput, toConsume, consumeInterval: true, fineAim: fineAim || FineAimOverride, worldHeld: true);
         lastStickFrame = sf;
 
         // Always drop held gameplay controls and toggles while world time is paused, preserving sustained look
@@ -262,12 +302,25 @@ internal sealed class PlayerInputState : IDisposable
         int holdListSteps = 0;
         bool usingFiltered = false;
 
+        bool droppedModeLossClear = false;
+
         for (int i = 0; i < events.Length; i++)
         {
             ProductInputEvent input = events[i];
             if (input.Kind == InputEventKind.Clear)
             {
                 wheelTravel = 0f;
+                if (ShouldPreserveLatchOnClear(in input))
+                {
+                    droppedModeLossClear = true;
+                    if (!usingFiltered)
+                    {
+                        usingFiltered = true;
+                        filteredScratch.Clear();
+                        for (int j = 0; j < i; j++) filteredScratch.Add(events[j]);
+                    }
+                    continue;
+                }
                 if (usingFiltered) filteredScratch.Add(input);
                 continue;
             }
@@ -321,6 +374,9 @@ internal sealed class PlayerInputState : IDisposable
         ReadOnlySpan<ProductInputEvent> toConsume = usingFiltered
             ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(filteredScratch)
             : events;
+
+        if (droppedModeLossClear)
+            ClearGameplayHoldsPreservingLookAxes();
 
         if (beginUpdate)
             stick.BeginUpdate(MathF.Max(0f, lookDeltaSeconds));

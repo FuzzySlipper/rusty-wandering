@@ -238,7 +238,8 @@ public sealed partial class CraftSurviveProduct
     /// <summary>A conversation opened: walking waits, held keys are let go, and the keeper turns to face the traveller at once (#12804).</summary>
     private bool OpenedTownTalk()
     {
-        player.ClearInput();
+        SyncControlFocus();
+        player.ClearHoldsForFocusHandoff();
         SyncTownTalkTarget();
         SyncTownPeoplePresence();
         PublishAppearanceSnapshot();

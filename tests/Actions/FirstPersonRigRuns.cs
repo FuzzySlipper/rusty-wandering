@@ -88,7 +88,18 @@ internal static class FirstPersonRigRuns
         harness.Update(InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f));
         Check.Equal((byte)1, harness.Product.ProbePlayer.Camera.LastSample.Cut, "first frame after Observer exit emits explicit Cut = 1");
 
-        // 3. Two-way independent per-stick post-deadzone latches across World <-> Screen (plus Presses.Lose).
+        // 3. Real open/close screen ownership and latched ScreenStick across Radial, Journal (unpaused & paused), and World Map (#13264 R13264-1, R13264-2).
+        static (int Owned, double StickX, double StickY, string FocusOwner) ReadProjectedScreenStick(ProductHarness h)
+        {
+            using JsonDocument doc = JsonDocument.Parse(h.LatestProjectionJson());
+            JsonElement root = doc.RootElement;
+            int owned = root.TryGetProperty("screenStickOwned", out JsonElement ownedEl) ? ownedEl.GetInt32() : -1;
+            double sx = root.TryGetProperty("screenStickX", out JsonElement sxEl) ? sxEl.GetDouble() : double.NaN;
+            double sy = root.TryGetProperty("screenStickY", out JsonElement syEl) ? syEl.GetDouble() : double.NaN;
+            string owner = root.TryGetProperty("screenFocusOwner", out JsonElement ownerEl) ? ownerEl.GetString() ?? "" : "";
+            return (owned, sx, sy, owner);
+        }
+
         harness.Call(p =>
         {
             p.ProbePlayer.LookTo(0d, 0d);
@@ -101,41 +112,73 @@ internal static class FirstPersonRigRuns
         Check.That(harness.Product.ProbePlayer.Motion.GaitDistance > 0.05f,
             $"live walking advances shared BodyMotion gaitDistance ({harness.Product.ProbePlayer.Motion.GaitDistance:F3} m)");
 
-        // Open Screen while Left Stick is still pushed forward: Way IN latches move stick so ScreenStick == 0!
-        harness.Call(p => p.ProbeSetScreenFocus("radial"));
-        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus, "screen focus active");
+        // 3a. Real Command Radial open via Pad Y (Button3) while Left Stick is still pushed forward (-0.85):
+        //     Focus stays ControlFocus.Screen across ordinary updates (never reverting to World), Way IN latches ScreenStick == 0!
+        long radialSeqBefore = harness.Product.ProbeRadialOpenSequence;
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Pressed),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.Equal(radialSeqBefore + 1, harness.Product.ProbeRadialOpenSequence, "real Y button triggers RequestRadialOpen");
+        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus, "real radial open enters ControlFocus.Screen");
+        Check.Equal("radial", harness.Product.ProbeScreenFocusOwner, "real radial open records explicit radial screen focus owner");
         Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
-            "opening screen while walking stick is pushed latches ScreenStick on Way IN (#13264)");
-        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
-        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick,
-            "latched walking stick produces zero ScreenStick (never auto-picks top slice on open)");
+            "opening radial while walking stick is pushed latches ScreenStick on Way IN (#13264)");
 
-        // Returning stick inside Engine dead zone (worn stick at -0.08 < 0.15) unlocks cleanly, then pushing selects!
-        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.08f));
+        // Subsequent ordinary updates while radial stays open keep ControlFocus.Screen and latched zero ScreenStick,
+        // including across host InteractionModeLoss clears and UI-forwarded interface stick claims (menu-screen-stick)!
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.Clear(InputClearReason.InteractionModeLoss));
+        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus,
+            "InteractionModeLoss while radial is open preserves ControlFocus.Screen");
+        Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
+            "InteractionModeLoss while radial is open preserves Way-IN stick latch");
+        for (int i = 0; i < 3; i++)
+        {
+            harness.UpdateWithHostTime(StepDt, 1U,
+                InputEvents.WorldAction("""{"action":"menu-screen-stick","axis":"axis-1","value":-0.85}"""));
+            Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus,
+                $"ordinary update {i + 1} while radial is open keeps ControlFocus.Screen (never reverts to World)");
+            Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick,
+                "held forward stick on open produces zero ScreenStick (cannot steer a radial slice)");
+            (int owned, double sx, double sy, string owner) = ReadProjectedScreenStick(harness);
+            Check.Equal(1, owned, "projection advertises screenStickOwned=1 while radial is open");
+            Check.Equal("radial", owner, "projection advertises screenFocusOwner=radial");
+            Check.That(Math.Abs(sx) < 1e-4 && Math.Abs(sy) < 1e-4,
+                $"projected ScreenStick stays zero while latched (x={sx:F3}, y={sy:F3})");
+        }
+
+        // Returning stick inside Engine dead zone (worn stick at -0.08 < 0.15) via menu-screen-stick unlocks cleanly, then fresh push steers!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"menu-screen-stick","axis":"axis-1","value":-0.08}"""));
+        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus, "radial still owns ControlFocus.Screen at rest");
         Check.That(!harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
             "worn stick resting inside Engine dead zone (-0.08) unlocks Screen latch cleanly");
-        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"menu-screen-stick","axis":"axis-1","value":-0.85}"""));
         Check.That(harness.Product.ProbePlayer.ScreenStick.Y > 0.7f,
-            $"fresh push in Screen drives ScreenStick ({harness.Product.ProbePlayer.ScreenStick})");
+            $"fresh push in radial drives ScreenStick ({harness.Product.ProbePlayer.ScreenStick})");
+        (int ownedSteer, _, double sySteer, _) = ReadProjectedScreenStick(harness);
+        Check.Equal(1, ownedSteer, "screenStickOwned remains 1 on fresh steer");
+        Check.That(sySteer > 0.7, $"projected screenStickY delivers fresh push to UI navigation ({sySteer:F3})");
 
-        // Close Screen while Left Stick is STILL pushed forward and Right Stick is centered:
+        // Real radial close via UI menu-screen-focus owner="" (plus host InteractionModeLoss) while Left Stick is STILL pushed forward and Right Stick is centered:
         // Way OUT latches ONLY move stick (no ghost walk), while free Right Stick turns immediately!
-        Vector3 feetAtClose = harness.Product.ProbePlayer.WorldFeetPosition;
         double yawAtClose = harness.Product.ProbePlayer.Observe().YawDegrees;
-        harness.Call(p => p.ProbeSetScreenFocus(null));
-        Check.Equal(ControlFocus.World, harness.Product.ProbePlayer.Focus, "closing screen restores ControlFocus.World");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""),
+            InputEvents.Clear(InputClearReason.InteractionModeLoss),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        Check.Equal(ControlFocus.World, harness.Product.ProbePlayer.Focus, "real radial close restores ControlFocus.World");
         Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
-            "closing screen while Left Stick is held latches World movement (no ghost walk)");
+            "closing radial while Left Stick is held latches World movement (no ghost walk)");
         Check.That(!harness.Product.ProbePlayer.InputState.Stick.LookStickLatched,
-            "centered Right Stick stays unlatched on close");
-
-        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+            "centered Right Stick stays unlatched on radial close");
         double yawAfterCloseFrame = harness.Product.ProbePlayer.Observe().YawDegrees;
         Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.LastInputFrame.PlanarIntent,
             "latched Left Stick produces exact zero PlanarIntent on close (no ghost walk)");
         Check.That(Math.Abs(yawAfterCloseFrame - yawAtClose) > 0.5d,
-            $"free Right Stick turns immediately on frame 1 after close (deltaYaw={yawAfterCloseFrame - yawAtClose:F2} deg)");
-        // Hold Left Stick pushed across 15 more frames: once pre-open deceleration settles, body stays completely stationary!
+            $"free Right Stick turns immediately on frame 1 after radial close (deltaYaw={yawAfterCloseFrame - yawAtClose:F2} deg)");
+        // Hold Left Stick pushed across 20 more frames: once pre-open deceleration settles, body stays completely stationary!
         for (int i = 0; i < 10; i++)
             harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
         Vector3 feetSettled = harness.Product.ProbePlayer.WorldFeetPosition;
@@ -146,7 +189,6 @@ internal static class FirstPersonRigRuns
             "sustained latched Left Stick keeps PlanarIntent == 0");
         Check.That(Vector3.Distance(feetStillHeld, feetSettled) < 0.005f,
             $"sustained latched Left Stick causes zero ghost walking (drift={Vector3.Distance(feetStillHeld, feetSettled):F4} m)");
-        _ = feetAtClose;
 
         // Releasing Left Stick into dead zone unlocks World movement again!
         harness.UpdateWithHostTime(StepDt, 1U,
@@ -154,6 +196,141 @@ internal static class FirstPersonRigRuns
             InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
         Check.That(!harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
             "worn Left Stick resting inside dead zone (-0.06) unlocks World movement latch cleanly");
+
+        // 3b. Real Journal open (KeyM unpaused + paused without Pack) keeps ControlFocus.Screen for its full lifetime!
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        long screenSeqBeforeJournal = harness.Product.ProbeScreenOpenSequence;
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.Key(KeyboardControl.KeyM, InputEdge.Pressed),
+            InputEvents.Key(KeyboardControl.KeyM, InputEdge.Released),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.Equal(screenSeqBeforeJournal + 1, harness.Product.ProbeScreenOpenSequence, "KeyM triggers RequestScreenOpen(\"journal\")");
+        Check.Equal("journal", harness.Product.ProbeScreenOpenTarget, "KeyM targets journal");
+        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus, "real journal open enters ControlFocus.Screen");
+        Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched, "journal open latches held walking stick");
+        for (int i = 0; i < 3; i++)
+        {
+            harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+            Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus,
+                $"ordinary update {i + 1} while unpaused journal is open keeps ControlFocus.Screen");
+            Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick, "held stick cannot steer journal on open");
+        }
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f));
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.That(harness.Product.ProbePlayer.ScreenStick.Y > 0.7f, "fresh push steers unpaused journal via ScreenStick");
+
+        // Pause while on Journal without Pack open: must stay ControlFocus.Screen (never ControlFocus.Suspended)!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed),
+            InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Released));
+        Check.That(harness.Product.ProbePaused, "Start pauses while journal is open");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":"journal"}"""),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f));
+        Check.That(!harness.Product.ProbePackScreen.IsOpen, "pack screen is NOT open for paused-journal focus check");
+        for (int i = 0; i < 3; i++)
+        {
+            harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+            Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus,
+                $"paused journal without Pack keeps ControlFocus.Screen (never Suspended, update {i + 1})");
+        }
+        Check.That(harness.Product.ProbePlayer.ScreenStick.Y > 0.7f,
+            $"paused journal still routes fresh stick push through ScreenStick ({harness.Product.ProbePlayer.ScreenStick})");
+
+        // Close paused journal via real menu-resume + menu-screen-focus "" while Left Stick is still held forward!
+        double yawAtJournalClose = harness.Product.ProbePlayer.Observe().YawDegrees;
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"menu-resume"}"""),
+            InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.That(!harness.Product.ProbePaused, "menu-resume unpauses after paused journal close");
+        Check.Equal(ControlFocus.World, harness.Product.ProbePlayer.Focus, "closing paused journal restores ControlFocus.World");
+        Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
+            "closing paused journal while Left Stick is held latches World movement");
+        Check.That(!harness.Product.ProbePlayer.InputState.Stick.LookStickLatched,
+            "centered Right Stick stays unlatched on paused journal close");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.LastInputFrame.PlanarIntent,
+            "held Left Stick is suppressed on first walking update after paused journal close");
+        Check.That(Math.Abs(harness.Product.ProbePlayer.Observe().YawDegrees - yawAtJournalClose) > 0.5d,
+            "free Right Stick turns immediately on first walking update after paused journal close");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
+
+        // 3c. Real World Map open and close handoff (R13264-2):
+        //     OpenMap/CloseMap preserve live deflections and independent held-stick suppression without wiping StickControl!
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"open"}"""),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.That(harness.Product.ProbeMapOpen, "real WorldAction open opens the world map");
+        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus,
+            "world map uses latch-preserving ControlFocus.Screen handoff (#13264 R13264-2)");
+        Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
+            "opening map mid-walk latches held Left Stick on Way IN");
+
+        // Map updates sample sticks through StickControl: held stick stays latched, release unlocks, fresh push drives ScreenStick!
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick, "held stick stays latched during map update");
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.08f));
+        Check.That(!harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched, "dead-zone rest unlocks map ScreenStick");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
+        Check.That(harness.Product.ProbePlayer.ScreenStick.Y > 0.7f,
+            $"fresh push on map drives live ScreenStick ({harness.Product.ProbePlayer.ScreenStick})");
+
+        // Hold Left Stick forward through actual CloseMap while Right Stick is centered!
+        double yawAtMapClose = harness.Product.ProbePlayer.Observe().YawDegrees;
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"close"}"""),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.That(!harness.Product.ProbeMapOpen, "real WorldAction close closes the world map");
+        // Advance through any weather-reveal wait frames while keeping Left Stick held forward.
+        for (int i = 0; i < 6 && harness.Product.ProbePlayer.Focus != ControlFocus.World; i++)
+            harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.Equal(ControlFocus.World, harness.Product.ProbePlayer.Focus, "returning from map restores ControlFocus.World");
+        Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
+            "returning from map with Left Stick held forward keeps World movement latched (R13264-2)");
+        Check.That(!harness.Product.ProbePlayer.InputState.Stick.LookStickLatched,
+            "free Right Stick stays unlatched when returning from map (R13264-2)");
+
+        // Deliver the still-deflected Left Stick AND a free Right Stick push on the VERY FIRST walking update after map close!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        double yawAfterMapClose = harness.Product.ProbePlayer.Observe().YawDegrees;
+        Check.Equal((byte)1, harness.Product.ProbePlayer.Camera.LastSample.Cut,
+            "first walking frame after map close emits explicit Cut = 1");
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.LastInputFrame.PlanarIntent,
+            "still-deflected Left Stick on first walking update after map close is suppressed (zero PlanarIntent, R13264-2)");
+        Check.That(Math.Abs(yawAfterMapClose - yawAtMapClose) > 0.5d,
+            $"free Right Stick turns immediately on first walking update after map close (deltaYaw={yawAfterMapClose - yawAtMapClose:F2} deg, R13264-2)");
+
+        // Sustain held Left Stick across further walking updates: zero ghost walking until returned to rest!
+        for (int i = 0; i < 6; i++)
+            harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
+        Vector3 feetAfterMapSettle = harness.Product.ProbePlayer.WorldFeetPosition;
+        for (int i = 0; i < 8; i++)
+            harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.LastInputFrame.PlanarIntent,
+            "sustained held Left Stick after map close keeps PlanarIntent == 0");
+        Check.That(Vector3.Distance(harness.Product.ProbePlayer.WorldFeetPosition, feetAfterMapSettle) < 0.005f,
+            "sustained held Left Stick after map close produces zero ghost walking");
+
+        // Returning Left Stick into Engine dead zone unlocks movement, and a fresh push walks cleanly!
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.06f));
+        Check.That(!harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
+            "returning Left Stick to dead zone unlocks World movement after map close");
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.That(harness.Product.ProbePlayer.LastInputFrame.PlanarIntent.Y > 0.5f,
+            $"fresh Left Stick push after return-to-rest walks normally ({harness.Product.ProbePlayer.LastInputFrame.PlanarIntent})");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
 
         // 4. Fine-aim slowdown slows Right Stick strictly while leaving simultaneous mouse PointerDelta 100% untouched!
         ViewDebugModule viewDebug = harness.Product.ProbeCreateViewDebug();

@@ -636,7 +636,9 @@ internal static class Step4Runs
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Pressed),
             InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Released));
         Check.Equal(radialBefore + 1, harness.Product.ProbeRadialOpenSequence, "Controller Y opens Command Radial");
-        harness.Update(InputEvents.UiAction("{\"action\":\"ready-weapon\"}"));
+        harness.Update(
+            InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""),
+            InputEvents.UiAction("{\"action\":\"ready-weapon\"}"));
         Check.That(!harness.Product.ProbeCombat.WeaponReady, "Command Radial ready-weapon stows weapon on controller (#12728)");
         harness.Update(InputEvents.UiAction("{\"action\":\"ready-weapon\"}"));
         Check.That(harness.Product.ProbeCombat.WeaponReady, "Command Radial ready-weapon draws weapon back out on controller (#12728)");

@@ -1337,6 +1337,19 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         RefreshPrompt();
     }
 
+    /// <summary>Steers the open multi-use <see cref="CommandRing"/> from <see cref="RustyWorlds.Moving.StickControl"/>'s latched <c>ScreenStick</c> (#13264).</summary>
+    internal bool PushScreenStick(Vector2 screenStick)
+    {
+        if (useKey?.Showing is null) return false;
+        SyncCommandRing();
+        if (commandRing is not { IsOpen: true }) return false;
+        int? before = commandRing.Pointed;
+        commandRing.Push(screenStick);
+        if (commandRing.Pointed == before) return false;
+        RefreshPrompt();
+        return true;
+    }
+
     /// <summary>Cancels any pending hold on focus loss or menu handoff without firing a tap; preserves an already-open use radial per <see cref="UseKey.LetGo"/> (#13195, #13243).</summary>
     internal void LetGo()
     {

@@ -77,6 +77,7 @@ export interface PlayerScreens {
   readonly dialog: HTMLDialogElement;
   isOpen(): boolean;
   isPaused(): boolean;
+  activeTab(): ScreenTab | null;
   open(tab: ScreenTab): void;
   pause(): void;
   close(): void;
@@ -634,8 +635,8 @@ export function mountScreens(
     latestWorldsPack = null;
     latestWorldsHotbar = null;
     openSideKind = 'none';
-    showSystemPage('main');
     if (dialog.open) dialog.close();
+    showSystemPage('main');
     syncFullscreenClass();
     if (wasPaused && resumeIfPaused) worldClaim({ action: 'menu-resume' });
     draw();
@@ -677,6 +678,7 @@ export function mountScreens(
           if (!suspended && !dialog.open) dialog.showModal();
           openLayer('menu', true);
           openLayer('screen', activeTab !== null && (dialog.open || suspended));
+          onStateChange?.();
         } else {
           openLayer('menu', false);
           if (activeTab === 'system') {
@@ -1126,6 +1128,7 @@ export function mountScreens(
     dialog,
     isOpen: () => dialog.open,
     isPaused: () => paused,
+    activeTab: () => activeTab,
     open: show,
     pause,
     close,

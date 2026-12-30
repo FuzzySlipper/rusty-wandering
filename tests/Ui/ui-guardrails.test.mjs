@@ -825,4 +825,10 @@ test('RustyWorlds v0.1.114-dev Escape/Back, CommandsPage, TalkPage, WordsPage, a
   // 4. Structured developer menu panels via PageLines.Panel
   assert.match(pagesSrc, /page\.Panel\(/, 'WanderingDeveloperPages emits structured PageLines.Panel blocks');
   assert.match(pagesSrc, /How to play now/, 'WanderingDeveloperPages includes live "How to play now" panel');
+
+  // 5. Screen focus lifetime & latched ScreenStick navigation wiring (#13264 R13264-1)
+  const navSrc = readFileSync(join(uiRoot, 'navigation.ts'), 'utf8');
+  assert.match(navSrc, /screenStickOwned/, 'navigation.ts gates raw stick axes on C# screenStickOwned projection');
+  assert.match(navSrc, /screenStickX[\s\S]*?screenStickY/, 'navigation.ts routes C# latched ScreenStick into mountScreenNavigation');
+  assert.match(mainSrc, /action:\s*'menu-screen-focus'/, 'main.ts reports UI-owned screen focus open/switch/close via menu-screen-focus');
 });

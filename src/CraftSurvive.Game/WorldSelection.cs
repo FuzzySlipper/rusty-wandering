@@ -36,36 +36,60 @@ public sealed partial class CraftSurviveProduct
         foreach (ProductInputEvent input in update.Input)
         {
             if (input.ValueKind != InputValueKind.ProductPayload || !input.PayloadContract.Span.SequenceEqual(WorldActionContractUtf8)) continue;
-            handled = true;
             try
             {
                 using JsonDocument payload = JsonDocument.Parse(input.PayloadData);
                 JsonElement root = payload.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("action", out JsonElement action) || action.ValueKind != JsonValueKind.String)
+                {
+                    handled = true;
                     throw new FormatException("Choose a world action.");
+                }
+                string? actionName = action.GetString();
+                // UI-reported screen focus ownership (open / tab-switch / close) runs without short-circuiting the
+                // update so same-frame screen navigation or post-close free-stick look takes effect immediately (#13264).
+                if (string.Equals(actionName, MenuScreenFocusAction, StringComparison.Ordinal))
+                {
+                    if (!root.TryGetProperty("owner", out JsonElement ownerElement) || ownerElement.ValueKind != JsonValueKind.String)
+                        throw new FormatException("Screen focus action needs a string \"owner\".");
+                    SetUiScreenFocus(ownerElement.GetString());
+                    continue;
+                }
+                if (string.Equals(actionName, MenuScreenStickAction, StringComparison.Ordinal))
+                {
+                    ControllerAxis axis = ReadStickAxisToken(root);
+                    float value = ReadRequiredStickValue(root);
+                    ApplyInterfaceScreenStickAxis(axis, value);
+                    continue;
+                }
+                handled = true;
                 // While a replacement or initial world is preparing off-thread, block world/expedition mutations
                 // so the player cannot return to or alter a retiring world (#11784 R11784-20).
-                if (worlds.Preparing && action.GetString() != "quit")
+                if (worlds.Preparing && actionName != "quit")
                 {
                     PublishWorld();
                     continue;
                 }
                 // World/travel/cargo mutations behind the town would change the expedition
                 // while a service view owns input. Menu and title actions remain available.
-                if (town.Open && action.GetString() is not (MenuPauseAction or MenuResumeAction or MenuPlayAction or MenuTitleAction or DebugStartAction or DebugRoomLeaveAction or DebugRoomResetAction or "quit"))
+                if (town.Open && actionName is not (MenuPauseAction or MenuResumeAction or MenuPlayAction or MenuTitleAction or DebugStartAction or DebugRoomLeaveAction or DebugRoomResetAction or "quit"))
                 {
                     worldMessage = LeaveTownFirst;
                     PublishWorld();
                     continue;
                 }
-                switch (action.GetString())
+                switch (actionName)
                 {
                     // The pause menu and startup title screen (#9916, #11669).
                     case MenuPauseAction:
+                        if (worldBuilt && !paused)
+                            player.ConsumeNonWorldInput(update.Input, 0f, worldHeld: true);
                         SetPaused(true);
                         break;
                     case MenuResumeAction:
                         bool stopOnly = root.TryGetProperty("stopOnly", out JsonElement stopEl) && stopEl.ValueKind == JsonValueKind.True;
+                        if (worldBuilt && paused && !stopOnly)
+                            player.ConsumeNonWorldInput(update.Input, 0f, worldHeld: true);
                         StopOrResumeFromPause(stopOnly);
                         break;
                     case MenuPlayAction:
@@ -120,6 +144,8 @@ public sealed partial class CraftSurviveProduct
                         {
                             player.ReturnFromSeparateSpace();
                             paused = false;
+                            explicitScreenFocusOwner = null;
+                            SyncControlFocus();
                             worldMessage = "Returned to overworld.";
                             PublishAppearanceSnapshot();
                             PublishMenu();
@@ -130,6 +156,8 @@ public sealed partial class CraftSurviveProduct
                         if (worldBuilt && player.ResetDebugRoom())
                         {
                             paused = false;
+                            explicitScreenFocusOwner = null;
+                            SyncControlFocus();
                             worldMessage = $"Reset {player.ActiveDebugRoom?.Spec.Label}.";
                             PublishAppearanceSnapshot();
                             PublishMenu();
@@ -140,9 +168,13 @@ public sealed partial class CraftSurviveProduct
                         Quit();
                         break;
                     case "open":
+                        if (worldBuilt && !mapOpen)
+                            player.ConsumeNonWorldInput(update.Input, 0f, worldHeld: true);
                         OpenMap();
                         break;
                     case "close":
+                        if (worldBuilt && mapOpen)
+                            player.ConsumeNonWorldInput(update.Input, 0f, worldHeld: true);
                         ExploreAtParty(CloseMap);
                         break;
                     case "travel":
@@ -230,6 +262,8 @@ public sealed partial class CraftSurviveProduct
                         });
                         if (now && !clear) throw new FormatException("No clear arrival here; choose another site.");
                         if (!now) worldMessage = $"Making ready to explore {destination.Name}...";
+                        if (worldBuilt && mapOpen)
+                            player.ConsumeNonWorldInput(update.Input, 0f, worldHeld: true);
                         CloseMap();
                         break;
                     default: throw new FormatException("Unknown world action.");
@@ -244,30 +278,56 @@ public sealed partial class CraftSurviveProduct
         return handled;
     }
 
+    private static ControllerAxis ReadStickAxisToken(JsonElement root)
+    {
+        if (!root.TryGetProperty("axis", out JsonElement el) || el.ValueKind != JsonValueKind.String)
+            throw new FormatException("Screen stick action needs a string \"axis\".");
+        return el.GetString() switch
+        {
+            "axis-0" => ControllerAxis.Axis0,
+            "axis-1" => ControllerAxis.Axis1,
+            "axis-2" => ControllerAxis.Axis2,
+            "axis-3" => ControllerAxis.Axis3,
+            _ => throw new FormatException("Screen stick \"axis\" must be axis-0..axis-3."),
+        };
+    }
+
+    private static float ReadRequiredStickValue(JsonElement root)
+    {
+        if (!root.TryGetProperty("value", out JsonElement el) || el.ValueKind != JsonValueKind.Number)
+            throw new FormatException("Screen stick action needs a finite number \"value\".");
+        double raw = el.GetDouble();
+        if (!double.IsFinite(raw))
+            throw new FormatException("Screen stick action needs a finite number \"value\".");
+        return Math.Clamp((float)raw, -1f, 1f);
+    }
+
     private void OpenMap()
     {
         awaitingWeatherReveal = false;
-        player.SetControlFocus(ControlFocus.ExternalView, actions.Unified.Presses, "map");
-        player.ClearInput();
+        explicitScreenFocusOwner = null;
+        mapOpen = true;
+        player.SetMenuContext(true);
+        player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "map");
+        player.ClearHoldsForFocusHandoff();
         observerCamera.ClearInput();
         sky.Submerged(false);
         sky.Underground(false, WorldConditionsState.Fresh.Time);
         sky.Map(true);
         terrain.SetMapOpen(true);
         tracks.SetVisible(false);
-        mapOpen = true;
         weather.RefreshForClock();
         // The party and the sled's hitch are settled first, so the map draws the places as they now stand.
         SyncPartyToPlayer();
         AskAgain();
         ShowMapView();
+        SyncScreenStickProjection();
     }
 
     private void CloseMap()
     {
         mapOpen = false;
         mapView?.ClearInput();
-        player.ClearInput();
         sky.Map(false);
         terrain.SetMapOpen(false);
         tracks.SetVisible(true);
@@ -283,10 +343,14 @@ public sealed partial class CraftSurviveProduct
         {
             awaitingWeatherReveal = false;
         }
-        if (observerCamera.Active) observerCamera.ActivateIfRunning();
+        if (observerCamera.Active)
+        {
+            player.ClearHoldsForFocusHandoff();
+            observerCamera.ActivateIfRunning();
+        }
         else
         {
-            player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
+            SyncControlFocus();
             player.ActivateCamera();
         }
         PublishAppearanceSnapshot();
@@ -366,6 +430,7 @@ public sealed partial class CraftSurviveProduct
         ui.ResetWorld();
         mapOpen = false;
         awaitingWeatherReveal = false;
+        explicitScreenFocusOwner = null;
         engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
         mapView?.Dispose();
         mapView = null;

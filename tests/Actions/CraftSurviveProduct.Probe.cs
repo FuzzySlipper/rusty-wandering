@@ -109,17 +109,11 @@ public sealed partial class CraftSurviveProduct
 
     internal void ProbeSetWorldTimePaused(bool pausedState) => simulationTime.TrySetScale(pausedState ? 0d : 1d);
 
-    internal void ProbeSetMapOpen(bool open) => mapOpen = open;
+    internal bool ProbeMapOpen => mapOpen;
 
-    internal void ProbeSetScreenFocus(string? owner)
-    {
-        explicitScreenFocusOwner = owner;
-        if (!worldBuilt) return;
-        if (owner is not null)
-            player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, owner);
-        else if (!paused && !OnTitle && !town.Open && !mapOpen && !observerCamera.Active && !packScreen.IsOpen && !worldThings.IsUseMenuOpen)
-            player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
-    }
+    internal string? ProbeScreenFocusOwner => explicitScreenFocusOwner;
+
+    internal void ProbeSetMapOpen(bool open) => mapOpen = open;
 
     internal ViewDebugModule ProbeCreateViewDebug() => new(
         () => worldBuilt ? player.Camera : null,

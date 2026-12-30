@@ -194,7 +194,8 @@ internal static class MenuAndRadialRuns
         Check.Equal(1L, seqAfterY, "UI projection publishes incremented radialOpenSequence after Y (#11783)");
         Check.That(!harness.Product.ProbePlayer.Sprinting, "RequestRadialOpen clears held sprint on Y (#11783)");
 
-        // Resume sprinting, then press Select (ControllerButton.Button8) -> increments sequence to 2 & clears input.
+        // Close the radial via the real UI screen-focus handoff, resume sprinting, then press Select (ControllerButton.Button8) -> increments sequence to 2 & clears input.
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
         harness.Update(
             InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed),
             InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed));
@@ -208,7 +209,8 @@ internal static class MenuAndRadialRuns
         Check.Equal(2L, seqAfterSelect, "UI projection publishes incremented radialOpenSequence after Select (#11783)");
         Check.That(!harness.Product.ProbePlayer.Sprinting, "RequestRadialOpen clears held sprint on Select (#11783)");
 
-        // While paused (ControllerButton.Button9 Start), pressing Y must NOT open the radial.
+        // Close the radial, then pause (ControllerButton.Button9 Start): pressing Y must NOT open the radial while paused.
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button9, InputEdge.Pressed));
         Check.That(harness.Product.ProbePaused, "Start (Button9) pauses gameplay");
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button3, InputEdge.Pressed));

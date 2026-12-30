@@ -1,4 +1,8 @@
-import type { RustyApplicationUiContext } from '@rusty-engine/product-ui';
+import type {
+  RustyApplicationInterfaceInputObservation,
+  RustyApplicationUiContext,
+  RustyApplicationUiInputPort,
+} from '@rusty-engine/product-ui';
 import {
   BACK_EVENT,
   DIRECTION_EVENT,
@@ -7,6 +11,8 @@ import {
   type Direction,
   type ScreenNavigation,
 } from '@rusty-engine/screen-navigation';
+import { number, projectionValues } from './hud.js';
+import { WORLD_CONTRACT, WORLD_INTENT } from './world.js';
 
 export { BACK_EVENT, DIRECTION_EVENT, type Direction, type ScreenNavigation };
 
@@ -87,14 +93,114 @@ export interface NavigationOptions {
 
 export function mountNavigation(
   shell: HTMLElement,
-  context: Pick<RustyApplicationUiContext, 'input' | 'ui'>,
+  context: Pick<RustyApplicationUiContext, 'input' | 'ui'> & Partial<Pick<RustyApplicationUiContext, 'projection' | 'intents'>>,
   options: NavigationOptions = {},
 ): Navigation {
   const doc = shell.ownerDocument;
   const surfaces = new Map<HTMLElement, NavigationSurface>();
 
+  // Route controller left-stick navigation through C# StickControl's post-deadzone latched ScreenStick
+  // whenever the product projects `screenStickOwned === 1`, forwarding interface-mode axis samples to C#
+  // (`menu-screen-stick`) and dropping raw `axis-0`/`axis-1` from `mountScreenNavigation` so a walking
+  // stick held while opening Radial/Journal/Pack/Map cannot steer a slice until returned to rest or
+  // deliberately redirected (#13264).
+  let screenStickOwned = false;
+  let lastStickX = 0;
+  let lastStickY = 0;
+  const sentAxes = new Map<string, number>();
+  const AXIS_CLAIM_EPSILON = 0.005;
+  const navObservers = new Set<(input: RustyApplicationInterfaceInputObservation) => void>();
+
+  const forwardInterfaceAxis = (axis: string, rawValue: number): void => {
+    if (axis !== 'axis-0' && axis !== 'axis-1' && axis !== 'axis-2' && axis !== 'axis-3') return;
+    const value = Number.isFinite(rawValue) ? Math.max(-1, Math.min(1, rawValue)) : 0;
+    const prev = sentAxes.get(axis);
+    if (prev !== undefined && (value === 0) === (prev === 0) && Math.abs(value - prev) < AXIS_CLAIM_EPSILON) {
+      return;
+    }
+    sentAxes.set(axis, value);
+    context.intents?.claim(WORLD_INTENT, {
+      kind: 'product-payload',
+      contract: WORLD_CONTRACT,
+      data: { action: 'menu-screen-stick', axis, value },
+    });
+  };
+
+  const emitNavAxis = (axis: 'axis-0' | 'axis-1', value: number): void => {
+    const observation: RustyApplicationInterfaceInputObservation = {
+      context: 'interface',
+      fact: { kind: 'controller-axis', axis, value },
+    };
+    for (const observer of navObservers) observer(observation);
+  };
+
+  const applyProjectedStick = (owned: boolean, nextX: number, nextY: number): void => {
+    if (!owned) {
+      if (screenStickOwned) {
+        screenStickOwned = false;
+        sentAxes.clear();
+        if (lastStickX !== 0) { lastStickX = 0; emitNavAxis('axis-0', 0); }
+        if (lastStickY !== 0) { lastStickY = 0; emitNavAxis('axis-1', 0); }
+      }
+      return;
+    }
+    const wasOwned = screenStickOwned;
+    screenStickOwned = true;
+    // C# StickControl ScreenStick uses (right+, up+); screen-navigation expects (axis-0 right+, axis-1 down+).
+    const x = Number.isFinite(nextX) ? nextX : 0;
+    const y = Number.isFinite(nextY) ? -nextY : 0;
+    if (wasOwned && x === lastStickX && y === lastStickY) return;
+    const prevX = lastStickX;
+    const prevY = lastStickY;
+    lastStickX = x;
+    lastStickY = y;
+
+    // Emit shrinking axis first (or dominant axis first when both grow) so diagonal pushes fire at most once.
+    const shrinkX = Math.abs(x) < Math.abs(prevX);
+    const shrinkY = Math.abs(y) < Math.abs(prevY);
+    const emitXFirst = (shrinkX && !shrinkY)
+      || (!(shrinkY && !shrinkX) && Math.abs(x) >= Math.abs(y));
+    if (emitXFirst) {
+      if (!wasOwned || x !== prevX) emitNavAxis('axis-0', x);
+      if (!wasOwned || y !== prevY) emitNavAxis('axis-1', y);
+    } else {
+      if (!wasOwned || y !== prevY) emitNavAxis('axis-1', y);
+      if (!wasOwned || x !== prevX) emitNavAxis('axis-0', x);
+    }
+  };
+
+  const readProjectedStick = (envelope: Parameters<typeof projectionValues>[0]): void => {
+    const values = projectionValues(envelope);
+    if (values === null) return;
+    const owned = number(values, 'screenStickOwned');
+    if (owned === null) return;
+    applyProjectedStick(owned === 1, number(values, 'screenStickX') ?? 0, number(values, 'screenStickY') ?? 0);
+  };
+
+  const navInput: RustyApplicationUiInputPort | undefined = context.input === undefined && context.projection === undefined
+    ? undefined
+    : {
+        subscribe: (observer) => {
+          navObservers.add(observer);
+          const unsubRaw = context.input?.subscribe((observation) => {
+            if (screenStickOwned && observation.fact.kind === 'controller-axis') {
+              forwardInterfaceAxis(observation.fact.axis, observation.fact.value);
+              if (observation.fact.axis === CONTROLLER.horizontalAxis || observation.fact.axis === CONTROLLER.verticalAxis) {
+                return;
+              }
+            }
+            observer(observation);
+          }) ?? null;
+          return () => {
+            navObservers.delete(observer);
+            unsubRaw?.();
+          };
+        },
+        onMenuButton: (listener) => context.input?.onMenuButton(listener) ?? (() => {}),
+      };
+
   const engine = mountScreenNavigation(
-    context,
+    { ui: context.ui, input: navInput },
     {
       switchesMode: false,
       onEscape: () => {
@@ -106,6 +212,9 @@ export function mountNavigation(
     },
     doc,
   );
+
+  readProjectedStick(context.projection?.current() ?? null);
+  const unsubscribeProjection = context.projection?.subscribe(readProjectedStick) ?? null;
 
   const syncDeviceClasses = (device: ReturnType<ScreenNavigation['device']>): void => {
     shell.classList.toggle('keyed-navigation', device !== 'pointer');
@@ -187,12 +296,15 @@ export function mountNavigation(
       return top === null ? null : (surfaces.get(top.root) ?? null);
     },
     refresh() {
+      sentAxes.clear();
       engine.refresh();
     },
     dispose() {
+      unsubscribeProjection?.();
       unsubscribeRelease?.();
       uncapture();
       unsubscribeDevice();
+      navObservers.clear();
       surfaces.clear();
       engine.dispose();
     },

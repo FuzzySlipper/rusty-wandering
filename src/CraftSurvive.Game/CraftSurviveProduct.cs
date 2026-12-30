@@ -1755,6 +1755,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             player.SetMenuContext(true);
             player.SetControlFocus(ControlFocus.Suspended, actions.Unified.Presses, "title");
             player.ClearInput();
+            SyncScreenStickProjection();
             observerCamera.ClearInput();
             mapView?.ClearInput();
             if (update.Facts.AdmittedStepCount == 0) return ProductUpdateResult.None;
@@ -1766,15 +1767,17 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (paused)
         {
             if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
-            bool screenOpenInPause = packScreen.IsOpen || explicitScreenFocusOwner is not null;
+            string? pauseScreenOwner = ResolvePausedScreenFocusOwner();
+            bool screenOpenInPause = pauseScreenOwner is not null;
             player.SetControlFocus(
                 screenOpenInPause ? ControlFocus.Screen : ControlFocus.Suspended,
                 actions.Unified.Presses,
-                packScreen.IsOpen ? "pack" : explicitScreenFocusOwner ?? "pause");
+                pauseScreenOwner ?? "pause");
             // Keep PlayerControls strictly in MenuOpen so only Pause (Start/Esc) is live and play/radial inputs stay inactive (#12727 R12727-1).
-            bool unpauseRequested = player.ConsumeMenuControls(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds));
+            bool unpauseRequested = player.ConsumeMenuControls(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds), worldHeld: true);
             if (!screenOpenInPause)
                 player.ClearInput();
+            SyncScreenStickProjection();
             mapView?.ClearInput();
             if (unpauseRequested)
             {
@@ -1793,7 +1796,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             bool hadPassingStep = update.Facts.AdmittedStepCount > 0 && actions.PlayTime.Goes;
             if (!town.Open && !mapOpen)
             {
+                bool wasPackOpenInPause = packScreen.IsOpen;
                 packScreen.HandleInput(update.Input);
+                if (wasPackOpenInPause && !packScreen.IsOpen && string.Equals(explicitScreenFocusOwner, "pack", StringComparison.Ordinal))
+                {
+                    explicitScreenFocusOwner = "system";
+                    SyncControlFocus();
+                }
                 actions.UpdatePausedMenu(update);
                 packScreen.Update();
                 if (actions.PlayTime.Goes && !running && watching)
@@ -1839,8 +1848,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // where they talked. The town's presentation moves on, and the ground around them stays resident.
             ProductStep talk = ProductStep.From(update.Facts);
             player.SetMenuContext(true);
-            player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "town");
+            player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, explicitScreenFocusOwner ?? "town");
             player.ConsumeNonWorldInput(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds), worldHeld: true);
+            SyncScreenStickProjection();
             town.Advance(update.Facts.HostElapsedSeconds);
             SyncTownTalkTarget();
             SyncTownPeoplePresence();
@@ -1857,7 +1867,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (packScreen.IsOpen) packScreen.Close();
             if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
             player.SetMenuContext(true);
-            player.SetControlFocus(ControlFocus.ExternalView, actions.Unified.Presses, "map");
+            player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, explicitScreenFocusOwner ?? "map");
+            player.ConsumeNonWorldInput(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds), worldHeld: true);
+            SyncScreenStickProjection();
             mapView?.Profile.Begin();
             ApplyRequestedMapStyle();
             if (worlds.Preparing)
@@ -1900,13 +1912,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (mapReady)
             {
                 awaitingWeatherReveal = false;
+                SyncControlFocus();
                 PublishWorld();
             }
             else
             {
                 player.SetMenuContext(true);
-                player.SetControlFocus(ControlFocus.Suspended, actions.Unified.Presses, "weather-reveal");
-                player.ClearInput();
+                player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "weather-reveal");
+                player.ConsumeNonWorldInput(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds), worldHeld: true);
+                SyncScreenStickProjection();
                 observerCamera.ClearInput();
                 player.HoldResidency();
                 // Destination camera stays active while covered so Engine settle() finishes and applies the new weather map (#12358 R12358-1).
@@ -1941,30 +1955,49 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 player.SetControlFocus(ControlFocus.ExternalView, actions.Unified.Presses, "observer");
                 player.ClearInput();
+                SyncScreenStickProjection();
                 player.HoldResidency();
                 observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
             }
-            else if (explicitScreenFocusOwner is not null)
+            else if (ResolveUnpausedScreenFocusOwner() is string screenOwner)
             {
-                player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, explicitScreenFocusOwner);
-                player.ConsumeNonWorldInput(
+                player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, screenOwner);
+                bool pauseRequested = player.ConsumeMenuControls(
                     update.Input,
                     (float)Math.Max(0d, update.Facts.HostElapsedSeconds),
                     worldHeld: simulationTime.Paused || update.Facts.AdmittedStepCount == 0);
+                SyncScreenStickProjection();
+                if (pauseRequested)
+                {
+                    SetPaused(true);
+                    return ProductUpdateResult.None;
+                }
                 player.HoldResidency();
             }
             else if (simulationTime.Paused)
             {
-                player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
+                if (player.Focus == ControlFocus.Screen)
+                    SyncControlFocus();
+                else
+                    player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
                 player.LookWhileWorldPaused(update);
+                SyncScreenStickProjection();
             }
             else
             {
                 if (worldThings.IsUseMenuOpen)
                     player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "use-menu");
+                else if (player.Focus == ControlFocus.Screen)
+                    SyncControlFocus();
                 else
                     player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
                 player.Update(update);
+                if (worldThings.IsUseMenuOpen && worldThings.PushScreenStick(player.ScreenStick))
+                {
+                    ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+                    ui.Publish();
+                }
+                SyncScreenStickProjection();
             }
         }
         walkingUpdates.Mark("player");
@@ -1977,6 +2010,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             System.Numerics.Vector2 sledAt = sled.Sled.Position;
             holdings.Provenance.UpdateSledPosition(new System.Numerics.Vector3(sledAt.X, (float)terrain.GroundAt(sledAt.X, sledAt.Y), sledAt.Y));
 
+            bool wasUseMenuOpen = worldThings.IsUseMenuOpen;
             if (worldThings.HandleUseInput(update.Input, out string? useOutcome))
             {
                 if (!string.IsNullOrEmpty(useOutcome))
@@ -1984,7 +2018,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 ui.PublishThingsPrompt(worldThings.CurrentPrompt);
                 ui.Publish();
             }
+            if (wasUseMenuOpen && !worldThings.IsUseMenuOpen)
+                SyncControlFocus();
+            bool wasPackOpen = packScreen.IsOpen;
             packScreen.HandleInput(update.Input);
+            if (wasPackOpen && !packScreen.IsOpen && string.Equals(explicitScreenFocusOwner, "pack", StringComparison.Ordinal))
+            {
+                explicitScreenFocusOwner = null;
+                SyncControlFocus();
+            }
             if (packScreen.IsOpen && worldThings.IsUseMenuOpen)
                 worldThings.CloseUseList();
             if (!simulationTime.Paused)

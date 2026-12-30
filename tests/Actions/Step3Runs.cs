@@ -289,14 +289,17 @@ internal static class Step3Runs
         harness.Update(InputEvents.PointerButton(PointerButton.Back, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Back, InputEdge.Released));
         Check.Equal(screenSeqBefore + 1, harness.Product.ProbeScreenOpenSequence, "assigned mouse-back opens Pack in gameplay (#12646 R12646-7)");
         Check.Equal("pack", harness.Product.ProbeScreenOpenTarget, "mouse-back targets Pack screen");
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
 
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button11, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button11, InputEdge.Released));
         Check.Equal(screenSeqBefore + 2, harness.Product.ProbeScreenOpenSequence, "assigned controller button-11 opens Pack in gameplay (#12646 R12646-7)");
         Check.Equal("pack", harness.Product.ProbeScreenOpenTarget, "controller button-11 targets Pack screen");
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
 
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Pressed), InputEvents.ControllerButton(ControllerButton.Button13, InputEdge.Released));
         Check.Equal(screenSeqBefore + 3, harness.Product.ProbeScreenOpenSequence, "assigned controller button-13 opens Journal in gameplay (#12646 R12646-7)");
         Check.Equal("journal", harness.Product.ProbeScreenOpenTarget, "controller button-13 targets Journal screen");
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
 
         // Clearing Pack's mouse & controller bindings stops them from opening Pack.
         harness.Call(p =>
@@ -338,6 +341,7 @@ internal static class Step3Runs
         Check.Equal(radialBefore, harness.Product.ProbeRadialOpenSequence, "old KeyX no longer opens radial after rebinding to KeyB (#12646)");
         harness.Update(InputEvents.Key(KeyboardControl.KeyB, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyB, InputEdge.Released));
         Check.Equal(radialBefore + 1, harness.Product.ProbeRadialOpenSequence, "rebound KeyB opens Command Radial immediately (#12646)");
+        harness.Update(InputEvents.WorldAction("""{"action":"menu-screen-focus","owner":""}"""));
 
         // 4. Prompt device follows the last active GAMEPLAY device — NOT menu focus or paused menu inputs!
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button0, InputEdge.Pressed),

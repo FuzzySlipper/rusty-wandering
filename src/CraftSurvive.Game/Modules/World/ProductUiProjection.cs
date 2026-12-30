@@ -77,6 +77,10 @@ internal static class ProductUiProjection
             AddNumber("radialOpenSequence", paused.RadialOpenSequence);
             AddNumber("screenOpenSequence", paused.ScreenOpenSequence);
             if (!string.IsNullOrEmpty(paused.ScreenOpenTarget)) AddText("screenOpenTarget", paused.ScreenOpenTarget);
+            AddNumber("screenStickOwned", paused.ScreenStickOwned ? 1 : 0);
+            AddNumber("screenStickX", paused.ScreenStickX);
+            AddNumber("screenStickY", paused.ScreenStickY);
+            if (!string.IsNullOrEmpty(paused.ScreenFocusOwner)) AddText("screenFocusOwner", paused.ScreenFocusOwner);
         }
 
         if (town is TownUiFacts visit)
