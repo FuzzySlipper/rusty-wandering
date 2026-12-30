@@ -705,7 +705,22 @@ SavedForm[] forms =
                     [new Gate("footbridge", 44.5)]),
             ],
             KnownClosedCrossings: ["footbridge"],
-            KnownClosedAreas: [101UL]),
+            KnownClosedAreas: [101UL],
+            PermanentRoads:
+            [
+                new SavedRoadDefinition(
+                    Name: "wayfarer-road:0",
+                    Place: "land",
+                    Points: [new Vector3(0f, 12f, 0f), new Vector3(450f, 14f, 0f)],
+                    Gates: [],
+                    Profile: new RoadProfile(
+                        "wayfarer-road:0",
+                        LegMode.Walk,
+                        RequiresBoat: false,
+                        RequiresUpstreamBoat: false,
+                        RequiresPortageBoat: false,
+                        Segments: [new RoadSegmentPace(0.0, 450.0, 10.0, LegMode.Walk)])),
+            ]),
         1,
         (left, right) => left.Clock.Now == right.Clock.Now
             && left.Clock.Played == right.Clock.Played
@@ -767,7 +782,11 @@ SavedForm[] forms =
             && left.SavedFieldRoads[0].Points.SequenceEqual(right.SavedFieldRoads[0].Points)
             && left.SavedFieldRoads[0].Gates.SequenceEqual(right.SavedFieldRoads[0].Gates)
             && left.SavedKnownClosedCrossings.SequenceEqual(right.SavedKnownClosedCrossings)
-            && left.SavedKnownClosedAreas.SequenceEqual(right.SavedKnownClosedAreas),
+            && left.SavedKnownClosedAreas.SequenceEqual(right.SavedKnownClosedAreas)
+            && left.SavedPermanentRoads.Count == right.SavedPermanentRoads.Count
+            && left.SavedPermanentRoads[0].Name == right.SavedPermanentRoads[0].Name
+            && left.SavedPermanentRoads[0].Points.SequenceEqual(right.SavedPermanentRoads[0].Points)
+            && left.SavedPermanentRoads[0].Profile.Segments.SequenceEqual(right.SavedPermanentRoads[0].Profile.Segments),
         seed => new RoadTravelCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerAirway, new PlayerAirwayCodec(identity),
         new PlayerAirwaySnapshot(
@@ -1672,6 +1691,30 @@ Check.That(Throws(() =>
     RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { KnownClosedAreas = [0UL] };
     roadCodec.Encode(in bad, w);
 }), "RoadTravelCodec refuses zero KnownClosedAreas id (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    SavedRoadDefinition revPerm = new(
+        "wayfarer-road:0:rev",
+        "land",
+        [new Vector3(0f, 0f, 0f), new Vector3(100f, 0f, 0f)],
+        [],
+        new RoadProfile("wayfarer-road:0:rev", LegMode.Walk, false, false, false, [new RoadSegmentPace(0d, 100d, 4d, LegMode.Walk)]));
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { PermanentRoads = [revPerm] };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses patrol reversal :rev inside PermanentRoads (#13245 R13245-2)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    SavedRoadDefinition perm = new(
+        "wayfarer-road:0",
+        "land",
+        [new Vector3(0f, 0f, 0f), new Vector3(100f, 0f, 0f)],
+        [],
+        new RoadProfile("wayfarer-road:0", LegMode.Walk, false, false, false, [new RoadSegmentPace(0d, 100d, 10d, LegMode.Walk)]));
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { PermanentRoads = [perm, perm] };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses duplicate PermanentRoads names (#13245 R13245-2)");
 
 return Check.Finish("SaveCore");
 

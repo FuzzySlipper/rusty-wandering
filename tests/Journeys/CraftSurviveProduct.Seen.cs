@@ -29,6 +29,12 @@ public sealed partial class CraftSurviveProduct
     internal TerrainWorld SeenTerrain => terrain;
     internal ExpeditionRoads? SeenRoads => expeditionRoads;
     internal void SetExpeditionRoadsForTest(ExpeditionRoads? roads) => expeditionRoads = roads;
+    internal void AdvanceWorldClockAndSaveRoads(double seconds)
+    {
+        conditions.Pass(seconds, save: true);
+        expeditionRoads?.SyncClockTo(conditions.Time.Seconds);
+        SaveJourney();
+    }
     internal PartyTravel? SeenPartyTravel => party;
     internal RustyWorlds.Roads.RoutePreview? SeenPlannedRoadPreview => plannedRoadPreview;
     internal bool SeenBoatWithParty => boatWithParty;

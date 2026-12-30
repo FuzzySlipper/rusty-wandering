@@ -1320,6 +1320,49 @@ internal static class RoadTravelChecks
             Check.That(washed.Sightings.Best("player", "wagon-wet").Goes is null, "washed-out tracks are never found");
             Check.Equal("No road sightings.", washed.PlayerSightingsSummary(), "washed-out trail produces no sightings");
         }
+
+        // 3. R13245-1: Shared Traces store containing gunshot, blast crater, spores, and missing-goods traces at the
+        //    same watched bend alongside actual tracks -> ONLY real "tracks" produce a trail sighting and warning!
+        (ExpeditionRoads filtered, _, _, _, _) = CreateHarness(new ExpeditionRoadsHooks(), startWorldSeconds: 500d);
+        using (filtered)
+        {
+            filtered.AllowNightMultiplier = false;
+            Road road = new("shared-trace-road", Land, [new(0, 0, 0), new(260, 0, 0)]);
+            filtered.RegisterRoad(road, new RoadProfile(road.Name, LegMode.Walk, false, false, false, [new(0, road.Length, 10d, LegMode.Walk)]));
+
+            // Bend 1 (x=80): gunshot only (no tracks) -> zero sightings, zero warnings!
+            Spot shotOnlySpot = new(Land, new Vector3(80f, 0f, 0f), 0f);
+            filtered.RoadTraces.Leaves("shot", 502d, shotOnlySpot, on: "flintlock-musket");
+            filtered.RoadTraces.Leaves("blast-crater", 502d, shotOnlySpot, on: "powder-keg");
+            filtered.WatchRoadTracks("shot-only-bend", shotOnlySpot, withinMetres: 15d);
+
+            // Bend 2 (x=180): gunshot + blast + spores + missing-goods + actual "tracks" at the EXACT same spot!
+            Spot mixedSpot = new(Land, new Vector3(180f, 0f, 0f), 0f);
+            filtered.RoadTraces.Leaves("shot", 504d, mixedSpot, on: "flintlock-pistol");
+            filtered.RoadTraces.Leaves("blast-crater", 504d, mixedSpot, on: "keg-blast");
+            filtered.RoadTraces.Leaves("spores", 504d, mixedSpot, on: "spore-vent");
+            filtered.RoadTraces.Leaves("missing-goods", 504d, mixedSpot, on: "stolen-crate");
+            filtered.LeaveRoadTrack("freight-cart", mixedSpot, at: 504d);
+            filtered.WatchRoadTracks("mixed-bend", mixedSpot, withinMetres: 15d);
+
+            Check.That(filtered.Travel.SetOut(road, RoadDirection.Forward, 10d) is null, "R13245-1: shared trace test sets out");
+            filtered.AdvanceTravel(30d);
+
+            Check.That(filtered.Sightings.Best("player", "freight-cart").Goes is { Kind: SightingKind.Trail },
+                "R13245-1: real road tracks at shared bend produce SightingKind.Trail");
+            foreach (string unrelated in new[] { "flintlock-musket", "flintlock-pistol", "powder-keg", "keg-blast", "spore-vent", "stolen-crate", "shot", "blast-crater", "spores", "missing-goods" })
+            {
+                Check.That(filtered.Sightings.Best("player", unrelated).Goes is null,
+                    $"R13245-1: unrelated shared trace '{unrelated}' must not produce a road track sighting");
+            }
+            Check.Equal(1, filtered.SightingEvents.Count(e => e.Kind == SightingEventKind.FoundTrace),
+                $"R13245-1: exactly one FoundTrace event emitted across shot-only + mixed bends (got {filtered.SightingEvents.Count(e => e.Kind == SightingEventKind.FoundTrace)})");
+            Check.Equal(1, filtered.SightingWarnings.Count,
+                $"R13245-1: only real tracks produce a player warning (got {filtered.SightingWarnings.Count})");
+            Check.That(filtered.SightingWarnings[0].Why.Contains("freight-cart", StringComparison.Ordinal)
+                && !filtered.SightingWarnings[0].Why.Contains("flintlock", StringComparison.Ordinal),
+                $"R13245-1: warning names only freight-cart tracks ({filtered.SightingWarnings[0].Why})");
+        }
     }
 
     /// <summary>

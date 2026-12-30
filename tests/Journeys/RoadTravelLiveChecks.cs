@@ -892,6 +892,69 @@ internal static class RoadTravelLiveChecks
         Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
             "#13245: stepped down after FieldRoad arrival");
 
+        // 2b. R13245-2: Let wayfarer:0 turn around onto wayfarer-road:0:rev while player stands off that road,
+        //     save and reload via CloseAndBegin -> permanent road network keeps canonical wayfarer-road:0 (10 m/s),
+        //     excludes :rev patrol reversals, and preserves identical road-join preview & price!
+        (Spot joinFrom, Spot joinTo, double previewAt, double beforeDuration, double beforeDistance, string[] beforeLegs, double beforeSpeed) = trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Road permanentTraderRoad = roads.PermanentNetwork!.Roads.Single(r => r.Name == "wayfarer-road:0");
+            Vector3 pStart = permanentTraderRoad.At(Math.Min(40d, permanentTraderRoad.Length * 0.15d)).Feet;
+            Vector3 pEnd = permanentTraderRoad.At(Math.Max(0d, permanentTraderRoad.Length - Math.Min(40d, permanentTraderRoad.Length * 0.15d))).Feet;
+            Spot from = new(Modules.Actors.GameActors.Land, pStart);
+            Spot to = new(Modules.Actors.GameActors.Land, pEnd);
+            double at = roads.Clock.Now;
+            RouteChoices choices = roads.PreviewFieldRoutes(TravelPoint.Field(from, layer: 0), TravelPoint.Field(to, layer: 0), startTime: at);
+            Check.That(choices.HasRoute && choices.Best is { Legs.Count: > 0 },
+                $"R13245-2: road-join preview succeeded before return patrol ({choices.WhyNot})");
+            RoutePreview best = choices.Best!;
+            Check.That(best.Legs.Any(l => l.Leg.Road.Name == "wayfarer-road:0"),
+                $"R13245-2: preview joins canonical wayfarer-road:0 before reload ({string.Join(",", best.Legs.Select(l => l.Leg.Road.Name))})");
+            double speed = roads.Profiles["wayfarer-road:0"].Segments[0].BaseSpeedMetresPerSecond;
+            return (from, to, at, best.Duration, best.Distance, best.Legs.Select(l => l.Leg.Road.Name).ToArray(), speed);
+        });
+
+        // Advance clock while player stands off-road until wayfarer:0 turns around onto wayfarer-road:0:rev, then save & reload.
+        trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Check.That(!roads.IsActive, "R13245-2: player is off-road before patrol turnaround");
+            Journey wayfarer = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            double remainingSeconds = ((wayfarer.Road.Length - wayfarer.At(roads.Clock.Now)) / wayfarer.Speed) + 15d;
+            game.AdvanceWorldClockAndSaveRoads(remainingSeconds);
+            Journey returning = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            Check.Equal("wayfarer-road:0:rev", returning.Road.Name,
+                $"R13245-2: wayfarer:0 reversed onto return patrol road ({returning.Road.Name})");
+            return true;
+        });
+
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+        trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey afterReturning = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            Check.Equal("wayfarer-road:0:rev", afterReturning.Road.Name,
+                $"R13245-2: returning patrol survived reload on :rev ({afterReturning.Road.Name})");
+            Check.That(roads.PermanentNetwork is not null
+                && roads.PermanentNetwork.Roads.Any(r => r.Name == "wayfarer-road:0")
+                && !roads.PermanentNetwork.Roads.Any(r => r.Name.EndsWith(ExpeditionRoads.PatrolReverseSuffix, StringComparison.Ordinal)),
+                $"R13245-2: PermanentNetwork keeps canonical wayfarer-road:0 and excludes :rev ({string.Join(",", roads.PermanentNetwork?.Roads.Select(r => r.Name) ?? [])})");
+            Check.Equal(beforeSpeed, roads.Profiles["wayfarer-road:0"].Segments[0].BaseSpeedMetresPerSecond,
+                "R13245-2: permanent wayfarer-road:0 keeps its 10 m/s cleared-road speed across reload");
+
+            RouteChoices afterChoices = roads.PreviewFieldRoutes(TravelPoint.Field(joinFrom, layer: 0), TravelPoint.Field(joinTo, layer: 0), startTime: previewAt);
+            Check.That(afterChoices.HasRoute && afterChoices.Best is { Legs.Count: > 0 },
+                $"R13245-2: road-join preview succeeded after reload ({afterChoices.WhyNot})");
+            RoutePreview bestAfter = afterChoices.Best!;
+            Check.That(bestAfter.Legs.Any(l => l.Leg.Road.Name == "wayfarer-road:0")
+                && !bestAfter.Legs.Any(l => l.Leg.Road.Name.EndsWith(ExpeditionRoads.PatrolReverseSuffix, StringComparison.Ordinal)),
+                $"R13245-2: post-reload preview still joins canonical wayfarer-road:0 ({string.Join(",", bestAfter.Legs.Select(l => l.Leg.Road.Name))})");
+            Check.That(Math.Abs(bestAfter.Duration - beforeDuration) < 1e-3 && Math.Abs(bestAfter.Distance - beforeDistance) < 1e-2,
+                $"R13245-2: post-reload road-join price and distance match before reload (dur {bestAfter.Duration:F3} vs {beforeDuration:F3}, dist {bestAfter.Distance:F2} vs {beforeDistance:F2}, beforeLegs=[{string.Join(",", beforeLegs)}], afterLegs=[{string.Join(",", bestAfter.Legs.Select(l => l.Leg.Road.Name))}])");
+            return true;
+        });
+
         // 3. Live spotting -> loss of sight behind cover -> reload -> frozen LastSeen & dated dispatch & road tracks persist without leaking live position!
         (Vector2 approachFrom, Vector2 approachTo, string traderName, Spot bendTrackSpot) = trip.Ask(game =>
         {
@@ -907,10 +970,12 @@ internal static class RoadTravelLiveChecks
         Check.That(trip.Ask(game => game.TeleportTo(approachFrom.X, approachFrom.Y)), "#13245: player moved onto wayfarer road for sightings check");
         Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "#13245: player grounded on wayfarer road");
 
-        // Drop road tracks ahead on the road AND deliver a dated scout dispatch about raiders:0!
+        // Drop road tracks AND an unrelated gunshot trace in the shared Traces store at the same watched bend (R13245-1),
+        // plus deliver a dated scout dispatch about raiders:0!
         trip.Ask(game =>
         {
             ExpeditionRoads roads = game.SeenRoads!;
+            roads.RoadTraces.Leaves(Modules.Noticing.WanderingNoticingIds.TraceShot, Math.Max(0d, roads.Clock.Now - 5d), bendTrackSpot, on: "flintlock-pistol");
             roads.LeaveRoadTrack("lost-caravan", bendTrackSpot, at: Math.Max(0d, roads.Clock.Now - 20d));
             roads.WatchRoadTracks("live-bend-tracks", bendTrackSpot, withinMetres: 24d);
             Spot pastRaider = new("land", new Vector3(300f, 0f, -200f), MathF.PI * 0.5f);
@@ -954,6 +1019,9 @@ internal static class RoadTravelLiveChecks
             $"#13245: frozen LastSeen persisted in shared Knowledge across reload ({afterReload})");
         Check.That(afterReload.Contains("Found tracks of lost-caravan", StringComparison.Ordinal),
             $"#13245: discovered road tracks persisted in shared Knowledge across reload ({afterReload})");
+        Check.That(!afterReload.Contains("flintlock-pistol", StringComparison.Ordinal)
+            && trip.Game.SeenRoads!.Sightings.Best("player", "flintlock-pistol").Goes is null,
+            $"R13245-1: gunshot trace at watched bend never became a road-track sighting or warning ({afterReload})");
         Check.That(afterReload.Contains("Old report from scout", StringComparison.Ordinal) && afterReload.Contains("Road raiders", StringComparison.Ordinal),
             $"#13245: dated dispatch persisted in shared Knowledge across reload ({afterReload})");
         Check.That(trip.Game.SeenRoads!.Sightings.Best("player", traderName).Goes!.EventAt <= spotEventAt + 2.5d,

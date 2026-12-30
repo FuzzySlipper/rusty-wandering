@@ -139,14 +139,13 @@ public sealed partial class CraftSurviveProduct
 
         if (saved is not null)
         {
-            if (!worlds.Current.Map.Scale.Continental && saved.Roads.Count > 0)
+            if (!worlds.Current.Map.Scale.Continental && saved.SavedPermanentRoads.Count > 0)
             {
                 List<Road> restoredPermanent = [];
                 Dictionary<string, RoadProfile> restoredProfiles = new(StringComparer.Ordinal);
-                foreach (SavedRoadDefinition def in saved.Roads)
+                foreach (SavedRoadDefinition def in saved.SavedPermanentRoads)
                 {
-                    if (!def.Name.StartsWith("wayfarer-road:", StringComparison.Ordinal)
-                        && !def.Name.StartsWith("raider-road:", StringComparison.Ordinal))
+                    if (def.Name.EndsWith(ExpeditionRoads.PatrolReverseSuffix, StringComparison.Ordinal))
                         continue;
                     Road road = def.ToRoad();
                     restoredPermanent.Add(road);

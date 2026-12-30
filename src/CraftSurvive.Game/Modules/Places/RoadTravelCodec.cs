@@ -130,6 +130,11 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             w.Write(closedAreas.Count);
             foreach (ulong areaId in closedAreas)
                 w.Write(areaId);
+
+            IReadOnlyList<SavedRoadDefinition> permanentRoads = state.SavedPermanentRoads;
+            w.Write(permanentRoads.Count);
+            foreach (SavedRoadDefinition road in permanentRoads)
+                WriteRoadDefinition(w, road);
         }
 
         byte[] raw = payload.ToArray();
@@ -214,13 +219,18 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         for (int i = 0; i < closedAreaCount; i++)
             closedAreas.Add(ReadUInt64(body, ref offset, "closed area"));
 
+        int permanentRoadCount = ReadCount(body, ref offset, MaxRoads, "permanentRoads");
+        List<SavedRoadDefinition> permanentRoads = new(permanentRoadCount);
+        for (int i = 0; i < permanentRoadCount; i++)
+            permanentRoads.Add(ReadRoadDefinition(body, ref offset));
+
         if (offset != body.Length)
             throw new InvalidOperationException($"{Key.Key} has {body.Length - offset} trailing bytes.");
 
         RoadTravelSaveSnapshot snapshot = new(
             clock, travel, ranges, meeting, journeys, roads, closedGates,
             fatigue, afloat, sledWithParty, walkLoad, refinedLegs, boatWithParty, watches,
-            sightingStates, sightingWatches, traceWatches, fieldRoads, closedCrossings, closedAreas);
+            sightingStates, sightingWatches, traceWatches, fieldRoads, closedCrossings, closedAreas, permanentRoads);
         Validate(snapshot);
         return snapshot;
     }
@@ -238,6 +248,7 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         if (state.RefinedLegs < 0)
             throw new InvalidOperationException($"{Key.Key} holds negative refinedLegs {state.RefinedLegs}.");
         if (state.Ranges.Count > MaxRanges || state.Journeys.Count > MaxJourneys || state.Roads.Count > MaxRoads
+            || state.SavedPermanentRoads.Count > MaxRoads
             || state.KnownClosedGates.Count > MaxClosedGates || state.SavedWatches.Count > MaxRanges
             || state.SavedSightingStates.Count > MaxSightingWatches || state.SavedSightingWatches.Count > MaxSightingWatches
             || state.SavedTraceWatches.Count > MaxTraceWatches || state.SavedFieldRoads.Count > MaxFieldRoads
@@ -246,27 +257,8 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         if (state.Meeting is not null && state.Travel is null)
             throw new InvalidOperationException($"{Key.Key} cannot save an open MeetingOffer without an active TravelState.");
 
-        HashSet<string> roadNames = new(StringComparer.Ordinal);
-        foreach (SavedRoadDefinition road in state.Roads)
-        {
-            if (string.IsNullOrWhiteSpace(road.Name) || string.IsNullOrWhiteSpace(road.Place) || road.Points.Count < 2 || road.Points.Count > MaxPointsPerRoad)
-                throw new InvalidOperationException($"{Key.Key} holds an invalid SavedRoadDefinition.");
-            if (!roadNames.Add(road.Name))
-                throw new InvalidOperationException($"{Key.Key} duplicates road '{road.Name}'.");
-            if (road.Gates.Count > MaxGatesPerRoad)
-                throw new InvalidOperationException($"{Key.Key} exceeds gate bounds on '{road.Name}'.");
-            if (road.Profile is null || !Enum.IsDefined(road.Profile.PrimaryMode) || road.Profile.Segments.Count == 0 || road.Profile.Segments.Count > MaxSegmentsPerProfile)
-                throw new InvalidOperationException($"{Key.Key} holds an invalid RoadProfile for '{road.Name}'.");
-            if (!double.IsFinite(road.Profile.LaunchEntryHours) || road.Profile.LaunchEntryHours < 0d || road.Profile.RefinedLegs < 0)
-                throw new InvalidOperationException($"{Key.Key} holds invalid profile metadata for '{road.Name}'.");
-            foreach (RoadSegmentPace seg in road.Profile.Segments)
-            {
-                if (!Enum.IsDefined(seg.Mode) || !double.IsFinite(seg.StartMetres) || !double.IsFinite(seg.EndMetres)
-                    || seg.StartMetres < 0d || seg.EndMetres < seg.StartMetres
-                    || !double.IsFinite(seg.BaseSpeedMetresPerSecond) || !(seg.BaseSpeedMetresPerSecond > 0d))
-                    throw new InvalidOperationException($"{Key.Key} holds an invalid RoadSegmentPace for '{road.Name}'.");
-            }
-        }
+        ValidateRoadDefinitions(state.Roads, disallowPatrolReversal: false);
+        ValidateRoadDefinitions(state.SavedPermanentRoads, disallowPatrolReversal: true);
 
         if (state.Travel is WorldsTravelState t)
         {
@@ -403,6 +395,34 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         {
             if (areaId == 0)
                 throw new InvalidOperationException($"{Key.Key} holds an invalid zero closed area id.");
+        }
+    }
+
+    private static void ValidateRoadDefinitions(IReadOnlyList<SavedRoadDefinition> roads, bool disallowPatrolReversal)
+    {
+        HashSet<string> roadNames = new(StringComparer.Ordinal);
+        foreach (SavedRoadDefinition road in roads)
+        {
+            if (road is null || string.IsNullOrWhiteSpace(road.Name) || string.IsNullOrWhiteSpace(road.Place)
+                || road.Points.Count < 2 || road.Points.Count > MaxPointsPerRoad)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SavedRoadDefinition.");
+            if (disallowPatrolReversal && road.Name.EndsWith(SavedRoadDefinition.PatrolReverseSuffix, StringComparison.Ordinal))
+                throw new InvalidOperationException($"{Key.Key} cannot store patrol reversal '{road.Name}' as a permanent road.");
+            if (!roadNames.Add(road.Name))
+                throw new InvalidOperationException($"{Key.Key} duplicates road '{road.Name}'.");
+            if (road.Gates.Count > MaxGatesPerRoad)
+                throw new InvalidOperationException($"{Key.Key} exceeds gate bounds on '{road.Name}'.");
+            if (road.Profile is null || !Enum.IsDefined(road.Profile.PrimaryMode) || road.Profile.Segments.Count == 0 || road.Profile.Segments.Count > MaxSegmentsPerProfile)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid RoadProfile for '{road.Name}'.");
+            if (!double.IsFinite(road.Profile.LaunchEntryHours) || road.Profile.LaunchEntryHours < 0d || road.Profile.RefinedLegs < 0)
+                throw new InvalidOperationException($"{Key.Key} holds invalid profile metadata for '{road.Name}'.");
+            foreach (RoadSegmentPace seg in road.Profile.Segments)
+            {
+                if (!Enum.IsDefined(seg.Mode) || !double.IsFinite(seg.StartMetres) || !double.IsFinite(seg.EndMetres)
+                    || seg.StartMetres < 0d || seg.EndMetres < seg.StartMetres
+                    || !double.IsFinite(seg.BaseSpeedMetresPerSecond) || !(seg.BaseSpeedMetresPerSecond > 0d))
+                    throw new InvalidOperationException($"{Key.Key} holds an invalid RoadSegmentPace for '{road.Name}'.");
+            }
         }
     }
 

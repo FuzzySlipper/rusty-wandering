@@ -164,6 +164,9 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     /// <summary>Default hysteresis exit distance for road contact watches.</summary>
     internal const double DefaultContactExitRangeMetres = 36d;
 
+    /// <summary>Suffix appended to temporary reversed road copies generated for returning patrolling journeys (#13245 R13245-2).</summary>
+    internal const string PatrolReverseSuffix = SavedRoadDefinition.PatrolReverseSuffix;
+
     /// <summary>Default sighting watch distance for spotting road travellers ahead.</summary>
     internal const double DefaultSightingRangeMetres = RoadSightingRules.DefaultSightingRangeMetres;
 
@@ -211,6 +214,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     private FieldNetwork? fieldNetwork;
     private IOpenGround? openGround;
     private RoadNetwork? permanentNetwork;
+    private readonly Dictionary<string, RoadProfile> permanentProfiles = new(StringComparer.Ordinal);
     private bool disposed;
 
     private sealed class LandingPreparation
@@ -848,16 +852,34 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         fieldNetwork?.Dispose();
         openGround = ground;
         permanentNetwork = permanentRoads;
+        this.permanentProfiles.Clear();
         if (permanentRoads is not null)
         {
             Network ??= permanentRoads;
             foreach (Road road in permanentRoads.Roads)
+            {
+                if (road.Name.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal))
+                    throw new ArgumentException($"Permanent road network cannot contain patrol reversal '{road.Name}'.", nameof(permanentRoads));
                 roadsByName[road.Name] = road;
+                if (permanentProfiles is not null && permanentProfiles.TryGetValue(road.Name, out RoadProfile? supplied))
+                {
+                    this.permanentProfiles[road.Name] = supplied;
+                    profiles[road.Name] = supplied;
+                }
+                else if (profiles.TryGetValue(road.Name, out RoadProfile? existing))
+                {
+                    this.permanentProfiles[road.Name] = existing;
+                }
+            }
         }
         if (permanentProfiles is not null)
         {
             foreach ((string name, RoadProfile profile) in permanentProfiles)
+            {
+                if (name.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal)) continue;
+                this.permanentProfiles[name] = profile;
                 profiles[name] = profile;
+            }
         }
         fieldNetwork = new FieldNetwork(spatial, ground, permanentRoads);
     }
@@ -1332,6 +1354,23 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             .. registeredTraceWatches.Values.OrderBy(tw => tw.WatchId, StringComparer.Ordinal),
         ];
 
+        List<SavedRoadDefinition> savedPermanentRoads = [];
+        if (permanentNetwork is not null)
+        {
+            foreach (Road permanentRoad in permanentNetwork.Roads.OrderBy(r => r.Name, StringComparer.Ordinal))
+            {
+                if (permanentRoad.Name.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal))
+                    continue;
+                RoadProfile profile = permanentProfiles.TryGetValue(permanentRoad.Name, out RoadProfile? pp)
+                    ? pp
+                    : profiles.TryGetValue(permanentRoad.Name, out RoadProfile? p)
+                        ? p
+                        : new RoadProfile(permanentRoad.Name, LegMode.Walk, false, false, false,
+                            [new RoadSegmentPace(0d, permanentRoad.Length, TravelConditionModel.OpenGroundSpeedMetresPerSecond, LegMode.Walk)]);
+                savedPermanentRoads.Add(SavedRoadDefinition.FromRoad(permanentRoad, profile));
+            }
+        }
+
         // Persist committedFatigue so mid-slice uncommitted fatigue is recomputed cleanly from TravelState on reload without double-charging.
         return new RoadTravelSaveSnapshot(
             Clock: Clock.Read(),
@@ -1353,7 +1392,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             TraceWatches: savedTraceWatches,
             FieldRoads: fieldRoads,
             KnownClosedCrossings: [.. Knowledge.KnownClosedCrossings.OrderBy(c => c, StringComparer.Ordinal)],
-            KnownClosedAreas: [.. Knowledge.KnownClosedAreas.OrderBy(a => a)]);
+            KnownClosedAreas: [.. Knowledge.KnownClosedAreas.OrderBy(a => a)],
+            PermanentRoads: savedPermanentRoads);
     }
 
     private IReadOnlyList<FieldRoadState> CaptureActiveFieldRoads()
@@ -1390,13 +1430,27 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         if (permanentNetwork is not null)
         {
             foreach (Road permanentRoad in permanentNetwork.Roads)
+            {
                 roadsByName[permanentRoad.Name] = permanentRoad;
+                if (permanentProfiles.TryGetValue(permanentRoad.Name, out RoadProfile? permProfile))
+                    profiles[permanentRoad.Name] = permProfile;
+            }
+        }
+        foreach (SavedRoadDefinition def in saved.SavedPermanentRoads)
+        {
+            if (def.Name.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal))
+                continue;
+            Road road = roadsByName.TryGetValue(def.Name, out Road? existingPermanent) ? existingPermanent : def.ToRoad();
+            roadsByName[road.Name] = road;
+            permanentProfiles[road.Name] = def.Profile;
+            profiles[road.Name] = def.Profile;
         }
         foreach (SavedRoadDefinition def in saved.Roads)
         {
             Road road = roadsByName.TryGetValue(def.Name, out Road? existingPermanent) ? existingPermanent : def.ToRoad();
             roadsByName[road.Name] = road;
-            profiles[road.Name] = def.Profile;
+            if (!permanentProfiles.ContainsKey(road.Name))
+                profiles[road.Name] = def.Profile;
         }
 
         Func<string, Road> fieldLookup = FieldRoadState.Lookup(permanentNetwork, saved.SavedFieldRoads);
@@ -1820,6 +1874,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
     Account? ISightingRules.OnTrace(string observer, Trace trace, float left, double moment)
     {
+        if (!string.Equals(trace.What, RoadSightingRules.TraceTracksKind, StringComparison.Ordinal))
+            return null;
         if (left < RoadSightingRules.MinTraceFoundStrength) return null;
         string matter = !string.IsNullOrWhiteSpace(trace.On) ? trace.On : trace.What;
         return new Account(matter, RoadSightingRules.TracksWhat)
@@ -1995,10 +2051,9 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             && ledger.FateIfKnown(journey.People[0]) is Fate.Alive or Fate.Down
             && !Journeys.TryGet(journey.Name, out _))
         {
-            const string ReverseSuffix = ":rev";
-            string revName = journey.Road.Name.EndsWith(ReverseSuffix, StringComparison.Ordinal)
-                ? journey.Road.Name[..^ReverseSuffix.Length]
-                : journey.Road.Name + ReverseSuffix;
+            string revName = journey.Road.Name.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal)
+                ? journey.Road.Name[..^PatrolReverseSuffix.Length]
+                : journey.Road.Name + PatrolReverseSuffix;
             if (!roadsByName.TryGetValue(revName, out Road? revRoad))
             {
                 revRoad = new Road(revName, journey.Road.Place, journey.Road.Points.Reverse());

@@ -92,6 +92,9 @@ internal sealed record SavedRoadDefinition(
     IReadOnlyList<SavedRoadGate> Gates,
     RoadProfile Profile)
 {
+    /// <summary>Suffix appended to temporary reversed road copies generated for returning patrolling journeys (#13245 R13245-2).</summary>
+    internal const string PatrolReverseSuffix = ":rev";
+
     /// <summary>Reconstructs the immutable <see cref="Road"/> from this saved definition.</summary>
     internal Road ToRoad() => new(Name, Place, Points, Gates.Select(g => new Gate(g.Name, g.Metres)));
 
@@ -185,7 +188,8 @@ internal sealed record RoadTravelSaveSnapshot(
     IReadOnlyList<SavedTraceWatch>? TraceWatches = null,
     IReadOnlyList<FieldRoadState>? FieldRoads = null,
     IReadOnlyList<string>? KnownClosedCrossings = null,
-    IReadOnlyList<ulong>? KnownClosedAreas = null)
+    IReadOnlyList<ulong>? KnownClosedAreas = null,
+    IReadOnlyList<SavedRoadDefinition>? PermanentRoads = null)
 {
     internal IReadOnlyList<SavedRangeWatch> SavedWatches => Watches ?? [];
     internal IReadOnlyList<SightingWatchState> SavedSightingStates => SightingStates ?? [];
@@ -194,6 +198,7 @@ internal sealed record RoadTravelSaveSnapshot(
     internal IReadOnlyList<FieldRoadState> SavedFieldRoads => FieldRoads ?? [];
     internal IReadOnlyList<string> SavedKnownClosedCrossings => KnownClosedCrossings ?? [];
     internal IReadOnlyList<ulong> SavedKnownClosedAreas => KnownClosedAreas ?? [];
+    internal IReadOnlyList<SavedRoadDefinition> SavedPermanentRoads => PermanentRoads ?? [];
 
     internal static RoadTravelSaveSnapshot Empty { get; } = new(
         Clock: new ClockState(0d),
@@ -215,5 +220,6 @@ internal sealed record RoadTravelSaveSnapshot(
         TraceWatches: [],
         FieldRoads: [],
         KnownClosedCrossings: [],
-        KnownClosedAreas: []);
+        KnownClosedAreas: [],
+        PermanentRoads: []);
 }
