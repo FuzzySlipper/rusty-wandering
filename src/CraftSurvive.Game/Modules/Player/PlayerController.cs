@@ -86,6 +86,7 @@ internal sealed partial class PlayerController : IDisposable
     private string currentPlace = PlayerRecovery.OverworldPlace;
     private ulong separateSpaceSerial;
     private bool lastSprintSwitched;
+    private bool seizedSprintSwitched;
     private LookState look = StartingLook;
     private PlayerWorldPosition playerGlobal;
     private PlayerWorldPosition spawn;
@@ -511,6 +512,7 @@ internal sealed partial class PlayerController : IDisposable
 
         lastMoveStep = default;
         lastRecoveryResult = null;
+        seizedSprintSwitched = false;
         climbHeld = false;
         camera.Create(EyePosition(), look, updateCount);
         terrain.SynchronizeAround(playerGlobal.FloorVoxel());
@@ -753,6 +755,7 @@ internal sealed partial class PlayerController : IDisposable
         impulseHeld = false;
         letGoPending = false;
         onFoot.ReleaseInput();
+        seizedSprintSwitched = false;
         OnInputCleared?.Invoke();
 
         double hostSeconds = update.Facts.HostElapsedSeconds;
@@ -988,7 +991,7 @@ internal sealed partial class PlayerController : IDisposable
         pendingCombatImpulse += new Vector3(velocityDelta.X, 0f, velocityDelta.Z);
     }
 
-    /// <summary>Queues a one-step planar shove in metres (such as from <see cref="Doing.Goes"/>), swept once and never fed into the next step (#13193).</summary>
+    /// <summary>Queues a one-step planar shove in metres (such as from <see cref="RustyWorlds.Actors.Doing.Goes"/>), swept once and never fed into the next step (#13193).</summary>
     internal void ApplyShove(Vector3 displacementMetres)
     {
         Vector3 planar = new(displacementMetres.X, 0f, displacementMetres.Z);
@@ -996,13 +999,6 @@ internal sealed partial class PlayerController : IDisposable
         {
             pendingMoveShove += planar;
         }
-    }
-
-    /// <summary>Drains a <see cref="Doing.Goes"/> shove into <see cref="ApplyShove"/> (#13193).</summary>
-    internal void ApplyDoingShove(Doing doing)
-    {
-        ArgumentNullException.ThrowIfNull(doing);
-        ApplyShove(doing.Goes());
     }
 
     /// <summary>Invokes world Use (<c>KeyE</c> / controller <c>X</c>) immediately as a single tap (for words commands and tests).</summary>
@@ -1407,6 +1403,7 @@ internal sealed partial class PlayerController : IDisposable
     {
         input.Reset();
         onFoot.ReleaseInput();
+        seizedSprintSwitched = false;
         lastMoveStep = default;
         OnInputCleared?.Invoke();
     }
@@ -1419,6 +1416,7 @@ internal sealed partial class PlayerController : IDisposable
         playerLocal = playerGlobal.ToLocal(origin);
         motion = PlayerBody.AtRest(playerLocal);
         onFoot.Place(CharacterStance.Standing);
+        seizedSprintSwitched = false;
         recovery.Invalidate();
         lastMoveStep = default;
         lastRecoveryResult = null;
@@ -1482,7 +1480,7 @@ internal sealed partial class PlayerController : IDisposable
         entityWorld.Dispose();
     }
 
-    /// <summary>Feeds crouch and sprint hold-vs-switch controls into shared <see cref="OnFoot"/> (#13193).</summary>
+    /// <summary>Feeds crouch and sprint hold-vs-switch controls into shared <see cref="OnFoot"/> and seized-struggle state (#13193).</summary>
     private void SyncOnFootInput(ReadOnlySpan<ProductInputEvent> rawEvents)
     {
         for (int i = 0; i < rawEvents.Length; i++)
@@ -1490,8 +1488,15 @@ internal sealed partial class PlayerController : IDisposable
             if (rawEvents[i].Kind == InputEventKind.Clear)
             {
                 onFoot.ReleaseInput();
+                seizedSprintSwitched = false;
                 break;
             }
+        }
+
+        bool seized = Hazards.SeizedBy is not null;
+        if (!seized)
+        {
+            seizedSprintSwitched = false;
         }
 
         bool crouchSwitched = input.Controls.IsSwitched(WanderingControls.Crouch);
@@ -1502,12 +1507,21 @@ internal sealed partial class PlayerController : IDisposable
                 if (ev.Action == WanderingControls.Crouch && ev.Edge == Rusty.Engine.Input.ActionEdge.Pressed)
                 {
                     onFoot.ToggleCrouch();
+                    if (seized && onFoot.WantsCrouch && !PlayerMovement.Tuning.CanSprintCrouched)
+                    {
+                        seizedSprintSwitched = false;
+                    }
                 }
             }
         }
         else
         {
-            onFoot.Crouch(input.Controls.Held(WanderingControls.Crouch), fromHold: true);
+            bool crouchHeld = input.Controls.Held(WanderingControls.Crouch);
+            onFoot.Crouch(crouchHeld, fromHold: true);
+            if (seized && input.Controls.Pressed(WanderingControls.Crouch) && !PlayerMovement.Tuning.CanSprintCrouched)
+            {
+                seizedSprintSwitched = false;
+            }
         }
 
         bool sprintSwitched = input.Controls.IsSwitched(WanderingControls.Sprint);
@@ -1516,18 +1530,27 @@ internal sealed partial class PlayerController : IDisposable
             if (!lastSprintSwitched)
             {
                 onFoot.Sprint(false);
+                seizedSprintSwitched = false;
             }
 
             foreach (Rusty.Engine.Input.ActionEvent ev in input.Happened)
             {
                 if (ev.Action == WanderingControls.Sprint && ev.Edge == Rusty.Engine.Input.ActionEdge.Pressed)
                 {
-                    onFoot.ToggleSprint();
+                    if (seized)
+                    {
+                        seizedSprintSwitched = !seizedSprintSwitched;
+                    }
+                    else
+                    {
+                        onFoot.ToggleSprint();
+                    }
                 }
             }
         }
         else
         {
+            seizedSprintSwitched = false;
             onFoot.Sprint(input.Controls.Held(WanderingControls.Sprint));
         }
 
@@ -1598,6 +1621,13 @@ internal sealed partial class PlayerController : IDisposable
                 onFoot.DropSprint();
             }
 
+            if (Hazards.SeizedBy is null
+                || !Stamina.CanSprint
+                || (seizedSprintSwitched && frame.PlanarIntent == Vector2.Zero && !input.Controls.Pressed(WanderingControls.Sprint)))
+            {
+                seizedSprintSwitched = false;
+            }
+
             Vector3 impulse = Vector3.Zero;
             if (!consumedUpdateImpulse)
             {
@@ -1666,11 +1696,16 @@ internal sealed partial class PlayerController : IDisposable
             Stamina.Tick(
                 climbHeld ? PlayerStamina.OnFace(frame.PlanarIntent.Y) : motion.Grounded || motion.Wedged ? PlayerExertion.Resting : PlayerExertion.Airborne,
                 PlayerConstants.ControllerStepSeconds, climbsNaturalRock && climb.LastFace is ClimbFace held ? held.Grip : 1f);
+            bool struggleSprint = (onFoot.SprintOn || seizedSprintSwitched) && frame.PlanarIntent != Vector2.Zero;
             Hazards.Step(
                 PlayerConstants.ControllerStepSeconds,
-                (onFoot.SprintOn || frame.SprintRequested) && frame.PlanarIntent != Vector2.Zero,
+                struggleSprint,
                 water.LastCheck.InWater,
                 Stamina);
+            if (Hazards.SeizedBy is null || !Stamina.CanSprint)
+            {
+                seizedSprintSwitched = false;
+            }
             WorldOriginReadout origin = engine.WorldOrigin.Read(new WorldOriginReadRequest(Session));
             playerGlobal = PlayerWorldPosition.FromLocal(origin, playerLocal);
 
@@ -1682,6 +1717,8 @@ internal sealed partial class PlayerController : IDisposable
 
             controllerStepAccumulator -= PlayerConstants.ControllerStepSeconds;
         }
+
+        input.SyncSwitchedSprint(onFoot.SprintSwitched || seizedSprintSwitched);
     }
 
     /// <summary>Raises what the body did in one controller step that can be heard, from before the step, its receipt, and <see cref="OnFoot"/>'s deliberate steps.</summary>

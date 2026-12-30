@@ -11,7 +11,7 @@ using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
-/// <summary>Outcome of advancing <see cref="WanderingFighting"/> by one simulation step (#13109, #13194).</summary>
+/// <summary>Outcome of advancing <see cref="WanderingFighting"/> by one simulation step (#13109, #13193, #13194).</summary>
 internal readonly record struct FightingStepOutcome(
     bool ActiveWindow,
     bool HitPeak,
@@ -20,7 +20,8 @@ internal readonly record struct FightingStepOutcome(
     bool GuardBroke,
     HeldStep Held = default,
     WeaponDefinition? ActiveWindowWeapon = null,
-    bool ActiveWindowStrikesOwned = false);
+    bool ActiveWindowStrikesOwned = false,
+    Vector3 PlayerShove = default);
 
 /// <summary>Inputs for resolving a player melee swing or <c>#12145</c> physical ballistic impact on the shared 9-step road.</summary>
 internal readonly record struct PlayerHitRequest(
@@ -301,7 +302,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private bool guardPressed;
     private float guardBreath = MaxGuardBreath;
     private int lastEquippedGuardBonus;
-    private Vector3 pendingPlayerKnockbackImpulse;
 
     /// <summary>
     /// Creates a <see cref="WanderingFighting"/> owner. Supplying <paramref name="ledger"/>, <paramref name="getRoster"/>,
@@ -711,7 +711,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         hands.EndWork(RustyWorlds.Actors.Hands.Right);
         hands.EndWork(RustyWorlds.Actors.Hands.Left);
         activeSwingWeapon = ShownWeapon;
-        pendingPlayerKnockbackImpulse = Vector3.Zero;
         if (clearTrackedActors)
         {
             ClearTrackedActors();
@@ -1128,7 +1127,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
 
         pendingStrikePlans.Clear();
         pendingBlastPlans.Clear();
-        pendingPlayerKnockbackImpulse = Vector3.Zero;
         struckActorsThisSwing = 0;
         pendingActorDoings.Clear();
         pendingActorUnderWay.Clear();
@@ -1550,28 +1548,39 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             hitAnyThisSwing = false;
         }
 
-        // 2. Advance live Strikes (single clock for roster actors AND StrikeLog, R13109-1 & R13109-3).
+        // 2. Advance live Strikes (single clock for roster actors AND StrikeLog, R13109-1 & R13109-3) and collect player Doing.Goes() shove (#13193).
+        Vector3 playerShove = Vector3.Zero;
         DoingIs beforePhase = ActivePlayerDoing.Is;
         bool wasStrikesOwned = strikesOwnsActiveSwing;
         if (strikes is not null)
         {
+            if (TryGetPlayerRosterDoing(out Doing rosterBeforeStep))
+                playerShove += rosterBeforeStep.Goes();
             if (strikesOwnsActiveSwing && playerId is ActorId pid && !activeSwingTarget.HasValue)
                 strikes.Aim(pid, activeSwingAim);
             strikes.Step(deltaSeconds);
+            if (TryGetPlayerRosterDoing(out Doing rosterAfterStep))
+                playerShove += rosterAfterStep.Goes();
         }
         else
         {
             log.Step(deltaSeconds);
-            // When bound to a Roster without Barriers/Strikes (e.g. headless Creatures Arena), advance non-player
-            // awake roster actors' Doing states so staggers, flinches, and pushes expire cleanly on time.
-            if (getRoster?.Invoke() is Roster rosterWithoutStrikes)
+            // When bound to a Roster without Barriers/Strikes (e.g. headless Creatures Arena), advance awake
+            // roster actors' Doing states so staggers, flinches, and pushes expire cleanly on time and forward player shoves.
+            if (getBarriers is null && getRoster?.Invoke() is Roster rosterWithoutStrikes)
             {
                 foreach (ActorId who in rosterWithoutStrikes.Awake)
                 {
-                    if (who == playerId) continue;
-                    if (rosterWithoutStrikes.TryGet(who, out Actor? actor) && actor.TryGet(out Doing? actorDoing))
-                        StepStandaloneDoing(actorDoing, deltaSeconds);
+                    if (!rosterWithoutStrikes.TryGet(who, out Actor? actor) || !actor.TryGet(out Doing? actorDoing))
+                        continue;
+                    Vector3 actorShove = StepStandaloneDoing(actorDoing, deltaSeconds);
+                    if (who == playerId)
+                        playerShove += actorShove;
                 }
+            }
+            else if (TryGetPlayerRosterDoing(out Doing pendingRosterPlayerDoing))
+            {
+                playerShove += pendingRosterPlayerDoing.Goes();
             }
         }
 
@@ -1594,17 +1603,21 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
                 activeSwingIsThrow = false;
                 pendingStrikePlans.Clear();
             }
+
+            // Finish draining any push that landed on standaloneDoing while firing right before a roster swing.
+            playerShove += StepStandaloneDoing(standaloneDoing, deltaSeconds);
         }
         else
         {
             // Standalone cadence (firearm recoil/shot cooldown or unbound unit tests).
+            playerShove += standaloneDoing.Goes();
             activeWindow = standaloneDoing.Is == DoingIs.Strike;
             float left = deltaSeconds;
             for (int iter = 0; iter < 8 && (left > 0f || (standaloneDoing.Is == DoingIs.Committed && standaloneDoing.Until <= 0f)); iter++)
             {
                 float prevLeft = left;
                 DoingStep step = standaloneDoing.Step(left);
-                _ = standaloneDoing.Goes();
+                playerShove += standaloneDoing.Goes();
                 if (standaloneDoing.Is == DoingIs.Strike)
                     activeWindow = true;
                 if (step.Hits)
@@ -1620,45 +1633,45 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             }
         }
 
-        Vector3 playerPush = pendingPlayerKnockbackImpulse;
-        pendingPlayerKnockbackImpulse = Vector3.Zero;
-
         // 3. Step standalone / unbound-actor Doing states (unbound mode only; roster actors are stepped above or by Strikes).
         if (unboundActorDoings.Count > 0)
         {
             foreach (Doing actorDoing in unboundActorDoings.Values)
-                StepStandaloneDoing(actorDoing, deltaSeconds);
+                _ = StepStandaloneDoing(actorDoing, deltaSeconds);
         }
         if (creatureDoings.Count > 0)
         {
             foreach (Doing creatureDoing in creatureDoings.Values)
-                StepStandaloneDoing(creatureDoing, deltaSeconds);
+                _ = StepStandaloneDoing(creatureDoing, deltaSeconds);
         }
 
         return new FightingStepOutcome(
             activeWindow,
             hitPeak,
-            playerPush,
+            Vector3.Zero,
             guardStep.Rose,
             guardStep.Broke,
             heldStep,
             ActiveWindowWeapon: activeWindow ? activeSwingWeapon : null,
-            ActiveWindowStrikesOwned: activeWindow && wasStrikesOwned);
+            ActiveWindowStrikesOwned: activeWindow && wasStrikesOwned,
+            PlayerShove: playerShove);
     }
 
-    private static void StepStandaloneDoing(Doing doing, float deltaSeconds)
+    private static Vector3 StepStandaloneDoing(Doing doing, float deltaSeconds)
     {
-        if (doing.Is == DoingIs.Free && !doing.IsPushed) return;
+        Vector3 shove = doing.Goes();
+        if (doing.Is == DoingIs.Free && !doing.IsPushed) return shove;
         float left = deltaSeconds;
         for (int iter = 0; iter < 8 && (left > 0f || (doing.Is == DoingIs.Committed && doing.Until <= 0f)); iter++)
         {
             float prevLeft = left;
             DoingStep step = doing.Step(left);
-            _ = doing.Goes();
+            shove += doing.Goes();
             left = step.Left;
             if (left <= 0f && !(doing.Is == DoingIs.Committed && doing.Until <= 0f)) break;
             if (!step.Commits && !step.Hits && !step.Ends && left >= prevLeft - 1e-6f && left > 0f) break;
         }
+        return shove;
     }
 
     /// <summary>Returns the tracked <see cref="Doing"/> state for <paramref name="creatureId"/>.</summary>
@@ -1972,7 +1985,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             if (!impact.Spared && impact.Turned < 1f && impact.Lost > 0d)
             {
                 pDoing.Takes(in impact, in pReels);
-                QueuePlayerKnockback(impact.Moves);
                 float lostShare = (float)Math.Clamp(impact.Lost / Math.Max(1, req.PlayerMaximumHealth), 0d, 1d);
                 playerPressure.Hurt(lostShare);
             }
@@ -1980,7 +1992,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             {
                 Vector3 breakPush = way * 0.5f;
                 pDoing.Takes(HitDoes.Stagger, breakPush, in pReels);
-                QueuePlayerKnockback(breakPush);
             }
         }
 
@@ -2076,15 +2087,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             PushVector: landed ? impact.Moves : Vector3.Zero);
     }
 
-    private void QueuePlayerKnockback(Vector3 moveMetres)
-    {
-        Vector3 planar = new(moveMetres.X, 0f, moveMetres.Z);
-        float len = planar.Length();
-        if (len <= 1e-4f) return;
-        float speed = MathF.Min(MaxPlayerKnockbackSpeed, len * PlayerKnockbackImpulsePerMetre);
-        pendingPlayerKnockbackImpulse += (planar / len) * speed;
-    }
-
     internal static GuardValues GuardValuesFor(int equippedGuardBonus)
     {
         int bonus = Math.Max(0, equippedGuardBonus);
@@ -2105,13 +2107,24 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         {
             if (!strikesOwnsActiveSwing && standaloneDoing.IsActing)
                 return standaloneDoing;
-            if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
-                && playerActor.TryGet(out Doing? rosterDoing))
+            if (TryGetPlayerRosterDoing(out Doing rosterDoing))
             {
                 return rosterDoing;
             }
             return standaloneDoing;
         }
+    }
+
+    private bool TryGetPlayerRosterDoing(out Doing rosterDoing)
+    {
+        if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
+            && playerActor.TryGet(out Doing? found) && found is not null)
+        {
+            rosterDoing = found;
+            return true;
+        }
+        rosterDoing = null!;
+        return false;
     }
 
     private void EnsurePlayerGuardAttached()
@@ -2335,6 +2348,10 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
                 && hit.Lost > 0d)
             {
                 LiveBlastsSink?.OnActorBlasted(met, in blastPlan, in hit);
+                // BlastModule delivers explosive player knockback as a genuine velocity impulse via ApplyCombatKnockback;
+                // clear hit.Moves so Strikes' subsequent Doing.Takes does not also queue a duplicate Doing.Goes shove (#13193).
+                if (blastPlan.IsPlayer && LiveBlastsSink is not null)
+                    hit.Moves = Vector3.Zero;
             }
         });
         return built;

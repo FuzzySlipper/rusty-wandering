@@ -5,49 +5,47 @@ internal static class SoloRuns
 {
     /// <summary>
     /// Every hunting kind, with what its run always came to.
-    /// Updated for #13109 (shared Rusty Worlds Fighting: Doing/HitSteps/Reels knockback on incoming bites,
-    /// heavy/critical stagger cancelling pending bites on struck targets (R13109-2), and close-range firearm powder burn).
+    /// Updated for #13193 R13193-1 (incoming creature strikes now deliver Doing.Goes() one-step shoves through OnFoot
+    /// with zero coasting/footsteps instead of decaying velocity knockback impulses).
     /// </summary>
     internal static readonly (string Kind, string Always)[] All =
     [
-        ("axe-beak", "227BDFDFAA666161"),
-        ("drift-runner", "DC3B99C5B26915BD"),
-        ("gaunt", "9C3CF9046414BB62"),
-        ("root-adder", "88C1AAC024E39D0A"),
-        // #13193 (OnFoot.Place resets strideProgress on Place/teleport instead of leaking pre-teleport stride):
-        // single-line shift at step 2712 (Alert -> Pursuing at 2713); all other 2,750+ steps bit-for-bit identical.
-        ("needle-mouth", "2AE38AD641D1465A"),
+        ("axe-beak", "7037E785559922AA"),
+        ("drift-runner", "A6C55958FA3FBC05"),
+        ("gaunt", "2D8AED4DFECDE96C"),
+        ("root-adder", "EA34CB912C11EB34"),
+        ("needle-mouth", "CC9B83433FD8C3E5"),
         ("fade-ribbon", "F22964BC21EDB259"),
-        ("gulper", "1F1BCF596CFA5017"),
-        ("mouldback", "0DC2B5A1CF50C58C"),
-        ("drowner", "FBF641ABC563E096"),
-        ("hummock", "0261E5964725C9D4"),
-        ("ribbon-stalker", "05500ADE14B8F03C"),
-        ("stalk-bill", "B203B2D342E0CA02"),
-        ("drop-sloth", "BECD54F147994FBD"),
-        ("draft-hound", "4DABE9BC9988EE22"),
-        ("salt-monitor", "0D91F0F268798130"),
-        ("glass-courser", "083AFA9A6837D2C1"),
-        ("seep-rat", "4EF535F52C6FE94C"),
-        ("plume-neck", "B6754E08FA0882F5"),
-        ("collector", "C08F7C36F587C77E"),
-        ("skitterer", "8DDA72A94368D364"),
-        ("carrier", "EA07E22D9872276E"),
-        ("reaper", "44B0DA34F23A1358"),
-        ("threshold-lurker", "26CA1A856043A3CD"),
-        ("shard-dweller", "464D6DCDECBCEFD1"),
+        ("gulper", "1E536B8F0B20CC51"),
+        ("mouldback", "5C800F554D10AB5F"),
+        ("drowner", "2A83EB637D9A6CFA"),
+        ("hummock", "72ED4E4957E4EDDF"),
+        ("ribbon-stalker", "5D0E0A638920B0E5"),
+        ("stalk-bill", "F88360505A4053F6"),
+        ("drop-sloth", "B9040A95696EDFF9"),
+        ("draft-hound", "884C762BFC6BAF8F"),
+        ("salt-monitor", "1539B26E329A383B"),
+        ("glass-courser", "C1A36D5403026BEC"),
+        ("seep-rat", "F7799527EC9273E3"),
+        ("plume-neck", "D29893A2381FB181"),
+        ("collector", "59A510DFC0792C7B"),
+        ("skitterer", "F979BB99733DE04C"),
+        ("carrier", "7A03FFDBBF726C04"),
+        ("reaper", "E878565A5E976497"),
+        ("threshold-lurker", "31A6EB554904727C"),
+        ("shard-dweller", "8C9D80D96BF6F9D0"),
         ("wall-runner", "40222EA6E21A02FD"),
         ("channel-sifter", "90B8DB362A400419"),
-        ("stilt-pack", "EBB22E01F79BB18E"),
+        ("stilt-pack", "9755257FE48A3BB2"),
         // #13182 (Rusty Worlds v0.1.105-dev #12954): closer hatched brood-skitterer takes MeleeCircle slot from farther unarrived holder at step 764.
         ("brood-bearer", "82BAA302E2E839A0"),
         ("mender", "B2D8C5E041BEA7C7"),
         ("chime-grazer", "B4042DD9456EE2E9"),
-        ("brood-skitterer", "948F801327045560"),
+        ("brood-skitterer", "3D591F3E506B8A56"),
         ("niche-unfolder", "E02BB281F7CFF2B4"),
         ("vault-filter", "DADC838477C629AC"),
         ("folding-bower", "9FFBE9C93CB7F8F2"),
-        ("brood-vessel", "8A2CE956B45DB03C"),
+        ("brood-vessel", "8E8F30205C9581AC"),
     ];
 
     internal static void Run(Grounds grounds, string kind, string always)

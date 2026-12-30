@@ -687,6 +687,11 @@ internal sealed class CombatModule : IProductModule
             SetNotice("Guard broken!");
         }
 
+        if (!player.Vitals.IsDown && stepOutcome.PlayerShove.LengthSquared() > 1e-10f)
+        {
+            player.ApplyShove(stepOutcome.PlayerShove);
+        }
+
         if (!player.Vitals.IsDown && stepOutcome.PlayerPush.LengthSquared() > 1e-6f)
         {
             player.ApplyCombatKnockback(new Vector3(stepOutcome.PlayerPush.X, 0f, stepOutcome.PlayerPush.Z));

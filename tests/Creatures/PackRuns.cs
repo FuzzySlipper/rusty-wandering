@@ -11,12 +11,11 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        // #13109 (shared Rusty Worlds Fighting: MeleeCircle spacing, Pressure turn pacing, and HitSteps knockback).
-        ("drift-runner", 4, "C072ACFFF2D1E1A3"),
-        ("draft-hound", 3, "618ABF0B8272E911"),
-        ("seep-rat", 5, "0E0FC419DB62EC36"),
-        // #13182 (Rusty Worlds v0.1.105-dev #12954): closer stilt-pack attacker takes MeleeCircle slot from farther unarrived holder at step 839.
-        ("stilt-pack", 4, "8DAACA50A3442877"),
+        // #13193 R13193-1 (incoming creature bites deliver Doing.Goes() one-step shoves through OnFoot).
+        ("drift-runner", 4, "D6E43C3E30C5C88D"),
+        ("draft-hound", 3, "1C03D1B181351F42"),
+        ("seep-rat", 5, "DB898EB14B1A88F4"),
+        ("stilt-pack", 4, "AA5B46CE5F0F3709"),
     ];
 
     internal static void Run(Grounds grounds, string kind, int count, string always)

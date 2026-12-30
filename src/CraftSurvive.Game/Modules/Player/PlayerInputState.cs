@@ -323,12 +323,14 @@ internal sealed class PlayerInputState : IDisposable
             Axis(controls.Held(WanderingControls.MoveForward), controls.Held(WanderingControls.MoveBackward)));
         Vector2 planarIntent = Vector2.Clamp(keyboardMove + controllerMove, -Vector2.One, Vector2.One);
 
-        if (sprintSwitchedOn && planarIntent == Vector2.Zero && !controls.Pressed(WanderingControls.Sprint))
-            sprintSwitchedOn = false;
-
         bool crouchRequested = controls.IsSwitched(WanderingControls.Crouch)
             ? crouchSwitchedOn
             : controls.Held(WanderingControls.Crouch);
+        if (sprintSwitchedOn && crouchRequested)
+            sprintSwitchedOn = false;
+        if (sprintSwitchedOn && planarIntent == Vector2.Zero && !controls.Pressed(WanderingControls.Sprint))
+            sprintSwitchedOn = false;
+
         bool sprintRequested = controls.IsSwitched(WanderingControls.Sprint)
             ? sprintSwitchedOn
             : controls.Held(WanderingControls.Sprint);
@@ -371,6 +373,16 @@ internal sealed class PlayerInputState : IDisposable
         pendingLookDelta = Vector2.Zero;
         LastFrame = frame;
         return frame;
+    }
+
+    /// <summary>Aligns switched sprint toggle state and <see cref="LastFrame"/> with authoritative controller sprint state (#13193).</summary>
+    internal void SyncSwitchedSprint(bool active)
+    {
+        if (!controls.IsSwitched(WanderingControls.Sprint))
+            return;
+        sprintSwitchedOn = active;
+        if (LastFrame.SprintRequested != active)
+            LastFrame = LastFrame with { SprintRequested = active };
     }
 
     /// <summary>Drops held, queued, and published player input facts when gameplay yields input (map, pause, observer camera).</summary>

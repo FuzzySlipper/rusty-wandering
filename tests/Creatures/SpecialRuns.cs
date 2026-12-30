@@ -11,17 +11,16 @@ internal static class SpecialRuns
 {
     private const double TenMinutes = 600;
 
-    /// <summary>Every run by name, with what it always came to (#13109: shared HitSteps knockback/stagger/powder burn).</summary>
+    /// <summary>Every run by name, with what it always came to (#13193 R13193-1: incoming bites deliver Doing.Goes() shoves through OnFoot).</summary>
     internal static readonly (string Name, Action<Arena> Play, string Always)[] All =
     [
-        ("F-carrier-drinks", CarrierDrinks, "64760DC39EB8946F"),
-        ("F-carrier-struck", CarrierStruck, "A73662DBA6BE5401"),
+        ("F-carrier-drinks", CarrierDrinks, "9B211CA391963835"),
+        ("F-carrier-struck", CarrierStruck, "54A26636A8D90D1E"),
         ("F-carrier-loses-sight", CarrierLosesSight, "FBB4F1C8A42DE6DB"),
-        ("F-carrier-asleep", CarrierAsleep, "C25961D1CADB64B2"),
+        ("F-carrier-asleep", CarrierAsleep, "7410D637752CA223"),
         ("F-sifter-marks", SifterMarks, "1C64040AC5B20A8B"),
         ("F-sifter-struck", SifterStruck, "B287DBF290CE7ACD"),
-        // #13182 (Rusty Worlds v0.1.105-dev #12954): closer split brood-skitterer takes MeleeCircle slot from farther unarrived holder at step 260.
-        ("F-bearer-splits", BearerSplits, "375C8812201130BE"),
+        ("F-bearer-splits", BearerSplits, "9402991F46FD7566"),
         ("F-bearer-struck", BearerStruck, "83F90BC318BA4DBB"),
         ("F-mender-seals", MenderSeals, "4DB9618566B126EA"),
         ("F-mender-struck", MenderStruck, "A187477C8062A226"),
@@ -35,8 +34,7 @@ internal static class SpecialRuns
         ("F-filter-stings", FilterStings, "BA1A22F1EF8D65C2"),
         ("F-bower-shuts", BowerShuts, "514F396ED6F6AE3B"),
         ("F-bower-asleep", BowerAsleep, "DBA7A11CF1BB2878"),
-        // #13182 (Rusty Worlds v0.1.105-dev #12954): closer hatched brood-skitterer takes MeleeCircle slot from farther unarrived holder at step 4457.
-        ("F-vessel-hatches", VesselHatches, "73E91B6748A8AB5B"),
+        ("F-vessel-hatches", VesselHatches, "F1058A90A31284B0"),
         ("F-vessel-struck", VesselStruck, "01071BBD79D3DE6C"),
     ];
 

@@ -1,8 +1,10 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Rpg;
 using Rusty.Engine;
 using RustyWorlds.Actors;
 using RustyWorlds.Places;
@@ -108,14 +110,145 @@ internal static class OnFootAndRecoveryRuns
                 for (int i = 0; i < 4; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
                 Check.That(!harness.Product.ProbePlayer.Sprinting, "dropped switched sprint does not auto-resume after stamina refills");
 
-                // Release W and restore Hold defaults.
+                // 1b-ii. R13193-2: switched sprint cancelled by crouch while moving must NOT spend stamina or struggle if seized,
+                // while a fresh switched sprint press (or held sprint in Hold mode) while seized breaks free cleanly!
+                harness.Call(p =>
+                {
+                    p.ProbePlayer.InputState.Controls.TrySwitch("crouch", false, out _);
+                    p.ProbePlayer.MoveWithinSeparateSpace(p.ProbePlayer.ActiveDebugRoom!.ToSession(new Vector3(16f, 2f, 20f)));
+                    p.ProbePlayer.LookTo(0d, 0d);
+                    p.ProbePlayer.Stamina.Refill(p.ProbePlayer.Stamina.Maximum);
+                });
+                // Switch sprint ON while moving forward.
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released));
+                for (int i = 0; i < 4; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                Check.That(harness.Product.ProbePlayer.Sprinting && harness.Product.ProbePlayer.OnFoot.SprintSwitched,
+                    "switched sprint is active before crouch cancellation");
+                // Crouch and stand back up without releasing W -> clears switched sprint consistently.
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Pressed));
+                for (int i = 0; i < 3; i++)
+                {
+                    harness.Update(
+                        InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                        InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Held));
+                }
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ControlLeft, InputEdge.Released));
+                for (int i = 0; i < 3; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                Check.That(!harness.Product.ProbePlayer.Sprinting
+                    && !harness.Product.ProbePlayer.OnFoot.SprintSwitched
+                    && !harness.Product.ProbePlayer.InputState.LastFrame.SprintRequested,
+                    "crouching and standing without stopping clears switched sprint across OnFoot and PlayerInputState (R13193-2)");
+
+                // Seize the still-moving player: cancelled sprint MUST NOT spend stamina or advance struggle!
+                harness.Call(p =>
+                {
+                    p.ProbePlayer.Stamina.Refill(p.ProbePlayer.Stamina.Maximum);
+                    Vector3 holdPoint = p.ProbePlayer.WorldPosition + new Vector3(0f, 0f, 2f);
+                    p.ProbePlayer.Hazards.Seize(901, holdPoint, drawMetresPerSecond: 1.5f, struggleSeconds: 0.35d, staminaPerSecond: 25f);
+                });
+                float staminaBeforeCancelled = harness.Product.ProbePlayer.Stamina.Current;
+                for (int i = 0; i < 30; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy == 901
+                    && harness.Product.ProbePlayer.Hazards.Struggle == 0d
+                    && harness.Product.ProbePlayer.Stamina.Current >= staminaBeforeCancelled - 1e-4f,
+                    $"cancelled switched sprint cannot spend stamina or struggle while seized (seizedBy={harness.Product.ProbePlayer.Hazards.SeizedBy}, struggle={harness.Product.ProbePlayer.Hazards.Struggle:F2}, stamina={harness.Product.ProbePlayer.Stamina.Current:F1}/{staminaBeforeCancelled:F1}, R13193-2)");
+
+                // A fresh switched sprint press while seized MUST spend stamina and break free cleanly!
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released));
+                bool spentWhileStruggling = false;
+                for (int i = 0; i < 35 && harness.Product.ProbePlayer.Hazards.SeizedBy is not null; i++)
+                {
+                    harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                    if (harness.Product.ProbePlayer.Stamina.Current < staminaBeforeCancelled - 0.5f)
+                        spentWhileStruggling = true;
+                }
+                Check.That(spentWhileStruggling
+                    && harness.Product.ProbePlayer.Hazards.SeizedBy is null
+                    && harness.Product.ProbePlayer.Hazards.TakeBrokeFree(),
+                    "fresh switched sprint tap while seized spends stamina and breaks player free (R13193-2)");
+                Check.That(!harness.Product.ProbePlayer.OnFoot.SprintSwitched
+                    && !harness.Product.ProbePlayer.InputState.LastFrame.SprintRequested,
+                    "breaking free from seizure leaves switched sprint cleared rather than auto-resuming (R13193-2)");
+
+                // Tapping switched sprint twice while seized cancels the struggle cleanly.
+                harness.Call(p =>
+                {
+                    p.ProbePlayer.Stamina.Refill(p.ProbePlayer.Stamina.Maximum);
+                    p.ProbePlayer.Hazards.Seize(902, p.ProbePlayer.WorldPosition + new Vector3(0f, 0f, 2f), 1.5f, 0.5d, 25f);
+                });
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released));
+                harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                double struggleAfterTapOn = harness.Product.ProbePlayer.Hazards.Struggle;
+                Check.That(struggleAfterTapOn > 0d, "fresh switched sprint starts struggle while seized");
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released));
+                double struggleAtToggleOff = harness.Product.ProbePlayer.Hazards.Struggle;
+                for (int i = 0; i < 15; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy == 902
+                    && Math.Abs(harness.Product.ProbePlayer.Hazards.Struggle - struggleAtToggleOff) < 1e-6d,
+                    "second switched sprint tap while seized stops struggle cleanly");
+
+                // Stopping movement while switched struggle is active also clears it so moving again does not auto-resume.
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released));
+                harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                double struggleBeforeStop = harness.Product.ProbePlayer.Hazards.Struggle;
+                Check.That(struggleBeforeStop > struggleAtToggleOff, "re-tapping switched sprint resumes struggle");
+                harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
+                harness.Update();
+                harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
+                for (int i = 0; i < 10; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy == 902
+                    && Math.Abs(harness.Product.ProbePlayer.Hazards.Struggle - struggleBeforeStop) < 1e-6d,
+                    "stopping movement while seized clears switched struggle so resuming movement does not auto-struggle");
+                harness.Call(p => p.ProbePlayer.Hazards.Release());
+
+                // Release W and restore Hold defaults, then verify Hold-mode sprint escape while seized.
                 harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
                 for (int i = 0; i < 20; i++) harness.Update();
                 harness.Call(p =>
                 {
                     p.ProbePlayer.InputState.Controls.TrySwitch("crouch", false, out _);
                     p.ProbePlayer.InputState.Controls.TrySwitch("sprint", false, out _);
+                    p.ProbePlayer.Stamina.Refill(p.ProbePlayer.Stamina.Maximum);
+                    p.ProbePlayer.Hazards.Seize(903, p.ProbePlayer.WorldPosition + new Vector3(0f, 0f, 2f), 1.5f, 0.35d, 25f);
                 });
+                harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Pressed));
+                for (int i = 0; i < 10; i++) harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held));
+                Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy == 903 && harness.Product.ProbePlayer.Hazards.Struggle == 0d,
+                    "Hold-mode walking without holding Shift does not struggle while seized");
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Pressed));
+                for (int i = 0; i < 35 && harness.Product.ProbePlayer.Hazards.SeizedBy is not null; i++)
+                {
+                    harness.Update(
+                        InputEvents.Key(KeyboardControl.KeyW, InputEdge.Held),
+                        InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Held));
+                }
+                Check.That(harness.Product.ProbePlayer.Hazards.SeizedBy is null && harness.Product.ProbePlayer.Hazards.TakeBrokeFree(),
+                    "Hold-mode sprint while seized breaks player free cleanly");
+                harness.Update(
+                    InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released),
+                    InputEvents.Key(KeyboardControl.ShiftLeft, InputEdge.Released));
+                for (int i = 0; i < 12; i++) harness.Update();
 
                 // 1c. MoveSpeedScale slows walking cleanly and restores full speed when cleared.
                 harness.Call(p => p.ProbePlayer.MoveSpeedScale = () => 0.5f);
@@ -128,33 +261,98 @@ internal static class OnFootAndRecoveryRuns
                 harness.Update(InputEvents.Key(KeyboardControl.KeyW, InputEdge.Released));
                 for (int i = 0; i < 25; i++) harness.Update();
 
-                // 1d. One-step shove (Doing.Goes) vs decaying knockback impulse (zero footsteps for both).
+                // 1d. Live combat Doing.Goes() shove vs decaying knockback impulse (zero coasting, zero footsteps, zero double application, R13193-1).
                 harness.Call(p =>
                 {
                     p.ProbePlayer.MoveWithinSeparateSpace(p.ProbePlayer.ActiveDebugRoom!.ToSession(new Vector3(16f, 2f, 20f)));
                     p.ProbePlayer.LookTo(0d, 0d);
+                    p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+                    _ = p.ProbePlayer.TakeBodySounds();
                 });
                 for (int i = 0; i < 12; i++) harness.Update();
+                _ = harness.Product.ProbePlayer.TakeBodySounds();
                 long stepsBeforePush = harness.Product.ProbePlayer.OnFoot.TotalSteps;
                 float xBeforeShove = harness.Product.ProbePlayer.WorldFeetPosition.X;
 
-                Doing shoveDoing = new();
-                ReelValues reels = new() { Weight = 1f, Pushed = 0.1f };
-                shoveDoing.Takes(HitDoes.Nothing, new Vector3(0.4f, 0f, 0f), in reels);
-                shoveDoing.Step(1f / 60f);
-                harness.Call(p => p.ProbePlayer.ApplyDoingShove(shoveDoing));
-                harness.Update();
-                float xAfterShove = harness.Product.ProbePlayer.WorldFeetPosition.X;
-                Check.That(xAfterShove - xBeforeShove > 0.03f,
-                    $"ApplyDoingShove displaces live player sideways (dx={xAfterShove - xBeforeShove:F3})");
-                harness.Update();
-                float xNextFrame = harness.Product.ProbePlayer.WorldFeetPosition.X;
-                Check.That(MathF.Abs(xNextFrame - xAfterShove) < 0.005f,
-                    $"one-step shove does not coast on subsequent frames (dx={xNextFrame - xAfterShove:F4})");
-                Check.Equal(stepsBeforePush, harness.Product.ProbePlayer.OnFoot.TotalSteps,
-                    "one-step shove earns zero deliberate footsteps");
+                // Deliver a real incoming creature strike through live WanderingFighting -> CombatModule -> PlayerController.ApplyShove -> OnFoot.
+                const float ShoveMetres = 0.45f;
+                IncomingStrikeResolution strikeRes = harness.Call(p =>
+                {
+                    Vector3 playerFeet = p.ProbePlayer.WorldFeetPosition;
+                    return p.ProbeCombat.Fighting.ResolveCreatureStrike(new IncomingStrikeRequest(
+                        CreatureId: 777,
+                        StrikerName: "shove-test#777",
+                        Attack: new AttackProfile(Accuracy: 100, Power: 2, Type: DamageType.Blunt),
+                        PlayerDefence: new DefenceProfile(0, new ArmourProfile(0)),
+                        Roll: 60,
+                        StrikerWorld: playerFeet - new Vector3(1.2f, 0f, 0f),
+                        PlayerFeetWorld: playerFeet,
+                        PlayerForward: p.ProbePlayer.AimForward,
+                        PlayerMaximumHealth: p.ProbePlayer.Vitals.MaximumHealth,
+                        PlayerCanBeHit: true,
+                        StrikerUnarmed: false,
+                        Heavy: false,
+                        PushMetres: ShoveMetres,
+                        GuardCost: 20f,
+                        EquippedGuardBonus: 0,
+                        ApplyPlayerHarm: dmg => p.ProbePlayer.Vitals.TakeHit(dmg, "shove-test").Health));
+                });
+                Check.That(strikeRes.Landed && !harness.Product.ProbePlayer.Vitals.IsDown && harness.Product.ProbeCombat.Fighting.PlayerDoing.IsPushed,
+                    $"live ResolveCreatureStrike lands without downing player and queues Doing shove on the live player actor (landed={strikeRes.Landed}, dmg={strikeRes.Damage}, hp={strikeRes.HealthAfter}, R13193-1)");
 
-                // Real knockback impulse decays across multiple frames and also earns zero footsteps.
+                // Advance through the full push duration (~0.14 s = 9 frames at 60 Hz, plus 2 frames for CombatModule -> PlayerController handoff).
+                for (int i = 0; i < 14; i++) harness.Update();
+                float xAfterShove = harness.Product.ProbePlayer.WorldFeetPosition.X;
+                float shoveTravel = xAfterShove - xBeforeShove;
+                Check.That(shoveTravel > 0.30f && shoveTravel < 0.55f,
+                    $"live combat Doing.Goes() shove displaces player by ~{ShoveMetres:F2} m without double application (dx={shoveTravel:F3}, R13193-1)");
+                Check.That(harness.Product.ProbePlayer.LastMoveStep.Motion.ExternalVelocity.LengthSquared() < 1e-6f,
+                    $"one-step shove leaves zero residual ExternalVelocity (ext={harness.Product.ProbePlayer.LastMoveStep.Motion.ExternalVelocity}, R13193-1)");
+
+                // Subsequent idle frames must not coast and must earn zero footsteps.
+                for (int i = 0; i < 6; i++) harness.Update();
+                float xAfterCoast = harness.Product.ProbePlayer.WorldFeetPosition.X;
+                Check.That(MathF.Abs(xAfterCoast - xAfterShove) < 0.005f,
+                    $"live combat Doing.Goes() shove does not coast after push ends (dx={xAfterCoast - xAfterShove:F4}, R13193-1)");
+                BodySound shoveSounds = harness.Product.ProbePlayer.TakeBodySounds();
+                Check.Equal(stepsBeforePush, harness.Product.ProbePlayer.OnFoot.TotalSteps,
+                    "live combat Doing.Goes() shove earns zero deliberate footsteps (R13193-1)");
+                Check.That(!shoveSounds.HasFlag(BodySound.Footstep),
+                    "live combat Doing.Goes() shove emits zero Footstep body sounds (R13193-1)");
+
+                // Also verify standalone WanderingFighting (no roster/Strikes) surfaces Doing.Goes() in FightingStepOutcome.PlayerShove with zero velocity PlayerPush.
+                WanderingFighting standaloneFight = new();
+                int standaloneHp = 50;
+                IncomingStrikeResolution standaloneRes = standaloneFight.ResolveCreatureStrike(new IncomingStrikeRequest(
+                    CreatureId: 778,
+                    StrikerName: "standalone-test#778",
+                    Attack: new AttackProfile(Accuracy: 100, Power: 6, Type: DamageType.Blunt),
+                    PlayerDefence: new DefenceProfile(0, new ArmourProfile(0)),
+                    Roll: CombatRules.MaximumRoll,
+                    StrikerWorld: new Vector3(-1.2f, 0f, 0f),
+                    PlayerFeetWorld: Vector3.Zero,
+                    PlayerForward: -Vector3.UnitZ,
+                    PlayerMaximumHealth: 50,
+                    PlayerCanBeHit: true,
+                    StrikerUnarmed: false,
+                    Heavy: false,
+                    PushMetres: ShoveMetres,
+                    GuardCost: 20f,
+                    EquippedGuardBonus: 0,
+                    ApplyPlayerHarm: dmg => standaloneHp -= dmg));
+                Check.That(standaloneRes.Landed, "standalone ResolveCreatureStrike lands");
+                Vector3 standaloneShoveTotal = Vector3.Zero;
+                for (int i = 0; i < 12; i++)
+                {
+                    FightingStepOutcome outStep = standaloneFight.Step(1f / 60f);
+                    Check.Equal(Vector3.Zero, outStep.PlayerPush, "standalone creature shove does not also emit velocity PlayerPush (R13193-1)");
+                    standaloneShoveTotal += outStep.PlayerShove;
+                }
+                Check.That(MathF.Abs(standaloneShoveTotal.X - ShoveMetres) < 0.01f,
+                    $"standalone WanderingFighting.Step drains full Doing.Goes() shove ({standaloneShoveTotal.X:F3} m vs {ShoveMetres:F2} m, R13193-1)");
+
+                // Real knockback impulse (e.g. blasts) stays separate, decays across multiple frames, and also earns zero footsteps.
+                harness.Call(p => p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0));
                 float xBeforeKnock = harness.Product.ProbePlayer.WorldFeetPosition.X;
                 harness.Call(p => p.ProbePlayer.ApplyCombatKnockback(new Vector3(5f, 0f, 0f)));
                 for (int i = 0; i < 20; i++) harness.Update();
