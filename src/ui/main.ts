@@ -271,9 +271,11 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     || useMenu.isOpen()
     || devOpen;
   const syncWordsCoverage = (devOpen = developer.isOpen()): void => {
+    const inTown = town.isOpen();
     const covered = isWordsCovered(devOpen);
+    shell.classList.toggle('is-town', inTown);
     wordsLog.setCovered(covered);
-    wordsLog.setUnlocked(!covered && town.isOpen());
+    wordsLog.setUnlocked(!covered && inTown);
   };
   const applyModalSuspension = (devOpen = developer.isOpen()): void => {
     // Keep sibling/background modal <dialog>s suspended while Developer Tools, Options, or a blocking travel/loading modal owns the top layer (#11782 R11782-13, #12646).

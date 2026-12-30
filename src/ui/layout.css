@@ -1340,7 +1340,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 2rem 2rem 1.5rem;
+  padding: .5rem 2rem 1.5rem;
   pointer-events: none;
 }
 
@@ -1353,6 +1353,7 @@
   --fill: var(--surface-chrome);
   margin: 0 auto;
   max-width: var(--panel-wide);
+  max-height: calc(100vh - 15.25rem);
   display: grid;
   grid-template-columns: calc(var(--portrait) + 2 * var(--frame)) minmax(0, 1fr);
   gap: 1.75rem;
@@ -1387,11 +1388,15 @@
 
 .wy-town-words {
   position: relative;
-  display: grid;
-  gap: .65rem;
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  max-height: calc(100vh - 18.25rem);
+  min-height: 0;
 }
 
 .wy-town-speaker {
+  flex: 0 0 auto;
   display: flex;
   align-items: baseline;
   gap: .85rem;
@@ -1425,6 +1430,7 @@
 }
 
 .wy-town-log {
+  flex: 0 1 auto;
   margin: 0;
   padding: .45rem .65rem;
   list-style: none;
@@ -1458,6 +1464,7 @@
 }
 
 .wy-town-speech {
+  flex: 0 0 auto;
   margin: 0;
   font-size: 1.06rem;
   line-height: 1.6;
@@ -1466,6 +1473,7 @@
 }
 
 .wy-town-outcome {
+  flex: 0 0 auto;
   margin: 0;
   font-size: .9rem;
   color: var(--accent-bright);
@@ -1477,7 +1485,11 @@
 }
 
 .wy-town-choices {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
+  align-content: start;
   gap: .25rem;
   margin: 0;
   padding: 0;
@@ -1555,11 +1567,12 @@
 }
 
 .wy-town-foot {
+  flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-  margin-top: .35rem;
+  margin-top: .2rem;
 }
 
 .wy-town-hint {
@@ -1570,6 +1583,7 @@
 
 @media (max-height: 900px), (max-width: 1280px) {
   .wy-town-inner { --portrait: 15.5rem; }
+  .wy-town-log { max-height: 5.5rem; }
 }
 
 /* --- 3D World Map HUD --- */
@@ -2838,7 +2852,7 @@
   font-weight: 700;
 }
 
-/* --- Shared Rusty Worlds resting Words log (`words-console.ts`, #13243 R13243-2) --- */
+/* --- Shared Rusty Worlds resting Words log (`words-console.ts`, #13243 R13243-2, R13243-3) --- */
 .wy-hud .worlds-words {
   position: absolute;
   left: var(--hud-edge);
@@ -2860,6 +2874,29 @@
   border-color: var(--border-chrome-subtle);
 }
 
+/* During Town conversation, dock the uncovered resting log in the clear band below the
+   top compass and above the bottom Town ledger so it never overlaps the portrait, transcript,
+   or topic list at 1280x720 (#13243 R13243-3). */
+.wy-hud.is-town .worlds-words {
+  top: 4.25rem;
+  bottom: auto;
+  left: 2rem;
+  width: min(30rem, calc(100vw - 4rem));
+  max-height: calc(100vh - 5.5rem);
+}
+
+.wy-hud.is-town .worlds-words.passive {
+  max-height: min(9.5rem, 20vh);
+}
+
+.wy-hud.is-town .worlds-words.passive .worlds-words__happened {
+  max-height: min(6.5rem, 13.5vh);
+}
+
+.wy-hud.is-town .worlds-words.passive.quiet .worlds-words__happened {
+  max-height: min(4.5rem, 10vh);
+}
+
 .wy-hud .worlds-words__speaker {
   color: var(--accent-bright);
 }
@@ -2869,17 +2906,21 @@
   border-left-color: var(--accent-bright);
 }
 
-.wy-hud .worlds-words__peek button,
-.wy-hud .worlds-words__bar button,
-.wy-hud .worlds-words__send {
+.wy-hud .worlds-words .worlds-words__peek button,
+.wy-hud .worlds-words .worlds-words__bar button,
+.wy-hud .worlds-words .worlds-words__send {
+  padding: .15rem .5rem;
+  border-image: none;
   font-family: var(--font-label);
+  font-size: .76rem;
+  line-height: 1.25;
   color: var(--ink-chrome-bright);
   background: var(--surface-chrome-raised);
   border-color: var(--border-chrome);
   border-radius: var(--radius-control);
 }
 
-.wy-hud .worlds-words__input {
+.wy-hud .worlds-words .worlds-words__input {
   font-family: var(--font-body);
   color: var(--ink-chrome-bright);
   background: var(--surface-chrome-inset);

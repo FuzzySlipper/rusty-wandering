@@ -1176,6 +1176,7 @@ test('Resting Words console (`mountWordsConsole` via `words-log.ts`) respects se
 
     const syncCoverage = () => {
       const covered = menuOpen;
+      body.classList.toggle('is-town', townOpen);
       wordsLog.setCovered(covered);
       wordsLog.setUnlocked(!covered && townOpen);
     };
@@ -1254,6 +1255,7 @@ test('Resting Words console (`mountWordsConsole` via `words-log.ts`) respects se
       ]),
     });
     assert.equal(town.isOpen(), true, 'Town conversation is open');
+    assert.equal(body.classList.contains('is-town'), true, 'shell marks .is-town while Town is open so resting log docks clear of Town panel');
     assert.equal(wordsLog.element.classList.contains('covered'), false, 'resting log stays uncovered during Town conversation');
     assert.equal(wordsLog.element.classList.contains('unlocked'), true, 'resting log unlocks for scrolling during Town conversation');
     assert.ok(wordsLog.element.textContent.includes('Warm soup by the hearth.'), 'resting log shows Town speech');
@@ -1290,6 +1292,15 @@ test('Resting Words console (`mountWordsConsole` via `words-log.ts`) respects se
     assert.equal(townLog.hidden, false, 'Town transcript renders earlier replies');
     assert.ok(townLog.textContent.includes('Warm soup by the hearth.'), 'Town transcript preserves greeting');
     assert.equal(ports.claims.filter((c) => c.intent === 'worlds.words').length, 1, 'second Town turn still sends single ack');
+
+    // Leaving Town clears .is-town and returns resting log to passive locked play mode.
+    ports.pushProjection({
+      townOpen: 0,
+      worldsWords: makeWords(1, 4, []),
+    });
+    assert.equal(town.isOpen(), false, 'Town conversation closes cleanly');
+    assert.equal(body.classList.contains('is-town'), false, 'leaving Town removes .is-town so resting log returns to play dock');
+    assert.equal(wordsLog.element.classList.contains('unlocked'), false, 'leaving Town re-locks resting log');
 
     town.dispose();
     wordsLog.dispose();

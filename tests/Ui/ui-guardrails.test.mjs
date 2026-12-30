@@ -814,9 +814,13 @@ test('RustyWorlds v0.1.114-dev Escape/Back, CommandsPage, TalkPage, WordsPage, a
   assert.match(townSrc, /aria-disabled/, 'town.ts keeps unavailable topics focusable via aria-disabled');
   assert.match(wordsLogSrc, /mountWordsConsole/, 'words-log.ts mounts shared resting mountWordsConsole (#13243 R13243-2)');
   assert.match(wordsLogSrc, /WORDS_INTENT/, 'words-log.ts acknowledges WordsPage incremental TextLog via worlds.words');
+  assert.match(mainSrc, /shell\.classList\.toggle\('is-town',\s*inTown\)/, 'main.ts marks .wy-hud.is-town while Town is open so resting log docks clear of Town dialogue (#13243 R13243-3)');
   assert.match(mainSrc, /wordsLog\.setCovered\(covered\)/, 'main.ts wires setCovered coverage to screens and menus (#13243 R13243-2)');
-  assert.match(mainSrc, /wordsLog\.setUnlocked\(!covered\s*&&\s*town\.isOpen\(\)\)/, 'main.ts leaves resting log visible and unlocked during Town conversation (#13243 R13243-2)');
+  assert.match(mainSrc, /wordsLog\.setUnlocked\(!covered\s*&&\s*inTown\)/, 'main.ts leaves resting log visible and unlocked during Town conversation (#13243 R13243-2)');
   assert.match(layoutCss, /\.wy-hud\s+\.worlds-words/, 'layout.css skins .worlds-words resting log with Frontier Ledger tokens');
+  assert.match(layoutCss, /\.wy-hud\.is-town\s+\.worlds-words\s*\{[\s\S]*?top:\s*4\.25rem;[\s\S]*?bottom:\s*auto;/, 'layout.css docks resting log below compass during Town conversation (#13243 R13243-3)');
+  assert.match(layoutCss, /\.wy-hud\.is-town\s+\.worlds-words\.passive\s*\{[\s\S]*?max-height:\s*min\(9\.5rem,\s*20vh\)/, 'layout.css bounds resting log height during Town conversation (#13243 R13243-3)');
+  assert.match(layoutCss, /\.wy-town-inner\s*\{[\s\S]*?max-height:\s*calc\(100vh\s*-\s*15\.25rem\)/, 'layout.css caps Town panel height so resting log and Town dialogue never overlap at 1280x720 (#13243 R13243-3)');
 
   // 4. Structured developer menu panels via PageLines.Panel
   assert.match(pagesSrc, /page\.Panel\(/, 'WanderingDeveloperPages emits structured PageLines.Panel blocks');
