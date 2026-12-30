@@ -304,7 +304,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             () => (conditions.Time.Day + conditions.Time.DayFraction) * 24d);
         survival = new SurvivalModule(holdings, player, conditions, ui,
             () => creatures.NearestAwakeHostileMetres(player.WorldFeetPosition), () => weather.Exposure, () => weather.Here.Dominant?.Front.Kind.Name ?? "");
-        survival.Slept += hours => party?.Rest(hours);
+        survival.Slept += hours =>
+        {
+            party?.Rest(hours);
+            expeditionRoads?.Rest(hours);
+        };
         discovery = new DiscoveryModule(context.Engine, terrain, player, store, ui);
         home = new HomeMarkerStore(context.Engine, store, terrain.SaveIdentity, start);
         encounter = new TravelEncounterStore(context.Engine, store, terrain.SaveIdentity);
@@ -729,8 +733,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         scheduler.NotWhile(ExpeditionAutosave.BadUsing, () => actions.PackUses.IsBusy);
         scheduler.NotWhile(ExpeditionAutosave.BadFight, () => StillAfterPlayer || creatures.NearestAwakeHostileMetres(player.WorldFeetPosition) < SurvivalRules.RestSafetyMetres);
         scheduler.NotWhile(ExpeditionAutosave.BadConversation, () => town.Open);
-        scheduler.NotWhile(ExpeditionAutosave.BadLoading, () => worlds.Preparing || awaitingWeatherReveal);
-        scheduler.NotWhile(ExpeditionAutosave.BadHoursPassing, () => party?.State == Modules.Travel.TravelState.Travelling);
+        scheduler.NotWhile(ExpeditionAutosave.BadLoading, () => worlds.Preparing || awaitingWeatherReveal || expeditionRoads?.HoldsLoading == true);
+        scheduler.NotWhile(ExpeditionAutosave.BadHoursPassing, () => party?.State == Modules.Travel.TravelState.Travelling || expeditionRoads?.IsTravelMoving == true);
         scheduler.NotWhile(ExpeditionAutosave.BadDefeated, () => player.Vitals.IsDown);
         return scheduler;
     }
@@ -753,6 +757,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ok &= combat.SaveFightingNow();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();
+        ok &= SaveExpeditionRoads();
         return ok;
     }
 
@@ -1083,6 +1088,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
             // Restore active combat & blast state AFTER ledger, roster, barriers, combat, and blast sink are started (#13157, #13182).
             combat.RestoreFightingNow(playerKeysReleased: true);
+            StartExpeditionRoads();
 
             TakeUpEncounter();
             PublishAppearanceSnapshot();
@@ -1334,6 +1340,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ui.BindWorldsUse(null);
         ui.BindWorldsTalk(null);
         ui.BindWorldsWords(null);
+        ResetExpeditionRoads();
         foreach (IProductModule module in gameplay.Reverse())
         {
             module.Dispose();
@@ -1357,7 +1364,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         RequireRegistration(registrar.Register(new TravelDebugModule(() => worldBuilt ? TravelReadout() : "no world", kind => worldBuilt ? ForceTravelEvent(kind) : "no world",
             (x, z) => worldBuilt ? BoundReadout(x, z) : "no world", (x, z) => worldBuilt ? PlanReadout(x, z) : "no world",
-            place => worldBuilt ? PlanToPlaceReadout(place) : "no world")));
+            place => worldBuilt ? PlanToPlaceReadout(place) : "no world",
+            routes: () => worldBuilt ? RoadRoutesReadout() : "no world",
+            refusal: () => worldBuilt ? RoadRefusalReadout() : "no world",
+            meeting: action => worldBuilt ? RoadMeetingCommand(action) : "no world")));
         RequireRegistration(registrar.Register(new WorldMapDebugModule(() => worlds, () => Owner(terrain), () => mapView, style => requestedMapStyle = MapSurfaceStyle.Named(style),
             view => worldBuilt ? MapViewReadout(view) : "no world")));
         RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown,
@@ -1726,6 +1736,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PublishWorld();
             }
             AdvanceTravel(ProductStep.From(update.Facts).ElapsedSeconds);
+            StepExpeditionLanding();
             // A party that stopped where the ground was not made yet settles once it is (#11390).
             player.ArriveIfReady();
             // The walking modules rest while the map is open; the river stage follows the clock regardless (#9878 review).
@@ -1768,6 +1779,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         savesAtBegin = EngineClock.Ticks;
 
         // The waves move on first (#9902), so the boat and a swimmer ride, and the water draws, one sea this update.
+        StepExpeditionLanding();
         WeatherLook wind = sky.Look;
         terrain.AdvanceSea(step.ElapsedSeconds, weather.Hours, wind.Wind, wind.Flow, player.WorldPosition);
         // The scene wind's lulls and gusts move on too; the weather's update hands them to the Engine.
@@ -1947,6 +1959,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         encounter.Set(Modules.Travel.TravelEncounter.None);
+        ResetExpeditionRoads(clearSave: true);
+        StartExpeditionRoads();
         autosave?.Reset();
         PublishAppearanceSnapshot();
         lifecycle = ProductLifecycleState.Running;

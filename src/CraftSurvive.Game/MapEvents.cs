@@ -77,6 +77,8 @@ public sealed partial class CraftSurviveProduct
         if (inFlood) return false;
         inFlood = true;
         hazardDetourHours = TravelEvents.FloodDetourHours;
+        if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+            expeditionRoads.Travel.Halt("Floodwater");
         party.Pause();
         pendingEvent = TravelEvents.Floodwater(null);
         worldMessage = pendingEvent.Title + ": " + pendingEvent.Text;
@@ -112,6 +114,8 @@ public sealed partial class CraftSurviveProduct
         double now = weather.Hours, passed = now;
         while (passed < front.EndHours && front.Cover(party.Position.X, party.Position.Y, passed) >= FrontArrivals.PassedCover) passed += 1;
         shelterHours = Math.Max(1, Math.Min(passed - now, TravelEvents.LongestShelterHours));
+        if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+            expeditionRoads.Travel.Halt(front.Kind.Name);
         party.Pause();
         pendingEvent = TravelEvents.Weather(front.Kind.Name, front.Kind.Arrival, passed - now, front.Kind.Effects.Harm > 0);
         worldMessage = pendingEvent.Title + ": " + pendingEvent.Text;
@@ -136,6 +140,8 @@ public sealed partial class CraftSurviveProduct
         (double x, double z, double now) = (party.Position.X, party.Position.Y, weather.Hours);
         double? wait = Windbound.Wait(held.Spec, lake, hours => weather.Field.Sample(x, z, now + hours).Channels.Wind, TravelEvents.LongestShelterHours);
         shelterHours = wait ?? TravelEvents.LongestShelterHours;
+        if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+            expeditionRoads.Travel.Halt("Windbound");
         party.Pause();
         pendingEvent = TravelEvents.Windbound(Windbound.Name(lake), held.Spec.Name, Windbound.Waves(lake, sky.Channels.Wind), wait);
         worldMessage = pendingEvent.Title + ": " + pendingEvent.Text;
@@ -172,6 +178,8 @@ public sealed partial class CraftSurviveProduct
         };
         // A discovery with nothing left to find nearby is no event at all.
         if (raised is null || party is null) return;
+        if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+            expeditionRoads.Travel.Halt(raised.Title);
         party.Pause();
         pendingEvent = raised;
         if (kind == TravelEventKind.Encounter)
@@ -194,7 +202,15 @@ public sealed partial class CraftSurviveProduct
     /// </summary>
     private void AskAgain()
     {
-        if (pendingEvent is not null || party is null || encounter.Now is not { Asked: true, Water: TravelWater water }) return;
+        if (pendingEvent is not null || party is null) return;
+        if (expeditionRoads?.Meetings.Offer is { } openMeeting)
+        {
+            pendingMeetingOffer = openMeeting;
+            pendingEvent = TravelEvents.RoadMeeting(openMeeting.OtherId, openMeeting.Why, openMeeting.Forced);
+            worldMessage = openMeeting.Why;
+            return;
+        }
+        if (encounter.Now is not { Asked: true, Water: TravelWater water }) return;
         if (PartyInSanctuary)
         {
             encounter.Over();
@@ -254,6 +270,32 @@ public sealed partial class CraftSurviveProduct
     {
         if (pendingEvent is not TravelEvent current || party is null) throw new FormatException("No event is waiting.");
         if (!current.Choices.Any(offered => offered.Id == choice)) throw new FormatException("Choose one of the event's answers.");
+        if (choice == TravelEvents.Meet && expeditionRoads?.Meetings.Offer is not null)
+        {
+            string? refused = expeditionRoads.AcceptMeeting();
+            if (refused is not null) throw new FormatException(refused);
+            expeditionRoads.StepLanding();
+            if (expeditionRoads.Travel.IsSteppingDown)
+                worldMessage = "The expedition is making ready to meet on the road...";
+            return;
+        }
+        if (choice == TravelEvents.Pass && expeditionRoads?.Meetings.Offer is not null)
+        {
+            if (expeditionRoads.Travel.IsSteppingDown || !expeditionRoads.Meetings.Pass())
+                throw new FormatException(expeditionRoads.Meetings.WhyNotGo ?? "You cannot pass this meeting.");
+            pendingMeetingOffer = null;
+            pendingEvent = null;
+            worldMessage = "Passed on by.";
+            if (expeditionRoads.IsActive && expeditionRoads.Travel.Resume(out _))
+            {
+                if (party.Route is null && expeditionRoads.RebuildPartyRoute() is TravelRoute rebuilt)
+                    party.Take(rebuilt);
+                party.Begin();
+            }
+            SaveJourney();
+            return;
+        }
+
         windbound.Answered(pressedOn: choice == TravelEvents.Push);
         if (choice == TravelEvents.Fight)
         {
@@ -271,6 +313,10 @@ public sealed partial class CraftSurviveProduct
             return;
         }
 
+        // Changing mind before an in-flight landing finished cancels the pending crossing cleanly so travel resumes.
+        if (expeditionRoads is { Travel.IsSteppingDown: true })
+            expeditionRoads.CancelLanding(choice);
+
         pendingEvent = null;
         // Taken up again after a reload, the party has no route to tell by whether it is on the water.
         bool afloat = party.Afloat || encounter.Now.Water != TravelWater.Ashore;
@@ -282,7 +328,7 @@ public sealed partial class CraftSurviveProduct
                 break;
             case TravelEvents.Divert when discoveredPlace is { } place:
                 PlanTravel(place.Position, place.Name);
-                party.Begin();
+                TravelAction("go");
                 discoveredPlace = null;
                 worldMessage = party.Last;
                 return;
@@ -315,7 +361,12 @@ public sealed partial class CraftSurviveProduct
                 break;
         }
         // Answered events let the journey carry on. Without a route the party waits where it stopped.
-        if (party.Begin()) encounter.Settled();
+        if (party.Route is not null && party.Begin())
+        {
+            if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+                _ = expeditionRoads.Travel.Resume(out _);
+            encounter.Settled();
+        }
     }
 
     /// <summary>
@@ -331,17 +382,28 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>What setting out costs just now and why, for the journey panel, or empty: the player reads it before they do.</summary>
-    private string TravelWarning() => StillAfterPlayer
-        ? FormattableString.Invariant($"Something is still after you. Setting out now means slipping away from it, which costs {TravelEvents.EvadeHours:F0} hours.")
-        : "";
+    private string TravelWarning()
+    {
+        if (expeditionRoads?.Travel.WhyNotGo() is string refused)
+            return refused;
+        return StillAfterPlayer
+            ? FormattableString.Invariant($"Something is still after you. Setting out now means slipping away from it, which costs {TravelEvents.EvadeHours:F0} hours.")
+            : "";
+    }
 
     /// <summary>Hours spent without progress: the clock, food and fatigue all pay for them.</summary>
     private void LoseHours(double hours)
     {
         double seconds = hours / PlayHoursPerSecond;
+        if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown && expeditionRoads.Meetings.WhyNotGo is null && seconds > 0d)
+        {
+            if (expeditionRoads.Travel.Wait(seconds) is null)
+                _ = expeditionRoads.AdvanceTravel(seconds);
+        }
         conditions.Pass(seconds, save: true);
         survival.Journey(seconds, Meal);
         party?.Tire(hours);
+        if (party is not null) expeditionRoads?.SetFatigue(party.Fatigue);
         SaveJourney();
     }
 
@@ -372,5 +434,5 @@ public sealed partial class CraftSurviveProduct
     }
 
     internal string TravelReadout() => string.Create(CultureInfo.InvariantCulture,
-        $"state={party?.State.ToString() ?? "none"} speed=x{travelSpeed} at={party?.Position.X ?? 0:F0},{party?.Position.Y ?? 0:F0} legs={party?.Route?.LegHours.Length ?? 0} refinedLegs={party?.Route?.RefinedLegs ?? 0} remainingHours={party?.RemainingHours ?? 0:F1} fatigue={party?.Fatigue ?? 0:F2} risk={party?.EventRisk ?? 1:F2} river={(party is null ? RiverState.None : RiverAtParty(worlds.Current.Map.Sample(party.Position.X, party.Position.Y)))} water={(party is null ? TravelWater.Ashore : EventPlaceOfParty(party).Water)} weather={weather.Field.Sample(party?.Position.X ?? 0, party?.Position.Y ?? 0, weather.Hours).Describe()} event={(pendingEvent is null ? "none" : TravelEventFacts())} rolls={travelEvents?.Rolled ?? 0} sinceLastEvent={travelEvents?.HoursSinceLast ?? 0:F1}h {home.Readout} places={KnownPlacesNow().Count} sledWithParty={sledWithParty} sledMarker={mapView?.ShowsSled.ToString() ?? "none"} {sled.Readout} {holdings.SledReadout}");
+        $"state={party?.State.ToString() ?? "none"} speed=x{travelSpeed} at={party?.Position.X ?? 0:F0},{party?.Position.Y ?? 0:F0} legs={party?.Route?.LegHours.Length ?? 0} refinedLegs={party?.Route?.RefinedLegs ?? 0} remainingHours={party?.RemainingHours ?? 0:F1} fatigue={party?.Fatigue ?? 0:F2} risk={party?.EventRisk ?? 1:F2} river={(party is null ? RiverState.None : RiverAtParty(worlds.Current.Map.Sample(party.Position.X, party.Position.Y)))} water={(party is null ? TravelWater.Ashore : EventPlaceOfParty(party).Water)} weather={weather.Field.Sample(party?.Position.X ?? 0, party?.Position.Y ?? 0, weather.Hours).Describe()} event={(pendingEvent is null ? "none" : TravelEventFacts())} rolls={travelEvents?.Rolled ?? 0} sinceLastEvent={travelEvents?.HoursSinceLast ?? 0:F1}h {home.Readout} places={KnownPlacesNow().Count} sledWithParty={sledWithParty} sledMarker={mapView?.ShowsSled.ToString() ?? "none"} {sled.Readout} {holdings.SledReadout} {expeditionRoads?.Readout() ?? "roadPhase=none"}");
 }

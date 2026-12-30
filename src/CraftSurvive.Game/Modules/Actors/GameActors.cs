@@ -109,6 +109,18 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>How long someone takes to heal from almost nothing, in days: endless for none at all, as a test may want.</summary>
     internal double HealingDays { get; set; } = DaysToHeal;
 
+    /// <summary>Optional <see cref="IRosterRules.GroundAt"/> override while <see cref="RustyWorlds.Roads.RoadTravel"/> is active (#13196).</summary>
+    internal Func<Spot, Ground?>? GroundOverride { get; set; }
+
+    /// <summary>Optional <see cref="IRosterRules.Directed"/> lookup for <see cref="RustyWorlds.Roads.Journeys"/> (#13196).</summary>
+    internal Func<ActorId, string, double, Spot?>? DirectedLookup { get; set; }
+
+    /// <summary>Optional <see cref="IRosterRules.Room"/> lookup for <see cref="RustyWorlds.Roads.Journeys.CouldCome"/> (#13196).</summary>
+    internal Func<ActorId, Spot, BodySize, Spot?>? RoomLookup { get; set; }
+
+    /// <summary>When true, skips syncing the player's body transform into <see cref="Roster"/> while <see cref="RustyWorlds.Roads.RoadTravel"/> owns the player's position (#13196).</summary>
+    internal Func<bool>? SuppressPlayerFollow { get; set; }
+
     /// <summary>What the last kill paid, in words.</summary>
     internal string LastPay { get; private set; } = "";
 
@@ -143,7 +155,8 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     public void Update(ProductStep step)
     {
         player.Vitals.Step = step.Step;
-        FollowPlayer();
+        if (SuppressPlayerFollow?.Invoke() != true)
+            FollowPlayer();
         // The clock can be set back for a look at the light; for the actors it stands still until it is past where it was.
         double before = Roster.Now, now = Math.Max(before, clock().Seconds);
         if (now - before > step.ElapsedSeconds + PassedAtOnceSeconds) Roster.Jump(now);
@@ -247,6 +260,11 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         }
 
         if (origin.Kind == OriginKind.Born) (Wildlife ?? throw new InvalidOperationException("the wildlife has not started")).Make(actor, origin, kept);
+        else if (origin.Kind == OriginKind.Made || origin.Name.StartsWith("road:", StringComparison.Ordinal))
+        {
+            actor.Add(new Body(new BodySize(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight)));
+            actor.Add(Numbers(TownFolk.MostHealth, kept?.Health));
+        }
         else
         {
             StatsComponent numbers = Numbers(TownFolk.MostHealth, kept?.Health);
@@ -266,13 +284,18 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     }
 
     /// <summary>The land is there while the player walks it. Another space is only ever spoken of while it is loaded.</summary>
-    Ground IRosterRules.GroundAt(in Spot spot) => spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
+    Ground IRosterRules.GroundAt(in Spot spot) =>
+        GroundOverride?.Invoke(spot) is Ground overridden
+            ? overridden
+            : spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
 
     /// <summary>Maps world coordinates in <see cref="Land"/> into the active session's local frame for <see cref="Strikes"/> barriers (#13109).</summary>
     Vector3 IRosterRules.SceneOffset(string place) => place == Land ? walking.ToLocal(Vector3.Zero) : Vector3.Zero;
 
-    /// <summary>Whoever calls someone here has found their place already.</summary>
-    Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => near;
+    Spot? IRosterRules.Directed(ActorId who, string director, double moment) => DirectedLookup?.Invoke(who, director, moment);
+
+    /// <summary>Whoever calls someone here has found their place already; road journeys may supply a room check for <c>CouldCome</c>.</summary>
+    Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => RoomLookup is not null ? RoomLookup(who, near, body) : near;
 
     void IRosterRules.CatchUp(ActorId who, Actor actor, in Lapse lapse) => Heal(who, actor, lapse.Now - lapse.Elapsed, lapse.Now, isPast: true);
 

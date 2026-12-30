@@ -10,15 +10,21 @@ public sealed class TravelDebugModule : IDebugCommandModule
     private readonly Func<double, double, string> bound;
     private readonly Func<double, double, string> plan;
     private readonly Func<string, string> planTo;
+    private readonly Func<string>? routes;
+    private readonly Func<string>? refusal;
+    private readonly Func<string, string>? meeting;
 
     internal TravelDebugModule(Func<string> readout, Func<string, string> forceEvent, Func<double, double, string> bound, Func<double, double, string> plan,
-        Func<string, string> planTo)
+        Func<string, string> planTo, Func<string>? routes = null, Func<string>? refusal = null, Func<string, string>? meeting = null)
     {
         this.planTo = planTo;
         this.readout = readout;
         this.forceEvent = forceEvent;
         this.bound = bound;
         this.plan = plan;
+        this.routes = routes;
+        this.refusal = refusal;
+        this.meeting = meeting;
     }
 
     [DebugCommand("craft.travel.bound", Description = "Reads which side of the world's bounds a world point (x, z) lies on, and how far it is from the continent's land.")]
@@ -35,4 +41,13 @@ public sealed class TravelDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.travel.event", Description = "Assisted: raises a travel event now (encounter, discovery, weather or hazard) with the map open, to check its presentation and outcomes.")]
     public string Event(string kind) => forceEvent(kind);
+
+    [DebugCommand("craft.travel.routes", Description = "Reads the current RustyWorlds.Roads read-only route preview and incurred costs (#13196).")]
+    public string Routes() => routes?.Invoke() ?? "no routes";
+
+    [DebugCommand("craft.travel.refusal", Description = "Reads ITravelRules.RefusesToGo for the player's current state (active blows, shots, lit fuses, or unresolved ambush, #13196).")]
+    public string Refusal() => refusal?.Invoke() ?? "none";
+
+    [DebugCommand("craft.travel.meeting", Description = "Inspects or acts on an open RoadMeetings offer (status, meet, or pass, #13196).")]
+    public string Meeting(string action = "status") => meeting?.Invoke(action) ?? "no meeting";
 }

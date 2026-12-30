@@ -33,6 +33,16 @@
     <Compile Include="$(ProductModules)Trading/TradeDebugModule.cs" LinkBase="Product/Trading" />
     <Compile Include="$(ProductModules)Noticing/NoticingDebugModule.cs" LinkBase="Product/Noticing" />
     <Compile Include="$(ProductModules)World/SaveDebugModule.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/TravelDebugModule.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Travel/BoatKind.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/Boat.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/TravelCostModel.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/TravelRoute.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/TravelCalendar.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/PartyTravel.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/RoadTravelSave.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/ExpeditionRoadNetwork.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/ExpeditionRoads.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
     <Compile Include="$(ProductModules)Weather/WeatherKind.cs" LinkBase="Product/Weather" />
     <Compile Include="$(ProductModules)World/StartupMenu.cs" LinkBase="Product/World" />

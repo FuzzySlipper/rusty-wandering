@@ -162,6 +162,7 @@ internal sealed record WaterHazard(string Title, string Text, string Round, doub
 internal static class TravelEvents
 {
     internal const string Fight = "fight", Evade = "evade";
+    internal const string Meet = "meet", Pass = "pass";
     internal const string Divert = "divert", Note = "note";
     internal const string Shelter = "camp", Press = "press";
     internal const string Detour = "detour", Push = "push";
@@ -219,6 +220,15 @@ internal static class TravelEvents
             ? "Shapes move between the trees, closing on the party."
             : "Something hostile has picked up the party's trail and is closing in.",
         [new(Fight, "Stand and fight"), new(Evade, FormattableString.Invariant($"Slip away ({EvadeHours:F0} h)"))]);
+
+    /// <summary>A road meeting opened by <see cref="RustyWorlds.Roads.RoadMeetings"/> (#13143, #13196).</summary>
+    internal static TravelEvent RoadMeeting(string otherId, string why, bool forced) => new(
+        TravelEventKind.Encounter,
+        forced ? $"Ambush: {otherId}" : $"Road meeting: {otherId}",
+        why.Replace('|', ' '),
+        forced
+            ? [new(Meet, "Meet them on the road")]
+            : [new(Meet, "Step down and meet"), new(Pass, "Pass on by")]);
 
     internal static TravelEvent Discovery(string place, double kilometres) => new(TravelEventKind.Discovery,
         "Something on the horizon",

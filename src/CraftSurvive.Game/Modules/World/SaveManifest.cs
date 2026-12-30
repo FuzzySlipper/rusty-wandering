@@ -122,7 +122,11 @@ internal static class SaveManifest
     internal static SaveKey CombatFighting { get; } =
         new("combat/fighting", "combat/fighting.backup", "CombatModule", 0x4847_4946, 2);
 
+    /// <summary>Active RustyWorlds.Roads travel state (#13196): RoadTravel trip record, RoadRanges pair intervals, open RoadMeetings offer, and active route roads/knowledge.</summary>
+    internal static SaveKey TravelRoads { get; } =
+        new("travel/roads", "travel/roads.backup", "RoadTravelStore", 0x4441_4F52, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting, TravelRoads];
 }

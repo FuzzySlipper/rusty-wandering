@@ -45,6 +45,7 @@
     <Compile Include="$(ProductModules)Discovery/DiscoveryCodec.cs" LinkBase="Product/Discovery" />
     <Compile Include="$(ProductModules)Places/HomeMarker.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/TravelEncounterCodec.cs" LinkBase="Product/Places" />
+    <Compile Include="$(ProductModules)Places/RoadTravelCodec.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/KnownPlaces.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/KnownPlaceKind.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/PlaceClusters.cs" LinkBase="Product/Places" />
@@ -60,6 +61,9 @@
     <Compile Include="$(ProductModules)Travel/BoatKind.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Travel/TravelWater.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Travel/TravelEncounter.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/TravelCostModel.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/TravelRoute.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/RoadTravelSave.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Manipulation/BlockEntityIndex.cs" LinkBase="Product/Manipulation" />
     <Compile Include="$(ProductModules)Manipulation/BlockEntityCodec.cs" LinkBase="Product/Manipulation" />
     <Compile Include="$(ProductModules)Building/PieceCatalog.cs" LinkBase="Product/Building" />

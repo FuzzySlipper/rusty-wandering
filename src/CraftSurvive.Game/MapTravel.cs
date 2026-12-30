@@ -1,12 +1,20 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
+using Rusty.Engine.Entities;
+using RustyWorlds.Actors;
+using RustyWorlds.Places;
+using RustyWorlds.Roads;
+using PartyTravelState = CraftSurvive.Game.Modules.Travel.TravelState;
+using WorldsTravelPhase = RustyWorlds.Roads.TravelPhase;
 
 namespace CraftSurvive.Game;
 
@@ -32,8 +40,369 @@ public sealed partial class CraftSurviveProduct
     private TravelCostModel? travelCost;
     private PartyTravel? party;
     private double unpublishedTravelHours;
+    private ExpeditionRoads? expeditionRoads;
+    private RoadTravelStore? roadTravelStore;
+    private RouteChoices? plannedRoadChoices;
+    private RoutePreview? plannedRoadPreview;
+    private string? plannedRoadDestination;
+    private bool plannedRoadIsNew;
+    private MeetingOffer? pendingMeetingOffer;
+
+    /// <summary>Optional test/diagnostic hooks for overriding forecast weather, landing room, or driver room (#13196).</summary>
+    internal Func<float, float, double, double>? TravelForecastWeatherOverride { get; set; }
+    internal Func<Traveller, Spot, IReadOnlyList<Arrival>, Spot?>? TravelLandingRoomOverride { get; set; }
+    internal Func<ActorId, Spot, RustyWorlds.Walking.BodySize, Spot?>? TravelJourneyRoomOverride { get; set; }
+    internal Func<RangeEvent, MeetingDecision>? TravelMeetingPolicyOverride { get; set; }
+    internal Action<MeetingOffer, Spot>? OnRoadMeetingLanded { get; set; }
+
+    /// <summary>Live <see cref="ExpeditionRoads"/> owner wiring <see cref="RustyWorlds.Roads"/> over Wandering's map travel (#13196).</summary>
+    internal ExpeditionRoads? Roads => expeditionRoads;
 
     private TravelCostModel TravelCost => travelCost ??= new TravelCostModel(worlds.Current.Map) { Flooded = riverStage.Flooded };
+
+    /// <summary>Initializes <see cref="ExpeditionRoads"/> and restores any saved <see cref="SaveManifest.TravelRoads"/> state (#13196).</summary>
+    private void StartExpeditionRoads()
+    {
+        roadTravelStore = new RoadTravelStore(context.Engine, store, terrain.SaveIdentity);
+        roadTravelStore.Start();
+        RoadTravelSaveSnapshot? saved = roadTravelStore.Restored;
+        bool hasSavedClock = saved is { Travel: not null } || saved is { Journeys.Count: > 0 };
+
+        ExpeditionRoadsHooks hooks = new()
+        {
+            ActualWeatherMultiplier = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.TravelCost,
+            ActualWeatherSupplyUse = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.SupplyUse,
+            ForecastWeatherMultiplier = (x, z, hours) =>
+                TravelForecastWeatherOverride?.Invoke(x, z, hours) ?? weather.Field.Sample(x, z, hours).Effects.TravelCost,
+            ForecastWeatherSupplyUse = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.SupplyUse,
+            HungerPerWorldSecond = () => SurvivalRules.Tuning(conditions.Difficulty).HungerPerSecond,
+            HeightAt = (x, z) => worlds.Current.Map.Sample(x, z).Elevation,
+            BoundRefusal = at => BoundRefusal(at.X, at.Y),
+            RefusesSettingOut = TravelRefusalWhenSettingOut,
+            ArrivalReady = (x, z) => player.ArrivalReady(x, z),
+            FindLandingRoom = FindTravelLandingRoom,
+            FindJourneyRoom = FindJourneyDriverRoom,
+            DecideContact = entered => TravelMeetingPolicyOverride is not null
+                ? TravelMeetingPolicyOverride(entered)
+                : DefaultRoadContactDecision(entered),
+            OnSteppedDown = HandleRoadSteppedDown,
+            OnLandingFailed = end =>
+            {
+                worldMessage = end.Why ?? $"Cannot land here ({end.How}).";
+                PublishWorld();
+            },
+            OnMeetingOffered = HandleRoadMeetingOffered,
+            OnMeetingPassed = HandleRoadMeetingPassed,
+            OnMeetingMet = HandleRoadMeetingMet,
+            OnChangedLeg = (_, _, _) => FollowBoat(),
+            OnBlocked = (_, gate, _) => { worldMessage = $"Stopped at {gate.Name}."; },
+        };
+
+        expeditionRoads = new ExpeditionRoads(
+            actors.Player,
+            actors.Ledger,
+            actors.Roster,
+            conditions.Time.Seconds,
+            hooks,
+            savedClock: hasSavedClock ? saved!.Clock : null,
+            place: GameActors.Land);
+
+        actors.GroundOverride = spot => expeditionRoads?.ResolveGroundOverride(spot);
+        actors.DirectedLookup = (who, director, moment) => expeditionRoads?.Journeys.Where(who, moment);
+        actors.RoomLookup = (who, near, body) => expeditionRoads?.ResolveJourneyRoom(who, near, body);
+        actors.SuppressPlayerFollow = () => expeditionRoads?.IsActive == true;
+
+        if (saved is not null)
+        {
+            expeditionRoads.RestoreSnapshot(saved);
+            if (saved.Travel is not null)
+            {
+                party = new PartyTravel(expeditionRoads.CurrentPosition2D);
+                if (encounter.Now.Stop is null && expeditionRoads.RebuildPartyRoute() is TravelRoute restoredRoute)
+                    party.Take(restoredRoute);
+                SyncPartyFromExpeditionRoads(expeditionRoads.Travel.Phase);
+                sledWithParty = saved.SledWithParty;
+                ApplySledLoad();
+                if (expeditionRoads.Meetings.Offer is MeetingOffer openOffer)
+                    pendingMeetingOffer = openOffer;
+            }
+            else if (saved.Fatigue > 0d)
+            {
+                party ??= new PartyTravel(PlayerGround);
+                party.SetFatigue(saved.Fatigue);
+            }
+        }
+    }
+
+    private void StepExpeditionLanding()
+    {
+        if (expeditionRoads is null) return;
+        if (!expeditionRoads.IsActive)
+            expeditionRoads.SyncClockTo(conditions.Time.Seconds);
+        expeditionRoads.StepLanding();
+    }
+
+    private bool SaveExpeditionRoads()
+    {
+        if (expeditionRoads is null || roadTravelStore is null) return true;
+        if (party is not null && !expeditionRoads.IsTravelMoving)
+            expeditionRoads.SetFatigue(party.Fatigue);
+        return roadTravelStore.Save(expeditionRoads.SaveSnapshot());
+    }
+
+    private void ResetExpeditionRoads(bool clearSave = false)
+    {
+        plannedRoadChoices = null;
+        plannedRoadPreview = null;
+        plannedRoadDestination = null;
+        plannedRoadIsNew = false;
+        pendingMeetingOffer = null;
+        if (actors is not null)
+        {
+            actors.GroundOverride = null;
+            actors.DirectedLookup = null;
+            actors.RoomLookup = null;
+            actors.SuppressPlayerFollow = null;
+        }
+        expeditionRoads = null;
+        if (clearSave)
+            roadTravelStore?.Clear();
+        roadTravelStore = null;
+    }
+
+    /// <summary>
+    /// Live refusal guard backing <see cref="ITravelRules.RefusesToGo"/> when <c>settingOut == true</c> (#13143, #13196):
+    /// refuses leaving live play while a combat blow/swing or shot is active in <see cref="Strikes"/> / <see cref="Modules.Combat.BallisticsModule"/>,
+    /// while lit powder fuses burn in <see cref="Blasts"/> / <see cref="Modules.Manipulation.BlastModule"/>, while down, or inside a separate space.
+    /// </summary>
+    private string? TravelRefusalWhenSettingOut()
+    {
+        if (player.InSeparateSpace) return "Leave this place before setting out.";
+        if (player.Vitals.IsDown) return "You are down.";
+        if (combat.Fighting.LiveStrikes is Strikes liveStrikes && liveStrikes.Shots.Length > 0)
+            return "Cannot set out while a shot is still in flight.";
+        if (ballistics.HasActiveShots)
+            return "Cannot set out while a shot is still in flight.";
+        if (combat.Fighting.LiveBlasts is Blasts liveBlasts && liveBlasts.Lit.Length > 0)
+            return "Cannot set out while a lit powder fuse is burning.";
+        if (blast.LitCount > 0)
+            return "Cannot set out while a lit powder fuse is burning.";
+        if (HasActiveStrikeBlow())
+            return "Cannot set out while a blow is under way.";
+        return null;
+    }
+
+    private bool HasActiveStrikeBlow()
+    {
+        if (combat.IsSwinging) return true;
+        if (!actors.Started) return false;
+        foreach (ActorId who in actors.Roster.Awake)
+        {
+            if (!actors.Roster.TryGet(who, out Actor? actor) || !actor.TryGet(out Doing? doing)) continue;
+            if (who == actors.Player && doing.IsActing) return true;
+            if (IsActiveBlowHand(doing.Of(RustyWorlds.Actors.Hands.Right))
+                || IsActiveBlowHand(doing.Of(RustyWorlds.Actors.Hands.Left))
+                || IsActiveBlowHand(doing.Of(RustyWorlds.Actors.Hands.None)))
+                return true;
+        }
+        return false;
+
+        static bool IsActiveBlowHand(in HandState hand) =>
+            hand.Is is DoingIs.Warning or DoingIs.Committed or DoingIs.Strike;
+    }
+
+    private Spot? FindTravelLandingRoom(Traveller who, Spot near, IReadOnlyList<Arrival> taken)
+    {
+        if (TravelLandingRoomOverride is not null)
+            return TravelLandingRoomOverride(who, near, taken);
+
+        Vector2 at2 = new(near.Feet.X, near.Feet.Z);
+        if (BoundRefusal(at2.X, at2.Y) is not null && TravelRouter.Nearest(TravelCost, at2) is int inside and >= 0)
+            at2 = new((float)worlds.Current.Map.Grid.X(inside), (float)worlds.Current.Map.Grid.Z(inside));
+
+        if (StopsAfloat && boat.Boat is Boat craft)
+        {
+            if (FloatingNear(at2, craft.Spec) is not Vector2 afloatAt) return null;
+            double waterY = terrain.Recipe.WaterSurfaceAt((long)Math.Floor(afloatAt.X), (long)Math.Floor(afloatAt.Y));
+            return near with { Feet = new Vector3(afloatAt.X, (float)waterY, afloatAt.Y) };
+        }
+
+        float groundY = (float)terrain.GroundAt(at2.X, at2.Y);
+        return near with { Feet = new Vector3(at2.X, groundY, at2.Y) };
+    }
+
+    private Spot? FindJourneyDriverRoom(ActorId who, Spot near, RustyWorlds.Walking.BodySize body)
+    {
+        if (TravelJourneyRoomOverride is not null)
+            return TravelJourneyRoomOverride(who, near, body);
+        if (!string.Equals(near.Place, GameActors.Land, StringComparison.Ordinal))
+            return near;
+        float groundY = (float)terrain.GroundAt(near.Feet.X, near.Feet.Z);
+        return near with { Feet = new Vector3(near.Feet.X, groundY, near.Feet.Z) };
+    }
+
+    private MeetingDecision DefaultRoadContactDecision(RangeEvent entered)
+    {
+        if (!string.Equals(entered.Kind, "contact", StringComparison.Ordinal))
+            return MeetingDecision.Pass;
+        string other = entered.First.Actor == actors.Player ? entered.Second.Id : entered.First.Id;
+        return MeetingDecision.Offer($"You meet {other} on the road.");
+    }
+
+    private void HandleRoadSteppedDown(Spot landed)
+    {
+        conditions.Pass(0, save: true);
+        Vector2 landed2 = new(landed.Feet.X, landed.Feet.Z);
+        if (party is not null)
+            party.SyncFromRoad(landed2, party.State == PartyTravelState.Arrived ? PartyTravelState.Arrived : PartyTravelState.Paused, expeditionRoads?.Fatigue ?? party.Fatigue);
+
+        if (SettleAfloat())
+        {
+            player.SaveContinuationNow();
+            encounter.Settled();
+            SaveJourney();
+            return;
+        }
+
+        Vector3 feet = player.WorldFeetPosition;
+        bool relocating = Vector2.Distance(landed2, new(feet.X, feet.Z)) > PartyRelocateMetres;
+        if (relocating)
+            _ = player.Teleport(landed2.X, terrain.GroundAt(landed2.X, landed2.Y) + ArrivalClearance, landed2.Y);
+
+        player.SaveContinuationNow();
+        encounter.Settled();
+        SettleSled();
+        SaveJourney();
+    }
+
+    private void HandleRoadMeetingOffered(MeetingOffer offer)
+    {
+        pendingMeetingOffer = offer;
+        party?.Pause();
+        pendingEvent = TravelEvents.RoadMeeting(offer.OtherId, offer.Why, offer.Forced);
+        worldMessage = offer.Why;
+        PublishWorld();
+    }
+
+    private void HandleRoadMeetingPassed(MeetingOffer offer)
+    {
+        if (pendingMeetingOffer?.WatchId == offer.WatchId)
+        {
+            pendingMeetingOffer = null;
+            if (pendingEvent?.Choices.Any(c => c.Id == TravelEvents.Meet) == true)
+                pendingEvent = null;
+        }
+    }
+
+    private void HandleRoadMeetingMet(MeetingOffer offer, Spot landed)
+    {
+        pendingMeetingOffer = null;
+        if (pendingEvent?.Choices.Any(c => c.Id == TravelEvents.Meet) == true)
+            pendingEvent = null;
+        if (mapOpen) CloseMap();
+        if (offer.Forced)
+        {
+            creatures.Ambush(TravelEvents.AmbushSize);
+            encounter.Set(TravelEncounter.None with { Hunters = TravelEvents.AmbushSize });
+            worldMessage = offer.Why;
+        }
+        else
+        {
+            worldMessage = $"Met {offer.OtherId} on the road.";
+        }
+        OnRoadMeetingLanded?.Invoke(offer, landed);
+        SaveJourney();
+        PublishWorld();
+    }
+
+    /// <summary>Builds a read-only <see cref="RoadNetwork"/> and <see cref="RoutePreview"/> from Wandering's planned walking/boat routes (#13140).</summary>
+    private void SyncRoadPlanFromParty(TravelRoute? walkRoute, TravelRoute? boatRoute, string destinationName)
+    {
+        if (expeditionRoads is null || party is null) return;
+        TravelRoute? active = party.Route;
+        if (active is null || active.Points.Length < 2)
+        {
+            plannedRoadChoices = null;
+            plannedRoadPreview = null;
+            plannedRoadDestination = null;
+            plannedRoadIsNew = false;
+            return;
+        }
+
+        expeditionRoads.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
+        expeditionRoads.SetFatigue(party.Fatigue);
+
+        string prefix = string.Create(CultureInfo.InvariantCulture, $"trip-{conditions.Time.Seconds:F2}");
+        ExpeditionRoadGraph graph = ExpeditionRoadNetwork.BuildForTrip(
+            destinationName,
+            walkRoute ?? (active.ByBoat ? null : active),
+            boatRoute ?? (active.ByBoat ? active : null),
+            heightAt: (x, z) => worlds.Current.Map.Sample(x, z).Elevation,
+            place: GameActors.Land,
+            prefix: prefix);
+        expeditionRoads.UseGraph(graph);
+
+        if (graph.StartPoint is OnRoad start)
+        {
+            RouteChoices choices = expeditionRoads.PreviewRoutes(destinationName, from: start, startTime: conditions.Time.Seconds);
+            plannedRoadChoices = choices;
+            plannedRoadPreview = choices.Best;
+            plannedRoadDestination = destinationName;
+            plannedRoadIsNew = true;
+        }
+        else
+        {
+            plannedRoadChoices = null;
+            plannedRoadPreview = null;
+            plannedRoadDestination = null;
+            plannedRoadIsNew = false;
+        }
+    }
+
+    /// <summary>Read-only preview summary for <c>craft.travel.routes</c> (#13196).</summary>
+    internal string RoadRoutesReadout()
+    {
+        if (expeditionRoads is null) return "no road travel";
+        if (plannedRoadChoices is RouteChoices choices)
+        {
+            string options = choices.HasRoute
+                ? string.Join(" | ", choices.Options.Select((o, idx) => $"#{idx}:{o.Describe()}"))
+                : $"none ({choices.WhyNot ?? "no route"})";
+            string incurred = expeditionRoads.IsActive
+                ? string.Join(", ", expeditionRoads.Travel.IncurredCosts.Select(c => FormattableString.Invariant($"{c.Kind}={c.Amount:F3}")))
+                : "none";
+            return $"options=[{options}] incurred=[{incurred}]";
+        }
+        return expeditionRoads.Readout();
+    }
+
+    /// <summary>Live refusal readout for <c>craft.travel.refusal</c> (#13196).</summary>
+    internal string RoadRefusalReadout() => expeditionRoads?.Travel.WhyNotGo() ?? "none";
+
+    /// <summary>Inspects or acts on an open <see cref="RoadMeetings"/> offer for <c>craft.travel.meeting</c> (#13196).</summary>
+    internal string RoadMeetingCommand(string action)
+    {
+        if (expeditionRoads is null) return "no road travel";
+        string trimmed = (action ?? "status").Trim().ToLowerInvariant();
+        if (trimmed == "status")
+        {
+            return expeditionRoads.Meetings.Offer is MeetingOffer offer
+                ? $"phase={expeditionRoads.Meetings.Phase} other={offer.OtherId} forced={offer.Forced} at={offer.At:F3} why={offer.Why}"
+                : $"phase={expeditionRoads.Meetings.Phase}";
+        }
+        if (trimmed == "meet")
+        {
+            if (expeditionRoads.Meetings.Offer is null) return "no meeting offer open";
+            string? refused = expeditionRoads.AcceptMeeting();
+            expeditionRoads.StepLanding();
+            return refused is null ? $"landing phase={expeditionRoads.Meetings.Phase}" : $"refused: {refused}";
+        }
+        if (trimmed == "pass")
+        {
+            return expeditionRoads.Meetings.Pass() ? "passed" : "refused: cannot pass";
+        }
+        return "refused: expected status, meet, or pass";
+    }
 
 
     /// <summary>
@@ -42,15 +411,20 @@ public sealed partial class CraftSurviveProduct
     /// </summary>
     private void SyncPartyToPlayer()
     {
-        // Where it stopped for an encounter, the party waits for the player, who comes once the ground there is ready (#12752).
+        // Where it stopped for an encounter or active RoadTravel, the party stays on the road (#12752, #13196).
         if (party is not null && encounter.Now.Stop is not null) return;
+        if (party is not null && expeditionRoads is { IsActive: true })
+        {
+            mapView?.MoveParty(party.Position);
+            return;
+        }
         Vector3 feet = player.WorldFeetPosition;
         Vector2 here = new(feet.X, feet.Z);
         TravelRoute? resumed = null;
         if (party is null) party = new PartyTravel(here);
-        else if (party.State != TravelState.Travelling && Vector2.Distance(party.Position, here) > PartyRelocateMetres)
+        else if (party.State != PartyTravelState.Travelling && Vector2.Distance(party.Position, here) > PartyRelocateMetres)
         {
-            resumed = party.State is TravelState.Planned or TravelState.Paused ? party.Route : null;
+            resumed = party.State is PartyTravelState.Planned or PartyTravelState.Paused ? party.Route : null;
             party.Relocate(here);
         }
         // Who travels is settled first - the boat, then the sled - so a resumed journey is planned for them,
@@ -61,6 +435,11 @@ public sealed partial class CraftSurviveProduct
         {
             (bool planned, string? byBoat) = PlanForParty(resumed.Points[^1], resumed.Destination);
             if (planned && party.Route is TravelRoute route) worldMessage = byBoat is null ? RoutePreview(route) : $"{byBoat} {RoutePreview(route)}";
+        }
+        else if (party.Route is TravelRoute kept && expeditionRoads is { IsActive: false } && plannedRoadPreview is null)
+        {
+            TravelRoute remaining = kept.From(party.Leg, party.Position, 1d);
+            SyncRoadPlanFromParty(remaining.ByBoat ? null : remaining, remaining.ByBoat ? remaining : null, kept.Destination);
         }
         mapView?.MoveParty(party.Position);
         mapView?.ShowRoute(party.Route?.Points);
@@ -162,6 +541,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (!TravelSpeeds.Contains(speed)) throw new FormatException("Choose one of the offered travel speeds.");
         travelSpeed = speed;
+        expeditionRoads?.SetTravelSpeed(speed);
         worldMessage = FormattableString.Invariant($"Travelling at ×{speed}.");
     }
 
@@ -172,6 +552,40 @@ public sealed partial class CraftSurviveProduct
         {
             case "go":
                 if (pendingEvent is not null) throw new FormatException("Answer the event first.");
+                if (party.Route is null || party.State is not (PartyTravelState.Planned or PartyTravelState.Paused))
+                    throw new FormatException("Plan a route first.");
+                if (expeditionRoads is not null)
+                {
+                    expeditionRoads.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
+                    expeditionRoads.SetFatigue(party.Fatigue);
+                    expeditionRoads.SetTravelSpeed(travelSpeed);
+
+                    if (!expeditionRoads.IsActive)
+                    {
+                        expeditionRoads.SyncClockTo(conditions.Time.Seconds);
+                        if (plannedRoadPreview is null && party.Route is TravelRoute existingRoute)
+                        {
+                            TravelRoute remaining = existingRoute.From(party.Leg, party.Position, 1d);
+                            SyncRoadPlanFromParty(remaining.ByBoat ? null : remaining, remaining.ByBoat ? remaining : null, existingRoute.Destination);
+                        }
+
+                        string? refusal = plannedRoadPreview is { Legs.Count: > 0 } preview
+                            ? expeditionRoads.GoByPreview(preview, destination: party.Route.Destination, paused: false, refinedLegs: party.Route.RefinedLegs)
+                            : expeditionRoads.Travel.WhyNotGo();
+                        if (refusal is not null) throw new FormatException(refusal);
+                        plannedRoadIsNew = false;
+                    }
+                    else if (plannedRoadIsNew && plannedRoadPreview is { Legs.Count: > 0 } reroutePreview)
+                    {
+                        string? refusal = expeditionRoads.GoByPreview(reroutePreview, destination: party.Route.Destination, paused: false, refinedLegs: party.Route.RefinedLegs);
+                        if (refusal is not null) throw new FormatException(refusal);
+                        plannedRoadIsNew = false;
+                    }
+                    else if (!expeditionRoads.Travel.Resume(out string? resumeRefusal))
+                    {
+                        if (resumeRefusal is not null) throw new FormatException(resumeRefusal);
+                    }
+                }
                 if (!party.Begin()) throw new FormatException("Plan a route first.");
                 encounter.Settled();
                 if (StillAfterPlayer)
@@ -182,10 +596,14 @@ public sealed partial class CraftSurviveProduct
 
                 break;
             case "pause":
+                if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+                    expeditionRoads.Travel.Halt("Paused.");
                 party.Pause();
                 SettleParty();
                 break;
             case "halt":
+                if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
+                    expeditionRoads.Travel.Halt("Stopped.");
                 // On the water the player is seated in the boat first, while the route still says so (#9879 review);
                 // the token then stands at the boat.
                 if (party.Afloat)
@@ -205,6 +623,10 @@ public sealed partial class CraftSurviveProduct
                     _ = SettleParty();
                 }
 
+                plannedRoadChoices = null;
+                plannedRoadPreview = null;
+                plannedRoadDestination = null;
+                plannedRoadIsNew = false;
                 mapView?.ShowRoute(null);
                 mapView?.MoveParty(party.Position);
                 break;
@@ -258,14 +680,32 @@ public sealed partial class CraftSurviveProduct
     /// </summary>
     private void AdvanceTravel(double elapsedSeconds)
     {
-        if (party is not { State: TravelState.Travelling }) return;
-        WorldTime start = conditions.Time;
-        double startHours = WeatherModule.Of(start);
-        double spent = party.Advance(elapsedSeconds * PartyTravel.HoursPerSecond * travelSpeed,
-            hours => WorldClock.IsNight(WorldClock.Advance(start, hours / PlayHoursPerSecond).DayFraction),
-            hours => weather.Field.Sample(party.Position.X, party.Position.Y, startHours + hours).Effects.TravelCost);
-        bool arrived = party.State != TravelState.Travelling;
-        conditions.Pass(spent / PlayHoursPerSecond, save: arrived);
+        if (party is not { State: PartyTravelState.Travelling }) return;
+        double spent;
+        bool arrived;
+        if (expeditionRoads is { IsTravelMoving: true })
+        {
+            expeditionRoads.SetTravelSpeed(travelSpeed);
+            TravelStep step = expeditionRoads.StepTravel(elapsedSeconds);
+            double spentSeconds = step.Elapsed;
+            spent = spentSeconds * TravelConditionModel.GameHoursPerWorldSecond;
+            arrived = step.Phase == WorldsTravelPhase.Arrived;
+            SyncPartyFromExpeditionRoads(step.Phase);
+            conditions.Pass(spentSeconds, save: step.Phase != WorldsTravelPhase.Moving);
+            if (step.Phase != WorldsTravelPhase.Moving)
+                SaveJourney();
+        }
+        else
+        {
+            WorldTime start = conditions.Time;
+            double startHours = WeatherModule.Of(start);
+            spent = party.Advance(elapsedSeconds * PartyTravel.HoursPerSecond * travelSpeed,
+                hours => WorldClock.IsNight(WorldClock.Advance(start, hours / PlayHoursPerSecond).DayFraction),
+                hours => weather.Field.Sample(party.Position.X, party.Position.Y, startHours + hours).Effects.TravelCost);
+            arrived = party.State != PartyTravelState.Travelling;
+            conditions.Pass(spent / PlayHoursPerSecond, save: arrived);
+        }
+
         EnvironmentSample sky = weather.Field.Sample(party.Position.X, party.Position.Y, weather.Hours);
         survival.Journey(spent / PlayHoursPerSecond, Meal, sky.Effects.SupplyUse);
         WoundInTheOpen(sky, spent);
@@ -276,15 +716,20 @@ public sealed partial class CraftSurviveProduct
         if (worlds.Current.Map.Scale.Continental)
         {
             MapRegions.For(worlds.Current.Map).PrefetchAhead(party.Position, party.Route?.Points);
-            if (party.Refine(PartyCost)) mapView?.ShowRoute(party.Route?.Points);
+            if (party.Refine(PartyCost))
+            {
+                mapView?.ShowRoute(party.Route?.Points);
+                RerouteExpeditionAfterRefine();
+            }
         }
 
         // The ground where the journey ends is made ready on the way (#11390), so arriving does not wait on it.
         if (party.Route?.Points is { Length: > 0 } points) _ = player.ArrivalReady(points[^1].X, points[^1].Y);
         unpublishedTravelHours += spent;
-        // An event settles the party itself and keeps the route for after the choice.
-        RollTravelEvent(spent, sky);
-        bool stopped = party.State != TravelState.Travelling;
+        // RoadMeetings or a blocked gate already stopped travel; otherwise roll Wandering's overland events.
+        if (expeditionRoads?.Meetings.Offer is null && expeditionRoads?.Travel.Phase != WorldsTravelPhase.Blocked)
+            RollTravelEvent(spent, sky);
+        bool stopped = party.State != PartyTravelState.Travelling;
         if (arrived)
         {
             worldMessage = party.Last;
@@ -296,6 +741,69 @@ public sealed partial class CraftSurviveProduct
             unpublishedTravelHours = 0;
             PublishWorld();
         }
+    }
+
+    /// <summary>Projects <see cref="ExpeditionRoads"/>'s authoritative road spot, fatigue, and progress onto <see cref="PartyTravel"/> (#13196).</summary>
+    private void SyncPartyFromExpeditionRoads(WorldsTravelPhase roadPhase)
+    {
+        if (party is null || expeditionRoads is null) return;
+        Vector2 pos = expeditionRoads.CurrentPosition2D;
+        PartyTravelState mappedState = roadPhase switch
+        {
+            WorldsTravelPhase.Moving => PartyTravelState.Travelling,
+            WorldsTravelPhase.Arrived => PartyTravelState.Arrived,
+            _ => PartyTravelState.Paused,
+        };
+
+        int? syncedLeg = null;
+        double? syncedProgress = null;
+        if (party.Route is TravelRoute route && route.LegHours.Length > 0)
+        {
+            if (roadPhase == WorldsTravelPhase.Arrived)
+            {
+                syncedLeg = route.LegHours.Length;
+                syncedProgress = 0d;
+            }
+            else
+            {
+                double travelled = expeditionRoads.Travel.Distance;
+                double acc = 0d;
+                int foundLeg = route.LegHours.Length - 1;
+                double foundProg = 1d;
+                for (int i = 0; i < route.LegHours.Length && i + 1 < route.Points.Length; i++)
+                {
+                    double segLen = Vector2.Distance(route.Points[i], route.Points[i + 1]);
+                    if (travelled <= acc + segLen + 1e-4 || i == route.LegHours.Length - 1)
+                    {
+                        foundLeg = i;
+                        foundProg = segLen > 1e-6 ? Math.Clamp((travelled - acc) / segLen, 0d, 1d) : 0d;
+                        break;
+                    }
+                    acc += segLen;
+                }
+                syncedLeg = foundLeg;
+                syncedProgress = foundProg;
+            }
+        }
+
+        party.SyncFromRoad(pos, mappedState, expeditionRoads.Fatigue, syncedLeg, syncedProgress);
+    }
+
+    /// <summary>Reroutes active <see cref="RoadTravel"/> when a continental route head is refined over 32 m region ground, preserving elapsed time and incurred costs.</summary>
+    private void RerouteExpeditionAfterRefine()
+    {
+        if (expeditionRoads is not { IsActive: true } || party?.Route is not TravelRoute refined || expeditionRoads.Travel.IsSteppingDown)
+            return;
+        string prefix = string.Create(CultureInfo.InvariantCulture, $"refined-{conditions.Time.Seconds:F2}");
+        var built = ExpeditionRoadNetwork.BuildLegsFromRoute(
+            refined,
+            prefix,
+            heightAt: (x, z) => worlds.Current.Map.Sample(x, z).Elevation,
+            place: GameActors.Land);
+        if (built.Legs.Count == 0) return;
+        for (int i = 0; i < built.Roads.Count; i++)
+            expeditionRoads.RegisterRoad(built.Roads[i], built.Profiles[built.Roads[i].Name]);
+        _ = expeditionRoads.Travel.Reroute(built.Legs, resume: expeditionRoads.Travel.Phase == WorldsTravelPhase.Moving, destination: refined.Destination);
     }
 
     /// <summary>Wounds a party travelling in the open owes the weather, carried between updates until whole.</summary>
@@ -360,9 +868,34 @@ public sealed partial class CraftSurviveProduct
             return;
         }
 
-        bool arrived = party.State == TravelState.Arrived;
+        bool arrived = party.State == PartyTravelState.Arrived;
         string? destination = party.Route?.Destination;
         party.Pause();
+
+        if (expeditionRoads is { IsActive: true })
+        {
+            if (expeditionRoads.Meetings.Offer is { Forced: true } forced)
+            {
+                worldMessage = forced.Why;
+                return;
+            }
+
+            Vector2 pos = party.Position;
+            Spot target = new(GameActors.Land, new Vector3(pos.X, (float)worlds.Current.Map.Sample(pos.X, pos.Y).Elevation, pos.Y));
+            string? refused = expeditionRoads.StepDown(target, "explore", _ =>
+            {
+                if (arrived && destination is not null) worldMessage = $"Exploring {destination}";
+                then();
+            });
+            if (refused is null)
+            {
+                expeditionRoads.StepLanding();
+                if (expeditionRoads.Travel.IsSteppingDown)
+                    worldMessage = "The expedition is making ready to stop here...";
+                return;
+            }
+        }
+
         Settlement settled = SettleParty(() =>
         {
             if (arrived && destination is not null) worldMessage = $"Exploring {destination}";
@@ -410,7 +943,7 @@ public sealed partial class CraftSurviveProduct
         {
             player.ArriveWhenReady(party.Position.X, party.Position.Y, () =>
             {
-                if (asked != settlementsAsked || party is not { State: not TravelState.Travelling } stopped) return;
+                if (asked != settlementsAsked || party is not { State: not PartyTravelState.Travelling } stopped) return;
                 _ = SettleParty(() =>
                 {
                     // The journey's own word replaces the wait's, unless what follows has its own.
@@ -457,6 +990,7 @@ public sealed partial class CraftSurviveProduct
         worldThings.SaveIfUnsaved();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();
+        _ = SaveExpeditionRoads();
         autosave?.NoteSaved();
     }
 
@@ -467,10 +1001,10 @@ public sealed partial class CraftSurviveProduct
         if (party?.Route is not TravelRoute route) return clock;
         string phase = party.State switch
         {
-            TravelState.Planned => "route planned to",
-            TravelState.Travelling => "travelling to",
-            TravelState.Paused => "paused on the way to",
-            TravelState.Arrived => "arrived at",
+            PartyTravelState.Planned => "route planned to",
+            PartyTravelState.Travelling => "travelling to",
+            PartyTravelState.Paused => "paused on the way to",
+            PartyTravelState.Arrived => "arrived at",
             _ => "idle near",
         };
         bool night = WorldClock.IsNight(time.DayFraction);
@@ -490,10 +1024,10 @@ public sealed partial class CraftSurviveProduct
 
     private string TravelPhase => party?.State switch
     {
-        TravelState.Planned => "planned",
-        TravelState.Travelling => "travelling",
-        TravelState.Paused => "paused",
-        TravelState.Arrived => "arrived",
+        PartyTravelState.Planned => "planned",
+        PartyTravelState.Travelling => "travelling",
+        PartyTravelState.Paused => "paused",
+        PartyTravelState.Arrived => "arrived",
         _ => "idle",
     };
 }

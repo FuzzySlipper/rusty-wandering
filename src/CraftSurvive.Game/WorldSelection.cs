@@ -370,6 +370,7 @@ public sealed partial class CraftSurviveProduct
         sledTravelCost = null;
         sledWithParty = false;
         boatWithParty = false;
+        ResetExpeditionRoads();
         // The map is drawn, not the old world's town: its lights, smoke and meshes can go at once.
         ReleaseTowns();
         townPresence?.AfterAppearanceSnapshot();
@@ -392,6 +393,7 @@ public sealed partial class CraftSurviveProduct
         entityDebug.RegisterStore("actors", actors.EntityStore);
         terrain.Start(); player.Start();
         foreach (IProductModule module in gameplay) module.Start();
+        StartExpeditionRoads();
         worldMessage = "New world ready. Choose a place to explore, or return to the starting area.";
         PublishMenu();
         OpenMap();

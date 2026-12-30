@@ -1,0 +1,143 @@
+using System.Numerics;
+using RustyWorlds.Roads;
+using RustyWorlds.Time;
+using WorldsTravelState = RustyWorlds.Roads.TravelState;
+
+namespace CraftSurvive.Game.Modules.Travel;
+
+/// <summary>
+/// Base travel pace along one constant-terrain stretch of a <see cref="Road"/> inside Wandering Years,
+/// before dynamic multipliers (night, fatigue, weather, walk-only sled load) are applied (#13196).
+/// </summary>
+internal readonly record struct RoadSegmentPace(
+    double StartMetres,
+    double EndMetres,
+    double BaseSpeedMetresPerSecond,
+    LegMode Mode);
+
+/// <summary>
+/// Domain metadata bound to a named <see cref="Road"/> in Wandering's <see cref="RoadNetwork"/> (#13196):
+/// preserves <see cref="LegMode"/> (walk, paddle, drift, line, portage), boat capabilities, segment base paces,
+/// and continental head-refinement metadata alongside <see cref="RustyWorlds.Roads"/>.
+/// </summary>
+internal sealed record RoadProfile(
+    string RoadName,
+    LegMode PrimaryMode,
+    bool RequiresBoat,
+    bool RequiresUpstreamBoat,
+    bool RequiresPortageBoat,
+    IReadOnlyList<RoadSegmentPace> Segments,
+    int RefinedLegs = 0,
+    double LaunchEntryHours = 0d)
+{
+    /// <summary>Finds the segment holding <paramref name="along"/> metres when travelling in <paramref name="direction"/>.</summary>
+    internal int SegmentIndexAt(double along, RoadDirection direction)
+    {
+        if (Segments.Count == 0)
+            throw new InvalidOperationException($"RoadProfile '{RoadName}' has no segments.");
+        if (Segments.Count == 1)
+            return 0;
+
+        const double EdgeTolerance = 1e-7;
+        if (direction == RoadDirection.Forward)
+        {
+            for (int i = 0; i < Segments.Count; i++)
+            {
+                if (along < Segments[i].EndMetres - EdgeTolerance || i == Segments.Count - 1)
+                    return i;
+            }
+            return Segments.Count - 1;
+        }
+
+        for (int i = Segments.Count - 1; i >= 0; i--)
+        {
+            if (along > Segments[i].StartMetres + EdgeTolerance || i == 0)
+                return i;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// Next metres mark strictly ahead in <paramref name="direction"/> where base speed or mode changes,
+    /// or null when the remaining stretch up to the end of the road has constant base pace.
+    /// </summary>
+    internal double? NextBoundaryMetres(int segmentIndex, double along, double roadLength, RoadDirection direction)
+    {
+        const double EdgeTolerance = 1e-6;
+        if (direction == RoadDirection.Forward)
+        {
+            double end = Segments[segmentIndex].EndMetres;
+            return segmentIndex + 1 < Segments.Count && end > along + EdgeTolerance && end < roadLength - EdgeTolerance
+                ? end
+                : null;
+        }
+
+        double start = Segments[segmentIndex].StartMetres;
+        return segmentIndex > 0 && start < along - EdgeTolerance && start > EdgeTolerance
+            ? start
+            : null;
+    }
+}
+
+/// <summary>Plain serializable gate standing along a saved road (#13196).</summary>
+internal readonly record struct SavedRoadGate(string Name, double Metres);
+
+/// <summary>Plain serializable definition of one <see cref="Road"/> and its <see cref="RoadProfile"/> for save/restore (#13196).</summary>
+internal sealed record SavedRoadDefinition(
+    string Name,
+    string Place,
+    IReadOnlyList<Vector3> Points,
+    IReadOnlyList<SavedRoadGate> Gates,
+    RoadProfile Profile)
+{
+    /// <summary>Reconstructs the immutable <see cref="Road"/> from this saved definition.</summary>
+    internal Road ToRoad() => new(Name, Place, Points, Gates.Select(g => new Gate(g.Name, g.Metres)));
+
+    /// <summary>Captures an immutable <see cref="Road"/> and its <see cref="RoadProfile"/> for persistence.</summary>
+    internal static SavedRoadDefinition FromRoad(Road road, RoadProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(road);
+        ArgumentNullException.ThrowIfNull(profile);
+        return new SavedRoadDefinition(
+            road.Name,
+            road.Place,
+            [.. road.Points],
+            [.. road.Gates.Select(g => new SavedRoadGate(g.Name, g.Metres))],
+            profile);
+    }
+}
+
+/// <summary>
+/// Atomic persisted snapshot of Wandering Years' <see cref="RustyWorlds.Roads"/> travel state under
+/// <see cref="World.SaveManifest.TravelRoads"/> (#13196): clock anchor, active <see cref="WorldsTravelState"/>,
+/// <see cref="RangePairState"/> active intervals, open <see cref="MeetingOffer"/>, active road <see cref="JourneyState"/>s,
+/// dynamic road definitions, traveller gate knowledge, and expedition fatigue/boat/sled flags.
+/// </summary>
+internal sealed record RoadTravelSaveSnapshot(
+    ClockState Clock,
+    WorldsTravelState? Travel,
+    IReadOnlyList<RangePairState> Ranges,
+    MeetingOffer? Meeting,
+    IReadOnlyList<JourneyState> Journeys,
+    IReadOnlyList<SavedRoadDefinition> Roads,
+    IReadOnlyList<string> KnownClosedGates,
+    double Fatigue,
+    bool Afloat,
+    bool SledWithParty,
+    double WalkLoadMultiplier,
+    int RefinedLegs)
+{
+    internal static RoadTravelSaveSnapshot Empty { get; } = new(
+        Clock: new ClockState(0d),
+        Travel: null,
+        Ranges: [],
+        Meeting: null,
+        Journeys: [],
+        Roads: [],
+        KnownClosedGates: [],
+        Fatigue: 0d,
+        Afloat: false,
+        SledWithParty: false,
+        WalkLoadMultiplier: 1d,
+        RefinedLegs: 0);
+}

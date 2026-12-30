@@ -22,8 +22,14 @@ public sealed partial class CraftSurviveProduct
     internal PowderSmokeModule SeenPowderSmoke => powderSmoke;
     internal IndoorSmokeModule SeenIndoorSmoke => indoorSmoke;
     internal CombatModule SeenCombat => combat;
+    internal BlastModule SeenBlast => blast;
+    internal Modules.Actors.GameActors SeenActors => actors;
     internal PlayerController SeenPlayer => player;
     internal TerrainWorld SeenTerrain => terrain;
+    internal ExpeditionRoads? SeenRoads => expeditionRoads;
+    internal string SeenRoadRefusal => RoadRefusalReadout();
+    internal string SeenRoadRoutes => RoadRoutesReadout();
+    internal string SeenRoadMeeting(string action = "status") => RoadMeetingCommand(action);
 
     internal bool SeenMap => mapOpen;
 

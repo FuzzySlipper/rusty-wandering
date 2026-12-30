@@ -101,7 +101,10 @@ public sealed partial class CraftSurviveProduct
     {
         if (party is null) return (false, null);
         bool planned = party.Plan(PartyCost, destination, name);
+        TravelRoute? walkRoute = planned ? party.Route : null;
+        lastRiverPlan = null;
         string? byBoat = PlanByBoat(destination, name);
+        SyncRoadPlanFromParty(walkRoute, lastRiverPlan?.Route, name);
         return (planned || party.Route?.ByBoat == true, byBoat);
     }
 

@@ -7,6 +7,11 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine.Testing;
 
+if (args is ["roads"])
+{
+    Check.Section("RustyWorlds.Roads routing, RoadRanges, RoadMeetings, CouldCome, and RefusesToGo (#13196)", () => RoadTravelChecks.Run());
+    return Check.Finish("RoadTravel");
+}
 if (args is ["weather-map"])
 {
     Check.Section("weather map hand-over and ridge rain-shadow (#12358)", WeatherMapChecks.Run);
@@ -148,6 +153,7 @@ try
         Check.Section("the horizon's heightfield ground", () => HorizonGroundChecks.Run(continent.Map));
         Check.Section("the water network and its settlements", () => NetworkChecks.Run(continent.Map));
         Check.Section("the great river's trunk (#11426)", () => GreatRiverChecks.Continent(continent.Map));
+        Check.Section("RustyWorlds.Roads routing, RoadRanges, RoadMeetings, CouldCome, and RefusesToGo (#13196)", () => RoadTravelChecks.Run(continent.Map));
         Check.Section("the settled land (#11425)", () => SettlementChecks.Continent(continent.Map));
         Check.Section("the trails (#11454)", () => TrailChecks.Continent(continent.Map));
         Check.Section("the farmland (#11428)", () => FarmlandChecks.Continent(continent.Map));

@@ -10,10 +10,12 @@ using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
+using Rusty.Engine.Entities;
 using Rusty.Engine.FirstPerson;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
@@ -22,6 +24,7 @@ using RustyWorlds.Developing;
 using RustyWorlds.Holding;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
+using RustyWorlds.Roads;
 using RustyWorlds.Walking;
 using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
 
@@ -2039,6 +2042,82 @@ Check.Section("MapCameraRig supports controller orbit (LB + Right Stick) and zoo
     });
 });
 
+Check.Section("ExpeditionRoads Inspector.Where / IExplains and TravelDebugModule road commands (#13196)", () =>
+{
+    EntityStore entities = new();
+    entities.Register(EngineComponentTypes.Transform);
+    Ledger<object, string> ledger = new(new StubRoadActorMaker());
+    ActorId player = ledger.Know(ActorOrigin.Named("player"));
+    ActorId trader = ledger.Know(ActorOrigin.Named("trader"));
+    StubRoadRosterRules rosterRules = new();
+    Roster roster = new(entities, ledger, rosterRules);
+    roster.Lived(400d);
+    roster.Send(player, Whereabouts.At(new Spot("land", new Vector3(0, 0, 0))));
+    roster.Send(trader, Whereabouts.At(new Spot("land", new Vector3(300, 0, 0))));
+    roster.Place();
+
+    ExpeditionRoads roads = new(player, ledger, roster, 400d, new ExpeditionRoadsHooks
+    {
+        ArrivalReady = (_, _) => true,
+        DecideContact = _ => MeetingDecision.Offer("Trader ahead."),
+    });
+    rosterRules.GroundOverride = spot => roads.ResolveGroundOverride(spot);
+    rosterRules.DirectedLookup = (who, _, moment) => roads.Journeys.Where(who, moment);
+
+    Road mainRoad = new("king-road", "land", [new(0, 0, 0), new(1000, 0, 0)]);
+    Road traderRoad = new("trader-road", "land", [new(300, 0, 0), new(0, 0, 0)]);
+    roads.RegisterRoad(mainRoad, new RoadProfile(mainRoad.Name, LegMode.Walk, false, false, false, [new(0, mainRoad.Length, 10d, LegMode.Walk)]));
+    roads.RegisterRoad(traderRoad, new RoadProfile(traderRoad.Name, LegMode.Walk, false, false, false, [new(0, traderRoad.Length, 10d, LegMode.Walk)]));
+    Journey caravan = roads.Journeys.SetOut("trader-wagon", traderRoad, speed: 10d, trader);
+    roads.Ranges.Watch(new RangeWatch("meet-trader",
+        RoadSubject.Of("player", roads.Travel, player),
+        RoadSubject.Of(caravan.Name, roads.Journeys, caravan.Name, trader),
+        range: 16d, kind: "contact", exitRange: 24d));
+
+    Inspector inspector = roads.CreateInspector(id => id == player ? "Player" : "Trader");
+    Check.That(inspector.Where!(player) is null, "on foot Inspector.Where falls back to live roster spot");
+
+    Check.That(roads.Travel.SetOut(mainRoad, RoadDirection.Forward, speed: 10d, startMetres: 0) is null, "player sets out on king-road");
+    roads.AdvanceTravel(10d); // 100 m along road (still far from trader at 200 m)
+    Spot? travellingWhere = inspector.Where!(player);
+    Check.That(travellingWhere is Spot s && MathF.Abs(s.Feet.X - 100f) < 1f,
+        $"while travelling Inspector.Where reports RoadTravel.Where() ({travellingWhere})");
+    string travelLines = string.Join(" | ", inspector.Of(player).Lines.Select(l => l.Line));
+    Check.That(travelLines.Contains("king-road", StringComparison.Ordinal),
+        $"Inspector.Of(player) explains active road travel ({travelLines})");
+    string caravanLines = string.Join(" | ", inspector.Of(trader).Lines.Select(l => l.Line));
+    Check.That(caravanLines.Contains("trader-wagon", StringComparison.Ordinal),
+        $"Inspector.Of(trader) explains road journey ({caravanLines})");
+
+    // Advance into contact -> Inspector explains open RoadMeetings offer.
+    roads.AdvanceTravel(10d);
+    string meetingLines = string.Join(" | ", inspector.Of(player).Lines.Select(l => l.Line));
+    Check.That(roads.Meetings.Offer is not null && meetingLines.Contains("trader-wagon", StringComparison.Ordinal),
+        $"Inspector.Of(player) explains open RoadMeetings offer ({meetingLines})");
+
+    // Step down -> Inspector.Where returns null again (live ground).
+    Check.That(roads.AcceptMeeting() is null, "accepting meeting starts landing");
+    roads.StepLanding();
+    Check.That(!roads.IsActive && inspector.Where!(player) is null,
+        "after stepping down Inspector.Where switches back to live ground");
+
+    // TravelDebugModule registers craft.travel.routes, craft.travel.refusal, craft.travel.meeting.
+    string lastMeetingArg = "";
+    TravelDebugModule travelDebug = new(
+        readout: () => roads.Readout(),
+        forceEvent: _ => "ok",
+        bound: (_, _) => "in",
+        plan: (_, _) => "planned",
+        planTo: _ => "place",
+        routes: () => "routes=2",
+        refusal: () => "refusal=none",
+        meeting: action => { lastMeetingArg = action; return $"meeting:{action}"; });
+    Check.Equal("routes=2", travelDebug.Routes(), "craft.travel.routes returns wired route preview summary");
+    Check.Equal("refusal=none", travelDebug.Refusal(), "craft.travel.refusal returns wired refusal status");
+    Check.Equal("meeting:pass", travelDebug.Meeting("pass"), "craft.travel.meeting passes action through");
+    Check.Equal("pass", lastMeetingArg, "craft.travel.meeting invokes callback with chosen action");
+});
+
 return Check.Finish("Observation");
 
 static UiValue BuildRepresentativeProjection()
@@ -2267,4 +2346,25 @@ sealed class StubNoticingRules : INoticingRules
     public Spot? SpotOf(in Thing thing) => null;
     public float? Round(Vector3 from, Vector3 to, float within) => null;
     public Taking By(string watcher) => new();
+}
+
+sealed class StubRoadActorMaker : IActorMaker<object, string>
+{
+    public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, string? notes)
+    {
+        actor.Add(new Body(new BodySize(0.4f, 1.8f)));
+    }
+
+    public object? Read(ActorId who, Actor actor, ActorOrigin origin) => null;
+}
+
+sealed class StubRoadRosterRules : IRosterRules
+{
+    internal Func<Spot, Ground?>? GroundOverride { get; set; }
+    internal Func<ActorId, string, double, Spot?>? DirectedLookup { get; set; }
+
+    public Ground GroundAt(in Spot spot) => GroundOverride?.Invoke(spot) ?? Ground.Ready;
+    public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
+    public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
+    public Spot? Directed(ActorId who, string director, double moment) => DirectedLookup?.Invoke(who, director, moment);
 }

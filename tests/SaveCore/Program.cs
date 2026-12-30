@@ -31,8 +31,14 @@ using RustyWorlds.Containers;
 using RustyWorlds.Holding;
 using RustyWorlds.Hotbars;
 using RustyWorlds.Noticing;
+using RustyWorlds.Places;
 using RustyWorlds.Playing;
+using RustyWorlds.Roads;
+using RustyWorlds.Time;
 using RustyWorlds.Trading;
+using WorldsTravelState = RustyWorlds.Roads.TravelState;
+using WorldsTravelStop = RustyWorlds.Roads.TravelStop;
+using TravelStop = CraftSurvive.Game.Modules.Travel.TravelStop;
 
 const ulong Seed = 0x5EED_CAFE_F00DUL;
 const int MaximumHealth = 20;
@@ -487,6 +493,162 @@ SavedForm[] forms =
             && left.ActorOrigins.SequenceEqual(right.ActorOrigins)
             && left.PlayerHands == right.PlayerHands,
         seed => new FightingStateCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.TravelRoads, new RoadTravelCodec(identity),
+        new RoadTravelSaveSnapshot(
+            Clock: new ClockState(1250.5, 50.5)
+            {
+                Passages = [new PassageState("travelling", 1200.0, null, 0.0, null, Inside: false)],
+                StoppedBy = new Interruption("bridge-toll", "Stopped at bridge-toll."),
+            },
+            Travel: new WorldsTravelState(
+                Road: "trip-leg-0",
+                Metres: 420.25,
+                Since: 1200.0,
+                Speed: 10.0,
+                Passed: 1,
+                Direction: RoadDirection.Forward,
+                Phase: TravelPhase.Paused)
+            {
+                Playback = 37.5,
+                Arrived = false,
+                Destination = 1200.0,
+                Held = new Held(Halt.Gate, "bridge-toll"),
+                Pending = new WorldsTravelStop("bridge-toll", "Stopped at bridge-toll.", 1250.5),
+                WaitUntil = null,
+                Landing = new TravelLanding("meeting:caravan-1", new Spot("land", new Vector3(420.25f, 14f, 0f), Quaternion.Identity)),
+                LastLanding = new TripEnd(TripOutcome.NoRoom, "No room for caravan-1.", new ActorId(42UL)),
+                Legs =
+                [
+                    new RouteLegState("trip-leg-0", 0.0, 1200.0, RoadDirection.Forward, "crossing-a"),
+                    new RouteLegState("trip-leg-1", 0.0, 850.0, RoadDirection.Backward, null),
+                ],
+                LegIndex = 0,
+                Goal = "Port Lee",
+                Elapsed = 50.5,
+                Distance = 420.25,
+                Costs =
+                [
+                    new TravelCost("fatigue", 0.125),
+                    new TravelCost("satiety", 1.8),
+                ],
+                ConditionNote = "rain",
+                SliceMetres = 400.0,
+                SliceSince = 1248.5,
+                SliceRates =
+                [
+                    new TravelCostRate("fatigue", 0.0, 0.002),
+                    new TravelCostRate("satiety", 0.0005, 0.03),
+                ],
+                ConditionUntil = 1300.0,
+                ConditionUntilMetres = 900.0,
+            },
+            Ranges:
+            [
+                new RangePairState(
+                    "watch-1",
+                    InRange: true,
+                    EnteredAt: 1249.0,
+                    LastFirst: new Spot("land", new Vector3(420.25f, 14f, 0f)),
+                    LastSecond: new Spot("land", new Vector3(430f, 14f, 0f))),
+            ],
+            Meeting: new MeetingOffer(
+                "watch-1",
+                "contact",
+                1249.0,
+                "caravan-1",
+                new Spot("land", new Vector3(420.25f, 14f, 0f)),
+                new Spot("land", new Vector3(430f, 14f, 0f)),
+                new Spot("land", new Vector3(424f, 14f, 0f)),
+                "You meet caravan-1 on the road.")
+            {
+                OtherActor = new ActorId(42UL),
+                Journey = "caravan-1",
+                PlayerDirection = RoadDirection.Forward,
+                OtherDirection = RoadDirection.Backward,
+                Forced = false,
+            },
+            Journeys:
+            [
+                new JourneyState("caravan-1", "trip-leg-0", 430.0, 1249.0, 6.0, 0, [new ActorId(42UL), new ActorId(43UL)])
+                {
+                    Held = null,
+                    Back = [new Vector3(430f, 14f, 0f)],
+                    Rejoins = 432.0,
+                },
+            ],
+            Roads:
+            [
+                new SavedRoadDefinition(
+                    Name: "trip-leg-0",
+                    Place: "land",
+                    Points: [new Vector3(0f, 12f, 0f), new Vector3(600f, 14f, 0f), new Vector3(1200f, 15f, 0f)],
+                    Gates: [new SavedRoadGate("bridge-toll", 420.25)],
+                    Profile: new RoadProfile(
+                        "trip-leg-0",
+                        LegMode.Walk,
+                        RequiresBoat: false,
+                        RequiresUpstreamBoat: false,
+                        RequiresPortageBoat: false,
+                        Segments: [new RoadSegmentPace(0.0, 1200.0, 10.0, LegMode.Walk)],
+                        RefinedLegs: 2,
+                        LaunchEntryHours: 0.0)),
+                new SavedRoadDefinition(
+                    Name: "trip-leg-1",
+                    Place: "land",
+                    Points: [new Vector3(1200f, 15f, 0f), new Vector3(2050f, 11f, 0f)],
+                    Gates: [],
+                    Profile: new RoadProfile(
+                        "trip-leg-1",
+                        LegMode.Paddle,
+                        RequiresBoat: true,
+                        RequiresUpstreamBoat: false,
+                        RequiresPortageBoat: false,
+                        Segments: [new RoadSegmentPace(0.0, 850.0, 14.0, LegMode.Paddle)],
+                        RefinedLegs: 0,
+                        LaunchEntryHours: 0.25)),
+            ],
+            KnownClosedGates: ["bridge-toll"],
+            Fatigue: 0.35,
+            Afloat: false,
+            SledWithParty: true,
+            WalkLoadMultiplier: 1.15,
+            RefinedLegs: 2),
+        1,
+        (left, right) => left.Clock.Now == right.Clock.Now
+            && left.Clock.Played == right.Clock.Played
+            && left.Clock.StoppedBy == right.Clock.StoppedBy
+            && left.Clock.Passages.SequenceEqual(right.Clock.Passages)
+            && left.Travel is not null && right.Travel is not null
+            && left.Travel.Road == right.Travel.Road
+            && left.Travel.Metres == right.Travel.Metres
+            && left.Travel.Phase == right.Travel.Phase
+            && left.Travel.Held == right.Travel.Held
+            && left.Travel.Pending == right.Travel.Pending
+            && left.Travel.Landing == right.Travel.Landing
+            && left.Travel.LastLanding == right.Travel.LastLanding
+            && left.Travel.Goal == right.Travel.Goal
+            && left.Travel.Elapsed == right.Travel.Elapsed
+            && left.Travel.Distance == right.Travel.Distance
+            && (left.Travel.Legs ?? []).SequenceEqual(right.Travel.Legs ?? [])
+            && (left.Travel.Costs ?? []).SequenceEqual(right.Travel.Costs ?? [])
+            && (left.Travel.SliceRates ?? []).SequenceEqual(right.Travel.SliceRates ?? [])
+            && left.Ranges.SequenceEqual(right.Ranges)
+            && left.Meeting == right.Meeting
+            && left.Journeys.Count == right.Journeys.Count
+            && left.Journeys[0].Name == right.Journeys[0].Name
+            && left.Journeys[0].People.SequenceEqual(right.Journeys[0].People)
+            && (left.Journeys[0].Back ?? []).SequenceEqual(right.Journeys[0].Back ?? [])
+            && left.Roads.Count == right.Roads.Count
+            && left.Roads[0].Points.SequenceEqual(right.Roads[0].Points)
+            && left.Roads[0].Gates.SequenceEqual(right.Roads[0].Gates)
+            && left.Roads[0].Profile.Segments.SequenceEqual(right.Roads[0].Profile.Segments)
+            && left.KnownClosedGates.SequenceEqual(right.KnownClosedGates)
+            && left.Fatigue == right.Fatigue
+            && left.Afloat == right.Afloat
+            && left.SledWithParty == right.SledWithParty
+            && left.WalkLoadMultiplier == right.WalkLoadMultiplier
+            && left.RefinedLegs == right.RefinedLegs,
+        seed => new RoadTravelCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -1016,6 +1178,31 @@ Check.Section("FightingStateCodec rejects invalid HeldHandsState bounds (#13194)
         PlayerHands = new HeldHandsState(new HeldHandState("blade", "blade", RegripLeft: -0.05f), default),
     })), "FightingStateCodec refuses negative RegripLeft");
 });
+
+// RoadTravelCodec fail-closed semantic validation (#13196)
+RoadTravelCodec roadCodec = new(identity);
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { Fatigue = double.NaN };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses non-finite fatigue");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    Spot at = new("land", Vector3.Zero);
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Meeting = new MeetingOffer("w1", "contact", 10.0, "caravan", at, at, at, "hi") { OtherActor = new ActorId(5UL) },
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses an open MeetingOffer without an active TravelState");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { WalkLoadMultiplier = 0d };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses non-positive WalkLoadMultiplier");
 
 return Check.Finish("SaveCore");
 

@@ -193,6 +193,31 @@ internal sealed class PartyTravel
     }
 
     /// <summary>
+    /// Synchronizes the map token's position, fatigue, route progress, and phase from <see cref="ExpeditionRoads"/>
+    /// (<see cref="RustyWorlds.Roads.RoadTravel"/>, #13196).
+    /// </summary>
+    internal void SyncFromRoad(Vector2 position, TravelState state, double fatigue, int? syncedLeg = null, double? syncedLegProgress = null)
+    {
+        Position = position;
+        State = state;
+        Fatigue = Math.Clamp(fatigue, 0, MaximumFatigue);
+        if (syncedLeg is int nextLeg && Route is TravelRoute route && route.LegHours.Length > 0)
+        {
+            leg = Math.Clamp(nextLeg, 0, route.LegHours.Length);
+            legProgress = leg >= route.LegHours.Length ? 0 : Math.Clamp(syncedLegProgress ?? 0, 0, 1);
+        }
+        if (state == TravelState.Arrived && Route is TravelRoute done)
+        {
+            leg = done.LegHours.Length;
+            legProgress = 0;
+            Last = $"Arrived at {done.Destination}.";
+        }
+    }
+
+    /// <summary>Updates fatigue directly when restored from <see cref="ExpeditionRoads"/> (#13196).</summary>
+    internal void SetFatigue(double fatigue) => Fatigue = Math.Clamp(fatigue, 0, MaximumFatigue);
+
+    /// <summary>
     /// How tiring an hour of a leg is against an hour's march (#9879): drifting on a raft rests the party,
     /// paddling is lighter than marching, lining and portaging are heavier.
     /// </summary>
