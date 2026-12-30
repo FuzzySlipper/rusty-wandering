@@ -850,6 +850,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         : townPresence?.Site is TownSite site ? $"town:{site.Key}"
         : "overworld";
 
+    private Inspector? CurrentInspector()
+    {
+        if (!worldBuilt || !actors.Started) return null;
+        return creatures.CreateInspector(
+            nameOf: id => creatures.ActorNameForInspector(id),
+            formatTime: static seconds => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{seconds:0.0}s"));
+    }
+
     private IReadOnlyList<DeveloperPage> BuildDeveloperPages() =>
         WanderingDeveloperPages.CreatePages(
             debugOverlays,
@@ -858,7 +866,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             readStrikeLog: () => worldBuilt ? combat.Fighting.Log : null,
             readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world",
             readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world",
-            readDaysSummary: PeopleDaysReadout);
+            readDaysSummary: PeopleDaysReadout,
+            readMindsSummary: () => worldBuilt ? creatures.DeveloperMindsSummary() : "no world");
 
     private string UseMenuKeysHelp() =>
         playerInput.OnController
@@ -896,9 +905,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         List<DeveloperResidentRow> residents = [];
+        string? followedId = observerCamera.Mode == ObserverCameraMode.Follow ? observerCamera.FollowTargetId : null;
         if (townPeople is not null)
         {
-            string? followedId = observerCamera.Mode == ObserverCameraMode.Follow ? observerCamera.FollowTargetId : null;
             foreach (Modules.People.ActiveTownPersonSnapshot snap in townPeople.AllPeople())
             {
                 string hex = snap.Person.Id.ShortHex;
@@ -925,7 +934,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             AutosaveSummary: autosave?.Readout() ?? "none",
             Residents: residents,
             PlayHelpHeading: playHelpHeading,
-            PlayHelpLines: playHelpLines);
+            PlayHelpLines: playHelpLines,
+            Creatures: creatures.DeveloperCreatureRows(followedId),
+            FollowedExplain: creatures.FollowedExplainReadout());
     }
 
     private (System.Numerics.Vector3 CentreWorld, float ReachMetres)? ActiveTownBounds()
@@ -1519,6 +1530,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new BlowsDebugModule(() => worldBuilt ? combat.Fighting.Log : null)));
         RequireRegistration(registrar.Register(new HistoryDebugModule(() => worldBuilt ? holdings.Histories : null, QuestsModule.FormatWorldTime)));
         RequireRegistration(registrar.Register(new QuestsDebugModule(() => worldBuilt ? quests.Quests : null, () => Owner(quests).Clock, QuestsModule.FormatWorldTime, meddling)));
+        RequireRegistration(registrar.Register(new InspectDebugModule(CurrentInspector, () => worldBuilt ? creatures.Minds : null)));
         RequireRegistration(registrar.Register(new WorldsMenuDebugModule(BuildDeveloperPages)));
         RequireRegistration(registrar.Register(new ObserverDebugModule(
             observerCamera,
@@ -1526,7 +1538,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             ActiveTownBounds,
             () => (player.WorldPosition, player.YawRadians),
             ResolveObserverFollowTarget,
-            () => { if (worldBuilt) player.ActivateCamera(); },
+            () => { if (worldBuilt) { creatures.FollowForExplain(null); player.ActivateCamera(); } },
             hidden => { if (worldBuilt) { terrain.SetSchematicClutterHidden(hidden); PublishAppearanceSnapshot(); } })));
         RequireRegistration(registrar.Register(new TimeDebugModule(
             simulationTime,

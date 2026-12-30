@@ -42,8 +42,11 @@ public sealed class CreatureDebugModule : IDebugCommandModule
     [DebugCommand("craft.creature.select", Description = "Test aid (#10926): selects one creature, hunter or herd animal, to inspect, watch and override - a hunter's id, herd:<name>, nearest, nearest:<kind> or looked-at (nearest the view's line); says when it is gone.")]
     public string Select(string which) => creatures.Select(which);
 
-    [DebugCommand("craft.creature.inspect", Description = "Test aid (#10926): the selected creature whole - kind, home, pack place; state and timers; perception (sees, alerted, sight, wake and reach); route (outcome, waypoint, path, stuck, back-off, why); body (feet, lift, speed, yaw); animation (the clip it wants and why, what its mesh plays); any override.")]
+    [DebugCommand("craft.creature.inspect", Description = "Test aid (#10926): the selected creature whole - kind, home, pack place; state and timers; perception (sees, alerted, sight, wake and reach); route (outcome, waypoint, path, stuck, back-off, why); body (feet, lift, speed, yaw); animation (the clip it wants and why, what its mesh plays); mind/quarry/sight choices; any override.")]
     public string Inspect() => creatures.Inspect();
+
+    [DebugCommand("craft.creature.explain", Description = "Explains why a creature or herd animal chose its current action via RustyWorlds Inspector & ChoosingMind (#13246) - selected, followed, nearest, <id>, creature:<id>, or actor name.")]
+    public string Explain(string which) => creatures.ExplainReadout(which);
 
     [DebugCommand("craft.creature.watch", Description = "Test aid (#10926): watches the selected creature for this many seconds (0 stops), logging each change of state, clip, route, sight, alarm, health or wakefulness with the update step and the facts then; read gives the log.")]
     public string Watch(string seconds) => creatures.Watch(seconds);

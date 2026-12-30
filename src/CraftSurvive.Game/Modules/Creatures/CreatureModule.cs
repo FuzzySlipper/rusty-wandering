@@ -395,6 +395,7 @@ internal sealed partial class CreatureModule : IProductModule
         CreatureSpace? here = PlayerSpace;
         Vector3 playerWorld = player.WorldPosition;
         bool slept = false;
+        bool woke = false;
         bool wokeRestored = false;
         foreach (Creature creature in about)
         {
@@ -404,6 +405,7 @@ internal sealed partial class CreatureModule : IProductModule
             if (awake)
             {
                 actors.Roster.Wake(creature.Who);
+                woke = true;
                 if (Fighting?.HasPendingRestoreFor(creature.Who) == true)
                     wokeRestored = true;
                 continue;
@@ -416,8 +418,8 @@ internal sealed partial class CreatureModule : IProductModule
         }
 
         // One that falls asleep lets go now of what it had hold of, before anyone else moves.
-        // One that wakes with deferred combat restore joins Roster.Awake now so Doing -> Strikes binds before this update acts (#13182 R13182-1).
-        if (slept || wokeRestored) actors.Roster.Step(actors.Roster.Now);
+        // One that wakes joins Roster.Awake now so Minds and Doing -> Strikes bind before this update acts (#13182 R13182-1, #13246).
+        if (slept || woke || wokeRestored) actors.Roster.Step(actors.Roster.Now);
         if (wokeRestored && Fighting is not null)
             Fighting.BindPendingActors();
 
@@ -529,6 +531,8 @@ internal sealed partial class CreatureModule : IProductModule
         routing.Record(System.Diagnostics.Stopwatch.GetElapsedTime(routingStarted).TotalMilliseconds, (here is null ? 0 : NavigationsIn(here).Sum(navigation => navigation.Queries)) - queriesBefore,
             about.Count(creature => creature.Awake && creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking));
         bool playerCanBeHit = player.Vitals.MayBeHurt;
+        // Shared RustyWorlds ChoosingMind<CreatureMoment> decides every awake creature's tactical act after routing, right before stepping (#13246).
+        DecideMinds(here, playerWorld, playerFeet, playerCanBeHit, seeing, alerted, time.ElapsedSeconds);
         long bodiesStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         (bodiesStepped, bodiesRefused) = (0, 0);
         foreach (Creature creature in about)
@@ -554,14 +558,8 @@ internal sealed partial class CreatureModule : IProductModule
             }
 
             Quarry quarry = QuarryOf(creature, playerWorld, playerCanBeHit, seeing, alerted);
-            CreatureSense sense = new(quarry.Sensed);
-            // An animal showing its display does not bite until it has shown it (#10876).
-            // Nor does one still hanging or falling from its ceiling (#10877), or staggered by a heavy blow / parry (#13109).
             bool staggered = Fighting?.IsCreatureStaggered(creature.Id, creature.Who) == true;
-            if (Fighting is not null && creature.Foe is null && creature.Space == here)
-                Fighting.NoticeThreat(creature.Id, playerFeet, player.AimForward, Feet(creature), quarry.Clear, creature.Who);
             bool displaying = staggered || (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
-            // A wall runner (#10975) moves as the Engine's surface crawler, and bites only from a floor or wall beside its quarry.
             bool crawls = Crawls(creature);
             bool canStrikeQuarry = quarry.CanBeHit && !displaying && !meleeWaiting.Contains(creature.Id) && (!crawls || CrawlerBites(creature));
             if (canStrikeQuarry && Fighting is not null && creature.Foe is null)
@@ -576,12 +574,12 @@ internal sealed partial class CreatureModule : IProductModule
                 if (otherBiting > 0 && !Fighting.HasCreatureTurn(creature.Id, MathF.Max(MinPressureLeadSeconds, (float)ClipSeconds(hunter, WildlifeClipRole.Bite)), otherBiting, actorId: creature.Who))
                     canStrikeQuarry = false;
             }
-            if (CreatureSimulation.Step(creature, sense, quarry.At, canStrikeQuarry, time, quarry.SightScale,
-                CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody, WakeShare(hunter, creature, quarry.At), ForcedState(creature) ?? ErrandState(creature)) is CreatureStrike strike)
+            if (StepMindDrivenCreature(creature, quarry, canStrikeQuarry, time, CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody) is CreatureStrike strike)
             {
                 // A tender (#10961) strikes no blow of its own.
                 if (!hunter.Kind.Hunt!.Tends) HunterRules.Bite(hunter, strike.Attack, ClipSeconds(hunter, WildlifeClipRole.Bite));
                 if (crawls) CrawlerBit(creature);
+                creature.Mind?.ResetBackOff();
                 if (creature.Foe is null) playerCanBeHit = !player.Vitals.IsDown;
             }
 
@@ -621,9 +619,21 @@ internal sealed partial class CreatureModule : IProductModule
             // A wall runner's bite (R10975-2) lands only if it still clings to a floor or wall beside its quarry.
             // One creature looks for another only now and then, so a wall may have come between them since (#12708).
             bool clear = quarry.Clear && (creature.Foe is null || HasClearLine(creature, creature.Foe));
-            if (quarry.CanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, clear) && CrawlerBiteLands(creature, hunter)) ResolveStrike(creature, new CreatureStrike(creature.Id, blow));
-            else if (creature.Foe is Creature missed) cues.RaiseAt(Cue.FightMiss, SpaceOf(missed).ToLocal(ChestOf(missed).Chest));
-            else cues.Raise(Cue.Swing);
+            if (quarry.CanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, clear) && CrawlerBiteLands(creature, hunter))
+            {
+                ResolveStrike(creature, new CreatureStrike(creature.Id, blow));
+                creature.Mind?.NotifyNews(new News(NewsKind.Landed, creature.Foe?.Who ?? actors.Player));
+            }
+            else if (creature.Foe is Creature missed)
+            {
+                cues.RaiseAt(Cue.FightMiss, SpaceOf(missed).ToLocal(ChestOf(missed).Chest));
+                creature.Mind?.NotifyNews(new News(NewsKind.Missed, missed.Who));
+            }
+            else
+            {
+                cues.Raise(Cue.Swing);
+                creature.Mind?.NotifyNews(new News(NewsKind.Missed, actors.Player));
+            }
         }
 
         WildlifeMember member = hunter.Member;
@@ -1100,6 +1110,7 @@ internal sealed partial class CreatureModule : IProductModule
             LooksAt = step + (id % LookEverySteps),
         };
         Bind(creature);
+        AttachMind(creature, actor, origin);
         actor.Add(creature);
         actor.Add(new Strikable(reach => Found(creature, reach)));
         actor.Add(CombatTargetFor(creature));
@@ -1240,6 +1251,7 @@ internal sealed partial class CreatureModule : IProductModule
             {
                 HunterRules.CancelBite(striker.Hunter);
                 striker.Hunter.HurtSeconds = Math.Max(striker.Hunter.HurtSeconds, Combat.WanderingFighting.UnarmedParryOpenSeconds);
+                striker.Mind?.NotifyNews(new News(NewsKind.BrokeOff, actors.Player, Why: "parried"));
                 cues.Raise(Cue.Strike);
                 lastEvent = string.Create(CultureInfo.InvariantCulture, $"parried {striker.Kind.Name} {strike.CreatureId} unarmed");
                 return;
@@ -1499,6 +1511,13 @@ internal sealed partial class CreatureModule : IProductModule
                         seconds: MeleeCircleStepSeconds);
                 }
                 if (hunter.Holding) continue;
+                if (!searching && creature.ChosenAct == CreatureAct.StepBack)
+                {
+                    creature.Path = null;
+                    creature.RoutedFrom = creature.Position;
+                    creature.Waypoint = StepBackWaypoint(creature, playerGround);
+                    continue;
+                }
                 if (meleeTurn is { Kind: RustyWorlds.Walking.MeleeTurnKind.Wait } waitTurn)
                 {
                     meleeWaiting.Add(creature.Id);
@@ -1521,6 +1540,13 @@ internal sealed partial class CreatureModule : IProductModule
                 }
                 if (!searching && Flanks(creature, hunter, playerGround)) continue;
                 if (!searching && Rings(creature, hunter, playerGround)) continue;
+                if (!searching && creature.ChosenAct == CreatureAct.Flank && creature.Mind?.Sight.Seen.Guarding == true)
+                {
+                    creature.Path = null;
+                    creature.RoutedFrom = creature.Position;
+                    creature.Waypoint = GuardRoundWaypoint(creature, playerGround);
+                    continue;
+                }
                 if (step < creature.BackoffUntil)
                 {
                     creature.Waypoint = BeyondNavigation(creature, playerGround);

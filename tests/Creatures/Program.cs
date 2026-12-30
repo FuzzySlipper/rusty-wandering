@@ -46,6 +46,13 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
     ("S-wildlife-cover", () => SightRuns.WildlifeCover(pasture.Value)),
     .. TownRuns.All.Select(run => (run.Name, (Action)(() => run.Play(hall.Value)))),
     .. SpecialRuns.All.Select(run => (run.Name, (Action)(() => SpecialRuns.Run(hall.Value, run.Name)))),
+    .. MindRuns.All.Select(run => (run.Name, (Action)(() => run.Play(hall.Value)))),
+    ("M-wildlife-explain", () => MindRuns.WildlifeExplain(pasture.Value)),
+    ("M-herd-save", () =>
+    {
+        using Grounds saved = new(Pasture.Seed, Pasture.WorldMetres, saves: true);
+        MindRuns.HerdDiceSaveReload(saved);
+    }),
 ];
 if (args is ["cost"])
 {

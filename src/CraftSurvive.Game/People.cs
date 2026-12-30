@@ -458,6 +458,7 @@ public sealed partial class CraftSurviveProduct
 
             if (match is ActiveTownPersonSnapshot snap)
             {
+                creatures.FollowForExplain(null);
                 Vector3 pos = snap.State == TownPersonState.IndoorsOffStage
                     ? new Vector3((float)snap.DoorAnchor.WorldPos.X, (float)snap.DoorAnchor.WorldPos.Y + 1.1f, (float)snap.DoorAnchor.WorldPos.Z)
                     : snap.WorldPos + new Vector3(0f, 1.1f, 0f);
@@ -472,13 +473,14 @@ public sealed partial class CraftSurviveProduct
             .FirstOrDefault();
         if (traveller is ActiveTownPersonSnapshot onTrail)
         {
+            creatures.FollowForExplain(null);
             return new ObserverFollowTarget(
                 onTrail.Person.Id.ShortHex,
                 $"{onTrail.Person.FullName} ({onTrail.Person.Id.ShortHex[..8]})",
                 onTrail.WorldPos + new Vector3(0f, 1.1f, 0f));
         }
 
-        return null;
+        return creatures.FindFollowTarget(needle);
     }
 
     /// <summary>Live readout for <c>craft.people.presence</c> (#11641): runtime parahuman bundle, overlay, and animating crowd counts.</summary>

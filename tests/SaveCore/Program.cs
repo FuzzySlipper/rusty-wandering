@@ -104,11 +104,11 @@ ActorOrigin guide = ActorOrigin.Named("port-lee-reckoner-chief");
 LedgerEntry<ActorChanges, string> Entry(ulong id, ActorOrigin origin) => new(new ActorId(id), origin);
 LedgerState<ActorChanges, string> actors = new(3,
 [
-    Entry(4, ActorOrigin.Born("mammoth@3,-7#1", 9)) with { Kept = new ActorChanges(21), WorkedOut = 5400.25 },
+    Entry(4, ActorOrigin.Born("mammoth@3,-7#1", 9)) with { Kept = new ActorChanges(21, Mind: new MindSave(0xA1B2C3D4u, "flee", 1.25d, 0.15d, [0.08d])), WorkedOut = 5400.25 },
     Entry(5, ActorOrigin.Born("mammoth@3,-7#1", 2)) with { Fate = Fate.Dead, FateSince = 5400.5, Kept = new ActorChanges(0),
         Where = Whereabouts.At(new Spot("land", new Vector3(-812.5f, 63.75f, 4096), new Quaternion(0, 0.6f, 0, 0.8f))) },
     Entry(6, ActorOrigin.Born("brood-vessel@cave:12,0/ruin#3", 0)) with { Kept = new ActorChanges(null, new UsedUp(3, 5399.75)) },
-    Entry(7, ActorOrigin.Born("brood-bearer@cave:12,0/ruin#4", 0)) with { Kept = new ActorChanges(12, new UsedUp(1, 0)), Notes = "met" },
+    Entry(7, ActorOrigin.Born("brood-bearer@cave:12,0/ruin#4", 0)) with { Kept = new ActorChanges(12, new UsedUp(1, 0), Mind: new MindSave(0x13579BDFu, "flank", 0.75d, 0.22d, [0.12d, 0.24d], "fight rival", 2.5d, 0.18d)), Notes = "met" },
     Entry(0x8000_0000_0000_0001UL, ActorOrigin.Seeded("town:Port Lee", "0,1/house-north/0")) with { Fate = Fate.Down, FateSince = 100, HereUntil = 90, StoodSince = 80.5, Kept = new ActorChanges(0, AfraidUntil: 150.25),
         Grudges = [new Grudge(new ActorId(77), Attitude.Hostile), new Grudge(new ActorId(78), Attitude.Friendly)], Notes = "met at the quay" },
     Entry(0x8000_0000_0000_0002UL, guide) with { Protected = true, Where = Whereabouts.InCompanyOf(new ActorId(0x8000_0000_0000_0001UL)) },
@@ -897,6 +897,11 @@ NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(-1)
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, new UsedUp(0, 5)) }] }, "what is used up is at least one");
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, new UsedUp(1, double.NaN)) }] }, "and was used at a time on the clock");
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, AfraidUntil: double.PositiveInfinity) }] }, "and nobody is afraid for good");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(0u, null, 0d, null, [])) }] }, "an actor's dice cannot be zero (#13246)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", double.NaN, null, [])) }] }, "a mind's commitment duration must be finite (#13246)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", 0.5d, -0.1d, [])) }] }, "a mind's next-look timer cannot be negative (#13246)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", 0.5d, 0.2d, [0.1d, 0.2d, 0.3d, 0.4d, 0.5d])) }] }, "a mind cannot store more pending sees timers than allowed (#13246)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", 0.5d, 0.2d, [], "hunt player", -1d, null)) }] }, "a quarry commitment duration cannot be negative (#13246)");
 NoLedger(actors with { Herds = [mammoths, mammoths] }, "a herd is saved once");
 NoLedger(actors with { Herds = [mammoths with { Since = double.NaN }] }, "a herd's loss counts from a time on the clock");
 NoLedger(actors with { Herds = [mammoths with { LastBorn = -1 }] }, "a herd's last birth has a time on the clock");

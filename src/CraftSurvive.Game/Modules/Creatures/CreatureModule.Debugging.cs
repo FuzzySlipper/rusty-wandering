@@ -291,6 +291,15 @@ internal sealed partial class CreatureModule
         (WildlifeClipRole want, string why) = HunterRules.WantWhy(hunter, behaviour.State, member.Velocity.Length(), runsAbove);
         Part("animation", $"wants={want} ({why}) shows={member.Clip} {Wildlife.BodyReadout(member)}");
 
+        if (creature.Mind is CreatureMind mind)
+        {
+            Part("mind", string.Create(CultureInfo.InvariantCulture,
+                $"choice={mind.Chooser.Chosen?.Name ?? "none"} for={mind.Chooser.For:0.00}s until={mind.Chooser.Until:0.00}s answers={mind.Profile.Values.Answers:0.00}s dice=0x{mind.Dice.State:X8} why=[{mind.Chooser.Why() ?? "none"}]"));
+            if (mind.QuarryChooser?.Why() is string quarryWhy)
+                Part("quarry", $"choice={mind.QuarryChooser.Chosen?.Name ?? "none"} why=[{quarryWhy}]");
+            Part("sight", mind.Sight.Describe());
+        }
+
         Part("override", creature.Override is { Empty: false } held ? held.Readout() : "none");
         return text.ToString().TrimEnd(' ', '|');
     }

@@ -48,6 +48,9 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
         {
             creature.Waypoint = null;
             creature.Path = null;
+            creature.Mind?.ResetQuarry();
+            creature.Mind?.ClearSight();
+            creature.Mind?.ResetBackOff();
             if (passive)
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Idle, SearchUntilTick = -1 };
@@ -197,6 +200,7 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
             // Heavy blow / critical stagger cancels any active windup bite and its pending blow (#13109 R13109-2).
             HunterRules.CancelBite(target.Hunter);
             target.Hunter.HurtSeconds = Math.Max(target.Hunter.HurtSeconds, targetReels.Staggers);
+            target.Mind?.NotifyNews(new News(NewsKind.BrokeOff, actors.Player, Why: "staggered"));
         }
 
         Vector2 pushVec = new(push3d.X, push3d.Z);
@@ -298,6 +302,7 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
                 // Heavy blow / critical stagger cancels any active windup bite AND its pending blow (#13109 R13109-2).
                 HunterRules.CancelBite(hunter);
                 hunter.HurtSeconds = Math.Max(hunter.HurtSeconds, targetReels.Staggers);
+                target.Mind?.NotifyNews(new News(NewsKind.BrokeOff, actors.Player, Why: "staggered"));
             }
 
             Vector2 pushVec = new(res.PushVector.X, res.PushVector.Z);
@@ -346,6 +351,7 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
         bool passive = IsSpacePassive(target.Space);
         // It looks at once whether to turn on who did it (#12610).
         target.LooksAt = step;
+        target.Mind?.NotifyNews(new News(NewsKind.Hurt, target.HurtBy));
         // A blow wakes one at rest, and it knows where the player is (#10876); in an arena set to ignore the player it doesn't.
         if (!passive && target.Behavior.State is CreatureState.Resting or CreatureState.Searching or CreatureState.Idle)
         {

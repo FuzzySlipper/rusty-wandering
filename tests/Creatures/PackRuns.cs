@@ -11,11 +11,12 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        // #13193 R13193-1 (incoming creature bites deliver Doing.Goes() one-step shoves through OnFoot).
-        ("drift-runner", 4, "D6E43C3E30C5C88D"),
-        ("draft-hound", 3, "1C03D1B181351F42"),
-        ("seep-rat", 5, "DB898EB14B1A88F4"),
-        ("stilt-pack", 4, "AA5B46CE5F0F3709"),
+        // #13246: Chooser/ChoosingMind tactical scoring (clear-line strike guard, simultaneous Minds.Step,
+        // HoldRing/Flank hysteresis, and agile cave/pack reaction-delayed StepBack on player combat windups).
+        ("drift-runner", 4, "AA56C6AC9405EB96"),
+        ("draft-hound", 3, "B34FB55E4FF19F6B"),
+        ("seep-rat", 5, "19E393E53677F26C"),
+        ("stilt-pack", 4, "17C989B61EAABC4E"),
     ];
 
     internal static void Run(Grounds grounds, string kind, int count, string always)

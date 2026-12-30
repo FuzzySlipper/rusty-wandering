@@ -17,6 +17,7 @@ using Rusty.Engine;
 using Rusty.Engine.Entities;
 using Rusty.Engine.Mechanics;
 using RustyWorlds.Actors;
+using RustyWorlds.Developing;
 using RustyWorlds.Walking;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
@@ -34,7 +35,7 @@ namespace CraftSurvive.Game.Modules.Wildlife;
 /// herd's animals are actors here, and one that sleeps lets them go home. Every number it behaves by
 /// comes from the kinds' content.
 /// </summary>
-internal sealed partial class WildlifeModule : IProductModule
+internal sealed partial class WildlifeModule : IProductModule, IExplains
 {
     /// <summary>Herds wake and sleep this often (updates): the homes round the player are not walked every frame.</summary>
     private const int WakeEverySteps = 30;
@@ -106,6 +107,9 @@ internal sealed partial class WildlifeModule : IProductModule
 
         /// <summary>Where its actor was last stood.</summary>
         internal Vector2 Stood { get; set; }
+
+        /// <summary>Per-animal <see cref="Chooser{T}"/>/<see cref="ChoosingMind{T}"/> for reactive grazing decisions and Developer Tools <c>Explain</c> (#13246).</summary>
+        internal WildlifeMind? Mind { get; init; }
     }
 
     internal WildlifeModule(IEngineContext engine, ProductContent content, GameActors actors, TerrainWorld terrain,
@@ -271,6 +275,7 @@ internal sealed partial class WildlifeModule : IProductModule
 
         Vector2 here = new(at.X, at.Z);
         Vector2? sensed = player.Vitals.IsDown ? null : here;
+        float dt = (float)Math.Max(0d, time.ElapsedSeconds);
         foreach (WildlifeHerd herd in awake)
         {
             foreach (WildlifeMember member in herd.Members)
@@ -278,7 +283,9 @@ internal sealed partial class WildlifeModule : IProductModule
             Func<WildlifeMember, bool>? canSensePlayer = Noticing is WanderingNoticingModule noticing
                 ? member => noticing.IsWildlifeAwareOfPlayer(herd.Key, member.Number)
                 : null;
-            WildlifeRules.Decide(herd, new HerdFacts(sensed, now, Seed, WaterFor(herd), Allowed, Excluded, canSensePlayer), Catalog, time.ElapsedSeconds);
+            Vector2? herdWater = WaterFor(herd);
+            WildlifeRules.Decide(herd, new HerdFacts(sensed, now, Seed, herdWater, Allowed, Excluded, canSensePlayer), Catalog, time.ElapsedSeconds);
+            UpdateHerdMinds(herd, herdWater, dt);
             Apply(herd, here, time.ElapsedSeconds);
         }
 
@@ -499,6 +506,8 @@ internal sealed partial class WildlifeModule : IProductModule
         if (member is null || member.Hold is { Frozen: true } or { Stage: not null }) return;
         if (member.Stage < Wariness.Respond)
             member.Enter(Wariness.Respond);
+        if (bodies.TryGetValue(member, out MemberBody? startledBody))
+            startledBody.Mind?.NotifyAlarmHeard();
         Vector2 away = herd.Centre - new Vector2(soundWorld.X, soundWorld.Z);
         if (away.LengthSquared() > 1e-4f)
             herd.FleeHeading = Vector2.Normalize(away);
@@ -519,6 +528,78 @@ internal sealed partial class WildlifeModule : IProductModule
 
     /// <summary>The kinds that hunt.</summary>
     internal IEnumerable<WildlifeKind> HunterKinds => Catalog.Kinds.Where(kind => kind.Pressed == PressedResponse.Hunt);
+
+    /// <summary>Whether <paramref name="kind"/> is an Ancient ruin remnant/construct or ruin fixture (#13246).</summary>
+    internal bool IsRuinConstruct(WildlifeKind kind) =>
+        started && (kind.Hunt is { Fixture: not null } or { Tends: true } || WildlifeSides.Of(Catalog, kind) == WildlifeSides.Ruin);
+
+    /// <summary>Actor id for a selected grazing herd member, or null if no longer awake (#13246).</summary>
+    internal ActorId? ActorIdOf(HerdPick pick) =>
+        FindMember(pick) is (_, WildlifeMember member) && bodies.TryGetValue(member, out MemberBody? body) ? body.Who : null;
+
+    /// <summary>Actor id of the nearest awake grazing animal to <paramref name="worldPos"/>, if any (#13246).</summary>
+    internal ActorId? NearestActorId(Vector3 worldPos)
+    {
+        if (!started || awake.Count == 0) return null;
+        Vector2 at = new(worldPos.X, worldPos.Z);
+        ActorId? best = null;
+        float bestDistSq = float.PositiveInfinity;
+        foreach (WildlifeHerd herd in awake)
+        {
+            foreach (WildlifeMember member in herd.Members)
+            {
+                if (!bodies.TryGetValue(member, out MemberBody? body)) continue;
+                float dSq = Vector2.DistanceSquared(member.Position, at);
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    best = body.Who;
+                }
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Contributes grazing wildlife <see cref="WildlifeMind"/> diagnostics to RustyWorlds <see cref="Inspector"/> (#13246).</summary>
+    public void Explain(Inspected of)
+    {
+        ArgumentNullException.ThrowIfNull(of);
+        if (of.Actor?.TryGet(out WildlifeMember? member) != true || member is null) return;
+        if (!bodies.TryGetValue(member, out MemberBody? body) || body.Mind is null) return;
+        WildlifeHerd? herd = awake.Find(h => h.Members.Contains(member));
+        if (herd is not null) body.Mind.ExplainDetails(of, herd, member);
+    }
+
+    private void UpdateHerdMinds(WildlifeHerd herd, Vector2? herdWater, float seconds)
+    {
+        WildlifeKind kind = herd.Kind;
+        bool passing = Animals.Passes(herd.Key);
+        foreach (WildlifeMember member in herd.Members)
+        {
+            if (!bodies.TryGetValue(member, out MemberBody? body) || body.Mind is not WildlifeMind mind) continue;
+            uint diceBefore = mind.Dice.State;
+            WildlifeAct prevAct = mind.ChosenAct;
+            PressedResponse effective = WildlifeRules.Response(member, kind);
+            bool hurtBreak = kind.Pressed is PressedResponse.Stand or PressedResponse.DisplayCharge && effective == PressedResponse.Flee;
+            WildlifeMoment moment = new(
+                Stage: member.Stage,
+                Activity: herd.Activity,
+                KindPressed: kind.Pressed,
+                EffectiveResponse: effective,
+                Young: member.Young,
+                HurtBreak: hurtBreak,
+                HasWater: herdWater is not null,
+                ToWater: member.ToWater,
+                Struck: member.Struck,
+                PlayerDistance: (float)member.PlayerDistance,
+                NoticeMetres: (float)kind.Senses.NoticeMetres,
+                ActMetres: (float)kind.Senses.ActMetres);
+            Vector2 goal2d = member.DartGoal ?? herd.Goal;
+            mind.Update(in moment, new Vector3(goal2d.X, body.Feet, goal2d.Y), seconds);
+            if (!passing && (mind.Dice.State != diceBefore || mind.ChosenAct != prevAct) && mind.HasNonDefaultState)
+                actors.Changed();
+        }
+    }
 
     /// <summary>The capsule a kind's size class moves as.</summary>
     internal WildlifeCapsule CapsuleOf(WildlifeKind kind) => Catalog.SizeClasses[kind.Body.SizeClass];
@@ -557,9 +638,14 @@ internal sealed partial class WildlifeModule : IProductModule
         List<WildlifeMember> members = [];
         for (int i = 0; i < places.Count; i++)
         {
+            ActorOrigin origin = WildlifeActors.OriginOf(record, places[i].Number);
             WildlifeMember member = those[i].Get<WildlifeMember>();
             (member.Position, member.Slot) = (places[i].Position, places[i].Slot);
-            Stand(member, bodies[member] = new MemberBody { Who = Animals.Know(record, places[i].Number), Health = GameActors.HealthOf(those[i]), Feet = floors[i] });
+            WildlifeMind mind = new(CreatureMind.DiceSeedFor(Seed, origin));
+            if (those[i].TryGet(out MindSave? savedMind)) mind.RestoreMindSave(savedMind);
+            those[i].Add<IMind>(mind.ActorMind);
+            those[i].Add<IMindPersistence>(mind);
+            Stand(member, bodies[member] = new MemberBody { Who = Animals.Know(record, places[i].Number), Health = GameActors.HealthOf(those[i]), Feet = floors[i], Mind = mind });
             members.Add(member);
         }
 

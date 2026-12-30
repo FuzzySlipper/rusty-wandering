@@ -90,9 +90,9 @@ internal static class SaveManifest
     internal static SaveKey ChemistryScars { get; } =
         new("chemistry/scars", "chemistry/scars.backup", "BurnScars", 0x5352_4353, 1);
 
-    /// <summary>Everyone something has happened to (#12607): who is hurt, and which animals each herd has lost and got back (#10567).</summary>
+    /// <summary>Everyone something has happened to (#12607, #13246): who is hurt, per-actor Dice/Chooser state, and which animals each herd has lost and got back (#10567).</summary>
     internal static SaveKey ActorLedger { get; } =
-        new("actors/ledger", "actors/ledger.backup", "GameActors", 0x5254_4341, 3);
+        new("actors/ledger", "actors/ledger.backup", "GameActors", 0x5254_4341, 4);
 
     /// <summary>How the expedition's towns have changed (#11407): each block swapped in, where and since when.</summary>
     internal static SaveKey TownDevelopment { get; } =

@@ -13,6 +13,9 @@ namespace CraftSurvive.Game.Modules.Debugging;
 /// <summary>Snapshot of live resident info shown on the Observe developer page.</summary>
 internal readonly record struct DeveloperResidentRow(string ShortHex, string Label, bool Followed);
 
+/// <summary>Snapshot of an awake creature's current <see cref="Chooser{T}"/> decision shown on the Observe developer page (#13246).</summary>
+internal readonly record struct DeveloperCreatureRow(int Id, string Label, string ChoiceSummary, bool Followed);
+
 /// <summary>Live observation facts supplied to <see cref="WanderingDeveloperPages"/> only while the menu is read.</summary>
 internal readonly record struct DeveloperObserveSnapshot(
     bool WorldBuilt,
@@ -27,7 +30,9 @@ internal readonly record struct DeveloperObserveSnapshot(
     string AutosaveSummary,
     IReadOnlyList<DeveloperResidentRow> Residents,
     string PlayHelpHeading = "",
-    IReadOnlyList<string>? PlayHelpLines = null);
+    IReadOnlyList<string>? PlayHelpLines = null,
+    IReadOnlyList<DeveloperCreatureRow>? Creatures = null,
+    string FollowedExplain = "");
 
 /// <summary>
 /// C#-declared <see cref="DeveloperPage"/>s served through <see cref="RustyWorlds.Developing.MenuDebugModule"/>
@@ -76,7 +81,8 @@ internal static class WanderingDeveloperPages
         Func<StrikeLog?>? readStrikeLog = null,
         Func<string>? readGoodsSummary = null,
         Func<string>? readNoticingSummary = null,
-        Func<string>? readDaysSummary = null)
+        Func<string>? readDaysSummary = null,
+        Func<string>? readMindsSummary = null)
     {
         ArgumentNullException.ThrowIfNull(overlays);
         ArgumentNullException.ThrowIfNull(timings);
@@ -98,6 +104,8 @@ internal static class WanderingDeveloperPages
             pages.Add(NoticingPage(readNoticingSummary));
         if (readDaysSummary is not null)
             pages.Add(DaysPage(readDaysSummary));
+        if (readMindsSummary is not null)
+            pages.Add(MindsPage(readMindsSummary));
         return pages;
     }
 
@@ -255,6 +263,25 @@ internal static class WanderingDeveloperPages
 
             page.Panel("Active Town & Status", snap.ClockSummary, snap.ObserverSummary, snap.ActiveTownSummary);
 
+            if (!string.IsNullOrWhiteSpace(snap.FollowedExplain))
+                page.Panel("Followed Decision & Explain", snap.FollowedExplain.Split('\n'));
+
+            if (snap.Creatures is { Count: > 0 } awakeCreatures)
+            {
+                page.Under("Awake Creatures");
+                foreach (DeveloperCreatureRow creature in awakeCreatures)
+                {
+                    page.Row(
+                        creature.Label,
+                        creature.ChoiceSummary,
+                        creature.Followed,
+                        [
+                            ("Follow", $"debug.observe.follow creature:{creature.Id}"),
+                            ("Explain", $"craft.creature.explain {creature.Id}"),
+                        ]);
+                }
+            }
+
             if (snap.Residents.Count > 0)
             {
                 page.Under("Town Residents");
@@ -333,6 +360,14 @@ internal static class WanderingDeveloperPages
         {
             page.Panel("People's Days", readDaysSummary().Split('\n'));
             page.Button("Read People's Days summary", "craft.people.days", "Reports shared RustyWorlds.Days governing Reasons counts, inn seat occupancy, and active SetOut errands.");
+        });
+
+    private static DeveloperPage MindsPage(Func<string> readMindsSummary) =>
+        new("minds", "Minds", page =>
+        {
+            page.Panel("Creature & Wildlife Minds", readMindsSummary().Split('\n'));
+            page.Button("List actors & minds", "people.list", "Lists awake actors via RustyWorlds Inspector (people.list).");
+            page.Button("Explain nearest creature", "craft.creature.explain nearest", "Explains the nearest awake creature's current ChoosingMind decision and reasons.");
         });
 
     private static string SpeedLabel(double scale) =>

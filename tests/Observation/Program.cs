@@ -176,7 +176,9 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         ActiveTownSummary: "town=Port Lee",
         ActiveDebugRoom: DebugRoomCatalog.HardnessLabId,
         AutosaveSummary: "autosave=on",
-        Residents: [new DeveloperResidentRow("abcd1234", "Margot Thibodeau", Followed: true)]);
+        Residents: [new DeveloperResidentRow("abcd1234", "Margot Thibodeau", Followed: true)],
+        Creatures: [new DeveloperCreatureRow(7, "collector#7 · Pursuing (40/40 hp)", "flank [68 (pack flanks wide)]", Followed: true)],
+        FollowedExplain: "collector#7\n  why: chose flank (68: pack flanks wide) over pursue (60)");
     WanderingFighting sampleFighting = new();
     sampleFighting.Log.Switch(true);
     IReadOnlyList<DeveloperPage> pages = WanderingDeveloperPages.CreatePages(host, timings, () => snapshot, () => sampleFighting.Log);
@@ -198,6 +200,11 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         host, timings, () => snapshot, () => sampleFighting.Log, () => "Purse: 2 silver 6 copper", () => "watchers=4 traces=1", () => "Town: Port Lee · Governing reasons: their day=12");
     Check.Equal(9, withDays.Count, "WanderingDeveloperPages adds People's Days page when supplied (#13114)");
     Check.Equal("days", withDays[^1].Name, "People's Days developer page uses slug 'days' (#13114)");
+
+    IReadOnlyList<DeveloperPage> withMinds = WanderingDeveloperPages.CreatePages(
+        host, timings, () => snapshot, () => sampleFighting.Log, () => "Purse: 2 silver 6 copper", () => "watchers=4 traces=1", () => "Town: Port Lee · Governing reasons: their day=12", () => "Awake creatures: 1 · Followed: creature:7\n#7 collector [flank]");
+    Check.Equal(10, withMinds.Count, "WanderingDeveloperPages adds Minds page when supplied (#13246)");
+    Check.Equal("minds", withMinds[^1].Name, "Minds developer page uses slug 'minds' (#13246)");
 
     BlowsDebugModule blowsDebug = new(() => sampleFighting.Log);
     Check.That(blowsDebug.List().Succeeded, "blows.list succeeds cleanly (#13109)");
@@ -240,6 +247,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Dictionary<string, int> registeredCommands = new(StringComparer.Ordinal)
     {
         ["craft.world.hour"] = 1, // WorldConditionsDebugModule.Hour(double hour)
+        ["craft.creature.explain"] = 1, // CreatureDebugModule.Explain(string which)
     };
     foreach (Type moduleType in new[]
     {
@@ -252,6 +260,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         typeof(OverlaysDebugModule),
         typeof(SlowDebugModule),
         typeof(BlowsDebugModule),
+        typeof(InspectDebugModule),
         typeof(CraftSurvive.Game.Modules.Trading.TradeDebugModule),
         typeof(CraftSurvive.Game.Modules.Noticing.NoticingDebugModule),
     })
@@ -354,6 +363,21 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         Check.That(daysLines.GetArrayLength() > 0, "People's Days page renders non-empty lines (#13114)");
         allEmittedCommands.AddRange(ExtractPageCommands(daysLines));
     }
+
+    // Verify Minds developer page and Observe creature rows emit valid registered commands (#13246).
+    WorldsMenuDebugModule mindsMenuDebug = new(() => withMinds);
+    DebugCommandResult mindsRes = mindsMenuDebug.Data("minds");
+    Check.That(mindsRes.Succeeded, "menu.data 'minds' succeeds (#13246)");
+    using (JsonDocument mindsDoc = JsonDocument.Parse(mindsRes.Message))
+    {
+        JsonElement mindsLines = mindsDoc.RootElement.GetProperty("lines");
+        Check.That(mindsLines.GetArrayLength() > 0, "Minds page renders non-empty lines (#13246)");
+        allEmittedCommands.AddRange(ExtractPageCommands(mindsLines));
+    }
+    Check.That(allEmittedCommands.Contains("debug.observe.follow creature:7"), "Observe creature row emits debug.observe.follow creature:<id> (#13246)");
+    Check.That(allEmittedCommands.Contains("craft.creature.explain 7"), "Observe creature row emits craft.creature.explain <id> (#13246)");
+    Check.That(allEmittedCommands.Contains("people.list"), "Minds page emits people.list (#13246)");
+    Check.That(allEmittedCommands.Contains("craft.creature.explain nearest"), "Minds page emits craft.creature.explain nearest (#13246)");
 
     // Verify R13098-2 (active debug room buttons) and R13098-3 (Observe Inspect town argument) and exact command arity across every page.
     Check.That(allEmittedCommands.Contains("craft.debugroom.reset"), "Starts active-room Reset emits registered craft.debugroom.reset (R13098-2)");
@@ -2293,6 +2317,66 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
     }
 });
 
+Check.Section("RustyWorlds Inspector, InspectDebugModule, and ChoosingMind explain live decisions and followed history (#13246)", () =>
+{
+    EntityStore entities = new();
+    entities.Register(EngineComponentTypes.Transform);
+    Ledger<object, string> ledger = new(new StubRoadActorMaker());
+    ActorId player = ledger.Know(ActorOrigin.Named("player"));
+    ledger.KnowHerd("collector@obs#0", 1);
+    ActorId stalker = ledger.Know(ActorOrigin.Born("collector@obs#0", 0));
+
+    StubRoadRosterRules rosterRules = new();
+    Roster roster = new(entities, ledger, rosterRules);
+    roster.Send(player, Whereabouts.At(new Spot("land", Vector3.Zero)));
+    roster.Send(stalker, Whereabouts.At(new Spot("land", new Vector3(4f, 0f, 0f))));
+    roster.Step(0d);
+    Check.That(roster.TryGet(stalker, out Actor? stalkerActor) && stalkerActor is not null, "stalker actor wakes on ready ground (#13246)");
+
+    bool inReach = false;
+    Dice dice = new(0xCAFEBABEu);
+    IReadOnlyList<Choice<bool>> choices =
+    [
+        new("strike", static (in bool close) => close ? Worth.Of(80f, "quarry within reach") : Worth.Cannot("too far")),
+        new("pursue", static (in bool close) => Worth.Of(55f, close ? "already close" : "closing distance")),
+    ];
+    Chooser<bool> chooser = new(choices, new ChooserValues { Nearly = 1f, Clearly = 1.25f, Every = 0.25f, Answers = 0.2f }, dice);
+    ChoosingMind<bool> mind = new(chooser, _ => inReach, (choice, _) => new Wish(Way.After, Pace: 1f, Do: choice.Name, At: player));
+    stalkerActor!.Add<IMind>(mind);
+
+    Minds minds = new(ledger, roster, new StubMindRules());
+    Inspector inspector = new(
+        roster,
+        ledger,
+        id => id == player ? "player" : "collector#1",
+        static s => $"{s:0.0}s",
+        () => player,
+        [minds]);
+    InspectDebugModule inspectDebug = new(() => inspector, () => minds);
+
+    Check.That(inspectDebug.Follow("collector#1").Succeeded, "people.follow attaches to collector#1 (#13246)");
+    minds.Step(0.1f);
+    string pursueExplain = inspectDebug.Inspect("collector#1").Message;
+    Check.That(pursueExplain.Contains("pursue", StringComparison.Ordinal)
+        && pursueExplain.Contains("too far", StringComparison.Ordinal),
+        $"people.inspect explains chosen pursue and impossible strike reason ({pursueExplain})");
+
+    inReach = true;
+    chooser.Happens();
+    minds.Step(0.1f);
+    string strikeExplain = inspectDebug.Inspect("collector#1").Message;
+    Check.That(strikeExplain.Contains("strike", StringComparison.Ordinal)
+        && strikeExplain.Contains("quarry within reach", StringComparison.Ordinal)
+        && minds.Decided.Count >= 2,
+        $"people.inspect explains transition to strike and records followed decisions ({strikeExplain})");
+
+    Check.That(inspectDebug.List().Succeeded && inspectDebug.List().Message.Contains("collector#1", StringComparison.Ordinal),
+        "people.list lists awake collector#1 (#13246)");
+    Check.That(inspectDebug.Data("collector#1").Succeeded && inspectDebug.Data("collector#1").Message.Contains("collector#1", StringComparison.Ordinal),
+        "people.data emits JSON inspection payload (#13246)");
+    Check.That(inspectDebug.Follow("off").Succeeded && minds.Followed is null, "people.follow off stops following cleanly (#13246)");
+});
+
 return Check.Finish("Observation");
 
 static UiValue BuildRepresentativeProjection()
@@ -2542,4 +2626,10 @@ sealed class StubRoadRosterRules : IRosterRules
     public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
     public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
     public Spot? Directed(ActorId who, string director, double moment) => DirectedLookup?.Invoke(who, director, moment);
+}
+
+sealed class StubMindRules : IMindRules
+{
+    public void Sense(ActorId who, Actor actor, List<Seen> others) { }
+    public void Carry(ActorId who, Actor actor, in Wish wish, float seconds) { }
 }

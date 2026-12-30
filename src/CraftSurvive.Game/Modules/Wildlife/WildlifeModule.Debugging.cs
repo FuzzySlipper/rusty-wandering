@@ -107,6 +107,9 @@ internal sealed partial class WildlifeModule
         Part("animation", k.Mesh is null
             ? $"no mesh (posed boxes) shows={member.Clip}"
             : $"wants={WildlifeClips.Want(member, herd, RigOf(k))} ({member.Stage}, {herd.Activity}, {(member.Velocity.Length() < 0.05f ? "standing" : "moving")}) shows={member.Clip} {BodyReadout(member)}");
+        if (bodies.TryGetValue(member, out MemberBody? mindBody) && mindBody.Mind is WildlifeMind mind)
+            Part("mind", string.Create(CultureInfo.InvariantCulture,
+                $"choice={mind.Chooser.Chosen?.Name ?? "calm"} for={mind.Chooser.For:0.00}s dice=0x{mind.Dice.State:X8} why=[{mind.Chooser.Why() ?? "none"}]"));
         Part("override", member.Hold is WildlifeHold hold && !hold.Empty ? hold.Readout() : "none");
         return text.ToString().TrimEnd(' ', '|');
     }

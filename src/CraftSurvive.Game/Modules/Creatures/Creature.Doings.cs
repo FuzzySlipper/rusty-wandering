@@ -67,6 +67,18 @@ internal sealed partial class Creature
     /// <summary>What a test aid holds it to (#10926).</summary>
     internal CreatureModule.CreatureOverride? Override { get; set; }
 
+    /// <summary>Shared RustyWorlds <see cref="Chooser{T}"/> / <see cref="ChoosingMind{T}"/> mind for this creature (#13246).</summary>
+    internal CreatureMind? Mind { get; set; }
+
+    /// <summary>Last tactical act decided by <see cref="Mind"/> (#13246).</summary>
+    internal CreatureAct ChosenAct { get; set; } = CreatureAct.Idle;
+
+    /// <summary>Last <see cref="Wish"/> emitted by <see cref="Mind"/> through <see cref="Minds"/> (#13246).</summary>
+    internal Wish LastWish { get; set; }
+
+    /// <summary>The update step at which this creature's quarry chooser was last stepped (#13246).</summary>
+    internal long LastQuarryLookStep { get; set; }
+
     /// <summary>It falls asleep: what it was in the middle of is broken off. What its kind works through asleep goes on.</summary>
     internal void BreakOff() => (Ring, Puff, ToDoor, Foe, FoeClear) = (null, null, null, null, false);
 }

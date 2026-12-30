@@ -431,7 +431,8 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         int? left = health.Current < health.MaximumValue ? (int)health.Current : null;
         UsedUp? used = actor.TryGet(out Reserve? reserve) ? reserve.Missing(Roster.Now) : null;
         double? afraidUntil = actor.TryGet(out Townsperson? one) ? one.StillAfraidUntil(Roster.Now) : null;
-        return left is null && used is null && afraidUntil is null ? null : new ActorChanges(left, used, afraidUntil);
+        MindSave? mind = actor.TryGet(out IMindPersistence? saveable) ? saveable.CaptureMindSave() : null;
+        return left is null && used is null && afraidUntil is null && mind is null ? null : new ActorChanges(left, used, afraidUntil, mind);
     }
 
     /// <summary>The land is there while the player walks it. Another space is only ever spoken of while it is loaded.</summary>

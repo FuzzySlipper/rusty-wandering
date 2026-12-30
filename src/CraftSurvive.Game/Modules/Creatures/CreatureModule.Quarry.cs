@@ -50,13 +50,19 @@ internal sealed partial class CreatureModule
         {
             if (!creature.TakesSides || !creature.Awake) continue;
             bool calm = creature.Behavior.State is CreatureState.Resting or CreatureState.Idle;
-            if (calm) (creature.HurtBy, creature.Chose) = (null, QuarryChoice.Nobody);
+            if (calm)
+            {
+                (creature.HurtBy, creature.Chose) = (null, QuarryChoice.Nobody);
+                creature.Mind?.ResetQuarry();
+            }
+
             // It bites to the end whom it began to bite.
             if (step >= creature.LooksAt && creature.Hunter.Blow is null)
             {
                 creature.LooksAt = step + LookEverySteps;
                 bool looks = fighting && creature.Space == here && InReachOfWays(creature) && ForcedState(creature) is null && !Frozen(creature) && creature.Errand is null or { Why: GuardErrand };
                 (Creature? foe, bool clear) = looks ? Prefer(creature, alerted.Contains(creature.Id)) : default;
+                if (!looks) creature.Mind?.ResetQuarry();
                 TurnTo(creature, foe);
                 // One that has only just noticed the player hasn't chosen them over a foe yet: its next look does.
                 creature.Chose = foe is not null ? QuarryChoice.Foe : !calm && alerted.Contains(creature.Id) ? QuarryChoice.Player : QuarryChoice.Nobody;
@@ -70,13 +76,35 @@ internal sealed partial class CreatureModule
         }
     }
 
-    /// <summary>Whom a creature goes for: whoever hurt it last, else the nearer of the player and its foes. No foe means the player, if it knows of them.</summary>
+    /// <summary>Whom a creature goes for: scored via <see cref="CreatureMind.QuarryChooser"/> (whoever hurt it last, else nearer with <see cref="ChooserValues.Clearly"/> hysteresis, #13246).</summary>
     private (Creature? Foe, bool Clear) Prefer(Creature creature, bool sensesPlayer)
     {
         (Creature? foe, bool clear) = Notice(creature);
+        float elapsedQuarry = (float)Math.Max(0d, (step - creature.LastQuarryLookStep) / HunterRules.StepsPerSecond);
+        creature.LastQuarryLookStep = step;
+
+        if (creature.Mind is CreatureMind mind && mind.QuarryChooser is not null)
+        {
+            // Another foe than the one it is after, now gone or out of sight, is a new choice.
+            if (creature.Chose == QuarryChoice.Foe && creature.Foe != foe) mind.ResetQuarry();
+            bool knowsPlayer = sensesPlayer;
+            float playerDist = knowsPlayer ? (float)CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition) : float.PositiveInfinity;
+            bool knowsFoe = foe is not null;
+            float foeDist = foe is not null ? (float)MetresTo(creature, foe) : float.PositiveInfinity;
+            QuarryMoment moment = new(
+                KnowsPlayer: knowsPlayer,
+                PlayerDistance: playerDist,
+                PlayerHurtIt: knowsPlayer && creature.HurtBy == actors.Player,
+                KnowsFoe: knowsFoe,
+                FoeDistance: foeDist,
+                FoeHurtIt: foe is not null && foe.Who == creature.HurtBy);
+            bool freshBecauseCalm = creature.Behavior.State is CreatureState.Resting or CreatureState.Idle;
+            QuarryAct chosen = mind.StepQuarry(elapsedQuarry, in moment, forceFresh: freshBecauseCalm);
+            return chosen == QuarryAct.Foe && foe is not null ? (foe, clear) : default;
+        }
+
         if (foe is null) return default;
         double? playerMetres = sensesPlayer ? CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition) : null;
-        // Another foe than the one it is after, now gone or out of sight, is a new choice.
         QuarryChoice after = creature.Chose == QuarryChoice.Foe && creature.Foe != foe ? QuarryChoice.Nobody : creature.Chose;
         return QuarryRules.PrefersFoe(MetresTo(creature, foe), foe.Who == creature.HurtBy, playerMetres, creature.HurtBy == actors.Player, after) ? (foe, clear) : default;
     }
@@ -133,6 +161,8 @@ internal sealed partial class CreatureModule
         creature.FoeClear = false;
         // A bite begun at the one before is lost, and so are the ways there.
         hunter.Blow = null;
+        creature.Mind?.ClearSight();
+        creature.Mind?.ResetBackOff();
         (creature.Path, creature.RoutedFrom, creature.StuckSteps, creature.BackoffSteps, creature.BackoffUntil) = (null, null, 0, 0, 0);
         (hunter.FlankBlocked, hunter.RingBlocked) = (false, false);
         // It warns the player before it turns on them, as at the start of any hunt.
@@ -156,6 +186,7 @@ internal sealed partial class CreatureModule
         {
             if (creature.Foe != gone) continue;
             TurnTo(creature, null);
+            creature.Mind?.ResetQuarry();
             creature.LooksAt = step;
             creature.LastSeen = Feet(creature);
         }
@@ -218,6 +249,7 @@ internal sealed partial class CreatureModule
     private void LetBe(Creature creature)
     {
         TurnTo(creature, null);
+        creature.Mind?.ResetQuarry();
         (creature.VainLooks, creature.LooksAt) = (0, step + NoWaySteps);
     }
 
@@ -323,6 +355,7 @@ internal sealed partial class CreatureModule
                     // Critical / heavy creature-on-creature stagger cancels any pending bite on the defender (#13109 R13109-2).
                     HunterRules.CancelBite(foe.Hunter);
                     foe.Hunter.HurtSeconds = Math.Max(foe.Hunter.HurtSeconds, WanderingFighting.DefaultCreatureReels.Staggers);
+                    foe.Mind?.NotifyNews(new News(NewsKind.BrokeOff, striker.Who, Why: "staggered"));
                 }
                 Struck(foe, strikerPos, flinches: foe.Hunter.BiteSeconds <= 0);
             }

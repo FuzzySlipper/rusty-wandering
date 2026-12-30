@@ -36,10 +36,11 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         Notes = 1 << 6,
         Used = 1 << 7,
         Afraid = 1 << 8,
+        Mind = 1 << 9,
     }
 
     /// <summary>Every part an entry can have.</summary>
-    private const Has Everything = (Has)((1 << 9) - 1);
+    private const Has Everything = (Has)((1 << 10) - 1);
 
     internal static SaveBounds Bounds { get; } = new(MaximumRecords: MaximumPayloadBytes, RecordBytes);
 
@@ -88,6 +89,14 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             if (entry.Kept is { Health: < 0 }) Refuse("a health below nothing");
             if (entry.Kept?.Used is UsedUp used && (used.Count <= 0 || Off(used.At))) Refuse("something used up that never was");
             if (Off(entry.Kept?.AfraidUntil)) Refuse("a fear that ends off the clock");
+            if (entry.Kept?.Mind is MindSave mind)
+            {
+                if (mind.DiceState == 0u) Refuse("an actor's dice stuck at zero");
+                if (Off(mind.ForSeconds) || Off(mind.QuarryForSeconds)) Refuse("a mind duration off the clock");
+                if (Off(mind.LooksInSeconds)) Refuse("a mind look timer off the clock");
+                if (Off(mind.QuarryLooksInSeconds)) Refuse("a quarry look timer off the clock");
+                if (mind.SeesSeconds.Length > MindSave.MaxSeesCount || mind.SeesSeconds.Any(t => !(double.IsFinite(t) && t >= 0))) Refuse("an invalid mind reaction queue");
+            }
         }
 
         for (int index = 0; index < state.Herds.Count; index++)
@@ -115,7 +124,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             Has has = (entry.Protected is null ? 0 : Has.Protected) | (entry.Where is null ? 0 : Has.Where) | (entry.WorkedOut is null ? 0 : Has.WorkedOut)
                 | (entry.HereUntil is null ? 0 : Has.HereUntil) | (entry.StoodSince is null ? 0 : Has.StoodSince)
                 | (entry.Kept?.Health is null ? 0 : Has.Health) | (entry.Notes is null ? 0 : Has.Notes) | (entry.Kept?.Used is null ? 0 : Has.Used)
-                | (entry.Kept?.AfraidUntil is null ? 0 : Has.Afraid);
+                | (entry.Kept?.AfraidUntil is null ? 0 : Has.Afraid) | (entry.Kept?.Mind is null ? 0 : Has.Mind);
             WriteUInt16(into, (ushort)has);
             if (entry.Protected is bool guarded) WriteByte(into, guarded ? (byte)1 : (byte)0);
             if (entry.Where is Whereabouts where) WriteWhere(into, where);
@@ -130,6 +139,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             }
 
             if (entry.Kept?.AfraidUntil is double afraidUntil) WriteDouble(into, afraidUntil);
+            if (entry.Kept?.Mind is MindSave mind) WriteMind(into, mind);
             if (entry.Notes is string notes) WriteText(into, notes);
             WriteInt32(into, entry.Grudges.Count);
             foreach (Grudge grudge in entry.Grudges)
@@ -175,9 +185,12 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
                 WorkedOut = has.HasFlag(Has.WorkedOut) ? reader.Double() : null,
                 HereUntil = has.HasFlag(Has.HereUntil) ? reader.Double() : null,
                 StoodSince = has.HasFlag(Has.StoodSince) ? reader.Double() : null,
-                Kept = (has & (Has.Health | Has.Used | Has.Afraid)) != 0
-                    ? new ActorChanges(has.HasFlag(Has.Health) ? reader.Int32() : null, has.HasFlag(Has.Used) ? new UsedUp(reader.Int32(), reader.Double()) : null,
-                        has.HasFlag(Has.Afraid) ? reader.Double() : null)
+                Kept = (has & (Has.Health | Has.Used | Has.Afraid | Has.Mind)) != 0
+                    ? new ActorChanges(
+                        has.HasFlag(Has.Health) ? reader.Int32() : null,
+                        has.HasFlag(Has.Used) ? new UsedUp(reader.Int32(), reader.Double()) : null,
+                        has.HasFlag(Has.Afraid) ? reader.Double() : null,
+                        has.HasFlag(Has.Mind) ? ReadMind(ref reader) : null)
                     : null,
                 Notes = has.HasFlag(Has.Notes) ? reader.Text() : null,
                 Grudges = ReadGrudges(ref reader),
@@ -256,10 +269,47 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         into.Advance(sizeof(ushort));
     }
 
+    private static void WriteMind(IBufferWriter<byte> into, MindSave mind)
+    {
+        WriteUInt32(into, mind.DiceState);
+        WriteByte(into, mind.Chosen is null ? (byte)0 : (byte)1);
+        if (mind.Chosen is string chosen) WriteText(into, chosen);
+        WriteDouble(into, mind.ForSeconds);
+        WriteTime(into, mind.LooksInSeconds);
+        WriteInt32(into, mind.SeesSeconds.Length);
+        for (int i = 0; i < mind.SeesSeconds.Length; i++) WriteDouble(into, mind.SeesSeconds[i]);
+        WriteByte(into, mind.QuarryChosen is null ? (byte)0 : (byte)1);
+        if (mind.QuarryChosen is string quarryChosen) WriteText(into, quarryChosen);
+        WriteDouble(into, mind.QuarryForSeconds);
+        WriteTime(into, mind.QuarryLooksInSeconds);
+    }
+
+    private static MindSave ReadMind(ref PayloadReader reader)
+    {
+        uint dice = reader.UInt32();
+        string? chosen = reader.Bool() ? reader.Text() : null;
+        double forSeconds = reader.Double();
+        double? looksIn = reader.Time();
+        int seesCount = reader.Count();
+        if (seesCount > MindSave.MaxSeesCount) throw new InvalidOperationException($"{Key.Key} holds too many pending mind reactions ({seesCount}).");
+        double[] sees = seesCount == 0 ? [] : new double[seesCount];
+        for (int i = 0; i < seesCount; i++) sees[i] = reader.Double();
+        string? quarryChosen = reader.Bool() ? reader.Text() : null;
+        double quarryForSeconds = reader.Double();
+        double? quarryLooksIn = reader.Time();
+        return new MindSave(dice, chosen, forSeconds, looksIn, sees, quarryChosen, quarryForSeconds, quarryLooksIn);
+    }
+
     private static void WriteInt32(IBufferWriter<byte> into, int value)
     {
         BinaryPrimitives.WriteInt32LittleEndian(into.GetSpan(sizeof(int)), value);
         into.Advance(sizeof(int));
+    }
+
+    private static void WriteUInt32(IBufferWriter<byte> into, uint value)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(into.GetSpan(sizeof(uint)), value);
+        into.Advance(sizeof(uint));
     }
 
     private static void WriteUInt64(IBufferWriter<byte> into, ulong value)
@@ -312,6 +362,8 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         internal ushort UInt16() => BinaryPrimitives.ReadUInt16LittleEndian(Take(sizeof(ushort)));
 
         internal int Int32() => BinaryPrimitives.ReadInt32LittleEndian(Take(sizeof(int)));
+
+        internal uint UInt32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(sizeof(uint)));
 
         internal ulong UInt64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(sizeof(ulong)));
 
