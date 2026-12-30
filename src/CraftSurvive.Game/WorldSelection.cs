@@ -310,6 +310,7 @@ public sealed partial class CraftSurviveProduct
         player.SetMenuContext(true);
         player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "map");
         player.ClearHoldsForFocusHandoff();
+        mapView?.ClearInput();
         observerCamera.ClearInput();
         sky.Submerged(false);
         sky.Underground(false, WorldConditionsState.Fresh.Time);

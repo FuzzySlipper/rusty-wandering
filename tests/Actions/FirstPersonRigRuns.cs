@@ -123,6 +123,14 @@ internal static class FirstPersonRigRuns
         Check.Equal("radial", harness.Product.ProbeScreenFocusOwner, "real radial open records explicit radial screen focus owner");
         Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
             "opening radial while walking stick is pushed latches ScreenStick on Way IN (#13264)");
+        // R13264-4: The VERY FIRST opening projection (before InteractionModeLoss or any next update) MUST carry zero ScreenStick!
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick,
+            "opening radial frame clears cached World ScreenStick before InteractionModeLoss (#13264 R13264-4)");
+        (int ownedOpen, double sxOpen, double syOpen, string ownerOpen) = ReadProjectedScreenStick(harness);
+        Check.Equal(1, ownedOpen, "opening radial projection immediately advertises screenStickOwned=1 (#13264 R13264-4)");
+        Check.Equal("radial", ownerOpen, "opening radial projection immediately advertises screenFocusOwner=radial (#13264 R13264-4)");
+        Check.That(Math.Abs(sxOpen) < 1e-4 && Math.Abs(syOpen) < 1e-4,
+            $"opening radial projection suppresses cached World stick immediately before InteractionModeLoss (x={sxOpen:F3}, y={syOpen:F3}, #13264 R13264-4)");
 
         // Subsequent ordinary updates while radial stays open keep ControlFocus.Screen and latched zero ScreenStick,
         // including across host InteractionModeLoss clears and UI-forwarded interface stick claims (menu-screen-stick)!
@@ -208,6 +216,14 @@ internal static class FirstPersonRigRuns
         Check.Equal("journal", harness.Product.ProbeScreenOpenTarget, "KeyM targets journal");
         Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus, "real journal open enters ControlFocus.Screen");
         Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched, "journal open latches held walking stick");
+        // R13264-4: The VERY FIRST opening journal projection MUST carry zero ScreenStick before any follow-up update!
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick,
+            "opening journal frame clears cached World ScreenStick immediately (#13264 R13264-4)");
+        (int ownedJournalOpen, double sxJournalOpen, double syJournalOpen, string ownerJournalOpen) = ReadProjectedScreenStick(harness);
+        Check.Equal(1, ownedJournalOpen, "opening journal projection immediately advertises screenStickOwned=1 (#13264 R13264-4)");
+        Check.Equal("journal", ownerJournalOpen, "opening journal projection immediately advertises screenFocusOwner=journal (#13264 R13264-4)");
+        Check.That(Math.Abs(sxJournalOpen) < 1e-4 && Math.Abs(syJournalOpen) < 1e-4,
+            $"opening journal projection suppresses cached World stick immediately (x={sxJournalOpen:F3}, y={syJournalOpen:F3}, #13264 R13264-4)");
         for (int i = 0; i < 3; i++)
         {
             harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
@@ -271,11 +287,20 @@ internal static class FirstPersonRigRuns
             "world map uses latch-preserving ControlFocus.Screen handoff (#13264 R13264-2)");
         Check.That(harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
             "opening map mid-walk latches held Left Stick on Way IN");
+        Check.That(!harness.Product.ProbePlayer.ScreenLookStickLatched,
+            "centered Right Stick stays unlatched when opening map mid-walk (#13264 R13264-3)");
 
-        // Map updates sample sticks through StickControl: held stick stays latched, release unlocks, fresh push drives ScreenStick!
-        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
-        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick, "held stick stays latched during map update");
-        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.08f));
+        // Map updates sample sticks through StickControl: held Left Stick stays latched while FREE Right Stick moves waypoint immediately!
+        Vector2 waypointBeforeFreeRight = harness.Product.ProbeMapWaypoint;
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenStick, "held Left Stick stays latched during map update");
+        Check.That(Vector2.Distance(harness.Product.ProbeMapWaypoint, waypointBeforeFreeRight) > 0.1f,
+            "free Right Stick steers map waypoint immediately while Left Stick is latched (#13264 R13264-3)");
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.08f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
         Check.That(!harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched, "dead-zone rest unlocks map ScreenStick");
         harness.UpdateWithHostTime(StepDt, 1U,
             InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f),
@@ -331,6 +356,75 @@ internal static class FirstPersonRigRuns
         harness.UpdateWithHostTime(StepDt, 1U,
             InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f),
             InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
+
+        // 3d. Real World Map entry latch on held Right Stick (Axis2) — R13264-3:
+        //     Holding Axis2 while turning in World, then opening the map suppresses BOTH right-stick waypoint steering
+        //     and LB+right-stick orbit until the stick returns to rest and gets a fresh push, while a free Left Stick works immediately!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.WorldAction("""{"action":"open"}"""),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        Check.That(harness.Product.ProbeMapOpen, "real WorldAction open opens map while turning with Right Stick (#13264 R13264-3)");
+        Check.Equal(ControlFocus.Screen, harness.Product.ProbePlayer.Focus, "map open enters ControlFocus.Screen (#13264 R13264-3)");
+        Check.That(harness.Product.ProbePlayer.ScreenLookStickLatched,
+            "opening map while Right Stick is deflected latches right-stick map controls on entry (#13264 R13264-3)");
+        Check.That(!harness.Product.ProbePlayer.InputState.Stick.MoveStickLatched,
+            "centered Left Stick stays unlatched when Right Stick is latched on map entry (#13264 R13264-3)");
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenLookStick,
+            "latched Right Stick reports zero ScreenLookStick immediately on map entry (#13264 R13264-3)");
+
+        Vector2 waypointFixed = harness.Product.ProbeMapWaypoint;
+        float mapYawFixed = harness.Product.ProbeMapCameraYawDegrees;
+
+        // Next map update with still-held Axis2=0.85 + free Left Stick Axis1=-0.85: waypoint MUST stay fixed, free Left Stick works immediately!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, -0.85f));
+        Check.Equal(Vector2.Zero, harness.Product.ProbePlayer.ScreenLookStick,
+            "still-deflected Right Stick stays suppressed on next map update (#13264 R13264-3)");
+        Check.That(Vector2.Distance(harness.Product.ProbeMapWaypoint, waypointFixed) < 1e-4f,
+            $"held Right Stick keeps map waypoint fixed until rest (moved={Vector2.Distance(harness.Product.ProbeMapWaypoint, waypointFixed):F4}, #13264 R13264-3)");
+        Check.That(harness.Product.ProbePlayer.ScreenStick.Y > 0.7f,
+            $"free Left Stick works immediately on map while Right Stick is latched ({harness.Product.ProbePlayer.ScreenStick}, #13264 R13264-3)");
+
+        // Holding LB (Button4) + still-held Axis2=0.85 MUST also suppress map camera orbit while latched!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button4, InputEdge.Pressed),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f));
+        Check.That(MathF.Abs(harness.Product.ProbeMapCameraYawDegrees - mapYawFixed) < 1e-4f,
+            $"held Right Stick with LB keeps map camera orbit suppressed until rest (deltaYaw={harness.Product.ProbeMapCameraYawDegrees - mapYawFixed:F4}, #13264 R13264-3)");
+        Check.That(Vector2.Distance(harness.Product.ProbeMapWaypoint, waypointFixed) < 1e-4f,
+            "waypoint remains fixed under LB + latched Right Stick (#13264 R13264-3)");
+
+        // Returning Right Stick inside Engine dead zone (worn stick at 0.08 < 0.15) unlocks cleanly, then fresh pushes steer waypoint & orbit!
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button4, InputEdge.Released),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.08f));
+        Check.That(!harness.Product.ProbePlayer.ScreenLookStickLatched,
+            "worn Right Stick resting inside dead zone (0.08) unlocks map entry latch cleanly (#13264 R13264-3)");
+
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        Check.That(Vector2.Distance(harness.Product.ProbeMapWaypoint, waypointFixed) > 0.1f,
+            $"fresh Right Stick push after rest moves map waypoint ({Vector2.Distance(harness.Product.ProbeMapWaypoint, waypointFixed):F2} m, #13264 R13264-3)");
+
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button4, InputEdge.Pressed),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0.85f));
+        Check.That(MathF.Abs(harness.Product.ProbeMapCameraYawDegrees - mapYawFixed) > 0.1f,
+            $"fresh Right Stick push with LB orbits map camera cleanly (deltaYaw={harness.Product.ProbeMapCameraYawDegrees - mapYawFixed:F2} deg, #13264 R13264-3)");
+
+        // Release controls and close map cleanly back to World before section 4.
+        harness.UpdateWithHostTime(StepDt, 1U,
+            InputEvents.ControllerButton(ControllerButton.Button4, InputEdge.Released),
+            InputEvents.ControllerAxis(ControllerAxis.Axis1, 0f),
+            InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
+        harness.UpdateWithHostTime(StepDt, 1U, InputEvents.WorldAction("""{"action":"close"}"""));
+        for (int i = 0; i < 6 && harness.Product.ProbePlayer.Focus != ControlFocus.World; i++)
+            harness.UpdateWithHostTime(StepDt, 1U);
+        Check.Equal(ControlFocus.World, harness.Product.ProbePlayer.Focus, "closed R13264-3 map cleanly back to World");
 
         // 4. Fine-aim slowdown slows Right Stick strictly while leaving simultaneous mouse PointerDelta 100% untouched!
         ViewDebugModule viewDebug = harness.Product.ProbeCreateViewDebug();

@@ -79,6 +79,12 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Post-deadzone, latch-protected screen navigation stick (<see cref="StickFrame.ScreenStick"/>, #13264).</summary>
     internal Vector2 ScreenStick => input.ScreenStick;
 
+    /// <summary>Whether the look/right stick is suppressed on Screen/Map entry until returning to rest (#13264 R13264-3).</summary>
+    internal bool ScreenLookStickLatched => input.ScreenLookStickLatched;
+
+    /// <summary>Post-deadzone, entry-latch-protected right/look stick for Map waypoint &amp; orbit controls (#13264 R13264-3).</summary>
+    internal Vector2 ScreenLookStick => input.ScreenLookStick;
+
     /// <summary>Authoritative gaze ray in scene-local coordinates, unaffected by purely visual eye motion (#13264).</summary>
     internal Gaze LocalGaze => camera.GazeAt(EyePosition());
 

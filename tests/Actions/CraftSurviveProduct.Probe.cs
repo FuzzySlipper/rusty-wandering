@@ -111,6 +111,12 @@ public sealed partial class CraftSurviveProduct
 
     internal bool ProbeMapOpen => mapOpen;
 
+    internal Vector2 ProbeMapWaypoint => mapView?.Waypoint ?? Vector2.Zero;
+
+    internal float ProbeMapCameraYawDegrees => mapView?.CameraYawDegrees ?? 0f;
+
+    internal float ProbeMapCameraPitchDegrees => mapView?.CameraPitchDegrees ?? 0f;
+
     internal string? ProbeScreenFocusOwner => explicitScreenFocusOwner;
 
     internal void ProbeSetMapOpen(bool open) => mapOpen = open;

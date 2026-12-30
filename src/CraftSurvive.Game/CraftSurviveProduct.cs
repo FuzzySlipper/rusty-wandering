@@ -1884,7 +1884,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 mapView?.ClearInput();
             }
-            else if (mapView is not null && mapView.SteerWaypoint(update.Input))
+            else if (mapView is not null && mapView.SteerWaypoint(update.Input, player.ScreenLookStick))
             {
                 try { PlanTravel(mapView.Waypoint, "the waypoint"); }
                 catch (FormatException refused) { worldMessage = refused.Message; }
@@ -1898,7 +1898,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             riverStage.Follow();
             ShowWeatherOnMap();
             mapView?.Profile.Mark("travel");
-            bool mapSteered = pendingEvent is null && mapView is not null && mapView.Steer(update.Input);
+            bool mapSteered = pendingEvent is null && mapView is not null && mapView.Steer(update.Input, player.ScreenLookStick);
             if (mapView is not null && (mapSteered | mapView.MarkersStale)) PublishAppearanceSnapshot();
             AdvanceMapView();
             mapView?.Profile.End();

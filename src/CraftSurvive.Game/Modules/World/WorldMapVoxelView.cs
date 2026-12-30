@@ -304,7 +304,10 @@ internal sealed class WorldMapVoxelView : IDisposable
 
     internal void Activate() => rig.Activate();
 
-    internal bool Steer(ReadOnlySpan<ProductInputEvent> events) => rig.Steer(events);
+    internal bool Steer(ReadOnlySpan<ProductInputEvent> events, Vector2? rightStick = null) => rig.Steer(events, rightStick);
+
+    internal float CameraYawDegrees => rig.YawDegrees;
+    internal float CameraPitchDegrees => rig.PitchDegrees;
 
     internal void SetCamera(float distance, float yawDegrees, float pitchDegrees) => rig.Set(distance, yawDegrees, pitchDegrees);
 
@@ -470,7 +473,7 @@ internal sealed class WorldMapVoxelView : IDisposable
     }
 
     /// <summary>Move the waypoint with held keys, right stick (while LB is not held), or a free-cursor pick; true requests a route (#11784 R11784-13).</summary>
-    internal bool SteerWaypoint(ReadOnlySpan<ProductInputEvent> events)
+    internal bool SteerWaypoint(ReadOnlySpan<ProductInputEvent> events, Vector2? rightStick = null)
     {
         bool plan = false;
         foreach (ProductInputEvent input in events)
@@ -522,7 +525,9 @@ internal sealed class WorldMapVoxelView : IDisposable
         }
         Vector2 stick = controllerOrbitModifier
             ? Vector2.Zero
-            : PlayerInputState.ApplyRadialDeadzone(new Vector2(stickWaypointX, -stickWaypointY));
+            : rightStick is Vector2 latchedStick
+                ? new Vector2(latchedStick.X, -latchedStick.Y)
+                : PlayerInputState.ApplyRadialDeadzone(new Vector2(stickWaypointX, -stickWaypointY));
         float forward = Math.Clamp((waypointForward ? 1f : 0f) - (waypointBack ? 1f : 0f) + stick.Y, -1f, 1f);
         float right = Math.Clamp((waypointRight ? 1f : 0f) - (waypointLeft ? 1f : 0f) + stick.X, -1f, 1f);
         if (forward != 0 || right != 0)

@@ -81,6 +81,8 @@ internal sealed class MapCameraRig : IDisposable
         }
     }
     internal float Distance => distance;
+    internal float YawDegrees => yaw * 180f / MathF.PI;
+    internal float PitchDegrees => pitch * 180f / MathF.PI;
     internal string Readout => FormattableString.Invariant(
         $"distance={distance:F1};yawDegrees={yaw * 180 / MathF.PI:F0};pitchDegrees={pitch * 180 / MathF.PI:F0};orbiting={orbiting};lastPointer={lastPointer}");
 
@@ -97,7 +99,7 @@ internal sealed class MapCameraRig : IDisposable
     }
 
     /// <summary>Apply this update's wheel and orbit input; publishes a new pose and reports whether it changed.</summary>
-    internal bool Steer(ReadOnlySpan<ProductInputEvent> events)
+    internal bool Steer(ReadOnlySpan<ProductInputEvent> events, Vector2? rightStick = null)
     {
         bool changed = false;
         foreach (ProductInputEvent input in events)
@@ -166,7 +168,7 @@ internal sealed class MapCameraRig : IDisposable
             }
         }
         Vector2 orbitStick = controllerOrbitModifier
-            ? PlayerInputState.ApplyRadialDeadzone(new Vector2(stickOrbitX, stickOrbitY))
+            ? rightStick ?? PlayerInputState.ApplyRadialDeadzone(new Vector2(stickOrbitX, stickOrbitY))
             : Vector2.Zero;
         float yawStep = Math.Clamp(heldYaw - orbitStick.X, -1f, 1f);
         float pitchStep = Math.Clamp(heldPitch - orbitStick.Y, -1f, 1f);

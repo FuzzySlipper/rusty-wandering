@@ -92,6 +92,9 @@ internal sealed class PlayerInputState : IDisposable
     private readonly List<ProductInputEvent> filteredScratch = [];
     private PlayerLookReadout? lookOverride;
     private StickFrame lastStickFrame;
+    private string? focusOwner;
+    private Vector2 lastLookStick;
+    private bool screenLookLatched;
     private bool crouchSwitchedOn;
     private bool sprintSwitchedOn;
     private bool aimSwitchedOn;
@@ -130,8 +133,23 @@ internal sealed class PlayerInputState : IDisposable
     /// <summary>Latest <see cref="StickFrame"/> produced by <see cref="StickControl.Consume"/>.</summary>
     internal StickFrame LastStickFrame => lastStickFrame;
 
-    /// <summary>Post-deadzone, latch-protected screen navigation stick from the latest input slice.</summary>
-    internal Vector2 ScreenStick => lastStickFrame.ScreenStick;
+    /// <summary>Post-deadzone, latch-protected screen navigation stick from the latest Screen slice (#13264 R13264-4).</summary>
+    internal Vector2 ScreenStick =>
+        stick.Focus == ControlFocus.Screen && !stick.MoveStickLatched
+            ? lastStickFrame.ScreenStick
+            : Vector2.Zero;
+
+    /// <summary>Whether the look/right stick is suppressed on Screen/Map entry until returning to Engine rest (#13264 R13264-3).</summary>
+    internal bool ScreenLookStickLatched => stick.Focus == ControlFocus.Screen && screenLookLatched;
+
+    /// <summary>
+    /// Post-deadzone, entry-latch-protected right/look stick for screens that bind right-stick controls
+    /// (such as World Map waypoint steering and LB+right-stick orbit, #13264 R13264-3).
+    /// </summary>
+    internal Vector2 ScreenLookStick =>
+        stick.Focus == ControlFocus.Screen && !screenLookLatched
+            ? lastLookStick
+            : Vector2.Zero;
 
     /// <summary>Optional developer toggle enabling stick fine-aim slowdown (0.45× stick turn, 1.0× mouse).</summary>
     internal bool FineAimOverride { get; set; }
@@ -179,7 +197,34 @@ internal sealed class PlayerInputState : IDisposable
     /// </summary>
     internal void SetFocus(ControlFocus focus, Presses? presses = null, string? ownerName = null)
     {
+        ControlFocus previous = stick.Focus;
+        string? previousOwner = focusOwner;
+        string? nextOwner = focus == ControlFocus.World ? null : ownerName;
+        bool focusChanged = focus != previous
+            || (focus == ControlFocus.Screen && !string.Equals(previousOwner, nextOwner, StringComparison.Ordinal));
         stick.SetFocus(focus, fpsInput, presses, ownerName);
+        focusOwner = nextOwner;
+        if (focusChanged)
+        {
+            // Invalidate any cached World movement vector immediately on focus/owner transition so the opening
+            // radial, journal, or map projection never leaks a pre-entry stick deflection before Screen consumes (#13264 R13264-4).
+            lastStickFrame = lastStickFrame with { ScreenStick = Vector2.Zero };
+            if (focus == ControlFocus.Screen)
+            {
+                // Independently latch a held right/look stick on Screen/Map entry until it returns to rest (#13264 R13264-3).
+                lastLookStick = ReadPostDeadzoneLookStick();
+                screenLookLatched = lastLookStick.LengthSquared() > 1e-8f;
+            }
+            else
+            {
+                screenLookLatched = false;
+                if (focus == ControlFocus.Suspended
+                    || (focus == ControlFocus.World && previous is ControlFocus.ExternalView or ControlFocus.Suspended))
+                {
+                    lastLookStick = Vector2.Zero;
+                }
+            }
+        }
         if (focus != ControlFocus.World)
         {
             ClearGameplayHoldsPreservingLookAxes();
@@ -208,7 +253,7 @@ internal sealed class PlayerInputState : IDisposable
     private bool ShouldPreserveLatchOnClear(in ProductInputEvent ev) =>
         ev.Kind == InputEventKind.Clear
         && ev.ClearReason is InputClearReason.InteractionModeLoss or InputClearReason.PointerLockLoss
-        && (stick.Focus == ControlFocus.Screen || stick.MoveStickLatched || stick.LookStickLatched);
+        && (stick.Focus == ControlFocus.Screen || stick.MoveStickLatched || stick.LookStickLatched || screenLookLatched);
 
     private ReadOnlySpan<ProductInputEvent> FilterModeLossClears(
         ReadOnlySpan<ProductInputEvent> events,
@@ -252,7 +297,17 @@ internal sealed class PlayerInputState : IDisposable
         stick.BeginUpdate(hostSeconds);
         lastStickFrame = stick.Consume(fpsInput, toConsume, consumeInterval: true, fineAim: false, worldHeld: worldHeld);
         if (lastStickFrame.FocusCleared)
+        {
             wheelTravel = 0f;
+            lastLookStick = Vector2.Zero;
+            screenLookLatched = false;
+        }
+        else
+        {
+            lastLookStick = ReadPostDeadzoneLookStick();
+            if (screenLookLatched && lastLookStick.LengthSquared() <= 1e-8f)
+                screenLookLatched = false;
+        }
         LastFrame = PlayerInputFrame.Neutral();
         return lastStickFrame;
     }
@@ -273,6 +328,15 @@ internal sealed class PlayerInputState : IDisposable
         stick.BeginUpdate(MathF.Max(0f, lookDeltaSeconds));
         StickFrame sf = stick.Consume(fpsInput, toConsume, consumeInterval: true, fineAim: fineAim || FineAimOverride, worldHeld: true);
         lastStickFrame = sf;
+        if (sf.FocusCleared)
+        {
+            lastLookStick = Vector2.Zero;
+            screenLookLatched = false;
+        }
+        else
+        {
+            lastLookStick = ReadPostDeadzoneLookStick();
+        }
 
         // Always drop held gameplay controls and toggles while world time is paused, preserving sustained look
         // stick axes across paused frames so controller turning never stalls (#12728 R12728-1).
@@ -392,9 +456,15 @@ internal sealed class PlayerInputState : IDisposable
         if (sf.FocusCleared)
         {
             wheelTravel = 0f;
+            lastLookStick = Vector2.Zero;
+            screenLookLatched = false;
             crouchSwitchedOn = false;
             sprintSwitchedOn = false;
             aimSwitchedOn = false;
+        }
+        else
+        {
+            lastLookStick = ReadPostDeadzoneLookStick();
         }
 
         PlayerControls controls = Controls;
@@ -548,6 +618,9 @@ internal sealed class PlayerInputState : IDisposable
     {
         ClearGameplayHoldsPreservingLookAxes();
         stick.Reset(fpsInput);
+        focusOwner = null;
+        lastLookStick = Vector2.Zero;
+        screenLookLatched = false;
         lastStickFrame = default;
     }
 
@@ -562,6 +635,18 @@ internal sealed class PlayerInputState : IDisposable
     }
 
     public void Dispose() => fpsInput.Dispose();
+
+    private Vector2 ReadPostDeadzoneLookStick()
+    {
+        PlayerLookReadout live = lookOverride ?? engine.PlayerOptions.ReadLook();
+        float deadzone = lookOverride is not null
+            ? (live.StickDeadZone >= 0f ? Math.Clamp(live.StickDeadZone, 0f, 0.9f) : PlayerConstants.ControllerStickDeadzone)
+            : (live.StickDeadZone > 0f ? Math.Clamp(live.StickDeadZone, 0f, 0.9f) : PlayerConstants.ControllerStickDeadzone);
+        Vector2 rawLook = live.SticksSwapped
+            ? new Vector2(fpsInput.Physical.Axis(ControllerAxis.Axis0), fpsInput.Physical.Axis(ControllerAxis.Axis1))
+            : new Vector2(fpsInput.Physical.Axis(ControllerAxis.Axis2), fpsInput.Physical.Axis(ControllerAxis.Axis3));
+        return ApplyRadialDeadzone(rawLook, deadzone);
+    }
 
     private Vector2 ProjectStickMovement(in StickFrame sf)
     {
