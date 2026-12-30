@@ -220,7 +220,7 @@ internal readonly record struct DungeonUiFacts(string State, double Progress, st
 /// <summary>The survival tracks for the HUD, with how wet and chilled the player is (whole percents) and the weather over them (#9741).</summary>
 internal readonly record struct SurvivalUiFacts(double Satiety, double Breath, double MaximumBreath, string LastHarm,
     double Wetness = 0, double Chill = 0, string Weather = "", bool Sheltered = true, bool WeatherWounds = false, string RestRefusal = "",
-    long HarmSequence = 0);
+    long HarmSequence = 0, bool AirShowing = false);
 
 /// <summary>The world's conditions for the UI projection: the time as a player reads it, calendar year/season/day, daylight, and difficulty.</summary>
 internal readonly record struct ConditionsUiFacts(

@@ -1954,9 +1954,36 @@ Check.Section("Survival harm sequence emits distinct episodes and restart aligns
         using ProductUiPublisher publisher = new(engine);
         publisher.OpenStream();
         // First drowning episode -> outcome 1; recovery breath republish with same HarmSequence must NOT append.
-        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1));
-        publisher.PublishSurvival(new SurvivalUiFacts(100, 10, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1));
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1, AirShowing: true));
+        publisher.PublishSurvival(new SurvivalUiFacts(100, 10, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 1, AirShowing: false));
         Check.Equal(1, publisher.CurrentOutcomes.Count, "breath recovery status republish does not duplicate drowning outcome");
+
+        // Verify AirShowing projects cleanly to UI values (#13244): 0 when dry/full, 1 while draining/recovering.
+        using (JsonDocument dryDoc = JsonDocument.Parse(UiValueJson.Encode(ProductUiProjection.Create(
+            sceneFacts: null,
+            player: null,
+            discovery: null,
+            actions: null,
+            conditions: null,
+            survival: new SurvivalUiFacts(100, 20, 20, string.Empty, AirShowing: false),
+            inventory: null,
+            dungeon: null))))
+        {
+            Check.Equal(0d, dryDoc.RootElement.GetProperty("airShowing").GetDouble(), "dry full air projects airShowing=0 (#13244)");
+        }
+        using (JsonDocument subDoc = JsonDocument.Parse(UiValueJson.Encode(ProductUiProjection.Create(
+            sceneFacts: null,
+            player: null,
+            discovery: null,
+            actions: null,
+            conditions: null,
+            survival: new SurvivalUiFacts(100, 14.5, 20, string.Empty, AirShowing: true),
+            inventory: null,
+            dungeon: null))))
+        {
+            Check.Equal(1d, subDoc.RootElement.GetProperty("airShowing").GetDouble(), "draining/recovering air projects airShowing=1 (#13244)");
+            Check.Equal(14.5d, subDoc.RootElement.GetProperty("breath").GetDouble(), "fractional oxygen projects cleanly (#13244)");
+        }
 
         // Second drowning episode in the same session -> HarmSequence advances -> distinct outcome ID!
         publisher.PublishSurvival(new SurvivalUiFacts(100, 0, 10, "drowning", 0, 0, "Clear", true, HarmSequence: 2));

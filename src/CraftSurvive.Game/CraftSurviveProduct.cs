@@ -303,7 +303,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             holdings,
             () => (conditions.Time.Day + conditions.Time.DayFraction) * 24d);
         survival = new SurvivalModule(holdings, player, conditions, ui,
-            () => creatures.NearestAwakeHostileMetres(player.WorldFeetPosition), () => weather.Exposure, () => weather.Here.Dominant?.Front.Kind.Name ?? "");
+            () => creatures.NearestAwakeHostileMetres(player.WorldFeetPosition), () => weather.Exposure, () => weather.Here.Dominant?.Front.Kind.Name ?? "",
+            actors, context.Engine, store, terrain.SaveIdentity);
         survival.Slept += hours =>
         {
             party?.Rest(hours);
@@ -746,7 +747,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private bool FlushExpeditionSaves()
     {
         bool ok = true;
-        ok &= holdings.SaveIfUnsaved();
+        ok &= survival.SaveNow();
         ok &= trade.SaveIfUnsaved();
         ok &= worldThings.SaveIfUnsaved();
         if (noticing is not null) ok &= noticing.SaveIfUnsaved();
@@ -1778,8 +1779,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         terrain.ClearEngineTime();
         savesAtBegin = EngineClock.Ticks;
 
-        // The waves move on first (#9902), so the boat and a swimmer ride, and the water draws, one sea this update.
-        StepExpeditionLanding();
+        // Complete any pending road landing before player movement, without advancing ExpeditionRoads' clock ahead of GameActors (#13244).
+        expeditionRoads?.StepLanding();
         WeatherLook wind = sky.Look;
         terrain.AdvanceSea(step.ElapsedSeconds, weather.Hours, wind.Wind, wind.Flow, player.WorldPosition);
         // The scene wind's lulls and gusts move on too; the weather's update hands them to the Engine.
@@ -1840,6 +1841,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // Route active world simulation modules and TownPeopleSim through the unified bounded SimulationTickDriver (#11666).
         using (SimulationTimingPart.Time())
             simulationDriver?.AdvanceFrame(step);
+        if (expeditionRoads is { IsActive: false })
+            expeditionRoads.SyncClockTo(conditions.Time.Seconds);
         using (InteractionTimingPart.Time())
         {
             if (!simulationTime.Paused)

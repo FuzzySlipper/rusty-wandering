@@ -547,7 +547,7 @@ export function mountScreens(
     if (activeTab === 'pack') return 'pack-worlds-persistent';
     if (activeTab === 'character') {
       return [
-        'health', 'maximumHealth', 'stamina', 'maximumStamina', 'satiety', 'breath', 'maximumBreath',
+        'health', 'maximumHealth', 'stamina', 'maximumStamina', 'satiety', 'breath', 'maximumBreath', 'airShowing',
         'wetness', 'chill', 'weather', 'sheltered', 'sporeMark', 'footing', 'level', 'experience',
         'worldTime', 'night', 'packLoad', 'packLimit', 'discoveryPlaces', 'discoveryVisited', 'defeats',
       ].map((key) => String(values[key])).join('/') + `/${JSON.stringify(values['statuses'] ?? null)}/${JSON.stringify(values['character'] ?? null)}/${JSON.stringify(values['equipmentSummary'] ?? null)}`;

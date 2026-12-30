@@ -10,6 +10,8 @@ using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyWorlds.Moving;
+using RustyWorlds.Walking;
 using Lake = CraftSurvive.Game.Modules.WorldGen.Lake;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
@@ -157,18 +159,27 @@ internal static class OceanChecks
         Check.That(boatPitchMax > 0.002 || boatHeaveMax > 0.05,
             $"BoatFloat rides engine.Ocean waves (maxPitch={boatPitchMax * 180 / Math.PI:F2}deg, maxHeave={boatHeaveMax:F2}m/s)");
 
-        // 6. PlayerWaterProbe uses calm rest level for wading/swimming entry, while riding ocean waves & carry when swimming.
+        // 6. PlayerWaterProbe + shared InWater use calm rest level for wading/swimming entry, while riding ocean waves & carry when swimming (#12715, #13244).
         PlayerWaterProbe probe = new(engine);
-        PlayerWorldPosition aboveCalm = PlayerWorldPosition.FromWorld(SeaX, WaterRules.SeaSurface + PlayerBody.EyeOffset(CharacterStance.Standing) + 0.15, SeaZ);
+        float standingHalf = PlayerBody.Height(CharacterStance.Standing) * 0.5f;
+        PlayerWorldPosition aboveCalm = PlayerWorldPosition.FromWorld(SeaX, WaterRules.SeaSurface + standingHalf + 0.15, SeaZ);
         bool swimsAboveCalm = probe.TrySwim(terrain.Session, aboveCalm, frame.ToLocal((float)aboveCalm.WorldX, (float)aboveCalm.WorldY, (float)aboveCalm.WorldZ),
             CharacterStance.Standing, out _, terrain.Water, terrain.WaveState);
         Check.That(!swimsAboveCalm, "feet above calm sea level do not jitter into swimming on passing waves");
 
         PlayerWorldPosition inSea = PlayerWorldPosition.FromWorld(SeaX, WaterRules.SeaSurface + 0.5, SeaZ);
-        bool swimsInSea = probe.TrySwim(terrain.Session, inSea, frame.ToLocal((float)inSea.WorldX, (float)inSea.WorldY, (float)inSea.WorldZ),
+        Vector3 inSeaLocal = frame.ToLocal((float)inSea.WorldX, (float)inSea.WorldY, (float)inSea.WorldZ);
+        bool swimsInSea = probe.TrySwim(terrain.Session, inSea, inSeaLocal,
             CharacterStance.Standing, out CharacterMovementRequest swimMove, terrain.Water, terrain.WaveState);
         Check.That(swimsInSea && swimMove.Mode == CharacterMovementMode.Swimming && probe.LastOceanShare >= 0.99f,
             $"swimmer in open sea receives engine.Ocean swim volume and share ({probe.LastOceanShare:F2})");
+
+        WaterFact seaFact = probe.Probe(terrain.Session, inSea, inSeaLocal, CharacterStance.Standing, wasSwimming: true, leavesWater: false, terrain.Water, terrain.WaveState);
+        InWater seaSwim = PlayerSwimming.Create(() => Modules.Rpg.CharacterAttributes.Starting);
+        SwimPlan seaPlan = seaSwim.Prepare(seaFact, inSeaLocal - (Vector3.UnitY * standingHalf), new BodySize(PlayerConstants.CapsuleRadius, PlayerBody.Height(CharacterStance.Standing)),
+            verticalIntent: 0f, (float)PlayerConstants.ControllerStepSeconds, PlayerBody.AtRest(inSeaLocal));
+        Check.That(seaPlan.Swimming && seaPlan.Movement.Mode == CharacterMovementMode.Swimming && seaFact.Present && seaFact.Depth > PlayerSwimming.WadeDepth,
+            $"shared InWater swims cleanly in open sea with ocean wave surface ({seaFact.LiveSurface:F2}, depth={seaFact.Depth:F2})");
 
         // 7. Visibility hiding (world map and separate space) hides engine.Ocean without dropping IsActive or rebuilding coast.
         terrain.SetMapOpen(true);
@@ -296,11 +307,15 @@ internal static class OceanChecks
             $"WaveState does not replace raised {FloodLevel:F1} m flood with sea level on wet coastal shallow (lift={shallowLift:F2}, share={shallowShare:F2}, R12715-1)");
 
         PlayerWaterProbe probe = new(engine);
-        PlayerWorldPosition wadingBank = PlayerWorldPosition.FromWorld(bankX, bankDrawn + 0.1 + PlayerBody.EyeOffset(CharacterStance.Standing), 0);
-        bool inFlood = probe.TrySwim(terrain.Session, wadingBank, frame.ToLocal((float)wadingBank.WorldX, (float)wadingBank.WorldY, (float)wadingBank.WorldZ),
-            CharacterStance.Standing, out _, terrain.Water, terrain.WaveState);
-        Check.That(inFlood && Math.Abs(probe.LastCheck.Surface - FloodLevel) < 0.01 && probe.LastOceanShare == 0f,
-            $"player wading in flooded coastal bank gets staged flood surface {FloodLevel:F1} m and oceanShare=0 (inWater={inFlood}, surface={probe.LastCheck.Surface:F2}, share={probe.LastOceanShare:F2}, R12715-1)");
+        float standingHalf = PlayerBody.Height(CharacterStance.Standing) * 0.5f;
+        PlayerWorldPosition wadingBank = PlayerWorldPosition.FromWorld(bankX, bankDrawn + 0.1 + standingHalf, 0);
+        Vector3 wadingBankLocal = frame.ToLocal((float)wadingBank.WorldX, (float)wadingBank.WorldY, (float)wadingBank.WorldZ);
+        bool inFlood = probe.TrySwim(terrain.Session, wadingBank, wadingBankLocal,
+            CharacterStance.Standing, out CharacterMovementRequest floodMove, terrain.Water, terrain.WaveState);
+        bool expectedBankSwim = (FloodLevel - bankDrawn) > PlayerSwimming.WadeDepth;
+        Check.That(inFlood && (floodMove.Mode == CharacterMovementMode.Swimming) == expectedBankSwim
+            && Math.Abs(probe.LastCheck.Surface - FloodLevel) < 0.01 && probe.LastOceanShare == 0f,
+            $"player on flooded coastal bank gets staged flood surface {FloodLevel:F1} m with oceanShare=0 and depth-appropriate mode (depth={FloodLevel - bankDrawn:F2}, inWater={inFlood}, mode={floodMove.Mode}, surface={probe.LastCheck.Surface:F2}, share={probe.LastOceanShare:F2}, R12715-1)");
 
         // 3. After flood recedes: coastal bank & shallow tiles retire their flood meshes and return to engine.Ocean coverage!
         floodStage.FloodLevel = null;

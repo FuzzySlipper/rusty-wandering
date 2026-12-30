@@ -30,6 +30,8 @@ using RustyWorlds.Actors;
 using RustyWorlds.Containers;
 using RustyWorlds.Holding;
 using RustyWorlds.Hotbars;
+using RustyWorlds.Living;
+using RustyWorlds.Moving;
 using RustyWorlds.Noticing;
 using RustyWorlds.Places;
 using RustyWorlds.Playing;
@@ -62,7 +64,8 @@ BlockEntityRecord[] entities = index.Snapshot();
 PlayerContinuation player = new(812.5, 14.0, -96.25, 1.25, -0.3, 17, 2, 350, 6,
     CharacterStance.Crouched, StandWaits: true,
     HasLastSound: true, LastSoundX: 810.25, LastSoundY: 14.0, LastSoundZ: -95.5,
-    LastSoundYaw: 0.75f, LastSoundStance: CharacterStance.Standing, RecoveryHeld: true);
+    LastSoundYaw: 0.75f, LastSoundStance: CharacterStance.Standing, RecoveryHeld: true,
+    WaterState: WaterState.Submerged, WaterCurrentExposure: 2.25f, AirwaysSubmerged: true, WaterSwimming: true);
 WorldConditionsState conditions = new(12, 0.8125, Difficulty.Harsh);
 SurvivalState tracks = SurvivalState.Fresh with { Satiety = 61.25, Breath = 7.5, Wetness = 0.4, Chill = 0.15 };
 EquippedItem[] wornGear =
@@ -673,6 +676,42 @@ SavedForm[] forms =
             && left.RefinedLegs == right.RefinedLegs
             && left.SavedWatches.SequenceEqual(right.SavedWatches),
         seed => new RoadTravelCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.PlayerAirway, new PlayerAirwayCodec(identity),
+        new PlayerAirwaySnapshot(
+            ClockSeconds: 375.5d,
+            Airway: new AirwayState(
+                Submerged: [new ActorId(1UL), new ActorId(7UL)],
+                ActiveDrowning: [new DrowningOf(new ActorId(1UL), PlayerAirway.DrowningSame), new DrowningOf(new ActorId(7UL), PlayerAirway.DrowningSame)]),
+            PlayerCondition: new ConditionState(
+                Count: 3L,
+                Effects:
+                [
+                    new EffectState(PlayerAirway.NormalDrowningName, Number: 2L, Strength: 1d, First: 1d, Begins: 372.0d, Lasts: null, Times: 2L, Begun: true)
+                    {
+                        Taken = 2d,
+                    },
+                ],
+                Gauges:
+                [
+                    new GaugeState(PlayerAirway.AirGauge.Name, Amount: 0d, Marks: [PlayerAirway.AirDepleted.Name]),
+                ])),
+        PlayerAirwayCodec.RecordBytes,
+        (left, right) => left.ClockSeconds == right.ClockSeconds
+            && left.Airway.Submerged.SequenceEqual(right.Airway.Submerged)
+            && (left.Airway.ActiveDrowning ?? []).SequenceEqual(right.Airway.ActiveDrowning ?? [])
+            && (left.PlayerCondition is null) == (right.PlayerCondition is null)
+            && (left.PlayerCondition is null || (
+                left.PlayerCondition.Count == right.PlayerCondition!.Count
+                && left.PlayerCondition.Effects.SequenceEqual(right.PlayerCondition.Effects)
+                && (left.PlayerCondition.Gauges ?? []).Count == (right.PlayerCondition.Gauges ?? []).Count
+                && (left.PlayerCondition.Gauges ?? []).Zip(right.PlayerCondition.Gauges ?? []).All(pair =>
+                    pair.First.Kind == pair.Second.Kind
+                    && pair.First.Amount == pair.Second.Amount
+                    && pair.First.Marks.SequenceEqual(pair.Second.Marks)
+                    && pair.First.QuietUntil == pair.Second.QuietUntil
+                    && pair.First.Asked == pair.Second.Asked
+                    && pair.First.Rate == pair.Second.Rate))),
+        seed => new PlayerAirwayCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -816,6 +855,50 @@ badWaitFlag[SaveEnvelope.HeaderBytes + (sizeof(double) * 5) + (sizeof(int) * 4) 
 Check.That(Refuses(playerCodec, badWaitFlag), "a continuation with an invalid boolean flag must be refused (#13193)");
 PlayerContinuation standingClean = new(12.5, 4.0, -8.5, 0.2, -0.1, 15, 0, 50, 1);
 Check.Equal(standingClean, playerCodec.Decode(playerCodec.Encode(standingClean)), "default standing continuation without last-sound spot round-trips cleanly (#13193)");
+PlayerContinuation crouchedSubmergedWader = standingClean with
+{
+    Stance = CharacterStance.Crouched,
+    WaterState = WaterState.Submerged,
+    WaterCurrentExposure = 0.5f,
+    AirwaysSubmerged = true,
+    WaterSwimming = false,
+};
+Check.Equal(crouchedSubmergedWader, playerCodec.Decode(playerCodec.Encode(crouchedSubmergedWader)),
+    "crouched submerged wader WaterSaveState preserves Swimming=false across round-trip (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterState = (WaterState)9 })), "unknown WaterState cannot be saved (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterCurrentExposure = -0.1f })), "negative water current exposure cannot be saved (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterCurrentExposure = float.NaN })), "non-finite water current exposure cannot be saved (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterState = WaterState.Dry, AirwaysSubmerged = true })), "Dry continuation cannot have AirwaysSubmerged (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterState = WaterState.Wading, WaterSwimming = true })), "Wading continuation cannot have WaterSwimming (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterState = WaterState.Swimming, WaterSwimming = false })), "Swimming continuation must have WaterSwimming (#13244)");
+Check.That(Throws(() => playerCodec.Encode(standingClean with { WaterState = WaterState.Submerged, AirwaysSubmerged = false })), "Submerged continuation must have AirwaysSubmerged (#13244)");
+byte[] badWaterState = playerCodec.Encode(player);
+badWaterState[SaveEnvelope.HeaderBytes + PlayerContinuationCodec.RecordBytes - 7] = 9;
+Check.That(Refuses(playerCodec, badWaterState), "a continuation with an unknown water state code must be refused (#13244)");
+
+PlayerAirwayCodec airwayCodec = new(identity);
+PlayerAirwaySnapshot emptyAirway = airwayCodec.Decode(airwayCodec.Encode(PlayerAirwaySnapshot.Empty));
+Check.That(emptyAirway.ClockSeconds == 0d && emptyAirway.Airway.Submerged.Count == 0
+    && emptyAirway.Airway.ActiveDrowning is null && emptyAirway.PlayerCondition is null,
+    "empty PlayerAirwaySnapshot round-trips cleanly (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(PlayerAirwaySnapshot.Empty with { ClockSeconds = -1d })), "negative airway clock cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(PlayerAirwaySnapshot.Empty with { ClockSeconds = double.NaN })), "non-finite airway clock cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([new ActorId(0UL)])))), "zero submerged actor id cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([new ActorId(5UL), new ActorId(5UL)])))), "duplicate submerged actor id cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([new ActorId(8UL), new ActorId(2UL)])))), "out-of-order submerged actor ids cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([], [new DrowningOf(new ActorId(0UL), PlayerAirway.DrowningSame)])))), "zero active drowning actor id cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([], [new DrowningOf(new ActorId(1UL), "unknown-effect")])))), "unknown active drowning effect cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([], [new DrowningOf(new ActorId(3UL), PlayerAirway.DrowningSame), new DrowningOf(new ActorId(2UL), PlayerAirway.DrowningSame)])))), "out-of-order active drowning entries cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([]),
+    new ConditionState(1, [new EffectState("bogus", 0, 1d, 1d, 5d, null, 0, true)])))), "unknown condition effect kind cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([]),
+    new ConditionState(1, [new EffectState(PlayerAirway.NormalDrowningName, 1, 1d, 1d, 5d, null, 0, true)])))), "effect number >= Count cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([]),
+    new ConditionState(0, [], [new GaugeState(PlayerAirway.AirGauge.Name, SurvivalRules.MaximumBreathSeconds + 1d, [])])))), "out-of-range air gauge amount cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([]),
+    new ConditionState(0, [], [new GaugeState("breath", 10d, [])])))), "unknown airway gauge kind cannot be saved (#13244)");
+Check.That(Throws(() => airwayCodec.Encode(new PlayerAirwaySnapshot(10d, new AirwayState([]),
+    new ConditionState(0, [], [new GaugeState(PlayerAirway.AirGauge.Name, 0d, ["bogus-mark"])])))), "unknown airway gauge mark cannot be saved (#13244)");
 PackUseHoldCodec packHoldCodec = new(identity);
 Check.That(Throws(() => packHoldCodec.Encode(-0.1f)), "negative pack-use hold time cannot be saved (#12730)");
 Check.That(Throws(() => packHoldCodec.Encode(float.NaN)), "NaN pack-use hold time cannot be saved (#12730)");

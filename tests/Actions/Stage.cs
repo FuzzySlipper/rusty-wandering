@@ -341,7 +341,8 @@ internal sealed class ActionSession : IDisposable
             CreatureModule creatures = new(engine, gameActors, stage.Terrain, player, walking, () => conditions.IsNight, Cues);
             Holdings holdings = new(engine, stage.Store, stage.Terrain.SaveIdentity);
             SurvivalModule survival = new(holdings, player, conditions, stage.Ui,
-                () => double.PositiveInfinity, () => WeatherExposure.None, () => "clear");
+                () => double.PositiveInfinity, () => WeatherExposure.None, () => "clear",
+                gameActors, engine, stage.Store, stage.Terrain.SaveIdentity);
             InventoryModule inventory = new(holdings, stage.Terrain.SaveIdentity.Seed, player, discovery, survival, stage.Ui, Cues);
             BlastModule blast = new(stage.Terrain, stage.Frame, entities, Cues);
             BuildModule build = new(stage.Terrain, entities, player.Occupies);

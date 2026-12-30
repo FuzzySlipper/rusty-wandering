@@ -78,10 +78,13 @@ internal sealed partial class PlayerController : IDisposable
     private readonly EntityId playerEntity;
     private readonly CharacterControllerConfig controllerConfig;
     private readonly OnFoot onFoot;
+    private readonly InWater inWater;
     private readonly BodyRecovery recovery;
     private CharacterMotion motion;
     private MoveStep lastMoveStep;
+    private SwimStep lastSwimStep;
     private RecoveryResult? lastRecoveryResult;
+    private bool relocatedHomeOnContinue;
     private WalkGround? cachedRecoveryGround;
     private string currentPlace = PlayerRecovery.OverworldPlace;
     private ulong separateSpaceSerial;
@@ -106,9 +109,6 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>How much longer a climb action pressed while not holding on takes hold of a face the player reaches.</summary>
     private double takeHoldSeconds;
-
-    /// <summary>A river's current on the swimming player (#9879).</summary>
-    private readonly SwimCurrent swimCurrent = new();
 
     /// <summary>Whether the controller stood the player on the carrier last step (#9879).</summary>
     private bool aboard;
@@ -155,8 +155,44 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Shared on-foot movement policy owning speeds, grip, stance hold/switch, shoves, and deliberate steps (#13193).</summary>
     internal OnFoot OnFoot => onFoot;
 
+    /// <summary>Shared water movement policy owning wading, floating, swimming, diving, current ramp, and airway boundary (#13244).</summary>
+    internal InWater WaterMotion => inWater;
+
     /// <summary>Resolved facts from the latest on-foot step (#13193).</summary>
     internal MoveStep LastMoveStep => lastMoveStep;
+
+    /// <summary>Resolved facts from the latest water step (#13244).</summary>
+    internal SwimStep LastSwimStep => lastSwimStep;
+
+    /// <summary>Current authoritative water state (Dry, Wading, Swimming, Submerged) (#13244).</summary>
+    internal WaterState WaterState => lastSwimStep.State;
+
+    /// <summary>Whether the player is actively swimming in deep water (#13244).</summary>
+    internal bool Swimming => lastSwimStep.Swimming;
+
+    /// <summary>Whether the player is wading on foot in shallow water (#13244).</summary>
+    internal bool Wading => lastSwimStep.Wading;
+
+    /// <summary>Whether the player's airways are submerged below the hysteresis-stabilized water surface (#13244).</summary>
+    internal bool AirwaysSubmerged => lastSwimStep.AirwaysSubmerged;
+
+    /// <summary>Whether colliders at the player's current column are still loading (#13244).</summary>
+    internal bool CollidersPending => CollidersPendingOverride ?? (away is null && !terrain.IsResident(playerGlobal.FloorVoxel()));
+
+    /// <summary>Optional override simulating pending colliders so loading ground never refills air or clears water state (#13244).</summary>
+    internal bool? CollidersPendingOverride { get; set; }
+
+    /// <summary>Optional water-fact override in scene-local feet coordinates for deterministic basin/current tests (#13244).</summary>
+    internal Func<Vector3, WaterFact?>? WaterFactOverride { get; set; }
+
+    /// <summary>Optional dynamic check controlling whether the player may enter swimming (e.g. water-walking, #13244).</summary>
+    internal Func<bool>? CanSwimOverride { get; set; }
+
+    /// <summary>Optional dynamic still-water swimming speed override (m/s, #13244).</summary>
+    internal Func<float>? SwimSpeedOverride { get; set; }
+
+    /// <summary>True when startup continuation relocated a defeated or blocked player back to dry home (#13244).</summary>
+    internal bool RelocatedHomeOnContinue => relocatedHomeOnContinue;
 
     /// <summary>Shared bounded penetration recovery owner (#13193).</summary>
     internal BodyRecovery Recovery => recovery;
@@ -354,6 +390,10 @@ internal sealed partial class PlayerController : IDisposable
         onFoot = PlayerMovement.Create(
             canSprint: () => Stamina.CanSprint && Hazards.SeizedBy is null,
             speedScale: () => MoveSpeedScale?.Invoke() ?? 1f);
+        inWater = PlayerSwimming.Create(
+            attributes: () => Sheet.Attributes,
+            canSwim: () => CanSwimOverride?.Invoke() ?? true,
+            swimSpeed: () => SwimSpeedOverride?.Invoke() ?? PlayerConstants.WaterSpeed);
         recovery = PlayerRecovery.Create(
             refusesRecovery: spot => RefusesRecovery?.Invoke(spot),
             refusesCandidate: (current, candidate, source, body) =>
@@ -406,7 +446,7 @@ internal sealed partial class PlayerController : IDisposable
             aiming: AimingThroughSights,
             climbing: climbHeld,
             aboard: aboard,
-            swimming: InWater,
+            swimming: Swimming,
             building: BuildingToolHeldReader?.Invoke() == true,
             firearm: FirearmHeldReader?.Invoke() == true));
 
@@ -476,11 +516,13 @@ internal sealed partial class PlayerController : IDisposable
         // when the player still fits there, and from home when they do not.
         spawn = StandingAt(startColumn.X, terrain.GroundAt(startColumn.X, startColumn.Y), startColumn.Y);
         playerGlobal = spawn;
+        relocatedHomeOnContinue = false;
         OnFootState? restoredFoot = null;
         RecoveryState? restoredRecovery = null;
+        WaterSaveState? restoredWater = null;
         if (continuation.Restore() is PlayerContinuation saved)
         {
-            (restoredFoot, restoredRecovery) = Continue(saved);
+            (restoredFoot, restoredRecovery, restoredWater) = Continue(saved);
         }
 
         playerLocal = playerGlobal.ToLocal(origin);
@@ -508,6 +550,30 @@ internal sealed partial class PlayerController : IDisposable
         else
         {
             recovery.Invalidate();
+        }
+
+        if (restoredWater is WaterSaveState waterState)
+        {
+            inWater.Restore(waterState);
+            bool swimmingRestored = waterState.Swimming || waterState.State == WaterState.Swimming;
+            bool submergedRestored = waterState.AirwaysSubmerged || waterState.State == WaterState.Submerged;
+            lastSwimStep = new SwimStep
+            {
+                State = waterState.State,
+                FeetWet = waterState.State != WaterState.Dry,
+                Wading = !swimmingRestored && waterState.State is WaterState.Wading or WaterState.Submerged,
+                Swimming = swimmingRestored,
+                AirwaysSubmerged = submergedRestored,
+                CurrentExposure = inWater.CurrentExposure,
+                CurrentShare = inWater.CurrentShare,
+            };
+            headSubmerged = submergedRestored;
+        }
+        else
+        {
+            inWater.Place();
+            lastSwimStep = default;
+            headSubmerged = false;
         }
 
         lastMoveStep = default;
@@ -572,7 +638,7 @@ internal sealed partial class PlayerController : IDisposable
             aiming: AimingThroughSights,
             climbing: climbHeld,
             aboard: aboard,
-            swimming: InWater,
+            swimming: Swimming,
             building: buildingHeld,
             firearm: firearmHeld));
         // Real host-frame delta drives right-stick look so controller turning never freezes during zero-step
@@ -701,6 +767,7 @@ internal sealed partial class PlayerController : IDisposable
                 CollisionWorldHash = PlayerConstants.UninitializedCollisionWorldHash,
             };
             onFoot.MoveOrigin(shift);
+            inWater.MoveOrigin(shift);
             camera.Cut();
         }
 
@@ -849,8 +916,8 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Whether the submerged view is owned by <c>engine.Ocean</c>'s native underwater pass (skip legacy murk veil, #12715).</summary>
     internal bool HeadInNativeOcean => headInNativeOcean;
 
-    /// <summary>Whether the player's feet or eyes were in water at the last controller step: they swim.</summary>
-    internal bool InWater => water.LastCheck.InWater;
+    /// <summary>Whether the player's feet or body are in water (wading, swimming, or submerged) at the last controller step (#13244).</summary>
+    internal bool InWater => lastSwimStep.FeetWet;
 
     /// <summary>Whether the player is actively sprinting on foot (respecting stamina, hazards, crouch, wall blocks, and step-aside modes).</summary>
     internal bool Sprinting => onFoot.SprintOn
@@ -1246,7 +1313,7 @@ internal sealed partial class PlayerController : IDisposable
             $"intent={PlayerInputDiagnostics.Format(input.LastFrame.PlanarIntent)};lookDelta={PlayerInputDiagnostics.Format(input.LastFrame.LookDelta)};jump={input.LastFrame.JumpHeld};crouch={onFoot.WantsCrouch};sprint={onFoot.SprintOn};standWaits={onFoot.StandWaits};steps={onFoot.TotalSteps};")
             + string.Create(CultureInfo.InvariantCulture,
             $"before={PlayerInputDiagnostics.Format(lastUpdatePositionBefore)};after={PlayerInputDiagnostics.Format(lastUpdatePositionAfter)};yaw={Angles.ToDegrees(look.YawRadians):F2};pitch={Angles.ToDegrees(look.PitchRadians):F2};grounded={motion.Grounded};stance={motion.Stance};")
-            + $"{camera.Readout()};cameraPosition={PlayerInputDiagnostics.Format(EyePosition())};step=[{stepReadout}];lastMovement=[{diagnostics.MovementReadout()}];water=[{water.LastCheck}];footing={Footing};speed={new Vector2(motion.ControlledVelocity.X, motion.ControlledVelocity.Z).Length():F2};climb=[{climb.LastRail?.ToString() ?? "none"}];climbHeld={climbHeld};swim=[current={swimCurrent.Current.X:F2},{swimCurrent.Current.Y:F2} exposure={swimCurrent.Exposure:F2}s share={swimCurrent.Share:F2} push={swimCurrent.Push.X:F2},{swimCurrent.Push.Y:F2} stroke={swimCurrent.Stroke:F2}];aboard={aboard};seated={Carrier?.Seated == true};platform=[{(lastStepReceipt is CharacterStepReceipt last ? string.Create(CultureInfo.InvariantCulture, $"{last.Platform.Present}:{last.Platform.Entity}:{PlayerInputDiagnostics.Format(last.Platform.CarriedDisplacement)}") : "none")}];stamina={Stamina.Current.ToString("F1", CultureInfo.InvariantCulture)}/{Stamina.Maximum};hazards=[{Hazards.Readout()}];recoveries={recoveries};lastRecovery=[{lastRecovery}];landscape=[{landscapeSpace?.Readout ?? "overworld"}];debugRoom=[{debugRoom?.Spec.Id ?? "none"}];digStrength={DigStrength:0.#};bounds=[{(Bound is null ? "none" : string.Create(CultureInfo.InvariantCulture, $"turnBacks={TurnBacks};last={TurnedBack?.Side.ToString() ?? "none"}@{TurnedBack?.Step ?? -1}"))}]";
+            + $"{camera.Readout()};cameraPosition={PlayerInputDiagnostics.Format(EyePosition())};step=[{stepReadout}];lastMovement=[{diagnostics.MovementReadout()}];water=[{water.LastCheck}];footing={Footing};speed={new Vector2(motion.ControlledVelocity.X, motion.ControlledVelocity.Z).Length():F2};climb=[{climb.LastRail?.ToString() ?? "none"}];climbHeld={climbHeld};swim=[state={lastSwimStep.State} current={inWater.LastCurrent.X:F2},{inWater.LastCurrent.Z:F2} exposure={inWater.CurrentExposure:F2}s share={lastSwimStep.CurrentShare:F2} push={lastSwimStep.CurrentApplied.X:F2},{lastSwimStep.CurrentApplied.Z:F2} airwaysSubmerged={lastSwimStep.AirwaysSubmerged}];aboard={aboard};seated={Carrier?.Seated == true};platform=[{(lastStepReceipt is CharacterStepReceipt last ? string.Create(CultureInfo.InvariantCulture, $"{last.Platform.Present}:{last.Platform.Entity}:{PlayerInputDiagnostics.Format(last.Platform.CarriedDisplacement)}") : "none")}];stamina={Stamina.Current.ToString("F1", CultureInfo.InvariantCulture)}/{Stamina.Maximum};hazards=[{Hazards.Readout()}];recoveries={recoveries};lastRecovery=[{lastRecovery}];landscape=[{landscapeSpace?.Readout ?? "overworld"}];debugRoom=[{debugRoom?.Spec.Id ?? "none"}];digStrength={DigStrength:0.#};bounds=[{(Bound is null ? "none" : string.Create(CultureInfo.InvariantCulture, $"turnBacks={TurnBacks};last={TurnedBack?.Side.ToString() ?? "none"}@{TurnedBack?.Step ?? -1}"))}]";
     }
 
     /// <summary>Returns the latest product interaction outcome without retaining Engine gameplay state.</summary>
@@ -1428,6 +1495,8 @@ internal sealed partial class PlayerController : IDisposable
         playerLocal = playerGlobal.ToLocal(origin);
         motion = PlayerBody.AtRest(playerLocal);
         onFoot.Place(CharacterStance.Standing);
+        inWater.Place();
+        lastSwimStep = default;
         seizedSprintSwitched = false;
         recovery.Invalidate();
         lastMoveStep = default;
@@ -1606,13 +1675,40 @@ internal sealed partial class PlayerController : IDisposable
             ClimbGrip climbGrip = climbHeld
                 ? letGoPending || Stamina.Exhausted ? ClimbGrip.None : ClimbGrip.Holding
                 : takeHoldSeconds > 0d && Stamina.CanTakeHold ? ClimbGrip.Taking : ClimbGrip.None;
-            CharacterMovementRequest swimMovement = default;
-            // Standing in a boat is not swimming (#9902): its floor rides at the waterline, and in a trough the
-            // feet dip below the water's rest level while the hull still carries them.
-            bool swimming = !aboard
-                && water.TrySwim(Session, playerGlobal, playerLocal, motion.Stance, out swimMovement,
-                    away is null ? terrain.Water : null, terrain.WaveState, away is null ? CaveWater : SeparateWater)
-                && !LeavesWater(body, lookReceipt, climbGrip);
+            bool collidersPending = CollidersPending;
+            float bodyHeight = PlayerBody.Height(motion.Stance);
+            BodySize bodySize = new(controllerConfig.Shape.Radius, bodyHeight);
+            Vector3 localFeet = playerLocal - (Vector3.UnitY * (bodyHeight * 0.5f));
+            SwimPlan swimPlan = default;
+            if (!collidersPending)
+            {
+                // Standing in a boat is not swimming (#9902): its hull carries them even when waves dip feet below rest level.
+                WaterFact waterFact = aboard
+                    ? WaterFact.Dry
+                    : WaterFactOverride?.Invoke(localFeet) is WaterFact customWater
+                        ? customWater
+                        : water.Probe(
+                            Session,
+                            playerGlobal,
+                            playerLocal,
+                            motion.Stance,
+                            wasSwimming: inWater.Swimming,
+                            leavesWater: false,
+                            away is null ? terrain.Water : null,
+                            terrain.WaveState,
+                            away is null ? CaveWater : SeparateWater);
+                if (waterFact.Present && !waterFact.OnIce && !waterFact.UnderBed
+                    && waterFact.Depth > PlayerSwimming.WadeDepth
+                    && LeavesWater(body, lookReceipt, climbGrip))
+                {
+                    waterFact = waterFact with { LeavesWater = true };
+                }
+
+                float verticalIntent = (body.JumpHeld ? 1f : 0f) - (onFoot.WantsCrouch ? 1f : 0f);
+                swimPlan = inWater.Prepare(waterFact, localFeet, bodySize, verticalIntent, stepSeconds, motion);
+            }
+
+            bool swimming = !collidersPending && swimPlan.Swimming;
             Vector3? seizedDraw = !swimming ? Hazards.Draw(WorldPosition) : null;
             CharacterMovementRequest climbMovement = default;
             bool climbing = !swimming && seizedDraw is null && !jumpPending
@@ -1622,7 +1718,7 @@ internal sealed partial class PlayerController : IDisposable
             bool aside = swimming || climbing || seated || seizedDraw is not null;
 
             // Surface footing (#11275): read under the feet when grounded on land/ice/wet rock, never while stepping aside, climbing, swimming, or aboard.
-            Footing = motion.Grounded && !aside && !climbHeld && !water.LastCheck.InWater && !aboard
+            Footing = motion.Grounded && !aside && !climbHeld && !swimPlan.Swimming && !aboard
                 ? ResolveFooting()
                 : FootingSample.Normal;
             SurfaceGrip surfaceGrip = PlayerMovement.GripFor(Footing);
@@ -1649,7 +1745,7 @@ internal sealed partial class PlayerController : IDisposable
                 consumedUpdateImpulse = true;
             }
 
-            CharacterMotion before = motion;
+            CharacterMotion before = collidersPending ? motion : swimPlan.Motion;
             MovePlan plan = onFoot.Prepare(
                 controllerConfig,
                 before,
@@ -1661,7 +1757,7 @@ internal sealed partial class PlayerController : IDisposable
                 aside: aside);
 
             CharacterControllerCommand command = BuildCommand(
-                body, plan, swimming, swimMovement, seizedDraw, climbing, climbMovement, stepSeconds, commandSequence);
+                body, plan, swimming, swimPlan, seizedDraw, climbing, climbMovement, stepSeconds, commandSequence);
 
             CharacterStepReceipt receipt;
             try
@@ -1686,6 +1782,10 @@ internal sealed partial class PlayerController : IDisposable
 
             MoveStep moveStep = onFoot.Settle(plan, before, receipt, stepSeconds);
             lastMoveStep = moveStep;
+            if (!collidersPending)
+            {
+                lastSwimStep = inWater.Settle(swimPlan, receipt, moveStep.Body);
+            }
             lastRecoveryResult = null;
             lastControllerStepCount = checked(lastControllerStepCount + 1U);
             lastStepReceipt = receipt;
@@ -1701,10 +1801,16 @@ internal sealed partial class PlayerController : IDisposable
             takeHoldSeconds = climbHeld ? 0d : Math.Max(0d, takeHoldSeconds - PlayerConstants.ControllerStepSeconds);
             playerLocal = receipt.Transform.Translation;
             motion = moveStep.Motion;
-            bool oceanEyeUnder = away is null && !aboard && terrain.Ocean.IsEyeUnderwater(EyePosition());
-            headSubmerged = receipt.Movement.HeadSubmerged || oceanEyeUnder;
-            headInNativeOcean = headSubmerged && away is null && terrain.Ocean.IsShown
-                && (oceanEyeUnder || water.LastOceanShare >= Water.WorldOcean.NativeUnderwaterMinShare);
+            if (!collidersPending)
+            {
+                bool oceanEyeUnder = away is null && !aboard && terrain.Ocean.IsEyeUnderwater(EyePosition());
+                bool airwayEyeUnder = lastSwimStep.AirwaysSubmerged
+                    && !float.IsNaN(lastSwimStep.WaterSurfaceY)
+                    && EyePosition().Y < lastSwimStep.WaterSurfaceY;
+                headSubmerged = receipt.Movement.HeadSubmerged || oceanEyeUnder || airwayEyeUnder;
+                headInNativeOcean = headSubmerged && away is null && terrain.Ocean.IsShown
+                    && (oceanEyeUnder || water.LastOceanShare >= Water.WorldOcean.NativeUnderwaterMinShare);
+            }
             Stamina.Tick(
                 climbHeld ? PlayerStamina.OnFace(frame.PlanarIntent.Y) : motion.Grounded || motion.Wedged ? PlayerExertion.Resting : PlayerExertion.Airborne,
                 PlayerConstants.ControllerStepSeconds, climbsNaturalRock && climb.LastFace is ClimbFace held ? held.Grip : 1f);
@@ -1712,7 +1818,7 @@ internal sealed partial class PlayerController : IDisposable
             Hazards.Step(
                 PlayerConstants.ControllerStepSeconds,
                 struggleSprint,
-                water.LastCheck.InWater,
+                lastSwimStep.FeetWet,
                 Stamina);
             if (Hazards.SeizedBy is null || !Stamina.CanSprint)
             {
@@ -1722,7 +1828,7 @@ internal sealed partial class PlayerController : IDisposable
             playerGlobal = PlayerWorldPosition.FromLocal(origin, playerLocal);
 
             // Healthy step tracking in place coordinates: zero allocations and zero Engine queries.
-            bool collidersReady = away is not null || terrain.IsResident(playerGlobal.FloorVoxel());
+            bool collidersReady = !collidersPending;
             Spot healthySpot = new(currentPlace, WorldFeetPosition, look.YawRadians);
             BodySize healthyBody = new(controllerConfig.Shape.Radius, PlayerBody.Height(motion.Stance));
             recovery.NoteHealthy(in healthySpot, healthyBody, motion.Stance, motion.Grounded, collidersReady);
@@ -1890,14 +1996,15 @@ internal sealed partial class PlayerController : IDisposable
     }
 
     /// <summary>
-    /// Composes the Engine controller command for one step using <see cref="MovePlan"/> from <see cref="OnFoot"/>:
-    /// swimming when in water, fixture draw when seized, climbing when holding a face, else walking on foot.
+    /// Composes the Engine controller command for one step using <see cref="MovePlan"/> from <see cref="OnFoot"/>
+    /// and <see cref="SwimPlan"/> from <see cref="InWater"/>: swimming with single-application current carry,
+    /// fixture draw when seized, climbing when holding a face, else walking/wading on foot.
     /// </summary>
     private CharacterControllerCommand BuildCommand(
         PlayerInputFrame body,
         in MovePlan plan,
         bool swimming,
-        CharacterMovementRequest swimMovement,
+        in SwimPlan swimPlan,
         Vector3? seizedDraw,
         bool climbing,
         CharacterMovementRequest climbMovement,
@@ -1906,19 +2013,13 @@ internal sealed partial class PlayerController : IDisposable
     {
         if (swimming)
         {
-            // River current and Engine ocean orbital carry push the swimmer and weaken their stroke (#9879, #12715);
-            // crouch held strokes down against the buoyancy (#11485).
-            Vector2? current = water.LastSample is not null ? water.LastCurrent : null;
-            swimCurrent.Step(stepSeconds, current, Rpg.CharacterRules.SwimStroke(Sheet.Attributes));
-            swimMovement = swimMovement with { Speed = swimCurrent.Stroke };
             return new CharacterControllerCommand(
-                plan.CrouchRequested ? PlayerBody.Diving(swimMovement) : swimMovement,
+                swimPlan.Movement,
                 plan.Wish, look.YawRadians, jumpPending, body.JumpHeld,
-                plan.CrouchRequested, new Vector3(swimCurrent.Push.X, 0f, swimCurrent.Push.Y),
+                plan.CrouchRequested, swimPlan.Carries,
                 plan.ExternalImpulse, stepSeconds, sequence);
         }
 
-        swimCurrent.Step(stepSeconds, null, Rpg.CharacterRules.SwimStroke(Sheet.Attributes));
         // Seized by a fixture (#10963): no way of their own, no jump, drawn toward its hold.
         if (seizedDraw is Vector3 drawn)
         {
@@ -1978,6 +2079,7 @@ internal sealed partial class PlayerController : IDisposable
         double feetY = away is null ? WorldFeetPosition.Y : at.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f);
         PlayerDefeatState vitals = Vitals.State;
         OnFootState footState = away is null ? onFoot.Read() : new OnFootState(CharacterStance.Standing, StandWaits: false);
+        WaterSaveState waterState = away is null ? inWater.Read() : new WaterSaveState(WaterState.Dry, 0f, AirwaysSubmerged: false, Swimming: false);
         RecoveryState recState = away is null
             ? recovery.Read()
             : new RecoveryState(null, null, CharacterStance.Standing, Held: false, Last: null);
@@ -2001,22 +2103,27 @@ internal sealed partial class PlayerController : IDisposable
             saveSound ? savedSound.Feet.Z : 0d,
             saveSound ? savedSound.Yaw : 0f,
             saveSound ? recState.LastSoundStance : CharacterStance.Standing,
-            recState.Held);
+            recState.Held,
+            waterState.State,
+            waterState.CurrentExposure,
+            waterState.AirwaysSubmerged,
+            waterState.Swimming);
     }
 
     /// <summary>
     /// Applies a saved session. Progress always carries over. A player saved while down comes back
     /// at home at full health, as a respawn would have brought them; otherwise they stand where
-    /// they were (in their saved stance), if their body still fits there.
+    /// they were (in their saved stance and water state), if their body still fits there.
     /// </summary>
-    private (OnFootState? Foot, RecoveryState? Recovery) Continue(PlayerContinuation saved)
+    private (OnFootState? Foot, RecoveryState? Recovery, WaterSaveState? Water) Continue(PlayerContinuation saved)
     {
         Progress.Restore(saved.Experience, saved.ItemsCollected);
         if (saved.Health <= 0)
         {
             Vitals.Restore(Vitals.MaximumHealth, saved.Defeats);
+            relocatedHomeOnContinue = true;
             continuation.Applied = "progress; down, so home at full health";
-            return (null, null);
+            return (null, null, null);
         }
 
         Vitals.Restore(saved.Health, saved.Defeats);
@@ -2025,20 +2132,22 @@ internal sealed partial class PlayerController : IDisposable
         PlayerWorldPosition placed = StandingAt(saved.FeetX, saved.FeetY, saved.FeetZ, saved.Stance);
         if (!Fits(placed, saved.Stance))
         {
+            relocatedHomeOnContinue = true;
             continuation.Applied = "progress and vitals; position blocked, so home";
-            return (null, null);
+            return (null, null, null);
         }
 
         playerGlobal = placed;
         look = new LookState((float)saved.YawRadians, (float)saved.PitchRadians);
-        continuation.Applied = "position, look, stance, vitals and progress";
+        continuation.Applied = "position, look, stance, water, vitals and progress";
         return (
             saved.ToOnFootState(),
             saved.ToRecoveryState(
                 PlayerRecovery.OverworldPlace,
                 controllerConfig.Shape.Radius,
                 PlayerConstants.StandingHeight,
-                PlayerConstants.CrouchedHeight));
+                PlayerConstants.CrouchedHeight),
+            saved.ToWaterSaveState());
     }
 
     /// <summary>

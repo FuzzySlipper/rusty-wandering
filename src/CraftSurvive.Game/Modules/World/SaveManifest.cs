@@ -42,9 +42,9 @@ internal static class SaveManifest
     internal static SaveKey BuildRemnants { get; } =
         new("build/remnants", "build/remnants.backup", "BuildPieceModule", 0x4D4E_4552, 1);
 
-    /// <summary>Where the player stands, which way they look, stance, recovery state, and what they have earned (#13193).</summary>
+    /// <summary>Where the player stands, which way they look, stance, recovery state, water state, and what they have earned (#13193, #13244).</summary>
     internal static SaveKey PlayerContinuation { get; } =
-        new("player/continuation", "player/continuation.backup", "PlayerContinuationStore", 0x5952_4C50, 2);
+        new("player/continuation", "player/continuation.backup", "PlayerContinuationStore", 0x5952_4C50, 3);
 
     /// <summary>The time of day and the difficulty: the world's conditions.</summary>
     internal static SaveKey WorldConditions { get; } =
@@ -126,7 +126,11 @@ internal static class SaveManifest
     internal static SaveKey TravelRoads { get; } =
         new("travel/roads", "travel/roads.backup", "RoadTravelStore", 0x4441_4F52, 2);
 
+    /// <summary>Player airway submersion, active drowning entries, and oxygen/drowning condition state (<see cref="RustyWorlds.Moving.AirwayState"/>, #13244).</summary>
+    internal static SaveKey PlayerAirway { get; } =
+        new("player/airway", "player/airway.backup", "SurvivalModule", 0x5957_5241, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting, TravelRoads];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway];
 }

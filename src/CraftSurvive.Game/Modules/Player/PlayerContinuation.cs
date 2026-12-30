@@ -15,7 +15,8 @@ namespace CraftSurvive.Game.Modules.Player;
 /// What a player carries from one session of a world into the next: where their feet stand in
 /// world coordinates, which way they look, their health and defeats, what they have earned,
 /// their <see cref="OnFootState"/> stance (standing/crouched + waiting stand; running is never saved),
-/// and their place-coordinate <see cref="RecoveryState"/> (always revalidated on reload).
+/// their place-coordinate <see cref="RecoveryState"/> (always revalidated on reload), and
+/// their <see cref="WaterSaveState"/> (water state, current exposure, airway submersion, and swim mode).
 /// Level is not stored; it follows from experience by the progression rules.
 /// </summary>
 internal readonly record struct PlayerContinuation(
@@ -36,10 +37,18 @@ internal readonly record struct PlayerContinuation(
     double LastSoundZ = 0d,
     float LastSoundYaw = 0f,
     CharacterStance LastSoundStance = CharacterStance.Standing,
-    bool RecoveryHeld = false)
+    bool RecoveryHeld = false,
+    WaterState WaterState = WaterState.Dry,
+    float WaterCurrentExposure = 0f,
+    bool AirwaysSubmerged = false,
+    bool WaterSwimming = false)
 {
     /// <summary>Reconstructs the saved <see cref="OnFootState"/>.</summary>
     internal OnFootState ToOnFootState() => new(Stance, Stance == CharacterStance.Crouched && StandWaits);
+
+    /// <summary>Reconstructs the saved <see cref="WaterSaveState"/>.</summary>
+    internal WaterSaveState ToWaterSaveState() =>
+        new(WaterState, WaterCurrentExposure, AirwaysSubmerged, WaterSwimming);
 
     /// <summary>Reconstructs the saved <see cref="RecoveryState"/> in <paramref name="place"/> coordinates.</summary>
     internal RecoveryState ToRecoveryState(string place, float capsuleRadius, float standingHeight, float crouchedHeight)
@@ -57,8 +66,8 @@ internal readonly record struct PlayerContinuation(
 /// <summary>The continuation's stored form under <see cref="SaveManifest.PlayerContinuation"/>: the shared header and one record.</summary>
 internal sealed class PlayerContinuationCodec(SaveIdentity identity, int maximumHealth) : IProductStateCodec<PlayerContinuation>
 {
-    /// <summary>Eight 64-bit reals, one 32-bit real, four 32-bit counts, and five flag/stance bytes.</summary>
-    internal const int RecordBytes = (sizeof(double) * 8) + sizeof(float) + (sizeof(int) * 4) + (sizeof(byte) * 5);
+    /// <summary>Eight 64-bit reals, two 32-bit reals, four 32-bit counts, and eight flag/enum bytes.</summary>
+    internal const int RecordBytes = (sizeof(double) * 8) + (sizeof(float) * 2) + (sizeof(int) * 4) + (sizeof(byte) * 8);
 
     internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1, RecordBytes);
 
@@ -93,6 +102,10 @@ internal sealed class PlayerContinuationCodec(SaveIdentity identity, int maximum
         writer.Single(state.LastSoundYaw);
         writer.Byte(EncodeStance(state.LastSoundStance));
         writer.Byte(state.RecoveryHeld ? (byte)1 : (byte)0);
+        writer.Byte(EncodeWaterState(state.WaterState));
+        writer.Single(state.WaterCurrentExposure == 0f ? 0f : state.WaterCurrentExposure);
+        writer.Byte(state.AirwaysSubmerged ? (byte)1 : (byte)0);
+        writer.Byte(state.WaterSwimming ? (byte)1 : (byte)0);
         SaveEnvelope.Seal(bytes, Fingerprint(identity.Seed, state));
         return bytes;
     }
@@ -123,12 +136,17 @@ internal sealed class PlayerContinuationCodec(SaveIdentity identity, int maximum
         float lastSoundYaw = reader.Single();
         CharacterStance lastSoundStance = DecodeStance(reader.Byte(), "lastSoundStance");
         bool recoveryHeld = DecodeBool(reader.Byte(), "recoveryHeld");
+        WaterState waterState = DecodeWaterState(reader.Byte());
+        float waterExposure = reader.Single();
+        bool airwaysSubmerged = DecodeBool(reader.Byte(), "airwaysSubmerged");
+        bool waterSwimming = DecodeBool(reader.Byte(), "waterSwimming");
 
         PlayerContinuation state = new(
             feetX, feetY, feetZ, yaw, pitch,
             health, defeats, experience, itemsCollected,
             stance, standWaits,
-            hasLastSound, lastSoundX, lastSoundY, lastSoundZ, lastSoundYaw, lastSoundStance, recoveryHeld);
+            hasLastSound, lastSoundX, lastSoundY, lastSoundZ, lastSoundYaw, lastSoundStance, recoveryHeld,
+            waterState, waterExposure == 0f ? 0f : waterExposure, airwaysSubmerged, waterSwimming);
         SaveEnvelope.Verify(Key, payload, Fingerprint(identity.Seed, state));
         Validate(state);
         return state;
@@ -188,7 +206,48 @@ internal sealed class PlayerContinuationCodec(SaveIdentity identity, int maximum
         {
             throw new InvalidOperationException($"{Key.Key} carries recovery spot coordinates without HasLastSound.");
         }
+
+        if (!float.IsFinite(state.WaterCurrentExposure) || state.WaterCurrentExposure < 0f)
+        {
+            throw new InvalidOperationException($"{Key.Key} holds an invalid water current exposure.");
+        }
+
+        _ = EncodeWaterState(state.WaterState);
+        switch (state.WaterState)
+        {
+            case WaterState.Dry:
+            case WaterState.Wading:
+                if (state.AirwaysSubmerged || state.WaterSwimming)
+                    throw new InvalidOperationException($"{Key.Key} holds swimming or submerged flags while {state.WaterState}.");
+                break;
+            case WaterState.Swimming:
+                if (state.AirwaysSubmerged || !state.WaterSwimming)
+                    throw new InvalidOperationException($"{Key.Key} holds inconsistent flags for Swimming water state.");
+                break;
+            case WaterState.Submerged:
+                if (!state.AirwaysSubmerged)
+                    throw new InvalidOperationException($"{Key.Key} holds Submerged water state without AirwaysSubmerged.");
+                break;
+        }
     }
+
+    private static byte EncodeWaterState(WaterState state) => state switch
+    {
+        WaterState.Dry => 0,
+        WaterState.Wading => 1,
+        WaterState.Swimming => 2,
+        WaterState.Submerged => 3,
+        _ => throw new InvalidOperationException($"{Key.Key} holds an unsupported water state."),
+    };
+
+    private static WaterState DecodeWaterState(byte value) => value switch
+    {
+        0 => WaterState.Dry,
+        1 => WaterState.Wading,
+        2 => WaterState.Swimming,
+        3 => WaterState.Submerged,
+        _ => throw new InvalidOperationException($"{Key.Key} holds an unsupported water state code {value}."),
+    };
 
     private static byte EncodeStance(CharacterStance stance) => stance switch
     {
@@ -232,6 +291,10 @@ internal sealed class PlayerContinuationCodec(SaveIdentity identity, int maximum
         hash.Mix((double)state.LastSoundYaw);
         hash.Mix((ulong)EncodeStance(state.LastSoundStance));
         hash.Mix(state.RecoveryHeld ? 1UL : 0UL);
+        hash.Mix((ulong)EncodeWaterState(state.WaterState));
+        hash.Mix((double)(state.WaterCurrentExposure == 0f ? 0f : state.WaterCurrentExposure));
+        hash.Mix(state.AirwaysSubmerged ? 1UL : 0UL);
+        hash.Mix(state.WaterSwimming ? 1UL : 0UL);
         return hash.Value;
     }
 }

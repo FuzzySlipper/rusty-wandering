@@ -175,6 +175,7 @@ internal static class ProductUiProjection
             AddNumber("satiety", tracks.Satiety);
             AddNumber("breath", tracks.Breath);
             AddNumber("maximumBreath", tracks.MaximumBreath);
+            AddNumber("airShowing", tracks.AirShowing ? 1d : 0d);
             AddText("lastHarm", tracks.LastHarm);
             AddNumber("wetness", tracks.Wetness);
             AddNumber("chill", tracks.Chill);

@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
@@ -12,6 +13,9 @@ using Rusty.Engine.Entities;
 using Rusty.Engine.Mechanics;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
+using RustyWorlds.Living;
+using RustyWorlds.Moving;
+using RustyWorlds.Time;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Actors;
@@ -25,7 +29,7 @@ namespace CraftSurvive.Game.Modules.Actors;
 /// heals, and whoever was sent off or called comes and goes. What an animal is like comes from <see cref="WildlifeActors"/>,
 /// and what being hurt means for the player from <see cref="PlayerVitals"/>.
 /// </summary>
-internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, string>, IRosterRules, IHarmRules
+internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, string>, IRosterRules, IHarmRules, IBodyRules, ITimeRules
 {
     /// <summary>The land with the caves beneath it, which the player walks into: one ground, by its world metres.</summary>
     internal const string Land = "land";
@@ -56,7 +60,15 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     private readonly List<ActorId> hurt = [];
     private Roster? roster;
     private Harm? harm;
+    private Bodies? bodies;
+    private Clock? bodyClock;
     private Sides? sides;
+    private Airway? airway;
+    private Func<(PlayerAirwaySnapshot? Snapshot, double FallbackAirSeconds)>? prepareAirwayRestore;
+    private Action? beforeBodyClockStep;
+    private Action<double>? onPlayerDrowningHurt;
+    private ConditionState? pendingPlayerCondition;
+    private double? pendingFallbackAir;
     private bool changed;
     private long lastSaveStep = long.MinValue;
 
@@ -82,6 +94,12 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     internal Roster Roster => roster ?? throw new InvalidOperationException("the actors have not started");
 
     internal Harm Harm => harm ?? throw new InvalidOperationException("the actors have not started");
+
+    /// <summary>Shared body-condition simulation driving oxygen gauges and drowning effects on <see cref="BodyClock"/> (#13244).</summary>
+    internal Bodies Bodies => bodies ?? throw new InvalidOperationException("the actors have not started");
+
+    /// <summary>Shared <see cref="Clock"/> advancing <see cref="Bodies"/> and <see cref="Roster"/> with exact due-event stopping (#13244).</summary>
+    internal Clock BodyClock => bodyClock ?? throw new InvalidOperationException("the actors have not started");
 
     /// <summary>What one thinks of another (#12610): which animals fight each other.</summary>
     internal Sides Sides => sides ?? throw new InvalidOperationException("the actors have not started");
@@ -124,6 +142,74 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>What the last kill paid, in words.</summary>
     internal string LastPay { get; private set; } = "";
 
+    /// <summary>
+    /// Binds shared <see cref="Airway"/> and its persistence/sync callbacks to <see cref="Bodies"/>, <see cref="Harm"/>,
+    /// and <see cref="BodyClock"/> (#13244). Safe to call either before or after <see cref="Start"/>.
+    /// </summary>
+    internal void BindAirway(
+        Airway airwayOwner,
+        Func<(PlayerAirwaySnapshot? Snapshot, double FallbackAirSeconds)> prepareRestore,
+        Action<double>? onDrowningHurt = null,
+        Action? beforeClockStep = null)
+    {
+        airway = airwayOwner ?? throw new ArgumentNullException(nameof(airwayOwner));
+        prepareAirwayRestore = prepareRestore ?? throw new ArgumentNullException(nameof(prepareRestore));
+        onPlayerDrowningHurt = onDrowningHurt;
+        beforeBodyClockStep = beforeClockStep;
+
+        if (roster is not null && bodies is not null)
+        {
+            (PlayerAirwaySnapshot? saved, double fallbackAir) = prepareAirwayRestore();
+            if (saved is not null)
+            {
+                airway.Restore(saved.Airway);
+                if (saved.PlayerCondition is not null && roster.TryGet(Player, out Actor? livePlayer))
+                {
+                    RestorePlayerAirTrack(livePlayer, saved.PlayerCondition);
+                }
+            }
+            else if (roster.TryGet(Player, out Actor? livePlayer)
+                && livePlayer.TryGet(out StatsComponent? stats)
+                && stats.TryGetTrack(PlayerAirway.AirTrack, out Track? track))
+            {
+                double clamped = Math.Clamp(fallbackAir, track.Minimum, track.MaximumValue);
+                double diff = clamped - track.Current;
+                if (Math.Abs(diff) > 1e-9d) bodies.Change(Player, PlayerAirway.AirGauge, diff);
+            }
+        }
+    }
+
+    /// <summary>Captures the player's current <see cref="ConditionState"/> (oxygen gauge, depletion mark, and active drowning effect) for persistence (#13244).</summary>
+    internal ConditionState? CapturePlayerCondition() =>
+        roster is not null && roster.TryGet(Player, out Actor? actor) ? Condition.Read(actor) : null;
+
+    /// <summary>Advances the body clock and roster by <paramref name="seconds"/> in one stretch (long-vs-short equivalence, #13244).</summary>
+    internal void AdvanceBodyClock(double seconds)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(seconds);
+        if (bodyClock is null || roster is null)
+            throw new InvalidOperationException("the actors have not started");
+        if (seconds > 0d)
+            bodyClock.Step(seconds);
+        roster.Step(bodyClock.Now);
+    }
+
+    /// <summary>Resets the player's oxygen track to <paramref name="airSeconds"/> and clears any gradual drowning effect (respawn/restart, #13244).</summary>
+    internal void ResetPlayerAir(double airSeconds)
+    {
+        if (roster is null || bodies is null) return;
+        airway?.Clear(Player);
+        bodies.EndAll(Player, static effect => PlayerAirway.IsKnownEffectSame(effect.Kind.Same), Ending.CauseGone);
+        if (roster.TryGet(Player, out Actor? actor)
+            && actor.TryGet(out StatsComponent? stats)
+            && stats.TryGetTrack(PlayerAirway.AirTrack, out Track? track))
+        {
+            double clamped = Math.Clamp(airSeconds, track.Minimum, track.MaximumValue);
+            double diff = clamped - track.Current;
+            if (Math.Abs(diff) > 1e-9d) bodies.Change(Player, PlayerAirway.AirGauge, diff);
+        }
+    }
+
     public void Start()
     {
         if (roster is not null) return;
@@ -134,9 +220,50 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             Player = Ledger.Know(ActorOrigin.Named("player"));
         }
 
-        roster = new Roster(EntityStore, Ledger, this, clock().Seconds);
+        PlayerAirwaySnapshot? savedAirway = null;
+        pendingPlayerCondition = null;
+        pendingFallbackAir = null;
+        if (prepareAirwayRestore is not null)
+        {
+            (savedAirway, double fallbackAir) = prepareAirwayRestore();
+            if (savedAirway is not null)
+                pendingPlayerCondition = savedAirway.PlayerCondition;
+            else
+                pendingFallbackAir = fallbackAir;
+        }
+
+        double start = Math.Max(clock().Seconds, savedAirway?.ClockSeconds ?? 0d);
+        roster = new Roster(EntityStore, Ledger, this, start);
         harm = new Harm(Ledger, roster, this);
+        bodies = new Bodies(Ledger, roster, harm, this);
         sides = new Sides(Ledger, roster, WildlifeSides.Between);
+        bodyClock = new Clock(this,
+        [
+            new Steady("bodies", stretch =>
+            {
+                if (stretch.Doing is not null)
+                {
+                    if (stretch.To > roster.Now)
+                    {
+                        roster.Pass(stretch.To);
+                    }
+                    else
+                    {
+                        foreach (ActorId who in roster.Awake)
+                            if (roster.TryGet(who, out Actor? actor)) bodies.Live(who, actor, stretch.To);
+                    }
+                }
+                else
+                {
+                    foreach (ActorId who in roster.Awake)
+                        if (roster.TryGet(who, out Actor? actor)) bodies.Live(who, actor, stretch.To);
+                    HealThoseHere(stretch.From, stretch.To);
+                    if (stretch.To > roster.Now)
+                        roster.Lived(stretch.To);
+                }
+            }),
+            new Due("bodies", () => bodies.Next, bodies.Happen),
+        ], new ClockState(start));
         // The player begins again where nobody was about: the dead they left are gone, and the living are off about their day.
         foreach (LedgerEntry<ActorChanges, string> entry in saved?.Entries ?? [])
         {
@@ -146,6 +273,10 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
         FollowPlayer();
         roster.Step(roster.Now);
+        if (savedAirway is not null)
+            airway?.Restore(savedAirway.Airway);
+        pendingPlayerCondition = null;
+        pendingFallbackAir = null;
         player.Vitals.Join(harm, Player);
     }
 
@@ -157,11 +288,21 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         player.Vitals.Step = step.Step;
         if (SuppressPlayerFollow?.Invoke() != true)
             FollowPlayer();
+        beforeBodyClockStep?.Invoke();
         // The clock can be set back for a look at the light; for the actors it stands still until it is past where it was.
-        double before = Roster.Now, now = Math.Max(before, clock().Seconds);
-        if (now - before > step.ElapsedSeconds + PassedAtOnceSeconds) Roster.Jump(now);
-        else HealThoseHere(before, now);
-        Roster.Step(now);
+        double before = bodyClock!.Now, now = Math.Max(before, Math.Max(Roster.Now, clock().Seconds));
+        double delta = now - before;
+        if (delta > step.ElapsedSeconds + PassedAtOnceSeconds)
+        {
+            _ = bodyClock.Begin("jump", delta);
+            bodyClock.Pass();
+            Roster.Place();
+        }
+        else if (delta > 0d)
+        {
+            bodyClock.Step(delta);
+        }
+        Roster.Step(Math.Max(now, Roster.Now));
         if (AutosaveManaged) return;
         if (lastSaveStep == long.MinValue) lastSaveStep = step.Step - SaveOffsetSteps;
         else if (step.Step - lastSaveStep >= SaveIntervalSteps)
@@ -255,7 +396,17 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         if (who == Player)
         {
             actor.Add(new Body(new BodySize(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight)));
+            if (!player.Vitals.Numbers.TryGetTrack(PlayerAirway.AirTrack, out Track? airTrack))
+            {
+                airTrack = new Track(SurvivalRules.MaximumBreathSeconds);
+                player.Vitals.Numbers.AddTrack(PlayerAirway.AirTrack, airTrack);
+            }
             actor.Add(player.Vitals.Numbers);
+            Condition.Give(actor, pendingPlayerCondition, PlayerAirway.ResolveEffectKind, [PlayerAirway.AirGauge]);
+            if (pendingPlayerCondition is null && pendingFallbackAir is double fallbackAir)
+            {
+                airTrack.SetCurrent(Math.Clamp(fallbackAir, airTrack.Minimum, airTrack.MaximumValue));
+            }
             return;
         }
 
@@ -297,7 +448,11 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>Whoever calls someone here has found their place already; road journeys may supply a room check for <c>CouldCome</c>.</summary>
     Spot? IRosterRules.Room(ActorId who, in Spot near, BodySize body) => RoomLookup is not null ? RoomLookup(who, near, body) : near;
 
-    void IRosterRules.CatchUp(ActorId who, Actor actor, in Lapse lapse) => Heal(who, actor, lapse.Now - lapse.Elapsed, lapse.Now, isPast: true);
+    void IRosterRules.CatchUp(ActorId who, Actor actor, in Lapse lapse)
+    {
+        bodies?.CatchUp(who, actor, lapse);
+        Heal(who, actor, lapse.Now - lapse.Elapsed, lapse.Now, isPast: true);
+    }
 
     void IRosterRules.Came(ActorId who, Actor actor) => Remember(who, actor);
 
@@ -320,6 +475,8 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         if (who == Player)
         {
             player.Vitals.WasHurt();
+            if (PlayerAirway.IsDrowningCause(blow.Cause))
+                onPlayerDrowningHurt?.Invoke(lost);
             return;
         }
 
@@ -330,6 +487,7 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>What follows from a death, whatever killed them: the herd is told, the player who did it is paid, and it is saved with that.</summary>
     void IHarmRules.FateChanged(in FateChange change, Actor actor)
     {
+        bodies?.FateChanged(change, actor);
         if (change.Who == Player)
         {
             if (change.Is == Fate.Down) player.Vitals.WentDown();
@@ -417,5 +575,35 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         double each = HealthOf(actor).MaximumValue / (HealingDays * WorldClock.DaySeconds);
         double points = Math.Floor(to * each) - Math.Floor(from * each);
         if (points > 0 && Harm.Heal(who, points, "time").Amount > 0) changed = true;
+    }
+
+    double IBodyRules.Mends(ActorId who, Actor actor) => 0d;
+
+    double IBodyRules.Rate(ActorId who, Actor actor, GaugeKind gauge, double at) =>
+        airway?.Rate(who, actor, gauge) ?? 0d;
+
+    void IBodyRules.Reached(ActorId who, Actor actor, GaugeKind gauge, GaugeMark mark)
+    {
+        if (airway is not null && bodies is not null && harm is not null)
+            airway.Reached(who, actor, gauge, mark, bodies, harm);
+    }
+
+    void IBodyRules.Recovered(ActorId who, Actor actor, GaugeKind gauge, GaugeMark mark)
+    {
+        if (airway is not null && bodies is not null)
+            airway.Recovered(who, actor, gauge, mark, bodies);
+    }
+
+    private void RestorePlayerAirTrack(Actor livePlayer, ConditionState savedCondition)
+    {
+        if (bodies is null) return;
+        GaugeState? airState = savedCondition.Gauges?.FirstOrDefault(static g => g.Kind == PlayerAirway.AirGauge.Name);
+        if (airState is not null
+            && livePlayer.TryGet(out StatsComponent? stats)
+            && stats.TryGetTrack(PlayerAirway.AirTrack, out Track? track))
+        {
+            double diff = Math.Clamp(airState.Amount, track.Minimum, track.MaximumValue) - track.Current;
+            if (Math.Abs(diff) > 1e-9d) bodies.Change(Player, PlayerAirway.AirGauge, diff);
+        }
     }
 }

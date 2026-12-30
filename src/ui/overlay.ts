@@ -466,7 +466,8 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
 
     const airShare = share(number(values, 'breath'), number(values, 'maximumBreath'));
     const submerged = number(values, 'submerged') === 1;
-    const showBreath = airShare !== null && (airShare < 1 || submerged);
+    const airShowing = number(values, 'airShowing');
+    const showBreath = airShare !== null && (airShowing !== null ? airShowing === 1 : (airShare < 1 || submerged));
     breath.hidden = !showBreath;
     if (showBreath && airShare !== null) {
       const pct = Math.round(airShare * 100);

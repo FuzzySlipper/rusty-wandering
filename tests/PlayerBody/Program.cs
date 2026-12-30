@@ -4,14 +4,19 @@ using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
+using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
+using Rusty.Engine.Entities;
+using Rusty.Engine.Mechanics;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Living;
 using RustyWorlds.Moving;
 using RustyWorlds.Places;
+using RustyWorlds.Time;
 using RustyWorlds.Walking;
 
 // The player's body against the Engine's own collision, headless: a body sunk deep in stone is
@@ -177,27 +182,58 @@ host.Call(engine =>
         Check.That(!throttled.FirstNotice && !throttled.Searched, "throttled retry within RetrySeconds skips redundant search and notice");
     });
 
-    // A river's current on a swimmer (#9879): it builds after a grace, carries the swimmer, and weakens
-    // their stroke to their own; a starting swimmer is swept back by a current a strong one swims against.
-    Check.Section("a current sweeps a weak swimmer back and a strong one holds against it", () =>
+    // A river's current on a swimmer (#9879, #13244): shared RustyWorlds.Moving.InWater builds exposure after a grace,
+    // ramps smoothly to full force, weakens stroke to CharacterRules.SwimStroke, drains at 2x outside moving water,
+    // and transfers carry once into ControlledVelocity on bank exit without allocating.
+    Check.Section("a current sweeps a weak swimmer back and a strong one holds against it (shared InWater)", () =>
     {
-        SwimCurrent rules = new();
-        rules.Step(0.5, new Vector2(2, 0), CharacterRules.SwimStroke(CharacterAttributes.Starting));
-        Check.That(Math.Abs(rules.Share - SwimCurrent.GraceShare) < 1e-9 && Math.Abs(rules.Push.X - (2 * SwimCurrent.GraceShare)) < 1e-6
-            && rules.Stroke > PlayerConstants.WaterSpeed * 0.8, "within the grace the current only tugs, and the swimmer keeps most of their stroke");
-        for (int i = 0; i < 10; i++) rules.Step(0.5, new Vector2(2, 0), CharacterRules.SwimStroke(CharacterAttributes.Starting));
-        Check.That(rules.Share == 1 && Math.Abs(rules.Push.X - 2) < 1e-6 && Math.Abs(rules.Stroke - CharacterRules.SwimStroke(CharacterAttributes.Starting)) < 1e-6,
+        CharacterAttributes currentAttrs = CharacterAttributes.Starting;
+        InWater rules = PlayerSwimming.Create(() => currentAttrs);
+        BodySize standing = new(PlayerConstants.CapsuleRadius, height);
+        WaterFact flowingFact = WaterFact.Flowing(surface: StoneTop + 3f, bed: StoneTop, current: new Vector3(2f, 0f, 0f), extent: PlayerConstants.WaterExtent);
+        WaterFact stillFact = WaterFact.Flowing(surface: StoneTop + 3f, bed: StoneTop, current: new Vector3(0.01f, 0f, 0f), extent: PlayerConstants.WaterExtent);
+        Vector3 feetIn = new(8.5f, StoneTop + 1.0f, 8.5f);
+        CharacterMotion restMotion = PlayerBody.AtRest(feetIn + (Vector3.UnitY * (height * 0.5f)));
+
+        SwimPlan gracePlan = rules.Prepare(flowingFact, feetIn, standing, verticalIntent: 0f, seconds: 0.5f, restMotion);
+        Check.That(MathF.Abs(gracePlan.CurrentShare - PlayerSwimming.CurrentGraceShare) < 1e-6f
+            && MathF.Abs(gracePlan.Carries.X - (2f * PlayerSwimming.CurrentGraceShare)) < 1e-5f
+            && gracePlan.Movement.Speed > PlayerConstants.WaterSpeed * 0.8f,
+            "within the grace the current only tugs, and the swimmer keeps most of their stroke");
+
+        SwimPlan fullPlan = gracePlan;
+        for (int i = 0; i < 10; i++)
+            fullPlan = rules.Prepare(flowingFact, feetIn, standing, verticalIntent: 0f, seconds: 0.5f, restMotion);
+        Check.That(MathF.Abs(fullPlan.CurrentShare - 1f) < 1e-6f
+            && MathF.Abs(fullPlan.Carries.X - 2f) < 1e-5f
+            && MathF.Abs(fullPlan.Movement.Speed - (float)CharacterRules.SwimStroke(CharacterAttributes.Starting)) < 1e-5f,
             "past the grace and the ramp the current bears in full, and the swimmer strokes only as strongly as they are");
-        double held = rules.Exposure;
-        rules.Step(1, null, CharacterRules.SwimStroke(CharacterAttributes.Starting));
-        Check.That(rules.Push == Vector2.Zero && rules.Stroke == PlayerConstants.WaterSpeed && Math.Abs(rules.Exposure - (held - SwimCurrent.RecoverRate)) < 1e-9,
-            "out of the current it lets go at once, and its hold drains");
-        rules.Step(1, new Vector2(0.01f, 0), CharacterRules.SwimStroke(CharacterAttributes.Starting));
-        Check.That(rules.Push == Vector2.Zero && rules.Stroke == PlayerConstants.WaterSpeed, "still water leaves swimming as it was");
+
+        // Save/restore mid-ramp preserves exposure without restarting grace.
+        float held = rules.CurrentExposure;
+        WaterSaveState savedMid = rules.Read();
+        InWater restored = PlayerSwimming.Create(() => currentAttrs);
+        restored.Restore(savedMid);
+        Check.That(MathF.Abs(restored.CurrentExposure - held) < 1e-5f && restored.Swimming,
+            "WaterSaveState round-trip preserves current exposure and swimming mode");
+
+        // Bank exit transfers last water carry once into ControlledVelocity and clears ExternalVelocity; exposure drains at 2x.
+        CharacterMotion carriedMotion = restMotion with { ControlledVelocity = new Vector3(0.5f, 0f, 0f), ExternalVelocity = new Vector3(2f, 0f, 0f) };
+        SwimPlan exitPlan = restored.Prepare(WaterFact.Dry, feetIn, standing, verticalIntent: 0f, seconds: 1f, carriedMotion);
+        Check.That(exitPlan.ExitedSwimming
+            && exitPlan.Carries == Vector3.Zero
+            && exitPlan.Motion.ExternalVelocity == Vector3.Zero
+            && exitPlan.Motion.ControlledVelocity == new Vector3(2.5f, 0f, 0f)
+            && MathF.Abs(restored.CurrentExposure - (held - PlayerSwimming.CurrentRecoverRate)) < 1e-4f,
+            "leaving moving water transfers carry once into ControlledVelocity, clears ExternalVelocity, and drains exposure at 2x");
+
+        SwimPlan stillPlan = restored.Prepare(stillFact, feetIn, standing, verticalIntent: 0f, seconds: 1f, restMotion);
+        Check.That(stillPlan.Carries == Vector3.Zero && MathF.Abs(stillPlan.Movement.Speed - PlayerConstants.WaterSpeed) < 1e-5f,
+            "still water leaves swimming at full base speed with zero carry");
         Check.That(CharacterRules.SwimStroke(new CharacterAttributes(10, 5, 10, 5)) > CharacterRules.SwimStroke(CharacterAttributes.Starting)
             && CharacterRules.SwimStroke(new CharacterAttributes(1, 5, 1, 5)) == CharacterRules.SwimStrokeFloor, "might and vitality make the stroke");
 
-        // In the Engine: a body swimming upstream for six seconds in a 2 m/s river, as the controller steps it.
+        // In the Engine: a body swimming upstream for six seconds in a 2 m/s river through shared InWater + OnFoot.
         const float WaterTop = StoneTop + 3f;
         const float Upstream = -MathF.PI / 2;
         (float Total, float Last) Swum(CharacterAttributes swimmer, float riverSpeed)
@@ -205,19 +241,26 @@ host.Call(engine =>
             float atFour = 0;
             Vector3 at = new(8.5f, StoneTop + 1.5f, 8.5f);
             CharacterMotion motion = PlayerBody.AtRest(at);
-            SwimCurrent current = new();
+            OnFoot onFoot = PlayerMovement.Create(canSprint: static () => true);
+            InWater swim = PlayerSwimming.Create(() => swimmer);
             const float Step = (float)PlayerConstants.ControllerStepSeconds;
+            WaterFact river = WaterFact.Flowing(WaterTop, StoneTop, new Vector3(riverSpeed, 0f, 0f), extent: PlayerConstants.WaterExtent);
             for (int i = 0; i < (int)(6 / Step); i++)
             {
-                current.Step(Step, new Vector2(riverSpeed, 0), CharacterRules.SwimStroke(swimmer));
-                CharacterMovementRequest swim = PlayerBody.Swim(new Vector3(at.X, StoneTop, at.Z), new Vector3(at.X, WaterTop, at.Z)) with { Speed = current.Stroke };
+                float h = PlayerBody.Height(motion.Stance);
+                Vector3 feet = at - (Vector3.UnitY * (h * 0.5f));
+                SwimPlan swimPlan = swim.Prepare(river, feet, new BodySize(PlayerConstants.CapsuleRadius, h), verticalIntent: 0f, Step, motion);
+                CharacterMotion before = swimPlan.Motion;
+                MovePlan movePlan = onFoot.Prepare(body, before, new Vector2(0, 1), SurfaceGrip.Normal, Step, aside: swimPlan.Swimming);
                 // Heading a quarter turn clockwise swims toward -X, against the river.
                 CharacterStepReceipt receipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
-                    session, at, motion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, body,
-                    new CharacterControllerCommand(swim, new Vector2(0, 1), Upstream, false, false, false,
-                        new Vector3(current.Push.X, 0, current.Push.Y), Vector3.Zero, Step, (ulong)i + 1)));
+                    session, at, before, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, movePlan.Config,
+                    new CharacterControllerCommand(swimPlan.Movement, movePlan.Wish, Upstream, false, false, movePlan.CrouchRequested,
+                        swimPlan.Carries, movePlan.ExternalImpulse, Step, (ulong)i + 1)));
+                MoveStep moveStep = onFoot.Settle(movePlan, before, receipt, Step);
+                _ = swim.Settle(swimPlan, receipt, moveStep.Body);
                 at = receipt.Transform.Translation;
-                motion = receipt.Motion;
+                motion = moveStep.Motion;
                 if (i == (int)(4 / Step)) atFour = at.X;
             }
 
@@ -234,36 +277,231 @@ host.Call(engine =>
         Check.That(strong.Last < 0, $"a strong swimmer still makes way against it ({strong.Last:+0.0} m in 2 s)");
     });
 
-    // Diving (#11485): crouch held strokes down at the Engine's full downward intent. With the product's water tuning a body
-    // under the surface rides its buoyancy up, and one diving sinks against it to the bed of deep water.
-    Check.Section("a swimmer floats up, and one holding crouch dives to the bed", () =>
+    // Diving, wading, two-sided airway hysteresis, and zero-allocation hot path through shared InWater (#11485, #13244).
+    Check.Section("a swimmer floats up, dives to the bed, wades shallow water, keeps hysteresis airway, and allocates zero bytes", () =>
     {
         const float DeepTop = StoneTop + 7f;
         const float Step = (float)PlayerConstants.ControllerStepSeconds;
-        float After(float seconds, bool dive)
+        (float FeetY, SwimStep LastSwim) After(float seconds, bool dive, bool rise = false)
         {
             Vector3 at = new(8.5f, StoneTop + 4f, 8.5f);
             CharacterMotion motion = PlayerBody.AtRest(at);
+            OnFoot onFoot = PlayerMovement.Create(canSprint: static () => true);
+            InWater swim = PlayerSwimming.Create(() => CharacterAttributes.Starting);
+            WaterFact deep = WaterFact.Still(DeepTop, StoneTop, extent: PlayerConstants.WaterExtent);
+            SwimStep settled = default;
+            onFoot.Crouch(dive, fromHold: true);
             for (int i = 0; i < (int)(seconds / Step); i++)
             {
-                CharacterMovementRequest swim = PlayerBody.Swim(new Vector3(at.X, StoneTop, at.Z), new Vector3(at.X, DeepTop, at.Z));
+                float h = PlayerBody.Height(motion.Stance);
+                Vector3 feet = at - (Vector3.UnitY * (h * 0.5f));
+                float vIntent = (rise ? 1f : 0f) - (dive ? 1f : 0f);
+                SwimPlan swimPlan = swim.Prepare(deep, feet, new BodySize(PlayerConstants.CapsuleRadius, h), vIntent, Step, motion);
+                MovePlan movePlan = onFoot.Prepare(body, swimPlan.Motion, Vector2.Zero, SurfaceGrip.Normal, Step, aside: swimPlan.Swimming);
                 CharacterStepReceipt receipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
-                    session, at, motion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, body,
-                    new CharacterControllerCommand(dive ? PlayerBody.Diving(swim) : swim, Vector2.Zero, 0f, false, false, dive, Vector3.Zero, Vector3.Zero, Step, (ulong)i + 1)));
+                    session, at, swimPlan.Motion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, movePlan.Config,
+                    new CharacterControllerCommand(swimPlan.Movement, movePlan.Wish, 0f, false, rise, movePlan.CrouchRequested,
+                        swimPlan.Carries, movePlan.ExternalImpulse, Step, (ulong)i + 1)));
+                MoveStep moveStep = onFoot.Settle(movePlan, swimPlan.Motion, receipt, Step);
+                settled = swim.Settle(swimPlan, receipt, moveStep.Body);
                 at = receipt.Transform.Translation;
-                motion = receipt.Motion;
+                motion = moveStep.Motion;
             }
 
-            // Feet under the capsule, crouched while diving (the Engine shrinks it as crouch is held).
-            return at.Y - (PlayerBody.Height(motion.Stance) / 2f);
+            return (at.Y - (PlayerBody.Height(motion.Stance) / 2f), settled);
         }
 
         float start = StoneTop + 4f - (height / 2f);
-        float floated = After(2f, dive: false), dived = After(1f, dive: true), bed = After(4f, dive: true);
-        Console.WriteLine($"from feet {start:F2} in water to {DeepTop}: floating 2 s {floated:F2}, diving 1 s {dived:F2}, diving 4 s {bed:F2} (the bed at {StoneTop})");
-        Check.That(floated > start + 0.5f, $"left alone a swimmer rises toward the surface ({start:F2} to {floated:F2})");
-        Check.That(dived < start - 0.5f, $"holding crouch strokes down against the buoyancy ({start:F2} to {dived:F2} in 1 s)");
-        Check.That(bed < StoneTop + 0.3f, $"and reaches the bed ({bed:F2})");
+        var floated = After(2f, dive: false);
+        var dived = After(1f, dive: true);
+        var bed = After(4f, dive: true);
+        Console.WriteLine($"from feet {start:F2} in water to {DeepTop}: floating 2 s {floated.FeetY:F2}, diving 1 s {dived.FeetY:F2}, diving 4 s {bed.FeetY:F2} (the bed at {StoneTop})");
+        Check.That(floated.FeetY > start + 0.5f, $"left alone a swimmer rises toward the surface ({start:F2} to {floated.FeetY:F2})");
+        Check.That(dived.FeetY < start - 0.5f && dived.LastSwim.AirwaysSubmerged && dived.LastSwim.State == WaterState.Submerged,
+            $"holding crouch strokes down against buoyancy with submerged airways ({start:F2} to {dived.FeetY:F2} in 1 s)");
+        Check.That(bed.FeetY < StoneTop + 0.3f, $"and reaches the bed ({bed.FeetY:F2})");
+
+        // Shallow wading vs crouched airway submersion + two-sided airway hysteresis (0.06 m slack).
+        InWater shallowWater = PlayerSwimming.Create(() => CharacterAttributes.Starting);
+        OnFoot shallowFoot = PlayerMovement.Create(canSprint: static () => true);
+        Vector3 standPos = new(8.5f, StoneTop + (height * 0.5f) + body.Shape.ContactSkin, 8.5f);
+        CharacterMotion standMotion = PlayerBody.AtRest(standPos);
+        WaterFact shallowWave = new() { Present = true, Surface = StoneTop + 0.9f, Bed = StoneTop, WaveSurface = StoneTop + 1.55f, Extent = PlayerConstants.WaterExtent };
+        SwimPlan wadePlan = shallowWater.Prepare(shallowWave, new Vector3(8.5f, StoneTop, 8.5f), new BodySize(PlayerConstants.CapsuleRadius, height), 0f, Step, standMotion);
+        MovePlan wadeMove = shallowFoot.Prepare(body, wadePlan.Motion, Vector2.Zero, SurfaceGrip.Normal, Step, aside: wadePlan.Swimming);
+        CharacterStepReceipt wadeReceipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+            session, standPos, wadePlan.Motion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, wadeMove.Config,
+            new CharacterControllerCommand(wadePlan.Movement, wadeMove.Wish, 0f, false, false, false, Vector3.Zero, Vector3.Zero, Step, 1UL)));
+        MoveStep wadeMoveStep = shallowFoot.Settle(wadeMove, wadePlan.Motion, wadeReceipt, Step);
+        SwimStep wadeStep = shallowWater.Settle(wadePlan, wadeReceipt, wadeMoveStep.Body);
+        Check.That(!wadeStep.Swimming && wadeStep.Wading && !wadeStep.AirwaysSubmerged && wadeStep.State == WaterState.Wading,
+            $"shallow calm depth (0.9 m <= 1.2 m) stays Wading even with 1.55 m wave crest (state={wadeStep.State})");
+
+        // Crouching in 1.0 m shallow water keeps Swimming=false while submerging airways -> WaterState.Submerged.
+        float crouchedH = PlayerBody.Height(CharacterStance.Crouched);
+        Vector3 crouchPos = new(8.5f, StoneTop + (crouchedH * 0.5f) + body.Shape.ContactSkin, 8.5f);
+        CharacterMotion crouchMotion = PlayerBody.AtRest(crouchPos, CharacterStance.Crouched);
+        OnFoot crouchFoot = PlayerMovement.Create(canSprint: static () => true);
+        crouchFoot.Place(CharacterStance.Crouched);
+        InWater crouchWater = PlayerSwimming.Create(() => CharacterAttributes.Starting);
+        WaterFact shallowSubmerge = WaterFact.Still(StoneTop + 1.0f, StoneTop, extent: PlayerConstants.WaterExtent);
+        SwimPlan csPlan = crouchWater.Prepare(shallowSubmerge, new Vector3(8.5f, StoneTop, 8.5f), new BodySize(PlayerConstants.CapsuleRadius, crouchedH), 0f, Step, crouchMotion);
+        MovePlan csMove = crouchFoot.Prepare(body, csPlan.Motion, Vector2.Zero, SurfaceGrip.Normal, Step, aside: csPlan.Swimming);
+        CharacterStepReceipt csReceipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+            session, crouchPos, csPlan.Motion, default, ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty, csMove.Config,
+            new CharacterControllerCommand(csPlan.Movement, csMove.Wish, 0f, false, false, true, Vector3.Zero, Vector3.Zero, Step, 2UL)));
+        MoveStep csMoveStep = crouchFoot.Settle(csMove, csPlan.Motion, csReceipt, Step);
+        SwimStep csStep = crouchWater.Settle(csPlan, csReceipt, csMoveStep.Body);
+        Check.That(!csStep.Swimming && csStep.AirwaysSubmerged && csStep.State == WaterState.Submerged,
+            $"crouching in 1.0 m shallow water submerges airways without entering Swimming (state={csStep.State}, swim={csStep.Swimming})");
+        WaterSaveState crouchSaved = crouchWater.Read();
+        Check.That(!crouchSaved.Swimming && crouchSaved.AirwaysSubmerged && crouchSaved.State == WaterState.Submerged,
+            "WaterSaveState preserves Swimming=false for crouched submerged wader");
+
+        // Ice and under-bed caves stay Dry.
+        SwimPlan icePlan = shallowWater.Prepare(WaterFact.Still(StoneTop + 3f, StoneTop) with { OnIce = true }, new Vector3(8.5f, StoneTop, 8.5f), new BodySize(PlayerConstants.CapsuleRadius, height), 0f, Step, standMotion);
+        SwimPlan cavePlan = shallowWater.Prepare(WaterFact.Still(StoneTop + 3f, StoneTop) with { UnderBed = true }, new Vector3(8.5f, StoneTop, 8.5f), new BodySize(PlayerConstants.CapsuleRadius, height), 0f, Step, standMotion);
+        Check.That(icePlan.State == WaterState.Dry && !icePlan.Swimming && cavePlan.State == WaterState.Dry && !cavePlan.Swimming,
+            "OnIce and UnderBed stay Dry");
+
+        // Zero-allocation hot path proof for dry and swimming steps through InWater.Prepare + Settle.
+        InWater allocWater = PlayerSwimming.Create(() => CharacterAttributes.Starting);
+        BodySize allocBody = new(PlayerConstants.CapsuleRadius, height);
+        Vector3 allocFeet = new(8.5f, StoneTop, 8.5f);
+        WaterFact allocSwimFact = WaterFact.Flowing(StoneTop + 3f, StoneTop, new Vector3(1.5f, 0f, 0f), PlayerConstants.WaterExtent);
+        // Warm up JIT.
+        for (int i = 0; i < 4; i++)
+        {
+            SwimPlan pDry = allocWater.Prepare(WaterFact.Dry, allocFeet, allocBody, 0f, Step, standMotion);
+            _ = allocWater.Settle(pDry, wadeReceipt, allocBody);
+            SwimPlan pWet = allocWater.Prepare(allocSwimFact, allocFeet, allocBody, 0f, Step, standMotion);
+            _ = allocWater.Settle(pWet, wadeReceipt, allocBody);
+        }
+
+        long beforeDryAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 120; i++)
+        {
+            SwimPlan p = allocWater.Prepare(WaterFact.Dry, allocFeet, allocBody, 0f, Step, standMotion);
+            _ = allocWater.Settle(p, wadeReceipt, allocBody);
+        }
+        long dryAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeDryAlloc;
+
+        long beforeSwimAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 120; i++)
+        {
+            SwimPlan p = allocWater.Prepare(allocSwimFact, allocFeet, allocBody, -1f, Step, standMotion);
+            _ = allocWater.Settle(p, wadeReceipt, allocBody);
+        }
+        long swimAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeSwimAlloc;
+        Check.Equal(0L, dryAlloc, $"InWater dry hot path allocates zero bytes (allocated {dryAlloc})");
+        Check.Equal(0L, swimAlloc, $"InWater swimming hot path allocates zero bytes (allocated {swimAlloc})");
+    });
+
+    // Shared Airway over Bodies + Harm + Clock (#13244): independent of exertion stamina/breath,
+    // long-vs-short save equivalence, mid-drowning ActiveDrowning reload without duplicate pulse,
+    // protected vs mortal actors, and unseen time-advance refusal while submerged.
+    Check.Section("shared PlayerAirway handles oxygen, drowning policies, protected actors, unseen refusal, and save equivalence", () =>
+    {
+        Difficulty difficulty = Difficulty.Normal;
+        AirConsequence? consequenceOverride = null;
+        bool waterBreathing = false;
+
+        AirwayTestHarness BuildHarness(
+            LedgerState<AirwayTestChart, string>? savedLedger = null,
+            ClockState? savedClock = null,
+            AirwayState? savedAirway = null)
+        {
+            Airway airway = new(PlayerAirway.CreateRules(
+                () => difficulty,
+                needsAir: (_, _) => !waterBreathing,
+                consequenceOf: (_, _) => consequenceOverride ?? PlayerAirway.ConsequenceFor(difficulty)));
+            return new AirwayTestHarness(airway, savedLedger, savedClock, savedAirway);
+        }
+
+        // 1. Separate exertion "breath" track stays untouched while "air" drains & drowns;
+        //    saving right before depletion matches 1 long advance against 1/60s short steps identically.
+        AirwayTestHarness origin = BuildHarness();
+        ActorId mortal = origin.Admit("mortal", maxHealth: 6d, protect: false);
+        ActorId protectedPlayer = origin.Admit("player", maxHealth: 6d, protect: true);
+        origin.Bodies.Change(mortal, AirwayTestHarness.ExertionBreathGauge, -40d);
+        origin.Airway.SetSubmerged(mortal, true, origin.Bodies, origin.Roster, origin.Harm);
+        origin.Airway.SetSubmerged(protectedPlayer, true, origin.Bodies, origin.Roster, origin.Harm);
+
+        // Unseen time advance is refused while submerged, permitted when water-breathing or surfaced.
+        Check.Equal(AirRules.DefaultUnseenRefusal, origin.Airway.RefusesUnseen(protectedPlayer, origin.ActorOf(protectedPlayer)),
+            "unseen time advance is refused while submerged");
+        waterBreathing = true;
+        Check.That(origin.Airway.RefusesUnseen(protectedPlayer, origin.ActorOf(protectedPlayer)) is null,
+            "water-breathing actor may advance time unseen under water");
+        waterBreathing = false;
+
+        // Submerge 18 s -> 2 s of 20 s air left, full health, exertion breath untouched at 60.
+        origin.Advance(18d, 1d / 60d);
+        AirRead beforeSaveRead = origin.Airway.Read(mortal, origin.ActorOf(mortal))!.Value;
+        Check.That(Math.Abs(beforeSaveRead.Current - 2d) < 0.02 && beforeSaveRead.Showing && !beforeSaveRead.Depleted,
+            $"after 18 s submerged, 2 s air remain and Showing=true (air={beforeSaveRead.Current:F2})");
+        Check.That(Math.Abs(origin.TrackOf(mortal, AirwayTestHarness.ExertionBreathGauge) - 60d) < 1e-6,
+            "exertion breath track is never touched by Airway");
+
+        (LedgerState<AirwayTestChart, string> savedLedger, ClockState savedClock, AirwayState savedAir) = origin.Save();
+        AirwayTestHarness longRun = BuildHarness(savedLedger, savedClock, savedAir);
+        longRun.RestoreActors(["mortal", "player"], savedAir);
+        longRun.Advance(10d, step: 10d);
+
+        AirwayTestHarness shortRun = BuildHarness(savedLedger, savedClock, savedAir);
+        shortRun.RestoreActors(["mortal", "player"], savedAir);
+        shortRun.Advance(10d, step: 1d / 60d);
+
+        Check.Equal(Fate.Dead, longRun.Ledger.FateOf(mortal), "unprotected actor dies when drowning depletes health");
+        Check.Equal(Fate.Down, longRun.Ledger.FateOf(protectedPlayer), "protected actor goes Down and never dies when drowning");
+        Check.Equal(longRun.Ledger.FateOf(mortal), shortRun.Ledger.FateOf(mortal), "long and short runs agree on mortal fate");
+        Check.Equal(longRun.Ledger.FateOf(protectedPlayer), shortRun.Ledger.FateOf(protectedPlayer), "long and short runs agree on protected fate");
+        Check.That(Math.Abs(longRun.HealthOf(mortal) - shortRun.HealthOf(mortal)) < 1e-6
+            && Math.Abs(longRun.HealthOf(protectedPlayer) - shortRun.HealthOf(protectedPlayer)) < 1e-6,
+            "long and short runs agree on exact remaining health");
+        Check.That(Math.Abs(longRun.TotalHarm - shortRun.TotalHarm) < 1e-6 && Math.Abs(longRun.TotalHarm - 12d) < 1e-6,
+            $"long and short runs deal the exact same total drowning harm (long={longRun.TotalHarm:F2}, short={shortRun.TotalHarm:F2})");
+        Check.That(Math.Abs(longRun.Ledger.FateSince(mortal) - shortRun.Ledger.FateSince(mortal)) < 1e-6
+            && Math.Abs(longRun.Ledger.FateSince(mortal) - 27.5d) < 1e-6,
+            $"long and short runs kill mortal at the exact same moment t=27.5 (long={longRun.Ledger.FateSince(mortal):F3}, short={shortRun.Ledger.FateSince(mortal):F3})");
+        Check.That(Math.Abs(longRun.Ledger.FateSince(protectedPlayer) - shortRun.Ledger.FateSince(protectedPlayer)) < 1e-6
+            && Math.Abs(longRun.Ledger.FateSince(protectedPlayer) - 27.5d) < 1e-6,
+            $"long and short runs down protected actor at the exact same moment t=27.5 (long={longRun.Ledger.FateSince(protectedPlayer):F3}, short={shortRun.Ledger.FateSince(protectedPlayer):F3})");
+        Check.That(Math.Abs(longRun.HurtTimes[^1] - shortRun.HurtTimes[^1]) < 1e-6,
+            "final drowning blow timestamp matches across long vs short steps");
+
+        // 2. Save while actively drowning (ActiveDrowning populated with DrowningOf) -> reload must NOT fire a duplicate pulse.
+        AirwayTestHarness mid = BuildHarness(savedLedger, savedClock, savedAir);
+        mid.RestoreActors(["mortal", "player"], savedAir);
+        mid.Advance(2.5d, step: 1d / 60d); // t = 20.5: 1 pulse fired at t = 20.0 -> health = 5
+        Check.That(Math.Abs(mid.HealthOf(protectedPlayer) - 5d) < 1e-6, "first drowning pulse deals 1 HP at t=20.0");
+        (LedgerState<AirwayTestChart, string> midLedger, ClockState midClock, AirwayState midAir) = mid.Save();
+        Check.That(midAir.ActiveDrowning is { Count: 2 } && midAir.ActiveDrowning.Any(d => d.Who == protectedPlayer && d.Effect == PlayerAirway.DrowningSame),
+            "mid-drowning AirwayState captures ActiveDrowning DrowningOf entries");
+
+        AirwayTestHarness reloadedMid = BuildHarness(midLedger, midClock, midAir);
+        reloadedMid.RestoreActors(["mortal", "player"], midAir);
+        reloadedMid.Advance(0.5d, step: 1d / 60d); // t = 21.0: next pulse is at 21.5 -> ZERO pulse yet!
+        Check.That(Math.Abs(reloadedMid.HealthOf(protectedPlayer) - 5d) < 1e-6, "reloading mid-drowning does not fire a duplicate pulse");
+        reloadedMid.Advance(0.6d, step: 1d / 60d); // t = 21.6: pulse 2 fires cleanly at t = 21.5 -> health = 4!
+        Check.That(Math.Abs(reloadedMid.HealthOf(protectedPlayer) - 4d) < 1e-6, "next drowning pulse fires on exact 1.5 s cadence after reload");
+
+        // Surfacing immediately ends gradual drowning without waiting for Depleted mark recovery.
+        reloadedMid.Airway.SetSubmerged(protectedPlayer, false, reloadedMid.Bodies, reloadedMid.Roster, reloadedMid.Harm);
+        reloadedMid.Advance(2.0d, step: 1d / 60d);
+        Check.That(Math.Abs(reloadedMid.HealthOf(protectedPlayer) - 4d) < 1e-6, "surfacing immediately ends gradual drowning");
+        Check.That(reloadedMid.Airway.Read(protectedPlayer, reloadedMid.ActorOf(protectedPlayer))!.Value.Current > 7d, "surfacing recovers air at 4/s");
+
+        // 3. Immediate drowning policy via Harm: mortal dies, protected goes Down.
+        consequenceOverride = AirConsequence.Immediate("drowning");
+        AirwayTestHarness imm = BuildHarness();
+        ActorId immMortal = imm.Admit("imm-mortal", maxHealth: 20d, protect: false);
+        ActorId immProtected = imm.Admit("imm-hero", maxHealth: 20d, protect: true);
+        imm.Airway.SetSubmerged(immMortal, true, imm.Bodies, imm.Roster, imm.Harm);
+        imm.Airway.SetSubmerged(immProtected, true, imm.Bodies, imm.Roster, imm.Harm);
+        imm.Advance(20.5d, step: 0.5d);
+        Check.Equal(Fate.Dead, imm.Ledger.FateOf(immMortal), "Immediate drowning kills unprotected actor via Harm");
+        Check.Equal(Fate.Down, imm.Ledger.FateOf(immProtected), "Immediate drowning downs protected actor without killing them");
     });
 
     // Creatures keep out of deep water (#9879 follow-up): a river across the floor, too deep to wade but
@@ -1417,3 +1655,145 @@ host.Call(engine =>
 });
 
 return Check.Finish("PlayerBody");
+
+internal sealed record AirwayTestChart(double Health, double AirMax, double HealthMax, ConditionState? On = null);
+
+internal sealed class AirwayTestHarness : IActorMaker<AirwayTestChart, string>, IRosterRules, IHarmRules, IBodyRules, ITimeRules
+{
+    private const string PoolPlace = "pool";
+    private static readonly TrackId HealthTrack = TrackId.Parse("health");
+    private static readonly TrackId ExertionBreathTrack = TrackId.Parse("breath");
+    private static readonly BodySize Standing = new(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight);
+
+    internal static readonly GaugeKind ExertionBreathGauge = new("breath", ExertionBreathTrack);
+
+    private readonly EntityStore store = new();
+    private readonly Dictionary<string, (double AirMax, double HealthMax)> specs = new(StringComparer.Ordinal);
+
+    internal AirwayTestHarness(
+        Airway airway,
+        LedgerState<AirwayTestChart, string>? savedLedger = null,
+        ClockState? savedClock = null,
+        AirwayState? savedAirway = null)
+    {
+        store.Register(EngineComponentTypes.Transform);
+        Airway = airway;
+        Ledger = new Ledger<AirwayTestChart, string>(this);
+        if (savedLedger is not null) Ledger.Restore(savedLedger);
+        double start = savedClock?.Now ?? 0d;
+        Roster = new Roster(store, Ledger, this, start);
+        Harm = new Harm(Ledger, Roster, this);
+        Bodies = new Bodies(Ledger, Roster, Harm, this);
+        Clock = new Clock(this,
+        [
+            new Steady("bodies", stretch =>
+            {
+                foreach (ActorId who in Roster.Awake)
+                    if (Roster.TryGet(who, out Actor? actor)) Bodies.Live(who, actor, stretch.To);
+                Roster.Lived(stretch.To);
+            }),
+            new Due("bodies", () => Bodies.Next, Bodies.Happen),
+        ], savedClock ?? new ClockState(start));
+        _ = savedAirway;
+    }
+
+    internal Airway Airway { get; }
+    internal Ledger<AirwayTestChart, string> Ledger { get; }
+    internal Roster Roster { get; }
+    internal Harm Harm { get; }
+    internal Bodies Bodies { get; }
+    internal Clock Clock { get; }
+    internal List<double> HurtTimes { get; } = [];
+    internal double TotalHarm { get; private set; }
+
+    internal ActorId Admit(string name, double maxHealth, bool protect, double airMax = SurvivalRules.MaximumBreathSeconds)
+    {
+        specs[name] = (airMax, maxHealth);
+        ActorOrigin origin = ActorOrigin.Seeded(PoolPlace, name);
+        Roster.Belong(PoolPlace, [new Placing(origin, new Spot(PoolPlace, Vector3.Zero, 0f))]);
+        Roster.Step(Clock.Now);
+        ActorId id = Ledger.Know(origin);
+        Ledger.Protect(id, protect);
+        return id;
+    }
+
+    internal void RestoreActors(IEnumerable<string> names, AirwayState savedAirway)
+    {
+        Placing[] placings = [.. names.Select(static name => new Placing(ActorOrigin.Seeded(PoolPlace, name), new Spot(PoolPlace, Vector3.Zero, 0f)))];
+        Roster.Belong(PoolPlace, placings);
+        Roster.Step(Clock.Now);
+        Airway.Restore(savedAirway);
+    }
+
+    internal Actor ActorOf(ActorId who) => Roster.TryGet(who, out Actor? actor) ? actor : throw new KeyNotFoundException($"Actor {who} not awake");
+
+    internal double HealthOf(ActorId who)
+    {
+        if (Roster.TryGet(who, out Actor? actor))
+            return actor.Get<StatsComponent>().GetTrack(HealthTrack).Current;
+        using Visit visit = Roster.Visit(who);
+        return visit.Actor.Get<StatsComponent>().GetTrack(HealthTrack).Current;
+    }
+
+    internal double TrackOf(ActorId who, GaugeKind gauge)
+    {
+        if (Roster.TryGet(who, out Actor? actor))
+            return actor.Get<StatsComponent>().GetTrack(gauge.Track).Current;
+        using Visit visit = Roster.Visit(who);
+        return visit.Actor.Get<StatsComponent>().GetTrack(gauge.Track).Current;
+    }
+
+    internal void Advance(double total, double step)
+    {
+        double remaining = total;
+        while (remaining > 1e-9d)
+        {
+            double dt = Math.Min(step, remaining);
+            Clock.Step(dt);
+            Roster.Step(Clock.Now);
+            remaining -= dt;
+        }
+    }
+
+    internal (LedgerState<AirwayTestChart, string> Ledger, ClockState Clock, AirwayState Airway) Save() =>
+        (Ledger.Read(), Clock.Read(), Airway.Capture());
+
+    public void Make(ActorId who, Actor actor, ActorOrigin origin, AirwayTestChart? kept, string? place)
+    {
+        (double airMax, double healthMax) = kept is not null ? (kept.AirMax, kept.HealthMax) : specs[origin.Name];
+        actor.Add(new Body(Standing));
+        StatsComponent stats = new();
+        stats.AddTrack(HealthTrack, new Track(healthMax));
+        stats.AddTrack(PlayerAirway.AirTrack, new Track(airMax));
+        stats.AddTrack(ExertionBreathTrack, new Track(100d));
+        actor.Add(stats);
+        GaugeKind[] gauges = [PlayerAirway.AirGauge, ExertionBreathGauge];
+        Condition.Give(actor, kept?.On, PlayerAirway.ResolveEffectKind, gauges);
+        if (kept is not null) stats.GetTrack(HealthTrack).SetCurrent(kept.Health);
+    }
+
+    public AirwayTestChart? Read(ActorId who, Actor actor, ActorOrigin origin)
+    {
+        StatsComponent stats = actor.Get<StatsComponent>();
+        Track health = stats.GetTrack(HealthTrack);
+        Track airTrack = stats.GetTrack(PlayerAirway.AirTrack);
+        return new AirwayTestChart(health.Current, airTrack.MaximumValue, health.MaximumValue, Condition.Read(actor));
+    }
+
+    public Ground GroundAt(in Spot spot) => Ground.Ready;
+    public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
+    public void CatchUp(ActorId who, Actor actor, in Lapse lapse) => Bodies.CatchUp(who, actor, lapse);
+    TrackId IHarmRules.Health => HealthTrack;
+    public bool Protects(ActorId who, ActorOrigin origin) => false;
+    public Fate WithoutHealth(ActorId who, Actor actor, Fate was, in Blow blow) => Fate.Dead;
+    public void Hurt(ActorId who, Actor actor, in Blow blow, double lost)
+    {
+        HurtTimes.Add(Clock.Now);
+        TotalHarm += lost;
+    }
+    public void FateChanged(in FateChange change, Actor actor) => Bodies.FateChanged(change, actor);
+    public double Mends(ActorId who, Actor actor) => 0d;
+    public double Rate(ActorId who, Actor actor, GaugeKind gauge, double at) => Airway.Rate(who, actor, gauge);
+    public void Reached(ActorId who, Actor actor, GaugeKind gauge, GaugeMark mark) => Airway.Reached(who, actor, gauge, mark, Bodies, Harm);
+    public void Recovered(ActorId who, Actor actor, GaugeKind gauge, GaugeMark mark) => Airway.Recovered(who, actor, gauge, mark, Bodies);
+}

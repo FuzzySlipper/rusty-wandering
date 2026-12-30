@@ -30,7 +30,7 @@ internal readonly record struct WeatherExposure(double Wetting, double Chill, do
 }
 
 /// <summary>What the player is doing this update, as survival needs to know it.</summary>
-internal readonly record struct SurvivalFacts(int Health, int MaximumHealth, bool HeadSubmerged, bool Sprinting, bool Hurt, double HungerFactor = 1, WeatherExposure Weather = default);
+internal readonly record struct SurvivalFacts(int Health, int MaximumHealth, bool HeadSubmerged, bool Sprinting, bool Hurt, double HungerFactor = 1, WeatherExposure Weather = default, bool ExternalAirway = false);
 
 /// <summary>Why health changed in a survival step.</summary>
 internal enum SurvivalHarm
@@ -104,11 +104,15 @@ internal static class SurvivalRules
     /// <summary>A full stomach lasts about one and a half in-game days at Normal.</summary>
     private const double NormalFullStomachSeconds = 1.5d * 20d * 60d;
 
+    /// <summary>Seconds between gradual drowning damage points at Normal and Harsh difficulties.</summary>
+    internal const double NormalSecondsPerPointDrowned = 1.5d;
+    internal const double HarshSecondsPerPointDrowned = 1.0d;
+
     internal static SurvivalTuning Tuning(Difficulty difficulty) => difficulty switch
     {
         Difficulty.Gentle => new(MaximumSatiety / (NormalFullStomachSeconds * 2d), 2d, double.PositiveInfinity, double.PositiveInfinity, 0.75d, false, false, WeatherHurts: false),
-        Difficulty.Harsh => new(MaximumSatiety / (NormalFullStomachSeconds / 1.5d), 8d, 6d, 1d, 1.5d, true, true),
-        _ => new(MaximumSatiety / NormalFullStomachSeconds, 4d, 10d, 1.5d, 1d, true, true),
+        Difficulty.Harsh => new(MaximumSatiety / (NormalFullStomachSeconds / 1.5d), 8d, 6d, HarshSecondsPerPointDrowned, 1.5d, true, true),
+        _ => new(MaximumSatiety / NormalFullStomachSeconds, 4d, 10d, NormalSecondsPerPointDrowned, 1d, true, true),
     };
 
     /// <summary>Advances survival by some seconds of play.</summary>
@@ -126,13 +130,16 @@ internal static class SurvivalRules
         double weatherHunger = 1d + (WetHunger * wetness) + (ChillHunger * chill);
         double hunger = tuning.HungerPerSecond * (facts.Sprinting ? SprintHungerFactor : 1d) * Math.Max(0d, facts.HungerFactor) * weatherHunger * seconds;
         double satiety = Math.Max(0d, state.Satiety - hunger);
-        double breath = facts.HeadSubmerged
-            ? Math.Max(0d, state.Breath - (tuning.BreathLostPerSecond * seconds))
-            : Math.Min(MaximumBreathSeconds, state.Breath + (BreathRegainedPerSecond * seconds));
+        double breath = facts.ExternalAirway
+            ? state.Breath
+            : facts.HeadSubmerged
+                ? Math.Max(0d, state.Breath - (tuning.BreathLostPerSecond * seconds))
+                : Math.Min(MaximumBreathSeconds, state.Breath + (BreathRegainedPerSecond * seconds));
         double sinceHurt = facts.Hurt ? 0d : state.SinceHurtSeconds + seconds;
 
         // Drowning, then starving, take health; neither accrues while its cause is absent.
-        double drown = breath <= 0d && tuning.DrowningHurts ? state.DrownProgress + (seconds / tuning.SecondsPerPointDrowned) : 0d;
+        // When ExternalAirway is true, shared RustyWorlds.Moving.Airway owns oxygen draining and drowning harm via Harm.
+        double drown = !facts.ExternalAirway && breath <= 0d && tuning.DrowningHurts ? state.DrownProgress + (seconds / tuning.SecondsPerPointDrowned) : 0d;
         double starve = satiety <= 0d && tuning.StarvingHurts ? state.StarveProgress + (seconds / tuning.SecondsPerPointStarved) : 0d;
         int drowned = (int)Math.Floor(drown);
         // Starving never takes the last point, after what water and weather took this step.
