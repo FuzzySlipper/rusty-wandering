@@ -656,7 +656,7 @@ internal sealed class CombatModule : IProductModule
 
     public void Restart()
     {
-        fighting.Reset();
+        fighting.Reset(clearTrackedActors: true);
         activeMeleeOverride = null;
         armory.PauseReload();
         struckThisSwing.Clear();

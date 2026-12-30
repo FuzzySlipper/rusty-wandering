@@ -20,6 +20,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("shared-blasts-cover-chains-and-protection", () => BlastRuns.SharedBlastsCoverChainsAndProtection()),
     ("shared-blasts-player-input-and-chains", () => BlastRuns.PlayerInputChargesAndChains()),
     ("active-fight-save-and-restore", () => BlastRuns.ActiveFightSaveAndRestore()),
+    ("active-fight-fresh-load-and-threats", () => BlastRuns.FreshWorldLoadAndThreatIdentity()),
     ("menu-paused-claims", () => MenuAndRadialRuns.PausedMenuClaims(stage.Value)),
     ("menu-radial-and-payloads", () => MenuAndRadialRuns.RadialAndPayloads(stage.Value)),
     ("hotbar-selection-and-bindings", () => HotbarAndPackRuns.SelectionAndBindings(stage.Value)),

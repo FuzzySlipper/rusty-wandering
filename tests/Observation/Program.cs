@@ -1560,29 +1560,16 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.That(closeInReach.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay,
         $"attacker already in reach takes a melee slot from a distant unarrived holder on the same step ({closeInReach.Kind}, #12954)");
 
-    // #13157 / #13182 standalone WanderingFighting save/restore round-trip through FightingStateCodec:
+    // #13157 / #13182 standalone WanderingFighting save/restore round-trip through FightingStateCodec (stable ActorId threats):
     WanderingFighting savedFight = new();
     savedFight.Select(WeaponCatalog.CutlassId);
     Check.That(savedFight.BeginSwing(useStrikes: false), "standalone Cutlass swing starts for save check (#13157)");
     savedFight.Step(0.08f);
-    savedFight.ResolvePlayerBlow(new PlayerHitRequest(
-        TargetName: "gaunt#30",
-        TargetCreatureId: 30,
-        Weapon: WeaponCatalog.Cutlass,
-        Attack: new AttackProfile(Accuracy: 95, Power: 14, Type: DamageType.Cutting),
-        Defence: new DefenceProfile(10, new ArmourProfile(0)),
-        Roll: 80,
-        FromWorld: Vector3.Zero,
-        HitWorld: new Vector3(0f, 1f, -1.5f),
-        Aim: -Vector3.UnitZ,
-        IsShot: false,
-        CanMiss: false,
-        IsBystander: false,
-        PushMetres: 1.3f,
-        Heavy: true,
-        TargetReels: WanderingFighting.DefaultCreatureReels,
-        ApplyHarm: dmg => (false, $"hit {dmg}")));
-    savedFight.NoticeThreat(30, Vector3.Zero, -Vector3.UnitZ, new Vector3(0f, 0f, -2f), clearSight: true);
+    ActorId attackerA = new(1001UL);
+    ActorId attackerB = new(1002UL);
+    ActorId unrelatedC = new(1003UL);
+    savedFight.NoticeThreat(1, Vector3.Zero, -Vector3.UnitZ, new Vector3(0f, 0f, -2f), clearSight: true, actorId: attackerA);
+    savedFight.NoticeThreat(2, Vector3.Zero, -Vector3.UnitZ, new Vector3(0f, 0f, 4f), clearSight: false, actorId: attackerB);
     FightingSaveSnapshot rawSnap = savedFight.SaveSnapshot();
     FightingStateCodec fightCodec = new(new SaveIdentity(1u, 13182UL));
     FightingSaveSnapshot decodedSnap = fightCodec.Decode(fightCodec.Encode(rawSnap));
@@ -1591,7 +1578,12 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.That(standaloneReceipt.Restored && standaloneReceipt.DroppedAttacks.Count == 0 && standaloneReceipt.DroppedCharges.Count == 0,
         "standalone FightingStateCodec + WanderingFighting.RestoreSnapshot succeeds cleanly (#13157)");
     Check.Equal(savedFight.Phase, restoredFight.Phase, "standalone mid-swing phase survives save/restore (#13157)");
-    Check.That(restoredFight.IsCreatureStaggered(30), "standalone staggered creature DoingState survives save/restore (#13157)");
+    Check.That(restoredFight.ThreatStateOf(attackerA) is { SinceKnown: < 0.5f },
+        "attackerA threat survives save/restore keyed by stable ActorId (#13182 R13182-2)");
+    Check.That(restoredFight.ThreatStateOf(attackerB) is { SinceKnown: > 100f },
+        "attackerB unseen threat stays distinct from attackerA (#13182 R13182-2)");
+    Check.That(restoredFight.ThreatStateOf(unrelatedC) is null,
+        "unrelated replacement creature inherits no saved threat when taking old spawn number 1 (#13182 R13182-2)");
 
     // 3. PlayerInputState reports PrimaryPressed via PlayerControls.
     using (EngineTestHost clickHost = EngineTestHost.Create())

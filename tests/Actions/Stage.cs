@@ -149,7 +149,7 @@ internal sealed class ProductHarness : IDisposable
     private readonly UiSpy uiSpy;
     private readonly IEngineContext proxyEngine;
 
-    internal ProductHarness(string? persistenceFolder = null)
+    internal ProductHarness(string? persistenceFolder = null, bool enterClimbHall = true)
     {
         ownsFolder = persistenceFolder is null;
         folder = persistenceFolder ?? Directory.CreateTempSubdirectory("actions-product-").FullName;
@@ -185,7 +185,8 @@ internal sealed class ProductHarness : IDisposable
                 proxyEngine, content, inputConfig, new DebugExecutionContext(), new PreparationJobs()));
             made.Start();
             made.ProbeEnterPlay();
-            made.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
+            if (enterClimbHall)
+                made.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
             made.ProbePlayer.LookTo(0d, 0d);
             return made;
         });

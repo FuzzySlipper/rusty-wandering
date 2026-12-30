@@ -20,11 +20,8 @@ internal readonly record struct SavedPlacedCharge(
 /// <summary>Saved <see cref="DoingState"/> of a live <see cref="Roster"/> actor (stagger, flinch, push, recovery, blow count).</summary>
 internal readonly record struct SavedActorDoing(ActorId Who, DoingState Doing);
 
-/// <summary>Saved standalone <see cref="DoingState"/> keyed by creature id.</summary>
-internal readonly record struct SavedCreatureDoing(int CreatureId, DoingState Doing);
-
-/// <summary>Saved <see cref="ThreatState"/> keyed by creature id in <c>WanderingFighting</c>'s <see cref="Pressure"/>.</summary>
-internal readonly record struct SavedCreatureThreat(int CreatureId, ThreatState State);
+/// <summary>Durable <see cref="ActorOrigin"/> identity paired with a saved <see cref="ActorId"/> so unhurt actors omitted from <c>ActorLedger</c> remap cleanly across fresh loads (#13182 R13182-1/R13182-2).</summary>
+internal readonly record struct SavedActorOrigin(ActorId Who, ActorOrigin Origin);
 
 /// <summary>
 /// Result of restoring <see cref="FightingSaveSnapshot"/> through <see cref="Strikes.Restore(StrikesState, Func{ActorId, string, Attack?})"/>
@@ -63,8 +60,8 @@ internal sealed record FightingSaveSnapshot(
     IReadOnlyList<SavedActorDoing> ActorDoings,
     PressureState? StrikesPlayerPressure,
     float PlayerPressureLeft,
-    IReadOnlyList<SavedCreatureThreat> CreatureThreats,
-    IReadOnlyList<SavedCreatureDoing> CreatureDoings)
+    IReadOnlyList<ThreatOf> ActorThreats,
+    IReadOnlyList<SavedActorOrigin> ActorOrigins)
 {
     internal static FightingSaveSnapshot Empty { get; } = new(
         Strikes: new StrikesState(1UL, [], []),
@@ -86,8 +83,8 @@ internal sealed record FightingSaveSnapshot(
         ActorDoings: [],
         StrikesPlayerPressure: null,
         PlayerPressureLeft: 0f,
-        CreatureThreats: [],
-        CreatureDoings: []);
+        ActorThreats: [],
+        ActorOrigins: []);
 }
 
 /// <summary>
@@ -102,7 +99,6 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
     private const int MaxLitCharges = 512;
     private const int MaxPlacedCharges = 512;
     private const int MaxActorDoings = 1024;
-    private const int MaxCreatureRecords = 1024;
     private const int MaxThreats = 512;
     private const int MaxListIds = 256;
     private const int MaxStringBytes = 512;
@@ -187,19 +183,23 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
             }
 
             w.Write(state.PlayerPressureLeft);
-            w.Write(state.CreatureThreats.Count);
-            foreach (SavedCreatureThreat threat in state.CreatureThreats)
+            w.Write(state.ActorThreats.Count);
+            foreach (ThreatOf threat in state.ActorThreats)
             {
-                w.Write(threat.CreatureId);
+                w.Write(threat.Who.Value);
                 w.Write(threat.State.SinceKnown);
                 w.Write(threat.State.HasShot);
             }
 
-            w.Write(state.CreatureDoings.Count);
-            foreach (SavedCreatureDoing entry in state.CreatureDoings)
+            // 7. Durable ActorOrigin identity map (so unhurt actors omitted by ActorLedger still remap cleanly on fresh load).
+            w.Write(state.ActorOrigins.Count);
+            foreach (SavedActorOrigin entry in state.ActorOrigins)
             {
-                w.Write(entry.CreatureId);
-                WriteDoingState(w, entry.Doing);
+                w.Write(entry.Who.Value);
+                w.Write((byte)entry.Origin.Kind);
+                WriteString(w, entry.Origin.Name);
+                WriteNullableString(w, entry.Origin.Place);
+                w.Write(entry.Origin.Seed);
             }
         }
 
@@ -287,23 +287,33 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         }
 
         float playerPressureLeft = ReadFiniteFloat(body, ref offset, "player pressure left");
-        int creatureThreatCount = ReadCount(body, ref offset, MaxCreatureRecords, "creature threats");
-        List<SavedCreatureThreat> creatureThreats = new(creatureThreatCount);
-        for (int i = 0; i < creatureThreatCount; i++)
+        int actorThreatCount = ReadCount(body, ref offset, MaxThreats, "actor threats");
+        List<ThreatOf> actorThreats = new(actorThreatCount);
+        for (int i = 0; i < actorThreatCount; i++)
         {
-            int cid = ReadInt32(body, ref offset, "creature threat id");
-            float sinceKnown = ReadFiniteFloat(body, ref offset, "creature threat since known");
-            bool hasShot = ReadBool(body, ref offset, "creature threat has shot");
-            creatureThreats.Add(new SavedCreatureThreat(cid, new ThreatState { SinceKnown = sinceKnown, HasShot = hasShot }));
+            ActorId who = new(ReadUInt64(body, ref offset, "actor threat id"));
+            float sinceKnown = ReadFiniteFloat(body, ref offset, "actor threat since known");
+            bool hasShot = ReadBool(body, ref offset, "actor threat has shot");
+            actorThreats.Add(new ThreatOf(who, new ThreatState { SinceKnown = sinceKnown, HasShot = hasShot }));
         }
 
-        int creatureDoingCount = ReadCount(body, ref offset, MaxCreatureRecords, "creature doings");
-        List<SavedCreatureDoing> creatureDoings = new(creatureDoingCount);
-        for (int i = 0; i < creatureDoingCount; i++)
+        // 7. Durable ActorOrigin identity map
+        int actorOriginCount = ReadCount(body, ref offset, MaxActorDoings, "actor origins");
+        List<SavedActorOrigin> actorOrigins = new(actorOriginCount);
+        for (int i = 0; i < actorOriginCount; i++)
         {
-            int cid = ReadInt32(body, ref offset, "creature doing id");
-            DoingState doing = ReadDoingState(body, ref offset);
-            creatureDoings.Add(new SavedCreatureDoing(cid, doing));
+            ActorId who = new(ReadUInt64(body, ref offset, "actor origin id"));
+            OriginKind kind = (OriginKind)ReadByte(body, ref offset, "actor origin kind");
+            string name = ReadString(body, ref offset, "actor origin name");
+            string? place = ReadNullableString(body, ref offset, "actor origin place");
+            ulong seed = ReadUInt64(body, ref offset, "actor origin seed");
+            if (!Enum.IsDefined(kind)
+                || string.IsNullOrWhiteSpace(name)
+                || (kind == OriginKind.Seeded && string.IsNullOrWhiteSpace(place)))
+            {
+                throw new InvalidOperationException($"{Key.Key} holds an invalid actor origin record.");
+            }
+            actorOrigins.Add(new SavedActorOrigin(who, new ActorOrigin(kind, name, place, seed)));
         }
 
         if (offset != body.Length)
@@ -329,8 +339,8 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
             ActorDoings: actorDoings,
             StrikesPlayerPressure: strikesPressure,
             PlayerPressureLeft: playerPressureLeft,
-            CreatureThreats: creatureThreats,
-            CreatureDoings: creatureDoings);
+            ActorThreats: actorThreats,
+            ActorOrigins: actorOrigins);
 
         Validate(snapshot);
         return snapshot;
@@ -345,9 +355,9 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         if (state.LitCharges.Count > MaxLitCharges || state.PlacedCharges.Count > MaxPlacedCharges)
             throw new InvalidOperationException($"{Key.Key} exceeds Blasts/placed-charge bounds.");
         if (state.ActorDoings.Count > MaxActorDoings
-            || state.CreatureThreats.Count > MaxCreatureRecords
-            || state.CreatureDoings.Count > MaxCreatureRecords)
-            throw new InvalidOperationException($"{Key.Key} exceeds actor/creature bounds.");
+            || state.ActorThreats.Count > MaxThreats
+            || state.ActorOrigins.Count > MaxActorDoings)
+            throw new InvalidOperationException($"{Key.Key} exceeds actor doing/threat/origin bounds.");
         if (!float.IsFinite(state.GuardBreath) || state.GuardBreath < 0f)
             throw new InvalidOperationException($"{Key.Key} holds an invalid guard breath.");
         if (!float.IsFinite(state.ActiveThrowSpeed) || state.ActiveThrowSpeed < 0f)
@@ -381,7 +391,6 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         ValidateDoing(state.PlayerDoing);
         ValidateGuard(state.PlayerGuard);
         foreach (SavedActorDoing entry in state.ActorDoings) ValidateDoing(entry.Doing);
-        foreach (SavedCreatureDoing entry in state.CreatureDoings) ValidateDoing(entry.Doing);
     }
 
     private static void ValidateHandName(string? hand)

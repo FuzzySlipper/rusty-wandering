@@ -422,8 +422,12 @@ SavedForm[] forms =
             ],
             StrikesPlayerPressure: new PressureState(0.9f, [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = true })]),
             PlayerPressureLeft: 0.75f,
-            CreatureThreats: [new SavedCreatureThreat(77, new ThreatState { SinceKnown = 0.3f, HasShot = false })],
-            CreatureDoings: [new SavedCreatureDoing(77, new DoingState { Is = DoingIs.Flinch, Into = 0.05f, Lasts = 0.28f, SinceFlinch = 0.05f })]),
+            ActorThreats: [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = false })],
+            ActorOrigins:
+            [
+                new SavedActorOrigin(new ActorId(1UL), ActorOrigin.Named("player")),
+                new SavedActorOrigin(new ActorId(77UL), ActorOrigin.Born("gaunt@save-core", 0)),
+            ]),
         1,
         (left, right) => left.Strikes.NextDeed == right.Strikes.NextDeed
             && left.Strikes.UnderWay.Count == right.Strikes.UnderWay.Count
@@ -451,8 +455,8 @@ SavedForm[] forms =
             && left.StrikesPlayerPressure!.Left == right.StrikesPlayerPressure!.Left
             && left.StrikesPlayerPressure.Threats.SequenceEqual(right.StrikesPlayerPressure.Threats)
             && left.PlayerPressureLeft == right.PlayerPressureLeft
-            && left.CreatureThreats.SequenceEqual(right.CreatureThreats)
-            && left.CreatureDoings.SequenceEqual(right.CreatureDoings),
+            && left.ActorThreats.SequenceEqual(right.ActorThreats)
+            && left.ActorOrigins.SequenceEqual(right.ActorOrigins),
         seed => new FightingStateCodec(identity with { Seed = seed })),
 ];
 

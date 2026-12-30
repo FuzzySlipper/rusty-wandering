@@ -144,7 +144,7 @@ internal sealed partial class CreatureModule : IProductModule
         {
             if (actor.TryGet(out Creature? creature))
             {
-                Fighting?.ReleaseCreature(creature.Id);
+                Fighting?.ReleaseCreature(creature.Id, creature.Who, clearPending: true);
                 Noticing?.ForgetHolder(WanderingNoticingIds.CreatureId(creature.Id));
                 Fell(creature);
             }
@@ -153,7 +153,7 @@ internal sealed partial class CreatureModule : IProductModule
         {
             if (actor.TryGet(out Creature? creature) && about.Remove(creature))
             {
-                Fighting?.ReleaseCreature(creature.Id);
+                Fighting?.ReleaseCreature(creature.Id, creature.Who, clearPending: true);
                 Noticing?.ForgetHolder(WanderingNoticingIds.CreatureId(creature.Id));
                 LoseFoe(creature);
             }
@@ -395,6 +395,7 @@ internal sealed partial class CreatureModule : IProductModule
         CreatureSpace? here = PlayerSpace;
         Vector3 playerWorld = player.WorldPosition;
         bool slept = false;
+        bool wokeRestored = false;
         foreach (Creature creature in about)
         {
             bool awake = CreatureSpaceRules.Awake(creature.Space, Feet(creature));
@@ -403,17 +404,22 @@ internal sealed partial class CreatureModule : IProductModule
             if (awake)
             {
                 actors.Roster.Wake(creature.Who);
+                if (Fighting?.HasPendingRestoreFor(creature.Who) == true)
+                    wokeRestored = true;
                 continue;
             }
 
             actors.Roster.Sleep(creature.Who);
-            Fighting?.ReleaseCreature(creature.Id);
+            Fighting?.ReleaseCreature(creature.Id, creature.Who);
             creature.BreakOff();
             slept = true;
         }
 
         // One that falls asleep lets go now of what it had hold of, before anyone else moves.
-        if (slept) actors.Roster.Step(actors.Roster.Now);
+        // One that wakes with deferred combat restore joins Roster.Awake now so Doing -> Strikes binds before this update acts (#13182 R13182-1).
+        if (slept || wokeRestored) actors.Roster.Step(actors.Roster.Now);
+        if (wokeRestored && Fighting is not null)
+            Fighting.BindPendingActors();
 
         // Fog foes hear what the player does (#10985), and a resting one wakes to it.
         // The player's noises are taken every update, so none waits to be heard by a foe that comes later.
@@ -553,7 +559,7 @@ internal sealed partial class CreatureModule : IProductModule
             // Nor does one still hanging or falling from its ceiling (#10877), or staggered by a heavy blow / parry (#13109).
             bool staggered = Fighting?.IsCreatureStaggered(creature.Id, creature.Who) == true;
             if (Fighting is not null && creature.Foe is null && creature.Space == here)
-                Fighting.NoticeThreat(creature.Id, playerFeet, player.AimForward, Feet(creature), quarry.Clear);
+                Fighting.NoticeThreat(creature.Id, playerFeet, player.AimForward, Feet(creature), quarry.Clear, creature.Who);
             bool displaying = staggered || (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
             // A wall runner (#10975) moves as the Engine's surface crawler, and bites only from a floor or wall beside its quarry.
             bool crawls = Crawls(creature);
@@ -567,7 +573,7 @@ internal sealed partial class CreatureModule : IProductModule
                     if (other.Id != creature.Id && other.Awake && other.Foe is null && other.Hunter.BiteSeconds > 0)
                         otherBiting++;
                 }
-                if (otherBiting > 0 && !Fighting.HasCreatureTurn(creature.Id, MathF.Max(MinPressureLeadSeconds, (float)ClipSeconds(hunter, WildlifeClipRole.Bite)), otherBiting))
+                if (otherBiting > 0 && !Fighting.HasCreatureTurn(creature.Id, MathF.Max(MinPressureLeadSeconds, (float)ClipSeconds(hunter, WildlifeClipRole.Bite)), otherBiting, actorId: creature.Who))
                     canStrikeQuarry = false;
             }
             if (CreatureSimulation.Step(creature, sense, quarry.At, canStrikeQuarry, time, quarry.SightScale,

@@ -811,4 +811,266 @@ internal static class BlastRuns
         Check.Equal(DoingIs.Recovery, harness.Product.ProbeCombat.Fighting.PlayerDoing.Is,
             "post-restore key release never cancels active recovery (#13157)");
     }
+
+    /// <summary>
+    /// End-to-end fresh-world reload regression covering <c>R13182-1</c> and <c>R13182-2</c>:
+    /// <list type="number">
+    /// <item><c>R13182-1</c>: Saves a live overworld fight with a staggered creature (<c>foeA</c>), a second creature
+    /// (<c>foeB</c>) carrying both a non-default <see cref="DoingState"/> and an active <see cref="Strikes"/> recovery,
+    /// and a player swing mid-windup, then loads into a completely fresh <see cref="CraftSurviveProduct"/> (fresh
+    /// <see cref="Roster"/> where living overworld foes start away). Verifies deferred restoration applies
+    /// <c>Doing</c>-before-<c>Strikes</c> when each foe rejoins and wakes, preserving stagger, recovery, and letting
+    /// the resumed player blow wound <c>foeA</c>.</item>
+    /// <item><c>R13182-2</c>: Reloads with a brand-new unrelated creature (<c>foeC</c>) spawned first (taking session-local
+    /// <c>Id == 1</c>) and <c>foeB</c>/<c>foeA</c> spawned in reversed order (<c>Id == 2</c>, <c>Id == 3</c>). Verifies
+    /// <c>foeC</c> inherits zero stagger or threat state from <c>foeA</c>, while <c>foeA</c> and <c>foeB</c> each keep
+    /// their own stable-<see cref="ActorId"/> <see cref="ThreatState"/> and <see cref="DoingState"/>.</item>
+    /// </list>
+    /// </summary>
+    internal static void FreshWorldLoadAndThreatIdentity()
+    {
+        string sharedFolder = Directory.CreateTempSubdirectory("actions-fresh-fight-").FullName;
+        try
+        {
+            const string HerdKeyA = "gaunt@r13182-a";
+            const string HerdKeyB = "axe-beak@r13182-b";
+            const string HerdKeyC = "gaunt@r13182-c";
+
+            ActorId foeAId = ActorId.Nobody;
+            ActorId foeBId = ActorId.Nobody;
+            int foeAHpBefore = 0;
+            Vector2 spotA = default;
+            Vector2 spotB = default;
+            Vector2 spotC = default;
+
+            // --- Session 1: live overworld fight with persistent herds, stagger, UnderWay, threats, and player windup ---
+            using (ProductHarness session1 = new(sharedFolder, enterClimbHall: false))
+            {
+                session1.Call(p =>
+                {
+                    p.ProbeWildlife.SleepAll();
+                    p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+                    p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FellingAxeId);
+                    p.ProbeCombat.SetReadyFromCommand("on");
+                    p.ProbePlayer.LookTo(0d, 0d);
+                });
+                // Step a few ticks so overworld ground under player is resident.
+                for (int i = 0; i < 6; i++) session1.Update();
+
+                (spotA, spotB, spotC) = session1.Call(p =>
+                {
+                    Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                    Vector2 a = new(feet.X, feet.Z - 1.5f);
+                    Vector2 b = new(feet.X + 4.5f, feet.Z + 4.5f);
+                    Vector2 c = new(feet.X - 4.5f, feet.Z + 4.5f);
+
+                    WildlifeKind gauntKind = p.ProbeWildlife.HunterKinds.First(k => k.Id == "gaunt");
+                    WildlifeKind axeBeakKind = p.ProbeWildlife.HunterKinds.First(k => k.Id == "axe-beak");
+
+                    p.ProbeCreatures.AdmitHunter(new HerdRecord(HerdKeyA, "gaunt", a, 1), gauntKind, a, 1);
+                    p.ProbeCreatures.AdmitHunter(new HerdRecord(HerdKeyB, "axe-beak", b, 1), axeBeakKind, b, 1);
+                    return (a, b, c);
+                });
+                for (int i = 0; i < 3; i++) session1.Update();
+
+                (foeAId, foeBId, foeAHpBefore) = session1.Call(p =>
+                {
+                    Creature? foundA = null;
+                    Creature? foundB = null;
+                    foreach (ActorId who in p.ProbeActors.Roster.Awake)
+                    {
+                        if (who == p.ProbeActors.Player) continue;
+                        if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor) && actor.TryGet(out Creature? c))
+                        {
+                            if (c.Hunter.Record.Key == HerdKeyA) foundA = c;
+                            else if (c.Hunter.Record.Key == HerdKeyB) foundB = c;
+                        }
+                    }
+
+                    Check.That(foundA is not null && foundB is not null, "both persistent overworld foes woke in Session 1 Roster (#13182 R13182-1)");
+                    Creature liveA = foundA!;
+                    Creature liveB = foundB!;
+                    Check.Equal(1, liveA.Id, "Session 1 spawned foeA first as session-local Id 1 (#13182 R13182-2)");
+                    Check.Equal(2, liveB.Id, "Session 1 spawned foeB second as session-local Id 2 (#13182 R13182-2)");
+
+                    // Place foeA right in front of the player (1.5 m along -Z) so the resumed player swing lands after reload.
+                    float groundA = (float)p.ProbeTerrain.GroundAt(spotA.X, spotA.Y);
+                    liveA.Position = spotA;
+                    p.ProbeActors.Roster.Walk(liveA.Who, new Vector3(spotA.X, groundA, spotA.Y), 0f);
+
+                    // Stagger foeA on its live Roster Doing.
+                    if (p.ProbeActors.Roster.TryGet(liveA.Who, out Rusty.Engine.Entities.Actor? actorA))
+                    {
+                        if (!actorA.TryGet(out Doing? doingA)) actorA.Add(doingA = new Doing());
+                        doingA.State = new DoingState { Is = DoingIs.Stagger, Into = 0.08f, Lasts = 0.85f, SinceFlinch = 0.08f, Count = 1u };
+                    }
+
+                    // Give foeB both non-default DoingState (SinceFlinch/Count) and an active Strikes recovery UnderWay entry.
+                    if (p.ProbeActors.Roster.TryGet(liveB.Who, out Rusty.Engine.Entities.Actor? actorB))
+                    {
+                        if (!actorB.TryGet(out Doing? doingB)) actorB.Add(doingB = new Doing());
+                        doingB.State = new DoingState { Is = DoingIs.Free, SinceFlinch = 0.25f, Count = 4u };
+                        StrikesState liveStrikes = p.ProbeCombat.Fighting.LiveStrikes!.Save();
+                        List<UnderWayState> withFoeB =
+                        [
+                            .. liveStrikes.UnderWay,
+                            new UnderWayState(liveB.Who)
+                            {
+                                Attack = WeaponCatalog.BladeId,
+                                Deed = Math.Max(10UL, liveStrikes.NextDeed),
+                                Is = DoingIs.Recovery,
+                                IsOver = true,
+                                Loosed = true,
+                                Times = new BlowTimes(0.18f, 0.12f, 0.60f),
+                                Into = 0.05f,
+                                Aim = -Vector3.UnitZ,
+                                IsAimed = true,
+                                Count = 4u,
+                            },
+                        ];
+                        _ = p.ProbeCombat.Fighting.LiveStrikes.Restore(
+                            new StrikesState(Math.Max(11UL, liveStrikes.NextDeed + 1UL), withFoeB, liveStrikes.Shots),
+                            (_, name) => WeaponCatalog.Find(name) is WeaponDefinition def
+                                ? new Attack(def.Id, def.ReachMetres, def.WindupSeconds, def.RecoverySeconds) { Lasts = def.ActiveSeconds }
+                                : null);
+                    }
+
+                    // Give foeA a freshly noticed Threat (SinceKnown == 0) while foeB remains unseen behind player.
+                    Vector3 pFeet = p.ProbePlayer.WorldFeetPosition;
+                    p.ProbeCombat.Fighting.NoticeThreat(liveA.Id, pFeet, -Vector3.UnitZ, new Vector3(spotA.X, groundA, spotA.Y), clearSight: true, actorId: liveA.Who);
+                    p.ProbeCombat.Fighting.NoticeThreat(liveB.Id, pFeet, -Vector3.UnitZ, new Vector3(spotB.X, pFeet.Y, spotB.Y), clearSight: false, actorId: liveB.Who);
+
+                    // Begin a live player Blade swing aimed at foeA.
+                    Check.That(p.ProbeCombat.BeginStrike(), "Session 1 live player swing started before save (#13182 R13182-1)");
+                    return (liveA.Who, liveB.Who, liveA.HealthLeft);
+                });
+
+                // Advance ~0.033 s into windup (still before strike window), then persist ActorLedger, PlayerContinuation, and CombatFighting!
+                session1.Update();
+                session1.Update();
+                Check.Equal(MeleeSwingPhase.Windup, session1.Product.ProbeCombat.Fighting.Phase,
+                    "Session 1 player swing is mid-windup at save time (#13182 R13182-1)");
+                session1.Call(p =>
+                {
+                    p.ProbeActors.Changed();
+                    Check.That(p.ProbeActors.Save(), "Session 1 saved ActorLedger (#13182 R13182-1)");
+                    Check.That(p.ProbePlayer.SaveContinuationNow(), "Session 1 saved PlayerContinuation (#13182 R13182-1)");
+                    Check.That(p.ProbeCombat.SaveFightingNow(), "Session 1 saved CombatFighting (#13182 R13182-1)");
+                });
+            }
+
+            // --- Session 2: brand-new CraftSurviveProduct, fresh Roster, reversed spawn order + unrelated replacement at Id 1 ---
+            using (ProductHarness session2 = new(sharedFolder, enterClimbHall: false))
+            {
+                ActorOrigin originA = ActorOrigin.Born(HerdKeyA, 0);
+                ActorOrigin originB = ActorOrigin.Born(HerdKeyB, 0);
+                // Right after StartWorld(), living overworld foes are away (not in Roster yet), so their combat state MUST be deferred by ActorOrigin rather than lost!
+                session2.Call(p =>
+                {
+                    p.ProbeWildlife.SleepAll();
+                    p.ProbePlayer.LookTo(0d, 0d);
+                    Check.That(p.ProbeCombat.Fighting.HasPendingRestoreFor(originA), "foeA stagger DoingState + Threat deferred by ActorOrigin until rejoin (#13182 R13182-1)");
+                    Check.That(p.ProbeCombat.Fighting.HasPendingRestoreFor(originB), "foeB DoingState + Strikes UnderWay + Threat deferred by ActorOrigin until rejoin (#13182 R13182-1)");
+                    Check.Equal(MeleeSwingPhase.Windup, p.ProbeCombat.Fighting.Phase, "player mid-windup swing restored immediately in fresh world (#13182 R13182-1)");
+
+                    // Saving again before away actors rejoin must preserve their pending ActorOrigin records without losing them.
+                    FightingSaveSnapshot intermediate = p.ProbeCombat.Fighting.SaveSnapshot();
+                    Check.That(intermediate.ActorOrigins.Any(o => o.Origin == originA) && intermediate.ActorOrigins.Any(o => o.Origin == originB),
+                        "intermediate SaveSnapshot keeps pending ActorOrigin records before actors rejoin (#13182 R13182-1)");
+                });
+
+                // Stream overworld terrain chunks around the player (Felling Axe has 0.32 s windup so 3 ticks leaves >0.23 s before strike window!).
+                for (int i = 0; i < 3; i++) session2.Update();
+
+                session2.Call(p =>
+                {
+                    // Spawn in REVERSED order with an unrelated brand-new creature FIRST (taking session-local Id 1)!
+                    WildlifeKind gauntKind = p.ProbeWildlife.HunterKinds.First(k => k.Id == "gaunt");
+                    WildlifeKind axeBeakKind = p.ProbeWildlife.HunterKinds.First(k => k.Id == "axe-beak");
+                    p.ProbeCreatures.AdmitHunter(new HerdRecord(HerdKeyC, "gaunt", spotC, 1), gauntKind, spotC, 1);
+                    p.ProbeCreatures.AdmitHunter(new HerdRecord(HerdKeyB, "axe-beak", spotB, 1), axeBeakKind, spotB, 1);
+                    p.ProbeCreatures.AdmitHunter(new HerdRecord(HerdKeyA, "gaunt", spotA, 1), gauntKind, spotA, 1);
+                });
+
+                // One update wakes all three creatures on resident ground and triggers deferred Doing -> Strikes binding!
+                session2.Update();
+
+                (Creature foeA2, Creature foeB2, Creature foeC2) = session2.Call(p =>
+                {
+                    Creature? foundA = null;
+                    Creature? foundB = null;
+                    Creature? foundC = null;
+                    foreach (ActorId who in p.ProbeActors.Roster.Awake)
+                    {
+                        if (who == p.ProbeActors.Player) continue;
+                        if (p.ProbeActors.Roster.TryGet(who, out Rusty.Engine.Entities.Actor? actor) && actor.TryGet(out Creature? c))
+                        {
+                            if (c.Hunter.Record.Key == HerdKeyA) foundA = c;
+                            else if (c.Hunter.Record.Key == HerdKeyB) foundB = c;
+                            else if (c.Hunter.Record.Key == HerdKeyC) foundC = c;
+                        }
+                    }
+
+                    Check.That(foundA is not null && foundB is not null && foundC is not null,
+                        "all three creatures woke in Session 2 fresh Roster (#13182 R13182-1/R13182-2)");
+                    Creature liveA = foundA!;
+                    Creature liveB = foundB!;
+                    Creature liveC = foundC!;
+
+                    // Verify session-local Ids actually shifted / reversed!
+                    Check.Equal(1, liveC.Id, "unrelated foeC took session-local Id 1 (foeA's old Id) (#13182 R13182-2)");
+                    Check.Equal(2, liveB.Id, "foeB took session-local Id 2 (#13182 R13182-2)");
+                    Check.Equal(3, liveA.Id, "foeA moved to session-local Id 3 while matching by ActorOrigin (#13182 R13182-2)");
+                    Check.Equal(originA, p.ProbeActors.Ledger.OriginOf(liveA.Who), "foeA carries its durable ActorOrigin (#13182 R13182-2)");
+                    Check.Equal(originB, p.ProbeActors.Ledger.OriginOf(liveB.Who), "foeB carries its durable ActorOrigin (#13182 R13182-2)");
+                    Check.That(liveC.Who != liveA.Who && liveC.Who != liveB.Who, "unrelated foeC has a distinct ActorId (#13182 R13182-2)");
+
+                    // R13182-2: unrelated foeC at Id 1 inherits ZERO stagger and ZERO saved threat from foeA!
+                    Check.That(!p.ProbeCombat.Fighting.IsCreatureStaggered(liveC.Id, liveC.Who),
+                        "unrelated replacement foeC at Id 1 inherits no stagger from foeA (#13182 R13182-2)");
+                    Check.That(p.ProbeCombat.Fighting.ThreatStateOf(liveC.Who) is not { SinceKnown: < 10f },
+                        $"unrelated replacement foeC at Id 1 inherits no seen-threat state from foeA (sinceKnown={p.ProbeCombat.Fighting.ThreatStateOf(liveC.Who)?.SinceKnown}, #13182 R13182-2)");
+
+                    // R13182-1 + R13182-2: foeA at new Id 3 kept BOTH its stagger DoingState AND its seen ThreatState!
+                    Check.That(!p.ProbeCombat.Fighting.HasPendingRestoreFor(originA), "foeA deferred restore consumed on wake (#13182 R13182-1)");
+                    Check.That(p.ProbeCombat.Fighting.IsCreatureStaggered(liveA.Id, liveA.Who),
+                        "foeA stagger DoingState survived fresh world load and Sleep->Wake (#13182 R13182-1)");
+                    Check.That(p.ProbeActors.Roster.TryGet(liveA.Who, out Rusty.Engine.Entities.Actor? actorA2)
+                        && actorA2.TryGet(out Doing? doingA2)
+                        && doingA2.Is == DoingIs.Stagger,
+                        "foeA live Roster Doing is DoingIs.Stagger after fresh-world rejoin (#13182 R13182-1)");
+                    Check.That(p.ProbeCombat.Fighting.ThreatStateOf(liveA.Who) is { SinceKnown: < 1.0f },
+                        $"foeA preserved its own seen-threat state at new Id 3 (sinceKnown={p.ProbeCombat.Fighting.ThreatStateOf(liveA.Who)?.SinceKnown}, #13182 R13182-2)");
+
+                    // R13182-1 + R13182-2: foeB preserved Doing-before-Strikes (Count/SinceFlinch + DoingIs.Recovery) AND unseen ThreatState!
+                    Check.That(!p.ProbeCombat.Fighting.HasPendingRestoreFor(originB), "foeB deferred Doing+Strikes restore consumed on wake (#13182 R13182-1)");
+                    Check.That(p.ProbeActors.Roster.TryGet(liveB.Who, out Rusty.Engine.Entities.Actor? actorB2)
+                        && actorB2.TryGet(out Doing? doingB2)
+                        && doingB2.Is == DoingIs.Recovery
+                        && doingB2.State.Count == 4u
+                        && doingB2.State.SinceFlinch < 1.0f,
+                        "foeB restored DoingState (Count=4, SinceFlinch) before Strikes UnderWay Recovery on fresh-world wake (#13182 R13182-1)");
+                    Check.That(p.ProbeCombat.Fighting.ThreatStateOf(liveB.Who) is { SinceKnown: > 100f },
+                        $"foeB kept its own unseen threat state (sinceKnown={p.ProbeCombat.Fighting.ThreatStateOf(liveB.Who)?.SinceKnown}, #13182 R13182-2)");
+
+                    // Position foeA right in front of the player at spotA so the resumed player swing lands cleanly.
+                    float groundA = (float)p.ProbeTerrain.GroundAt(spotA.X, spotA.Y);
+                    liveA.Position = spotA;
+                    p.ProbeActors.Roster.Walk(liveA.Who, new Vector3(spotA.X, groundA, spotA.Y), 0f);
+                    return (liveA, liveB, liveC);
+                });
+
+                // Step forward -> the resumed mid-windup Felling Axe blow lands on foeA and finishes recovery in the rebuilt world!
+                for (int i = 0; i < 70; i++) session2.Update();
+                Check.That(foeA2.HealthLeft < foeAHpBefore,
+                    $"resumed player blow in fresh rebuilt world wounded foeA ({foeAHpBefore} -> {foeA2.HealthLeft}, #13182 R13182-1)");
+                Check.Equal(MeleeSwingPhase.Idle, session2.Product.ProbeCombat.Fighting.Phase,
+                    "resumed player swing completed cleanly to Idle (#13182 R13182-1)");
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(sharedFolder, recursive: true); } catch { }
+        }
+    }
 }

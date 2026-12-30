@@ -261,10 +261,19 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private readonly Pressure playerPressure = new(PlayerPressureValues);
     private readonly MeleeCircle meleeCircle;
     private readonly Dictionary<int, Doing> creatureDoings = [];
-    private readonly Dictionary<int, Threat> creatureThreats = [];
+    private readonly Dictionary<ActorId, Doing> unboundActorDoings = [];
+    private readonly Dictionary<ActorId, Threat> actorThreats = [];
+    private readonly Dictionary<int, Threat> standaloneThreats = [];
+    private readonly Dictionary<ActorId, DoingState> pendingActorDoings = [];
+    private readonly Dictionary<ActorId, List<UnderWayState>> pendingActorUnderWay = [];
+    private readonly Dictionary<ActorOrigin, DoingState> pendingOriginDoings = [];
+    private readonly Dictionary<ActorOrigin, List<UnderWayState>> pendingOriginUnderWay = [];
+    private readonly Dictionary<ActorOrigin, ThreatState> pendingOriginThreats = [];
     private readonly Dictionary<ActorId, LiveBlowPlan> pendingStrikePlans = [];
     private readonly Dictionary<ActorId, LiveBlastPlan> pendingBlastPlans = [];
     private readonly List<Coming> comingBuffer = [];
+    private readonly List<ActorId> pendingActorKeysBuffer = [];
+    private ulong pendingStrikesNextDeed;
 
     private Barriers? boundBarriers;
     private Strikes? strikes;
@@ -565,7 +574,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     internal void Landed() => hitAnyThisSwing = true;
 
     /// <summary>Cancels any active swing, reel, or guard (on room switch, restart, or weapon force-equip).</summary>
-    internal void Reset()
+    internal void Reset(bool clearTrackedActors = false)
     {
         if (playerId is ActorId pid)
         {
@@ -595,16 +604,205 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         hitAnyThisSwing = false;
         activeSwingWeapon = equipped;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
+        if (clearTrackedActors)
+        {
+            ClearTrackedActors();
+        }
+    }
+
+    private void ClearTrackedActors()
+    {
+        creatureDoings.Clear();
+        unboundActorDoings.Clear();
+        foreach (Threat old in actorThreats.Values)
+            playerPressure.Drops(old);
+        actorThreats.Clear();
+        foreach (Threat old in standaloneThreats.Values)
+            playerPressure.Drops(old);
+        standaloneThreats.Clear();
+        pendingActorDoings.Clear();
+        pendingActorUnderWay.Clear();
+        pendingOriginDoings.Clear();
+        pendingOriginUnderWay.Clear();
+        pendingOriginThreats.Clear();
+        pendingStrikesNextDeed = 0UL;
+    }
+
+    /// <summary>Returns the saved/live <see cref="ThreatState"/> tracked for stable actor <paramref name="who"/>, or null if none.</summary>
+    internal ThreatState? ThreatStateOf(ActorId who)
+    {
+        if (who == ActorId.Nobody) return null;
+        BindPendingThreatForActor(who);
+        return actorThreats.TryGetValue(who, out Threat? threat) ? threat.State : null;
+    }
+
+    /// <summary>True when <paramref name="who"/> (or its <see cref="ActorOrigin"/>) still has deferred combat state waiting to bind on <see cref="Roster"/> (#13182 R13182-1).</summary>
+    internal bool HasPendingRestoreFor(ActorId who)
+    {
+        if (who == ActorId.Nobody) return false;
+        if (pendingActorDoings.ContainsKey(who) || pendingActorUnderWay.ContainsKey(who))
+            return true;
+        if (ledger is not null && ledger.Knows(who))
+            return HasPendingRestoreFor(ledger.OriginOf(who));
+        return false;
+    }
+
+    /// <summary>True when durable <paramref name="origin"/> still has deferred combat state waiting for that actor to spawn/rejoin (#13182 R13182-1).</summary>
+    internal bool HasPendingRestoreFor(ActorOrigin origin) =>
+        pendingOriginDoings.ContainsKey(origin)
+        || pendingOriginUnderWay.ContainsKey(origin)
+        || pendingOriginThreats.ContainsKey(origin);
+
+    private bool HasAnyPendingRestore =>
+        pendingActorDoings.Count > 0
+        || pendingActorUnderWay.Count > 0
+        || pendingOriginDoings.Count > 0
+        || pendingOriginUnderWay.Count > 0
+        || pendingOriginThreats.Count > 0;
+
+    private void BindPendingThreatForActor(ActorId who)
+    {
+        if (who == ActorId.Nobody || pendingOriginThreats.Count == 0 || ledger is null || !ledger.Knows(who))
+            return;
+        ActorOrigin origin = ledger.OriginOf(who);
+        if (!pendingOriginThreats.Remove(origin, out ThreatState savedThreat))
+            return;
+        if (ledger.FateOf(who) != Fate.Alive)
+            return;
+        Threat threat = ActorThreatFor(who);
+        threat.State = savedThreat;
+    }
+
+    /// <summary>
+    /// Applies any deferred <see cref="DoingState"/>, <see cref="UnderWayState"/>, and <see cref="ThreatState"/> for
+    /// <paramref name="who"/> once it is awake on the <see cref="Roster"/>, strictly preserving the Rusty Worlds
+    /// <c>Doing</c>-before-<c>Strikes</c> restore order (#13182 R13182-1/R13182-2).
+    /// </summary>
+    internal bool BindRestoredActor(ActorId who)
+    {
+        if (who == ActorId.Nobody || !HasAnyPendingRestore) return false;
+
+        ActorOrigin? origin = ledger is not null && ledger.Knows(who) ? ledger.OriginOf(who) : null;
+        if (ledger is not null && (!ledger.Knows(who) || ledger.FateOf(who) != Fate.Alive))
+        {
+            pendingActorDoings.Remove(who);
+            pendingActorUnderWay.Remove(who);
+            if (origin is not null)
+            {
+                pendingOriginDoings.Remove(origin);
+                pendingOriginUnderWay.Remove(origin);
+                pendingOriginThreats.Remove(origin);
+            }
+            return false;
+        }
+
+        bool applied = false;
+        if (origin is not null && pendingOriginThreats.Remove(origin, out ThreatState savedThreat))
+        {
+            Threat threat = ActorThreatFor(who);
+            threat.State = savedThreat;
+            applied = true;
+        }
+
+        bool hasDoing = pendingActorDoings.ContainsKey(who) || (origin is not null && pendingOriginDoings.ContainsKey(origin));
+        bool hasUnderWay = pendingActorUnderWay.ContainsKey(who) || (origin is not null && pendingOriginUnderWay.ContainsKey(origin));
+        if (!hasDoing && !hasUnderWay)
+            return applied;
+
+        EnsureStrikesBound();
+        Roster? liveRoster = getRoster?.Invoke();
+        // Wait until the actor is genuinely Awake on Roster (not merely queued to Sleep after Actors.Call)
+        // so Strikes.DropSlept never wipes restored Doing/UnderWay before the actor's first awake tick (#13182 R13182-1).
+        if (liveRoster is null
+            || !liveRoster.TryGet(who, out Actor? actor)
+            || actor is null
+            || liveRoster.PresenceOf(who) != Presence.Awake)
+            return applied;
+
+        DoingState? pendingDoing = null;
+        if (origin is not null && pendingOriginDoings.Remove(origin, out DoingState originDoing))
+            pendingDoing = originDoing;
+        if (pendingActorDoings.Remove(who, out DoingState idDoing))
+            pendingDoing ??= idDoing;
+
+        if (pendingDoing is DoingState savedDoing)
+        {
+            if (!actor.TryGet(out Doing? actorDoing))
+                actor.Add(actorDoing = new Doing());
+            actorDoing.State = savedDoing;
+            applied = true;
+        }
+
+        List<UnderWayState>? entries = null;
+        if (origin is not null && pendingOriginUnderWay.Remove(origin, out List<UnderWayState>? originEntries))
+        {
+            entries = new List<UnderWayState>(originEntries.Count);
+            for (int i = 0; i < originEntries.Count; i++)
+                entries.Add(originEntries[i] with { Who = who });
+        }
+        if (pendingActorUnderWay.Remove(who, out List<UnderWayState>? idEntries))
+        {
+            entries ??= [];
+            entries.AddRange(idEntries);
+        }
+
+        if (strikes is not null && entries is { Count: > 0 })
+        {
+            StrikesState current = strikes.Save();
+            List<UnderWayState> merged = new(current.UnderWay.Count + entries.Count);
+            for (int i = 0; i < current.UnderWay.Count; i++)
+            {
+                if (current.UnderWay[i].Who != who)
+                    merged.Add(current.UnderWay[i]);
+            }
+            merged.AddRange(entries);
+            ulong nextDeed = Math.Max(current.NextDeed, pendingStrikesNextDeed);
+            _ = strikes.Restore(new StrikesState(nextDeed, merged, current.Shots), ResolveAttackForRestore);
+            applied = true;
+        }
+
+        if (pendingActorUnderWay.Count == 0 && pendingOriginUnderWay.Count == 0)
+            pendingStrikesNextDeed = 0UL;
+
+        return applied;
+    }
+
+    /// <summary>Binds any deferred restored actors that have joined or woken on the live <see cref="Roster"/> (#13182 R13182-1).</summary>
+    internal void BindPendingActors()
+    {
+        if (!HasAnyPendingRestore)
+            return;
+        pendingActorKeysBuffer.Clear();
+        if (getRoster?.Invoke() is Roster liveRoster)
+        {
+            foreach (ActorId who in liveRoster.Awake)
+                pendingActorKeysBuffer.Add(who);
+        }
+        foreach (ActorId who in pendingActorDoings.Keys)
+        {
+            if (!pendingActorKeysBuffer.Contains(who))
+                pendingActorKeysBuffer.Add(who);
+        }
+        foreach (ActorId who in pendingActorUnderWay.Keys)
+        {
+            if (!pendingActorKeysBuffer.Contains(who))
+                pendingActorKeysBuffer.Add(who);
+        }
+        for (int i = 0; i < pendingActorKeysBuffer.Count; i++)
+            _ = BindRestoredActor(pendingActorKeysBuffer[i]);
     }
 
     /// <summary>
     /// Captures all active combat state (<see cref="Strikes.Save"/>, <see cref="Blasts.Save"/>, placed charges,
-    /// player &amp; active roster actor <see cref="Doing.State"/>, <see cref="Guard.State"/>, and <see cref="Pressure"/>)
-    /// into a <see cref="FightingSaveSnapshot"/> for <see cref="World.SaveManifest.CombatFighting"/> (#13157, #13181, #13182).
+    /// player &amp; active roster actor <see cref="Doing.State"/>, <see cref="Guard.State"/>, and stable <see cref="ActorId"/>-keyed
+    /// <see cref="Pressure"/> threats) into a <see cref="FightingSaveSnapshot"/> for <see cref="World.SaveManifest.CombatFighting"/>
+    /// (#13157, #13181, #13182).
     /// </summary>
     internal FightingSaveSnapshot SaveSnapshot()
     {
         EnsureStrikesBound();
+        BindPendingActors();
+
         StrikesState strikesState = strikes?.Save() ?? new StrikesState(1UL, [], []);
         LitState[] litCharges = blasts?.Save() ?? [];
         ulong nextPlacedOrdinal = 0UL;
@@ -613,38 +811,108 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             : [];
 
         List<SavedActorDoing> actorDoings = [];
+        HashSet<ActorId> savedDoingActors = [];
         if (getRoster?.Invoke() is Roster liveRoster)
         {
-            foreach (ActorId who in liveRoster.Awake)
+            foreach (ActorId who in liveRoster.Here)
             {
                 if (who == playerId) continue;
                 if (liveRoster.TryGet(who, out Actor? actor) && actor.TryGet(out Doing? actorDoing))
                 {
                     DoingState state = actorDoing.State;
                     if (!IsDefaultDoing(in state))
+                    {
                         actorDoings.Add(new SavedActorDoing(who, state));
+                        savedDoingActors.Add(who);
+                    }
                 }
             }
-            actorDoings.Sort(static (a, b) => a.Who.Value.CompareTo(b.Who.Value));
+        }
+        foreach (KeyValuePair<ActorId, DoingState> kv in pendingActorDoings)
+        {
+            if (savedDoingActors.Contains(kv.Key)) continue;
+            if (ledger is not null && (!ledger.Knows(kv.Key) || ledger.FateOf(kv.Key) != Fate.Alive)) continue;
+            DoingState pendingState = kv.Value;
+            if (!IsDefaultDoing(in pendingState))
+            {
+                actorDoings.Add(new SavedActorDoing(kv.Key, pendingState));
+                savedDoingActors.Add(kv.Key);
+            }
         }
 
         PressureState? strikesPressure = strikes is not null && playerId is ActorId pid
             ? strikes.KeepsPressure(pid)
             : null;
 
-        List<SavedCreatureThreat> threats = new(creatureThreats.Count);
-        foreach (KeyValuePair<int, Threat> kv in creatureThreats)
-            threats.Add(new SavedCreatureThreat(kv.Key, kv.Value.State));
-        threats.Sort(static (a, b) => a.CreatureId.CompareTo(b.CreatureId));
-
-        List<SavedCreatureDoing> standalones = [];
-        foreach (KeyValuePair<int, Doing> kv in creatureDoings)
+        List<ThreatOf> savedThreats = new(actorThreats.Count);
+        foreach (KeyValuePair<ActorId, Threat> kv in actorThreats)
         {
-            DoingState state = kv.Value.State;
-            if (!IsDefaultDoing(in state))
-                standalones.Add(new SavedCreatureDoing(kv.Key, state));
+            if (kv.Key == ActorId.Nobody) continue;
+            if (ledger is not null && (!ledger.Knows(kv.Key) || ledger.FateOf(kv.Key) != Fate.Alive)) continue;
+            savedThreats.Add(new ThreatOf(kv.Key, kv.Value.State));
         }
-        standalones.Sort(static (a, b) => a.CreatureId.CompareTo(b.CreatureId));
+
+        List<UnderWayState> combinedUnderWay = [.. strikesState.UnderWay];
+        if (pendingActorUnderWay.Count > 0)
+        {
+            HashSet<ActorId> liveUnderWayActors = [.. strikesState.UnderWay.Select(static u => u.Who)];
+            foreach (KeyValuePair<ActorId, List<UnderWayState>> kv in pendingActorUnderWay)
+            {
+                if (liveUnderWayActors.Contains(kv.Key)) continue;
+                if (ledger is not null && (!ledger.Knows(kv.Key) || ledger.FateOf(kv.Key) != Fate.Alive)) continue;
+                combinedUnderWay.AddRange(kv.Value);
+            }
+        }
+
+        List<SavedActorOrigin> actorOrigins = CollectActorOrigins(
+            new StrikesState(strikesState.NextDeed, combinedUnderWay, strikesState.Shots),
+            litCharges,
+            actorDoings,
+            savedThreats,
+            strikesPressure,
+            activeSwingTarget);
+
+        // Preserve any still-pending origin-keyed records if saving again before those actors rejoin the Roster.
+        if (pendingOriginDoings.Count > 0 || pendingOriginUnderWay.Count > 0 || pendingOriginThreats.Count > 0)
+        {
+            ulong nextPlaceholder = 1_000_000UL;
+            for (int i = 0; i < actorOrigins.Count; i++)
+                nextPlaceholder = Math.Max(nextPlaceholder, actorOrigins[i].Who.Value + 1UL);
+            Dictionary<ActorOrigin, ActorId> placeholderIds = [];
+            foreach (ActorOrigin origin in pendingOriginDoings.Keys
+                .Concat(pendingOriginUnderWay.Keys)
+                .Concat(pendingOriginThreats.Keys))
+            {
+                if (!placeholderIds.ContainsKey(origin))
+                {
+                    ActorId assigned = new(nextPlaceholder++);
+                    placeholderIds[origin] = assigned;
+                    actorOrigins.Add(new SavedActorOrigin(assigned, origin));
+                }
+            }
+            foreach (KeyValuePair<ActorOrigin, DoingState> kv in pendingOriginDoings)
+            {
+                DoingState pendingState = kv.Value;
+                if (!IsDefaultDoing(in pendingState))
+                    actorDoings.Add(new SavedActorDoing(placeholderIds[kv.Key], pendingState));
+            }
+            foreach (KeyValuePair<ActorOrigin, List<UnderWayState>> kv in pendingOriginUnderWay)
+            {
+                ActorId assigned = placeholderIds[kv.Key];
+                for (int i = 0; i < kv.Value.Count; i++)
+                    combinedUnderWay.Add(kv.Value[i] with { Who = assigned });
+            }
+            foreach (KeyValuePair<ActorOrigin, ThreatState> kv in pendingOriginThreats)
+                savedThreats.Add(new ThreatOf(placeholderIds[kv.Key], kv.Value));
+        }
+
+        strikesState = new StrikesState(
+            Math.Max(strikesState.NextDeed, pendingStrikesNextDeed),
+            combinedUnderWay,
+            strikesState.Shots);
+        actorDoings.Sort(static (a, b) => a.Who.Value.CompareTo(b.Who.Value));
+        savedThreats.Sort(static (a, b) => a.Who.Value.CompareTo(b.Who.Value));
+        actorOrigins.Sort(static (a, b) => a.Who.Value.CompareTo(b.Who.Value));
 
         return new FightingSaveSnapshot(
             Strikes: strikesState,
@@ -666,17 +934,79 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             ActorDoings: actorDoings,
             StrikesPlayerPressure: strikesPressure,
             PlayerPressureLeft: MathF.Max(0f, playerPressure.Left),
-            CreatureThreats: threats,
-            CreatureDoings: standalones);
+            ActorThreats: savedThreats,
+            ActorOrigins: actorOrigins);
+    }
+
+    private List<SavedActorOrigin> CollectActorOrigins(
+        StrikesState strikesState,
+        IReadOnlyList<LitState> litCharges,
+        IReadOnlyList<SavedActorDoing> actorDoings,
+        IReadOnlyList<ThreatOf> savedThreats,
+        PressureState? strikesPressure,
+        ActorId? swingTarget)
+    {
+        if (ledger is null) return [];
+        HashSet<ActorId> ids = [];
+        void AddIfKnown(ActorId? maybeId)
+        {
+            if (maybeId is ActorId id && id != ActorId.Nobody && ledger.Knows(id))
+                ids.Add(id);
+        }
+
+        AddIfKnown(swingTarget);
+        for (int i = 0; i < actorDoings.Count; i++) AddIfKnown(actorDoings[i].Who);
+        for (int i = 0; i < savedThreats.Count; i++) AddIfKnown(savedThreats[i].Who);
+        if (strikesPressure is PressureState sp)
+        {
+            for (int i = 0; i < sp.Threats.Count; i++) AddIfKnown(sp.Threats[i].Who);
+        }
+        for (int i = 0; i < litCharges.Count; i++)
+        {
+            AddIfKnown(litCharges[i].By);
+            AddIfKnown(litCharges[i].Holder);
+        }
+        for (int i = 0; i < strikesState.UnderWay.Count; i++)
+        {
+            UnderWayState u = strikesState.UnderWay[i];
+            AddIfKnown(u.Who);
+            AddIfKnown(u.At);
+            if (u.Struck is not null)
+                for (int j = 0; j < u.Struck.Count; j++) AddIfKnown(u.Struck[j]);
+            AddIfKnown(u.Making?.At);
+            AddIfKnown(u.Ready?.At);
+            if (u.Up is UpheldState up)
+            {
+                AddIfKnown(up.At);
+                for (int j = 0; j < up.Met.Count; j++) AddIfKnown(up.Met[j].Who);
+                for (int j = 0; j < up.Spared.Count; j++) AddIfKnown(up.Spared[j]);
+            }
+            if (u.Lunge?.Waiting is IReadOnlyList<ActorId> waiting)
+                for (int j = 0; j < waiting.Count; j++) AddIfKnown(waiting[j]);
+        }
+        for (int i = 0; i < strikesState.Shots.Count; i++)
+        {
+            AddIfKnown(strikesState.Shots[i].By);
+            AddIfKnown(strikesState.Shots[i].Whom);
+        }
+
+        List<SavedActorOrigin> origins = new(ids.Count);
+        foreach (ActorId id in ids)
+            origins.Add(new SavedActorOrigin(id, ledger.OriginOf(id)));
+        origins.Sort(static (a, b) => a.Who.Value.CompareTo(b.Who.Value));
+        return origins;
     }
 
     /// <summary>
     /// Restores active combat state in the documented Rusty Worlds <c>v0.1.107-dev</c>/<c>v0.1.108-dev</c> order:
     /// actor <see cref="Doing.State"/> &amp; <see cref="Guard.State"/> -&gt; actor-aware <see cref="Strikes.Restore(StrikesState, Func{ActorId, string, Attack?})"/>
     /// -&gt; <see cref="Pressure"/> / <see cref="Strikes.Restores"/> -&gt; placed charges &amp; <see cref="Blasts.Restore"/>.
+    /// Living actors not yet present/awake on the <see cref="Roster"/> (such as overworld foes during a fresh world load)
+    /// have their <see cref="DoingState"/> and <see cref="UnderWayState"/> deferred by stable <see cref="ActorId"/> until
+    /// they rejoin and wake, strictly preserving <c>Doing</c>-before-<c>Strikes</c> order (#13157, #13181, #13182 R13182-1/R13182-2).
     /// When <paramref name="playerKeysReleased"/> is true, releases held cast/heavy-blow/guard keys cleanly via
     /// <see cref="Strikes.LetsGo"/>, <see cref="Strikes.PutsAway"/>, <see cref="Strikes.Drops"/>, and <see cref="Guard.Release"/>
-    /// without cancelling recovery (#13157, #13181, #13182).
+    /// without cancelling ordinary swings or recovery.
     /// </summary>
     internal FightingRestoreReceipt RestoreSnapshot(FightingSaveSnapshot saved, bool playerKeysReleased = true)
     {
@@ -687,6 +1017,33 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         pendingBlastPlans.Clear();
         pendingPlayerKnockbackImpulse = Vector3.Zero;
         struckActorsThisSwing = 0;
+        pendingActorDoings.Clear();
+        pendingActorUnderWay.Clear();
+        pendingOriginDoings.Clear();
+        pendingOriginUnderWay.Clear();
+        pendingOriginThreats.Clear();
+        pendingStrikesNextDeed = 0UL;
+        creatureDoings.Clear();
+
+        // Map saved ActorIds -> saved ActorOrigins, and match against actors ALREADY present on the live Ledger/Roster
+        // without calling Ledger.Know() on unregistered overworld herds (#13182 R13182-1/R13182-2).
+        Dictionary<ActorId, ActorOrigin> savedOrigins = [];
+        for (int i = 0; i < saved.ActorOrigins.Count; i++)
+            savedOrigins[saved.ActorOrigins[i].Who] = saved.ActorOrigins[i].Origin;
+        Dictionary<ActorId, ActorId> idMap = BuildExistingActorIdMap(saved.ActorOrigins);
+        ActorId MapId(ActorId raw) => idMap.TryGetValue(raw, out ActorId mapped) ? mapped : raw;
+        ActorId? MapNullableId(ActorId? raw) => raw is ActorId id ? MapId(id) : null;
+
+        bool IsKnownDead(ActorId rawId, out ActorId liveId, out ActorOrigin? origin)
+        {
+            savedOrigins.TryGetValue(rawId, out origin);
+            if (idMap.TryGetValue(rawId, out liveId))
+                return ledger is not null && (!ledger.Knows(liveId) || ledger.FateOf(liveId) != Fate.Alive);
+            liveId = rawId;
+            if (origin is not null && origin.Kind != OriginKind.Made)
+                return false; // Persistent world/herd origin not yet registered in Ledger — alive until proven dead on spawn.
+            return ledger is not null && (!ledger.Knows(rawId) || ledger.FateOf(rawId) != Fate.Alive);
+        }
 
         activeSwingWeapon = ResolveWeaponOrNull(saved.ActiveSwingWeaponId) ?? equipped;
         activeSwingAim = saved.ActiveSwingAim.LengthSquared() > 1e-6f
@@ -694,7 +1051,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             : -Vector3.UnitZ;
         activeSwingIsThrow = saved.ActiveSwingIsThrow;
         activeThrowSpeed = saved.ActiveThrowSpeed > 0f ? saved.ActiveThrowSpeed : 11.5f;
-        activeSwingTarget = saved.ActiveSwingTarget;
+        activeSwingTarget = MapNullableId(saved.ActiveSwingTarget);
         activeSwingReachOverride = saved.ActiveSwingReachOverride;
         swingCount = Math.Max(0, saved.SwingCount);
         hitAnyThisSwing = saved.HitAnyThisSwing;
@@ -703,6 +1060,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         guardPressed = !playerKeysReleased && saved.PlayerGuard.Held;
 
         // 1. Restore actor Doing states BEFORE Strikes.Restore (v0.1.107-dev contract).
+        // Living actors not yet awake on the Roster (fresh world load) defer by durable ActorOrigin until wake (#13182 R13182-1).
         bool playerHasStandaloneBlow = !saved.StrikesOwnsActiveSwing
             && (saved.PlayerDoing.Blow.HasValue || saved.PlayerDoing.Left.HasValue || saved.PlayerDoing.None.HasValue);
         if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor))
@@ -725,49 +1083,138 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             standaloneDoing.State = saved.PlayerDoing;
         }
 
+        Roster? liveRosterNow = getRoster?.Invoke();
         for (int i = 0; i < saved.ActorDoings.Count; i++)
         {
             SavedActorDoing entry = saved.ActorDoings[i];
-            if (TryGetRosterActor(entry.Who, out Actor? actor))
+            if (entry.Who == ActorId.Nobody) continue;
+            if (IsKnownDead(entry.Who, out ActorId liveWho, out ActorOrigin? origin)) continue;
+            if (liveWho == playerId) continue;
+
+            if (liveRosterNow is not null
+                && liveRosterNow.TryGet(liveWho, out Actor? actor)
+                && liveRosterNow.PresenceOf(liveWho) == Presence.Awake)
             {
                 if (!actor.TryGet(out Doing? actorDoing))
                     actor.Add(actorDoing = new Doing());
                 actorDoing.State = entry.Doing;
             }
+            else if (origin is not null && origin.Kind != OriginKind.Made)
+            {
+                pendingOriginDoings[origin] = entry.Doing;
+            }
+            else if (ledger is null || (ledger.Knows(liveWho) && ledger.FateOf(liveWho) == Fate.Alive))
+            {
+                pendingActorDoings[liveWho] = entry.Doing;
+            }
         }
 
-        creatureDoings.Clear();
-        for (int i = 0; i < saved.CreatureDoings.Count; i++)
+        // 2. Restore Strikes via actor-aware overload.
+        // Living actors not yet awake on the Roster defer resolvable UnderWay entries by ActorOrigin until wake
+        // (preserving Doing-before-Strikes order), while unknown attacks or dead/unknown actors still pass through to report drops.
+        IReadOnlyList<string> droppedAttacks = [];
+        if (strikes is not null)
         {
-            SavedCreatureDoing entry = saved.CreatureDoings[i];
-            Doing restoredDoing = new() { State = entry.Doing };
-            creatureDoings[entry.CreatureId] = restoredDoing;
+            List<UnderWayState> immediateUnderWay = new(saved.Strikes.UnderWay.Count);
+            for (int i = 0; i < saved.Strikes.UnderWay.Count; i++)
+            {
+                UnderWayState rawOne = saved.Strikes.UnderWay[i];
+                bool dead = IsKnownDead(rawOne.Who, out ActorId liveWho, out ActorOrigin? origin);
+                UnderWayState one = RemapUnderWay(rawOne, MapId, MapNullableId);
+                bool awakeNow = liveRosterNow is not null
+                    && liveRosterNow.TryGet(one.Who, out _)
+                    && liveRosterNow.PresenceOf(one.Who) == Presence.Awake;
+                bool deferByOrigin = !awakeNow
+                    && !dead
+                    && one.Who != playerId
+                    && origin is not null
+                    && origin.Kind != OriginKind.Made
+                    && CanResolveUnderWayAttacks(one);
+                bool deferById = !awakeNow
+                    && !dead
+                    && !deferByOrigin
+                    && one.Who != playerId
+                    && ledger is not null
+                    && ledger.Knows(one.Who)
+                    && ledger.FateOf(one.Who) == Fate.Alive
+                    && CanResolveUnderWayAttacks(one);
+                if (deferByOrigin)
+                {
+                    if (!pendingOriginUnderWay.TryGetValue(origin!, out List<UnderWayState>? list))
+                        pendingOriginUnderWay[origin!] = list = [];
+                    list.Add(one);
+                    pendingStrikesNextDeed = Math.Max(pendingStrikesNextDeed, saved.Strikes.NextDeed);
+                    continue;
+                }
+                if (deferById)
+                {
+                    if (!pendingActorUnderWay.TryGetValue(one.Who, out List<UnderWayState>? list))
+                        pendingActorUnderWay[one.Who] = list = [];
+                    list.Add(one);
+                    pendingStrikesNextDeed = Math.Max(pendingStrikesNextDeed, saved.Strikes.NextDeed);
+                    continue;
+                }
+                immediateUnderWay.Add(one);
+            }
+
+            List<ShotState> remappedShots = new(saved.Strikes.Shots.Count);
+            for (int i = 0; i < saved.Strikes.Shots.Count; i++)
+            {
+                ShotState s = saved.Strikes.Shots[i];
+                remappedShots.Add(s with { By = MapId(s.By), Whom = MapNullableId(s.Whom) });
+            }
+
+            StrikesState immediateStrikes = new(saved.Strikes.NextDeed, immediateUnderWay, remappedShots);
+            droppedAttacks = strikes.Restore(immediateStrikes, ResolveAttackForRestore);
         }
 
-        // 2. Restore Strikes via actor-aware overload (unknown names or absent/dead actors are dropped cleanly).
-        IReadOnlyList<string> droppedAttacks = strikes is not null
-            ? strikes.Restore(saved.Strikes, ResolveAttackForRestore)
-            : [];
-
-        // 3. Restore Pressure (standalone playerPressure + Strikes.Restores where used).
+        // 3. Restore Pressure by durable ActorOrigin / stable ActorId (never session-local spawn numbers, #13182 R13182-2).
         playerPressure.Left = MathF.Max(0f, saved.PlayerPressureLeft);
-        foreach (Threat oldThreat in creatureThreats.Values)
+        foreach (Threat oldThreat in actorThreats.Values)
             playerPressure.Drops(oldThreat);
-        creatureThreats.Clear();
-        for (int i = 0; i < saved.CreatureThreats.Count; i++)
+        actorThreats.Clear();
+        foreach (Threat oldThreat in standaloneThreats.Values)
+            playerPressure.Drops(oldThreat);
+        standaloneThreats.Clear();
+        for (int i = 0; i < saved.ActorThreats.Count; i++)
         {
-            SavedCreatureThreat entry = saved.CreatureThreats[i];
-            Threat threat = playerPressure.Adds();
-            threat.State = entry.State;
-            creatureThreats[entry.CreatureId] = threat;
+            ThreatOf entry = saved.ActorThreats[i];
+            if (entry.Who == ActorId.Nobody) continue;
+            if (IsKnownDead(entry.Who, out ActorId liveWho, out ActorOrigin? origin)) continue;
+
+            if (liveRosterNow is not null && liveRosterNow.TryGet(liveWho, out _))
+            {
+                Threat threat = playerPressure.Adds();
+                threat.State = entry.State;
+                actorThreats[liveWho] = threat;
+            }
+            else if (origin is not null && origin.Kind != OriginKind.Made)
+            {
+                pendingOriginThreats[origin] = entry.State;
+            }
+            else if (ledger is null || (ledger.Knows(liveWho) && ledger.FateOf(liveWho) == Fate.Alive))
+            {
+                Threat threat = playerPressure.Adds();
+                threat.State = entry.State;
+                actorThreats[liveWho] = threat;
+            }
         }
         if (strikes is not null && saved.StrikesPlayerPressure is PressureState sp && playerId is ActorId pressurePid)
-            strikes.Restores(pressurePid, sp);
+        {
+            List<ThreatOf> remappedThreats = [.. sp.Threats.Select(t => new ThreatOf(MapId(t.Who), t.State))];
+            strikes.Restores(pressurePid, new PressureState(sp.Left, remappedThreats));
+        }
 
         // 4. Restore placed powder charges (so LitState.Thing references resolve) and burning Blasts fuses.
         LiveBlastsSink?.RestorePlacedCharges(saved.PlacedCharges, saved.NextPlacedChargeOrdinal);
+        List<LitState> remappedLit = new(saved.LitCharges.Count);
+        for (int i = 0; i < saved.LitCharges.Count; i++)
+        {
+            LitState lit = saved.LitCharges[i];
+            remappedLit.Add(lit with { By = MapNullableId(lit.By), Holder = MapNullableId(lit.Holder) });
+        }
         IReadOnlyList<string> droppedCharges = blasts is not null && LiveBlastsSink is ILiveBlastSink sink
-            ? blasts.Restore(saved.LitCharges, sink.ResolveCharge)
+            ? blasts.Restore(remappedLit, sink.ResolveCharge)
             : [];
 
         // 5. Post-restore key-release safety (v0.1.107-dev / v0.1.108-dev): when the player is no longer holding
@@ -802,6 +1249,73 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         }
 
         return new FightingRestoreReceipt(true, droppedAttacks, droppedCharges);
+    }
+
+    private Dictionary<ActorId, ActorId> BuildExistingActorIdMap(IReadOnlyList<SavedActorOrigin> savedOrigins)
+    {
+        Dictionary<ActorId, ActorId> map = [];
+        if (ledger is null || savedOrigins.Count == 0) return map;
+
+        // Build lookup over actors already present on Roster (and exact-ID matches already restored into Ledger)
+        // WITHOUT calling Ledger.Know() on unregistered overworld herds!
+        Dictionary<ActorOrigin, ActorId> liveByOrigin = [];
+        if (getRoster?.Invoke() is Roster liveRoster)
+        {
+            foreach (ActorId who in liveRoster.Here)
+            {
+                if (ledger.Knows(who))
+                    liveByOrigin[ledger.OriginOf(who)] = who;
+            }
+        }
+        if (playerId is ActorId pid && ledger.Knows(pid))
+            liveByOrigin[ledger.OriginOf(pid)] = pid;
+
+        for (int i = 0; i < savedOrigins.Count; i++)
+        {
+            (ActorId savedId, ActorOrigin origin) = savedOrigins[i];
+            if (savedId == ActorId.Nobody) continue;
+            if (liveByOrigin.TryGetValue(origin, out ActorId liveMatch))
+            {
+                map[savedId] = liveMatch;
+            }
+            else if (ledger.Knows(savedId) && ledger.OriginOf(savedId) == origin)
+            {
+                map[savedId] = savedId;
+            }
+        }
+        return map;
+    }
+
+    private static UnderWayState RemapUnderWay(UnderWayState one, Func<ActorId, ActorId> mapId, Func<ActorId?, ActorId?> mapNullable) =>
+        one with
+        {
+            Who = mapId(one.Who),
+            At = mapNullable(one.At),
+            Struck = one.Struck is { Count: > 0 } ? [.. one.Struck.Select(mapId)] : one.Struck,
+            Making = one.Making is HeldState mk ? mk with { At = mapNullable(mk.At) } : null,
+            Ready = one.Ready is HeldState rd ? rd with { At = mapNullable(rd.At) } : null,
+            Up = one.Up is UpheldState up
+                ? up with
+                {
+                    At = mapNullable(up.At),
+                    Met = [.. up.Met.Select(m => new UpheldMet(mapId(m.Who), m.Lost))],
+                    Spared = [.. up.Spared.Select(mapId)],
+                }
+                : null,
+            Lunge = one.Lunge is LungeState lg
+                ? lg with { Waiting = lg.Waiting is { Count: > 0 } ? [.. lg.Waiting.Select(mapId)] : lg.Waiting }
+                : null,
+        };
+
+    private bool CanResolveUnderWayAttacks(UnderWayState one)
+    {
+        if (one.Attack is string attackName && ResolveAttackForRestore(one.Who, attackName) is null)
+            return false;
+        if (one.Making is HeldState mk && ResolveAttackForRestore(one.Who, mk.Attack) is null)
+            return false;
+        if (one.Ready is HeldState rd && ResolveAttackForRestore(one.Who, rd.Attack) is null)
+            return false;
+        return true;
     }
 
     /// <summary>Drops any in-flight <see cref="Strikes"/> shots belonging to closing separate spaces while keeping overworld fights intact.</summary>
@@ -858,6 +1372,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             return new FightingStepOutcome(false, false, Vector3.Zero, false, false);
 
         EnsureStrikesBound();
+        BindPendingActors();
         if (!activeSwingTarget.HasValue && aim is Vector3 liveAim && liveAim.LengthSquared() > 1e-6f)
             activeSwingAim = Vector3.Normalize(liveAim);
 
@@ -908,6 +1423,17 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         else
         {
             log.Step(deltaSeconds);
+            // When bound to a Roster without Barriers/Strikes (e.g. headless Creatures Arena), advance non-player
+            // awake roster actors' Doing states so staggers, flinches, and pushes expire cleanly on time.
+            if (getRoster?.Invoke() is Roster rosterWithoutStrikes)
+            {
+                foreach (ActorId who in rosterWithoutStrikes.Awake)
+                {
+                    if (who == playerId) continue;
+                    if (rosterWithoutStrikes.TryGet(who, out Actor? actor) && actor.TryGet(out Doing? actorDoing))
+                        StepStandaloneDoing(actorDoing, deltaSeconds);
+                }
+            }
         }
 
         bool activeWindow = false;
@@ -958,26 +1484,34 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         Vector3 playerPush = pendingPlayerKnockbackImpulse;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
 
-        // 3. Step standalone creature Doing states (unbound mode only; roster actors are stepped by Strikes).
+        // 3. Step standalone / unbound-actor Doing states (unbound mode only; roster actors are stepped above or by Strikes).
+        if (unboundActorDoings.Count > 0)
+        {
+            foreach (Doing actorDoing in unboundActorDoings.Values)
+                StepStandaloneDoing(actorDoing, deltaSeconds);
+        }
         if (creatureDoings.Count > 0)
         {
             foreach (Doing creatureDoing in creatureDoings.Values)
-            {
-                if (creatureDoing.Is == DoingIs.Free && !creatureDoing.IsPushed) continue;
-                float cLeft = deltaSeconds;
-                for (int iter = 0; iter < 8 && (cLeft > 0f || (creatureDoing.Is == DoingIs.Committed && creatureDoing.Until <= 0f)); iter++)
-                {
-                    float prevCLeft = cLeft;
-                    DoingStep step = creatureDoing.Step(cLeft);
-                    _ = creatureDoing.Goes();
-                    cLeft = step.Left;
-                    if (cLeft <= 0f && !(creatureDoing.Is == DoingIs.Committed && creatureDoing.Until <= 0f)) break;
-                    if (!step.Commits && !step.Hits && !step.Ends && cLeft >= prevCLeft - 1e-6f && cLeft > 0f) break;
-                }
-            }
+                StepStandaloneDoing(creatureDoing, deltaSeconds);
         }
 
         return new FightingStepOutcome(activeWindow, hitPeak, playerPush, guardStep.Rose, guardStep.Broke);
+    }
+
+    private static void StepStandaloneDoing(Doing doing, float deltaSeconds)
+    {
+        if (doing.Is == DoingIs.Free && !doing.IsPushed) return;
+        float left = deltaSeconds;
+        for (int iter = 0; iter < 8 && (left > 0f || (doing.Is == DoingIs.Committed && doing.Until <= 0f)); iter++)
+        {
+            float prevLeft = left;
+            DoingStep step = doing.Step(left);
+            _ = doing.Goes();
+            left = step.Left;
+            if (left <= 0f && !(doing.Is == DoingIs.Committed && doing.Until <= 0f)) break;
+            if (!step.Commits && !step.Hits && !step.Ends && left >= prevLeft - 1e-6f && left > 0f) break;
+        }
     }
 
     /// <summary>Returns the tracked <see cref="Doing"/> state for <paramref name="creatureId"/>.</summary>
@@ -991,42 +1525,72 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         return doing;
     }
 
-    /// <summary>True while <paramref name="creatureId"/> (or its roster <paramref name="actorId"/>) is staggered or open from a heavy hit or parry.</summary>
+    /// <summary>True while <paramref name="creatureId"/> (or its stable <paramref name="actorId"/>) is staggered or open from a heavy hit or parry.</summary>
     internal bool IsCreatureStaggered(int creatureId, ActorId? actorId = null)
     {
-        if (actorId is ActorId who && TryGetRosterActor(who, out Actor? actor)
-            && actor.TryGet(out Doing? rosterDoing)
-            && (rosterDoing.Is == DoingIs.Stagger || rosterDoing.IsOpen))
+        if (actorId is ActorId who && who != ActorId.Nobody)
         {
-            return true;
+            _ = BindRestoredActor(who);
+            if (TryGetRosterActor(who, out Actor? actor) && actor.TryGet(out Doing? rosterDoing))
+                return rosterDoing.Is == DoingIs.Stagger || rosterDoing.IsOpen;
+            if (getRoster is null && unboundActorDoings.TryGetValue(who, out Doing? unboundDoing))
+                return unboundDoing.Is == DoingIs.Stagger || unboundDoing.IsOpen;
+            if (pendingActorDoings.TryGetValue(who, out DoingState pending))
+                return pending.Is == DoingIs.Stagger || pending.IsOpen;
+            if (ledger is not null && ledger.Knows(who)
+                && pendingOriginDoings.TryGetValue(ledger.OriginOf(who), out DoingState originPending))
+                return originPending.Is == DoingIs.Stagger || originPending.IsOpen;
+            return false;
         }
         return creatureDoings.TryGetValue(creatureId, out Doing? doing) && (doing.Is == DoingIs.Stagger || doing.IsOpen);
     }
 
-    /// <summary>Updates shared <see cref="Pressure"/> sight awareness for a pursuing creature.</summary>
-    internal void NoticeThreat(int creatureId, Vector3 playerFeetWorld, Vector3 playerForward, Vector3 creatureFeetWorld, bool clearSight)
+    /// <summary>Updates shared <see cref="Pressure"/> sight awareness for a pursuing creature (keyed by stable <see cref="ActorId"/> when live).</summary>
+    internal void NoticeThreat(int creatureId, Vector3 playerFeetWorld, Vector3 playerForward, Vector3 creatureFeetWorld, bool clearSight, ActorId? actorId = null)
     {
-        Threat threat = ThreatFor(creatureId);
+        if (actorId is ActorId boundWho && boundWho != ActorId.Nobody)
+            BindPendingThreatForActor(boundWho);
+        Threat threat = actorId is ActorId who && who != ActorId.Nobody
+            ? ActorThreatFor(who)
+            : StandaloneThreatFor(creatureId);
         if (clearSight && !Pressure.Unseen(playerFeetWorld, playerForward, creatureFeetWorld))
             threat.Noticed();
     }
 
     /// <summary>
-    /// Asks shared <see cref="Pressure"/> whether <paramref name="creatureId"/> has a turn to strike the player now.
+    /// Asks shared <see cref="Pressure"/> whether <paramref name="creatureId"/> / <paramref name="actorId"/> has a turn to strike the player now.
     /// Keeps solo/pair encounters responsive while preventing simultaneous multi-creature dogpiles.
     /// </summary>
-    internal bool HasCreatureTurn(int creatureId, float hitsInSeconds, int activeOtherStrikes, float lateSeconds = 0f)
+    internal bool HasCreatureTurn(int creatureId, float hitsInSeconds, int activeOtherStrikes, float lateSeconds = 0f, ActorId? actorId = null)
     {
-        Threat threat = ThreatFor(creatureId);
+        bool useActorId = actorId is ActorId who && who != ActorId.Nobody;
+        if (useActorId)
+            BindPendingThreatForActor(actorId!.Value);
+        Threat threat = useActorId
+            ? ActorThreatFor(actorId!.Value)
+            : StandaloneThreatFor(creatureId);
         comingBuffer.Clear();
         if (activeOtherStrikes > 0)
         {
             int added = 0;
-            foreach (KeyValuePair<int, Threat> kv in creatureThreats)
+            if (useActorId)
             {
-                if (kv.Key == creatureId) continue;
-                comingBuffer.Add(new Coming(kv.Value, hitsInSeconds, IsShot: false));
-                if (++added >= activeOtherStrikes) break;
+                ActorId self = actorId!.Value;
+                foreach (KeyValuePair<ActorId, Threat> kv in actorThreats)
+                {
+                    if (kv.Key == self) continue;
+                    comingBuffer.Add(new Coming(kv.Value, hitsInSeconds, IsShot: false));
+                    if (++added >= activeOtherStrikes) break;
+                }
+            }
+            else
+            {
+                foreach (KeyValuePair<int, Threat> kv in standaloneThreats)
+                {
+                    if (kv.Key == creatureId) continue;
+                    comingBuffer.Add(new Coming(kv.Value, hitsInSeconds, IsShot: false));
+                    if (++added >= activeOtherStrikes) break;
+                }
             }
         }
         return playerPressure.HasTurn(
@@ -1064,11 +1628,32 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     internal void ReleaseMeleeSlot(int creatureId) => meleeCircle.Release((ulong)Math.Max(1, creatureId));
 
     /// <summary>Releases a creature from tracked <see cref="Doing"/>, <see cref="Pressure"/>, and <see cref="MeleeCircle"/> when dead or asleep.</summary>
-    internal void ReleaseCreature(int creatureId)
+    internal void ReleaseCreature(int creatureId, ActorId? actorId = null, bool clearPending = false)
     {
-        creatureDoings.Remove(creatureId);
-        if (creatureThreats.Remove(creatureId, out Threat? threat))
-            playerPressure.Drops(threat);
+        if (actorId is ActorId who && who != ActorId.Nobody)
+        {
+            unboundActorDoings.Remove(who);
+            if (actorThreats.Remove(who, out Threat? actorThreat))
+                playerPressure.Drops(actorThreat);
+            if (clearPending)
+            {
+                pendingActorDoings.Remove(who);
+                pendingActorUnderWay.Remove(who);
+                if (ledger is not null && ledger.Knows(who))
+                {
+                    ActorOrigin origin = ledger.OriginOf(who);
+                    pendingOriginDoings.Remove(origin);
+                    pendingOriginUnderWay.Remove(origin);
+                    pendingOriginThreats.Remove(origin);
+                }
+            }
+        }
+        else
+        {
+            creatureDoings.Remove(creatureId);
+            if (standaloneThreats.Remove(creatureId, out Threat? threat))
+                playerPressure.Drops(threat);
+        }
         meleeCircle.Release((ulong)Math.Max(1, creatureId));
     }
 
@@ -1395,10 +1980,23 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
 
     private Doing ResolveActorDoing(ActorId? actorId, int? creatureId)
     {
-        if (strikes is not null && actorId is ActorId who && TryGetRosterActor(who, out Actor? actor)
-            && actor.TryGet(out Doing? rosterDoing))
+        if (actorId is ActorId who && who != ActorId.Nobody)
         {
-            return rosterDoing;
+            if (getRoster is null)
+            {
+                if (!unboundActorDoings.TryGetValue(who, out Doing? unboundDoing))
+                    unboundActorDoings[who] = unboundDoing = new Doing();
+                return unboundDoing;
+            }
+            EnsureStrikesBound();
+            _ = BindRestoredActor(who);
+            if (TryGetRosterActor(who, out Actor? actor))
+            {
+                if (!actor.TryGet(out Doing? rosterDoing))
+                    actor.Add(rosterDoing = new Doing());
+                return rosterDoing;
+            }
+            return new Doing();
         }
         return creatureId is int cid ? CreatureDoingFor(cid) : new Doing();
     }
@@ -1420,12 +2018,22 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         };
     }
 
-    private Threat ThreatFor(int creatureId)
+    private Threat ActorThreatFor(ActorId who)
     {
-        if (!creatureThreats.TryGetValue(creatureId, out Threat? threat))
+        if (!actorThreats.TryGetValue(who, out Threat? threat))
         {
             threat = playerPressure.Adds();
-            creatureThreats[creatureId] = threat;
+            actorThreats[who] = threat;
+        }
+        return threat;
+    }
+
+    private Threat StandaloneThreatFor(int creatureId)
+    {
+        if (!standaloneThreats.TryGetValue(creatureId, out Threat? threat))
+        {
+            threat = playerPressure.Adds();
+            standaloneThreats[creatureId] = threat;
         }
         return threat;
     }
