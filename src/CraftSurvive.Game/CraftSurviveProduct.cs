@@ -167,6 +167,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>Shared Rusty Worlds Pack &amp; Hotbar screen controller (#13110).</summary>
     private WanderingPackScreen packScreen = null!;
 
+    /// <summary>Shared Rusty Worlds TextLog + WordsPage incremental text history (#13195).</summary>
+    private WanderingWordsLog? wordsLog;
+
+    /// <summary>Shared Rusty Worlds TalkView + TalkPage adapter over town conversations (#13195).</summary>
+    private WanderingTownTalk? townTalk;
+
     /// <summary>The map on the skyline (#9779), in the Engine's backdrop.</summary>
     private HorizonBackdrop horizon = null!;
 
@@ -480,6 +486,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return true;
         };
         ui.BindWorldsPack(packScreen.WritePack, packScreen.WriteHotbar);
+        wordsLog?.Dispose();
+        wordsLog = new WanderingWordsLog(ui, town);
+        townTalk = new WanderingTownTalk(town, ApplyTownService, TownConditionsNow, () => ui.Publish());
+        ui.BindWorldsUse(values => worldThings.WriteUseMenu(values, HotbarNumberLabel, UseMenuKeysHelp()));
+        ui.BindWorldsTalk(values => townTalk.Write(values, HotbarNumberLabel, TalkKeysHelp()));
+        ui.BindWorldsWords(values => wordsLog.Write(values, hidden: OnTitle));
         player.OnUseKeyCancel = () =>
         {
             actions.Unified.UseKey.LetGo();
@@ -785,8 +797,29 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world",
             readDaysSummary: PeopleDaysReadout);
 
+    private string HotbarNumberLabel(int place) =>
+        place >= 1 && place <= WanderingControls.HotbarSlots.Length
+        && playerInput.Controls.Label(WanderingControls.HotbarSlots[place - 1]) is { Length: > 0 } label
+            ? label
+            : place.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private string UseMenuKeysHelp() =>
+        playerInput.OnController
+            ? "D-pad / LB RB: choose · A / X: act (hold if minded) · B: close"
+            : "1–9 or click: act (hold if minded) · ↑↓ / Enter: choose · Esc: close";
+
+    private string TalkKeysHelp() =>
+        playerInput.OnController
+            ? "D-pad / Stick: choose · A: ask · LT / RT: scroll replies · B: goodbye"
+            : "1–9 or click: ask · ↑↓ / Enter: choose · PgUp / PgDn: scroll replies · Esc: goodbye";
+
     private DeveloperObserveSnapshot ReadDeveloperObserveSnapshot()
     {
+        (string playHelpHeading, IReadOnlyList<string> playHelpLines) = WanderingDeveloperPages.BuildPlayHelp(
+            playerInput.Controls,
+            observerCamera.Mode,
+            CurrentTimingWhere(),
+            engine.PlayerOptions.ReadLook().SticksSwapped);
         if (!worldBuilt)
         {
             return new DeveloperObserveSnapshot(
@@ -800,7 +833,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 ActiveTownSummary: "active=none",
                 ActiveDebugRoom: string.Empty,
                 AutosaveSummary: "no world",
-                Residents: []);
+                Residents: [],
+                PlayHelpHeading: playHelpHeading,
+                PlayHelpLines: playHelpLines);
         }
 
         List<DeveloperResidentRow> residents = [];
@@ -831,7 +866,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             ActiveTownSummary: activeTownSummary,
             ActiveDebugRoom: player.ActiveDebugRoom?.Spec.Id ?? string.Empty,
             AutosaveSummary: autosave?.Readout() ?? "none",
-            Residents: residents);
+            Residents: residents,
+            PlayHelpHeading: playHelpHeading,
+            PlayHelpLines: playHelpLines);
     }
 
     private (System.Numerics.Vector3 CentreWorld, float ReachMetres)? ActiveTownBounds()
@@ -1061,7 +1098,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private void OnPlayerInputClearedForThings()
     {
         worldThings?.LetGo();
-        ui.PublishThingsPrompt(null);
+        if (worldThings?.IsUseMenuOpen != true)
+            ui.PublishThingsPrompt(null);
     }
 
     private string? InvokeDungeonUse()
@@ -1285,7 +1323,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         dungeons.SpaceClosing -= OnSeparateSpaceClosing;
         packScreen?.Close();
         packScreen?.Dispose();
+        wordsLog?.Dispose();
+        wordsLog = null;
+        townTalk = null;
         ui.BindWorldsPack(null, null);
+        ui.BindWorldsUse(null);
+        ui.BindWorldsTalk(null);
+        ui.BindWorldsWords(null);
         foreach (IProductModule module in gameplay.Reverse())
         {
             module.Dispose();
@@ -1552,6 +1596,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.Vitals.Step = ProductStep.From(update.Facts).Step;
         // Options apply in every state, the title screen, pause menu and the map included; play's own actions wait below.
         actions.UpdateOptions(update);
+        wordsLog?.HandleInput(update.Input);
         if (HandleTownActions(update)) return ProductUpdateResult.None;
         if (HandleWorldActions(update)) return ProductUpdateResult.None;
         // Keep shared Hotbar.Look visibility flag synced so usability checks only run while hotbar UI is visible (#12729).
@@ -1559,6 +1604,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (OnTitle)
         {
             if (packScreen.IsOpen) packScreen.Close();
+            if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
             player.SetMenuContext(true);
             player.ClearInput();
             observerCamera.ClearInput();
@@ -1571,6 +1617,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
         if (paused)
         {
+            if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
             // Keep PlayerControls strictly in MenuOpen so only Pause (Start/Esc) is live and play/radial inputs stay inactive (#12727 R12727-1).
             bool unpauseRequested = player.ConsumeMenuControls(update.Input);
             player.ClearInput();
@@ -1633,6 +1680,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (town.Open)
         {
             if (packScreen.IsOpen) packScreen.Close();
+            if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
             // Talking costs no expedition time (#11405): the clock, survival and creatures wait while the traveller stands
             // where they talked. The town's presentation moves on, and the ground around them stays resident.
             ProductStep talk = ProductStep.From(update.Facts);
@@ -1652,6 +1700,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (mapOpen)
         {
             if (packScreen.IsOpen) packScreen.Close();
+            if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
             player.SetMenuContext(true);
             mapView?.Profile.Begin();
             ApplyRequestedMapStyle();
@@ -1747,7 +1796,16 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Mark("player");
         using (ActionsTimingPart.Time())
         {
+            if (worldThings.HandleUseInput(update.Input, out string? useOutcome))
+            {
+                if (!string.IsNullOrEmpty(useOutcome))
+                    player.PublishNotice(useOutcome);
+                ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+                ui.Publish();
+            }
             packScreen.HandleInput(update.Input);
+            if (packScreen.IsOpen && worldThings.IsUseMenuOpen)
+                worldThings.CloseUseList();
             if (!simulationTime.Paused)
             {
                 NoteTurnBacks(step.ElapsedSeconds);
@@ -1808,6 +1866,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             }
             else
             {
+                if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
                 ui.PublishThingsPrompt(null);
             }
             PublishSled();
@@ -1948,6 +2007,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
             packScreen?.Close();
             packScreen?.Dispose();
+            wordsLog?.Dispose();
+            wordsLog = null;
+            townTalk = null;
             actions.Dispose();
             player.Dispose();
             terrain.Dispose();

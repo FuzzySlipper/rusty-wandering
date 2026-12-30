@@ -531,7 +531,7 @@ public sealed partial class CraftSurviveProduct
 
     private bool HandleTownActions(ProductUpdate update)
     {
-        bool handled = false;
+        bool handled = townTalk?.HandleInput(update.Input) == true;
         foreach (ProductInputEvent input in update.Input)
         {
             if (input.ValueKind != InputValueKind.ProductPayload || !input.PayloadContract.Span.SequenceEqual(TownContractUtf8)) continue;

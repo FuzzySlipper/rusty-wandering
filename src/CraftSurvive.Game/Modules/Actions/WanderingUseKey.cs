@@ -6,6 +6,7 @@ using RustyWorlds.Between;
 using RustyWorlds.Handling;
 using RustyWorlds.Places;
 using RustyWorlds.Playing;
+using RustyWorlds.Presentation;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Actions;
@@ -14,7 +15,9 @@ namespace CraftSurvive.Game.Modules.Actions;
 /// <param name="Id">Stable identifier of the use offer (e.g. <c>button</c>, <c>talk</c>, <c>gate</c>, <c>boat</c>, <c>enter</c>, <c>leave</c>).</param>
 /// <param name="Label">Short player-facing label for the offer.</param>
 /// <param name="Run">Performs the use and returns a refusal/outcome message, or null when handled silently.</param>
-internal readonly record struct UseOffer(string Id, string Label, Func<string?> Run);
+/// <param name="WhyNot">Optional refusal reason when this offer cannot be run right now (kept reachable in the use menu).</param>
+/// <param name="Minded">True when somebody would mind this action so choosing it requires holding to confirm.</param>
+internal readonly record struct UseOffer(string Id, string Label, Func<string?> Run, string? WhyNot = null, bool Minded = false);
 
 /// <summary>
 /// Thin Wandering adapter over <see cref="RustyWorlds.Handling.UseKey"/> (#11308, #12727):
@@ -44,8 +47,10 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     private UseKey useKey = null!;
 
     private readonly List<string> currentOfferIds = [];
+    private readonly UsePage usePage = new();
     private IReadOnlyList<UseOffer> currentOffers = [];
     private string? lastOutcome;
+    private string lastUseSaid = string.Empty;
     private bool actedInCurrentUpdate;
     private bool disposed;
 
@@ -79,7 +84,22 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
         Barriers barriers = new(spatial, session);
         uses = new Uses(ledger, roster, barriers, this, usables);
         pointing = new Pointing(uses, playerActor, new PointingTuning { Far = 4.0f });
-        useKey = new UseKey(uses, pointing, playerActor, wrappedAsk);
+        useKey = new UseKey(uses, pointing, playerActor, wrappedAsk)
+        {
+            WouldRefuse = WouldRefuseOffer,
+        };
+    }
+
+    private Refusal? WouldRefuseOffer(string thingId, string verbName)
+    {
+        if (!string.Equals(thingId, FacedThingId, StringComparison.Ordinal))
+            return null;
+        for (int i = 0; i < currentOffers.Count; i++)
+        {
+            if (string.Equals(currentOffers[i].Id, verbName, StringComparison.OrdinalIgnoreCase))
+                return currentOffers[i].WhyNot is { Length: > 0 } why ? new Refusal(RefusalKind.AgainstTheRules, why) : null;
+        }
+        return null;
     }
 
     private void EnsureLiveSession()
@@ -92,11 +112,51 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     /// <summary>The underlying <see cref="RustyWorlds.Handling.UseKey"/> instance owning hold timing and list selection.</summary>
     internal UseKey Underlying => useKey;
 
+    /// <summary>Shared <see cref="UsePage"/> publishing and handling <c>worlds.use</c> menu intents (#13195).</summary>
+    internal UsePage Page => usePage;
+
+    /// <summary>Latest refusal or status sentence from the interactive use menu.</summary>
+    internal string LastSaid => lastUseSaid;
+
     /// <summary>Offers currently shown after holding Use on a multi-use object; empty when no list is open.</summary>
     internal IReadOnlyList<Use> Shown => useKey.Shown;
 
     /// <summary>Whether a multi-use list is currently shown.</summary>
     internal bool ShowingList => useKey.Showing is not null;
+
+    /// <summary>Writes <c>worldsUse</c> projection facts for <c>worlds-use.ts</c>, or null while no list is open (#13195).</summary>
+    internal uint WriteUseMenu(Rusty.Engine.UiValueBuilder values, string title = "Actions", Func<int, string>? numberLabel = null, string keys = "") =>
+        usePage.Write(values, useKey, title, WouldRefuseOffer, numberLabel, lastUseSaid, keys);
+
+    /// <summary>Handles incoming <c>worlds.use</c> product payload intents with rule-9 and minded-hold validation (#13195).</summary>
+    internal bool HandleUseInput(ReadOnlySpan<ProductInputEvent> input, out string? outcome)
+    {
+        outcome = null;
+        if (disposed)
+            return false;
+        bool anyHandled = false;
+        for (int i = 0; i < input.Length; i++)
+        {
+            ProductInputEvent ev = input[i];
+            if (ev.ValueKind != InputValueKind.ProductPayload || !UsePage.Intent.Matches(ev))
+                continue;
+            lastOutcome = null;
+            if (!usePage.Do(useKey, ev, out Refusal? refused))
+                continue;
+            anyHandled = true;
+            if (refused is not null)
+            {
+                lastUseSaid = refused.Why;
+                outcome = refused.Why;
+            }
+            else
+            {
+                lastUseSaid = string.Empty;
+                outcome = lastOutcome;
+            }
+        }
+        return anyHandled;
+    }
 
     /// <summary>Verb IDs currently offered by the faced object(s) so shared <see cref="WanderingActions"/> accepts every offer.</summary>
     internal IReadOnlyList<string> CurrentOfferIds => currentOfferIds;
@@ -215,7 +275,7 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
             {
                 Verb verb = new(offer.Id, offer.Label);
                 verbs.Add(verb);
-                usesList.Add(new Use(verb, offer.Label));
+                usesList.Add(new Use(verb, offer.Label) { WhyNot = offer.WhyNot, Minded = offer.Minded });
             }
 
             current = new Usable(FacedThingId, actor, new Placed(at, 0f, FacedShape));

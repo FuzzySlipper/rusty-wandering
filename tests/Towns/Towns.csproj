@@ -20,6 +20,8 @@
     <Compile Include="$(ProductModules)WorldGen/Macro/SettlementKinds.cs;$(ProductModules)WorldGen/Macro/Settlement.cs;$(ProductModules)WorldGen/Macro/TownGroundLayout.cs;$(ProductModules)WorldGen/Walked/TownGround.cs;$(ProductModules)WorldGen/Land/GenerationConstants.cs;$(ProductModules)WorldGen/Land/MapBiome.cs;$(ProductModules)WorldGen/Macro/ValleyRegion.cs" LinkBase="Product/WorldGen" />
     <Compile Include="$(ProductModules)World/ProductIds.cs;$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/WanderingTownTalk.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/WanderingWordsLog.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveEnvelope.cs;$(ProductModules)World/SaveManifest.cs;$(ProductModules)World/ProductSaveSlot.cs;$(ProductModules)World/ProductStore.cs;$(ProductModules)World/SaveRestore.cs;$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductUiProjection.cs" LinkBase="Product/World" />

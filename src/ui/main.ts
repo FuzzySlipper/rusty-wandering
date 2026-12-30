@@ -19,7 +19,10 @@ import type { SkinAsset } from './skin.js';
 import { mountTitleScreen } from './title.js';
 import { mountTooltips } from './tooltip.js';
 import { mountTown } from './town.js';
+import { mountUseMenu } from './use-menu.js';
+import { mountWordsLog } from './words-log.js';
 import { mountWorld } from './world.js';
+import { mountEscape, type EscapeInputPort, type EscapeLayer } from './worlds/worlds-escape.js';
 
 /** Tab layout and Lighting tab placement for `@rusty-engine/options-menu` (#12646). */
 export const WANDERING_OPTIONS_MENU_CONFIG = Object.freeze({
@@ -104,10 +107,37 @@ export function buildControlsHelp(options: Pick<PageOptions, 'catalogue' | 'labe
 export function mountProductUi(root: Element, context: RustyApplicationUiContext): Readonly<{ dispose(): void }> {
   let suspendModals = (_open: boolean): void => {};
   let isDeveloperBlocked = (): boolean => false;
+  let isEscapePaused = (): boolean => false;
+  let lastBackEventConsumed = false;
 
   const pageOptions = readPlayerOptions(context);
   const liveBindings = createLiveBindings(pageOptions);
   void pageOptions.refresh().catch(() => undefined);
+
+  // Unified Escape / pointer-lock Escape / controller Back (`worlds-escape.ts`, #13195):
+  // Mounted BEFORE developer tools, screen navigation, interaction, and options menu so Escape and
+  // pointer-lock loss close the topmost open overlay one step at a time with repeat-Escape suppression
+  // and never fall through to Pause/Options.
+  const escapeLayers: EscapeLayer[] = [];
+  const trackEscapeLayer = (layer: EscapeLayer): EscapeLayer => ({
+    back() {
+      if (!layer.back()) return false;
+      lastBackEventConsumed = true;
+      return true;
+    },
+  });
+  const escapeInput: EscapeInputPort | undefined = context.input === undefined ? undefined : {
+    subscribe: (observer) => context.input!.subscribe((ev) => {
+      lastBackEventConsumed = false;
+      observer(ev);
+    }),
+  };
+  const escape = mountEscape(root as HTMLElement, {
+    layers: escapeLayers,
+    paused: () => isEscapePaused(),
+    ui: context.ui,
+    input: escapeInput,
+  });
 
   // Diagnostic developer tools mount outside the game shell so game skinning never affects them.
   const developer = mountDeveloperTools(
@@ -176,6 +206,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
 
   const disposeOverlay = mountOverlay(playHud, context.projection);
   const hotbar = mountHotbar(playHud, context.intents, context.projection);
+  const wordsLog = mountWordsLog(context.intents, context.projection);
   const loading = mountLoading(shell, context.projection, () => sync());
   const world = mountWorld(shell, playHud, context.ui, context.intents, context.projection, () => sync());
   const screens = mountScreens(shell, context.intents, context.projection, {
@@ -187,7 +218,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     bindings: liveBindings,
     onStateChange: () => sync(),
   });
-  const town = mountTown(shell, context.ui, context.intents, context.projection, context.viewport);
+  const town = mountTown(shell, context.ui, context.intents, context.projection, context.viewport, wordsLog);
   const castingRing = mountCastingRing(shell, context.intents, context.projection);
   const title = mountTitleScreen(
     shell,
@@ -209,6 +240,13 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
     isWorldMapOpen: () => world.isOpen(),
     bindings: liveBindings,
   });
+  const useMenu = mountUseMenu(shell, context.intents, context.projection, {
+    bindings: liveBindings,
+    busy: () => loading.isOpen() || isOptionsOpen() || confirm.open() || selectList.isOpen() || world.hasEvent()
+      || developer.hasKeys() || screens.isOpen() || town.isOpen() || title.isOpen()
+      || commandRadial.isOpen() || castingRing.isOpen(),
+    onStateChange: () => sync(),
+  });
   const applyModalSuspension = (devOpen = developer.isOpen()): void => {
     // Keep sibling/background modal <dialog>s suspended while Developer Tools, Options, or a blocking travel/loading modal owns the top layer (#11782 R11782-13, #12646).
     const suspended = devOpen || isOptionsOpen() || world.hasEvent() || loading.isOpen();
@@ -218,16 +256,27 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   };
   suspendModals = (open: boolean) => applyModalSuspension(open);
   isDeveloperBlocked = () => loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent();
+  isEscapePaused = () => loading.isOpen() || isOptionsOpen() || confirm.open() || selectList.isOpen() || world.hasEvent();
+  escapeLayers.push(
+    trackEscapeLayer({ back: () => developer.hasKeys() && developer.close() }),
+    trackEscapeLayer({ back: () => developer.close() }),
+    trackEscapeLayer(useMenu),
+  );
 
   // One shared `@rusty-engine/screen-navigation` owner across Title, Pause/Player Menu, Options,
   // Town, Confirm, Select-List, Command Radial, Casting Ring, Travel Event, World Map, and Loading (#12646 R12646-2).
   const navigation = mountNavigation(shell, context, {
     isBlocked: () => layers.developer,
     onPlayEscape: () => {
-      if (!loading.isOpen() && !title.isOpen() && !screens.isOpen() && !isOptionsOpen()) screens.pause();
+      if (!loading.isOpen() && !title.isOpen() && !screens.isOpen() && !isOptionsOpen() && !useMenu.isOpen()) screens.pause();
     },
     captureButton: (button) => {
+      if (button === CONTROLLER.back && lastBackEventConsumed) {
+        lastBackEventConsumed = false;
+        return true;
+      }
       if (loading.isOpen()) return true;
+      if (useMenu.isOpen() && useMenu.handleButton(button)) return true;
       if (liveBindings.matchesButton(RADIAL_ACTIONS, button) && commandRadial.isOpen()) {
         return commandRadial.consumeToggleButton();
       }
@@ -237,13 +286,13 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       return false;
     },
     captureKey: (event) => {
-      if (loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent() || commandRadial.isOpen() || castingRing.isOpen()) {
+      if (loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent() || commandRadial.isOpen() || castingRing.isOpen() || useMenu.isOpen()) {
         return false;
       }
       return screens.handlePackKey(event);
     },
     onButton: (button) => {
-      if (confirm.open() || selectList.isOpen() || isOptionsOpen()) return;
+      if (confirm.open() || selectList.isOpen() || isOptionsOpen() || useMenu.isOpen()) return;
       if (liveBindings.matchesButton(RADIAL_ACTIONS, button) && !title.isOpen() && !screens.isOpen() && !town.isOpen() && !world.isOpen() && !castingRing.isOpen()) {
         commandRadial.open('button');
         return;
@@ -256,6 +305,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       else if (screens.isOpen()) screens.close();
     },
     onButtonRelease: (button) => {
+      useMenu.handleButtonRelease(button);
       if (liveBindings.matchesButton(RADIAL_ACTIONS, button) && commandRadial.isOpen()) {
         commandRadial.releaseToggleButton();
       }
@@ -310,7 +360,16 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       isOpen: title.isOpen,
       back: title.back,
     }),
-    navigation.register({ name: 'town', root: town.root, layer: 50, isOpen: town.isOpen, back: town.back, initialFocus: town.initialFocus }),
+    navigation.register({
+      name: 'town',
+      root: town.root,
+      layer: 50,
+      isOpen: town.isOpen,
+      back: town.back,
+      page: town.pageScroll,
+      pageHint: town.pageHint,
+      initialFocus: town.initialFocus,
+    }),
     navigation.register({ name: 'world-map', root: world.screen, layer: 40, isOpen: world.isOpen, back: () => screens.pause(), showHints: false }),
   ];
 
@@ -333,6 +392,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   return Object.freeze({
     dispose: () => {
       for (const unregister of unregisterSurfaces) unregister();
+      escape.dispose();
       closeOptions();
       optionsOverlay.remove();
       pageOptions.dispose();
@@ -343,8 +403,10 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       tooltips.dispose();
       unsubscribeSkin?.();
       shell.removeEventListener('wy-apply-skin', onSkinEvent);
+      useMenu.dispose();
       commandRadial.dispose();
       town.dispose();
+      wordsLog.dispose();
       castingRing.dispose();
       title.dispose();
       hotbar.dispose();

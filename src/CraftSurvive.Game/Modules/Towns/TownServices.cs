@@ -33,6 +33,9 @@ internal readonly record struct TownServiceRequest(string Service, ServiceChoice
 /// <summary>What the expedition's owners did: whether it happened, and its outcome in real game terms.</summary>
 internal readonly record struct TownServiceOutcome(bool Done, string Text);
 
+/// <summary>One structured choice currently offered by a town keeper, in stable authored order (#13195).</summary>
+internal readonly record struct OfferedTownChoice(string Key, string Label, string Detail, string Reason, string Kind, bool Asked);
+
 /// <summary>
 /// A visit's conversations and services (#9895), from the town content: the welcome, the choices on
 /// offer under the visit's conditions, and what each one said and did. A choice that acts (a meal, a
@@ -44,6 +47,7 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
     internal const string Talk = "talk";
     internal const string Trade = "trade";
     private readonly HashSet<(string Service, string Choice)> spent = [];
+    private readonly HashSet<(string Service, string Choice)> asked = [];
     private string reply = "", outcome = "";
 
     internal void Reset()
@@ -52,7 +56,24 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
         Greet();
     }
 
-    internal void Greet() => (reply, outcome) = ("", "");
+    internal void Greet()
+    {
+        asked.Clear();
+        (reply, outcome) = ("", "");
+    }
+
+    /// <summary>Whether <paramref name="key"/> has already been asked in the current conversation.</summary>
+    internal bool WasAsked(string service, string key) => asked.Contains((service, key));
+
+    /// <summary>Display name of the keeper speaking for <paramref name="service"/>.</summary>
+    internal string CurrentSpeaker(string service) => NameOf(service);
+
+    /// <summary>Latest spoken line for <paramref name="service"/> (reply if one was recorded, otherwise welcome).</summary>
+    internal string CurrentSpeech(string service, TownConditions conditions) =>
+        reply.Length > 0 ? reply : Fill(Pick(content.Services[service].Welcome, conditions), service, null);
+
+    /// <summary>Latest action outcome line, or empty string.</summary>
+    internal string CurrentOutcome => outcome;
 
     /// <summary>A choice the service offers now, or none.</summary>
     internal ServiceChoice? Offered(string service, string key, TownConditions conditions) =>
@@ -69,7 +90,27 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
     {
         reply = Fill(Pick(choice.Reply, conditions), service, choice);
         outcome = acted?.Text ?? "";
+        asked.Add((service, choice.Key));
         if (acted is { Done: true } && choice.Action != Trade) spent.Add((service, choice.Key));
+    }
+
+    /// <summary>Structured choices offered now in stable order, carrying availability reasons and asked marks (#13195).</summary>
+    internal IReadOnlyList<OfferedTownChoice> DescribeChoices(string service, TownConditions conditions, Func<ServiceChoice, string?> blocked)
+    {
+        ServiceDefinition definition = content.Services[service];
+        List<OfferedTownChoice> result = [];
+        foreach (ServiceChoice choice in definition.Choices.Where(choice => conditions.Hold(choice.When)))
+        {
+            string reason = Unavailable(service, choice, blocked);
+            result.Add(new OfferedTownChoice(
+                Key: choice.Key,
+                Label: Clean(Fill(Pick(choice.Label, conditions), service, choice)),
+                Detail: Clean(Fill(choice.Detail, service, choice)),
+                Reason: Clean(reason),
+                Kind: choice.Action == Talk ? Talk : "service",
+                Asked: asked.Contains((service, choice.Key))));
+        }
+        return result;
     }
 
     /// <summary>The conversation at a service, without its portrait, which the town shows by who is speaking and when.</summary>
@@ -78,16 +119,15 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
         ServiceDefinition definition = content.Services[service];
         string speaker = NameOf(service);
         StringBuilder choices = new();
-        foreach (ServiceChoice choice in definition.Choices.Where(choice => conditions.Hold(choice.When)))
+        foreach (OfferedTownChoice item in DescribeChoices(service, conditions, blocked))
         {
-            string reason = Unavailable(service, choice, blocked);
             if (choices.Length > 0) choices.Append(';');
-            choices.Append(choice.Key).Append('|').Append(Clean(Fill(Pick(choice.Label, conditions), service, choice))).Append('|')
-                .Append(Clean(Fill(choice.Detail, service, choice))).Append('|').Append(reason.Length == 0 ? 1 : 0).Append('|')
-                .Append(Clean(reason)).Append('|').Append(choice.Action == Talk ? Talk : "service");
+            choices.Append(item.Key).Append('|').Append(item.Label).Append('|')
+                .Append(item.Detail).Append('|').Append(item.Reason.Length == 0 ? 1 : 0).Append('|')
+                .Append(item.Reason).Append('|').Append(item.Kind);
         }
 
-        string speech = reply.Length > 0 ? reply : Fill(Pick(definition.Welcome, conditions), service, null);
+        string speech = CurrentSpeech(service, conditions);
         return new(speaker, definition.Role, speech, "", choices.ToString(), outcome, content.Hint);
     }
 

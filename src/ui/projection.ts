@@ -1,6 +1,9 @@
 import type { Values } from './hud.js';
+import type { WordsFacts } from './worlds/words-console.js';
 import type { HotbarFacts } from './worlds/worlds-hotbar.js';
 import type { PackFacts } from './worlds/worlds-pack.js';
+import type { TalkFacts } from './worlds/worlds-talk.js';
+import type { UseFacts } from './worlds/worlds-use.js';
 
 export type StatusSeverity = 'positive' | 'neutral' | 'warn' | 'danger' | 'arcane' | 'cold' | 'wet';
 
@@ -476,4 +479,25 @@ export function readProjectedWorldsHotbar(values: Values): HotbarFacts | null {
   const raw = values['worldsHotbar'];
   if (!isRecord(raw) || typeof raw['revision'] !== 'number') return null;
   return raw as unknown as HotbarFacts;
+}
+
+/** Validates the shared Rusty Worlds `worldsUse` projection (`RustyWorlds.Presentation.UsePage`, #13195). */
+export function readProjectedWorldsUse(values: Values): UseFacts | null {
+  const raw = values['worldsUse'];
+  if (!isRecord(raw) || typeof raw['thing'] !== 'string' || !Array.isArray(raw['lines'])) return null;
+  return raw as unknown as UseFacts;
+}
+
+/** Validates the shared Rusty Worlds `worldsTalk` projection (`RustyWorlds.Presentation.TalkPage`, #13195). */
+export function readProjectedWorldsTalk(values: Values): TalkFacts | null {
+  const raw = values['worldsTalk'];
+  if (!isRecord(raw) || typeof raw['who'] !== 'string' || !Array.isArray(raw['topics'])) return null;
+  return raw as unknown as TalkFacts;
+}
+
+/** Validates the shared Rusty Worlds `worldsWords` projection (`RustyWorlds.Presentation.WordsPage`, #13195). */
+export function readProjectedWorldsWords(values: Values): WordsFacts | null {
+  const raw = values['worldsWords'];
+  if (!isRecord(raw) || typeof raw['generation'] !== 'number' || !Array.isArray(raw['entries'])) return null;
+  return raw as unknown as WordsFacts;
 }

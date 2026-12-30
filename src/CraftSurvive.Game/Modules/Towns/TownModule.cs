@@ -88,6 +88,25 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>Whether a live 3D portrait view is attached to <see cref="PortraitAnchor"/> during conversations (#11642).</summary>
     internal bool HasPortrait { get; set; }
 
+    /// <summary>Fired whenever a keeper greets or replies so <c>TextLog</c> preserves every line in order (#13195).</summary>
+    internal event Action<string, string, string>? OnSpoken;
+
+    /// <summary>Display name of the currently speaking keeper, or empty when closed.</summary>
+    internal string CurrentSpeakerName => Selected is PlacedService selected && services is not null ? services.CurrentSpeaker(selected.Service) : string.Empty;
+
+    /// <summary>Structured choices offered in the open conversation, in stable non-jumping order (#13195).</summary>
+    internal IReadOnlyList<OfferedTownChoice> CurrentChoices => Selected is PlacedService selected && services is not null
+        ? services.DescribeChoices(selected.Service, conditions, Blocked)
+        : [];
+
+    /// <summary>Latest spoken line from the open conversation, or empty when closed.</summary>
+    internal string CurrentSpeech => Selected is PlacedService selected && services is not null
+        ? services.CurrentSpeech(selected.Service, conditions)
+        : string.Empty;
+
+    /// <summary>Latest service outcome line from the open conversation, or empty.</summary>
+    internal string CurrentOutcome => services?.CurrentOutcome ?? string.Empty;
+
     /// <summary>The keeper the traveller faces now, by service, or none.</summary>
     internal string Focused => presence?.Services.FirstOrDefault(s => s.Id == hover && IsPlaceAttended(s))?.Service ?? "";
 
@@ -197,6 +216,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         if (choice.Action == TownServices.Talk)
         {
             services.Record(service, choice, conditions, null);
+            OnSpoken?.Invoke(services.CurrentSpeaker(service), services.CurrentSpeech(service, conditions), string.Empty);
             Publish();
             return null;
         }
@@ -208,8 +228,68 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     internal void Record(TownServiceRequest request, TownServiceOutcome outcome, TownConditions now)
     {
         conditions = now;
-        services?.Record(request.Service, request.Choice, conditions, outcome);
+        if (services is not null)
+        {
+            services.Record(request.Service, request.Choice, conditions, outcome);
+            OnSpoken?.Invoke(services.CurrentSpeaker(request.Service), services.CurrentSpeech(request.Service, conditions), outcome.Text);
+        }
         Publish();
+    }
+
+    /// <summary>
+    /// Evaluates and runs one topic key in the open conversation (used by <c>WanderingTownTalk</c> / <c>TalkView</c>, #13195).
+    /// Returns the keeper's spoken reply (or null with <paramref name="refusal"/> when unavailable), and reports whether the action ended the conversation.
+    /// </summary>
+    internal string? AskTopic(
+        string topicKey,
+        Func<TownServiceRequest, TownServiceOutcome> applyService,
+        Func<TownSite, TownConditions> conditionsNow,
+        out string? refusal,
+        out bool ended)
+    {
+        refusal = null;
+        ended = false;
+        if (!Open || Selected is not PlacedService selected || services is null || site is null)
+        {
+            refusal = "You aren't talking to anyone.";
+            ended = true;
+            return null;
+        }
+
+        string service = selected.Service;
+        if (services.Offered(service, topicKey, conditions) is not ServiceChoice choice)
+        {
+            refusal = "It isn't as it was any more.";
+            return null;
+        }
+
+        string whyNot = services.Unavailable(service, choice, Blocked);
+        if (whyNot.Length > 0)
+        {
+            refusal = whyNot;
+            return null;
+        }
+
+        if (choice.Action == TownServices.Talk)
+        {
+            services.Record(service, choice, conditions, null);
+            string said = services.CurrentSpeech(service, conditions);
+            OnSpoken?.Invoke(services.CurrentSpeaker(service), said, string.Empty);
+            Publish();
+            return said;
+        }
+
+        TownServiceRequest request = new(service, choice);
+        TownServiceOutcome outcome = applyService(request);
+        if (!Open)
+        {
+            // E.g. opening the trade counter closes the conversation to hand off to Pack & Counter.
+            ended = true;
+            return outcome.Text;
+        }
+
+        Record(request, outcome, conditionsNow(site));
+        return services.CurrentSpeech(service, conditions);
     }
 
     /// <summary>The bust's talking runs down on host time while a conversation is open.</summary>
@@ -254,6 +334,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         Selected = place;
         services.Greet();
         ClearInput();
+        OnSpoken?.Invoke(services.CurrentSpeaker(place.Service), services.CurrentSpeech(place.Service, conditions), string.Empty);
         Publish();
         return new(true, $"Talking to {Talker(place)}");
     }

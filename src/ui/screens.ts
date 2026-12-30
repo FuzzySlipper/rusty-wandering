@@ -698,14 +698,12 @@ export function mountScreens(
 
   const close = (): void => {
     if (activeTab === null) return;
-    // docs/screens.md Rule 3: Back takes one step at a time — first release hotbar arranging / carried stack, then leave sub-page, then close Player Menu.
+    // docs/screens.md Rule 3 (#13195): Back takes one step at a time via shared HotbarPage / PackPage `act: "back"`
+    // — first release carried hotbar entry or close hotbar arranging, then put down a carried pack stack,
+    // then leave System sub-page, then close Player Menu.
     if (activeTab === 'pack') {
-      if (latestWorldsHotbar?.open) {
-        packNav('back');
-        return;
-      }
-      if (latestWorldsPack?.carried !== null && latestWorldsPack?.carried !== undefined) {
-        intents?.claim(PACK_INTENT, { kind: 'product-payload', contract: PACK_CONTRACT, data: { act: 'let-go' } });
+      if (worldsHotbar.back()) return;
+      if (latestWorldsPack?.carried !== null && latestWorldsPack?.carried !== undefined && worldsPack.back()) {
         return;
       }
     }

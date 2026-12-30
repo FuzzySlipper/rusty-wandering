@@ -776,7 +776,7 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
       assert.equal(dropClaim?.data.verb, 'drop');
       assert.equal(dropClaim?.data.key, 'slot.9:bandage');
 
-      // Rule 3: while carrying a stack, Back/Escape emits let-go and keeps Player Menu OPEN
+      // Rule 3 (#13195): while carrying a stack, Back/Escape delegates to worldsPack.back() -> worlds.pack { act: 'back' } and keeps Player Menu OPEN
       ports.pushProjection({
         ...baseState,
         worldsPack: makeWorldsPack({ carried: { own: true, key: 'slot.9:bandage', words: 'Bandage' } }),
@@ -784,7 +784,17 @@ test('Mounted unified Player Menu embeds shared worlds-pack + worlds-hotbar insi
       ports.claims.length = 0;
       screens.close();
       assert.equal(screens.isOpen(), true, 'Back while carrying keeps Pack open (docs/screens.md Rule 3)');
-      assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.pack', data: { act: 'let-go' } });
+      assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.pack', data: { act: 'back' } });
+
+      // Rule 3 (#13195): while arranging hotbar, Back/Escape delegates to worldsHotbar.back() -> worlds.hotbar { act: 'back' } and keeps Player Menu OPEN
+      ports.pushProjection({
+        ...baseState,
+        worldsHotbar: makeWorldsHotbar({ open: true }),
+      });
+      ports.claims.length = 0;
+      screens.close();
+      assert.equal(screens.isOpen(), true, 'Back while arranging hotbar keeps Player Menu open (docs/screens.md Rule 3)');
+      assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.hotbar', data: { act: 'back' } });
 
       // 3. Dragging from worlds-pack onto worlds-hotbar drops via onto.drop -> worlds.hotbar { act: 'put', ... }
       ports.pushProjection(baseState);

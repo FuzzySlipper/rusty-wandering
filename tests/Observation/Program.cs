@@ -286,8 +286,31 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         Check.Equal(pageName, pageDoc.RootElement.GetProperty("page").GetString(), $"menu.data returns requested page '{pageName}'");
         JsonElement lines = pageDoc.RootElement.GetProperty("lines");
         Check.That(lines.GetArrayLength() > 0, $"page '{pageName}' renders non-empty developer lines");
+        if (pageName is "observe" or "starts")
+        {
+            bool hasHelpPanel = false;
+            foreach (JsonElement line in lines.EnumerateArray())
+            {
+                if (line.TryGetProperty("kind", out JsonElement kind) && kind.GetString() == "panel"
+                    && line.TryGetProperty("text", out JsonElement heading) && (heading.GetString() ?? "").Contains("How to play now", StringComparison.Ordinal)
+                    && line.TryGetProperty("lines", out JsonElement panelLines) && panelLines.GetArrayLength() > 0)
+                {
+                    hasHelpPanel = true;
+                    break;
+                }
+            }
+            Check.That(hasHelpPanel, $"page '{pageName}' emits structured PageLines.Panel 'How to play now' (#13195)");
+        }
         allEmittedCommands.AddRange(ExtractPageCommands(lines));
     }
+
+    // Verify BuildPlayHelp adapts cleanly between walking and observer camera modes (#13195).
+    (string walkHeading, IReadOnlyList<string> walkLines) = WanderingDeveloperPages.BuildPlayHelp(null, ObserverCameraMode.Off, "overworld");
+    Check.That(walkHeading.Contains("walking", StringComparison.Ordinal) && walkLines.Count >= 3,
+        "BuildPlayHelp emits walking controls panel for first-person mode (#13195)");
+    (string obsHeading, IReadOnlyList<string> obsLines) = WanderingDeveloperPages.BuildPlayHelp(null, ObserverCameraMode.OverheadTown, "town:port");
+    Check.That(obsHeading.Contains("overhead town", StringComparison.Ordinal) && obsLines.Any(l => l.Contains("Observer camera", StringComparison.Ordinal)),
+        "BuildPlayHelp emits observer camera controls panel when overhead camera is active (#13195)");
 
     // Verify Goods & Trade developer page emits valid registered TradeDebugModule commands (#13113).
     WorldsMenuDebugModule goodsMenuDebug = new(() => withGoods);

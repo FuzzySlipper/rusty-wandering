@@ -942,6 +942,36 @@ host.Call(engine =>
             townPresence.Dispose();
             townSession.Dispose();
         }
+
+        // =========================================================================
+        // 13. #13195: PackPage & HotbarPage one-layer-at-a-time `act: "back"`
+        // =========================================================================
+        Check(screen.OpenPack() is null && screen.IsOpen, "13.1 OpenPack succeeds before act=back checks (#13195)");
+        int backSlot = inventory.Held().First().Slot;
+        string backKey = screen.Search.Mine.Places[backSlot]!.Value.Lot.Key;
+        screen.HandleInput([PackInput(new { act = "pick", own = true, place = backSlot, key = backKey })]);
+        Check(screen.Search.Carried is not null, "13.2 Pack holds picked item before first act=back (#13195)");
+        screen.HandleInput([PackInput(new { act = "back" })]);
+        Check(screen.IsOpen && screen.Search.Carried is null,
+            "13.3 First PackPage act=back puts down carried stack and keeps Pack open (#13195)");
+        screen.HandleInput([PackInput(new { act = "back" })]);
+        Check(!screen.IsOpen, "13.4 Second PackPage act=back closes Pack (#13195)");
+
+        // HotbarPage act=back: puts down carried hotbar entry first, closes arranging on second press
+        Check(screen.OpenPack() is null && screen.IsOpen, "13.5 Reopen Pack for HotbarPage act=back (#13195)");
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "arrange-open"));
+        Check(screen.IsArrangingHotbar, "13.6 Hotbar arranging opens (#13195)");
+        int filledHotbarPlace = Enumerable.Range(1, InventorySlots.HotbarSlots).First(p => screen.Arranging.KeyOf(0, p) is not null);
+        string filledHotbarKey = screen.Arranging.KeyOf(0, filledHotbarPlace)!;
+        screen.HandleInput([HotbarInput(new { act = "pick", row = 0, place = filledHotbarPlace, key = filledHotbarKey })]);
+        Check(screen.Arranging.Carried is not null, "13.7 Hotbar arranging carries picked slot entry (#13195)");
+        screen.HandleInput([HotbarInput(new { act = "back" })]);
+        Check(screen.IsArrangingHotbar && screen.Arranging.Carried is null,
+            "13.8 First HotbarPage act=back puts down carried hotbar entry and keeps arranging open (#13195)");
+        screen.HandleInput([HotbarInput(new { act = "back" })]);
+        Check(!screen.IsArrangingHotbar && screen.IsOpen,
+            "13.9 Second HotbarPage act=back closes hotbar arranging while keeping Pack open (#13195)");
+        screen.Close();
     }
     finally
     {

@@ -2087,6 +2087,129 @@ Check.Section("goods and trade: Pricing, BackAndForth zero-arbitrage, Money chan
     }
 });
 
+Check.Section("WanderingTownTalk (TalkView/TalkPage) and WanderingWordsLog (TextLog/WordsPage) preserve topic order, asked marks, rule-9 safety, and incremental speech history (#13195)", () =>
+{
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        TownSite port = sites[0];
+        WorldFrame frame = new();
+        using ProductUiPublisher ui = new(engine);
+        using TownPresence presence = new(engine, towns, frame, Flat);
+        presence.Follow([port], port.Frame.X + 1, port.Frame.Z);
+
+        using TownModule town = new(engine, towns, ui.PublishTown)
+        {
+            ConditionsNow = site => new(false, false, site.Port),
+            HasPortrait = true,
+        };
+        using WanderingWordsLog wordsLog = new(ui, town);
+        WanderingTownTalk townTalk = new(
+            town,
+            applyService: req => new TownServiceOutcome(true, $"Completed {req.Choice.Key}"),
+            conditionsNow: site => new(false, false, site.Port));
+
+        town.Stand(presence, frame);
+        PlacedService inn = presence.Services.First(s => s.Service == "inn");
+        Vector3 innDoor = frame.ToLocal(inn.Entrance.X, inn.Entrance.Y, inn.Entrance.Z);
+        Vector3 innMid = frame.ToLocal((inn.Min.X + inn.Max.X) / 2, inn.Entrance.Y, (inn.Min.Z + inn.Max.Z) / 2);
+        Vector3 innOut = Vector3.Normalize((innDoor - innMid) with { Y = 0 });
+        Vector3 innKeeper = frame.ToLocal(inn.Keeper!.Value.X, inn.Keeper.Value.Y, inn.Keeper.Value.Z) + new Vector3(0, 1.5f, 0);
+        Vector3 innEye = innKeeper + (innOut * 2f) + new Vector3(0, 0.1f, 0);
+        town.Aim(innEye, Vector3.Normalize(innKeeper - innEye));
+        Check.That(town.Talk() && town.Open, "inn conversation opens for TalkView/WordsPage test (#13195)");
+
+        static int ReadArrayCount(UiValue value, string propertyName)
+        {
+            ReadOnlySpan<StructuredValueNode> nodes = value.Nodes.Span;
+            ReadOnlySpan<byte> utf8 = value.Utf8.Span;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                StructuredValueNode node = nodes[i];
+                if (node.Kind == StructuredValueKind.Array && node.KeyLen > 0)
+                {
+                    string key = Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
+                    if (string.Equals(key, propertyName, StringComparison.Ordinal))
+                        return (int)node.ChildCount;
+                }
+            }
+            return -1;
+        }
+
+        static ProductInputEvent TalkPayload(object data) => new()
+        {
+            Kind = InputEventKind.DirectProductPayload,
+            ValueKind = InputValueKind.ProductPayload,
+            Intent = Encoding.UTF8.GetBytes("worlds.talk"),
+            PayloadContract = Encoding.UTF8.GetBytes("worlds.talk.v1"),
+            PayloadData = JsonSerializer.SerializeToUtf8Bytes(data),
+        };
+
+        static ProductInputEvent WordsPayload(object data) => new()
+        {
+            Kind = InputEventKind.DirectProductPayload,
+            ValueKind = InputValueKind.ProductPayload,
+            Intent = Encoding.UTF8.GetBytes("worlds.words"),
+            PayloadContract = Encoding.UTF8.GetBytes("worlds.words.v1"),
+            PayloadData = JsonSerializer.SerializeToUtf8Bytes(data),
+        };
+
+        // 1. TalkPage writes numbered topics in stable order, and WordsLog captures greeting as Speech.
+        UiValue initialTalkValue;
+        {
+            Rusty.Engine.UiValueBuilder b = new();
+            uint root = townTalk.Write(b);
+            initialTalkValue = b.Build(root);
+        }
+        Check.That(townTalk.View.IsOpen && townTalk.View.Topics.Count >= 2, "TalkView opens with town topics (#13195)");
+        string[] initialOrder = [.. townTalk.View.Topics.Select(t => t.Id)];
+        string firstId = townTalk.View.Topics[0].Id;
+        string firstWords = townTalk.View.Topics[0].Words;
+        Check.Equal(townTalk.View.Topics.Count, ReadArrayCount(initialTalkValue, "topics"), "TalkPage publishes all town topics (#13195)");
+        Check.That(Encoding.UTF8.GetString(initialTalkValue.Utf8.Span).Contains(firstWords, StringComparison.Ordinal),
+            "TalkPage publishes first topic label (#13195)");
+        Check.That(wordsLog.Log.Count >= 1 && wordsLog.Log.Read()[0].Kind == RustyWorlds.Playing.TextKind.Speech,
+            "WanderingWordsLog records opening keeper greeting as Speech (#13195)");
+
+        // 2. Rule-9 stale label mismatch is refused without mutating asked state.
+        Check.That(townTalk.HandleInput([TalkPayload(new { act = "choose", who = townTalk.View.Who, line = 0, id = firstId, words = "Wrong label" })]),
+            "TalkPage handles stale choose request (#13195)");
+        Check.That(townTalk.LastSaid.Length > 0 && !townTalk.View.Topics[0].Asked,
+            "TalkPage refuses rule-9 mismatch without marking topic asked (#13195)");
+
+        // 3. Valid choose marks topic Asked=true, keeps exact topic order, and appends reply to WordsLog without overwriting greeting.
+        Check.That(townTalk.HandleInput([TalkPayload(new { act = "choose", who = townTalk.View.Who, line = 0, id = firstId, words = firstWords })]),
+            "TalkPage handles valid topic choice (#13195)");
+        Check.That(townTalk.View.Topics.Select(t => t.Id).SequenceEqual(initialOrder),
+            "TalkView keeps topic order stable after answering (non-jumping, #13195)");
+        Check.That(townTalk.View.Topics[0].Asked, "chosen topic is marked Asked=true (#13195)");
+        Check.That(wordsLog.Log.Count >= 2, "WanderingWordsLog preserves greeting AND subsequent reply in order (#13195)");
+
+        // 4. WordsPage incremental delta ack: first Write sends entries; after `have`, next Write sends empty entries array!
+        UiValue firstWordsValue;
+        {
+            Rusty.Engine.UiValueBuilder b = new();
+            uint root = wordsLog.Write(b);
+            firstWordsValue = b.Build(root);
+        }
+        Check.That(ReadArrayCount(firstWordsValue, "entries") >= 2, "WordsPage emits speech entries before ack (#13195)");
+        Check.That(wordsLog.HandleInput([WordsPayload(new { act = "have", generation = wordsLog.Log.Generation, last = wordsLog.Log.Last, offerSeq = 0 })]),
+            "WordsPage accepts have acknowledgement (#13195)");
+        UiValue afterAckValue;
+        {
+            Rusty.Engine.UiValueBuilder b = new();
+            uint root = wordsLog.Write(b);
+            afterAckValue = b.Build(root);
+        }
+        Check.Equal(0, ReadArrayCount(afterAckValue, "entries"),
+            "WordsPage sends empty entries array after page acknowledges last entry (#13195)");
+
+        // 5. TalkPage act=back closes both TalkView and TownModule cleanly.
+        Check.That(townTalk.HandleInput([TalkPayload(new { act = "back" })]), "TalkPage handles act=back (#13195)");
+        Check.That(!town.Open && !townTalk.View.IsOpen, "TalkPage act=back closes conversation cleanly (#13195)");
+    });
+});
+
 return Check.Finish("towns");
 
 // Whether a triangle meets a box, by the separating axes: the box's three, the triangle's normal and the nine edge crosses.

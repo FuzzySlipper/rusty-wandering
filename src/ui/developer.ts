@@ -14,9 +14,8 @@ import { layers, open as openLayer } from './layers.js';
 import { linkHere, type Catalog, type CommandLink } from './worlds/words-line.js';
 import { mountDeveloperMenu, type MenuShell } from './worlds/worlds-developer.js';
 
-/** Opens and closes the developer tools; Escape closes them too. */
+/** Opens and closes the developer tools; unified `mountEscape` owns Escape/Back closing (#13195). */
 export const DEVELOPER_KEY = 'Backquote';
-const CLOSE_KEY = 'Escape';
 
 /** Visibly marks diagnostic panels so nobody reads them as game UI. */
 const DIAGNOSTIC = 'background:rgb(28 12 34 / 92%);border:1px dashed #c86bd8;color:#f0e2f4;'
@@ -34,8 +33,10 @@ const HOST_CLASS = 'craft-developer';
  */
 export interface DeveloperTools {
   isOpen(): boolean;
+  hasKeys(): boolean;
   toggle(): Promise<void>;
-  close(): void;
+  /** Closes Developer Tools if open, returning true when it was open (for `worlds-escape.ts` `EscapeLayer`). */
+  close(): boolean;
   dispose(): void;
 }
 
@@ -159,10 +160,13 @@ export function mountDeveloperTools(
     },
   });
 
-  const close = (): void => {
+  const close = (): boolean => {
+    const wasOpen = shellOpen || activeShell?.isOpen === true || layers.developer;
+    if (!wasOpen) return false;
     if (activeShell?.isOpen) activeShell.close();
     setShellOpen(false);
     openLayer('developer', false);
+    return true;
   };
 
   const toggle = async (): Promise<void> => {
@@ -202,16 +206,13 @@ export function mountDeveloperTools(
       if (!shellOpen && !activeShell?.isOpen && isBlocked?.()) return;
       event.preventDefault();
       void toggle();
-    } else if (event.code === CLOSE_KEY && layers.developer && !event.defaultPrevented) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      close();
     }
   };
   window.addEventListener('keydown', onKey, true);
 
   return {
     isOpen: () => shellOpen || activeShell?.isOpen === true,
+    hasKeys: () => menu.hasKeys(),
     toggle,
     close,
     dispose() {

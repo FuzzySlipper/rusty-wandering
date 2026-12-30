@@ -342,6 +342,12 @@ internal sealed class ProductUiPublisher : IDisposable
     private ThingsPromptSnapshot? thingsPrompt;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsPackWriter;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsHotbarWriter;
+    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsUseWriter;
+    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsTalkWriter;
+    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsWordsWriter;
+
+    /// <summary>Raised whenever an outcome is appended so <c>WanderingWordsLog</c> records it into <c>TextLog</c> without adding a <c>RustyWorlds</c> reference here (#13195).</summary>
+    internal event Action<string, string, string?, bool>? OnTextLogged;
 
     // Monotonic C#-owned outcome log merged across actions, edit refusals, survival harm, and discoveries (#11785).
     private const int MaximumOutcomeLog = 6;
@@ -358,6 +364,14 @@ internal sealed class ProductUiPublisher : IDisposable
         if (string.IsNullOrWhiteSpace(text) || string.Equals(text, "none", StringComparison.OrdinalIgnoreCase)) return;
         outcomeLog.Add(new UiOutcomeEntry(++outcomeSequence, text, tone));
         while (outcomeLog.Count > MaximumOutcomeLog) outcomeLog.RemoveAt(0);
+        string kind = tone switch
+        {
+            "danger" => "happened",
+            "warn" => "refusal",
+            "ok" => "deed",
+            _ => "notice",
+        };
+        OnTextLogged?.Invoke(kind, text, null, tone is "danger" or "warn");
     }
 
     /// <summary>How many projections this publisher has sent.</summary>
@@ -411,6 +425,7 @@ internal sealed class ProductUiPublisher : IDisposable
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
         chemistry = null; thingsPrompt = null; worldsPackWriter = null; worldsHotbarWriter = null;
+        worldsUseWriter = null; worldsTalkWriter = null; worldsWordsWriter = null;
         ResetOutcomes();
     }
 
@@ -421,6 +436,12 @@ internal sealed class ProductUiPublisher : IDisposable
         worldsPackWriter = packWriter;
         worldsHotbarWriter = hotbarWriter;
     }
+
+    internal void BindWorldsUse(Func<Rusty.Engine.UiValueBuilder, uint>? useWriter) => worldsUseWriter = useWriter;
+
+    internal void BindWorldsTalk(Func<Rusty.Engine.UiValueBuilder, uint>? talkWriter) => worldsTalkWriter = talkWriter;
+
+    internal void BindWorldsWords(Func<Rusty.Engine.UiValueBuilder, uint>? wordsWriter) => worldsWordsWriter = wordsWriter;
 
     internal void PublishThingsPrompt(ThingsPromptSnapshot? prompt)
     {
@@ -569,7 +590,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, menu, town,
-                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter)));
+                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter, worldsUseWriter, worldsTalkWriter, worldsWordsWriter)));
     }
 
     public void Dispose()

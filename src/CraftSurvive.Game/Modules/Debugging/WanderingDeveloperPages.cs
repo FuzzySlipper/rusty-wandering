@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.World;
+using Rusty.Engine;
+using Rusty.Engine.Input;
 using RustyWorlds.Actors;
 using RustyWorlds.Developing;
 
@@ -22,7 +25,9 @@ internal readonly record struct DeveloperObserveSnapshot(
     string ActiveTownSummary,
     string ActiveDebugRoom,
     string AutosaveSummary,
-    IReadOnlyList<DeveloperResidentRow> Residents);
+    IReadOnlyList<DeveloperResidentRow> Residents,
+    string PlayHelpHeading = "",
+    IReadOnlyList<string>? PlayHelpLines = null);
 
 /// <summary>
 /// C#-declared <see cref="DeveloperPage"/>s served through <see cref="RustyWorlds.Developing.MenuDebugModule"/>
@@ -139,10 +144,81 @@ internal static class WanderingDeveloperPages
         };
     }
 
+    /// <summary>
+    /// Builds a live "How to play now" structured panel for <see cref="PageLines.Panel"/> showing only what
+    /// holds for the current scene, device, and camera mode (<c>docs/screens.md</c>, #13195).
+    /// </summary>
+    internal static (string Heading, IReadOnlyList<string> Lines) BuildPlayHelp(
+        PlayerControls? controls,
+        ObserverCameraMode cameraMode,
+        string where,
+        bool sticksSwapped = false)
+    {
+        bool onController = controls?.OnController == true;
+        string device = onController ? "controller" : "keyboard & mouse";
+        string mode = cameraMode switch
+        {
+            ObserverCameraMode.Off => "walking",
+            ObserverCameraMode.OverheadTown => "overhead town",
+            ObserverCameraMode.FreeFly => "free-fly",
+            ObserverCameraMode.Follow => "following",
+            _ => "observing",
+        };
+        string place = string.IsNullOrWhiteSpace(where) ? "overworld" : where;
+        string heading = $"How to play now — {place} ({device}, {mode})";
+
+        string Key(InputAction action, string fallback) =>
+            controls?.Label(action) is { Length: > 0 } label ? label : fallback;
+
+        if (cameraMode != ObserverCameraMode.Off)
+        {
+            return (heading, [
+                "Observer camera is active; the player stays anchored so nearby towns and simulation keep running.",
+                "Move with WASD / arrows, steer view with mouse drag or Q/E, or choose First-person below to walk again.",
+                "Developer menu: ` toggles; Escape closes overlays one step at a time before opening Pause.",
+            ]);
+        }
+
+        if (onController)
+        {
+            string moveStick = sticksSwapped ? "Right Stick" : "Left Stick";
+            string lookStick = sticksSwapped ? "Left Stick" : "Right Stick";
+            return (heading, [
+                $"{moveStick} moves, {lookStick} looks; {Key(WanderingControls.Jump, "A")} jumps, {Key(WanderingControls.Sprint, "L3")} sprints, {Key(WanderingControls.Crouch, "B")} crouches/dives.",
+                $"{Key(WanderingControls.Use, "X")} uses what you face (hold for multi-action menu); {Key(WanderingControls.Climb, "D-pad Left")} climbs; {Key(WanderingControls.Primary, "RT")} strikes/digs/places, {Key(WanderingControls.Aim, "LT")} aims.",
+                $"{Key(WanderingControls.HotbarPrev, "LB")}/{Key(WanderingControls.HotbarNext, "RB")} step hotbar, {Key(WanderingControls.HotbarUse, "D-pad Up")} uses slot, {Key(WanderingControls.Radial, "Y")} opens Command Radial.",
+                "Menus (fixed): A selects, B steps back one layer at a time, LB/RB step tabs, LT/RT scroll pages or replies, Start pauses.",
+            ]);
+        }
+
+        return (heading, [
+            $"{Key(WanderingControls.MoveForward, "W")}/{Key(WanderingControls.MoveLeft, "A")}/{Key(WanderingControls.MoveBackward, "S")}/{Key(WanderingControls.MoveRight, "D")} and mouse move and look; {Key(WanderingControls.Jump, "Space")} jumps, {Key(WanderingControls.Sprint, "Shift")} sprints, {Key(WanderingControls.Crouch, "Ctrl")} crouches/dives.",
+            $"{Key(WanderingControls.Use, "E")} uses what you face (hold for numbered 1–9 action menu); {Key(WanderingControls.Climb, "F")} climbs; {Key(WanderingControls.Primary, "Left-Click")} strikes/digs/places, {Key(WanderingControls.Aim, "Right-Click")} aims, {Key(WanderingControls.ReadyWeapon, "V")} readies weapon.",
+            $"1–9 or wheel select hotbar, {Key(WanderingControls.HotbarUse, "R")} uses slot, {Key(WanderingControls.Radial, "X")} opens Command Radial; {Key(WanderingControls.Pack, "I")} Pack, {Key(WanderingControls.Character, "U")} Character, {Key(WanderingControls.Fieldcraft, "K")} Fieldcraft, {Key(WanderingControls.Journal, "M")} Journal.",
+            "Menus (fixed): Enter selects, Escape steps back one layer at a time (never double-closing on hold), [ / ] step tabs, PgUp/PgDn scroll pages or conversation replies, ` toggles Developer Tools.",
+        ]);
+    }
+
+    private static void WritePlayHelpPanel(PageLines page, DeveloperObserveSnapshot snap)
+    {
+        if (!string.IsNullOrWhiteSpace(snap.PlayHelpHeading) && snap.PlayHelpLines is { Count: > 0 })
+        {
+            page.Panel(snap.PlayHelpHeading, snap.PlayHelpLines);
+            return;
+        }
+
+        string where = !snap.WorldBuilt ? "no world"
+            : !string.IsNullOrWhiteSpace(snap.ActiveDebugRoom) ? $"room:{snap.ActiveDebugRoom}"
+            : "overworld";
+        (string heading, IReadOnlyList<string> lines) = BuildPlayHelp(controls: null, snap.CameraMode, where);
+        page.Panel(heading, lines);
+    }
+
     private static DeveloperPage ObservePage(Func<DeveloperObserveSnapshot> readSnapshot) =>
         new("observe", "Observe", page =>
         {
             DeveloperObserveSnapshot snap = readSnapshot();
+            WritePlayHelpPanel(page, snap);
             if (!snap.WorldBuilt)
             {
                 page.Says("No world is active yet.");
@@ -177,8 +253,7 @@ internal static class WanderingDeveloperPages
             page.Choice("Jump hour", null, HourPresets.Select(p => (p.Label, $"craft.world.hour {p.Hour}")));
             page.Choice("Weather", WeatherLabel(snap.WeatherPreset), WeatherPresets.Select(p => (p.Label, $"debug.weather.override {p.Token}")));
 
-            page.Under("Active Town & Status");
-            page.Says($"{snap.ClockSummary}\n{snap.ObserverSummary}\n{snap.ActiveTownSummary}");
+            page.Panel("Active Town & Status", snap.ClockSummary, snap.ObserverSummary, snap.ActiveTownSummary);
 
             if (snap.Residents.Count > 0)
             {
@@ -201,9 +276,10 @@ internal static class WanderingDeveloperPages
         new("starts", "Starts", page =>
         {
             DeveloperObserveSnapshot snap = readSnapshot();
+            WritePlayHelpPanel(page, snap);
             if (!string.IsNullOrEmpty(snap.ActiveDebugRoom))
             {
-                page.Says($"Active debug room: {snap.ActiveDebugRoom}");
+                page.Panel("Active debug room", snap.ActiveDebugRoom);
                 page.Button("Reset room", "craft.debugroom.reset", "Reset edits and respawn room fixtures.");
                 page.Button("Return to overworld", "craft.debugroom.leave", "Leave the debug room and return to the overworld.");
             }
@@ -231,7 +307,7 @@ internal static class WanderingDeveloperPages
         new("saving", "Saving", page =>
         {
             DeveloperObserveSnapshot snap = readSnapshot();
-            page.Says(snap.AutosaveSummary);
+            page.Panel("Autosave status", snap.AutosaveSummary.Split('\n'));
             page.Button("Read autosave state", "craft.save.autosave", "Reports RustyWorlds.Saving.Autosave status, bad-moment gate, and reasons.");
             page.Button("Read save manifest", "craft.save.manifest", "Lists all persisted world keys, owners, schemas, and byte sizes.");
         });
@@ -239,7 +315,7 @@ internal static class WanderingDeveloperPages
     private static DeveloperPage GoodsPage(Func<string> readGoodsSummary) =>
         new("goods", "Goods & Trade", page =>
         {
-            page.Says(readGoodsSummary());
+            page.Panel("Goods & Trade", readGoodsSummary().Split('\n'));
             page.Button("Read purse & shops", "craft.trade.purse", "Reports player coin purse, stolen-item marks, and active shop counters.");
             page.Button("Settle daily restock", "craft.trade.restock", "Settles RustyWorlds.Trading.Flows for open town shop counters to the current clock.");
         });
@@ -247,7 +323,7 @@ internal static class WanderingDeveloperPages
     private static DeveloperPage NoticingPage(Func<string> readNoticingSummary) =>
         new("noticing", "Noticing", page =>
         {
-            page.Says(readNoticingSummary());
+            page.Panel("Noticing", readNoticingSummary().Split('\n'));
             page.Button("Read noticing status", "craft.noticing.status", "Reports active watchers, suspicion counts, traces, and witness knowledge.");
             page.Button("List active traces", "craft.noticing.traces", "Lists active traces and how much remains after weather wear.");
         });
@@ -255,7 +331,7 @@ internal static class WanderingDeveloperPages
     private static DeveloperPage DaysPage(Func<string> readDaysSummary) =>
         new("days", "People's Days", page =>
         {
-            page.Says(readDaysSummary());
+            page.Panel("People's Days", readDaysSummary().Split('\n'));
             page.Button("Read People's Days summary", "craft.people.days", "Reports shared RustyWorlds.Days governing Reasons counts, inn seat occupancy, and active SetOut errands.");
         });
 

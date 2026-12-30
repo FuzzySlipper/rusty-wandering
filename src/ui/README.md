@@ -48,12 +48,25 @@ disclosure in the Pause/Title menu; no floating developer button sits on the gam
 
 ## Input and navigation
 
-- **One interaction owner (`interaction.ts`):** Tracks open cursor surfaces (`layers.ts`) and switches
-  between `'interface'` and `'gameplay'`, calling `context.ui.focusGameplay()` on resume. Free-cursor
-  3D scenes (world map, town conversation) mark `layers.scene` before unlocking so pointer-lock loss
-  is not taken for Escape.
-- **One focus navigator (`navigation.ts`):** Every cursor-holding surface registers in `main.ts` in
-  priority order (`loading` > `select-list` > `confirm` > `menu` > `casting-ring` > `screens` >
-  `travel-event` > `town` > `world-map` > `title`). Handles Tab wrapping, spatial arrow/D-pad/stick
-  movement, Escape/B back, LB/RB tab stepping, `.keyed-navigation` focus rings for Servo, and
-  device-aware footer hints.
+- **One interaction owner (`interaction.ts`):** Tracks open cursor surfaces (`layers.ts`, including
+  `use` for the interactive `worlds-use.ts` hold-Use menu) and switches between `'interface'` and
+  `'gameplay'`, calling `context.ui.focusGameplay()` on resume. Free-cursor 3D scenes (world map,
+  town conversation) mark `layers.scene` before unlocking so pointer-lock loss is not taken for Escape.
+- **Unified Escape & Back (`worlds/worlds-escape.ts` + `navigation.ts`):** `mountEscape` mounts in
+  `main.ts` ahead of `developer.ts`, `navigation.ts`, `interaction.ts`, and `@rusty-engine/options-menu`
+  so Escape, pointer-lock Escape (when Developer Tools stays open beside gameplay), held-Escape repeats,
+  and controller Back (`button-1`) close exactly one layer at a time without falling through to Pause
+  or Options. Pack & Hotbar step back one layer at a time via `worldsPack.back()` / `worldsHotbar.back()`
+  (`act: "back"`).
+- **One focus navigator (`navigation.ts`):** Every cursor-holding page surface registers in `main.ts` in
+  priority order (`loading` > `select-list` > `confirm` > `screens` > `command-radial` > `casting-ring` >
+  `travel-event` > `title` > `town` > `world-map`). Handles Tab wrapping, spatial arrow/D-pad/stick
+  movement, Escape/B back, LB/RB tab stepping, PgUp/PgDn & LT/RT paging (including scrollable town
+  conversation replies), `.keyed-navigation` focus rings for Servo, and device-aware footer hints.
+- **Shared Rusty Worlds screen primitives:** `use-menu.ts` wraps `worlds-use.ts` (`UsePage`, `worlds.use`)
+  for numbered `1`–`9` hold-`E` multi-offer menus with 350 ms minded hold-to-confirm and rule-9 safety;
+  `town.ts` preserves the 3D `rusty-parahuman` portrait cutout (`viewport.anchor`) while adapting
+  `TalkView` / `TalkPage` (`worlds.talk`) and `words-log.ts` (`TextLog` / `WordsPage`, `worlds.words`)
+  so topics stay in fixed order with `✓` asked marks, reachable `aria-disabled` reasons, and
+  non-overwriting scrollable replies; `WanderingDeveloperPages` emits live `PageLines.Panel` blocks
+  ("How to play now" and structured status panels).

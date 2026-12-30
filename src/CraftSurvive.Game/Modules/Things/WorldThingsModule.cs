@@ -20,6 +20,7 @@ using RustyWorlds.Developing;
 using RustyWorlds.Handling;
 using RustyWorlds.Places;
 using RustyWorlds.Playing;
+using RustyWorlds.Presentation;
 using RustyWorlds.Walking;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
@@ -124,6 +125,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Uses? uses;
     private Pointing? pointing;
     private UseKey? useKey;
+    private readonly UsePage usePage = new();
+    private string lastUseSaid = string.Empty;
     private ThingsOverlay? thingsOverlay;
 
     // Persisted door open flags (survive even when the piece/tower is outside active radius).
@@ -219,6 +222,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.UseKey"/> instance.</summary>
     internal UseKey UseKey { get { EnsureSessionBound(); return useKey!; } }
+
+    /// <summary>True while the interactive multi-offer hold-Use menu (<see cref="UsePage"/>) is open (#13195).</summary>
+    internal bool IsUseMenuOpen => useKey?.Showing is not null && useKey.Shown.Count > 0;
+
+    /// <summary>Latest refusal or status sentence shown on the interactive use menu.</summary>
+    internal string LastUseSaid => lastUseSaid;
 
     /// <summary>Shared <see cref="ThingsOverlay"/> wrapped lazily so registration before <see cref="Start"/> never touches an unstarted spatial session.</summary>
     internal IOverlay CreateOverlay() => new Overlay(
@@ -1007,7 +1016,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         RefreshPrompt();
     }
 
-    /// <summary>Cancels any pending hold on menu handoff or focus loss without firing a tap.</summary>
+    /// <summary>Cancels any pending hold on focus loss or menu handoff without firing a tap; preserves an already-open use list per <see cref="UseKey.LetGo"/> (#13195).</summary>
     internal void LetGo()
     {
         wasUseDown = false;
@@ -1017,8 +1026,107 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             return;
         }
         useKey.LetGo();
+        RefreshPrompt();
+    }
+
+    /// <summary>Closes any open multi-offer hold-Use menu (e.g. when Pause, Title, Town, Map, or Pack opens).</summary>
+    internal void CloseUseList()
+    {
+        wasUseDown = false;
+        lastUseSaid = string.Empty;
+        if (useKey is null)
+        {
+            CurrentPrompt = null;
+            return;
+        }
+        useKey.LetGo();
         useKey.Close();
         RefreshPrompt();
+    }
+
+    /// <summary>Writes <c>worldsUse</c> projection facts via <see cref="UsePage"/> for <c>worlds-use.ts</c>, or null while no list is open (#13195).</summary>
+    internal uint WriteUseMenu(Rusty.Engine.UiValueBuilder values, Func<int, string>? numberLabel = null, string keys = "")
+    {
+        if (disposed || useKey?.Showing is not string thingId || useKey.Shown.Count == 0)
+            return usePage.Write(values, null, string.Empty, WouldRefuseUse);
+
+        return usePage.Write(values, useKey, TitleForThing(thingId), WouldRefuseUse, numberLabel, lastUseSaid, keys);
+    }
+
+    /// <summary>Handles incoming <c>worlds.use</c> product payload intents (mouse click, numbered 1–9, Enter/Use, Escape/Back, rule-9 &amp; minded hold checks, #13195).</summary>
+    internal bool HandleUseInput(ReadOnlySpan<ProductInputEvent> input, out string? outcome)
+    {
+        outcome = null;
+        if (disposed)
+            return false;
+
+        bool anyHandled = false;
+        for (int i = 0; i < input.Length; i++)
+        {
+            ProductInputEvent ev = input[i];
+            if (ev.ValueKind != InputValueKind.ProductPayload || !UsePage.Intent.Matches(ev))
+                continue;
+
+            EnsureSessionBound();
+            actedInStep = false;
+            lastOutcome = null;
+            if (!usePage.Do(useKey, ev, out Refusal? refused))
+                continue;
+
+            anyHandled = true;
+            if (refused is not null)
+            {
+                lastUseSaid = refused.Why;
+                outcome = refused.Why;
+                onRefused?.Invoke(refused.Why);
+            }
+            else
+            {
+                lastUseSaid = string.Empty;
+                outcome = lastOutcome;
+            }
+
+            SyncSavedDoorStates();
+            RefreshPrompt();
+        }
+
+        return anyHandled;
+    }
+
+    private Refusal? WouldRefuseUse(string thingId, string verbName)
+    {
+        if (useKey is not null && string.Equals(useKey.Showing, thingId, StringComparison.Ordinal))
+        {
+            for (int i = 0; i < useKey.Shown.Count; i++)
+            {
+                Use line = useKey.Shown[i];
+                if (string.Equals(line.Verb.Name, verbName, StringComparison.OrdinalIgnoreCase))
+                    return line.WhyNot is { Length: > 0 } why ? new Refusal(RefusalKind.AgainstTheRules, why) : null;
+            }
+        }
+
+        if (pointing?.At is Usable pointed && string.Equals(pointed.Id, thingId, StringComparison.Ordinal))
+        {
+            for (int i = 0; i < pointing.Offered.Count; i++)
+            {
+                Use line = pointing.Offered[i];
+                if (string.Equals(line.Verb.Name, verbName, StringComparison.OrdinalIgnoreCase))
+                    return line.WhyNot is { Length: > 0 } why ? new Refusal(RefusalKind.AgainstTheRules, why) : null;
+            }
+        }
+
+        return null;
+    }
+
+    private string TitleForThing(string thingId)
+    {
+        if (containersById.TryGetValue(thingId, out TrackedContainer? container))
+            return ContainerDisplayName(container.Kind);
+        if (doorsById.TryGetValue(thingId, out TrackedDoor? door))
+            return door.Kind == DoorKind.TowerGate ? "Ancient tower gate" : "Door";
+        if (dynamicHandlers.TryGetValue(thingId, out DynamicThingHandler? dyn))
+            return !string.IsNullOrEmpty(dyn.Spec.Label) ? dyn.Spec.Label : "Interact";
+        return "Actions";
     }
 
     /// <summary>Executes a specific thing + verb directly (for debug commands and automated tests).</summary>
@@ -1239,7 +1347,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         boundThings = active;
         uses = new Uses(ledger, roster, live, this, active);
         pointing = new Pointing(uses, playerActor, new PointingTuning { Far = DefaultReachMetres });
-        useKey = new UseKey(uses, pointing, playerActor, DispatchAsked);
+        useKey = new UseKey(uses, pointing, playerActor, DispatchAsked)
+        {
+            WouldRefuse = WouldRefuseUse,
+        };
         thingsOverlay = new ThingsOverlay(uses, () => playerActor, reach: 12f);
     }
 

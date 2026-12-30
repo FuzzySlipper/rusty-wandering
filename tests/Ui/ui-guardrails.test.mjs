@@ -776,3 +776,42 @@ test('Developer Tools use shared RustyWorlds.Developing menu, overlays, and timi
   const weaponCatalogSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Combat/WeaponCatalog.cs'), 'utf8');
   assert.doesNotMatch(weaponCatalogSrc, /class MeleeSwingMachine/, 'prototype MeleeSwingMachine is retired in favor of WanderingFighting (#13109)');
 });
+
+test('RustyWorlds v0.1.110-dev Escape/Back, UsePage, TalkPage, WordsPage, and PageLines.Panel wiring stays intact (#13195)', () => {
+  const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
+  const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
+  const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
+  const useMenuSrc = readFileSync(join(uiRoot, 'use-menu.ts'), 'utf8');
+  const townSrc = readFileSync(join(uiRoot, 'town.ts'), 'utf8');
+  const wordsLogSrc = readFileSync(join(uiRoot, 'words-log.ts'), 'utf8');
+  const layoutCss = readFileSync(join(uiRoot, 'layout.css'), 'utf8');
+  const csprojSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/CraftSurvive.Game.csproj'), 'utf8');
+  const pagesSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Debugging/WanderingDeveloperPages.cs'), 'utf8');
+
+  // 1. Unified Escape / Back via worlds-escape.ts mounted ahead of navigation & interaction
+  assert.match(mainSrc, /from '\.\/worlds\/worlds-escape\.js'/, 'main.ts imports worlds-escape.ts');
+  assert.ok(mainSrc.indexOf('mountEscape(') > 0 && mainSrc.indexOf('mountEscape(') < mainSrc.indexOf('mountNavigation('),
+    'mountEscape is mounted ahead of mountNavigation');
+  assert.ok(mainSrc.indexOf('mountEscape(') < mainSrc.indexOf('mountInteraction('),
+    'mountEscape is mounted ahead of mountInteraction');
+  assert.doesNotMatch(devSrc, /const CLOSE_KEY = 'Escape'/, 'developer.ts delegates Escape closing to unified mountEscape');
+  assert.match(screensSrc, /worldsHotbar\.back\(\)/, 'screens.ts delegates Hotbar Back to worldsHotbar.back() (act: "back")');
+  assert.match(screensSrc, /worldsPack\.back\(\)/, 'screens.ts delegates Pack Back to worldsPack.back() (act: "back")');
+
+  // 2. UsePage / worlds-use.ts + intents in csproj
+  assert.match(csprojSrc, /Include="worlds\.use"\s+Value="payload:worlds\.use\.v1"/, 'CraftSurvive.Game.csproj declares worlds.use intent');
+  assert.match(csprojSrc, /Include="worlds\.talk"\s+Value="payload:worlds\.talk\.v1"/, 'CraftSurvive.Game.csproj declares worlds.talk intent');
+  assert.match(csprojSrc, /Include="worlds\.words"\s+Value="payload:worlds\.words\.v1"/, 'CraftSurvive.Game.csproj declares worlds.words intent');
+  assert.match(useMenuSrc, /from '\.\/worlds\/worlds-use\.js'/, 'use-menu.ts wraps shared worlds-use.ts');
+  assert.match(layoutCss, /\.worlds-use\s+\.panel/, 'layout.css skins .worlds-use panel with Frontier Ledger tokens');
+
+  // 3. Portrait-preserving Town adapter over TalkPage + WordsPage incremental TextLog
+  assert.match(townSrc, /viewport\.anchor\(anchor,\s*portraitWindow\)/, 'town.ts preserves 3D parahuman portrait cutout via viewport.anchor');
+  assert.match(townSrc, /TALK_INTENT/, 'town.ts routes conversation choices and back through worlds.talk');
+  assert.match(townSrc, /aria-disabled/, 'town.ts keeps unavailable topics focusable via aria-disabled');
+  assert.match(wordsLogSrc, /WORDS_INTENT/, 'words-log.ts acknowledges WordsPage incremental TextLog via worlds.words');
+
+  // 4. Structured developer menu panels via PageLines.Panel
+  assert.match(pagesSrc, /page\.Panel\(/, 'WanderingDeveloperPages emits structured PageLines.Panel blocks');
+  assert.match(pagesSrc, /How to play now/, 'WanderingDeveloperPages includes live "How to play now" panel');
+});

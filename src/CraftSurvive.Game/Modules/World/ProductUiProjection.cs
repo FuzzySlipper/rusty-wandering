@@ -30,7 +30,10 @@ internal static class ProductUiProjection
         IReadOnlyList<UiOutcomeEntry>? outcomeLog = null,
         ThingsPromptSnapshot? thingsPrompt = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsPack = null,
-        Func<EngineUiValueBuilder, uint>? writeWorldsHotbar = null)
+        Func<EngineUiValueBuilder, uint>? writeWorldsHotbar = null,
+        Func<EngineUiValueBuilder, uint>? writeWorldsUse = null,
+        Func<EngineUiValueBuilder, uint>? writeWorldsTalk = null,
+        Func<EngineUiValueBuilder, uint>? writeWorldsWords = null)
     {
         EngineUiValueBuilder builder = new();
         List<(string Key, uint Value)> fields = [];
@@ -312,6 +315,21 @@ internal static class ProductUiProjection
         if (writeWorldsHotbar is not null)
         {
             fields.Add(("worldsHotbar", writeWorldsHotbar(builder)));
+        }
+
+        if (writeWorldsUse is not null)
+        {
+            fields.Add(("worldsUse", writeWorldsUse(builder)));
+        }
+
+        if (writeWorldsTalk is not null)
+        {
+            fields.Add(("worldsTalk", writeWorldsTalk(builder)));
+        }
+
+        if (writeWorldsWords is not null)
+        {
+            fields.Add(("worldsWords", writeWorldsWords(builder)));
         }
 
         return builder.Build(builder.Object(CollectionsMarshal.AsSpan(fields)));

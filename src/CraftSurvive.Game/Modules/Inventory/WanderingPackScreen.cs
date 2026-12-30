@@ -542,6 +542,7 @@ internal sealed class WanderingPackScreen :
                 EnsureReady();
                 SyncFromTruth(force: false);
                 bool wasOpen = search.IsOpen;
+                bool wasCarrying = search.Carried is not null;
                 List<SlotContents> beforeSlots = SnapshotMirrorPackSlots();
                 Dictionary<int, Mark> beforeMarks = SnapshotMirrorPackMarks();
                 truthMutatedInCall = false;
@@ -568,6 +569,7 @@ internal sealed class WanderingPackScreen :
                     }
                     else if (wasOpen && !search.IsOpen)
                     {
+                        lastSaid = string.Empty;
                         activeWorldContainerId = null;
                         ClearActiveShop();
                         arranging.Close();
@@ -576,6 +578,10 @@ internal sealed class WanderingPackScreen :
                         || !MarksEqual(beforeMarks, SnapshotMirrorPackMarks()))
                     {
                         CommitPackMirrorToHoldings("moved stack");
+                    }
+                    else if (wasCarrying && search.Carried is null)
+                    {
+                        lastSaid = string.Empty;
                     }
                 }
                 else
@@ -589,6 +595,8 @@ internal sealed class WanderingPackScreen :
             {
                 EnsureReady();
                 SyncFromTruth(force: false);
+                bool wasArrangingOpen = arranging.IsOpen;
+                bool wasArrangingCarrying = arranging.Carried is not null;
                 List<SlotContents> beforeSlots = SnapshotMirrorPackSlots();
                 Dictionary<int, Mark> beforeMarks = SnapshotMirrorPackMarks();
                 Dictionary<int, Asked> bindingsBefore = CaptureMirrorHotbarExplicitBindings();
@@ -621,6 +629,10 @@ internal sealed class WanderingPackScreen :
                         SyncFromTruth(force: true);
                         if (search.IsOpen) search.Update();
                         arranging.Update();
+                    }
+                    else if ((wasArrangingOpen && !arranging.IsOpen) || (wasArrangingCarrying && arranging.Carried is null))
+                    {
+                        lastSaid = string.Empty;
                     }
                 }
             }
