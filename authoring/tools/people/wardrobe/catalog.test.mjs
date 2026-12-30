@@ -251,7 +251,7 @@ test("town studies stay inside the facial controls for both source fits", () => 
   }
 });
 
-test("receding hair keeps crown coverage, thinning and balding open it up", () => {
+test("generated cuts keep the crown covered except for thinning and balding", () => {
   const root = project + "content/game/people/fitted/groom/";
   const { cuts } = JSON.parse(readFileSync(
     project + "authoring/assets/parahuman-work/metahuman-tailoring/fitted-faces/gear.json"
@@ -283,6 +283,19 @@ test("receding hair keeps crown coverage, thinning and balding open it up", () =
               Math.hypot(p[3 * i], p[3 * i + 2] + 0.02) < 0.026) covered = true;
         }
         assert.equal(covered, !cuts[style].fringe && !cuts[style].crown, key);
+        if (cuts[style].dressing) {
+          const height = (positions) => {
+            let high = -Infinity;
+            for (let k = 1; k < positions.length; k += 3) high = Math.max(high, positions[k]);
+            return high;
+          };
+          for (const bonnet of frame.bonnets) {
+            const file = `${face.id}-${bonnet}-${style}.glb`;
+            const shell = open(project + "content/game/people/fitted/gear/" + file);
+            const cloth = shell.j.meshes[0].primitives[0];
+            assert.ok(height(shell.get(cloth.attributes.POSITION)) > height(normal), file);
+          }
+        }
       }
     }
   }

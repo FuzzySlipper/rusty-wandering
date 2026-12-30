@@ -47,7 +47,7 @@ export class Sheet {
 
 // Keep the opening over the combed hair. The rear is deeper on a bun;
 // the open lower edge sits above a plait or the fall of loose hair.
-function bonnetMeasures(skull, hair) {
+function bonnetMeasures(skull, hair, raised) {
   const { size, eyeY } = skull;
   const seam = skull.centre[2] + 0.012 * size;
   const bottom = eyeY - 0.046 * size;
@@ -65,19 +65,22 @@ function bonnetMeasures(skull, hair) {
   width += 0.008 * size;
   depth += 0.011 * size;
   const radius = (h) => (h >= 0 ? Math.sqrt(1 - h * h) : 1 - 0.12 * h * h);
+  // A knot high on the head needs extra depth near the top of the back
+  // panel. Leave the face opening and the gathers at the nape alone.
+  const backRadius = (h) => (raised && h > 0 ? Math.pow(1 - h ** 3, 1 / 3) : radius(h));
   // Account for diagonal locks as well as the widest lock. Spread
   // clearance around the panel instead of tracing each individual curl.
   let room = 1;
   for (const [x, y, z] of locks) {
     const local = (y - middle) / (top - middle);
-    const r = hypot(x / width, Math.max(0, seam - z) / depth);
+    const r = hypot(x / width, Math.max(0, seam - z) / depth * (radius(local) / backRadius(local)));
     room = Math.max(room, (r + 0.032) / radius(local));
   }
-  return { seam, bottom, middle, top, width: width * room, depth: depth * room, radius };
+  return { seam, bottom, middle, top, width: width * room, depth: depth * room, radius, backRadius };
 }
 
 export function bonnet(skull, locks, spec) {
-  const { seam, bottom, middle, top, width, depth, radius } = bonnetMeasures(skull, locks);
+  const { seam, bottom, middle, top, width, depth, radius, backRadius } = bonnetMeasures(skull, locks, spec.raised);
   const s = skull.size,
     sun = spec.style === "sun";
   const fabric = new Sheet(),
@@ -104,7 +107,7 @@ export function bonnet(skull, locks, spec) {
     return [
       (width * r * tuck + add) * cos(a),
       middle + (top - middle) * h,
-      seam - (depth * r * tuck + add) * sin(a),
+      seam - (depth * backRadius(h) * tuck + add) * sin(a),
       0.91 + 0.067 * ripple * fullness,
     ];
   }

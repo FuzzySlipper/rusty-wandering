@@ -1224,6 +1224,8 @@
           "age": "young",
           "hair": [
             "low-bun",
+            "high-bun",
+            "looped-braids",
             "one-braid"
           ],
           "beards": [
@@ -1244,6 +1246,8 @@
           "age": "elder",
           "hair": [
             "low-bun",
+            "chignon",
+            "crown-braid",
             "one-braid"
           ],
           "beards": [
@@ -1265,6 +1269,8 @@
           "age": "young",
           "hair": [
             "two-braids",
+            "crown-braid",
+            "braided-bun",
             "low-bun"
           ],
           "beards": [
@@ -1285,6 +1291,8 @@
           "age": "adult",
           "hair": [
             "one-braid",
+            "high-bun",
+            "chignon",
             "loose"
           ],
           "beards": [
@@ -1305,6 +1313,8 @@
           "age": "adult",
           "hair": [
             "one-braid",
+            "braided-bun",
+            "looped-braids",
             "low-bun"
           ],
           "beards": [
@@ -1325,6 +1335,8 @@
           "age": "young",
           "hair": [
             "low-bun",
+            "high-bun",
+            "crown-braid",
             "two-braids"
           ],
           "beards": [
@@ -1346,6 +1358,8 @@
           "age": "adult",
           "hair": [
             "low-bun",
+            "chignon",
+            "braided-bun",
             "one-braid"
           ],
           "beards": [
@@ -1366,6 +1380,8 @@
           "age": "young",
           "hair": [
             "loose",
+            "looped-braids",
+            "high-bun",
             "two-braids"
           ],
           "beards": [
@@ -1387,6 +1403,8 @@
           "age": "elder",
           "hair": [
             "one-braid",
+            "braided-bun",
+            "chignon",
             "low-bun"
           ],
           "beards": [
@@ -1407,6 +1425,8 @@
           "age": "elder",
           "hair": [
             "low-bun",
+            "crown-braid",
+            "chignon",
             "one-braid"
           ],
           "beards": [
@@ -1427,6 +1447,8 @@
           "age": "young",
           "hair": [
             "low-bun",
+            "high-bun",
+            "looped-braids",
             "one-braid"
           ],
           "beards": [
@@ -1447,6 +1469,8 @@
           "age": "elder",
           "hair": [
             "low-bun",
+            "braided-bun",
+            "high-bun",
             "one-braid"
           ],
           "beards": [
@@ -1467,6 +1491,8 @@
           "age": "adult",
           "hair": [
             "one-braid",
+            "chignon",
+            "looped-braids",
             "loose"
           ],
           "beards": [
@@ -1487,6 +1513,8 @@
           "age": "adult",
           "hair": [
             "low-bun",
+            "high-bun",
+            "crown-braid",
             "one-braid"
           ],
           "beards": [
@@ -1507,6 +1535,11 @@
           "age": "adult",
           "hair": [
             "one-braid",
+            "high-bun",
+            "chignon",
+            "crown-braid",
+            "braided-bun",
+            "looped-braids",
             "low-bun"
           ],
           "beards": [
@@ -1527,6 +1560,8 @@
           "age": "elder",
           "hair": [
             "low-bun",
+            "chignon",
+            "braided-bun",
             "one-braid"
           ],
           "beards": [
@@ -1547,6 +1582,8 @@
           "age": "young",
           "hair": [
             "loose",
+            "crown-braid",
+            "looped-braids",
             "low-bun"
           ],
           "beards": [
@@ -1567,6 +1604,8 @@
           "age": "adult",
           "hair": [
             "low-bun",
+            "crown-braid",
+            "high-bun",
             "one-braid"
           ],
           "beards": [
@@ -1587,6 +1626,8 @@
           "age": "young",
           "hair": [
             "loose",
+            "looped-braids",
+            "braided-bun",
             "low-bun"
           ],
           "beards": [
@@ -1607,6 +1648,8 @@
           "age": "elder",
           "hair": [
             "one-braid",
+            "chignon",
+            "crown-braid",
             "low-bun"
           ],
           "beards": [
@@ -1627,6 +1670,8 @@
           "age": "adult",
           "hair": [
             "low-bun",
+            "braided-bun",
+            "high-bun",
             "one-braid"
           ],
           "beards": [
@@ -1647,6 +1692,8 @@
           "age": "adult",
           "hair": [
             "one-braid",
+            "high-bun",
+            "looped-braids",
             "low-bun"
           ],
           "beards": [
@@ -1667,6 +1714,8 @@
           "age": "elder",
           "hair": [
             "low-bun",
+            "braided-bun",
+            "chignon",
             "one-braid"
           ],
           "beards": [
@@ -1687,6 +1736,8 @@
           "age": "adult",
           "hair": [
             "loose",
+            "crown-braid",
+            "looped-braids",
             "low-bun"
           ],
           "beards": [

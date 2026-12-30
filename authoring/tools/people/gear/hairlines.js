@@ -5,6 +5,7 @@ import { behindRim, rimOf } from "@studio/paint/hairline";
 import { ease, unit, add, dot, cross, sub } from "@studio/kernel/skull";
 import { BufferAttribute, BufferGeometry } from "three";
 import { bind, joint } from "./part.js";
+import { pinHair } from "./pinned-hair.js";
 
 // Coordinates are measured in skull radii, with the nape at negative z.
 // A positive margin means the root lies inside the remaining hair.
@@ -129,6 +130,7 @@ export function growCut(source, skull, items, cut, seed) {
   const meshes = buildScalpHair(skull, { ...cut, quality: cut.fringe || cut.crown ? "high" : "medium" });
   const cap = meshes.find((m) => m.name === "hair.scalp");
   return meshes.map((mesh) => {
+    if (cut.dressing && mesh.name === "hair.main") mesh = pinHair(mesh, skull, cut);
     const shape = new BufferGeometry();
     let indices = cut.crown || cut.fringe ? thin(mesh, skull, cut) : mesh.indices;
     if (mesh.name === "hair.main" && cut.recede > 0.6) {

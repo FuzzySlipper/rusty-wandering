@@ -464,15 +464,21 @@ the other `gear.json` files. Check each hairstyle from the side and back, then
 refresh **Fitted previews** for the portable page and Hub.
 
 The hat build also grows the cuts defined in `fitted-faces/gear.json` on the heads
-that list them in `wardrobe.json`. Each uses the head's short-hair brush and
+that list them in `wardrobe.json`. Each uses the wearer's dry brush and
 Studio scalp measurements. Adjust `recede` for the temples, `crown` for the
 opening at the back or `fringe` for hair remaining around the sides and nape.
 Include cuts that expose skin in the frame's `scalpCuts` list. Their town and
 portrait paints replace the cropped hair underneath the locks. A painted shaving
 shadow also uses this texture slot, so use the separate bristle mesh on these heads.
 
-To regenerate just these hairpieces, their pressed copies and the matching scalp
-paints, append `--hairlines` to the hat build above, optionally followed by face IDs.
+For pinned hair, start with Studio's `low-bun` cut. Its `dressing` in the project
+recipe selects the coil, roll, crown, knot or loops in `gear/pinned-hair.js`.
+The fitter redirects gathered locks around the measured head, adds the pinned
+lengths, then measures both bonnets before pressing the hair for other hats.
+The high coil gets extra depth at the top of the back panel.
+
+To regenerate just these hairpieces, their pressed copies, fitted bonnets and
+matching scalp paints, append `--hairlines` to the hat build above, optionally followed by face IDs.
 Regenerate them after changing a head or its paint.
 
 The watch cap, fur cap and coonskin cap share the peaked caps' band fit.

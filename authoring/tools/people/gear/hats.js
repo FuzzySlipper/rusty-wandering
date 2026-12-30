@@ -205,9 +205,9 @@ export async function hat(rig, skull, spec, locks) {
   return items;
 }
 
-function hairPoints(source) {
+function hairPoints(items) {
   const points = [];
-  for (const { shape } of hair(source)) {
+  for (const { shape } of items) {
     const p = shape.attributes.position;
     for (let i = 0; i < p.count; i++) points.push([p.getX(i), p.getY(i), p.getZ(i)]);
   }
@@ -248,11 +248,24 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
           writeFileSync(join(groomDir, id + "-scalp-" + tier + ".png"), paint);
         }
       }
+      // Measure the complete, unpressed style before fitting the bonnet.
+      const grown = new Map();
+      for (const name of newCuts) {
+        const spec = cuts[name];
+        const base = spec.dressing
+          ? Object.values(styles).find((style) => style.brush && !style.wrap)
+          : styles.short;
+        const head = open(join(figures, base.file));
+        const items = growCut(head, skull, hair(head, join(figures, base.brush)), spec, facial?.seed ?? 0);
+        save(join(groomDir, id + "-" + name + ".glb"), head, items);
+        grown.set(name, { head, items });
+      }
       if (sewn.length) {
-        for (const style of stylesForFace) {
-          const locks = hairPoints(open(join(figures, styles[style].file)));
+        for (const style of hairOnly ? newCuts : stylesForFace) {
+          const locks = hairPoints(grown.get(style)?.items ?? hair(open(join(figures, styles[style].file))));
           for (const name of sewn) {
-            const parts = await hat(rig, skull, plan.bonnets[name], locks);
+            const spec = { ...plan.bonnets[name], raised: cuts[style]?.dressing === "coil" };
+            const parts = await hat(rig, skull, spec, locks);
             save(join(destination, id + "-" + name + "-" + style + ".glb"), rig, parts);
           }
         }
@@ -273,16 +286,12 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
       );
       const min = (k) => Math.min(...seats.map((s) => s[k]));
       const seat = { front: min("front"), back: min("back"), room: min("room") };
-      const jobs = hairOnly ? [] : Object.entries(styles);
-      for (const style of newCuts) jobs.push([style, styles.short]);
-      for (const [style, { file, brush, wrap }] of jobs) {
-        const head = open(join(figures, file));
-        let items = hair(head, brush && join(figures, brush), wrap);
-        if (cuts[style]) {
-          items = growCut(head, skull, items, cuts[style], facial.seed);
-          save(join(groomDir, id + "-" + style + ".glb"), head, items);
-        }
-        const long = /braid|loose/.test(style);
+      const jobs = hairOnly ? newCuts : [...Object.keys(styles), ...newCuts];
+      for (const style of jobs) {
+        const base = styles[style];
+        const head = grown.get(style)?.head ?? open(join(figures, base.file));
+        const items = grown.get(style)?.items ?? hair(head, base.brush && join(figures, base.brush), base.wrap);
+        const long = !grown.has(style) && /braid|loose/.test(style);
         for (const { shape } of items) {
           pressUnder(skull, seat, shape.attributes.position.array, long ? 0.034 : 0.05, long ? 0.012 : 0.016);
         }

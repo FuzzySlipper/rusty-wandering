@@ -1,5 +1,10 @@
 {
   "cuts": {
+    "high-bun": {"style":"low-bun","part":"swept","volume":0.44,"wave":0.16,"dressing":"coil"},
+    "chignon": {"style":"low-bun","part":"left","volume":0.52,"wave":0.18,"dressing":"roll"},
+    "crown-braid": {"style":"low-bun","part":"center","volume":0.27,"wave":0.20,"dressing":"crown"},
+    "braided-bun": {"style":"low-bun","part":"right","volume":0.31,"wave":0.29,"dressing":"knot"},
+    "looped-braids": {"style":"low-bun","part":"center","volume":0.36,"wave":0.25,"dressing":"loops"},
     "receding": {"style":"short","part":"swept","recede":0.985,"length":1.12,"volume":0.32,"wave":0.18},
     "thinning": {"style":"short","part":"right","recede":0.72,"length":0.86,"volume":0.14,"wave":0.12,"crown":0.452},
     "balding": {"style":"short","part":"swept","recede":1.1,"length":0.89,"volume":0.30,"wave":0.25,"fringe":true},
