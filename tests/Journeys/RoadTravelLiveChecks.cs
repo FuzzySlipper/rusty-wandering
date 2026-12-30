@@ -1,7 +1,11 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Travel;
+using Rusty.Engine;
+using RustyWorlds.Moving;
 using RustyWorlds.Places;
 using RustyWorlds.Roads;
+using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Tests;
 
@@ -34,6 +38,7 @@ internal static class RoadTravelLiveChecks
         RunForecastFlipBranchSelection();
         RunHaltEndsRoadTripAndGuardsLanding();
         RunSlipAwayInterruptedDuringEscapeWait();
+        RunSubmergedDepartureRefusalAndZeroAllocProbe();
     }
 
     /// <summary>
@@ -710,5 +715,121 @@ internal static class RoadTravelLiveChecks
             "R13196-9: both advanced along road after Pass");
         Check.That(Vector2.Distance(trip.Game.SeenParty.At, trip.Game.SeenRoads.CurrentPosition2D) < 1.5f,
             $"R13196-9: party and RoadTravel stayed in lockstep after Pass ({trip.Game.SeenParty.At} vs {trip.Game.SeenRoads.CurrentPosition2D})");
+    }
+
+    /// <summary>
+    /// #13244 R13244-1 &amp; R13244-2:
+    /// 1. Crouching under shallow overworld water submerges airways without swimming; opening the map leaves submersion
+    ///    intact and setting out via Go is refused with <see cref="AirRules.DefaultUnseenRefusal"/> without advancing time
+    ///    or moving the party on BOTH the production <see cref="ExpeditionRoads"/> path and the fallback <see cref="PartyTravel"/> path,
+    ///    then succeeds on both paths once surfaced.
+    /// 2. Production <see cref="PlayerController.SampleLiveWater"/> + <see cref="InWater.Prepare"/> allocates zero bytes per step
+    ///    on dry overworld ground (no per-step <see cref="Modules.Terrain.TerrainWorld.WaveState"/> delegate allocation).
+    /// </summary>
+    private static void RunSubmergedDepartureRefusalAndZeroAllocProbe()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13244: player grounded");
+
+        // R13244-2: warm up JIT and assert 0-byte allocation across 120 production SampleLiveWater + InWater.Prepare calls on dry ground.
+        long liveDryAlloc = trip.Ask(game =>
+        {
+            PlayerController controller = game.SeenPlayer;
+            BodySize body = new(PlayerConstants.CapsuleRadius, PlayerBody.Height(CharacterStance.Standing));
+            CharacterMotion rest = PlayerBody.AtRest(controller.LocalPosition);
+            InWater probeSwim = PlayerSwimming.Create(() => Modules.Rpg.CharacterAttributes.Starting);
+            for (int i = 0; i < 4; i++)
+            {
+                WaterFact wf = controller.SampleLiveWater(wasSwimming: false);
+                _ = probeSwim.Prepare(wf, controller.LocalPosition, body, 0f, (float)PlayerConstants.ControllerStepSeconds, rest);
+            }
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 120; i++)
+            {
+                WaterFact wf = controller.SampleLiveWater(wasSwimming: false);
+                _ = probeSwim.Prepare(wf, controller.LocalPosition, body, 0f, (float)PlayerConstants.ControllerStepSeconds, rest);
+            }
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        });
+        Check.Equal(0L, liveDryAlloc, $"R13244-2: production PlayerController.SampleLiveWater dry path allocates zero bytes (allocated {liveDryAlloc})");
+
+        // R13244-1: crouch under shallow (1.0 m) overworld water -> airways submerged without entering Swimming.
+        trip.Ask(game =>
+        {
+            game.SeenPlayer.WaterFactOverride = localFeet => WaterFact.Still(localFeet.Y + 1.0f, localFeet.Y);
+            return true;
+        });
+        trip.Key(KeyboardControl.ControlLeft, InputEdge.Pressed);
+        Check.That(trip.Wait(2, until: () => trip.Game.SeenPlayer.AirwaysSubmerged && !trip.Game.SeenPlayer.Swimming),
+            $"R13244-1: crouching under shallow water submerges airways without swimming (state={trip.Game.SeenPlayer.WaterState}, air={trip.Game.SeenPlayer.AirwaysSubmerged})");
+        Check.Equal(AirRules.DefaultUnseenRefusal, trip.Game.SeenSurvival.RefusesUnseen(),
+            "R13244-1: SurvivalModule.RefusesUnseen returns airway refusal while submerged");
+        Check.Equal(AirRules.DefaultUnseenRefusal, trip.Game.SeenRoadRefusal,
+            "R13244-1: ITravelRules.RefusesToGo reports airway refusal while submerged");
+
+        // Open map while submerged: OpenMap leaves submersion intact and Go on production ExpeditionRoads path is refused!
+        trip.Press("open");
+        Check.That(trip.Game.SeenPlayer.AirwaysSubmerged && trip.Game.SeenSurvival.RefusesUnseen() == AirRules.DefaultUnseenRefusal,
+            "R13244-1: opening the map leaves submersion and airway refusal intact");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        double hoursBeforeRoads = trip.Game.SeenHours;
+        Vector2 partyBeforeRoads = trip.Game.SeenParty.At;
+        trip.Press("go");
+        Check.Equal(AirRules.DefaultUnseenRefusal, trip.Game.SeenMessage,
+            $"R13244-1: Go on road path returns airway refusal ({trip.Game.SeenMessage})");
+        Check.That(trip.Game.SeenRoads is { IsActive: false } && trip.Game.SeenParty.Does != "Travelling",
+            $"R13244-1: Go on road path does not start travelling ({trip.Game.SeenParty.Does})");
+        trip.Wait(1.0);
+        Check.That(Math.Abs(trip.Game.SeenHours - hoursBeforeRoads) < 1e-6 && Vector2.Distance(trip.Game.SeenParty.At, partyBeforeRoads) < 1e-4f,
+            $"R13244-1: refused road departure advances neither time ({trip.Game.SeenHours - hoursBeforeRoads:F6}h) nor party ({trip.Game.SeenParty.At} vs {partyBeforeRoads})");
+
+        // Still submerged on the map, test the fallback PartyTravel path (expeditionRoads == null): MUST also refuse!
+        ExpeditionRoads? savedRoads = trip.Ask(game =>
+        {
+            ExpeditionRoads? prev = game.SeenRoads;
+            game.SetExpeditionRoadsForTest(null);
+            return prev;
+        });
+        double hoursBeforeFallback = trip.Game.SeenHours;
+        Vector2 partyBeforeFallback = trip.Game.SeenParty.At;
+        trip.Press("go");
+        Check.Equal(AirRules.DefaultUnseenRefusal, trip.Game.SeenMessage,
+            $"R13244-1: Go on fallback party path returns airway refusal ({trip.Game.SeenMessage})");
+        Check.That(trip.Game.SeenParty.Does != "Travelling",
+            $"R13244-1: Go on fallback party path does not start travelling ({trip.Game.SeenParty.Does})");
+        trip.Wait(1.0);
+        Check.That(Math.Abs(trip.Game.SeenHours - hoursBeforeFallback) < 1e-6 && Vector2.Distance(trip.Game.SeenParty.At, partyBeforeFallback) < 1e-4f,
+            $"R13244-1: refused fallback departure advances neither time ({trip.Game.SeenHours - hoursBeforeFallback:F6}h) nor party ({trip.Game.SeenParty.At} vs {partyBeforeFallback})");
+
+        // Surface in live play (release crouch and leave shallow water), then verify Go succeeds on BOTH fallback and road paths!
+        trip.Press("close");
+        trip.Key(KeyboardControl.ControlLeft, InputEdge.Released);
+        trip.Ask(game => { game.SeenPlayer.WaterFactOverride = null; return true; });
+        Check.That(trip.Wait(2, until: () => !trip.Game.SeenPlayer.AirwaysSubmerged && trip.Game.SeenSurvival.RefusesUnseen() is null),
+            "R13244-1: surfacing clears airway submersion and unseen refusal");
+
+        // 1) Fallback party path succeeds after surfacing.
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        double fallbackStartHours = trip.Game.SeenHours;
+        Vector2 fallbackStartAt = trip.Game.SeenParty.At;
+        trip.Press("go");
+        Check.Equal("Travelling", trip.Game.SeenParty.Does,
+            $"R13244-1: fallback party Go succeeds after surfacing ({trip.Game.SeenMessage})");
+        Check.That(trip.Wait(2.0, until: () => trip.Game.SeenHours > fallbackStartHours + 0.05 && Vector2.Distance(trip.Game.SeenParty.At, fallbackStartAt) > 1f),
+            "R13244-1: surfaced fallback party travel advances clock and moves party");
+        trip.Press("halt");
+
+        // 2) Production ExpeditionRoads path succeeds after surfacing.
+        trip.Ask(game => { game.SetExpeditionRoadsForTest(savedRoads); return true; });
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        double roadStartHours = trip.Game.SeenHours;
+        Vector2 roadStartAt = trip.Game.SeenParty.At;
+        trip.Press("go");
+        Check.That(trip.Game.SeenRoads is { IsActive: true } && trip.Game.SeenParty.Does == "Travelling",
+            $"R13244-1: production road Go succeeds after surfacing ({trip.Game.SeenMessage})");
+        Check.That(trip.Wait(2.0, until: () => trip.Game.SeenHours > roadStartHours + 0.05 && Vector2.Distance(trip.Game.SeenParty.At, roadStartAt) > 1f),
+            "R13244-1: surfaced road travel advances clock and moves party");
     }
 }

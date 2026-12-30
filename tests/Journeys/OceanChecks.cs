@@ -181,6 +181,52 @@ internal static class OceanChecks
         Check.That(seaPlan.Swimming && seaPlan.Movement.Mode == CharacterMovementMode.Swimming && seaFact.Present && seaFact.Depth > PlayerSwimming.WadeDepth,
             $"shared InWater swims cleanly in open sea with ocean wave surface ({seaFact.LiveSurface:F2}, depth={seaFact.Depth:F2})");
 
+        // R13244-2: production PlayerController.SampleLiveWater + InWater.Prepare allocates 0 bytes on both dry inland ground and live ocean waves!
+        using (PlayerController allocController = new(engine, terrain, frame, store, ui, new Modules.Feedback.Cues()))
+        {
+            allocController.Start();
+            BodySize allocBody = new(PlayerConstants.CapsuleRadius, PlayerBody.Height(CharacterStance.Standing));
+            CharacterMotion allocRest = PlayerBody.AtRest(inSeaLocal);
+            // Dry inland ground (x=400, z=500 is dry 36 m highland well outside the (700, 0) lake bowl).
+            Check.That(allocController.Teleport(400d, terrain.GroundAt(400d, 500d) + 2d, 500d) is not null,
+                "R13244-2: allocController teleports onto dry highland");
+            WaterFact drySample = default;
+            for (int i = 0; i < 4; i++)
+            {
+                drySample = allocController.SampleLiveWater(wasSwimming: false);
+                _ = seaSwim.Prepare(drySample, allocController.LocalPosition, allocBody, 0f, (float)PlayerConstants.ControllerStepSeconds, allocRest);
+            }
+            Check.That(!drySample.Present, "R13244-2: dry highland probe returns Dry WaterFact");
+            long beforeDry = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 120; i++)
+            {
+                WaterFact wf = allocController.SampleLiveWater(wasSwimming: false);
+                _ = seaSwim.Prepare(wf, allocController.LocalPosition, allocBody, 0f, (float)PlayerConstants.ControllerStepSeconds, allocRest);
+            }
+            long dryAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeDry;
+            Check.Equal(0L, dryAlloc, $"R13244-2: production PlayerController.SampleLiveWater allocates zero bytes on dry ground (allocated {dryAlloc})");
+
+            // Active ocean wave sampling at open sea (-800, 0).
+            Check.That(allocController.Teleport(SeaX, WaterRules.SeaSurface + 0.5, SeaZ) is not null,
+                "R13244-2: allocController teleports into open ocean");
+            WaterFact oceanSample = default;
+            for (int i = 0; i < 4; i++)
+            {
+                oceanSample = allocController.SampleLiveWater(wasSwimming: true);
+                _ = seaSwim.Prepare(oceanSample, allocController.LocalPosition, allocBody, 0f, (float)PlayerConstants.ControllerStepSeconds, allocRest);
+            }
+            Check.That(oceanSample.Present && oceanSample.Depth > PlayerSwimming.WadeDepth,
+                $"R13244-2: open ocean probe exercises WaveState on live ocean (depth={oceanSample.Depth:F2})");
+            long beforeOcean = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 120; i++)
+            {
+                WaterFact wf = allocController.SampleLiveWater(wasSwimming: true);
+                _ = seaSwim.Prepare(wf, allocController.LocalPosition, allocBody, 0f, (float)PlayerConstants.ControllerStepSeconds, allocRest);
+            }
+            long oceanAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeOcean;
+            Check.Equal(0L, oceanAlloc, $"R13244-2: production PlayerController.SampleLiveWater allocates zero bytes on live ocean waves (allocated {oceanAlloc})");
+        }
+
         // 7. Visibility hiding (world map and separate space) hides engine.Ocean without dropping IsActive or rebuilding coast.
         terrain.SetMapOpen(true);
         Check.That(terrain.Ocean.IsActive && !terrain.Ocean.IsShown, "opening map hides engine.Ocean while keeping coast active");

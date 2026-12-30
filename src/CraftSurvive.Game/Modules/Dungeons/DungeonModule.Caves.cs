@@ -326,7 +326,15 @@ internal sealed partial class DungeonModule
             Func<Vector3, (float Surface, float Bed)?>[] waters = [.. dressings.Values
                 .Select(d => d.Cave.Ready is UndergroundCave r ? StillWater(r.Layout.WaterZones, d.Cave.Cave, terrain.Frame) : null)
                 .OfType<Func<Vector3, (float Surface, float Bed)?>>()];
-            player.CaveWater = waters.Length == 0 ? null : local => waters.Select(w => w(local)).FirstOrDefault(found => found is not null);
+            player.CaveWater = waters.Length == 0 ? null : local =>
+            {
+                for (int i = 0; i < waters.Length; i++)
+                {
+                    if (waters[i](local) is (float surface, float bed))
+                        return (surface, bed);
+                }
+                return null;
+            };
             ComposeCaveCollision();
         }
     }

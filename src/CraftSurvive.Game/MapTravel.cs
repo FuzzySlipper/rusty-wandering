@@ -390,14 +390,16 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>
-    /// Live refusal guard backing <see cref="ITravelRules.RefusesToGo"/> when <c>settingOut == true</c> (#13143, #13196):
-    /// refuses leaving live play while a combat blow/swing or shot is active in <see cref="Strikes"/> / <see cref="Modules.Combat.BallisticsModule"/>,
+    /// Live refusal guard backing <see cref="ITravelRules.RefusesToGo"/> when <c>settingOut == true</c> (#13143, #13196, #13244):
+    /// refuses leaving live play while submerged (<see cref="Modules.Survival.SurvivalModule.RefusesUnseen"/>),
+    /// while a combat blow/swing or shot is active in <see cref="Strikes"/> / <see cref="Modules.Combat.BallisticsModule"/>,
     /// while lit powder fuses burn in <see cref="Blasts"/> / <see cref="Modules.Manipulation.BlastModule"/>, while down, or inside a separate space.
     /// </summary>
     private string? TravelRefusalWhenSettingOut()
     {
         if (player.InSeparateSpace) return "Leave this place before setting out.";
         if (player.Vitals.IsDown) return "You are down.";
+        if (survival.RefusesUnseen() is string underWater) return underWater;
         if (combat.Fighting.LiveStrikes is Strikes liveStrikes && liveStrikes.Shots.Length > 0)
             return "Cannot set out while a shot is still in flight.";
         if (ballistics.HasActiveShots)
@@ -872,6 +874,10 @@ public sealed partial class CraftSurviveProduct
                     {
                         throw new FormatException(resumeRefusal ?? "Plan a route first.");
                     }
+                }
+                else if (TravelRefusalWhenSettingOut() is string fallbackRefusal)
+                {
+                    throw new FormatException(fallbackRefusal);
                 }
                 if (escapingPursuit)
                 {

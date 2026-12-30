@@ -80,6 +80,7 @@ internal sealed partial class PlayerController : IDisposable
     private readonly OnFoot onFoot;
     private readonly InWater inWater;
     private readonly BodyRecovery recovery;
+    private readonly Func<double, double, double, Water.WaterSample, (double Lift, double CurrentX, double CurrentZ, float OceanShare)> waveSampler;
     private CharacterMotion motion;
     private MoveStep lastMoveStep;
     private SwimStep lastSwimStep;
@@ -213,6 +214,22 @@ internal sealed partial class PlayerController : IDisposable
         if (barriers.Count == 0) return ride is CharacterObstacle only ? new[] { only } : ReadOnlyMemory<CharacterObstacle>.Empty;
         return ride is CharacterObstacle obstacle ? [obstacle, .. barriers] : barriers.ToArray();
     }
+
+    /// <summary>
+    /// Samples the live water fact at the player's current column using the controller's cached
+    /// <see cref="TerrainWorld.WaveState"/> sampler so the per-step hot path performs zero delegate allocations (#13244 R13244-2).
+    /// </summary>
+    internal WaterFact SampleLiveWater(bool wasSwimming, bool leavesWater = false) =>
+        water.Probe(
+            Session,
+            playerGlobal,
+            playerLocal,
+            motion.Stance,
+            wasSwimming: wasSwimming,
+            leavesWater: leavesWater,
+            away is null ? terrain.Water : null,
+            waveSampler,
+            away is null ? CaveWater : SeparateWater);
 
     /// <summary>Whether the player stands or sits on the carrier now.</summary>
     internal bool Aboard => aboard;
@@ -380,6 +397,7 @@ internal sealed partial class PlayerController : IDisposable
         input = sharedInput ?? new PlayerInputState(engine);
         input.Reset();
         water = new PlayerWaterProbe(engine);
+        waveSampler = this.terrain.WaveState;
         climb = new PlayerClimbProbe(engine);
         camera = new PlayerCamera(engine);
         rebaser = new WorldOriginRebaser(engine, frame);
@@ -1687,16 +1705,7 @@ internal sealed partial class PlayerController : IDisposable
                     ? WaterFact.Dry
                     : WaterFactOverride?.Invoke(localFeet) is WaterFact customWater
                         ? customWater
-                        : water.Probe(
-                            Session,
-                            playerGlobal,
-                            playerLocal,
-                            motion.Stance,
-                            wasSwimming: inWater.Swimming,
-                            leavesWater: false,
-                            away is null ? terrain.Water : null,
-                            terrain.WaveState,
-                            away is null ? CaveWater : SeparateWater);
+                        : SampleLiveWater(wasSwimming: inWater.Swimming, leavesWater: false);
                 if (waterFact.Present && !waterFact.OnIce && !waterFact.UnderBed
                     && waterFact.Depth > PlayerSwimming.WadeDepth
                     && LeavesWater(body, lookReceipt, climbGrip))

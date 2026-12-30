@@ -66,6 +66,14 @@ internal sealed class Expedition : IDisposable
     /// <summary>A button of the UI: what it sends the game, taken in by the next update.</summary>
     internal void Press(string action, string more = "") => PressAll((action, more));
 
+    /// <summary>Sends one keyboard edge into the next update (used by live crouch/movement checks, #13244).</summary>
+    internal void Key(KeyboardControl key, InputEdge edge) => Update(1, default(ProductInputEvent) with
+    {
+        Kind = InputEventKind.Key,
+        Keyboard = key,
+        Edge = edge,
+    });
+
     /// <summary>Buttons pressed so quickly that one update takes in all of them.</summary>
     internal void PressAll(params (string Action, string More)[] buttons) => Update(1, [.. buttons.Select(button => default(ProductInputEvent) with
     {
