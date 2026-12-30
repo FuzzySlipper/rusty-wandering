@@ -22,20 +22,20 @@ internal static class FoeRuns
     /// <summary>Every kind that fights, in one of these: who of the ruin against whom of the caves, how many of each, and what it always came to.</summary>
     internal static readonly (string Ruin, int Ruined, string Cave, int Caved, string Always)[] Fights =
     [
-        // #13246: Chooser/ChoosingMind cave-vs-ruin decisions (simultaneous pre-move Minds.Step and
-        // agile cave predator reaction-delayed StepBack on foe windups; ruin constructs never yield ground).
-        (Collector, 1, Rats, 5, "DF2ADEF3205A5131"),
-        ("reaper", 1, "draft-hound", 3, "EE0080A788EB9FF4"),
-        ("stilt-pack", 5, "mouldback", 1, "EE11008236916B33"),
-        ("skitterer", 1, "root-adder", 1, "263515ACB49D22CB"),
-        ("wall-runner", 1, "stalk-bill", 1, "106FC6EE0E605395"),
-        ("carrier", 1, "hummock", 2, "37F55F2AA24AD4DF"),
-        ("threshold-lurker", 1, "drop-sloth", 1, "E116039C486C3F18"),
-        ("shard-dweller", 1, "salt-monitor", 1, "C5348E728C0C9C2F"),
-        ("brood-skitterer", 6, "plume-neck", 1, "8CF6FB90EAFFB59E"),
-        (Collector, 1, "glass-courser", 2, "9B139952E749CBC7"),
-        ("skitterer", 1, "drowner", 1, "26135B5B4456FF88"),
-        ("stilt-pack", 5, "ribbon-stalker", 1, "362CE637EA1E8022"),
+        // #13246 R13246-1: current ChosenAct tactical waypoint resolution after DecideMinds
+        // (immediate StepBack displacement on windup and Flanks/Rings gated to ChosenAct.Flank).
+        (Collector, 1, Rats, 5, "38EFE36D7C8FF065"),
+        ("reaper", 1, "draft-hound", 3, "8FCA6A56868563A4"),
+        ("stilt-pack", 5, "mouldback", 1, "F110CEC3F6C0F305"),
+        ("skitterer", 1, "root-adder", 1, "499D5E019B822F89"),
+        ("wall-runner", 1, "stalk-bill", 1, "1E91863FF8875D41"),
+        ("carrier", 1, "hummock", 2, "30ABF452193744C6"),
+        ("threshold-lurker", 1, "drop-sloth", 1, "7E95A769ED8CB494"),
+        ("shard-dweller", 1, "salt-monitor", 1, "C24FEE3C785BAC45"),
+        ("brood-skitterer", 6, "plume-neck", 1, "762EEA399B31A6D4"),
+        (Collector, 1, "glass-courser", 2, "9CA4CA892AAA922F"),
+        ("skitterer", 1, "drowner", 1, "7F5C2C81BC6462AA"),
+        ("stilt-pack", 5, "ribbon-stalker", 1, "57F1CACE9F96FF66"),
     ];
 
     internal static readonly (string Name, Action<Arena> Play)[] Rules =

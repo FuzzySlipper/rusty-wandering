@@ -53,6 +53,16 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
         using Grounds saved = new(Pasture.Seed, Pasture.WorldMetres, saves: true);
         MindRuns.HerdDiceSaveReload(saved);
     }),
+    ("M-herd-calm-dirty", () =>
+    {
+        using Grounds saved = new(Pasture.Seed, Pasture.WorldMetres, saves: true);
+        MindRuns.HerdCalmClearsSavedMind(saved);
+    }),
+    ("M-creature-dirty-saves", () =>
+    {
+        using Grounds saved = new(saves: true);
+        MindRuns.CreatureMindDirtySaves(saved);
+    }),
 ];
 if (args is ["cost"])
 {

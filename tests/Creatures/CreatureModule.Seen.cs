@@ -55,6 +55,65 @@ internal sealed partial class CreatureModule
         ("clouds", clouds.Count.ToString()),
     ];
 
+    /// <summary>Live mind, waypoint, melee-turn, and attack diagnostics for a creature in tests (#13246).</summary>
+    internal readonly record struct SeenMindState(
+        ActorId Who,
+        CreatureAct ChosenAct,
+        Vector2 Position,
+        Vector2? Waypoint,
+        bool MeleeWaiting,
+        RustyWorlds.Walking.MeleeTurn? MeleeTurn,
+        double BiteSeconds,
+        bool HasPendingBlow,
+        double HaltDistance,
+        double ReachDistance,
+        int Side,
+        WildlifePack? Pack,
+        uint DiceState,
+        uint InitialDiceSeed,
+        bool HasNonDefaultState);
+
+    internal SeenMindState SeenMind(int creatureId)
+    {
+        Creature creature = about.Single(one => one.Id == creatureId);
+        RustyWorlds.Walking.MeleeTurn? turn = stepMeleeTurns.TryGetValue(creatureId, out RustyWorlds.Walking.MeleeTurn recorded) ? recorded : null;
+        return new SeenMindState(
+            Who: creature.Who,
+            ChosenAct: creature.ChosenAct,
+            Position: creature.Position,
+            Waypoint: creature.Waypoint,
+            MeleeWaiting: meleeWaiting.Contains(creatureId),
+            MeleeTurn: turn,
+            BiteSeconds: creature.Hunter.BiteSeconds,
+            HasPendingBlow: creature.Hunter.Blow is not null,
+            HaltDistance: creature.Kind.HaltDistanceMetres,
+            ReachDistance: creature.Kind.ReachMetres,
+            Side: creature.Hunter.Side,
+            Pack: creature.Hunter.Kind.Hunt?.Pack,
+            DiceState: creature.Mind?.Dice.State ?? 0u,
+            InitialDiceSeed: creature.Mind?.InitialDiceSeed ?? 0u,
+            HasNonDefaultState: creature.Mind?.HasNonDefaultState ?? false);
+    }
+
+    internal CreatureMind? LiveMindOf(int creatureId) => about.Single(one => one.Id == creatureId).Mind;
+
+    internal Vector2? ExpectedRingWaypoint(int creatureId, Vector2 quarryGround) =>
+        RingTarget(about.Single(one => one.Id == creatureId), quarryGround);
+
+    /// <summary>Puts a creature's attack on cooldown so tests can exercise cooldown-weighted tactics deterministically (#13246).</summary>
+    internal void PutAttackOnCooldown(int creatureId)
+    {
+        Creature creature = about.Single(one => one.Id == creatureId);
+        creature.Behavior = creature.Behavior.AfterAttack(step);
+    }
+
+    /// <summary>Clears a creature's attack cooldown so tests can verify strike suppression under Wait turns (#13246).</summary>
+    internal void ClearAttackCooldown(int creatureId)
+    {
+        Creature creature = about.Single(one => one.Id == creatureId);
+        creature.Behavior = creature.Behavior with { LastAttackTick = long.MinValue / 2 };
+    }
+
     /// <summary>Asks for the wall runners' ways about the player, and says whether they are there; there are none to wait for without a wall runner.</summary>
     internal bool WallWaysReady(CreatureSpace here)
     {

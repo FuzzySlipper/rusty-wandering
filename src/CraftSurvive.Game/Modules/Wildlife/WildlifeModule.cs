@@ -506,8 +506,12 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
         if (member is null || member.Hold is { Frozen: true } or { Stage: not null }) return;
         if (member.Stage < Wariness.Respond)
             member.Enter(Wariness.Respond);
-        if (bodies.TryGetValue(member, out MemberBody? startledBody))
-            startledBody.Mind?.NotifyAlarmHeard();
+        if (bodies.TryGetValue(member, out MemberBody? startledBody) && startledBody.Mind is WildlifeMind startledMind)
+        {
+            startledMind.NotifyAlarmHeard();
+            if (!Animals.Passes(herd.Key) && startledMind.ConsumePersistenceChange())
+                actors.Changed();
+        }
         Vector2 away = herd.Centre - new Vector2(soundWorld.X, soundWorld.Z);
         if (away.LengthSquared() > 1e-4f)
             herd.FleeHeading = Vector2.Normalize(away);
@@ -577,8 +581,6 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
         foreach (WildlifeMember member in herd.Members)
         {
             if (!bodies.TryGetValue(member, out MemberBody? body) || body.Mind is not WildlifeMind mind) continue;
-            uint diceBefore = mind.Dice.State;
-            WildlifeAct prevAct = mind.ChosenAct;
             PressedResponse effective = WildlifeRules.Response(member, kind);
             bool hurtBreak = kind.Pressed is PressedResponse.Stand or PressedResponse.DisplayCharge && effective == PressedResponse.Flee;
             WildlifeMoment moment = new(
@@ -596,7 +598,7 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
                 ActMetres: (float)kind.Senses.ActMetres);
             Vector2 goal2d = member.DartGoal ?? herd.Goal;
             mind.Update(in moment, new Vector3(goal2d.X, body.Feet, goal2d.Y), seconds);
-            if (!passing && (mind.Dice.State != diceBefore || mind.ChosenAct != prevAct) && mind.HasNonDefaultState)
+            if (!passing && mind.ConsumePersistenceChange())
                 actors.Changed();
         }
     }

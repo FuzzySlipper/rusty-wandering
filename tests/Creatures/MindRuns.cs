@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Wildlife;
@@ -8,6 +9,7 @@ using Rusty.Engine.Debugging;
 using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
 using RustyWorlds.Developing;
+using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Tests;
 
@@ -25,6 +27,7 @@ internal static class MindRuns
         ("M-dice-save", DiceDeterminismAndSaveRoundTrip),
         ("M-quarry-ecology", QuarryAndWildlifeEcology),
         ("M-explain-live", LiveCreatureExplainAndDeveloperTools),
+        ("M-tactical-waypoints", TacticalWaypointsAndStepBackMeleeTurns),
     ];
 
     internal static void WildlifeExplain(Grounds pasture)
@@ -437,6 +440,490 @@ internal static class MindRuns
         arena.Creatures.NotifyBlastThreat(collector.At + Vector3.UnitX, radiusMetres: 8f);
         arena.Stand(0.3);
         Check.That(arena.Seen.Count > 0, "NotifyBlastThreat integrates cleanly into live Arena stepping");
+    }
+
+    /// <summary>
+    /// Regression coverage for R13246-1:
+    /// (1) Actual displacement moves AWAY from the quarry on the exact update an approaching hunter enters StepBack,
+    ///     both outside and inside halt distance.
+    /// (2) A Wait turn from MeleeCircle is recorded before choosing (never skipped by StepBack) and honored on the
+    ///     exact update the hunter exits StepBack (no strike bypassing meleeWaiting, Wait waypoint applied).
+    /// (3) Flanks and Rings only set movement when the scored choice is Flank, never overriding Pursue/Strike.
+    /// </summary>
+    private static void TacticalWaypointsAndStepBackMeleeTurns(Grounds hall)
+    {
+        // --- Part 1: Entry to StepBack displaces AWAY from quarry on the exact transition update (outside & inside halt) ---
+        foreach (bool insideHalt in new[] { false, true })
+        {
+            using Arena arena = new(hall, insideHalt ? "M-stepback-entry-inside" : "M-stepback-entry-approach");
+            arena.Weapon(WeaponCatalog.WoodMaulId); // WindupSeconds=0.34s (> PackAnswersSeconds=0.25s)
+            arena.Jump(40, 44);
+            arena.Place("draft-hound", 40, 38, start: "hunt");
+            CreatureModule.SeenCreature hound = arena.Seen.Single();
+            // Let threat display finish so the hound is actively pursuing toward the player.
+            Check.That(arena.Stand(4.0, until: () => arena.Creatures.SeenMind(hound.Number).ChosenAct == CreatureAct.Pursue),
+                $"draft-hound finishes display and enters Pursue (insideHalt={insideHalt})");
+
+            CreatureModule.SeenMindState ready = arena.Creatures.SeenMind(hound.Number);
+            float startDist = insideHalt ? (float)(ready.HaltDistance * 0.80d) : (float)(ready.ReachDistance * 1.15d);
+            arena.Shift(hound, arena.PlayerAt.X, arena.PlayerAt.Y - startDist);
+            arena.Creatures.PutAttackOnCooldown(hound.Number);
+            arena.Advance(1);
+
+            CreatureModule.SeenMindState beforeAttack = arena.Creatures.SeenMind(hound.Number);
+            Check.Equal(CreatureAct.Pursue, beforeAttack.ChosenAct, $"hound starts windup in Pursue (insideHalt={insideHalt})");
+            if (!insideHalt)
+            {
+                Check.That(beforeAttack.Waypoint is Vector2 wpBefore
+                    && Vector2.Distance(wpBefore, arena.PlayerAt) < Vector2.Distance(beforeAttack.Position, arena.PlayerAt),
+                    "approaching hound waypoint points toward player before windup");
+            }
+
+            // Trigger real heavy maul swing slightly off-axis (> 40 deg arc, still facing forward so TurnedAway stays false)
+            // so the swing winds up without killing the hound; check actual displacement on the exact entry update.
+            arena.Look(arena.PlayerAt.X + 8f, arena.PlayerAt.Y - 6f);
+            arena.PressAttack();
+            bool enteredStepBack = false;
+            for (int tick = 0; tick < 60; tick++)
+            {
+                CreatureModule.SeenMindState prev = arena.Creatures.SeenMind(hound.Number);
+                Vector2 playerBefore = arena.PlayerAt;
+                float prevDist = Vector2.Distance(prev.Position, playerBefore);
+                arena.Advance(1);
+                CreatureModule.SeenMindState now = arena.Creatures.SeenMind(hound.Number);
+                float nowDist = Vector2.Distance(now.Position, arena.PlayerAt);
+                if (prev.ChosenAct != CreatureAct.StepBack && now.ChosenAct == CreatureAct.StepBack)
+                {
+                    enteredStepBack = true;
+                    if (insideHalt)
+                    {
+                        Check.That(prevDist <= prev.HaltDistance + 0.05d,
+                            $"hound was inside halt distance on entry to StepBack (prevDist={prevDist:F2}, halt={prev.HaltDistance:F2})");
+                    }
+                    Check.That(nowDist > prevDist + 0.02f,
+                        $"actual displacement on exact StepBack entry update moves AWAY from quarry (insideHalt={insideHalt}, prevDist={prevDist:F3} -> nowDist={nowDist:F3})");
+                    Check.That(now.Waypoint is Vector2 wpNow && Vector2.Distance(wpNow, arena.PlayerAt) > prevDist,
+                        $"StepBack waypoint points away from quarry on entry update (insideHalt={insideHalt})");
+                    break;
+                }
+            }
+
+            Check.That(enteredStepBack, $"approaching draft-hound entered StepBack on WoodMaul windup (insideHalt={insideHalt})");
+        }
+
+        // --- Part 2: Wait turn from MeleeCircle is recorded during StepBack and honored on exact exit update ---
+        {
+            using Arena arena = new(hall, "M-stepback-exit-wait");
+            arena.Weapon(WeaponCatalog.WoodMaulId);
+            arena.Jump(40, 44);
+            // Place 4 draft-hounds: 3 close holders fill all 3 MeleeCircle slots; #4 stands just outside them within reach.
+            arena.Place("draft-hound", 41.4f, 44.0f, start: "hunt");
+            arena.Place("draft-hound", 38.6f, 44.0f, start: "hunt");
+            arena.Place("draft-hound", 40.0f, 45.4f, start: "hunt");
+            arena.Place("draft-hound", 40.0f, 41.8f, start: "hunt");
+
+            int[] ids = [.. arena.Seen.Select(s => s.Number)];
+            int waiterId = ids[3];
+            // Wait until threat displays finish, the 3 close hounds occupy all 3 slots, and hunter #4 holds MeleeTurnKind.Wait.
+            // Keep the 3 close slot holders on attack cooldown so their bites do not flinch or push the player before the windup test.
+            Check.That(arena.Stand(4.0, until: () =>
+            {
+                for (int h = 0; h < 3; h++) arena.Creatures.PutAttackOnCooldown(ids[h]);
+                CreatureModule.SeenMindState st = arena.Creatures.SeenMind(waiterId);
+                return st.ChosenAct == CreatureAct.HoldRing
+                    && st.MeleeWaiting
+                    && st.MeleeTurn is { Kind: MeleeTurnKind.Wait }
+                    && arena.Creatures.Fighting?.PlayerDoing.Is == DoingIs.Free;
+            }), "4th hound finishes display and receives MeleeCircle Wait turn while 3 close hounds hold all slots");
+
+            // Shift #4 within strike reach while keeping the 3 holders closer so #4 remains the Wait-ring claimant,
+            // put #4 on cooldown so StepBack (62) ties HoldRing (62) on windup, and pick a deterministic Dice draw that enters StepBack.
+            arena.Shift(arena.Seen.Single(s => s.Number == waiterId), arena.PlayerAt.X, arena.PlayerAt.Y - 2.0f);
+            arena.Creatures.PutAttackOnCooldown(waiterId);
+            CreatureMind waiterMind = arena.Creatures.LiveMindOf(waiterId)!;
+
+            // Choose a Dice state whose first Next() draw selects StepBack (listed after HoldRing in CreatureChoices.All, so >= 0.5).
+            uint stepBackDice = FindDiceSeed(static v => v > 0.75f);
+
+            // Swing south-west (clear of all 4 hounds) so WoodMaul winds up without killing any hound.
+            // Keep #4 within reach (1.8m south, still farther than the 3 close slot holders at 1.4m) while Sight builds.
+            arena.Look(arena.PlayerAt.X - 6f, arena.PlayerAt.Y - 6f);
+            arena.PressAttack();
+            bool sawStepBackWithWait = false;
+            for (int tick = 0; tick < 60; tick++)
+            {
+                for (int h = 0; h < 3; h++) arena.Creatures.PutAttackOnCooldown(ids[h]);
+                arena.Shift(arena.Seen.Single(s => s.Number == waiterId), arena.PlayerAt.X, arena.PlayerAt.Y - 1.8f);
+                arena.Creatures.PutAttackOnCooldown(waiterId);
+                waiterMind.Dice.State = stepBackDice;
+                arena.Advance(1);
+                CreatureModule.SeenMindState st = arena.Creatures.SeenMind(waiterId);
+                if (st.ChosenAct == CreatureAct.StepBack)
+                {
+                    Check.That(st.MeleeWaiting && st.MeleeTurn is { Kind: MeleeTurnKind.Wait },
+                        "Wait turn is STILL recorded in meleeWaiting while hunter is in StepBack");
+                    sawStepBackWithWait = true;
+                    break;
+                }
+            }
+            Check.That(sawStepBackWithWait,
+                $"waiter hunter entered StepBack while holding a Wait turn (act={arena.Creatures.SeenMind(waiterId).ChosenAct}, sight={waiterMind.Sight.Describe()}, why={waiterMind.Chooser.Why()})");
+
+            // Now clear cooldown on #4 and keep #4 inside strike reach (still farther than the 3 close slot holders)
+            // so Strike (75+) WOULD win immediately on exit if meleeWaiting were skipped!
+            arena.Creatures.ClearAttackCooldown(waiterId);
+
+            bool exitedStepBackHonoringWait = false;
+            for (int tick = 0; tick < 120; tick++)
+            {
+                for (int h = 0; h < 3; h++) arena.Creatures.PutAttackOnCooldown(ids[h]);
+                CreatureModule.SeenMindState prev = arena.Creatures.SeenMind(waiterId);
+                // Keep #4 inside reach on each tick while still in StepBack so exit tests strike suppression inside reach.
+                if (prev.ChosenAct == CreatureAct.StepBack)
+                    arena.Shift(arena.Seen.Single(s => s.Number == waiterId), arena.PlayerAt.X, arena.PlayerAt.Y - 1.85f);
+                arena.Advance(1);
+                CreatureModule.SeenMindState now = arena.Creatures.SeenMind(waiterId);
+                if (prev.ChosenAct == CreatureAct.StepBack && now.ChosenAct != CreatureAct.StepBack)
+                {
+                    exitedStepBackHonoringWait = true;
+                    Check.That(now.MeleeWaiting && now.MeleeTurn is { Kind: MeleeTurnKind.Wait },
+                        "Wait turn remains recorded on exact update leaving StepBack");
+                    Check.That(now.ChosenAct != CreatureAct.Strike && now.ChosenAct == CreatureAct.HoldRing,
+                        $"exiting StepBack under Wait turn chooses HoldRing instead of Strike (was {now.ChosenAct})");
+                    Check.That(now.BiteSeconds <= 0d && !now.HasPendingBlow,
+                        "exiting StepBack under Wait turn launches no strike bypassing meleeWaiting");
+                    Vector2 expectedWait = new(now.MeleeTurn!.Value.Point.X, now.MeleeTurn.Value.Point.Z);
+                    Check.That(now.Waypoint is Vector2 wpExit && Vector2.Distance(wpExit, expectedWait) < 0.05f,
+                        $"exit waypoint resolves immediately to MeleeCircle Wait point (wp={now.Waypoint}, wait={expectedWait})");
+                    break;
+                }
+            }
+            Check.That(exitedStepBackHonoringWait,
+                $"hunter exited StepBack and honored MeleeCircle Wait turn without striking (act={arena.Creatures.SeenMind(waiterId).ChosenAct}, why={waiterMind.Chooser.Why()})");
+        }
+
+        // --- Part 3: Flanks and Rings only govern movement when the scored choice is Flank ---
+        {
+            using Arena arena = new(hall, "M-flank-ring-choice-gating");
+            arena.Jump(40, 44);
+            arena.Place("draft-hound", 40, 26, count: 3, start: "hunt");
+            int flankerId = arena.Seen.First(s => arena.Creatures.SeenMind(s.Number).Side != 0).Number;
+
+            // Wait for threat displays to finish so the pack is actively hunting at medium range (> CloseMetres -> HasPackFlank).
+            Check.That(arena.Stand(4.0, until: () =>
+            {
+                CreatureModule.SeenMindState st = arena.Creatures.SeenMind(flankerId);
+                return st.ChosenAct is CreatureAct.Flank or CreatureAct.Pursue;
+            }), "pack flanker finishes display and begins hunting");
+
+            // Keep flanker well outside CloseMetres (14m away) so HunterRules.Flank is non-null.
+            arena.Shift(arena.Seen.Single(s => s.Number == flankerId), 40.0f, arena.PlayerAt.Y - 14.0f);
+            CreatureMind flankerMind = arena.Creatures.LiveMindOf(flankerId)!;
+
+            // Draw values: Flank (68) comes BEFORE Pursue (60) in CreatureChoices.All (total 128).
+            // Next() < 68/128 (~0.53) picks Flank; Next() > 68/128 picks Pursue.
+            uint drawFlankSeed = FindDiceSeed(static v => v < 0.20f);
+            uint drawPursueSeed = FindDiceSeed(static v => v > 0.80f);
+
+            // 3a. Scored choice = Flank -> waypoint MUST match HunterRules.Flank on that exact update.
+            flankerMind.Dice.State = drawFlankSeed;
+            flankerMind.Chooser.Ends();
+            arena.Advance(1);
+            CreatureModule.SeenMindState packFlankState = arena.Creatures.SeenMind(flankerId);
+            Vector2? expectedPackFlank = HunterRules.Flank(packFlankState.Position, arena.PlayerAt, packFlankState.Side, packFlankState.Pack!);
+            Check.Equal(CreatureAct.Flank, packFlankState.ChosenAct, "flanker chooses Flank on low draw");
+            Check.That(expectedPackFlank is Vector2 pf && packFlankState.Waypoint is Vector2 wpPf && Vector2.Distance(wpPf, pf) < 0.35f,
+                $"when Flank is chosen, waypoint executes HunterRules.Flank (wp={packFlankState.Waypoint}, expected={expectedPackFlank})");
+
+            // 3b. Scored choice = Pursue while HasPackFlank is STILL true -> Flanks() must NOT override movement!
+            arena.Shift(arena.Seen.Single(s => s.Number == flankerId), 40.0f, arena.PlayerAt.Y - 14.0f);
+            flankerMind.Dice.State = drawPursueSeed;
+            flankerMind.Chooser.Ends();
+            arena.Advance(1);
+            CreatureModule.SeenMindState packPursueState = arena.Creatures.SeenMind(flankerId);
+            Vector2? ignoredPackFlank = HunterRules.Flank(packPursueState.Position, arena.PlayerAt, packPursueState.Side, packPursueState.Pack!);
+            Check.Equal(CreatureAct.Pursue, packPursueState.ChosenAct, "flanker chooses Pursue on high draw while HasPackFlank is true");
+            Check.That(ignoredPackFlank is Vector2 ipf && packPursueState.Waypoint is Vector2 wpPp && Vector2.Distance(wpPp, ipf) > 0.5f,
+                $"when Pursue is chosen, Flanks() does not override waypoint (wp={packPursueState.Waypoint}, ignoredFlank={ignoredPackFlank})");
+
+            // 3c & 3d. Inside CloseMetres (HasRingPlace is true, HasPackFlank is false): Rings() only runs for Flank, NOT Pursue!
+            int leaderId = arena.Seen.Single(s => arena.Creatures.SeenMind(s.Number).Side == 0).Number;
+            // Put leader and flanker at 5m south (inside CloseMetres, outside ReachMetres), third hound far out of the way.
+            arena.Shift(arena.Seen.Single(s => s.Number == leaderId), 40.0f, arena.PlayerAt.Y - 4.5f);
+            arena.Shift(arena.Seen.Single(s => s.Number == flankerId), 40.0f, arena.PlayerAt.Y - 5.0f);
+            int thirdId = arena.Seen.Single(s => s.Number != leaderId && s.Number != flankerId).Number;
+            arena.Shift(arena.Seen.Single(s => s.Number == thirdId), 20.0f, 20.0f);
+
+            flankerMind.Dice.State = drawFlankSeed;
+            flankerMind.Chooser.Ends();
+            arena.Advance(1);
+            CreatureModule.SeenMindState ringFlankState = arena.Creatures.SeenMind(flankerId);
+            Vector2? expectedRing = arena.Creatures.ExpectedRingWaypoint(flankerId, arena.PlayerAt);
+            Check.Equal(CreatureAct.Flank, ringFlankState.ChosenAct, "close pack member chooses Flank for Ring placement on low draw");
+            Check.That(expectedRing is Vector2 er && ringFlankState.Waypoint is Vector2 wpRf && Vector2.Distance(wpRf, er) < 0.25f,
+                $"when Flank is chosen inside CloseMetres, waypoint executes HunterRules.Ring (wp={ringFlankState.Waypoint}, ring={expectedRing})");
+
+            arena.Shift(arena.Seen.Single(s => s.Number == leaderId), 40.0f, arena.PlayerAt.Y - 4.5f);
+            arena.Shift(arena.Seen.Single(s => s.Number == flankerId), 40.0f, arena.PlayerAt.Y - 5.0f);
+            flankerMind.Dice.State = drawPursueSeed;
+            flankerMind.Chooser.Ends();
+            arena.Advance(1);
+            CreatureModule.SeenMindState ringPursueState = arena.Creatures.SeenMind(flankerId);
+            Vector2? ignoredRing = arena.Creatures.ExpectedRingWaypoint(flankerId, arena.PlayerAt);
+            Check.Equal(CreatureAct.Pursue, ringPursueState.ChosenAct, "close pack member chooses Pursue on high draw while HasRingPlace is true");
+            Check.That(ignoredRing is Vector2 ir && ringPursueState.Waypoint is Vector2 wpRp && Vector2.Distance(wpRp, ir) > 0.25f,
+                $"when Pursue is chosen inside CloseMetres, Rings() does not override waypoint (wp={ringPursueState.Waypoint}, ignoredRing={ignoredRing})");
+        }
+    }
+
+    /// <summary>
+    /// Regression coverage for R13246-2 (wildlife):
+    /// Save while a herd is wary with untouched dice and NO health changes, let it calm down without damage,
+    /// save a second time (both same-session and post-reload), and verify GameActors.Save does NOT skip the
+    /// write and removes the stale wary choice from disk.
+    /// </summary>
+    internal static void HerdCalmClearsSavedMind(Grounds savedPasture)
+    {
+        const string Herd = "hipparion@-1,-1#0";
+        using Pasture field = new(savedPasture, "M-herd-calm-dirty");
+        Check.That(HerdRuns.Find(field, Herd, field.HomeOf(Herd)), "hipparion herd wakes for calm-dirty test");
+
+        // Approach without damaging anyone until the herd becomes wary (Look/Warn/Flee) with untouched dice.
+        WildlifeModule.SeenAnimal target = field.Seen.First(one => one.Herd == Herd && !one.Young);
+        int fullHealth = target.Health;
+        field.Put(Pasture.Flat(target.At) + new Vector2(12f, 0f));
+        field.Stand(2.5, until: () =>
+        {
+            HerdPick pick = field.Wildlife.HerdMembers().First(h => h.Pick.Name == target.Name).Pick;
+            return !field.Wildlife.InspectMember(pick).Contains("mind: choice=calm", StringComparison.Ordinal);
+        });
+
+        HerdPick waryPick = field.Wildlife.HerdMembers().First(h => h.Pick.Name == target.Name).Pick;
+        ActorId targetActor = field.Wildlife.ActorIdOf(waryPick)!.Value;
+        string waryInspect = field.Wildlife.InspectMember(waryPick);
+        Check.That(!waryInspect.Contains("mind: choice=calm", StringComparison.Ordinal),
+            $"undamaged hipparion becomes wary before Save #1 ({waryInspect})");
+        Check.Equal(fullHealth, field.Seen.Single(a => a.Name == target.Name).Health,
+            "no health damage occurred before Save #1");
+
+        // Save #1 writes the wary mind to disk.
+        int savesBeforeFirst = field.Saves;
+        Check.That(field.Actors.Save(), "Save #1 succeeds");
+        Check.Equal(savesBeforeFirst + 1, field.Saves, "Save #1 writes wary mind to disk without any damage");
+        Check.That(field.Actors.Ledger.Read().Entries.Any(e => e.Id == targetActor && e.Kept?.Mind is { Chosen: not "calm" }),
+            "ledger holds non-default wary MindSave after Save #1");
+
+        // Step outside NoticeMetres (60m) but inside SleepMetres so the herd stays awake and calms down without damage.
+        Vector2 calmSpot = Pasture.Flat(field.Seen.First(one => one.Herd == Herd).At) + new Vector2(85f, 0f);
+        field.Put(calmSpot);
+        field.Stand(60.0, until: () =>
+            field.Seen.Where(a => a.Herd == Herd).All(a => a.Does == "Calm")
+            && field.Wildlife.HerdMembers().Where(h => h.Pick.Name.StartsWith($"{Herd}/", StringComparison.Ordinal))
+                .All(h => field.Wildlife.InspectMember(h.Pick).Contains("mind: choice=calm", StringComparison.Ordinal)));
+
+        Check.That(field.Seen.Any(a => a.Name == target.Name && a.Does == "Calm" && a.Health == fullHealth),
+            "hipparion calmed down while still awake with full health");
+
+        // Save #2 MUST NOT skip the write even though dice never rolled and health never changed!
+        int savesBeforeSecond = field.Saves;
+        Check.That(field.Actors.Save(), "Save #2 succeeds");
+        Check.Equal(savesBeforeSecond + 1, field.Saves,
+            "Save #2 marks ledger dirty and writes removal of saved wary mind when herd returns to Calm");
+
+        // Reload and verify the stale wary choice is GONE from disk.
+        field.Reload();
+        Check.That(!field.Actors.Ledger.Knows(targetActor) || field.Actors.Ledger.KeptOf(targetActor)?.Mind is null,
+            "reloaded ledger has no stale wary MindSave left on disk after second save");
+
+        // Also verify the post-reload calming path: Save wary -> Reload #1 -> calm down -> Save #2 -> Reload #2.
+        Check.That(HerdRuns.Find(field, Herd, field.HomeOf(Herd)), "hipparion herd wakes for post-reload calm test");
+        target = field.Seen.First(one => one.Herd == Herd && !one.Young);
+        field.Put(Pasture.Flat(target.At) + new Vector2(12f, 0f));
+        field.Stand(2.5, until: () =>
+        {
+            HerdPick pick = field.Wildlife.HerdMembers().First(h => h.Pick.Name == target.Name).Pick;
+            return !field.Wildlife.InspectMember(pick).Contains("mind: choice=calm", StringComparison.Ordinal);
+        });
+        targetActor = field.Wildlife.ActorIdOf(field.Wildlife.HerdMembers().First(h => h.Pick.Name == target.Name).Pick)!.Value;
+        Check.That(field.Actors.Save(), "post-reload test Save #1 writes wary choice");
+        field.Reload();
+        Check.That(field.Actors.Ledger.Knows(targetActor) && field.Actors.Ledger.KeptOf(targetActor)?.Mind is not null,
+            "Reload #1 restores saved wary MindSave from disk");
+        Check.Equal(0, field.Saves, "freshly reloaded session starts clean (0 saves)");
+
+        // Wake herd at a calm distance without hurting anyone, let it calm down, then save again.
+        Check.That(HerdRuns.Find(field, Herd, field.HomeOf(Herd)), "herd wakes after Reload #1");
+        Vector2 postReloadCalmSpot = Pasture.Flat(field.Seen.First(one => one.Herd == Herd).At) + new Vector2(85f, 0f);
+        field.Put(postReloadCalmSpot);
+        field.Stand(60.0, until: () =>
+            field.Seen.Where(a => a.Herd == Herd).All(a => a.Does == "Calm")
+            && field.Wildlife.HerdMembers().Where(h => h.Pick.Name.StartsWith($"{Herd}/", StringComparison.Ordinal))
+                .All(h => field.Wildlife.InspectMember(h.Pick).Contains("mind: choice=calm", StringComparison.Ordinal)));
+
+        int savesBeforePostReloadClear = field.Saves;
+        Check.That(field.Actors.Save(), "post-reload Save #2 succeeds");
+        Check.Equal(savesBeforePostReloadClear + 1, field.Saves,
+            "post-reload Save #2 writes removal of restored wary state once herd calms without damage");
+        field.Reload();
+        Check.That(!field.Actors.Ledger.Knows(targetActor) || field.Actors.Ledger.KeptOf(targetActor)?.Mind is null,
+            "Reload #2 confirms stale wary state is gone from disk");
+    }
+
+    /// <summary>
+    /// Regression coverage for R13246-2 (creatures):
+    /// (1) A triggered look that rolls Dice while keeping the SAME tactic (Flank -> Flank) marks GameActors dirty
+    ///     so a second save writes the updated DiceState to disk with zero health changes.
+    /// (2) A persistent creature whose saved non-default mind returns to Rest/Idle with untouched Dice marks
+    ///     GameActors dirty so a second save removes the stale MindSave from disk with zero health changes.
+    /// </summary>
+    internal static void CreatureMindDirtySaves(Grounds savedGrounds)
+    {
+        Vector2 home = new(24, 24), far = new(-110, -110);
+
+        // --- Part 1: Same-tactic Dice re-roll marks ledger dirty and persists on Save #2 without health changes ---
+        HerdRecord packHome = new("draft-hound@mind-reroll#0", "draft-hound", home, 2);
+        ActorId flankerWho;
+        uint diceAfterSameTacticRoll;
+        using (Arena arena = new(savedGrounds, "M-creature-reroll-save"))
+        {
+            arena.Outside(far, loaded: [home]);
+            arena.Admit(packHome, alive: 2);
+            CreatureModule.SeenCreature flanker = arena.OfHome(packHome).Single(c => arena.Creatures.SeenMind(c.Number).Side != 0);
+            int fullHealth = flanker.Health;
+            flankerWho = arena.Creatures.SeenMind(flanker.Number).Who;
+
+            // Wake the resting pack from within WakeRange, then step back to ~14m so HasPackFlank (> CloseMetres) is active!
+            arena.PutBeside(home, 5f);
+            arena.Rouse();
+            arena.PutBeside(home, 14f);
+            for (int i = 0; i < 60 * 5 && arena.Creatures.SeenMind(flanker.Number).ChosenAct is not (CreatureAct.Flank or CreatureAct.Pursue); i++)
+                arena.Advance(1);
+
+            // Keep distance > CloseMetres so HasPackFlank stays active for both Save #1 and the same-tactic re-roll.
+            arena.PutBeside(arena.Creatures.SeenMind(flanker.Number).Position, 14f);
+            CreatureMind mind = arena.Creatures.LiveMindOf(flanker.Number)!;
+            // Ensure it is on Flank right now, then Save #1 to clear GameActors.changed.
+            uint firstFlankSeed = FindDiceSeed(static v => v < 0.20f);
+            mind.Dice.State = firstFlankSeed;
+            mind.Chooser.Ends();
+            arena.Advance(1);
+
+            CreatureModule.SeenMindState afterSave1Ready = arena.Creatures.SeenMind(flanker.Number);
+            Check.Equal(CreatureAct.Flank, afterSave1Ready.ChosenAct, "persistent pack hound is on Flank before Save #1");
+            Check.Equal(fullHealth, arena.OfHome(packHome).Single(c => c.Number == flanker.Number).Health,
+                "no creature health damage before Save #1");
+
+            int savesBefore1 = arena.ActorSaves;
+            Check.That(arena.Actors.Save(), "creature Save #1 succeeds");
+            Check.Equal(savesBefore1 + 1, arena.ActorSaves, "Save #1 persists initial Flank mind and Dice");
+
+            // Find a Dice state on Flank whose VERY NEXT triggered look rolls Dice AND draws the SAME tactic (Flank)!
+            // Flank (68) vs Pursue (60): draw < 68/128 (~0.53) picks Flank again.
+            while (new Dice(mind.Dice.State).Next() >= 0.45f)
+            {
+                arena.PutBeside(arena.Creatures.SeenMind(flanker.Number).Position, 14f);
+                mind.Chooser.Happens();
+                arena.Advance(1);
+                if (arena.Creatures.SeenMind(flanker.Number).ChosenAct != CreatureAct.Flank)
+                {
+                    mind.Dice.State = firstFlankSeed;
+                    mind.Chooser.Ends();
+                    arena.Advance(1);
+                }
+            }
+            // Re-save to guarantee GameActors.changed == false right before the same-tactic re-roll!
+            Check.That(arena.Actors.Save(), "clean baseline save succeeds before same-tactic re-roll");
+            int savesBeforeSameTacticRoll = arena.ActorSaves;
+            CreatureModule.SeenMindState preRoll = arena.Creatures.SeenMind(flanker.Number);
+            Check.Equal(CreatureAct.Flank, preRoll.ChosenAct, "pre-roll state is Flank");
+            uint preRollDice = preRoll.DiceState;
+
+            // Keep distance > CloseMetres, then trigger a fresh look via Happens() inside Minds.Step -> Choose rolls Dice
+            // BEFORE CarryMindWish runs, drawing the SAME tactic (Flank -> Flank) with ZERO health changes!
+            arena.PutBeside(preRoll.Position, 14f);
+            mind.Chooser.Happens();
+            arena.Advance(1);
+
+            CreatureModule.SeenMindState postRoll = arena.Creatures.SeenMind(flanker.Number);
+            Check.Equal(CreatureAct.Flank, postRoll.ChosenAct, "triggered look kept the exact same Flank tactic");
+            Check.That(postRoll.DiceState != preRollDice,
+                $"triggered look rolled Dice while keeping Flank (0x{preRollDice:X8} -> 0x{postRoll.DiceState:X8})");
+            Check.Equal(fullHealth, arena.OfHome(packHome).Single(c => c.Number == flanker.Number).Health,
+                "no creature health damage occurred during same-tactic re-roll");
+
+            diceAfterSameTacticRoll = postRoll.DiceState;
+            Check.That(arena.Actors.Save(), "creature Save #2 succeeds after same-tactic re-roll");
+            Check.Equal(savesBeforeSameTacticRoll + 1, arena.ActorSaves,
+                "Save #2 writes updated DiceState even when the roll kept the same Flank tactic");
+        }
+
+        // Reload in a brand-new Arena over the same ProductStore and confirm updated DiceState is on disk.
+        using (Arena reloaded = new(savedGrounds, "M-creature-reroll-reload"))
+        {
+            MindSave? onDisk = reloaded.Actors.Ledger.KeptOf(flankerWho)?.Mind;
+            Check.That(onDisk is not null && onDisk.DiceState == diceAfterSameTacticRoll,
+                $"reloaded ledger persisted post-roll DiceState 0x{diceAfterSameTacticRoll:X8} (was {onDisk})");
+        }
+
+        // --- Part 2: Creature saved with non-default mind and untouched Dice calms to Rest/Idle -> Save #2 clears disk ---
+        Vector2 soloHome = new(-24, 24);
+        HerdRecord soloRecord = new("draft-hound@mind-calm#0", "draft-hound", soloHome, 1);
+        ActorId soloWho;
+        using (Arena arena = new(savedGrounds, "M-creature-calm-save"))
+        {
+            arena.Outside(far, loaded: [soloHome]);
+            arena.Admit(soloRecord, alive: 1);
+            CreatureModule.SeenCreature solo = arena.OfHome(soloRecord).Single();
+            int fullHealth = solo.Health;
+            soloWho = arena.Creatures.SeenMind(solo.Number).Who;
+
+            // Stand 10m away so the solo hound wakes and pursues/displays with untouched Dice (only 1 choice wins -> no roll!).
+            arena.PutBeside(soloHome, 10f);
+            for (int i = 0; i < 60 * 3 && !arena.Creatures.SeenMind(solo.Number).HasNonDefaultState; i++)
+                arena.Advance(1);
+
+            CreatureModule.SeenMindState engaged = arena.Creatures.SeenMind(solo.Number);
+            Check.That(engaged.HasNonDefaultState && engaged.DiceState == engaged.InitialDiceSeed,
+                $"solo hound has non-default choice with untouched dice before Save #1 (act={engaged.ChosenAct}, dice=0x{engaged.DiceState:X8})");
+            Check.Equal(fullHealth, arena.OfHome(soloRecord).Single().Health, "solo hound took no damage");
+
+            int savesBefore1 = arena.ActorSaves;
+            Check.That(arena.Actors.Save(), "solo creature Save #1 succeeds");
+            Check.Equal(savesBefore1 + 1, arena.ActorSaves, "Save #1 writes non-default mind to disk");
+            Check.That(arena.Actors.Ledger.Read().Entries.Any(e => e.Id == soloWho && e.Kept?.Mind is not null),
+                "ledger holds non-default MindSave for solo hound after Save #1");
+
+            // Hide player until solo hound finishes searching and calms back to Rest/Idle with untouched Dice and zero damage.
+            arena.Unseen(120);
+            for (int i = 0; i < 60 * 25 && arena.Creatures.SeenMind(solo.Number).HasNonDefaultState; i++)
+                arena.Advance(1);
+
+            CreatureModule.SeenMindState calmed = arena.Creatures.SeenMind(solo.Number);
+            Check.That(!calmed.HasNonDefaultState && calmed.DiceState == calmed.InitialDiceSeed,
+                $"solo hound returned to default state with untouched dice (act={calmed.ChosenAct}, dice=0x{calmed.DiceState:X8})");
+            Check.Equal(fullHealth, arena.OfHome(soloRecord).Single().Health, "solo hound still took no damage");
+
+            int savesBefore2 = arena.ActorSaves;
+            Check.That(arena.Actors.Save(), "solo creature Save #2 succeeds");
+            Check.Equal(savesBefore2 + 1, arena.ActorSaves,
+                "Save #2 marks ledger dirty and writes removal of saved non-default mind when solo creature returns to Rest/Idle");
+        }
+
+        // Reload and verify the stale non-default mind is GONE from disk.
+        using (Arena reloaded = new(savedGrounds, "M-creature-calm-reload"))
+        {
+            Check.That(!reloaded.Actors.Ledger.Knows(soloWho) || reloaded.Actors.Ledger.KeptOf(soloWho)?.Mind is null,
+                "reloaded ledger has no stale MindSave left on disk after solo creature returned to Rest/Idle");
+        }
+    }
+
+    private static uint FindDiceSeed(Func<float, bool> match)
+    {
+        for (uint seed = 1u; seed < 10_000u; seed++)
+        {
+            if (match(new Dice(seed).Next())) return seed;
+        }
+        throw new InvalidOperationException("No Dice seed matched predicate.");
     }
 
     private static string ExtractToken(string text, string prefix)

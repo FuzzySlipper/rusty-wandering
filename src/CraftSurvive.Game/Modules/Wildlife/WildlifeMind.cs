@@ -141,6 +141,12 @@ internal sealed class WildlifeMind : IMindPersistence
             WildlifeAct.Hunker),
     ];
 
+    private readonly record struct WildlifePersistenceMark(
+        bool HasSavedState,
+        uint DiceState,
+        string? ChosenName,
+        int SeesCount);
+
     private readonly uint initialDiceSeed;
     private readonly Dice dice;
     private readonly Chooser<WildlifeMoment> chooser;
@@ -152,6 +158,7 @@ internal sealed class WildlifeMind : IMindPersistence
     private bool initialized;
     private Wariness lastStage;
     private PressedResponse lastResponse;
+    private WildlifePersistenceMark lastRecordedMark;
 
     internal WildlifeMind(uint diceSeed)
     {
@@ -160,6 +167,7 @@ internal sealed class WildlifeMind : IMindPersistence
         chooser = new Chooser<WildlifeMoment>(All, HerdValues, dice);
         choosingMind = new ChoosingMind<WildlifeMoment>(chooser, _ => currentMoment, BuildWish);
         actorMind = new WildlifeActorMind(this);
+        lastRecordedMark = CurrentPersistenceMark();
     }
 
     internal Dice Dice => dice;
@@ -176,8 +184,29 @@ internal sealed class WildlifeMind : IMindPersistence
     internal WildlifeAct ChosenAct => chooser.Chosen is WildlifeChoice c ? c.Act : WildlifeAct.Calm;
 
     /// <summary>Whether the actor holds non-default dice or choice state worth persisting.</summary>
-    internal bool HasNonDefaultState =>
-        dice.State != initialDiceSeed || ChosenAct != WildlifeAct.Calm || chooser.State.Sees.Count > 0;
+    internal bool HasNonDefaultState => CurrentPersistenceMark().HasSavedState;
+
+    /// <summary>
+    /// Returns whether any persisted wildlife mind state (dice roll, chosen stance, pending alarm reaction timers,
+    /// or clearing a previously saved non-default stance back to calm) changed since the previous check (#13246 R13246-2).
+    /// </summary>
+    internal bool ConsumePersistenceChange()
+    {
+        WildlifePersistenceMark now = CurrentPersistenceMark();
+        bool dirty = now != lastRecordedMark && (lastRecordedMark.HasSavedState || now.HasSavedState);
+        lastRecordedMark = now;
+        return dirty;
+    }
+
+    private WildlifePersistenceMark CurrentPersistenceMark()
+    {
+        int seesCount = chooser.State.Sees.Count;
+        string? chosenName = chooser.Chosen?.Name;
+        bool hasSaved = dice.State != initialDiceSeed
+            || ChosenAct != WildlifeAct.Calm
+            || seesCount > 0;
+        return new WildlifePersistenceMark(hasSaved, dice.State, chosenName, seesCount);
+    }
 
     /// <summary>Updates the member's <see cref="Chooser{T}"/> from the latest herd facts and elapsed seconds.</summary>
     internal void Update(in WildlifeMoment moment, Vector3 goalFeet, float seconds)
@@ -214,7 +243,7 @@ internal sealed class WildlifeMind : IMindPersistence
 
     public MindSave? CaptureMindSave()
     {
-        if (dice.State == initialDiceSeed && ChosenAct == WildlifeAct.Calm && chooser.State.Sees.Count == 0)
+        if (!HasNonDefaultState)
             return null;
         ChoosingState state = chooser.State;
         return new MindSave(
@@ -231,6 +260,7 @@ internal sealed class WildlifeMind : IMindPersistence
         dice.State = saved.DiceState;
         chooser.State = new ChoosingState(saved.Chosen, saved.ForSeconds, saved.LooksInSeconds, saved.SeesSeconds);
         initialized = true;
+        lastRecordedMark = CurrentPersistenceMark() with { HasSavedState = true };
     }
 
     internal void ExplainDetails(Inspected of, WildlifeHerd herd, WildlifeMember member)

@@ -11,12 +11,12 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        // #13246: Chooser/ChoosingMind tactical scoring (clear-line strike guard, simultaneous Minds.Step,
-        // HoldRing/Flank hysteresis, and agile cave/pack reaction-delayed StepBack on player combat windups).
-        ("drift-runner", 4, "AA56C6AC9405EB96"),
-        ("draft-hound", 3, "B34FB55E4FF19F6B"),
-        ("seep-rat", 5, "19E393E53677F26C"),
-        ("stilt-pack", 4, "17C989B61EAABC4E"),
+        // #13246 R13246-1: current ChosenAct tactical waypoint resolution after DecideMinds,
+        // pre-choice MeleeCircle turn recording (never skipped by StepBack), and Flank/Ring choice gating.
+        ("drift-runner", 4, "C3FE5D2DB97728F9"),
+        ("draft-hound", 3, "C536048B531CD1F6"),
+        ("seep-rat", 5, "8BDAAD7625A637FF"),
+        ("stilt-pack", 4, "9692BF0587D5A727"),
     ];
 
     internal static void Run(Grounds grounds, string kind, int count, string always)

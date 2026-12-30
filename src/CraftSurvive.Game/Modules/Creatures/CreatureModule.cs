@@ -525,14 +525,17 @@ internal sealed partial class CreatureModule : IProductModule
         SteerErrands(playerFeet);
         TendPassiveWanderers(time.ElapsedSeconds);
         SyncExtraDoorClosures();
+        bool playerCanBeHit = player.Vitals.MayBeHurt;
+        // Record MeleeCircle turn eligibility BEFORE choosing so neither StepBack nor Holding skips a Wait turn (#13246 R13246-1).
+        if (time.AdmittedSteps > 0) RecordMeleeTurns(player.WorldFeetPosition, here, alerted);
+        // Shared RustyWorlds ChoosingMind<CreatureMoment> decides every awake creature's tactical act for this update (#13246).
+        DecideMinds(here, playerWorld, playerFeet, playerCanBeHit, seeing, alerted, time.ElapsedSeconds);
+        // Resolve the final tactical waypoint using the current ChosenAct before moving (#13246 R13246-1).
         if (time.AdmittedSteps > 0) Route(player.WorldFeetPosition, here);
         // Wall runners (#10975) route over their space's surface grid, derived on the Engine's workers.
         TendSurfaceGrids(player.WorldFeetPosition, here);
         routing.Record(System.Diagnostics.Stopwatch.GetElapsedTime(routingStarted).TotalMilliseconds, (here is null ? 0 : NavigationsIn(here).Sum(navigation => navigation.Queries)) - queriesBefore,
             about.Count(creature => creature.Awake && creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking));
-        bool playerCanBeHit = player.Vitals.MayBeHurt;
-        // Shared RustyWorlds ChoosingMind<CreatureMoment> decides every awake creature's tactical act after routing, right before stepping (#13246).
-        DecideMinds(here, playerWorld, playerFeet, playerCanBeHit, seeing, alerted, time.ElapsedSeconds);
         long bodiesStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         (bodiesStepped, bodiesRefused) = (0, 0);
         foreach (Creature creature in about)
@@ -561,7 +564,8 @@ internal sealed partial class CreatureModule : IProductModule
             bool staggered = Fighting?.IsCreatureStaggered(creature.Id, creature.Who) == true;
             bool displaying = staggered || (hunter.ThreatSeconds > 0 && hunter.Kind.Hunt!.Display is not null) || (hunter.Member.Lift > 0 && !hunter.Floats);
             bool crawls = Crawls(creature);
-            bool canStrikeQuarry = quarry.CanBeHit && !displaying && !meleeWaiting.Contains(creature.Id) && (!crawls || CrawlerBites(creature));
+            bool isMeleeWaiting = meleeWaiting.Contains(creature.Id);
+            bool canStrikeQuarry = quarry.CanBeHit && !displaying && !isMeleeWaiting && (!crawls || CrawlerBites(creature));
             if (canStrikeQuarry && Fighting is not null && creature.Foe is null)
             {
                 int otherBiting = 0;
@@ -574,7 +578,7 @@ internal sealed partial class CreatureModule : IProductModule
                 if (otherBiting > 0 && !Fighting.HasCreatureTurn(creature.Id, MathF.Max(MinPressureLeadSeconds, (float)ClipSeconds(hunter, WildlifeClipRole.Bite)), otherBiting, actorId: creature.Who))
                     canStrikeQuarry = false;
             }
-            if (StepMindDrivenCreature(creature, quarry, canStrikeQuarry, time, CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody) is CreatureStrike strike)
+            if (StepMindDrivenCreature(creature, quarry, canStrikeQuarry, isMeleeWaiting, time, CreatureSimulation.WaypointOrWait(creature.Position, creature.Waypoint), crawls ? CrawlBody : MoveBody) is CreatureStrike strike)
             {
                 // A tender (#10961) strikes no blow of its own.
                 if (!hunter.Kind.Hunt!.Tends) HunterRules.Bite(hunter, strike.Attack, ClipSeconds(hunter, WildlifeClipRole.Bite));
@@ -622,17 +626,17 @@ internal sealed partial class CreatureModule : IProductModule
             if (quarry.CanBeHit && HunterRules.Lands(hunter.Kind.Hunt!, distance, clear) && CrawlerBiteLands(creature, hunter))
             {
                 ResolveStrike(creature, new CreatureStrike(creature.Id, blow));
-                creature.Mind?.NotifyNews(new News(NewsKind.Landed, creature.Foe?.Who ?? actors.Player));
+                TellMind(creature, new News(NewsKind.Landed, creature.Foe?.Who ?? actors.Player));
             }
             else if (creature.Foe is Creature missed)
             {
                 cues.RaiseAt(Cue.FightMiss, SpaceOf(missed).ToLocal(ChestOf(missed).Chest));
-                creature.Mind?.NotifyNews(new News(NewsKind.Missed, missed.Who));
+                TellMind(creature, new News(NewsKind.Missed, missed.Who));
             }
             else
             {
                 cues.Raise(Cue.Swing);
-                creature.Mind?.NotifyNews(new News(NewsKind.Missed, actors.Player));
+                TellMind(creature, new News(NewsKind.Missed, actors.Player));
             }
         }
 
@@ -734,6 +738,7 @@ internal sealed partial class CreatureModule : IProductModule
         {
             hunter.FlankBlocked = true;
             creature.StuckSteps = 0;
+            creature.Mind?.Chooser.Happens();
             return false;
         }
 
@@ -764,6 +769,7 @@ internal sealed partial class CreatureModule : IProductModule
         {
             hunter.RingBlocked = true;
             creature.StuckSteps = 0;
+            creature.Mind?.Chooser.Happens();
             return false;
         }
 
@@ -950,6 +956,8 @@ internal sealed partial class CreatureModule : IProductModule
     private const float CreatureBitePushMetres = 0.35f;
 
     private readonly HashSet<int> meleeWaiting = [];
+    private readonly Dictionary<int, RustyWorlds.Walking.MeleeTurn> stepMeleeTurns = [];
+    private readonly HashSet<int> routableBeforeDecide = [];
 
     private bool CanReachMeleeSlot(RustyWorlds.Walking.MeleeBody target, Vector3 point, float attackerRadius)
     {
@@ -1251,7 +1259,7 @@ internal sealed partial class CreatureModule : IProductModule
             {
                 HunterRules.CancelBite(striker.Hunter);
                 striker.Hunter.HurtSeconds = Math.Max(striker.Hunter.HurtSeconds, Combat.WanderingFighting.UnarmedParryOpenSeconds);
-                striker.Mind?.NotifyNews(new News(NewsKind.BrokeOff, actors.Player, Why: "parried"));
+                TellMind(striker, new News(NewsKind.BrokeOff, actors.Player, Why: "parried"));
                 cues.Raise(Cue.Strike);
                 lastEvent = string.Create(CultureInfo.InvariantCulture, $"parried {striker.Kind.Name} {strike.CreatureId} unarmed");
                 return;
@@ -1445,8 +1453,78 @@ internal sealed partial class CreatureModule : IProductModule
     }
 
     /// <summary>
-    /// Gives each awake pursuer its next waypoint along the Engine's navigation (#9531). Navigation is
-    /// published only while someone pursues. A pursuer keeps the whole path one query returns and
+    /// Records <see cref="MeleeCircle"/> turn eligibility before <see cref="DecideMinds"/> runs, so neither
+    /// <see cref="CreatureAct.StepBack"/> nor <see cref="Hunter.Holding"/> suppresses a <see cref="MeleeTurnKind.Wait"/>
+    /// turn when choosing or leaving <c>StepBack</c> (#13246 R13246-1).
+    /// </summary>
+    private void RecordMeleeTurns(Vector3 playerFeet, CreatureSpace? here, HashSet<int> alerted)
+    {
+        meleeWaiting.Clear();
+        stepMeleeTurns.Clear();
+        routableBeforeDecide.Clear();
+        if (here is null) return;
+
+        bool passiveHere = IsSpacePassive(here);
+        Vector2 hunted = new(playerFeet.X, playerFeet.Z);
+        foreach (Creature creature in about)
+        {
+            bool wasPursuer = creature.Awake
+                && creature.Space == here
+                && !Crawls(creature)
+                && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking
+                    || (creature.Behavior.State == CreatureState.Searching && creature.LastSeen is not null));
+            if (wasPursuer)
+                routableBeforeDecide.Add(creature.Id);
+
+            if (Fighting is null) continue;
+
+            bool forcedAttack = ForcedState(creature) is CreatureState.Pursuing or CreatureState.Attacking;
+            bool eligible = creature.Awake
+                && creature.HealthLeft > 0
+                && !Frozen(creature)
+                && !Rooted(creature)
+                && !Crawls(creature)
+                && creature.Space == here
+                && creature.Foe is null
+                && !passiveHere
+                && ErrandState(creature) is null
+                && (forcedAttack
+                    || (ForcedState(creature) is null
+                        && alerted.Contains(creature.Id)
+                        && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking or CreatureState.Alert
+                            || (creature.Behavior.State == CreatureState.Idle
+                                && (creature.Hunter.Threatened
+                                    || (creature.Hunter.Kind.Hunt!.Display is null
+                                        && Vector2.Distance(creature.Position, hunted) <= creature.Kind.ReachMetres))))));
+
+            if (!eligible)
+            {
+                Fighting.ReleaseMeleeSlot(creature.Id);
+                continue;
+            }
+
+            Vector3 creatureFeet = Feet(creature);
+            float dist = Vector2.Distance(creature.Position, hunted);
+            RustyWorlds.Walking.MeleeTurn meleeTurn = Fighting.ClaimMeleeTurn(
+                creature.Id,
+                creatureFeet,
+                CapsuleOf(creature).Shape.Radius,
+                playerFeet,
+                PlayerConstants.CapsuleRadius,
+                (float)creature.Kind.HaltDistanceMetres,
+                inReach: dist <= creature.Kind.HaltDistanceMetres + MeleeInReachSlackMetres,
+                step: (ulong)Math.Max(0L, step),
+                seconds: MeleeCircleStepSeconds);
+            stepMeleeTurns[creature.Id] = meleeTurn;
+            if (meleeTurn.Kind == RustyWorlds.Walking.MeleeTurnKind.Wait)
+                meleeWaiting.Add(creature.Id);
+        }
+    }
+
+    /// <summary>
+    /// Gives each awake pursuer its next waypoint along the Engine's navigation (#9531), honoring the current
+    /// <see cref="Creature.ChosenAct"/> and recorded <see cref="MeleeTurn"/> before moving (#13246 R13246-1).
+    /// Navigation is published only while someone pursues. A pursuer keeps the whole path one query returns and
     /// walks it cell by cell, asking again only when the path is used up, the player has moved
     /// <see cref="ReplanMetres"/> from where it led, navigation was published again, or the pursuer
     /// is stuck. A failed query backs off, doubling to <see cref="MaximumBackoffSteps"/>, so a pursuer
@@ -1455,14 +1533,18 @@ internal sealed partial class CreatureModule : IProductModule
     private void Route(Vector3 playerFeet, CreatureSpace? here)
     {
         // A searcher (#10876) is routed as a pursuer is, to where it last saw the player; routes are the player's space's.
-        meleeWaiting.Clear();
         // A wall runner (#10975) runs its own surface paths.
         Creature[] pursuers = [.. about.Where(creature => creature.Awake && here is not null && creature.Space == here && !Crawls(creature)
             && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking
-                || (creature.Behavior.State == CreatureState.Searching && creature.LastSeen is not null)))];
+                || (creature.Behavior.State == CreatureState.Searching && creature.LastSeen is not null))
+            && (routableBeforeDecide.Contains(creature.Id)
+                || meleeWaiting.Contains(creature.Id)
+                || creature.ChosenAct is CreatureAct.StepBack or CreatureAct.Flank or CreatureAct.HoldRing))];
         foreach (Creature idle in about.Where(creature => !pursuers.Contains(creature)))
         {
             idle.Waypoint = null;
+            meleeWaiting.Remove(idle.Id);
+            stepMeleeTurns.Remove(idle.Id);
             Fighting?.ReleaseMeleeSlot(idle.Id);
         }
 
@@ -1479,8 +1561,12 @@ internal sealed partial class CreatureModule : IProductModule
             int playerPursuerCount = 0;
             for (int p = 0; p < pursuers.Length; p++)
             {
-                if (pursuers[p].Behavior.State != CreatureState.Searching && pursuers[p].Foe is null)
+                if (pursuers[p].Behavior.State != CreatureState.Searching
+                    && pursuers[p].Foe is null
+                    && (pursuers[p].ChosenAct != CreatureAct.Display || ForcedState(pursuers[p]) is not null))
+                {
                     playerPursuerCount++;
+                }
             }
             foreach (Creature creature in pursuers)
             {
@@ -1495,22 +1581,44 @@ internal sealed partial class CreatureModule : IProductModule
                 // A hostile animal standing to show its threat or bite is not walking, so it is not stuck either.
                 Hunter hunter = creature.Hunter;
                 RustyWorlds.Walking.MeleeTurn? meleeTurn = null;
-                if (!searching && foe is null && Fighting is not null)
+                if (searching || foe is not null)
                 {
-                    Vector3 creatureFeet = Feet(creature);
-                    float dist = Vector2.Distance(creature.Position, playerGround);
-                    meleeTurn = Fighting.ClaimMeleeTurn(
-                        creature.Id,
-                        creatureFeet,
-                        CapsuleOf(creature).Shape.Radius,
-                        playerFeet,
-                        PlayerConstants.CapsuleRadius,
-                        (float)creature.Kind.HaltDistanceMetres,
-                        inReach: dist <= creature.Kind.HaltDistanceMetres + MeleeInReachSlackMetres,
-                        step: (ulong)Math.Max(0L, step),
-                        seconds: MeleeCircleStepSeconds);
+                    meleeWaiting.Remove(creature.Id);
+                    stepMeleeTurns.Remove(creature.Id);
+                    Fighting?.ReleaseMeleeSlot(creature.Id);
+                }
+                else if (Fighting is not null)
+                {
+                    if (stepMeleeTurns.TryGetValue(creature.Id, out RustyWorlds.Walking.MeleeTurn recordedTurn))
+                    {
+                        meleeTurn = recordedTurn;
+                    }
+                    else
+                    {
+                        Vector3 creatureFeet = Feet(creature);
+                        float dist = Vector2.Distance(creature.Position, playerGround);
+                        RustyWorlds.Walking.MeleeTurn claimed = Fighting.ClaimMeleeTurn(
+                            creature.Id,
+                            creatureFeet,
+                            CapsuleOf(creature).Shape.Radius,
+                            playerFeet,
+                            PlayerConstants.CapsuleRadius,
+                            (float)creature.Kind.HaltDistanceMetres,
+                            inReach: dist <= creature.Kind.HaltDistanceMetres + MeleeInReachSlackMetres,
+                            step: (ulong)Math.Max(0L, step),
+                            seconds: MeleeCircleStepSeconds);
+                        stepMeleeTurns[creature.Id] = claimed;
+                        if (claimed.Kind == RustyWorlds.Walking.MeleeTurnKind.Wait)
+                            meleeWaiting.Add(creature.Id);
+                        meleeTurn = claimed;
+                    }
                 }
                 if (hunter.Holding) continue;
+                if (!searching && creature.ChosenAct == CreatureAct.Display && ForcedState(creature) is null)
+                {
+                    creature.Waypoint = null;
+                    continue;
+                }
                 if (!searching && creature.ChosenAct == CreatureAct.StepBack)
                 {
                     creature.Path = null;
@@ -1520,12 +1628,23 @@ internal sealed partial class CreatureModule : IProductModule
                 }
                 if (meleeTurn is { Kind: RustyWorlds.Walking.MeleeTurnKind.Wait } waitTurn)
                 {
-                    meleeWaiting.Add(creature.Id);
                     Vector2 waitPoint = new(waitTurn.Point.X, waitTurn.Point.Z);
                     creature.Path = null;
                     creature.RoutedFrom = creature.Position;
                     creature.Waypoint = waitPoint;
                     continue;
+                }
+                if (!searching && creature.ChosenAct == CreatureAct.Flank)
+                {
+                    if (Flanks(creature, hunter, playerGround)) continue;
+                    if (Rings(creature, hunter, playerGround)) continue;
+                    if (creature.Mind?.Sight.Seen.Guarding == true)
+                    {
+                        creature.Path = null;
+                        creature.RoutedFrom = creature.Position;
+                        creature.Waypoint = GuardRoundWaypoint(creature, playerGround);
+                        continue;
+                    }
                 }
                 if (meleeTurn is { Kind: RustyWorlds.Walking.MeleeTurnKind.Slot } slotTurn && playerPursuerCount > 1)
                 {
@@ -1537,15 +1656,6 @@ internal sealed partial class CreatureModule : IProductModule
                         creature.Waypoint = slotPoint;
                         continue;
                     }
-                }
-                if (!searching && Flanks(creature, hunter, playerGround)) continue;
-                if (!searching && Rings(creature, hunter, playerGround)) continue;
-                if (!searching && creature.ChosenAct == CreatureAct.Flank && creature.Mind?.Sight.Seen.Guarding == true)
-                {
-                    creature.Path = null;
-                    creature.RoutedFrom = creature.Position;
-                    creature.Waypoint = GuardRoundWaypoint(creature, playerGround);
-                    continue;
                 }
                 if (step < creature.BackoffUntil)
                 {

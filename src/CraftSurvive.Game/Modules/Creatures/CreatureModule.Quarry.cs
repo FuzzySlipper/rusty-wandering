@@ -355,7 +355,7 @@ internal sealed partial class CreatureModule
                     // Critical / heavy creature-on-creature stagger cancels any pending bite on the defender (#13109 R13109-2).
                     HunterRules.CancelBite(foe.Hunter);
                     foe.Hunter.HurtSeconds = Math.Max(foe.Hunter.HurtSeconds, WanderingFighting.DefaultCreatureReels.Staggers);
-                    foe.Mind?.NotifyNews(new News(NewsKind.BrokeOff, striker.Who, Why: "staggered"));
+                    TellMind(foe, new News(NewsKind.BrokeOff, striker.Who, Why: "staggered"));
                 }
                 Struck(foe, strikerPos, flinches: foe.Hunter.BiteSeconds <= 0);
             }

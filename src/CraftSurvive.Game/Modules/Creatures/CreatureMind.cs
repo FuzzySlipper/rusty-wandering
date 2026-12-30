@@ -33,11 +33,19 @@ internal sealed class CreatureMind : IMindPersistence
     private readonly Chooser<QuarryMoment>? quarryChooser;
     private readonly CreatureSight sight = new();
 
+    private readonly record struct MindPersistenceMark(
+        bool HasSavedState,
+        uint DiceState,
+        string? ChosenName,
+        int SeesCount,
+        string? QuarryChosenName);
+
     private CreatureMoment currentMoment;
     private CreatureWishContext currentWishContext;
     private bool hasPrevFlags;
     private bool prevEngaged, prevInReach, prevCanStrike, prevDisplayActive, prevThreatened, prevBiting, prevSearching, prevHasErrand, prevMeleeWaiting, prevHasPressureTurn, prevStaggered, prevFixtureActive, prevResting;
     private int backOffCount;
+    private MindPersistenceMark lastRecordedMark;
 
     internal CreatureMind(uint diceSeed, CreatureMindProfile profile, bool takesSides)
     {
@@ -47,6 +55,7 @@ internal sealed class CreatureMind : IMindPersistence
         chooser = new Chooser<CreatureMoment>(CreatureChoices.All, profile.Values, dice);
         choosingMind = new ChoosingMind<CreatureMoment>(chooser, _ => currentMoment, BuildWish);
         quarryChooser = takesSides ? new Chooser<QuarryMoment>(QuarryChoices.All, profile.QuarryValues, dice) : null;
+        lastRecordedMark = CurrentPersistenceMark();
     }
 
     /// <summary>Derives a well-separated deterministic 32-bit <see cref="Dice"/> seed from world seed and actor origin.</summary>
@@ -92,11 +101,32 @@ internal sealed class CreatureMind : IMindPersistence
     internal QuarryAct ChosenQuarry => quarryChooser?.Chosen is QuarryChoiceOption opt ? opt.Target : QuarryAct.None;
 
     /// <summary>Whether the actor's dice have rolled or it holds non-default choice state worth saving.</summary>
-    internal bool HasNonDefaultState =>
-        dice.State != initialDiceSeed
-        || chooser.Chosen is CreatureChoice c && c.Act is not (CreatureAct.Rest or CreatureAct.Idle)
-        || chooser.State.Sees.Count > 0
-        || quarryChooser?.Chosen is QuarryChoiceOption q && q.Target != QuarryAct.None;
+    internal bool HasNonDefaultState => CurrentPersistenceMark().HasSavedState;
+
+    /// <summary>
+    /// Returns whether any persisted mind state (dice roll even if the same tactic won, chosen tactical or quarry act,
+    /// pending reaction timers, or clearing a previously saved non-default mind back to default) changed since the
+    /// previous check (#13246 R13246-2).
+    /// </summary>
+    internal bool ConsumePersistenceChange()
+    {
+        MindPersistenceMark now = CurrentPersistenceMark();
+        bool dirty = now != lastRecordedMark && (lastRecordedMark.HasSavedState || now.HasSavedState);
+        lastRecordedMark = now;
+        return dirty;
+    }
+
+    private MindPersistenceMark CurrentPersistenceMark()
+    {
+        int seesCount = chooser.State.Sees.Count;
+        string? chosenName = chooser.Chosen?.Name;
+        string? quarryName = quarryChooser?.Chosen?.Name;
+        bool hasSaved = dice.State != initialDiceSeed
+            || (chooser.Chosen is CreatureChoice c && c.Act is not (CreatureAct.Rest or CreatureAct.Idle))
+            || seesCount > 0
+            || (quarryChooser?.Chosen is QuarryChoiceOption q && q.Target != QuarryAct.None);
+        return new MindPersistenceMark(hasSaved, dice.State, chosenName, seesCount, quarryName);
+    }
 
     /// <summary>Updates reaction-delayed observation of the quarry's body and triggers an immediate look when a change finishes its delay.</summary>
     internal bool ObserveQuarry(in QuarryBody body, bool hasClearLine, float seconds)
@@ -223,6 +253,7 @@ internal sealed class CreatureMind : IMindPersistence
         if (quarryChooser is not null && (saved.QuarryChosen is not null || saved.QuarryLooksInSeconds is not null))
             quarryChooser.State = new ChoosingState(saved.QuarryChosen, saved.QuarryForSeconds, saved.QuarryLooksInSeconds, []);
         hasPrevFlags = true;
+        lastRecordedMark = CurrentPersistenceMark() with { HasSavedState = true };
     }
 
     /// <summary>Short single-line choice summary suitable for overlay labels and developer rows.</summary>

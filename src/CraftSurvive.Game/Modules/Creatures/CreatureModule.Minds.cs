@@ -24,6 +24,7 @@ internal sealed partial class CreatureModule : IExplains
 {
     private const float StepBackDistanceMetres = 2.0f;
     private const float GuardRoundDistanceMetres = 2.2f;
+    private const float FlankRingHaltToleranceMetres = 0.05f;
     private const double GuardRoundRangeMultiplier = 2.5d;
     private const int MaxDeveloperCreatureRows = 24;
     private const int MaxMindsSummaryRows = 8;
@@ -49,8 +50,16 @@ internal sealed partial class CreatureModule : IExplains
             if (!creature.Awake || creature.HealthLeft <= 0 || creature.Mind is null) continue;
             Vector3 feet = Feet(creature);
             if (Vector3.DistanceSquared(feet, worldPos) > radiusSq) continue;
-            creature.Mind.NotifyNews(new News(NewsKind.AboutToGoOff) { Where = worldPos });
+            TellMind(creature, new News(NewsKind.AboutToGoOff) { Where = worldPos });
         }
+    }
+
+    private void TellMind(Creature creature, in News news)
+    {
+        if (creature.Mind is not CreatureMind mind) return;
+        mind.NotifyNews(in news);
+        if (!creature.Hunter.Record.Passing && mind.ConsumePersistenceChange())
+            actors.Changed();
     }
 
     private Minds EnsureMinds() => minds ??= new Minds(actors.Ledger, actors.Roster, new MindRulesAdapter(this));
@@ -165,9 +174,14 @@ internal sealed partial class CreatureModule : IExplains
             bool crawlerCanBite = !crawls || CrawlerBites(creature);
             bool crawlerCanDrop = crawls && CrawlerCanDrop(creature, quarry.At);
             Vector2 quarryGround = new(quarry.At.X, quarry.At.Z);
-            bool hasPackFlank = !rooted && !crawls && !hunter.FlankBlocked && hunter.Kind.Hunt.Pack is { } pack
-                && HunterRules.Flank(creature.Position, quarryGround, hunter.Side, pack) is not null;
-            bool hasRingPlace = !rooted && !crawls && !hunter.RingBlocked && hunter.Side != 0 && CanRing(creature, quarryGround);
+            Vector2? packFlankTarget = !rooted && !crawls && !hunter.FlankBlocked && hunter.Kind.Hunt.Pack is { } pack
+                ? HunterRules.Flank(creature.Position, quarryGround, hunter.Side, pack)
+                : null;
+            bool hasPackFlank = packFlankTarget is not null;
+            Vector2? ringTarget = !rooted && !crawls && !hunter.RingBlocked && hunter.Side != 0
+                ? RingTarget(creature, quarryGround)
+                : null;
+            bool hasRingPlace = ringTarget is not null;
             bool guardRoundAvailable = !rooted && !crawls && !hunter.Kind.Hunt.Tends && !hunter.Floats
                 && (mind.Profile.Agile || mind.Profile.IsConstruct)
                 && distance <= creature.Kind.ReachMetres * GuardRoundRangeMultiplier;
@@ -220,7 +234,13 @@ internal sealed partial class CreatureModule : IExplains
                 ErrandReason: errandReason,
                 DisplayReason: displayReason);
 
-            Vector3? waypointFeet = creature.Waypoint is Vector2 wp
+            Vector2? plannedWaypoint = stepMeleeTurns.TryGetValue(creature.Id, out RustyWorlds.Walking.MeleeTurn plannedTurn)
+                && plannedTurn.Kind == RustyWorlds.Walking.MeleeTurnKind.Wait
+                ? new Vector2(plannedTurn.Point.X, plannedTurn.Point.Z)
+                : packFlankTarget
+                    ?? ringTarget
+                    ?? (guardRoundAvailable && mind.Sight.Seen.Guarding ? GuardRoundWaypoint(creature, quarryGround) : creature.Waypoint);
+            Vector3? waypointFeet = plannedWaypoint is Vector2 wp
                 ? new Vector3(wp.X, StandingAt(creature), wp.Y)
                 : null;
             CreatureWishContext wishCtx = new(
@@ -234,7 +254,14 @@ internal sealed partial class CreatureModule : IExplains
         }
 
         if (actors.Started)
+        {
             EnsureMinds().Step(dt);
+            foreach (Creature creature in about)
+            {
+                if (creature.Awake && !creature.Hunter.Record.Passing && creature.Mind is CreatureMind mind && mind.ConsumePersistenceChange())
+                    actors.Changed();
+            }
+        }
     }
 
     private void UpdateEstimatedPlayerVelocity(Vector3 playerFeet, double elapsedSeconds)
@@ -292,13 +319,17 @@ internal sealed partial class CreatureModule : IExplains
             && planar <= crawling.DropMetres;
     }
 
-    private bool CanRing(Creature creature, Vector2 quarryGround)
+    private Vector2? RingTarget(Creature creature, Vector2 quarryGround)
     {
         Hunter hunter = creature.Hunter;
         Creature? first = about.Find(other => other.Awake && other.Space == creature.Space && other.Hunter.Side == 0 && other.Foe == creature.Foe && other.Hunter.Record.Key == hunter.Record.Key);
-        if (first is null) return false;
+        if (first is null) return null;
         Vector2 middle = creature.Foe?.Hunter.Member.Position ?? quarryGround;
-        return HunterRules.Ring(creature.Position, middle, first.Position, hunter.Side, hunter.Kind.Hunt!.Pack, creature.Kind.HaltDistanceMetres) is not null;
+        if (HunterRules.Ring(creature.Position, middle, first.Position, hunter.Side, hunter.Kind.Hunt!.Pack, creature.Kind.HaltDistanceMetres) is not Vector2 place)
+            return null;
+        if (creature.Foe is Creature foe)
+            place += Vector2.Normalize(place - middle) * ExtentOf(foe, place - middle);
+        return place;
     }
 
     /// <summary>Computes a step-back waypoint away from the quarry when <see cref="CreatureAct.StepBack"/> is chosen (#13246).</summary>
@@ -347,7 +378,6 @@ internal sealed partial class CreatureModule : IExplains
         if (!actor.TryGet(out Creature? creature) || !creature.Awake || creature.HealthLeft <= 0 || Frozen(creature)) return;
         if (creature.Mind is not CreatureMind mind) return;
 
-        uint diceBefore = mind.Dice.State;
         CreatureAct previousAct = creature.ChosenAct;
         CreatureAct chosen = mind.ChosenAct;
 
@@ -394,19 +424,17 @@ internal sealed partial class CreatureModule : IExplains
                 creature.Behavior with { State = CreatureState.Attacking, SearchUntilTick = -1 },
             _ => creature.Behavior with { State = CreatureState.Pursuing, SearchUntilTick = -1 },
         };
-
-        if (!creature.Hunter.Record.Passing && (mind.Dice.State != diceBefore || chosen != previousAct) && mind.HasNonDefaultState)
-            actors.Changed();
     }
 
     /// <summary>
-    /// Executes physical movement and strike launch for one creature whose tactical state was decided by
-    /// <see cref="ChoosingMind{T}"/> in <see cref="DecideMinds"/> (#13246).
+    /// Executes physical movement and strike launch for one creature whose tactical state and final waypoint were
+    /// resolved from <see cref="ChoosingMind{T}"/> before moving (#13246, R13246-1).
     /// </summary>
     private static CreatureStrike? StepMindDrivenCreature(
         Creature creature,
         in Quarry quarry,
         bool canStrikeQuarry,
+        bool isMeleeWaiting,
         ProductStep time,
         Vector2 waypoint,
         Func<Creature, Vector2, double, double, Vector2> move)
@@ -417,21 +445,32 @@ internal sealed partial class CreatureModule : IExplains
 
         if (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking)
         {
-            bool manoeuvringInClose = creature.ChosenAct == CreatureAct.StepBack
-                || (creature.ChosenAct == CreatureAct.Flank
-                    && distance <= kind.HaltDistanceMetres
-                    && creature.Mind?.Sight.Seen.Guarding == true);
-            if (manoeuvringInClose)
+            if (creature.ChosenAct == CreatureAct.Display && ForcedState(creature) is null)
             {
-                Vector2 offset = waypoint - creature.Position;
-                double leg = offset.Length();
-                travel = Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, leg);
+                travel = 0d;
             }
-            else if (distance > kind.HaltDistanceMetres)
+            else
             {
-                Vector2 offset = waypoint - creature.Position;
-                double leg = offset.Length();
-                travel = Math.Min(Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, distance - kind.HaltDistanceMetres), leg);
+                Vector2 quarryGround = new(quarry.At.X, quarry.At.Z);
+                bool manoeuvringInClose = creature.ChosenAct == CreatureAct.StepBack
+                    || (creature.ChosenAct == CreatureAct.Flank
+                        && distance <= kind.HaltDistanceMetres
+                        && (creature.Mind?.Sight.Seen.Guarding == true
+                            || Vector2.Distance(waypoint, quarryGround) >= kind.HaltDistanceMetres - FlankRingHaltToleranceMetres))
+                    || (isMeleeWaiting
+                        && Vector2.Distance(waypoint, quarryGround) > Math.Max(distance, kind.HaltDistanceMetres));
+                if (manoeuvringInClose)
+                {
+                    Vector2 offset = waypoint - creature.Position;
+                    double leg = offset.Length();
+                    travel = Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, leg);
+                }
+                else if (distance > kind.HaltDistanceMetres)
+                {
+                    Vector2 offset = waypoint - creature.Position;
+                    double leg = offset.Length();
+                    travel = Math.Min(Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, distance - kind.HaltDistanceMetres), leg);
+                }
             }
         }
         else if (creature.Behavior.State == CreatureState.Searching)

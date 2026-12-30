@@ -282,6 +282,14 @@ internal sealed class Arena : IDisposable
         Advance();
     }
 
+    /// <summary>Queues a single attack key press on the next <see cref="Advance(int)"/> step (#13246).</summary>
+    internal void PressAttack() => pressed.Add(KeyboardControl.KeyJ);
+
+    /// <summary>How often <see cref="GameActors"/> has saved to disk since this arena started (#13246).</summary>
+    internal int ActorSaves => int.Parse(
+        actors.Readout().Split(' ').Single(part => part.StartsWith("saves=", StringComparison.Ordinal))["saves=".Length..],
+        System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>One blow or shot at the nearest creature of a kind from where the player stands, watched to its end or until something is so.</summary>
     internal void Strike(string? kind = null, Func<bool>? until = null)
     {

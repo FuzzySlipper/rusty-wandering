@@ -20,8 +20,9 @@ internal static class SpecialRuns
         ("F-carrier-asleep", CarrierAsleep, "7410D637752CA223"),
         ("F-sifter-marks", SifterMarks, "1C64040AC5B20A8B"),
         ("F-sifter-struck", SifterStruck, "B287DBF290CE7ACD"),
-        ("F-bearer-splits", BearerSplits, "9402991F46FD7566"),
-        ("F-bearer-struck", BearerStruck, "83F90BC318BA4DBB"),
+        // #13246 R13246-1: brood-skitterer packs execute current ChosenAct waypoints and pre-choice MeleeCircle turns.
+        ("F-bearer-splits", BearerSplits, "2690F4B3F3ED8E22"),
+        ("F-bearer-struck", BearerStruck, "B73B86737B9DB2B6"),
         ("F-mender-seals", MenderSeals, "4DB9618566B126EA"),
         ("F-mender-struck", MenderStruck, "A187477C8062A226"),
         ("F-mender-asleep", MenderAsleep, "78388DD56B2D6068"),
@@ -34,7 +35,7 @@ internal static class SpecialRuns
         ("F-filter-stings", FilterStings, "BA1A22F1EF8D65C2"),
         ("F-bower-shuts", BowerShuts, "514F396ED6F6AE3B"),
         ("F-bower-asleep", BowerAsleep, "DBA7A11CF1BB2878"),
-        ("F-vessel-hatches", VesselHatches, "F1058A90A31284B0"),
+        ("F-vessel-hatches", VesselHatches, "F2D60EF60D1CBB7A"),
         ("F-vessel-struck", VesselStruck, "01071BBD79D3DE6C"),
     ];
 
