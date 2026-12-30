@@ -47,6 +47,12 @@ internal static class OriginParticles
             List<PresentationParticleDescriptor> emitted = [];
             CraftSurviveProduct game = host.Call(real =>
             {
+                // Request flat clouds so HorizonWeather exercises its backdrop glass-storm particle body
+                // deterministically on GPU workers (where volumetric clouds default on) as well as software adapters (#12604, #12379).
+                real.RendererSettings.Set(real.RendererSettings.Read().Requested with
+                {
+                    VolumetricClouds = VolumetricCloudsQuality.Off,
+                });
                 IEngineContext proxy = OriginEngineProxy.Create(real, shifts, powderShifts, created, updated, emitted);
                 ProductContent content = new(files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray(), proxy.Content);
                 CraftSurviveProduct made = new(new ProductCreateContext(proxy, content,
@@ -221,6 +227,7 @@ internal class OriginEngineProxy : DispatchProxy
     private IPresentationService presentation = null!;
     private IPowderSmokeService powderSmoke = null!;
     private ICameraViewService cameraView = null!;
+    private IRendererSettingsService rendererSettings = null!;
 
     internal static IEngineContext Create(IEngineContext real, List<Vector3> shifts, List<Vector3> powderShifts, List<PresentationParticleDescriptor> created,
         List<PresentationParticleDescriptor> updated, List<PresentationParticleDescriptor> emitted)
@@ -231,6 +238,7 @@ internal class OriginEngineProxy : DispatchProxy
         instance.presentation = OriginPresentationProxy.Create(real.Presentation, shifts, created, updated, emitted);
         instance.powderSmoke = OriginPowderSmokeProxy.Create(real.PowderSmoke, powderShifts);
         instance.cameraView = OriginWatchingCameraViewProxy.Create(real.CameraView);
+        instance.rendererSettings = CloudSpyRendererSettingsProxy.Create(real.RendererSettings, () => VolumetricCloudsQuality.Off);
         return (IEngineContext)proxy;
     }
 
@@ -240,6 +248,7 @@ internal class OriginEngineProxy : DispatchProxy
         if (targetMethod.Name is nameof(IEngineContext.Presentation) or "get_Presentation") return presentation;
         if (targetMethod.Name is nameof(IEngineContext.PowderSmoke) or "get_PowderSmoke") return powderSmoke;
         if (targetMethod.Name is nameof(IEngineContext.CameraView) or "get_CameraView") return cameraView;
+        if (targetMethod.Name is nameof(IEngineContext.RendererSettings) or "get_RendererSettings") return rendererSettings;
         return targetMethod.Invoke(real, args);
     }
 }
