@@ -29,6 +29,8 @@ internal sealed class WanderingActionBindings
     internal Func<string?>? IsHeld { get; init; }
     internal Func<bool>? HasPickaxeInHand { get; init; }
     internal Func<bool>? HasBuildToolInHand { get; init; }
+    internal Func<bool>? IsBuildToolTransitioning { get; init; }
+    internal Func<bool>? IsBuildToolSelected { get; init; }
     internal Func<bool>? HasFirearmInHand { get; init; }
     internal Func<bool>? HasLitChargeInHand { get; init; }
     internal Func<bool>? IsSwingBusy { get; init; }
@@ -319,7 +321,7 @@ internal sealed class WanderingActions : IDisposable
         });
 
         // Building actions: both build hammer Primary/RT (`build-place`) and typed words (`place`, `place-wall`, `place-floor`)
-        // route through the EXACT same BuildPlace handler with the same build-tool, reach, and material checks (#12729).
+        // route through the EXACT same BuildPlace handler with the same ready build-tool, reach, and material checks (#12729, #13194).
         catalog.Add(new WorldPlayerAction("build-place", "Place the selected building piece with your build tool", _ =>
         {
             lastWordOutcome = bindings.BuildPlace?.Invoke(null) ?? string.Empty;
@@ -329,9 +331,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                return bindings.HasBuildToolInHand?.Invoke() == true
-                    ? null
-                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+                return BuildToolRefusal();
             },
         });
 
@@ -344,9 +344,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                return bindings.HasBuildToolInHand?.Invoke() == true
-                    ? null
-                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+                return BuildToolRefusal();
             },
         });
 
@@ -355,9 +353,7 @@ internal sealed class WanderingActions : IDisposable
             lastWordOutcome = bindings.BuildCyclePiece?.Invoke() ?? string.Empty;
         })
         {
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ => BuildToolRefusal(),
         });
 
         catalog.Add(new WorldPlayerAction("build-cycle-material", "Cycle selected building material", _ =>
@@ -365,9 +361,7 @@ internal sealed class WanderingActions : IDisposable
             lastWordOutcome = bindings.BuildCycleMaterial?.Invoke() ?? string.Empty;
         })
         {
-            Refuses = _ => bindings.HasBuildToolInHand?.Invoke() == true
-                ? null
-                : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal),
+            Refuses = _ => BuildToolRefusal(),
         });
 
         catalog.Add(new WorldPlayerAction("reload", "Reload or pause/resume reloading your firearm", _ =>
@@ -432,9 +426,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                return bindings.HasBuildToolInHand?.Invoke() == true
-                    ? null
-                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+                return BuildToolRefusal();
             },
         });
 
@@ -452,9 +444,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                return bindings.HasBuildToolInHand?.Invoke() == true
-                    ? null
-                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+                return BuildToolRefusal();
             },
         });
 
@@ -472,9 +462,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                return bindings.HasBuildToolInHand?.Invoke() == true
-                    ? null
-                    : new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+                return BuildToolRefusal();
             },
         });
 
@@ -775,7 +763,8 @@ internal sealed class WanderingActions : IDisposable
             if (ev.Edge == ActionEdge.Pressed)
             {
                 primaryBeganAsThrow = bindings.HasLitChargeInHand?.Invoke() == true;
-                primaryBeganAsBuild = !primaryBeganAsThrow && bindings.HasBuildToolInHand?.Invoke() == true;
+                primaryBeganAsBuild = !primaryBeganAsThrow
+                    && (bindings.HasBuildToolInHand?.Invoke() == true || bindings.IsBuildToolSelected?.Invoke() == true);
                 primaryBeganAsDig = !primaryBeganAsThrow && !primaryBeganAsBuild && bindings.HasPickaxeInHand?.Invoke() == true;
                 if (primaryBeganAsThrow)
                 {
@@ -783,6 +772,8 @@ internal sealed class WanderingActions : IDisposable
                 }
                 else if (primaryBeganAsBuild)
                 {
+                    if (bindings.IsWeaponStowed?.Invoke() == true)
+                        bindings.DrawWeapon?.Invoke();
                     presses.Take(buildPlaceKey, ActionEdge.Pressed);
                 }
                 else if (primaryBeganAsDig)
@@ -830,7 +821,8 @@ internal sealed class WanderingActions : IDisposable
 
         if (ev.Action == WanderingControls.Aim)
         {
-            if (ev.Edge == ActionEdge.Pressed && bindings.HasBuildToolInHand?.Invoke() == true)
+            if (ev.Edge == ActionEdge.Pressed
+                && (bindings.HasBuildToolInHand?.Invoke() == true || bindings.IsBuildToolSelected?.Invoke() == true))
             {
                 aimBeganAsBuildRemove = true;
                 presses.Take(buildRemoveKey, ActionEdge.Pressed);
@@ -1230,6 +1222,15 @@ internal sealed class WanderingActions : IDisposable
         bindings.IsPackUseBusy?.Invoke() == true
             ? new Refusal(RefusalKind.NotReady, bindings.PackUseBusyReason?.Invoke() ?? PackUseBusyRefusal)
             : null;
+
+    private Refusal? BuildToolRefusal()
+    {
+        if (bindings.HasBuildToolInHand?.Invoke() == true)
+            return null;
+        if (bindings.IsBuildToolTransitioning?.Invoke() == true)
+            return new Refusal(RefusalKind.NotReady, HandChangingRefusal);
+        return new Refusal(RefusalKind.AgainstTheRules, NeedBuildToolRefusal);
+    }
 
     private Vector3? ResolveOptionalDirection(string? word)
     {

@@ -404,6 +404,8 @@ internal sealed class PlayerActionModule : IDisposable
     {
         HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
         HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
+        IsBuildToolTransitioning = () => combat?.IsBuildToolTransitioning == true,
+        IsBuildToolSelected = () => combat?.IsBuildToolSelected == true,
         HasFirearmInHand = () => combat?.HasFirearmInHand == true,
         HasLitChargeInHand = () => blast.HasLitChargeInHand,
         IsSwingBusy = () => combat?.Swing.Busy == true,

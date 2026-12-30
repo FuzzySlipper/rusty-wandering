@@ -1,13 +1,18 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actions;
+using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Combat;
+using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.FirstPerson;
 using RustyWorlds.Actors;
 using RustyWorlds.Holding;
+using RustyWorlds.Playing;
+using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 namespace CraftSurvive.Game.Tests;
 
@@ -27,10 +32,26 @@ internal static class HoldingRuns
 {
     private const float StepDt = 1f / 60f;
 
+    private static readonly DebugRoomSpec HoldingDigHall = new(
+        "holding-dig-hall",
+        "Holding Dig Hall",
+        "Editable dirt wall directly ahead for mid-swing pickaxe swap verification (#13194 R13194-2).",
+        VoxelSurfaceMode.GreedyCubes,
+        AllowEditing: true,
+        () =>
+        {
+            DebugRoomBuilder room = new(32, 16, 32);
+            room.AddEnclosedChamber(0, 0, 31, 31, BlockId.Stone, BlockId.Stone, 10);
+            room.FillBox(12, 2, 14, 20, 6, 14, BlockId.Dirt);
+            return room.Build(spawnFeet: new Vector3(16f, 2f, 16.5f));
+        });
+
     internal static void SwapsSupportReloadSaveAndHiddenView(Stage stage)
     {
         VerifySpecCatalogParity();
         VerifyMidSwingAndMidDrawSwaps();
+        VerifyBuildToolGatedUntilHammerReady();
+        VerifyMidSwingSwitchPreservesShotAndDigIntent();
         VerifyTwoHandSupportReturnAndOffHandYield();
         VerifyResumableReloadRegripSingleSpendAndInterruption();
         VerifyWaitingWorldPlayTime(stage);
@@ -169,6 +190,308 @@ internal static class HoldingRuns
         FightingStepOutcome cancelled = redraw.Step(0.25f);
         Check.That(!cancelled.Held.Right.Swapped && redraw.ReadyWeapon?.Id == WeaponCatalog.BladeId,
             "re-selecting shown item mid-lower reverses back to Ready without swapping (#13194)");
+    }
+
+    private static void VerifyBuildToolGatedUntilHammerReady()
+    {
+        using ProductHarness harness = new();
+        harness.Call(p => p.ProbePlayer.ReturnFromSeparateSpace());
+        Work.Wait groundReady = Work.Until(() =>
+        {
+            harness.Call(p =>
+            {
+                p.ProbePlayer.HoldResidency();
+                p.ProbePlayer.LookTo(0d, -0.68d);
+            });
+            harness.Update();
+            return harness.Call(p => p.ProbePlayer.Aim().Outcome == TerrainPickOutcome.Picked);
+        }, TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(5));
+        Check.That(groundReady.Done, $"overworld spawn ground became resident for build-tool gating ({groundReady})");
+
+        // 1. Place one standing wall first so we can verify BOTH placement and removal stay refused during lowering/raising.
+        int hammerSlot = harness.Call(p => p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.BlacksmithHammer).Slot);
+        harness.Call(p => p.ProbeInventory.Equip(hammerSlot));
+        for (int i = 0; i < 28 && !harness.Product.ProbeCombat.HasBuildToolInHand; i++) harness.Update();
+        harness.Update();
+        Check.That(harness.Product.ProbeCombat.HasBuildToolInHand, "BlacksmithHammer reaches ready state after draw");
+
+        harness.Call(p => p.ProbePlayer.LookTo(0d, -0.68d));
+        harness.Update();
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count, "initial wall placed with ready BlacksmithHammer");
+        PlacedPiece existingWall = harness.Product.ProbePlayer.Pieces!.Set.Pieces[^1];
+
+        void LookAtExistingWall() => harness.Call(p =>
+        {
+            Vector3 wallCentre = existingWall.Anchor + (Vector3.UnitY * (PieceCatalog.WallHeight * 0.5f));
+            Vector3 toWall = Vector3.Normalize(wallCentre - p.ProbePlayer.WorldEyePosition);
+            double yaw = Math.Atan2(toWall.X, -toWall.Z);
+            double pitch = Math.Asin(Math.Clamp(toWall.Y, -0.99f, 0.99f));
+            p.ProbePlayer.LookTo(yaw, pitch);
+        });
+
+        // 2. Switch back to Blade -> building disables immediately as Hammer begins lowering!
+        int bladeSlot = harness.Call(p => p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.Blade).Slot);
+        harness.Call(p => p.ProbeInventory.Equip(bladeSlot));
+        harness.Update();
+        Check.That(!harness.Product.ProbeCombat.HasBuildToolInHand,
+            "switching away from BlacksmithHammer immediately disables HasBuildToolInHand while lowering (#13194 R13194-1)");
+        Check.Equal(BuildMode.Off, harness.Product.ProbePlayer.Pieces!.Mode,
+            "switching away from BlacksmithHammer turns off BuildMode immediately (#13194 R13194-1)");
+        for (int i = 0; i < 30 && harness.Product.ProbeCombat.Fighting.ReadyWeapon?.Id != WeaponCatalog.BladeId; i++) harness.Update();
+        harness.Update();
+        Check.Equal(WeaponCatalog.BladeId, harness.Product.ProbeCombat.Fighting.ReadyWeapon?.Id, "Blade is drawn and ready");
+
+        // 3. Select BlacksmithHammer from drawn Blade -> verify placement & removal stay refused while Blade is lowering!
+        int swingsBefore = harness.Product.ProbeCombat.Swing.SwingCount;
+        int hammerSlotAgain = harness.Call(p => p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.BlacksmithHammer).Slot);
+        harness.Call(p => p.ProbeInventory.Equip(hammerSlotAgain));
+        harness.Call(p => p.ProbePlayer.LookTo(0.85d, -0.68d)); // clear open ground to the right of existingWall
+        harness.Update();
+
+        HeldSample lowering = harness.Product.ProbeCombat.Fighting.SampleRight;
+        Check.Equal(HeldPhase.Lowering, lowering.Phase, "Blade is actively lowering toward BlacksmithHammer (#13194 R13194-1)");
+        Check.Equal(WeaponCatalog.BladeId, harness.Product.ProbeCombat.Fighting.ShownWeapon.Id,
+            "Blade is still shown during lowering (#13194 R13194-1)");
+        Check.Equal(WeaponCatalog.BlacksmithHammerId, harness.Product.ProbeCombat.Fighting.Equipped.Id,
+            "BlacksmithHammer is requested immediately (#13194 R13194-1)");
+        Check.That(lowering.Ready is null && !harness.Product.ProbeCombat.HasBuildToolInHand,
+            "HasBuildToolInHand stays false while Blade is still lowering (#13194 R13194-1)");
+        Check.That(harness.Product.ProbePlayer.InputState.LiveSet != WanderingControls.Building,
+            "Building context set stays inactive while Blade is lowering (#13194 R13194-1)");
+        Check.Equal(BuildMode.Off, harness.Product.ProbePlayer.Pieces!.Mode,
+            "BuildMode stays Off while Blade is lowering (#13194 R13194-1)");
+
+        // Press Primary AND ask build-place / place wall during lowering -> MUST NOT place or melee-swing!
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "Primary press during Blade lowering does NOT place a piece (#13194 R13194-1)");
+        Refusal? placeRefusalLowering = harness.Call(p => p.ProbeActions.Unified.Catalog.Ask(new Asked("build-place")));
+        Check.That(placeRefusalLowering is { Kind: RefusalKind.NotReady, Why: WanderingActions.HandChangingRefusal },
+            $"build-place refuses with HandChangingRefusal during lowering (got {placeRefusalLowering}, #13194 R13194-1)");
+        string wordsPlaceLowering = harness.Call(p => p.ProbeActions.ExecuteWords("place wall"));
+        Check.Equal($"refused: {WanderingActions.HandChangingRefusal}", wordsPlaceLowering,
+            "typed 'place wall' refuses while Blade is lowering (#13194 R13194-1)");
+
+        // Aim at existingWall and press Aim / build-remove during lowering -> MUST NOT remove or guard!
+        LookAtExistingWall();
+        harness.Update(InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "Aim press during Blade lowering does NOT remove existing wall (#13194 R13194-1)");
+        Refusal? removeRefusalLowering = harness.Call(p => p.ProbeActions.Unified.Catalog.Ask(new Asked("build-remove")));
+        Check.That(removeRefusalLowering is { Kind: RefusalKind.NotReady, Why: WanderingActions.HandChangingRefusal },
+            $"build-remove refuses with HandChangingRefusal during lowering (got {removeRefusalLowering}, #13194 R13194-1)");
+        Check.That(!harness.Product.ProbeCombat.IsGuarding, "Aim during hammer draw does not raise melee Guard (#13194 R13194-1)");
+
+        // 4. Advance until Blade swaps to Hammer and Hammer is actively Raising -> placement & removal STILL refused!
+        for (int i = 0; i < 20 && harness.Product.ProbeCombat.Fighting.SampleRight.Phase != HeldPhase.Raising; i++)
+            harness.Update();
+        HeldSample raising = harness.Product.ProbeCombat.Fighting.SampleRight;
+        Check.Equal(HeldPhase.Raising, raising.Phase, "BlacksmithHammer entered Raising phase (#13194 R13194-1)");
+        Check.Equal(WeaponCatalog.BlacksmithHammerId, harness.Product.ProbeCombat.Fighting.ShownWeapon.Id,
+            "BlacksmithHammer is shown while raising");
+        Check.That(raising.Ready is null && !harness.Product.ProbeCombat.HasBuildToolInHand,
+            "HasBuildToolInHand stays false while BlacksmithHammer is still raising (#13194 R13194-1)");
+        Check.Equal(BuildMode.Off, harness.Product.ProbePlayer.Pieces!.Mode,
+            "BuildMode stays Off while BlacksmithHammer is still raising (#13194 R13194-1)");
+
+        harness.Call(p => p.ProbePlayer.LookTo(0.85d, -0.68d));
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "Primary press during Hammer raising does NOT place a piece (#13194 R13194-1)");
+        LookAtExistingWall();
+        harness.Update(InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "Aim press during Hammer raising does NOT remove existing wall (#13194 R13194-1)");
+
+        // 5. Finish raising -> no delayed swing or delayed build from earlier refused presses; once ready, BOTH removal and placement succeed!
+        for (int i = 0; i < 25 && !harness.Product.ProbeCombat.HasBuildToolInHand; i++) harness.Update();
+        harness.Update(); // let PlayerController observe ready hammer
+        Check.Equal(HeldPhase.Ready, harness.Product.ProbeCombat.Fighting.SampleRight.Phase, "BlacksmithHammer finished raising to Ready");
+        Check.Equal(WeaponCatalog.BlacksmithHammerId, harness.Product.ProbeCombat.Fighting.SampleRight.Ready,
+            "HeldSample.Ready reports BlacksmithHammer once raised (#13194 R13194-1)");
+        Check.That(harness.Product.ProbeCombat.HasBuildToolInHand, "HasBuildToolInHand becomes true once hammer finishes raising (#13194 R13194-1)");
+        Check.Equal(WanderingControls.Building, harness.Product.ProbePlayer.InputState.LiveSet,
+            "Building context set activates once hammer finishes raising (#13194 R13194-1)");
+        Check.Equal(BuildMode.Pieces, harness.Product.ProbePlayer.Pieces!.Mode,
+            "BuildMode.Pieces activates once hammer finishes raising (#13194 R13194-1)");
+        Check.Equal(swingsBefore, harness.Product.ProbeCombat.Swing.SwingCount,
+            "refused Primary presses during hammer draw never buffered a melee swing (#13194 R13194-1)");
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "refused build presses during lowering/raising did not fire delayed placement/removal (#13194 R13194-1)");
+
+        // Remove existing wall now that hammer is ready -> succeeds!
+        LookAtExistingWall();
+        harness.Update();
+        harness.Update(InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Secondary, InputEdge.Released));
+        Check.Equal(0, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "Aim press removes existing wall once BlacksmithHammer finishes raising (#13194 R13194-1)");
+
+        // Place new wall on open ground now that hammer is ready -> succeeds with zero melee swings!
+        harness.Call(p => p.ProbePlayer.LookTo(0d, -0.68d));
+        harness.Update();
+        harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed),
+            InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
+        Check.Equal(1, harness.Product.ProbePlayer.Pieces!.Set.Count,
+            "Primary press places wall once BlacksmithHammer finishes raising (#13194 R13194-1)");
+        Check.Equal(swingsBefore, harness.Product.ProbeCombat.Swing.SwingCount,
+            "ready BlacksmithHammer placement does not swing melee (#13194 R13194-1)");
+    }
+
+    private static void VerifyMidSwingSwitchPreservesShotAndDigIntent()
+    {
+        // 1. Firing Flintlock Musket and switching to Cutlass during its 0.18 s wind-up produces ONLY its projectile
+        //    (never flips resolveInstantStrike true or swings the Cutlass at contact, #13194 R13194-2).
+        using (ProductHarness combatHarness = new())
+        {
+            combatHarness.Call(p =>
+            {
+                p.ProbePlayer.EnterDebugRoom(DebugRoomCatalog.CombatLab);
+                p.ProbeCombat.Fighting.Log.Switch(true);
+            });
+            Check.That(combatHarness.Product.ProbeCombat.Ballistics is not null, "Combat Lab has Ballistics attached");
+
+            // 1a. Off-axis gaunt inside Cutlass's 48° / 2.55 m melee arc (28.7° right, 1.77 m away) but outside the
+            //     straight-ahead musket trajectory: musket ball flies past, and switching to Cutlass MUST NOT melee-hit it!
+            combatHarness.Call(p =>
+            {
+                DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+                p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+                p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(4f, 4f), new Vector2(28f, 28f));
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", feet + new Vector3(0.85f, 0f, -1.55f), 1, "idle");
+                p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbeCombat.Fighting.Reset();
+                p.ProbeCombat.Armory.RestockAll();
+                p.ProbeCombat.EquipWeaponImmediate(WeaponCatalog.FlintlockMusketId);
+            });
+            combatHarness.Update();
+
+            BallisticsModule ballistics = combatHarness.Product.ProbeCombat.Ballistics!;
+            long shotsBefore = ballistics.ShotsLaunched;
+            long projBefore = ballistics.ProjectilesLaunched;
+            long ballHitsBefore = ballistics.ActorHits;
+            int totalHitsBefore = combatHarness.Product.ProbeCombat.TotalHits;
+            int logCountBefore = combatHarness.Product.ProbeCombat.Fighting.Log.Last.Count;
+
+            Check.That(combatHarness.Call(p => p.ProbeCombat.BeginStrike()), "Flintlock Musket shot starts cleanly");
+            combatHarness.Update();
+            combatHarness.Update(); // ~0.033 s into 0.18 s wind-up
+            Check.That(combatHarness.Call(p => p.ProbeCombat.SelectCombatLabWeapon(1)), "select Cutlass during musket wind-up");
+            Check.Equal(WeaponCatalog.CutlassId, combatHarness.Product.ProbeCombat.Fighting.Equipped.Id,
+                "Equipped becomes Cutlass immediately during musket wind-up");
+            Check.Equal(WeaponCatalog.FlintlockMusketId, combatHarness.Product.ProbeCombat.Fighting.ShownWeapon.Id,
+                "Shown stays Flintlock Musket through wind-up and contact");
+
+            for (int i = 0; i < 60; i++) combatHarness.Update();
+
+            Check.Equal(shotsBefore + 1, ballistics.ShotsLaunched, "musket shot still launched its projectile (#13194 R13194-2)");
+            Check.Equal(projBefore + 1, ballistics.ProjectilesLaunched, "exactly 1 musket projectile launched (#13194 R13194-2)");
+            Check.Equal(ballHitsBefore, ballistics.ActorHits, "straight-ahead musket ball missed off-axis gaunt");
+            Check.Equal(totalHitsBefore, combatHarness.Product.ProbeCombat.TotalHits,
+                "switching to Cutlass mid-windup produced ZERO melee strike on off-axis gaunt (#13194 R13194-2)");
+            Check.That(!combatHarness.Product.ProbeCombat.Fighting.Log.Last.Skip(logCountBefore)
+                .Any(entry => !entry.IsShot || string.Equals(entry.With, WeaponCatalog.CutlassId, StringComparison.OrdinalIgnoreCase)),
+                "StrikeLog recorded zero Cutlass or melee strikes when switching during a shot (#13194 R13194-2)");
+            Check.Equal(WeaponCatalog.CutlassId, combatHarness.Product.ProbeCombat.Fighting.ReadyWeapon?.Id,
+                "Cutlass still swapped cleanly to Ready after the shot finished");
+
+            // 1b. Direct-line gaunt at melee range (1.8 m straight ahead): musket projectile hits once, and switching to
+            //     Cutlass during the 0.18 s wind-up MUST NOT add a second Cutlass melee hit!
+            combatHarness.Call(p =>
+            {
+                DebugRoomSession room = p.ProbePlayer.ActiveDebugRoom!;
+                p.ProbeCreatures.ClearSpace(room.CreatureSpace);
+                p.ProbeCreatures.SetSpacePassive(room.CreatureSpace, true, new Vector2(4f, 4f), new Vector2(28f, 28f));
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                p.ProbeCreatures.SpawnInSpace(room.CreatureSpace, "gaunt", feet + new Vector3(0f, 0f, -1.8f), 1, "idle");
+                p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbeCombat.Fighting.Reset();
+                p.ProbeCombat.Armory.RestockAll();
+                p.ProbeCombat.EquipWeaponImmediate(WeaponCatalog.FlintlockMusketId);
+            });
+            combatHarness.Update();
+
+            shotsBefore = ballistics.ShotsLaunched;
+            ballHitsBefore = ballistics.ActorHits;
+            totalHitsBefore = combatHarness.Product.ProbeCombat.TotalHits;
+            logCountBefore = combatHarness.Product.ProbeCombat.Fighting.Log.Last.Count;
+
+            Check.That(combatHarness.Call(p => p.ProbeCombat.BeginStrike()), "direct Flintlock Musket shot starts cleanly");
+            combatHarness.Update();
+            combatHarness.Update();
+            Check.That(combatHarness.Call(p => p.ProbeCombat.SelectCombatLabWeapon(1)), "select Cutlass during direct musket wind-up");
+            for (int i = 0; i < 60; i++) combatHarness.Update();
+
+            Check.Equal(shotsBefore + 1, ballistics.ShotsLaunched, "direct musket shot launched");
+            Check.Equal(ballHitsBefore + 1, ballistics.ActorHits, "direct musket projectile hit the gaunt once");
+            Check.Equal(totalHitsBefore + 1, combatHarness.Product.ProbeCombat.TotalHits,
+                "switching to Cutlass mid-windup produced ONLY the 1 projectile hit, zero extra Cutlass hit (#13194 R13194-2)");
+            LoggedStrike[] shotLogs = [.. combatHarness.Product.ProbeCombat.Fighting.Log.Last.Skip(logCountBefore)];
+            Check.That(shotLogs.Length == 1 && shotLogs[0].IsShot
+                && string.Equals(shotLogs[0].With, WeaponCatalog.FlintlockMusketId, StringComparison.OrdinalIgnoreCase),
+                $"StrikeLog recorded solely the Flintlock Musket projectile hit (entries={shotLogs.Length}, #13194 R13194-2)");
+            Check.Equal(WeaponCatalog.CutlassId, combatHarness.Product.ProbeCombat.Fighting.ReadyWeapon?.Id,
+                "Cutlass finishes raising after direct shot");
+        }
+
+        // 2. Switching TO or FROM a pickaxe mid-swing preserves the original swing's dig intent (#13194 R13194-2).
+        using (ProductHarness digHarness = new())
+        {
+            digHarness.Call(p =>
+            {
+                p.ProbePlayer.EnterDebugRoom(HoldingDigHall);
+                p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbeCombat.EquipWeaponImmediate(WeaponCatalog.BladeId);
+            });
+            digHarness.Update();
+
+            TerrainVoxelAddress target = digHarness.Call(p => p.ProbePlayer.Aim().Target);
+            Check.Equal((ushort)BlockId.Dirt, digHarness.Call(p => p.ProbePlayer.ActiveDebugRoom!.MaterialAt(target)),
+                "target dirt block starts intact before mid-swing pickaxe tests");
+
+            // 2a. Start a missed Blade swing, then equip Pickaxe during wind-up -> MUST NOT dig!
+            int pickaxeSlot = digHarness.Call(p => p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.Pickaxe).Slot);
+            Check.That(digHarness.Call(p => p.ProbeCombat.BeginStrike()), "missed Blade swing starts cleanly");
+            digHarness.Update();
+            digHarness.Update(); // mid-windup
+            digHarness.Call(p => p.ProbeInventory.Equip(pickaxeSlot));
+            Check.That(digHarness.Product.ProbeCombat.HasPickaxeInHand, "Equipped switched to Pickaxe during Blade wind-up");
+            Check.Equal(WeaponCatalog.BladeId, digHarness.Product.ProbeCombat.Fighting.ShownWeapon.Id,
+                "Shown stays Blade through contact");
+
+            for (int i = 0; i < 65; i++) digHarness.Update();
+
+            Check.Equal((ushort)BlockId.Dirt, digHarness.Call(p => p.ProbePlayer.ActiveDebugRoom!.MaterialAt(target)),
+                "selecting Pickaxe during a missed Blade swing does NOT enable DigAimed (#13194 R13194-2)");
+            Check.Equal(WeaponCatalog.PickaxeId, digHarness.Product.ProbeCombat.Fighting.ReadyWeapon?.Id,
+                "Pickaxe finishes raising cleanly after the Blade swing");
+
+            // 2b. Start a real Pickaxe dig swing, then switch away to Blade during wind-up -> MUST STILL dig!
+            int bladeSlot = digHarness.Call(p => p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.Blade).Slot);
+            Check.That(digHarness.Call(p => p.ProbeCombat.BeginPickaxeDig()), "Pickaxe dig swing starts cleanly");
+            Check.Equal((ushort)BlockId.Dirt, digHarness.Call(p => p.ProbePlayer.ActiveDebugRoom!.MaterialAt(target)),
+                "dirt block is still intact during Pickaxe wind-up");
+            digHarness.Update();
+            digHarness.Update(); // mid-windup well before 0.28 s active window
+            digHarness.Call(p => p.ProbeInventory.Equip(bladeSlot));
+            Check.That(!digHarness.Product.ProbeCombat.HasPickaxeInHand, "Equipped switched away to Blade during Pickaxe wind-up");
+            Check.Equal(WeaponCatalog.PickaxeId, digHarness.Product.ProbeCombat.Fighting.ShownWeapon.Id,
+                "Shown stays Pickaxe through contact");
+
+            for (int i = 0; i < 65; i++) digHarness.Update();
+
+            Check.Equal((ushort)BlockId.Air, digHarness.Call(p => p.ProbePlayer.ActiveDebugRoom!.MaterialAt(target)),
+                "switching away from Pickaxe mid-swing preserves original dig intent and clears the voxel (#13194 R13194-2)");
+            Check.Equal(WeaponCatalog.BladeId, digHarness.Product.ProbeCombat.Fighting.ReadyWeapon?.Id,
+                "Blade finishes raising cleanly after the Pickaxe dig");
+        }
     }
 
     private static void VerifyTwoHandSupportReturnAndOffHandYield()

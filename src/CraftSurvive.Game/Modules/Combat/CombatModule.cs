@@ -44,11 +44,19 @@ internal sealed class CombatModule : IProductModule
     private readonly ProductSaveSlot<FightingSaveSnapshot>? fightingSaveSlot;
     private readonly HashSet<object> struckThisSwing = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>Snapshotted weapon and action intent captured when a swing starts so mid-swing weapon switches cannot alter contact or excavation (#13194 R13194-2).</summary>
+    private readonly record struct ActiveSwingIntent(
+        WeaponDefinition Weapon,
+        bool StrikesOwned,
+        bool BallisticShot,
+        bool DigIntent);
+
     private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
     private string? equippedOffHandItemId;
     private bool hasStepped;
     private bool isAimingDownSights;
     private WeaponDefinition? activeMeleeOverride;
+    private ActiveSwingIntent? activeSwing;
     private Vector3 lastPlayerFeetWorld;
     private bool hasLastPlayerFeet;
     private bool wasPlayerGrounded = true;
@@ -57,7 +65,6 @@ internal sealed class CombatModule : IProductModule
     private bool aimHeld;
     private bool adsCommandOverride;
     private bool holdDigging;
-    private bool digPendingThisSwing;
     private bool dugThisSwing;
     private Vector3? digDirectionOverride;
     private string lastOutcome = "ready";
@@ -138,10 +145,19 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Whether the player currently holds a pickaxe in hand (<see cref="WeaponCatalog.PickaxeId"/>).</summary>
     internal bool HasPickaxeInHand => string.Equals(fighting.Equipped.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether the player currently holds a build tool in hand (<see cref="WeaponCatalog.BlacksmithHammerId"/> readied, #12729).</summary>
+    /// <summary>Whether the player currently holds a ready build tool in hand (<see cref="WeaponCatalog.BlacksmithHammerId"/>, #12729, #13194).</summary>
     internal bool HasBuildToolInHand =>
-        string.Equals(fighting.Equipped.Id, WeaponCatalog.BlacksmithHammerId, StringComparison.OrdinalIgnoreCase)
-        && WeaponReady;
+        string.Equals(fighting.SampleRight.Ready, WeaponCatalog.BlacksmithHammerId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the build tool (<see cref="WeaponCatalog.BlacksmithHammerId"/>) is requested and still lowering, raising, or regripping toward ready (#13194).</summary>
+    internal bool IsBuildToolTransitioning =>
+        !HasBuildToolInHand
+        && !IsRightStowed
+        && string.Equals(fighting.Equipped.Id, WeaponCatalog.BlacksmithHammerId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the build tool (<see cref="WeaponCatalog.BlacksmithHammerId"/>) is the selected right-hand item (including while transitioning or stowed, #13194).</summary>
+    internal bool IsBuildToolSelected =>
+        string.Equals(fighting.Equipped.Id, WeaponCatalog.BlacksmithHammerId, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether holding primary is actively continuing pickaxe dig swings (<see cref="RustyWorlds.Pressing.PlayerKey.While"/>).</summary>
     internal bool IsHoldingDig => holdDigging;
@@ -247,7 +263,14 @@ internal sealed class CombatModule : IProductModule
             return "busy";
 
         activeMeleeOverride = profile;
+        activeSwing = new ActiveSwingIntent(
+            Weapon: profile,
+            StrikesOwned: fighting.StrikesOwnsActiveSwing,
+            BallisticShot: false,
+            DigIntent: false);
         struckThisSwing.Clear();
+        dugThisSwing = false;
+        digDirectionOverride = null;
         heldView.TriggerRecoil(kind == FirearmMeleeKind.BayonetThrust ? 0.75f : 1.05f);
         heldView.PushContactImpulse(player.AimForward * 1.4f, player.AimForward, loose: false);
         cues.Raise(Cue.Swing);
@@ -309,9 +332,26 @@ internal sealed class CombatModule : IProductModule
             ?? (player.ActiveDebugRoom?.Spec.Id == DebugRoomCatalog.CombatLabId ? null : HasCarriedItem);
         FightingRestoreReceipt receipt = fighting.RestoreSnapshot(saved, playerKeysReleased, effectiveHasItem);
         struckThisSwing.Clear();
-        activeMeleeOverride = fighting.Busy
-            ? FirearmSpecs.FindMeleeProfile(fighting.ActiveSwingWeapon.Id)
-            : null;
+        if (fighting.Busy && !fighting.IsThrowing)
+        {
+            WeaponDefinition restoredWeapon = fighting.ActiveSwingWeapon;
+            activeMeleeOverride = FirearmSpecs.FindMeleeProfile(restoredWeapon.Id);
+            bool restoredFirearm = activeMeleeOverride is null && WeaponCatalog.IsFirearm(restoredWeapon.Id);
+            bool restoredPickaxe = string.Equals(restoredWeapon.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase);
+            activeSwing = new ActiveSwingIntent(
+                Weapon: restoredWeapon,
+                StrikesOwned: fighting.StrikesOwnsActiveSwing,
+                BallisticShot: restoredFirearm && Ballistics is not null,
+                DigIntent: restoredPickaxe && !fighting.HitAnyThisSwing);
+            dugThisSwing = fighting.HitAnyThisSwing;
+        }
+        else
+        {
+            activeMeleeOverride = null;
+            activeSwing = null;
+            dugThisSwing = false;
+        }
+        digDirectionOverride = null;
         if (receipt.DroppedHeld.Count > 0 && armory.ReloadingWeaponId is string relId
             && receipt.DroppedHeld.Any(d => string.Equals(d, relId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -342,7 +382,11 @@ internal sealed class CombatModule : IProductModule
             return false;
         if (armory.IsReloading)
             armory.PauseReload();
-        activeMeleeOverride = null;
+        if (!fighting.Busy)
+        {
+            activeMeleeOverride = null;
+            activeSwing = null;
+        }
         fighting.EquipRightImmediate(picked.Id);
         armory.Handling.EquipImmediate(picked.Id);
         heldView.OnWeaponChanged(picked.Id);
@@ -379,10 +423,7 @@ internal sealed class CombatModule : IProductModule
             fighting.DrawRight();
         if (!fighting.CanActRight())
             return false;
-        digPendingThisSwing = HasPickaxeInHand;
-        digDirectionOverride = null;
-        dugThisSwing = false;
-        return TryBeginSwing();
+        return TryBeginSwing(allowDig: true, digDirection: null);
     }
 
     /// <summary>Starts a pickaxe swing that digs at the strike window (button press, hold repeat, or <c>dig</c> in words).</summary>
@@ -394,10 +435,9 @@ internal sealed class CombatModule : IProductModule
             fighting.DrawRight();
         if (!fighting.CanActRight())
             return false;
-        digPendingThisSwing = true;
-        digDirectionOverride = directionOverride;
-        dugThisSwing = false;
-        return TryBeginSwing();
+        if (!string.Equals(fighting.ShownWeapon.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return TryBeginSwing(allowDig: true, digDirection: directionOverride);
     }
 
     internal WanderingFighting Swing => fighting;
@@ -654,42 +694,48 @@ internal sealed class CombatModule : IProductModule
 
         if (stepOutcome.ActiveWindow)
         {
-            bool resolveInstantStrike = !fighting.StrikesOwnsActiveSwing
-                && (activeMeleeOverride is not null
-                    || !WeaponCatalog.IsFirearm(fighting.Equipped.Id)
-                    || Ballistics is null);
+            WeaponDefinition swingWeapon = activeSwing?.Weapon
+                ?? activeMeleeOverride
+                ?? stepOutcome.ActiveWindowWeapon
+                ?? fighting.ActiveSwingWeapon;
+            bool strikesOwned = activeSwing?.StrikesOwned ?? stepOutcome.ActiveWindowStrikesOwned;
+            bool ballisticShot = activeSwing?.BallisticShot
+                ?? (activeMeleeOverride is null && WeaponCatalog.IsFirearm(swingWeapon.Id) && Ballistics is not null);
+            bool resolveInstantStrike = !strikesOwned && !ballisticShot;
 
             if (resolveInstantStrike)
             {
-                WeaponDefinition activeWeapon = activeMeleeOverride ?? fighting.Equipped;
-                StrikeResult hitResult = strike.Swing(activeWeapon, struckThisSwing, IsWallBlocked);
+                StrikeResult hitResult = strike.Swing(swingWeapon, struckThisSwing, IsWallBlocked);
                 Struck(hitResult);
             }
 
             // R12727-5: once a pickaxe swing strikes a creature or breakable, suppress terrain excavation for the rest of this swing's active window.
+            // R13194-2: resolve excavation strictly from the swing's snapshotted dig intent rather than live Equipped.
+            bool digIntent = activeSwing?.DigIntent
+                ?? (!fighting.IsThrowing && string.Equals(swingWeapon.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase));
             if (fighting.HitAnyThisSwing || fighting.IsThrowing)
             {
                 dugThisSwing = true;
             }
-            else if (HasPickaxeInHand && !dugThisSwing)
+            else if (digIntent && !dugThisSwing)
             {
                 dugThisSwing = true;
                 TerrainWorldEditResult digResult = player.DigAimed(digDirectionOverride);
                 digDirectionOverride = null;
-                digPendingThisSwing = false;
                 if (digResult is TerrainWorldEditApplied)
                 {
                     cues.Raise(Cue.Break);
                 }
             }
         }
-        else if (!fighting.Busy)
+
+        if (!fighting.Busy)
         {
             if (struckThisSwing.Count > 0)
                 struckThisSwing.Clear();
+            activeSwing = null;
             activeMeleeOverride = null;
             dugThisSwing = false;
-            digPendingThisSwing = false;
             digDirectionOverride = null;
         }
 
@@ -769,6 +815,7 @@ internal sealed class CombatModule : IProductModule
     public void Restart()
     {
         fighting.Reset(clearTrackedActors: true);
+        activeSwing = null;
         activeMeleeOverride = null;
         armory.PauseReload();
         struckThisSwing.Clear();
@@ -777,7 +824,6 @@ internal sealed class CombatModule : IProductModule
         adsCommandOverride = false;
         isAimingDownSights = false;
         holdDigging = false;
-        digPendingThisSwing = false;
         dugThisSwing = false;
         digDirectionOverride = null;
         lastOutcome = "ready";
@@ -825,7 +871,11 @@ internal sealed class CombatModule : IProductModule
     internal void OnDebugRoomEntered(DebugRoomSession? room)
     {
         fighting.Reset();
+        activeSwing = null;
+        activeMeleeOverride = null;
         struckThisSwing.Clear();
+        dugThisSwing = false;
+        digDirectionOverride = null;
         heldView.MarkUnpublished();
 
         if (room is null)
@@ -882,7 +932,7 @@ internal sealed class CombatModule : IProductModule
 
     internal string SwingFromCommand()
     {
-        if (!TryBeginSwing())
+        if (!TryBeginSwing(allowDig: true, digDirection: null))
             return $"busy: {Readout()}";
         return Readout();
     }
@@ -1051,7 +1101,7 @@ internal sealed class CombatModule : IProductModule
             $"weapon={fighting.Equipped.Id} shown={fighting.ShownWeapon.Id} held={right.Phase} support={right.Support} phase={fighting.Phase} doing={fighting.PlayerDoing.Is} guard={fighting.GuardHeight:F2} swings={fighting.SwingCount} hits={totalHits} kills={totalKills} arms=[{heldView.StatusSummary}] {arena} last=[{lastOutcome}]");
     }
 
-    private bool TryBeginSwing()
+    private bool TryBeginSwing(bool allowDig, Vector3? digDirection = null)
     {
         if (player.Vitals.IsDown)
             return false;
@@ -1061,6 +1111,7 @@ internal sealed class CombatModule : IProductModule
 
         WeaponDefinition weapon = fighting.ShownWeapon;
         bool isFirearm = WeaponCatalog.IsFirearm(weapon.Id);
+        bool digIntent = allowDig && !isFirearm && string.Equals(weapon.Id, WeaponCatalog.PickaxeId, StringComparison.OrdinalIgnoreCase);
         if (isFirearm)
         {
             if (!armory.CanFire(weapon.Id, out string? refusal))
@@ -1083,10 +1134,9 @@ internal sealed class CombatModule : IProductModule
             holderTarget = holderId;
             holderReach = holderDist + HoldingTargetReachSlackMetres;
         }
-        if (!fighting.BeginSwing(overrideWeapon: null, aim: swingAim, useStrikes: !isFirearm, targetActor: holderTarget, reachOverride: holderReach))
+        if (!fighting.BeginSwing(overrideWeapon: weapon, aim: swingAim, useStrikes: !isFirearm, targetActor: holderTarget, reachOverride: holderReach))
             return false;
-        activeMeleeOverride = null;
-        struckThisSwing.Clear();
+        bool ballisticShot = false;
         if (isFirearm)
         {
             FirearmShotReceipt receipt = armory.ConsumeShot(weapon.Id);
@@ -1097,8 +1147,18 @@ internal sealed class CombatModule : IProductModule
             if (Ballistics is not null && FirearmSpecs.TryGet(weapon.Id, out FirearmSpec firearmSpec))
             {
                 Ballistics.QueuePlayerShot(firearmSpec, weapon, isAimingDownSights);
+                ballisticShot = true;
             }
         }
+        activeMeleeOverride = null;
+        activeSwing = new ActiveSwingIntent(
+            Weapon: weapon,
+            StrikesOwned: fighting.StrikesOwnsActiveSwing,
+            BallisticShot: ballisticShot,
+            DigIntent: digIntent);
+        struckThisSwing.Clear();
+        dugThisSwing = false;
+        digDirectionOverride = digIntent ? digDirection : null;
         cues.Raise(Cue.Swing);
         return true;
     }

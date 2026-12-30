@@ -165,7 +165,12 @@ internal static class Step5Runs
         Check.That(harness.Product.ProbeCombat.HasPickaxeInHand, "ByKind Digit1 puts Pickaxe into hand (#12729)");
 
         harness.Update(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
-        Check.That(harness.Product.ProbeCombat.HasBuildToolInHand, "ByKind Digit2 puts BlacksmithHammer into hand (#12729)");
+        Check.Equal(WeaponCatalog.BlacksmithHammerId, harness.Product.ProbeCombat.Swing.Equipped.Id,
+            "ByKind Digit2 selects BlacksmithHammer into hand (#12729)");
+        Check.That(!harness.Product.ProbeCombat.HasBuildToolInHand,
+            "ByKind Digit2 keeps building gated until BlacksmithHammer finishes raising (#13194)");
+        for (int i = 0; i < 26 && !harness.Product.ProbeCombat.HasBuildToolInHand; i++) harness.Update();
+        Check.That(harness.Product.ProbeCombat.HasBuildToolInHand, "ByKind Digit2 readies BlacksmithHammer in hand once raised (#12729, #13194)");
 
         int meatBefore = harness.Product.ProbeInventory.Count(ItemCatalog.Meat);
         double satBefore = harness.Product.ProbeSurvival.State.Satiety;
@@ -401,15 +406,23 @@ internal static class Step5Runs
                 $"'{cmd}' refuses without build tool in hand (#12729)");
         }
 
-        // 2. Equip BlacksmithHammer -> activates Building context set & live ghost immediately!
+        // 2. Equip BlacksmithHammer -> stays gated while Blade lowers and Hammer raises, then activates Building context set & live ghost (#12729, #13194)!
         int hammerSlot = harness.Call(p => p.ProbeInventory.Held().First(c => c.Item == ItemCatalog.BlacksmithHammer).Slot);
         harness.Call(p => p.ProbeInventory.Equip(hammerSlot));
         harness.Update();
-        Check.That(harness.Product.ProbeCombat.HasBuildToolInHand, "equipping BlacksmithHammer puts build tool in hand (#12729)");
+        Check.That(!harness.Product.ProbeCombat.HasBuildToolInHand,
+            "equipping BlacksmithHammer does not enable building while Blade is still lowering (#13194)");
+        Check.That(harness.Product.ProbePlayer.InputState.LiveSet != WanderingControls.Building,
+            "Building context set stays inactive until BlacksmithHammer finishes raising (#13194)");
+        Check.Equal(BuildMode.Off, harness.Product.ProbePlayer.Pieces!.Mode,
+            "piece-building mode stays Off until BlacksmithHammer finishes raising (#13194)");
+        for (int i = 0; i < 26 && !harness.Product.ProbeCombat.HasBuildToolInHand; i++) harness.Update();
+        harness.Update(); // let PlayerController observe ready hammer
+        Check.That(harness.Product.ProbeCombat.HasBuildToolInHand, "equipping BlacksmithHammer puts ready build tool in hand once raised (#12729, #13194)");
         Check.Equal(WanderingControls.Building, harness.Product.ProbePlayer.InputState.LiveSet,
-            "holding BlacksmithHammer activates Building context set (#12729)");
+            "holding ready BlacksmithHammer activates Building context set (#12729, #13194)");
         Check.Equal(BuildMode.Pieces, harness.Product.ProbePlayer.Pieces!.Mode,
-            "holding BlacksmithHammer turns on piece-building mode & ghost (#12729)");
+            "holding ready BlacksmithHammer turns on piece-building mode & ghost (#12729, #13194)");
 
         // Core play actions (Jump, Crouch, Use, Radial, Hotbar) stay active inside Building context set!
         long radialBefore = harness.Product.ProbeRadialOpenSequence;

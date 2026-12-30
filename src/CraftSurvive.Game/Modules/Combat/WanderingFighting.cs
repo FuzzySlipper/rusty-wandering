@@ -18,7 +18,9 @@ internal readonly record struct FightingStepOutcome(
     Vector3 PlayerPush,
     bool GuardRose,
     bool GuardBroke,
-    HeldStep Held = default);
+    HeldStep Held = default,
+    WeaponDefinition? ActiveWindowWeapon = null,
+    bool ActiveWindowStrikesOwned = false);
 
 /// <summary>Inputs for resolving a player melee swing or <c>#12145</c> physical ballistic impact on the shared 9-step road.</summary>
 internal readonly record struct PlayerHitRequest(
@@ -1633,7 +1635,15 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
                 StepStandaloneDoing(creatureDoing, deltaSeconds);
         }
 
-        return new FightingStepOutcome(activeWindow, hitPeak, playerPush, guardStep.Rose, guardStep.Broke, heldStep);
+        return new FightingStepOutcome(
+            activeWindow,
+            hitPeak,
+            playerPush,
+            guardStep.Rose,
+            guardStep.Broke,
+            heldStep,
+            ActiveWindowWeapon: activeWindow ? activeSwingWeapon : null,
+            ActiveWindowStrikesOwned: activeWindow && wasStrikesOwned);
     }
 
     private static void StepStandaloneDoing(Doing doing, float deltaSeconds)
