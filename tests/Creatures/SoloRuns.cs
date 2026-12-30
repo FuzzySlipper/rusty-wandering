@@ -14,7 +14,9 @@ internal static class SoloRuns
         ("drift-runner", "DC3B99C5B26915BD"),
         ("gaunt", "9C3CF9046414BB62"),
         ("root-adder", "88C1AAC024E39D0A"),
-        ("needle-mouth", "0A049136E7193A80"),
+        // #13193 (OnFoot.Place resets strideProgress on Place/teleport instead of leaking pre-teleport stride):
+        // single-line shift at step 2712 (Alert -> Pursuing at 2713); all other 2,750+ steps bit-for-bit identical.
+        ("needle-mouth", "2AE38AD641D1465A"),
         ("fade-ribbon", "F22964BC21EDB259"),
         ("gulper", "1F1BCF596CFA5017"),
         ("mouldback", "0DC2B5A1CF50C58C"),
