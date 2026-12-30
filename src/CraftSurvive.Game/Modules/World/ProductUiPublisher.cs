@@ -147,6 +147,15 @@ internal readonly record struct DiscoveryUiFacts(
     string LastFound,
     string Journal);
 
+/// <summary>One plain-prose expedition field note projected into the Journal (word heard on the frontier, not a chore checklist, #13247).</summary>
+internal readonly record struct JournalNoteUiFact(
+    string Id,
+    string Heading,
+    string Speaker,
+    string When,
+    string Body,
+    bool Settled = false);
+
 /// <summary>C#-owned eligible move, half-split, and equipment drop targets for one occupied inventory slot (#11784 R11784-5, #11804).</summary>
 internal readonly record struct SlotDropRule(
     int Slot,
@@ -340,6 +349,7 @@ internal sealed class ProductUiPublisher : IDisposable
     private SledUiFacts? sled;
     private ChemistryUiFacts? chemistry;
     private ThingsPromptSnapshot? thingsPrompt;
+    private IReadOnlyList<JournalNoteUiFact>? journalNotes;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsPackWriter;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsHotbarWriter;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsCommandsWriter;
@@ -424,7 +434,7 @@ internal sealed class ProductUiPublisher : IDisposable
     internal void ResetWorld()
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
-        chemistry = null; thingsPrompt = null; worldsPackWriter = null; worldsHotbarWriter = null;
+        chemistry = null; thingsPrompt = null; journalNotes = null; worldsPackWriter = null; worldsHotbarWriter = null;
         worldsCommandsWriter = null; worldsTalkWriter = null; worldsWordsWriter = null;
         ResetOutcomes();
     }
@@ -518,6 +528,23 @@ internal sealed class ProductUiPublisher : IDisposable
         Publish();
     }
 
+    internal void PublishJournalNotes(IReadOnlyList<JournalNoteUiFact>? notes)
+    {
+        if (SameJournalNotes(journalNotes, notes)) return;
+        journalNotes = notes is { Count: > 0 } ? [.. notes] : null;
+        Publish();
+    }
+
+    private static bool SameJournalNotes(IReadOnlyList<JournalNoteUiFact>? left, IReadOnlyList<JournalNoteUiFact>? right)
+    {
+        int leftCount = left?.Count ?? 0;
+        int rightCount = right?.Count ?? 0;
+        if (leftCount != rightCount) return false;
+        for (int i = 0; i < leftCount; i++)
+            if (left![i] != right![i]) return false;
+        return true;
+    }
+
     internal void PublishActions(ActionUiFacts facts)
     {
         if (facts.Outcomes is IReadOnlyList<UiOutcomeEntry> entries)
@@ -590,7 +617,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, menu, town,
-                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter, worldsCommandsWriter, worldsTalkWriter, worldsWordsWriter)));
+                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter, worldsCommandsWriter, worldsTalkWriter, worldsWordsWriter, journalNotes)));
     }
 
     public void Dispose()

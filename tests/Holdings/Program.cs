@@ -1,10 +1,24 @@
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Survival;
+using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using Rusty.Engine;
+using Rusty.Engine.Debugging;
+using RustyWorlds.Actors;
+using RustyWorlds.Containers;
+using RustyWorlds.Developing;
+using RustyWorlds.Handling;
 
 // What the expedition owns (#12503): the pack, the gear worn and the goods on the sled are one store and one save, so goods
 // that move are never doubled or lost, whenever the game stops, and moving them does and says what it always did. The game's
@@ -631,6 +645,262 @@ try
         scheduler.Ask(ExpeditionAutosave.Provisions);
         Check.That(!scheduler.Poll() && !scheduler.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true) && writes == 7,
             "Meddling blocks automatic saves until restart/load");
+    });
+
+    Check.Section("RustyWorlds.Containers.Histories tracks named items unstacked across moves, sort, equip, sled, chests, deals, sleep, transform, retire, break, and saves (#13247)", () =>
+    {
+        string folder = Path.Combine(root, "histories-provenance");
+        const string DispatchName = "Reckoning House sealed dispatch";
+        const string HatName = "Surveyor's oilskin hat";
+        const string TransformedName = "Stamped almanac case";
+        const string RetiredChestItem = "Harbour brass lamp";
+        const string BrokenChestItem = "Fragile quay tally";
+
+        Settlement portSettlement = new("Port Lee", SettlementKind.Port, 0, 0, 0, SettlementReason.Mouth, 1)
+        {
+            Capital = true,
+            Walked = true,
+            Ground = TownGround.Stood(SettlementKind.Port, "town:Port Lee", 0, 0, 1, 0, 10d),
+        };
+        TownSite portSite = new(
+            portSettlement,
+            new TownPlan("test-port", 2, 2, [], BlockSide.South, 0, new Dictionary<(int, int, string), string>())
+            {
+                Kind = SettlementKind.Port,
+                Wealth = Wealth.Rich,
+                Fortune = Fortune.Thriving,
+            },
+            new TownFrame(0, 10, 0, 1, 0),
+            "port",
+            new Dictionary<string, string>
+            {
+                [TradeCatalog.GoodsService] = "The Net Loft",
+            },
+            []);
+
+        double tradeHours = 8d;
+        using (TestGame game = new(folder))
+        {
+            game.Play(() =>
+            {
+                WorldFrame frame = new();
+                using SpatialSession spatial = game.RealEngine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+                WorldBarriers barriers = new(game.RealEngine.Spatial, () => spatial, () => spatial);
+                using WorldThingsModule worldThings = new(game.RealEngine, game.Store, game.SaveId, game.Holdings, barriers, frame, (_, _) => 10d, () => false);
+                using WanderingTradeModule trade = new(game.RealEngine, game.Store, game.SaveId, game.Holdings, () => tradeHours);
+                worldThings.Start();
+                trade.Start();
+
+                Histories histories = game.Holdings.Histories;
+                ActorId keeper = game.Holdings.Provenance.RegisterActor("town:Port Lee", "keeper:inn", "Margot Thibodeau");
+                ActorId playerActor = game.Holdings.Provenance.PlayerActor;
+                game.Holdings.Provenance.StepClock(360d);
+
+                // 1. Named followed dispatch stays unstacked beside an ordinary MapCase across moves and SortPack.
+                game.Pack.Grant(ItemCatalog.MapCase.Id, 1);
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.MapCase, DispatchName, new Cause("entrusted", keeper)),
+                    "AddFollowedItem places followed dispatch in pack");
+                IReadOnlyList<SlotContents> cases = [.. game.Holdings.Held().Where(s => s.Item == ItemCatalog.MapCase)];
+                Check.Equal(2, cases.Count, "followed dispatch stays unstacked from ordinary MapCase");
+                int dispatchSlot = cases.Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == DispatchName).Slot;
+                int plainSlot = cases.Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) is null).Slot;
+
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    int emptySlot = Enumerable.Range(0, InventorySlots.Count).First(i => !game.Holdings.Held().Any(s => s.Slot == i));
+                    game.Pack.Move(dispatchSlot, emptySlot, 0);
+                    dispatchSlot = emptySlot;
+                }), "WhatIsWrongAfter clean after pack slot move");
+
+                // Moving ordinary MapCase onto followed dispatch refuses merging (stays two unstacked slots).
+                game.Pack.Move(plainSlot, dispatchSlot, 0);
+                Check.Equal(2, game.Holdings.Held().Count(s => s.Item == ItemCatalog.MapCase),
+                    "moving plain MapCase onto followed dispatch never merges them");
+
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () => game.Pack.SortPack()),
+                    "WhatIsWrongAfter clean after SortPack (followed item stays unstacked)");
+                dispatchSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == DispatchName).Slot;
+
+                // 2. Sled stow & unstow preserve identity and history.
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    game.Pack.TransferSlotToSled(dispatchSlot, ItemCatalog.MapCase, 1, out int moved);
+                    Check.Equal(1, moved, "stowed followed dispatch to sled");
+                }), "WhatIsWrongAfter clean after stowing onto sled");
+                Check.That(game.Holdings.CarriesFollowed(DispatchName, includeSled: true) && !game.Holdings.CarriesFollowed(DispatchName, includeSled: false),
+                    "dispatch rests on sled, not pack");
+
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    int backSlot = Enumerable.Range(0, InventorySlots.Count).First(i => !game.Holdings.Held().Any(s => s.Slot == i));
+                    game.Pack.TransferFromSledToSlot(ItemCatalog.MapCase, 1, backSlot, out int unstowed, preferredFollowedName: DispatchName);
+                    Check.Equal(1, unstowed, "unstowed followed dispatch from sled");
+                    dispatchSlot = backSlot;
+                }), "WhatIsWrongAfter clean after unstowing from sled");
+                Check.Equal(DispatchName, game.Holdings.FollowedNameOfSlot(dispatchSlot), "dispatch kept its name back in pack");
+
+                // 3. Ground bag drop & pickup preserve identity and history.
+                string bagId = string.Empty;
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    bagId = worldThings.DropFromPackSlot(new Vector3(4f, 10f, 4f), 0f, -Vector3.UnitZ, dispatchSlot, ItemCatalog.MapCase, 1);
+                    Check.That(!string.IsNullOrEmpty(bagId), "DropFromPackSlot created a ground bag");
+                }), "WhatIsWrongAfter clean after dropping followed dispatch into ground bag");
+
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    (int taken, _) = worldThings.TransferFromContainer(bagId, ItemCatalog.MapCase, 1, preferredFollowedName: DispatchName);
+                    Check.Equal(1, taken, "picked followed dispatch back up from ground bag");
+                }), "WhatIsWrongAfter clean after picking dispatch back from ground bag");
+                dispatchSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == DispatchName).Slot;
+
+                // 4. Sleep/rest keeps followed item history intact.
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    game.Holdings.Provenance.StepClock(360d + 800d);
+                    game.Survival.RestFor(60d, s => s);
+                }), "WhatIsWrongAfter clean across sleep/rest");
+
+                // 5. Placed chest stash, container retirement (Retire), and container break (BrokenToPieces).
+                BlockEntityIndex blockEntities = new();
+                BuildPieceSet pieces = new();
+                blockEntities.Place(BlockEntityKind.Container, new CraftSurvive.Game.Modules.Terrain.VoxelAddress(6, 10, 6), 0);
+                worldThings.SyncBuiltStructures(pieces, blockEntities);
+                string chestId = WorldThingsModule.PlacedContainerId(new CraftSurvive.Game.Modules.Terrain.VoxelAddress(6, 10, 6));
+
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    (int put, _) = worldThings.TransferToContainer(chestId, dispatchSlot, ItemCatalog.MapCase, 1);
+                    Check.Equal(1, put, "stashed followed dispatch into placed chest");
+                }), "WhatIsWrongAfter clean after stashing in placed chest");
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    (int back, _) = worldThings.TransferFromContainer(chestId, ItemCatalog.MapCase, 1, preferredFollowedName: DispatchName);
+                    Check.Equal(1, back, "took followed dispatch back out of placed chest");
+                }), "WhatIsWrongAfter clean after taking from placed chest");
+                dispatchSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == DispatchName).Slot;
+
+                // Retiring a container with ItemContainers.Retire does NOT end its items' histories.
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.Torch, RetiredChestItem, new Cause("issued", keeper)),
+                    "followed harbour lamp added");
+                int lampSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == RetiredChestItem).Slot;
+                Container tempShelf = new(new Rusty.Engine.Entities.EntityId(0xE_5555UL));
+                game.Holdings.Provenance.RegisterContainer("temp-retire-box", tempShelf, "packing crate", new Spot(HoldingsProvenance.OverworldPlace, Vector3.Zero), FollowedBindingLocation.WorldContainer);
+                using (ContainerEdit moveLamp = game.Holdings.Containers.Edit(new Cause(Became.PutIn, playerActor)))
+                {
+                    Check.Equal(1UL, moveLamp.MoveStack(game.Holdings.Pack, tempShelf, InventorySlots.Stack(lampSlot), 1UL, WhenFull.RefuseAll).Moved,
+                        "moved lamp into temporary crate");
+                    Check.That(moveLamp.Publish(), "published move into temporary crate");
+                }
+                game.Holdings.Provenance.RetireContainer("temp-retire-box", tempShelf);
+                Check.That(histories.Of(RetiredChestItem) is { IsOver: false },
+                    "RetireContainer puts a container away without ending followed item histories");
+
+                // Breaking a chest ends items inside with Became.BrokenToPieces (NOT Became.Lost!).
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.MapCase, BrokenChestItem, new Cause("issued", keeper)),
+                    "followed fragile tally added");
+                int brokenSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == BrokenChestItem).Slot;
+                Check.Equal(1, worldThings.TransferToContainer(chestId, brokenSlot, ItemCatalog.MapCase, 1).Moved, "fragile tally placed in chest");
+                Check.Equal(null, histories.WhatIsWrongAfter(BrokenChestItem, () =>
+                {
+                    Check.That(worldThings.BreakContainer(chestId, new Cause(Became.BrokenToPieces, playerActor)),
+                        "BreakContainer removes chest with BrokenToPieces cause");
+                }, ends: Became.BrokenToPieces), "WhatIsWrongAfter confirms breaking chest ends item as BrokenToPieces");
+
+                // 6. Equipping followed wearable -> WornContainer keeps provenance.
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.Hat, HatName, new Cause("issued", keeper)),
+                    "followed hat added");
+                int hatSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == HatName).Slot;
+                Check.Equal(null, histories.WhatIsWrongAfter(HatName, () =>
+                {
+                    game.Pack.Equip(hatSlot, EquipmentSlot.Head);
+                }), "WhatIsWrongAfter clean after equipping followed hat");
+                Check.Equal(HatName, game.Holdings.FollowedNameOfWorn(EquipmentSlot.Head), "worn Head slot carries followed hat name");
+
+                // 7. ContainerEdit.Becomes transforms followed item into a unique item with unbroken history.
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.MapCase, TransformedName, new Cause("issued", keeper)),
+                    "followed transformable case added");
+                Check.Equal(null, histories.WhatIsWrongAfter(TransformedName, () =>
+                {
+                    Check.That(game.Holdings.TransformFollowedItem(TransformedName, ItemCatalog.MapCase, new Cause(Became.MadeInto, playerActor)),
+                        "TransformFollowedItem converts followed stack into unique item via ContainerEdit.Becomes");
+                }), "WhatIsWrongAfter clean after ContainerEdit.Becomes transformation");
+                Check.That(game.Holdings.UniqueHeld().Any(u => histories.NameOf(u.Entity) == TransformedName),
+                    "transformed item sits as a named Unique item in pack");
+
+                // 8. Selling followed dispatch to a town shop counter -> stays alive on shop shelf across save/reload!
+                trade.SetPurseCoins(crowns: 2UL, silvers: 0UL, coppers: 0UL);
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    TradeOutcome sold = trade.Sell(portSite, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, sourcePackSlot: dispatchSlot);
+                    Check.That(sold.Succeeded, $"sold followed dispatch to shop counter ({sold.Message})");
+                }), "WhatIsWrongAfter clean after selling followed dispatch to shop counter");
+
+                Check.That(game.Holdings.SaveIfUnsaved() && trade.SaveIfUnsaved(),
+                    "saved holdings, item histories, and shop state");
+                return true;
+            });
+        }
+
+        // Reload in a brand-new TestGame WITHOUT opening the shop first: sleeping shop shelf must NOT flag Lost!
+        using (TestGame reloaded = new(folder))
+        {
+            reloaded.Play(() =>
+            {
+                using WanderingTradeModule reloadedTrade = new(reloaded.RealEngine, reloaded.Store, reloaded.SaveId, reloaded.Holdings, () => tradeHours);
+                reloadedTrade.Start();
+
+                Histories histories = reloaded.Holdings.Histories;
+                histories.Look();
+
+                Check.That(histories.Of(DispatchName) is { IsOver: false } d && d.Last.What != Became.Lost,
+                    $"dispatch resting on unopened sleeping shop shelf is NOT Lost after reload (last={histories.Of(DispatchName)?.Last.What})");
+                Check.Equal(HatName, reloaded.Holdings.FollowedNameOfWorn(EquipmentSlot.Head),
+                    "worn followed hat survived save/reload");
+                Check.That(reloaded.Holdings.UniqueHeld().Any(u => histories.NameOf(u.Entity) == TransformedName),
+                    "ContainerEdit.Becomes unique item survived save/reload");
+
+                // Unequip followed hat after reload -> returns to pack with identity intact!
+                Check.Equal(null, histories.WhatIsWrongAfter(HatName, () =>
+                {
+                    reloaded.Pack.Unequip(EquipmentSlot.Head, -1, out int slot);
+                    Check.That(slot >= 0 && reloaded.Holdings.FollowedNameOfSlot(slot) == HatName,
+                        "unequipped hat carries followed name back into pack slot after reload");
+                }), "WhatIsWrongAfter clean after post-reload unequip");
+
+                // Now open shop counter and buy the followed dispatch back!
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    TradeOutcome bought = reloadedTrade.Buy(portSite, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, preferredFollowedName: DispatchName);
+                    Check.That(bought.Succeeded, $"bought followed dispatch back from shop after reload ({bought.Message})");
+                }), "WhatIsWrongAfter clean after buying followed dispatch back from shop");
+                Check.That(reloaded.Holdings.CarriesFollowed(DispatchName, includeSled: false),
+                    "player carries followed dispatch again after buying back");
+
+                // Deliver (consume) dispatch with explicit Cause("delivered", playerActor) and check HistoryDebugModule!
+                Check.Equal(null, histories.WhatIsWrongAfter(DispatchName, () =>
+                {
+                    Check.That(reloaded.Holdings.ConsumeFollowedItem(DispatchName, new Cause("delivered", reloaded.Holdings.Provenance.PlayerActor)),
+                        "ConsumeFollowedItem ends followed dispatch with explicit delivered cause");
+                }, ends: "delivered"), "WhatIsWrongAfter confirms explicit delivered end");
+
+                HistoryDebugModule historyDebug = new(() => histories, QuestsModule.FormatWorldTime);
+                DebugCommandResult listed = historyDebug.List();
+                DebugCommandResult trace = historyDebug.Of(DispatchName);
+                DebugCommandResult last = historyDebug.Last(DispatchName);
+                Check.That(listed.Succeeded && listed.Message.Contains(DispatchName, StringComparison.Ordinal),
+                    $"history.list includes dispatch ({listed.Message})");
+                Check.That(trace.Succeeded
+                    && trace.Message.Contains("entrusted", StringComparison.Ordinal)
+                    && trace.Message.Contains("sold", StringComparison.Ordinal)
+                    && trace.Message.Contains("bought", StringComparison.Ordinal)
+                    && trace.Message.Contains("END delivered", StringComparison.Ordinal),
+                    $"history.of reports full unbroken provenance across deal and reload ({trace.Message})");
+                Check.That(last.Succeeded && last.Message.Contains("END delivered", StringComparison.Ordinal),
+                    $"history.last reports delivered end ({last.Message})");
+                return true;
+            });
+        }
     });
 }
 finally

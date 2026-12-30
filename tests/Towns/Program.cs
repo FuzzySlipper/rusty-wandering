@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Quests;
+using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
@@ -12,6 +14,7 @@ using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Interaction;
 using Rusty.Engine.Testing;
+using RustyWorlds.Questing;
 using RustyWorlds.Trading;
 
 const double Step = 1d / 60;
@@ -2294,6 +2297,162 @@ Check.Section("WanderingTownTalk (TalkView/TalkPage) and WanderingWordsLog (Text
         Check.That(wordsLog.Log.Generation > world2Gen && wordsLog.Log.Count == 0,
             "DetachTown increments generation and clears entries on unload (#13195 R13195-2)");
     });
+});
+
+Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownModule, WanderingTownTalk, Holdings.Histories, and QuestsModule (#13247)", () =>
+{
+    string tempDir = Directory.CreateTempSubdirectory("craft-towns-quests-").FullName;
+    try
+    {
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tempDir });
+    host.Call(engine =>
+    {
+        TownSite originPort = sites[0];
+        TownSite upriverTown = sites[1];
+        double worldSeconds = WorldClock.Start.Seconds;
+        SaveIdentity saveId = new(1, 0x13247UL);
+
+        using ProductStore store = new(engine);
+        using ProductUiPublisher ui = new(engine);
+        Holdings holdings = new(engine, store, saveId);
+        holdings.Start();
+        using WanderingTradeModule trade = new(engine, store, saveId, holdings, () => worldSeconds / (WorldClock.DaySeconds / 24d));
+        trade.Start();
+        trade.SetPurseCoins(crowns: 2UL, silvers: 0UL, coppers: 0UL);
+
+        using QuestsModule quests = new(engine, store, saveId, holdings, () => worldSeconds, ui)
+        {
+            Trade = trade,
+            ResolveFrontierRoute = () => (originPort.Key, originPort.Name, upriverTown.Key, upriverTown.Name),
+            ResolveKeeperName = (_, _) => "Margot Thibodeau",
+        };
+        quests.Start();
+
+        Check.Equal(0, quests.CheckKinds().Count, "QuestKind.Check passes with zero faults on Wandering's frontier ask");
+
+        WorldFrame frame = new();
+        using TownPresence presence = new(engine, towns, frame, Flat);
+        using TownModule town = new(engine, towns, ui.PublishTown)
+        {
+            KeeperName = (site, _) => site.Key == originPort.Key ? "Margot Thibodeau" : "Elias Crowe",
+            ExtraTopics = quests.BuildTownTopics,
+        };
+        town.OnOpened += quests.OnTownTalkOpened;
+        town.OnClosed += quests.OnTownTalkClosed;
+
+        WanderingTownTalk talk = new(town, _ => new TownServiceOutcome(true, ""), _ => new TownConditions(false, false, true));
+
+        bool OpenInn(TownSite target)
+        {
+            presence.Follow([originPort, upriverTown], target.Frame.X + 1, target.Frame.Z);
+            town.Stand(presence, frame);
+            PlacedService inn = presence.Services.First(s => s.Service == "inn");
+            Vector3 innDoor = frame.ToLocal(inn.Entrance.X, inn.Entrance.Y, inn.Entrance.Z);
+            Vector3 innMid = frame.ToLocal((inn.Min.X + inn.Max.X) / 2, inn.Entrance.Y, (inn.Min.Z + inn.Max.Z) / 2);
+            Vector3 innOut = Vector3.Normalize((innDoor - innMid) with { Y = 0 });
+            Vector3 innKeeper = frame.ToLocal(inn.Keeper!.Value.X, inn.Keeper.Value.Y, inn.Keeper.Value.Z) + new Vector3(0, 1.5f, 0);
+            Vector3 innEye = innKeeper + (innOut * 2f) + new Vector3(0, 0.1f, 0);
+            town.Aim(innEye, Vector3.Normalize(innKeeper - innEye));
+            return town.Talk() && town.Open;
+        }
+
+        // 1. Walk up to origin port inn and talk: OnOpened triggers word-reaches-you immediately.
+        Check.That(OpenInn(originPort), "opened inn conversation at origin port");
+        Quest ask = quests.Quests.All.Single();
+        Check.That(ask.Has(SilentSignalPost.WordReachesYou), "talking to origin inn keeper triggers word-reaches-you");
+        Check.That(town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicAccept)
+            && town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicLater)
+            && town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicDecline),
+            "origin keeper offers accept, think later, and decline topics");
+        talk.Sync();
+        Check.That(talk.View.Topics.Any(t => t.Id == QuestsModule.TopicAccept),
+            "WanderingTownTalk projects dynamic frontier ask topic into TalkView");
+
+        // 2. Saying "Later" keeps ask open so the traveller can still accept!
+        string? laterReply = town.AskTopic(QuestsModule.TopicLater, _ => new(true, ""), _ => new(false, false, true), out string? laterRefusal, out _);
+        Check.That(laterReply is not null && laterRefusal is null && ask.IsOpen && !ask.Has(SilentSignalPost.Accepted),
+            "choosing Later leaves ask open to accept later");
+
+        // 3. Accepting gives the named Histories-followed Reckoning House sealed dispatch and records a calm field note.
+        string? acceptReply = town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out string? acceptRefusal, out _);
+        Check.That(acceptReply is not null && acceptRefusal is null && ask.Has(SilentSignalPost.Accepted),
+            "accepting frontier ask advances to Accepted");
+        string dispatchName = quests.AskOf(ask.Name)!.DispatchName;
+        Check.That(holdings.CarriesFollowed(dispatchName, includeSled: false),
+            "accepting places named Histories-followed sealed dispatch into player pack");
+        Check.That(quests.JournalNotesSnapshot().Count == 1 && !quests.JournalNotesSnapshot()[0].Settled,
+            "Journal records one plain-prose unsettled field note");
+        town.Back();
+
+        // 4. Selling the dispatch to a shop counter does NOT end the ask as dispatch-lost; destination keeper refuses delivery until retrieved!
+        int dispatchSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == dispatchName).Slot;
+        Check.That(trade.Sell(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, sourcePackSlot: dispatchSlot).Succeeded,
+            "sold dispatch to town goods counter");
+        quests.NotifyItemMoved();
+        Check.That(ask.IsOpen && !ask.Has(SilentSignalPost.DispatchLost),
+            "selling dispatch to a shop keeps frontier ask open (not dispatch-lost)");
+
+        Check.That(OpenInn(upriverTown), "opened conversation at upriver destination town");
+        OfferedTownChoice blockedDeliver = town.CurrentChoices.Single(c => c.Key == QuestsModule.TopicDeliver);
+        Check.That(blockedDeliver.Reason.Contains("not carrying", StringComparison.OrdinalIgnoreCase),
+            $"destination keeper explains why dispatch cannot be handed over ({blockedDeliver.Reason})");
+        town.Back();
+
+        // 5. Buy dispatch back, deliver at upriver settlement BEFORE deadline, then let almanac-press pass -> ask stays open ("What counts is when it was done")!
+        Check.That(trade.Buy(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, preferredFollowedName: dispatchName).Succeeded,
+            "bought sealed dispatch back from shop");
+        Check.That(OpenInn(upriverTown), "reopened destination town inn");
+        string? deliverReply = town.AskTopic(QuestsModule.TopicDeliver, _ => new(true, ""), _ => new(false, false, false), out string? deliverRefusal, out _);
+        Check.That(deliverReply is not null && deliverRefusal is null && ask.Has(SilentSignalPost.DispatchDelivered),
+            "handing over sealed dispatch at destination completes dispatch-delivered");
+        Check.That(!holdings.CarriesFollowed(dispatchName) && holdings.Histories.Of(dispatchName) is { IsOver: true, Last.What: "delivered" },
+            "followed dispatch history ended cleanly as 'delivered'");
+        town.Back();
+
+        // Advance clock past almanac press deadline AFTER on-time delivery: ask must NOT expire as almanac-printed!
+        double pastDeadline = quests.AskOf(ask.Name)!.DeadlineSeconds + 600d;
+        worldSeconds = pastDeadline;
+        quests.SyncClockJump(worldSeconds);
+        Check.That(ask.IsOpen && ask.End is null,
+            "almanac-press passing after on-time delivery does NOT expire the ask (What counts is when it was done)");
+
+        // 6. Return to origin port and report word home -> settles with 20 copper stipend and settled field note!
+        ulong purseBefore = trade.PurseCopper;
+        Check.That(OpenInn(originPort), "returned to origin port inn");
+        string? reportReply = town.AskTopic(QuestsModule.TopicReport, _ => new(true, ""), _ => new(false, false, true), out string? reportRefusal, out _);
+        Check.That(reportReply is not null && reportRefusal is null && ask.End == SilentSignalPost.EndSettled,
+            $"reporting word home settles the frontier ask (end={ask.End ?? "open"})");
+        Check.Equal(purseBefore + SilentSignalPost.StipendCopper, trade.PurseCopper,
+            "settling grants Reckoning House courier stipend");
+        Check.That(quests.JournalNotesSnapshot().Single().Settled,
+            "Journal field note is marked settled");
+        town.Back();
+
+        // 7. Decline branch and GiveBack branch on fresh restarts.
+        holdings.Provenance.ClearHistories();
+        quests.Restart();
+        Check.That(OpenInn(originPort), "opened inn for decline check");
+        town.AskTopic(QuestsModule.TopicDecline, _ => new(true, ""), _ => new(false, false, true), out _, out _);
+        Check.Equal(SilentSignalPost.EndDeclined, quests.Quests.All.Single().End, "declining ends frontier ask as declined");
+        town.Back();
+
+        holdings.Provenance.ClearHistories();
+        quests.Restart();
+        Check.That(OpenInn(originPort), "opened inn for give-back check");
+        town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out _, out _);
+        string giveBackDispatch = quests.AskOf(quests.Quests.All.Single().Name)!.DispatchName;
+        Check.That(holdings.CarriesFollowed(giveBackDispatch), "dispatch received before give-back");
+        town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out _, out _);
+        Check.Equal(SilentSignalPost.EndGivenBack, quests.Quests.All.Single().End, "giving back ends frontier ask as given-back");
+        Check.That(!holdings.CarriesFollowed(giveBackDispatch) && holdings.Histories.Of(giveBackDispatch) is { IsOver: true, Last.What: "returned" },
+            "giving back returns dispatch with explicit 'returned' history end");
+        town.Back();
+    });
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
 });
 
 return Check.Finish("towns");

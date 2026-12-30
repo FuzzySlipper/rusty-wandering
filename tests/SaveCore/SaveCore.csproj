@@ -84,6 +84,9 @@
     <Compile Include="$(ProductModules)Inventory/Recipes.cs" LinkBase="Product/Inventory" />
     <Compile Include="$(ProductModules)Inventory/InventoryCodec.cs" LinkBase="Product/Inventory" />
     <Compile Include="$(ProductModules)Inventory/InventorySlots.cs" LinkBase="Product/Inventory" />
+    <Compile Include="$(ProductModules)Inventory/ItemHistoriesCodec.cs" LinkBase="Product/Inventory" />
+    <Compile Include="$(ProductModules)Quests/FrontierQuests.cs" LinkBase="Product/Quests" />
+    <Compile Include="$(ProductModules)Quests/QuestsCodec.cs" LinkBase="Product/Quests" />
     <Compile Include="$(ProductModules)Actions/HotbarCodec.cs" LinkBase="Product/Actions" />
     <Compile Include="$(ProductModules)Actions/PackUseHoldCodec.cs" LinkBase="Product/Actions" />
     <Compile Include="$(ProductModules)Things/WorldThingsState.cs" LinkBase="Product/Things" />

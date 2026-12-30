@@ -88,6 +88,15 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// <summary>Whether a live 3D portrait view is attached to <see cref="PortraitAnchor"/> during conversations (#11642).</summary>
     internal bool HasPortrait { get; set; }
 
+    /// <summary>Optional supplier of dynamic product topics (e.g. event-driven frontier asks) offered during town conversations (#13247).</summary>
+    internal Func<TownSite, string, IReadOnlyList<TownExtraTopic>>? ExtraTopics { get; set; }
+
+    /// <summary>Fired right as a town conversation opens (before choices are built) so event-driven asks can respond (#13247).</summary>
+    internal event Action<TownSite, string, string>? OnOpened;
+
+    /// <summary>Fired when a town conversation closes.</summary>
+    internal event Action? OnClosed;
+
     /// <summary>Fired whenever a keeper greets or replies so <c>TextLog</c> preserves every line in order (#13195).</summary>
     internal event Action<string, string, string>? OnSpoken;
 
@@ -122,7 +131,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         if (ReferenceEquals(placed.Site, site)) return;
         Back();
         site = placed.Site;
-        services = site is null ? null : new(content, site, service => KeeperName?.Invoke(site, service));
+        services = site is null ? null : new(content, site, service => KeeperName?.Invoke(site, service), (s, svc) => ExtraTopics?.Invoke(s, svc) ?? []);
         standing++;
         hover = 0;
         Interactions.Focus.Clear();
@@ -196,6 +205,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         if (!Open) return;
         Selected = null;
         ClearInput();
+        OnClosed?.Invoke();
         Publish();
     }
 
@@ -212,16 +222,34 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     {
         // A delayed choice must not act at a different counter, or in a later conversation.
         if (!Open || revision != visit || Selected?.Service != service || services is null) return null;
-        if (services.Offered(service, key, conditions) is not ServiceChoice choice) return null;
-        if (choice.Action == TownServices.Talk)
+        if (services.Offered(service, key, conditions) is ServiceChoice choice)
         {
-            services.Record(service, choice, conditions, null);
-            OnSpoken?.Invoke(services.CurrentSpeaker(service), services.CurrentSpeech(service, conditions), string.Empty);
-            Publish();
-            return null;
+            if (choice.Action == TownServices.Talk)
+            {
+                services.Record(service, choice, conditions, null);
+                OnSpoken?.Invoke(services.CurrentSpeaker(service), services.CurrentSpeech(service, conditions), string.Empty);
+                Publish();
+                return null;
+            }
+
+            return services.Unavailable(service, choice, Blocked).Length == 0 ? new(service, choice) : null;
         }
 
-        return services.Unavailable(service, choice, Blocked).Length == 0 ? new(service, choice) : null;
+        if (services.FindExtraTopic(service, key) is TownExtraTopic extra && extra.Reason.Length == 0)
+        {
+            TownExtraTopicOutcome result = extra.Run();
+            if (result.EndsConversation)
+            {
+                Back();
+                return null;
+            }
+
+            services.RecordDirect(service, extra.Key, result.Speech, result.Outcome);
+            OnSpoken?.Invoke(services.CurrentSpeaker(service), result.Speech, result.Outcome);
+            Publish();
+        }
+
+        return null;
     }
 
     /// <summary>Records what the product did for a choice, under the conditions after it.</summary>
@@ -259,6 +287,28 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         string service = selected.Service;
         if (services.Offered(service, topicKey, conditions) is not ServiceChoice choice)
         {
+            if (services.FindExtraTopic(service, topicKey) is TownExtraTopic extra)
+            {
+                if (extra.Reason.Length > 0)
+                {
+                    refusal = extra.Reason;
+                    return null;
+                }
+
+                TownExtraTopicOutcome extraResult = extra.Run();
+                if (extraResult.EndsConversation)
+                {
+                    Back();
+                    ended = true;
+                    return extraResult.Speech;
+                }
+
+                services.RecordDirect(service, extra.Key, extraResult.Speech, extraResult.Outcome);
+                OnSpoken?.Invoke(services.CurrentSpeaker(service), extraResult.Speech, extraResult.Outcome);
+                Publish();
+                return extraResult.Speech;
+            }
+
             refusal = "It isn't as it was any more.";
             return null;
         }
@@ -334,6 +384,7 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
         Selected = place;
         services.Greet();
         ClearInput();
+        OnOpened?.Invoke(site, place.Service, services.CurrentSpeaker(place.Service));
         OnSpoken?.Invoke(services.CurrentSpeaker(place.Service), services.CurrentSpeech(place.Service, conditions), string.Empty);
         Publish();
         return new(true, $"Talking to {Talker(place)}");

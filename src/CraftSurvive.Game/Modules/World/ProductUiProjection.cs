@@ -33,7 +33,8 @@ internal static class ProductUiProjection
         Func<EngineUiValueBuilder, uint>? writeWorldsHotbar = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsCommands = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsTalk = null,
-        Func<EngineUiValueBuilder, uint>? writeWorldsWords = null)
+        Func<EngineUiValueBuilder, uint>? writeWorldsWords = null,
+        IReadOnlyList<JournalNoteUiFact>? journalNotes = null)
     {
         EngineUiValueBuilder builder = new();
         List<(string Key, uint Value)> fields = [];
@@ -331,6 +332,23 @@ internal static class ProductUiProjection
         if (writeWorldsWords is not null)
         {
             fields.Add(("worldsWords", writeWorldsWords(builder)));
+        }
+
+        if (journalNotes is { Count: > 0 })
+        {
+            List<uint> noteNodes = new(journalNotes.Count);
+            foreach (JournalNoteUiFact note in journalNotes)
+            {
+                noteNodes.Add(builder.Object(
+                    ("id", builder.String(note.Id)),
+                    ("heading", builder.String(note.Heading)),
+                    ("speaker", builder.String(note.Speaker)),
+                    ("when", builder.String(note.When)),
+                    ("body", builder.String(note.Body)),
+                    ("settled", builder.Boolean(note.Settled))));
+            }
+
+            fields.Add(("journalNotes", builder.Array(CollectionsMarshal.AsSpan(noteNodes))));
         }
 
         return builder.Build(builder.Object(CollectionsMarshal.AsSpan(fields)));

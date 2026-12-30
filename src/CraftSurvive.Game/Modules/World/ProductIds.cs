@@ -369,10 +369,16 @@ internal static class ProductIds
 
     internal const ulong BlastChargeBreakableLimit = 0x400UL;
 
-    /// <summary>Player coin purse and town shop shelf/till <c>InventoryStore</c> owner ids (#13113), disjoint from <c>WorldThingsModule</c>'s entity store.</summary>
+    /// <summary>Player coin purse, worn gear container, and town shop shelf/till <c>InventoryStore</c> owner ids (#13113, #13247), disjoint from <c>WorldThingsModule</c>'s entity store.</summary>
     internal const ulong TradePurseContainer = 0xC_0000UL;
 
+    /// <summary>Dedicated container holding currently worn/wielded gear in <see cref="Inventory.Holdings"/> so followed items keep provenance across equip/unequip (#13247).</summary>
+    internal const ulong WornGearContainer = 0xC_0001UL;
+
     internal const ulong TradeShopContainerBase = 0xC_0010UL;
+
+    /// <summary>Base entity id for unique items materialized inside <see cref="Inventory.Holdings"/> (<see cref="RustyWorlds.Containers.ContainerEdit.Becomes"/>, #13247).</summary>
+    internal const ulong UniqueItemEntityBase = 0xD_0000UL;
 
     /// <summary>Entity-store component keys.</summary>
     internal const uint PlayerRuntimeComponent = 1U;

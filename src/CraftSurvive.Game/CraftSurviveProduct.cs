@@ -18,6 +18,7 @@ using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
@@ -104,10 +105,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private Modules.Water.RiverStageModule riverStage = null!;
 
     /// <summary>Shared autosave scheduler over <see cref="RustyWorlds.Saving.Autosave"/> (docs/saving.md, #12510).</summary>
+    private readonly Meddling meddling = new();
     private ExpeditionAutosave? autosave;
 
     /// <summary>What the expedition owns: the pack, the gear worn, the goods on the sled, and survival tracks (#12503, #12510).</summary>
     private Holdings holdings = null!;
+    /// <summary>Event-driven frontier asks over <see cref="RustyWorlds.Questing.Quests"/> and <see cref="RustyWorlds.Time.Clock"/> (#13247).</summary>
+    private QuestsModule quests = null!;
     /// <summary>Shared Rusty Worlds Goods &amp; Trade: pricing, frontier coins, shop counters, daily restock flows, and ownership (#13113).</summary>
     private Modules.Trading.WanderingTradeModule trade = null!;
     /// <summary>What the player does with what they carry: drops and caches in, crafting and use out.</summary>
@@ -212,6 +216,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             context.Content.ReadText(Modules.People.FittedWardrobe.Bodies)));
         peopleCatalog = Modules.People.PeopleCatalog.Read(context.Content, townCulture);
         town = new TownModule(engine, townContent, ui.PublishTown);
+        town.ExtraTopics = (site, service) => worldBuilt ? quests.BuildTownTopics(site, service) : [];
+        town.OnOpened += (site, service, speaker) => { if (worldBuilt) quests.OnTownTalkOpened(site, service, speaker); };
+        town.OnClosed += () => { if (worldBuilt) quests.OnTownTalkClosed(); };
         townCollision = new TownCollision(context.Content);
         music = new MusicSystem(engine, context.Content);
         options = new WanderingOptions(context.Engine);
@@ -266,6 +273,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (!mapOpen) weather.PrepareForJump();
             trade?.SettleFlows((conditions.Time.Day + conditions.Time.DayFraction) * 24d);
             noticing?.OnClockJumped((conditions.Time.Day + conditions.Time.DayFraction) * WorldClock.DaySeconds);
+            quests?.SyncClockJump(conditions.Time.Seconds);
         };
         snow = new SnowModule(context.Engine, store, terrain.SaveIdentity, weather.Field, () => weather.Hours, () => player.WorldPosition,
             () => weather.Here, depth =>
@@ -296,12 +304,26 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         wildlife.Hunters = creatures.HunterFacts;
         wildlife.HomeRouting = creatures.HomeRouting;
         holdings = new Holdings(context.Engine, store, terrain.SaveIdentity);
+        holdings.Provenance.PlaceNameResolver = ResolveProvenancePlaceName;
         trade = new Modules.Trading.WanderingTradeModule(
             context.Engine,
             store,
             terrain.SaveIdentity,
             holdings,
             () => (conditions.Time.Day + conditions.Time.DayFraction) * 24d);
+        quests = new QuestsModule(
+            context.Engine,
+            store,
+            terrain.SaveIdentity,
+            holdings,
+            () => conditions.Time.Seconds,
+            ui)
+        {
+            Trade = trade,
+            ResolveFrontierRoute = ResolveFrontierQuestRoute,
+            ResolveKeeperName = ResolveQuestKeeperName,
+            OnStateChanged = () => autosave?.Ask(ExpeditionAutosave.Town),
+        };
         survival = new SurvivalModule(holdings, player, conditions, ui,
             () => creatures.NearestAwakeHostileMetres(player.WorldFeetPosition), () => weather.Exposure, () => weather.Here.Dominant?.Front.Kind.Name ?? "",
             actors, context.Engine, store, terrain.SaveIdentity);
@@ -309,6 +331,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             party?.Rest(hours);
             expeditionRoads?.Rest(hours, conditions.Time.Seconds);
+            quests?.SyncClockJump(conditions.Time.Seconds);
         };
         discovery = new DiscoveryModule(context.Engine, terrain, player, store, ui);
         home = new HomeMarkerStore(context.Engine, store, terrain.SaveIdentity, start);
@@ -343,6 +366,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             onInventoryMutated: () =>
             {
                 inventory.RefreshAfterExternalTransfer();
+                quests?.NotifyItemMoved();
                 autosave?.Ask(ExpeditionAutosave.Provisions);
             },
             onNotice: notice => player.PublishNotice(notice),
@@ -362,8 +386,25 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         inventory.OnDropToWorld = (item, count) =>
         {
             worldThings.DropToGround(player.WorldFeetPosition, player.YawRadians, player.AimForward, item, count);
+            quests?.NotifyItemMoved();
             autosave?.Ask(ExpeditionAutosave.Provisions);
             return true;
+        };
+        inventory.OnDropSlotToWorld = (slot, item, count) =>
+        {
+            bool dropped = !string.IsNullOrEmpty(worldThings.DropFromPackSlot(player.WorldFeetPosition, player.YawRadians, player.AimForward, slot, item, count));
+            if (dropped)
+            {
+                quests?.NotifyItemMoved();
+                autosave?.Ask(ExpeditionAutosave.Provisions);
+            }
+            return dropped;
+        };
+        inventory.OnInventoryMutated += () => quests?.NotifyItemMoved();
+        quests.OnInventoryMutated = () =>
+        {
+            inventory.RefreshAfterExternalTransfer();
+            autosave?.Ask(ExpeditionAutosave.Provisions);
         };
         inventory.OnPoiCacheDiscovered = (site, cache) =>
         {
@@ -469,6 +510,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         trade.OnTradeMutated = () =>
         {
             inventory.RefreshAfterExternalTransfer();
+            quests?.NotifyItemMoved();
             autosave?.Ask(ExpeditionAutosave.Provisions);
         };
         playerInput.HoldListActive = () => worldThings.CurrentPrompt is { ShowingList: true };
@@ -661,7 +703,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, noticing, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, quests, noticing, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
         interactionModules = [discovery, inventory, trade, blast, build, pieces, entityStore, lamps, casting, worldThings];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];
@@ -691,6 +733,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.FirearmHeldReader = () => combat.HasFirearmInHand;
         player.GatherAimCandidates = GatherAimCandidates;
         player.OnPauseRequested = () => SetPaused(true);
+        meddling.Begin();
         autosave = CreateExpeditionAutosave();
         player.AutosaveManaged = true;
         survival.AutosaveManaged = true;
@@ -727,7 +770,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 worldMessage = notice;
                 PublishWorld();
-            });
+            },
+            meddling: meddling);
         scheduler.NotWhile(ExpeditionAutosave.BadFall, () => !player.Grounded && !player.InWater && !player.ClimbState.Held && !player.Aboard);
         scheduler.NotWhile(ExpeditionAutosave.BadBlow, () => combat.IsSwinging);
         scheduler.NotWhile(ExpeditionAutosave.BadShot, () => ballistics.HasActiveShots || blast.LitCount > 0);
@@ -748,6 +792,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         bool ok = true;
         ok &= survival.SaveNow();
+        ok &= holdings.SaveIfUnsaved();
+        ok &= quests.SaveIfUnsaved();
         ok &= trade.SaveIfUnsaved();
         ok &= worldThings.SaveIfUnsaved();
         if (noticing is not null) ok &= noticing.SaveIfUnsaved();
@@ -1471,6 +1517,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new OverlaysDebugModule(debugOverlays)));
         RequireRegistration(registrar.Register(new SlowDebugModule(updateTimings)));
         RequireRegistration(registrar.Register(new BlowsDebugModule(() => worldBuilt ? combat.Fighting.Log : null)));
+        RequireRegistration(registrar.Register(new HistoryDebugModule(() => worldBuilt ? holdings.Histories : null, QuestsModule.FormatWorldTime)));
+        RequireRegistration(registrar.Register(new QuestsDebugModule(() => worldBuilt ? quests.Quests : null, () => Owner(quests).Clock, QuestsModule.FormatWorldTime, meddling)));
         RequireRegistration(registrar.Register(new WorldsMenuDebugModule(BuildDeveloperPages)));
         RequireRegistration(registrar.Register(new ObserverDebugModule(
             observerCamera,
@@ -1813,6 +1861,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Mark("player");
         using (ActionsTimingPart.Time())
         {
+            holdings.Provenance.UpdatePlayerPosition(
+                player.InSeparateSpace ? "separate" : HoldingsProvenance.OverworldPlace,
+                player.WorldFeetPosition,
+                player.YawRadians);
+            System.Numerics.Vector2 sledAt = sled.Sled.Position;
+            holdings.Provenance.UpdateSledPosition(new System.Numerics.Vector3(sledAt.X, (float)terrain.GroundAt(sledAt.X, sledAt.Y), sledAt.Y));
+
             if (worldThings.HandleUseInput(update.Input, out string? useOutcome))
             {
                 if (!string.IsNullOrEmpty(useOutcome))
@@ -1953,6 +2008,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         packScreen.Close();
         ResetSledNotice();
         ui.ResetOutcomes();
+        holdings.Provenance.ClearHistories();
         terrain.Restart();
         player.Restart();
         actions.Restart();

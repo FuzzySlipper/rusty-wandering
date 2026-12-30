@@ -45,17 +45,11 @@ internal readonly record struct ShopCounterInfo(
 /// </summary>
 internal sealed class WanderingTradeModule :
     IProductModule,
-    IContentRules,
     IOwnerRules,
-    IActorMaker<object, object>,
-    IRosterRules,
     IDisposable
 {
-    private const string TradePlace = "trade";
-    private const string PlayerActorName = "player";
+    private const string TradePlace = "overworld";
     private const string PlayerPurseThingId = "player-purse";
-    private static readonly BodySize TradeBody = new(0.35f, 1.8f);
-    private static readonly Shape CounterShape = new(new Extent(new(-0.5f, 0f, -0.5f), new(0.5f, 1.2f, 0.5f))) { Reach = 6f };
 
     private sealed class ShopCounter
     {
@@ -78,13 +72,10 @@ internal sealed class WanderingTradeModule :
     }
 
     private readonly Holdings holdings;
+    private readonly HoldingsProvenance provenance;
     private readonly Func<double> clockHours;
     private readonly ProductSaveSlot<TradeSaveSnapshot> slot;
-    private readonly EntityStore tradeStore = new();
-    private readonly Ledger<object, object> ledger;
-    private readonly Roster roster;
     private readonly ActorId playerActor;
-    private readonly RustyWorlds.Handling.Things things;
     private readonly Contents contents;
     private readonly Ownership ownership;
     private readonly Flows flows;
@@ -97,7 +88,6 @@ internal sealed class WanderingTradeModule :
     private readonly Dictionary<string, string> thingToShopKey = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedShopState> savedShops = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FlowState> savedFlows = new(StringComparer.Ordinal);
-    private readonly List<string> warnings = [];
 
     private bool started;
     private bool dirty;
@@ -119,33 +109,27 @@ internal sealed class WanderingTradeModule :
         this.clockHours = clockHours ?? throw new ArgumentNullException(nameof(clockHours));
         slot = new ProductSaveSlot<TradeSaveSnapshot>(engine, saves, SaveManifest.TownTrade, new TradeStateCodec(identity));
 
-        tradeStore.Register(EngineComponentTypes.Transform);
-        ledger = new Ledger<object, object>(this);
-        roster = new Roster(tradeStore, ledger, this, now: 0d);
-        ActorOrigin origin = ActorOrigin.Seeded(TradePlace, PlayerActorName);
-        roster.Belong(TradePlace, [new(origin, new Spot(TradePlace, Vector3.Zero))]);
-        roster.Step(0d);
-        playerActor = ledger.Know(origin);
-
-        things = new RustyWorlds.Handling.Things(tradeStore, this, warnings.Add);
-        ownership = new Ownership(things, ledger, holdings.Marks, this);
-        contents = new Contents(things, ledger, roster, holdings.Containers, this) { Ownership = ownership };
+        // Share Holdings.Provenance's single authoritative Things/Ledger/Roster/Ownership/Contents so
+        // every trade Deal records provenance in Histories seamlessly (#13247).
+        provenance = holdings.Provenance;
+        provenance.BindOwnership(this);
+        playerActor = provenance.PlayerActor;
+        ownership = provenance.Ownership;
+        contents = provenance.Contents;
+        playerPackHolder = provenance.PlayerPack;
         flows = new Flows(contents);
 
-        // Register the player's real Holdings.Pack with Rusty Worlds Contents/Dealing.
-        playerPackHolder = new HoldsThings(contents, holdings.Pack, playerActor);
-        if (roster.TryGet(playerActor, out Actor? playerStanding) && playerStanding is not null)
-            playerStanding.Give(playerPackHolder);
-
-        // Dedicated player coin purse container living in the same Holdings.Containers store with a disjoint ProductIds owner.
+        // Dedicated player coin purse container registered in the shared provenance Things/InventoryStore.
         purseContainer = new Container(new EntityId(ProductIds.TradePurseContainer));
-        purseHolder = new HoldsThings(contents) { KnownAtOnce = true, TakesIn = true };
-        Spot atOrigin = new(TradePlace, Vector3.Zero);
-        things.Add(PlayerPurseThingId, in atOrigin, CounterShape, actor =>
-        {
-            actor.Give(purseHolder);
-            actor.Give(new Belongs(ownership, Owner.Of(playerActor)));
-        });
+        purseHolder = provenance.RegisterContainer(
+            PlayerPurseThingId,
+            purseContainer,
+            "coin purse",
+            new Spot(TradePlace, Vector3.Zero),
+            FollowedBindingLocation.WorldContainer,
+            takesIn: true,
+            isList: false,
+            owner: Owner.Of(playerActor));
     }
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> sharing <see cref="Holdings.Containers"/>.</summary>
@@ -217,7 +201,15 @@ internal sealed class WanderingTradeModule :
     {
         if (disposed) return;
         disposed = true;
-        tradeStore.Dispose();
+    }
+
+    /// <summary>Pays a frontier stipend (e.g. Reckoning House dispatch reward) directly into the player's coin purse (#13247).</summary>
+    internal void GrantStipend(ulong copper)
+    {
+        if (copper == 0UL) return;
+        EnsureStarted();
+        RestorePurse(PurseCopper + copper);
+        CommitTradeMutation();
     }
 
     /// <summary>Advances all registered daily shop restock <see cref="Flows"/> up to <paramref name="nowHours"/>.</summary>
@@ -332,7 +324,8 @@ internal sealed class WanderingTradeModule :
         CatalogItem item,
         int count,
         int targetPackSlot = -1,
-        Func<bool>? keeperAtCounter = null)
+        Func<bool>? keeperAtCounter = null,
+        string? preferredFollowedName = null)
     {
         EnsureStarted();
         if (!TradeCatalog.IsShopService(service))
@@ -370,11 +363,24 @@ internal sealed class WanderingTradeModule :
         }
 
         Goes goodsMove;
-        if (InventorySlots.IsSlot(targetPackSlot) && TryFindShelfLot(shop, item, out Lot shelfLot) && shelfLot.Count >= (ulong)count)
+        if (!string.IsNullOrEmpty(preferredFollowedName) && TryFindFollowedShelfLot(shop, item, preferredFollowedName, out Lot followedLot))
+        {
+            Portion portion = InventorySlots.IsSlot(targetPackSlot)
+                ? new Portion(followedLot, 1UL) { Onto = targetPackSlot }
+                : new Portion(followedLot, 1UL);
+            goodsMove = new Goes(shop.ShelfThingId, playerActor, portion)
+            {
+                Ends = true,
+                Cause = new Cause("bought", playerActor, shop.PlaceName),
+                WhenShort = $"The counter doesn't have {preferredFollowedName}.",
+            };
+        }
+        else if (InventorySlots.IsSlot(targetPackSlot) && TryFindShelfLot(shop, item, out Lot shelfLot) && shelfLot.Count >= (ulong)count)
         {
             goodsMove = new Goes(shop.ShelfThingId, playerActor, new Portion(shelfLot, (ulong)count) { Onto = targetPackSlot })
             {
                 Ends = true,
+                Cause = new Cause("bought", playerActor, shop.PlaceName),
                 WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
             };
         }
@@ -383,12 +389,14 @@ internal sealed class WanderingTradeModule :
             goodsMove = new Goes(shop.ShelfThingId, playerActor, item.DefinitionId, (ulong)count)
             {
                 Ends = true,
+                Cause = new Cause("bought", playerActor, shop.PlaceName),
                 WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
             };
         }
 
         Deal deal = new([goodsMove, .. coinMoves])
         {
+            Cause = new Cause("bought", playerActor, shop.PlaceName),
             Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
         };
 
@@ -396,7 +404,7 @@ internal sealed class WanderingTradeModule :
             return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: true), price);
 
         CommitTradeMutation();
-        string itemName = item.Name.ToLowerInvariant();
+        string itemName = !string.IsNullOrEmpty(preferredFollowedName) ? preferredFollowedName : item.Name.ToLowerInvariant();
         return new TradeOutcome(
             true,
             $"Bought {count} {itemName} for {FrontierCurrency.Format(price.Total)} ({price}).",
@@ -468,6 +476,7 @@ internal sealed class WanderingTradeModule :
         Goes goodsMove = BuildSellGoodsMove(shop, item, count, sourcePackSlot);
         Deal deal = new([goodsMove, .. coinMoves])
         {
+            Cause = new Cause("sold", playerActor, shop.PlaceName),
             Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
         };
 
@@ -577,6 +586,7 @@ internal sealed class WanderingTradeModule :
 
         Deal deal = new([.. parts])
         {
+            Cause = new Cause("swapped", playerActor, shop.PlaceName),
             Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
         };
 
@@ -614,9 +624,10 @@ internal sealed class WanderingTradeModule :
         Goes move = new(shop.ShelfThingId, playerActor, item.DefinitionId, (ulong)count)
         {
             With = Leave.No,
+            Cause = new Cause(Became.Stolen, playerActor, shop.PlaceName),
             WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
         };
-        Deal deal = new(move);
+        Deal deal = new(move) { Cause = new Cause(Became.Stolen, playerActor, shop.PlaceName) };
 
         if (contents.Do(deal, out Refused? refused) is null)
             return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: true));
@@ -645,8 +656,9 @@ internal sealed class WanderingTradeModule :
         {
             AsFarAsItFits = true,
             Ends = true,
+            Cause = new Cause(Became.Given, playerActor, "road allotment"),
         };
-        Deal deal = new(gift);
+        Deal deal = new(gift) { Cause = new Cause(Became.Given, playerActor, "road allotment") };
         if (contents.Do(deal, out _) is not Handover done)
             return 0;
 
@@ -786,30 +798,6 @@ internal sealed class WanderingTradeModule :
         return string.Join('\n', lines);
     }
 
-    // --- IContentRules ---
-
-    public Container Make(EntityId owner, string thing)
-    {
-        if (thing == PlayerPurseThingId) return purseContainer;
-        if (thingToShopKey.TryGetValue(thing, out string? shopKey) && shops.TryGetValue(shopKey, out ShopCounter? shop))
-            return thing == shop.ShelfThingId ? shop.ShelfContainer : shop.TillContainer;
-        return new Container(owner);
-    }
-
-    public string Write(Container container) => string.Empty;
-    public void Read(Container container, string written) { }
-    public void Gone(IReadOnlyList<EntityId> items) { }
-    public string Call(in Lot lot) => FrontierCurrency.IsCoin(lot.Item) ? lot.Item.Value : ItemCatalog.Of(lot.Item).Id;
-    public int Compare(in Lot left, in Lot right) => string.CompareOrdinal(left.Item.Value, right.Item.Value);
-    public string? KindOf(in Lot lot) => FrontierCurrency.IsCoin(lot.Item) ? "coin" : ItemCatalog.Of(lot.Item).Use.ToString();
-    public string Why(in Asking asking, ContainerStop stop, bool intoPack) => stop switch
-    {
-        ContainerStop.Slots => intoPack ? "There is no free slot in your pack." : "There is no room on the counter.",
-        ContainerStop.Limit => intoPack ? "Your pack is too heavy." : "There is no room on the counter.",
-        _ => stop.ToString(),
-    };
-    public void Warn(string what) => warnings.Add(what);
-
     // --- IOwnerRules ---
 
     public Owner Around(string thing, in Spot at) => ResolveThingOwner(thing);
@@ -847,21 +835,6 @@ internal sealed class WanderingTradeModule :
 
     public bool AreAllAlike(ItemDefinitionId item) => FrontierCurrency.IsCoin(item);
 
-    // --- IActorMaker<object, object> & IRosterRules ---
-
-    public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, object? notes) =>
-        actor.Add(new Body(TradeBody));
-
-    public object? Read(ActorId who, Actor actor, ActorOrigin origin) => null;
-
-    public Ground GroundAt(in Spot spot) => Ground.Ready;
-    public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
-    public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
-    public Vector3 SceneOffset(string place) => Vector3.Zero;
-    public bool Together(string place, string other) => true;
-    public Spot Innermost(in Spot at) => at;
-    public bool Within(string place, string around) => true;
-
     // --- Private helpers ---
 
     private void EnsureStarted()
@@ -889,8 +862,30 @@ internal sealed class WanderingTradeModule :
         nextShopContainerOffset += 2UL;
         Container shelfContainer = new(new EntityId(baseId));
         Container tillContainer = new(new EntityId(baseId + 1UL));
-        HoldsThings shelfHolder = new(contents) { IsList = true, KnownAtOnce = true, TakesIn = true };
-        HoldsThings tillHolder = new(contents) { KnownAtOnce = true, TakesIn = true };
+        Owner shopOwner = Owner.Of(shopKey);
+        Spot atTown = new(TradePlace, new Vector3((float)site.Frame.X, (float)site.Frame.Y, (float)site.Frame.Z));
+
+        thingToShopKey[shelfThingId] = shopKey;
+        thingToShopKey[tillThingId] = shopKey;
+
+        HoldsThings shelfHolder = provenance.RegisterContainer(
+            shelfThingId,
+            shelfContainer,
+            $"{placeName} counter",
+            atTown,
+            FollowedBindingLocation.ShopShelf,
+            takesIn: true,
+            isList: true,
+            owner: shopOwner);
+        HoldsThings tillHolder = provenance.RegisterContainer(
+            tillThingId,
+            tillContainer,
+            $"{placeName} till",
+            atTown,
+            FollowedBindingLocation.WorldContainer,
+            takesIn: true,
+            isList: false,
+            owner: shopOwner);
 
         ShopCounter shop = new()
         {
@@ -912,21 +907,6 @@ internal sealed class WanderingTradeModule :
         };
 
         shops[shopKey] = shop;
-        thingToShopKey[shelfThingId] = shopKey;
-        thingToShopKey[tillThingId] = shopKey;
-
-        Owner shopOwner = Owner.Of(shopKey);
-        Spot atOrigin = new(TradePlace, Vector3.Zero);
-        things.Add(shelfThingId, in atOrigin, CounterShape, actor =>
-        {
-            actor.Give(shelfHolder);
-            actor.Give(new Belongs(ownership, shopOwner));
-        });
-        things.Add(tillThingId, in atOrigin, CounterShape, actor =>
-        {
-            actor.Give(tillHolder);
-            actor.Give(new Belongs(ownership, shopOwner));
-        });
 
         if (savedShops.TryGetValue(shopKey, out SavedShopState? restored))
         {
@@ -982,9 +962,7 @@ internal sealed class WanderingTradeModule :
             }
         }
 
-        ReplaceContainer(shop.ShelfContainer, new ContainerContents(shelfStacks, []));
-        foreach ((InventoryStackId id, Mark mark) in stackMarks)
-            holdings.Marks.Set(new StackPlace(shop.ShelfContainer.Owner, id), mark);
+        provenance.RestoreContainerWithFollowedNames(shop.ShelfThingId, shop.ShelfContainer, shelfStacks, stackMarks);
 
         RestoreCoinContainer(shop.TillContainer, saved.TillCrowns, saved.TillSilvers, saved.TillCoppers, $"till.{shop.ShopKey}");
     }
@@ -1042,7 +1020,7 @@ internal sealed class WanderingTradeModule :
             if (p > 0) parts.Add(new Goes(Party.Nobody, shop.TillThingId, FrontierCurrency.CopperId, p));
         }
 
-        return new Deal([.. parts]);
+        return new Deal([.. parts]) { Cause = new Cause("restocked") };
     }
 
     private Goes BuildSellGoodsMove(ShopCounter shop, CatalogItem item, int count, int sourcePackSlot)
@@ -1172,12 +1150,8 @@ internal sealed class WanderingTradeModule :
         foreach (ShopCounter shop in shops.Values)
         {
             if (shop.FlowRegistered) flows.Remove(shop.FlowName);
-            things.Remove(shop.ShelfThingId);
-            things.Remove(shop.TillThingId);
-            if (holdings.Store.TryGetInventory(shop.ShelfContainer.Owner, out _))
-                holdings.Containers.Retire(shop.ShelfContainer);
-            if (holdings.Store.TryGetInventory(shop.TillContainer.Owner, out _))
-                holdings.Containers.Retire(shop.TillContainer);
+            provenance.RetireContainer(shop.ShelfThingId, shop.ShelfContainer);
+            provenance.RetireContainer(shop.TillThingId, shop.TillContainer);
         }
         shops.Clear();
         thingToShopKey.Clear();
@@ -1195,6 +1169,45 @@ internal sealed class WanderingTradeModule :
         holdings.SaveIfUnsaved();
         SaveNow();
         OnTradeMutated?.Invoke();
+    }
+
+    private bool TryFindFollowedShelfLot(ShopCounter shop, CatalogItem item, string followedName, out Lot found)
+    {
+        foreach (Lot lot in shop.ShelfHolder.Lots)
+        {
+            if (lot.Item != item.DefinitionId) continue;
+            string? name = lot.Unique is EntityId uid
+                ? holdings.Histories.NameOf(uid)
+                : lot.Stack is InventoryStackId sid ? holdings.Histories.NameOf(new StackPlace(lot.In, sid)) : null;
+            if (string.Equals(name, followedName, StringComparison.Ordinal))
+            {
+                found = lot;
+                return true;
+            }
+        }
+        found = default;
+        return false;
+    }
+
+    /// <summary>Snapshot of live followed items sitting on <paramref name="site"/>'s <paramref name="service"/> counter shelf (#13247).</summary>
+    internal IReadOnlyList<(CatalogItem Item, string Name)> SnapshotFollowedShelfItems(TownSite site, string service)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service)) return [];
+        ShopCounter shop = EnsureShop(site, service);
+        List<(CatalogItem, string)> result = [];
+        InventoryView view = holdings.Store.View(shop.ShelfContainer.Owner);
+        foreach (InventoryStack stack in view.Stacks)
+        {
+            if (holdings.Histories.NameOf(new StackPlace(shop.ShelfContainer.Owner, stack.Id)) is string name)
+                result.Add((ItemCatalog.Of(stack.Definition), name));
+        }
+        foreach (UniqueInventoryItem u in view.UniqueItems)
+        {
+            if (holdings.Histories.NameOf(u.Entity) is string name)
+                result.Add((ItemCatalog.Of(u.Definition), name));
+        }
+        return result;
     }
 
     private (ulong Crowns, ulong Silvers, ulong Coppers) ReadCoins(Container container)

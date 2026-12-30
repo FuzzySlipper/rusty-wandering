@@ -64,6 +64,16 @@ internal sealed class TestGame : IDisposable
 
     internal Holdings Holdings => holdings;
 
+    internal IEngineContext Engine => engine;
+
+    internal IEngineContext RealEngine => host.Engine;
+
+    internal ProductStore Store => store;
+
+    internal SaveIdentity SaveId => Identity;
+
+    internal WorldConditionsModule Conditions => conditions;
+
     internal int OnSled(CatalogItem item) => holdings.OnSled(item);
 
     internal int SledLoad => holdings.SledLoad;

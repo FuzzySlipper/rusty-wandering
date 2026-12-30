@@ -6,9 +6,12 @@ using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Rpg;
+using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
@@ -20,10 +23,12 @@ using Rusty.Engine.FirstPerson;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Holding;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
+using RustyWorlds.Questing;
 using RustyWorlds.Roads;
 using RustyWorlds.Walking;
 using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
@@ -2143,6 +2148,149 @@ Check.Section("ExpeditionRoads Inspector.Where / IExplains and TravelDebugModule
     Check.Equal("refusal=none", travelDebug.Refusal(), "craft.travel.refusal returns wired refusal status");
     Check.Equal("meeting:pass", travelDebug.Meeting("pass"), "craft.travel.meeting passes action through");
     Check.Equal("pass", lastMeetingArg, "craft.travel.meeting invokes callback with chosen action");
+});
+
+Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebugModule, deadline expiry, dispatch loss, save/reload, and Journal notes projection (#13247)", () =>
+{
+    string tempDir = Directory.CreateTempSubdirectory("craft-obs-quests-").FullName;
+    try
+    {
+        SaveIdentity saveId = new(1, 0x13247001UL);
+        double worldSeconds = WorldClock.Start.Seconds;
+
+        // 1. Negative QuestKind.Check verification: unreachable wait, unknown event name, and unreachable end are caught statically.
+        QuestKind brokenKind = new(
+            "broken-sample",
+            ["done", "unreachable-end"],
+            [
+                new Wait("start", _ => false) { AtFirst = true, On = ["unregistered.event"], Ends = "done" },
+                new Wait("orphan", _ => false) { AtFirst = false, On = [QuestEvents.TownTalk] },
+            ]);
+        IReadOnlyList<string> brokenFaults = QuestKind.Check([brokenKind], QuestEvents.All);
+        Check.That(brokenFaults.Any(f => f.Contains("unregistered.event", StringComparison.Ordinal))
+            && brokenFaults.Any(f => f.Contains("orphan", StringComparison.Ordinal))
+            && brokenFaults.Any(f => f.Contains("unreachable-end", StringComparison.Ordinal)),
+            $"QuestKind.Check statically reports missing event, unreachable wait, and unreachable end ({string.Join(" | ", brokenFaults)})");
+
+        // 2. Live QuestsModule + QuestsDebugModule + HistoryDebugModule + save/reload + deadline expiry.
+        string questName = string.Empty;
+        string dispatchName = string.Empty;
+        double deadlineSeconds = 0d;
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = tempDir }))
+        {
+            host.Call(engine =>
+            {
+                using ProductStore store = new(engine);
+                using ProductUiPublisher ui = new(engine);
+                Holdings holdings = new(engine, store, saveId);
+                holdings.Start();
+
+                using QuestsModule quests = new(engine, store, saveId, holdings, () => worldSeconds, ui);
+                quests.Start();
+                Check.Equal(0, quests.CheckKinds().Count, "Wandering's registered QuestKinds pass QuestKind.Check cleanly");
+
+                Meddling meddling = new();
+                QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, meddling);
+                HistoryDebugModule hDebug = new(() => holdings.Histories, QuestsModule.FormatWorldTime);
+
+                DebugCommandResult listRes = qDebug.List();
+                Check.That(listRes.Succeeded && listRes.Message.Contains(SilentSignalPost.KindName, StringComparison.Ordinal),
+                    $"quests.list reports seeded frontier ask ({listRes.Message})");
+                questName = quests.Quests.All.Single().Name;
+
+                DebugCommandResult whyRes = qDebug.Why("silent");
+                Check.That(whyRes.Succeeded && whyRes.Message.Contains(SilentSignalPost.WordReachesYou, StringComparison.Ordinal),
+                    $"quests.why explains initial wait ({whyRes.Message})");
+
+                Check.That(!meddling.Happened, "meddling starts clean before quests.make");
+                DebugCommandResult makeOffer = qDebug.Make("silent", SilentSignalPost.WordReachesYou);
+                Check.That(makeOffer.Succeeded && meddling.Happened,
+                    $"quests.make advances word-reaches-you and marks Meddling ({makeOffer.Message})");
+
+                DebugCommandResult makeAccept = qDebug.Make("silent", SilentSignalPost.Accepted);
+                Check.That(makeAccept.Succeeded && quests.Quests.Of(questName)!.Has(SilentSignalPost.Accepted),
+                    $"quests.make advances accepted and issues dispatch ({makeAccept.Message})");
+
+                FrontierAskState askState = quests.AskOf(questName)!;
+                dispatchName = askState.DispatchName;
+                deadlineSeconds = askState.DeadlineSeconds;
+
+                DebugCommandResult histList = hDebug.List();
+                DebugCommandResult histOf = hDebug.Of(dispatchName);
+                DebugCommandResult histLast = hDebug.Last(dispatchName);
+                Check.That(histList.Succeeded && histList.Message.Contains(dispatchName, StringComparison.Ordinal),
+                    $"history.list reports followed dispatch ({histList.Message})");
+                Check.That(histOf.Succeeded && histOf.Message.Contains("entrusted", StringComparison.Ordinal),
+                    $"history.of reports entrusted origin ({histOf.Message})");
+                Check.That(histLast.Succeeded && histLast.Message.Contains("entrusted", StringComparison.Ordinal),
+                    $"history.last reports latest state ({histLast.Message})");
+
+                // JournalNotes UI projection check: emits structured calm prose notes, zero checklist chrome.
+                UiValue projected = ProductUiProjection.Create(
+                    sceneFacts: null, player: null, discovery: null, actions: null, conditions: null,
+                    survival: null, inventory: null, dungeon: null,
+                    journalNotes: quests.JournalNotesSnapshot());
+                string json = UiValueJson.Encode(projected);
+                Check.That(json.Contains("\"journalNotes\"", StringComparison.Ordinal)
+                    && json.Contains(dispatchName, StringComparison.Ordinal)
+                    && json.Contains("\"settled\":false", StringComparison.Ordinal),
+                    $"ProductUiProjection emits journalNotes field notes cleanly ({json})");
+
+                Check.That(holdings.SaveIfUnsaved() && quests.SaveNow(), "saved mid-flight quest and followed dispatch");
+                return true;
+            });
+        }
+
+        // Reload into fresh host over same directory: verify restored quest, deadline, dispatch, and deadline expiry!
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = tempDir }))
+        {
+            host.Call(engine =>
+            {
+                using ProductStore store = new(engine);
+                using ProductUiPublisher ui = new(engine);
+                Holdings holdings = new(engine, store, saveId);
+                holdings.Start();
+                using QuestsModule quests = new(engine, store, saveId, holdings, () => worldSeconds, ui);
+                quests.Start();
+
+                Quest restored = quests.Quests.All.Single();
+                Check.That(restored.IsOpen && restored.Has(SilentSignalPost.Accepted)
+                    && restored.Until(SilentSignalPost.AlmanacPress) is double until && Math.Abs(until - deadlineSeconds) < 1e-6,
+                    "reloaded quest keeps accepted state and exact almanac-press deadline");
+                Check.That(holdings.CarriesFollowed(dispatchName, includeSled: false),
+                    "reloaded pack still carries followed sealed dispatch");
+                Check.That(quests.JournalNotesSnapshot().Count == 1, "reloaded Journal preserves field note");
+
+                // Advance clock past almanac press without delivering -> ends cleanly at exact deadline as almanac-printed!
+                worldSeconds = deadlineSeconds + 300d;
+                quests.SyncClockJump(worldSeconds);
+                Check.Equal(SilentSignalPost.EndAlmanacPrinted, restored.End,
+                    "passing almanac-press deadline without delivery ends ask as almanac-printed");
+                Check.That(restored.EndedAt is double endedAt && Math.Abs(endedAt - deadlineSeconds) < 1e-6,
+                    "quest EndedAt records the exact deadline moment, not the jump target");
+
+                // 3. Dispatch-lost branch: destroying the followed dispatch before delivery ends ask as dispatch-lost.
+                holdings.Provenance.ClearHistories();
+                quests.Restart();
+                QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                Check.That(qDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
+                    && qDebug.Make("silent", SilentSignalPost.Accepted).Succeeded,
+                    "advanced fresh ask to Accepted for dispatch-lost check");
+                Quest lostQuest = quests.Quests.All.Single();
+                string lostDispatch = quests.AskOf(lostQuest.Name)!.DispatchName;
+                Check.That(holdings.ConsumeFollowedItem(lostDispatch, new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor)),
+                    "destroyed followed dispatch with explicit BrokenToPieces cause");
+                quests.NotifyItemMoved();
+                Check.Equal(SilentSignalPost.EndDispatchLost, lostQuest.End,
+                    "irrevocably destroying the dispatch before delivery ends ask as dispatch-lost");
+                return true;
+            });
+        }
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
 });
 
 return Check.Finish("Observation");

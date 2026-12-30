@@ -49,7 +49,16 @@
     <Compile Include="$(ProductModules)World/MenuDebugModule.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/ProductStore.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/ProductSaveSlot.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/SaveRestore.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)World/EngineClock.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/SaveManifest.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Inventory/ItemCatalog.cs;$(ProductModules)Inventory/InventorySlots.cs;$(ProductModules)Inventory/InventoryCodec.cs;$(ProductModules)Inventory/ItemHistoriesCodec.cs;$(ProductModules)Inventory/HoldingsProvenance.cs;$(ProductModules)Inventory/Holdings.cs" LinkBase="Product/Inventory" />
+    <Compile Include="$(ProductModules)Survival/Difficulty.cs;$(ProductModules)Survival/SurvivalRules.cs" LinkBase="Product/Survival" />
+    <Compile Include="$(ProductModules)Trading/FrontierCurrency.cs;$(ProductModules)Trading/TradeCatalog.cs;$(ProductModules)Trading/TradeStateCodec.cs;$(ProductModules)Trading/WanderingTradeModule.cs" LinkBase="Product/Trading" />
+    <Compile Include="$(ProductModules)Towns/TownWealth.cs;$(ProductModules)Towns/TownCulture.cs;$(ProductModules)Towns/TownBlocks.cs;$(ProductModules)Towns/TownContent.cs;$(ProductModules)Towns/TownInteriors.cs;$(ProductModules)Towns/TownPlans.cs;$(ProductModules)Towns/TownDevelopment.cs;$(ProductModules)Towns/TownSite.cs;$(ProductModules)Towns/TownServices.cs" LinkBase="Product/Towns" />
+    <Compile Include="$(ProductModules)World/WorldFrame.cs" LinkBase="Product/World" />
+    <Compile Include="$(ProductModules)Quests/*.cs" LinkBase="Product/Quests" />
     <Compile Include="$(ProductModules)World/ProductUiPublisher.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/MapCameraRig.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/UiValueBuilder.cs" LinkBase="Product/World" />

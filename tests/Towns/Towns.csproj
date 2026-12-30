@@ -13,7 +13,8 @@
     <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Towns/*.cs" Exclude="$(ProductModules)Towns/TownDebugModule.cs" LinkBase="Product/Towns" />
     <Compile Include="$(ProductModules)Trading/FrontierCurrency.cs;$(ProductModules)Trading/TradeCatalog.cs;$(ProductModules)Trading/TradeStateCodec.cs;$(ProductModules)Trading/WanderingTradeModule.cs" LinkBase="Product/Trading" />
-    <Compile Include="$(ProductModules)Inventory/ItemCatalog.cs;$(ProductModules)Inventory/InventorySlots.cs;$(ProductModules)Inventory/InventoryCodec.cs;$(ProductModules)Inventory/Holdings.cs" LinkBase="Product/Inventory" />
+    <Compile Include="$(ProductModules)Inventory/ItemCatalog.cs;$(ProductModules)Inventory/InventorySlots.cs;$(ProductModules)Inventory/InventoryCodec.cs;$(ProductModules)Inventory/ItemHistoriesCodec.cs;$(ProductModules)Inventory/HoldingsProvenance.cs;$(ProductModules)Inventory/Holdings.cs" LinkBase="Product/Inventory" />
+    <Compile Include="$(ProductModules)Quests/*.cs" LinkBase="Product/Quests" />
     <Compile Include="$(ProductModules)Survival/Difficulty.cs;$(ProductModules)Survival/SurvivalRules.cs" LinkBase="Product/Survival" />
     <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
     <Compile Include="$(ProductModules)World/ProductStep.cs" LinkBase="Product/World" />

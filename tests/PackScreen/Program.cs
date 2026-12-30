@@ -23,6 +23,7 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyWorlds.Containers;
 using RustyWorlds.Playing;
 using RustyWorlds.Presentation;
 using EngineUiValueBuilder = Rusty.Engine.UiValueBuilder;
@@ -971,6 +972,38 @@ host.Call(engine =>
         screen.HandleInput([HotbarInput(new { act = "back" })]);
         Check(!screen.IsArrangingHotbar && screen.IsOpen,
             "13.9 Second HotbarPage act=back closes hotbar arranging while keeping Pack open (#13195)");
+        screen.Close();
+
+        // =========================================================================
+        // 14. #13247: Histories-followed named items display by name, stay unstacked on Sort, and survive Sled transfers
+        // =========================================================================
+        const string NamedDispatch = "Reckoning House sealed dispatch";
+        inventory.Grant(ItemCatalog.MapCase.Id, 1);
+        Check(holdings.AddFollowedItem(ItemCatalog.MapCase, NamedDispatch, new Cause("entrusted", holdings.Provenance.PlayerActor)),
+            "14.1 AddFollowedItem places named dispatch into Pack (#13247)");
+        Check(screen.OpenPack() is null && screen.IsOpen, "14.2 Open Pack with followed dispatch (#13247)");
+        string namedPackJson = WritePackJson();
+        Check(namedPackJson.Contains(NamedDispatch, StringComparison.Ordinal) && namedPackJson.Contains(ItemCatalog.MapCase.Name, StringComparison.Ordinal),
+            "14.3 PackPage projects followed dispatch by its own name distinct from ordinary Map Case (#13247)");
+
+        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "sort"));
+        Check(holdings.Held().Count(s => s.Item == ItemCatalog.MapCase) >= 2
+            && holdings.Held().Any(s => holdings.FollowedNameOfSlot(s.Slot) == NamedDispatch),
+            "14.4 Pack sort keeps followed dispatch unstacked with its exact provenance name (#13247)");
+
+        int namedSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == NamedDispatch).Slot;
+        Check(screen.OpenSled() is null, "14.5 Open Sled beside Pack (#13247)");
+        inventory.TransferSlotToSled(namedSlot, ItemCatalog.MapCase, 1, out int stowedNamed);
+        Check(stowedNamed == 1 && holdings.CarriesFollowed(NamedDispatch, includeSled: true) && !holdings.CarriesFollowed(NamedDispatch, includeSled: false),
+            "14.6 Stowed followed dispatch rests on Sled with identity preserved (#13247)");
+        string sledNamedJson = WritePackJson();
+        Check(sledNamedJson.Contains(NamedDispatch, StringComparison.Ordinal),
+            "14.7 PackPage projects followed dispatch by its own name on the Sled side (#13247)");
+
+        int targetPackSlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+        inventory.TransferFromSledToSlot(ItemCatalog.MapCase, 1, targetPackSlot, out int unstowedNamed, preferredFollowedName: NamedDispatch);
+        Check(unstowedNamed == 1 && holdings.FollowedNameOfSlot(targetPackSlot) == NamedDispatch,
+            "14.8 Unstowing from Sled restores followed dispatch into Pack with identity intact (#13247)");
         screen.Close();
     }
     finally

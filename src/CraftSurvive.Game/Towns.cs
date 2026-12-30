@@ -379,6 +379,56 @@ public sealed partial class CraftSurviveProduct
         return townSites.MinBy(site => Math.Pow(site.Frame.X - feet.X, 2) + Math.Pow(site.Frame.Z - feet.Z, 2));
     }
 
+    /// <summary>Resolves the expedition's origin sea port and nearest upriver settlement for event-driven frontier asks (#13247).</summary>
+    private (string OriginKey, string OriginName, string DestKey, string DestName) ResolveFrontierQuestRoute()
+    {
+        WalkedPlace? port = walkedPlaces.All.FirstOrDefault(p => p.Site.Kind == SettlementKind.Port);
+        string originKey = port?.Site.Key ?? Modules.Quests.SilentSignalPost.DefaultOriginTownKey;
+        string originName = port?.Site.Name ?? Modules.Quests.SilentSignalPost.DefaultOriginTownName;
+
+        WalkedPlace? dest = null;
+        double bestDistSq = double.PositiveInfinity;
+        double ox = port?.Site.X ?? 0d;
+        double oz = port?.Site.Z ?? 0d;
+        foreach (WalkedPlace candidate in walkedPlaces.All)
+        {
+            if (string.Equals(candidate.Site.Key, originKey, StringComparison.OrdinalIgnoreCase)) continue;
+            double dx = candidate.Site.X - ox;
+            double dz = candidate.Site.Z - oz;
+            double d2 = (dx * dx) + (dz * dz);
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                dest = candidate;
+            }
+        }
+
+        string destKey = dest?.Site.Key ?? Modules.Quests.SilentSignalPost.DefaultDestinationTownKey;
+        string destName = dest?.Site.Name ?? Modules.Quests.SilentSignalPost.DefaultDestinationTownName;
+        return (originKey, originName, destKey, destName);
+    }
+
+    /// <summary>Resolves a town service keeper's display name for frontier asks (#13247).</summary>
+    private string? ResolveQuestKeeperName(string townKey, string service) =>
+        TownNamed(townKey) is TownSite site
+            ? (ResolveAttendingServiceKeeper(site, service) ?? ResolveServiceKeeper(site, service))?.FullName
+            : null;
+
+    /// <summary>Names a provenance world spot by its nearest town if within sanctuary distance, or separate space (#13247).</summary>
+    private string? ResolveProvenancePlaceName(RustyWorlds.Actors.Spot spot)
+    {
+        if (!string.Equals(spot.Place, HoldingsProvenance.OverworldPlace, StringComparison.Ordinal))
+            return spot.Place;
+        foreach (TownSite site in townSites)
+        {
+            double dx = site.Frame.X - spot.Feet.X;
+            double dz = site.Frame.Z - spot.Feet.Z;
+            if ((dx * dx) + (dz * dz) <= SanctuaryMetres * SanctuaryMetres)
+                return site.Name;
+        }
+        return null;
+    }
+
     /// <summary>
     /// Stands the traveller at a town's arrival point by its key, name or slug (#11404, debug assistance): a far one waits for its
     /// ground (craft.player.where says when it has arrived).

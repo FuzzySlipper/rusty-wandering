@@ -143,6 +143,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly ActorId playerActor;
     private readonly RustyWorlds.Handling.Things things;
     private readonly RustyWorlds.Handling.Things separateThings;
+    private readonly ItemContainers localContainers;
     private readonly Contents contents;
     private readonly Contents separateContents;
     private readonly RustyWorlds.Handling.People people;
@@ -233,21 +234,42 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         things = new RustyWorlds.Handling.Things(store, this, warnings.Add);
         separateThings = new RustyWorlds.Handling.Things(store, this, warnings.Add);
-        contents = new Contents(things, ledger, roster, holdings.Containers, this) { JoinsWithin = BagMergeRadiusMetres };
-        separateContents = new Contents(separateThings, ledger, roster, holdings.Containers, this) { JoinsWithin = BagMergeRadiusMetres };
+        // Keep local radial Search Contents on a Histories-free ItemContainers wrapper over the same InventoryStore
+        // so Holdings.Provenance.Contents stays the single authoritative Histories binding while radial Take/Number
+        // keeps followed stacks unstacked (#13243, #13247).
+        localContainers = new ItemContainers(
+            holdings.Store,
+            ResolveLocalDefinition,
+            details: new FollowedBridgeDetails(holdings.Histories),
+            marks: holdings.Marks);
+        contents = new Contents(things, ledger, roster, localContainers, this) { JoinsWithin = BagMergeRadiusMetres };
+        separateContents = new Contents(separateThings, ledger, roster, localContainers, this) { JoinsWithin = BagMergeRadiusMetres };
         people = new RustyWorlds.Handling.People(roster, PlayerBody, who => who == playerActor ? "player" : $"actor-{who.Value}");
 
         if (roster.TryGet(playerActor, out Actor? playerStanding) && playerStanding is not null)
-            playerStanding.Give(new HoldsThings(contents, holdings.Pack, playerActor));
+            AttachLocalPlayerPack(playerStanding);
     }
+
+    private void AttachLocalPlayerPack(Actor playerStanding)
+    {
+        if (playerStanding.Has<HoldsThings>()) return;
+        Holder? provenanceHolder = holdings.Pack.Holder;
+        playerStanding.Give(new HoldsThings(contents, holdings.Pack, playerActor));
+        holdings.Pack.Holder = provenanceHolder;
+    }
+
+    private static ItemDefinition ResolveLocalDefinition(ItemDefinitionId item) =>
+        Trading.FrontierCurrency.TryGetDefinition(item, out ItemDefinition coin) ? coin
+        : ItemCatalog.TryOfUnique(item, out CatalogItem unique) ? ItemCatalog.UniqueDefinitionOf(unique)
+        : ItemCatalog.Of(item).Definition;
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Things"/> registry for the active space (overworld or separate).</summary>
     internal RustyWorlds.Handling.Things Things => ActiveThings;
 
     private RustyWorlds.Handling.Things ActiveThings => inSeparateSpace() ? separateThings : things;
 
-    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> bridge over <see cref="Holdings.Containers"/>.</summary>
-    internal Contents Contents => contents;
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> bridge shared with <see cref="Holdings.Provenance"/> (#13247).</summary>
+    internal Contents Contents => holdings.Provenance.Contents;
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Uses"/> bound to the active session's <see cref="Barriers"/>.</summary>
     internal Uses Uses { get { EnsureSessionBound(); return uses!; } }
@@ -369,18 +391,40 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         return (dx * dx) + (dy * dy) + (dz * dz) <= (double)maxMetres * maxMetres;
     }
 
+    /// <summary>Snapshot of live followed items inside world container <paramref name="containerId"/> (#13247).</summary>
+    internal IReadOnlyList<(CatalogItem Item, string Name)> SnapshotFollowedContainerItems(string containerId)
+    {
+        if (!containersById.TryGetValue(containerId, out TrackedContainer? entry)) return [];
+        EnsureTowerCachePopulated(entry);
+        List<(CatalogItem, string)> result = [];
+        InventoryView view = holdings.Store.View(entry.Container.Owner);
+        foreach (InventoryStack stack in view.Stacks)
+        {
+            if (holdings.Histories.NameOf(new StackPlace(entry.Container.Owner, stack.Id)) is string name)
+                result.Add((ItemCatalog.Of(stack.Definition), name));
+        }
+        foreach (UniqueInventoryItem u in view.UniqueItems)
+        {
+            if (holdings.Histories.NameOf(u.Entity) is string name)
+                result.Add((ItemCatalog.Of(u.Definition), name));
+        }
+        return result;
+    }
+
     /// <summary>
     /// Moves up to <paramref name="count"/> of <paramref name="item"/> from world container <paramref name="containerId"/>
-    /// into <see cref="Holdings.Pack"/> (preferring <paramref name="targetPackSlot"/> when given), removing empty ground bags (#13110).
+    /// into <see cref="Holdings.Pack"/> (preferring <paramref name="targetPackSlot"/> or <paramref name="preferredFollowedName"/> when given),
+    /// using <see cref="ContainerEdit.MoveStack"/> with explicit <see cref="Cause"/> so followed provenance travels intact (#13110, #13247).
     /// </summary>
-    internal (int Moved, string Outcome) TransferFromContainer(string containerId, CatalogItem item, int count, int targetPackSlot = -1)
+    internal (int Moved, string Outcome) TransferFromContainer(string containerId, CatalogItem item, int count, int targetPackSlot = -1, string? preferredFollowedName = null)
     {
         if (count <= 0 || !containersById.TryGetValue(containerId, out TrackedContainer? source))
             return (0, "It isn't there any more.");
 
         EnsureTowerCachePopulated(source);
         source.Opened = true;
-        int available = holdings.Store.View(source.Container.Owner).Stacks
+        InventoryView sourceView = holdings.Store.View(source.Container.Owner);
+        int available = sourceView.Stacks
             .Where(s => s.Definition == item.DefinitionId)
             .Sum(s => (int)s.Quantity);
         int wanted = Math.Min(count, available);
@@ -392,8 +436,25 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (byWeight <= 0)
             return (0, "The pack is full.");
 
+        Cause takeCause = new(Became.Taken, holdings.Provenance.PlayerActor);
         int moved = 0;
-        if (InventorySlots.IsSlot(targetPackSlot))
+
+        if (!string.IsNullOrEmpty(preferredFollowedName))
+        {
+            InventoryStack exact = sourceView.Stacks.FirstOrDefault(s =>
+                s.Definition == item.DefinitionId && s.Quantity > 0
+                && string.Equals(holdings.Histories.NameOf(new StackPlace(source.Container.Owner, s.Id)), preferredFollowedName, StringComparison.Ordinal));
+            if (exact.Quantity > 0)
+            {
+                InventoryStackId? onto = InventorySlots.IsSlot(targetPackSlot) ? InventorySlots.Stack(targetPackSlot) : null;
+                using ContainerEdit edit = holdings.Containers.Edit(takeCause);
+                ContainerMove move = edit.MoveStack(source.Container, holdings.Pack, exact.Id, 1UL, WhenFull.RefuseAll, onto: onto);
+                if (move.Moved == 1UL && edit.Publish()) moved = 1;
+                else return (0, "The pack is full.");
+            }
+        }
+
+        if (moved == 0 && InventorySlots.IsSlot(targetPackSlot))
         {
             SlotContents? existing = holdings.Held().FirstOrDefault(c => c.Slot == targetPackSlot) is { Count: > 0 } occ ? occ : null;
             int slotRoom = existing is null
@@ -403,31 +464,40 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             if (amount <= 0)
                 return (0, existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.");
 
+            if (existing is not null && holdings.IsFollowedSlot(targetPackSlot))
+                return (0, "Named items cannot be stacked together.");
+
+            InventoryStackId onto = InventorySlots.Stack(targetPackSlot);
+            List<InventoryStack> matching = [.. sourceView.Stacks.Where(s => s.Definition == item.DefinitionId && s.Quantity > 0)];
+            int takenHere = 0;
             string? failed = holdings.Change(edit =>
             {
-                edit.Use(source.Container, item.DefinitionId, (ulong)amount);
-                holdings.Give(edit, new SlotChange(targetPackSlot, item, amount));
-                return null;
-            });
+                int left = amount;
+                for (int i = 0; i < matching.Count && left > 0; i++)
+                {
+                    ulong take = (ulong)Math.Min(left, (int)matching[i].Quantity);
+                    ContainerMove mv = edit.MoveStack(source.Container, holdings.Pack, matching[i].Id, take, WhenFull.MoveWhatFits, onto: onto);
+                    takenHere += (int)mv.Moved;
+                    left -= (int)mv.Moved;
+                    if (mv.Moved < take) break;
+                }
+                return takenHere > 0 ? null : "The pack is full.";
+            }, takeCause);
             if (failed is not null)
                 return (0, "The pack is full.");
-            moved = amount;
+            moved = takenHere;
         }
-        else
+        else if (moved == 0)
         {
-            using ContainerEdit edit = holdings.Containers.Edit();
-            ContainerAddition added = holdings.Add(edit, item, wanted, whenFull: WhenFull.MoveWhatFits);
-            if (added.Added > 0)
-            {
-                edit.Use(source.Container, item.DefinitionId, added.Added);
-                if (edit.Publish()) moved = (int)added.Added;
-            }
+            using ContainerEdit edit = holdings.Containers.Edit(takeCause);
+            ContainerMove mv = edit.Move(source.Container, holdings.Pack, item.DefinitionId, (ulong)wanted, WhenFull.MoveWhatFits);
+            if (mv.Moved > 0 && edit.Publish()) moved = (int)mv.Moved;
             if (moved <= 0)
                 return (0, "The pack is full.");
         }
 
         if (source.Kind == WorldContainerKind.GroundBag && TotalItemCount(source) == 0)
-            RemoveContainerThing(source, markDirty: !source.Ephemeral);
+            RemoveContainerThing(source, new Cause(Became.ClearedAway), markDirty: !source.Ephemeral);
 
         if (!source.Ephemeral)
         {
@@ -442,7 +512,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         onInventoryMutated?.Invoke();
 
         string label = ContainerDisplayName(source.Kind).ToLowerInvariant();
-        string name = item.Name.ToLowerInvariant();
+        string name = !string.IsNullOrEmpty(preferredFollowedName) ? preferredFollowedName : item.Name.ToLowerInvariant();
         string outcome = moved < wanted
             ? $"Took {moved} of {wanted} {name} from the {label}; the pack is full."
             : $"Took {moved} {name} from the {label}.";
@@ -452,7 +522,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     /// <summary>
     /// Moves up to <paramref name="count"/> of <paramref name="item"/> from pack slot <paramref name="sourcePackSlot"/>
-    /// into a <see cref="WorldContainerKind.PlacedContainer"/> chest (#13110).
+    /// into a <see cref="WorldContainerKind.PlacedContainer"/> chest with explicit <see cref="Cause"/> (#13110, #13247).
     /// </summary>
     internal (int Moved, string Outcome) TransferToContainer(string containerId, int sourcePackSlot, CatalogItem item, int count)
     {
@@ -474,10 +544,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         int amount = Math.Min(count, existing.Count);
         string? failed = holdings.Change(edit =>
         {
-            holdings.Take(edit, new SlotChange(sourcePackSlot, item, amount));
-            edit.Add(target.Container, item.DefinitionId, (ulong)amount, WhenFull.RefuseAll);
-            return null;
-        });
+            ContainerMove mv = edit.MoveStack(
+                holdings.Pack,
+                target.Container,
+                InventorySlots.Stack(sourcePackSlot),
+                (ulong)amount,
+                WhenFull.RefuseAll);
+            return mv.Moved == (ulong)amount ? null : "It does not fit there.";
+        }, new Cause(Became.PutIn, holdings.Provenance.PlayerActor));
         if (failed is not null)
             return (0, "It does not fit there.");
 
@@ -575,12 +649,25 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         uses?.MoveOrigin(Vector3.Zero);
     }
 
-    /// <summary>Removes transient ground bags dropped inside a dungeon or debug room when that space closes (#13108).</summary>
+    /// <summary>Removes transient ground bags dropped inside a dungeon or debug room when that space closes (#13108, #13247).</summary>
     internal void ClearSeparateSpaceThings()
     {
         List<TrackedContainer> ephemeral = [.. containersById.Values.Where(c => c.Ephemeral)];
         foreach (TrackedContainer entry in ephemeral)
-            RemoveContainerThing(entry, markDirty: false);
+            RemoveContainerThing(entry, new Cause(Became.GoneWithItsPlace), markDirty: false);
+    }
+
+    /// <summary>Breaks/destroys a world container with an explicit <see cref="Cause"/> (default <see cref="Became.BrokenToPieces"/>), ending followed items inside (#13247).</summary>
+    internal bool BreakContainer(string containerId, Cause? cause = null)
+    {
+        if (!containersById.TryGetValue(containerId, out TrackedContainer? entry)) return false;
+        RemoveContainerThing(entry, cause ?? new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor), markDirty: !entry.Ephemeral);
+        if (!entry.Ephemeral)
+        {
+            holdings.SaveHistoriesIfUnsaved();
+            SaveNow();
+        }
+        return true;
     }
 
     /// <summary>Registers a temporary or NPC body in the doorway crowd roster (for tests or nearby actors blocking a closing door).</summary>
@@ -911,6 +998,83 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     /// <summary>
+    /// Moves <paramref name="count"/> items directly from player pack slot <paramref name="sourcePackSlot"/> into a
+    /// settled ground drop bag in one atomic <see cref="ContainerEdit"/> with <see cref="Became.PutDown"/> so named
+    /// followed items keep unbroken provenance across drops (#13247).
+    /// </summary>
+    internal string DropFromPackSlot(Vector3 playerWorldFeet, float playerYawRadians, Vector3 lookForward, int sourcePackSlot, CatalogItem item, int count)
+    {
+        if (count <= 0 || !InventorySlots.IsSlot(sourcePackSlot)) return string.Empty;
+        EnsureSessionBound();
+
+        bool separate = inSeparateSpace();
+        (double wx, double wy, double wz, Vector3 handsLocal, bool pendingSettle) = ResolveDropSpot(playerWorldFeet, playerYawRadians, lookForward, separate);
+        TrackedContainer? mergeTarget = FindNearbyGroundBag(handsLocal, wx, wy, wz, BagMergeRadiusMetres, separate);
+        TrackedContainer bag;
+        if (mergeTarget is not null)
+        {
+            bag = mergeTarget;
+        }
+        else
+        {
+            if (!separate) EnforceGroundBagCap();
+            string id = separate ? $"sepbag:{nextBagSequence++}" : $"bag:{nextBagSequence++}";
+            bag = CreateContainerThing(id, WorldContainerKind.GroundBag, wx, wy, wz, playerYawRadians, opened: true, [], ephemeral: separate);
+            bag.PendingSettle = pendingSettle;
+        }
+
+        string? failed = holdings.Change(edit =>
+        {
+            ContainerMove mv = edit.MoveStack(holdings.Pack, bag.Container, InventorySlots.Stack(sourcePackSlot), (ulong)count, WhenFull.RefuseAll);
+            return mv.Moved == (ulong)count ? null : mv.Stop.ToString();
+        }, new Cause(Became.PutDown, holdings.Provenance.PlayerActor));
+
+        if (failed is not null)
+        {
+            if (mergeTarget is null && TotalItemCount(bag) == 0)
+                RemoveContainerThing(bag, new Cause(Became.ClearedAway), markDirty: false);
+            return string.Empty;
+        }
+
+        if (!separate)
+        {
+            dirty = true;
+            holdings.SaveIfUnsaved();
+            SaveNow();
+        }
+        else
+        {
+            holdings.SaveIfUnsaved();
+        }
+        return bag.Id;
+    }
+
+    private (double Wx, double Wy, double Wz, Vector3 HandsLocal, bool PendingSettle) ResolveDropSpot(
+        Vector3 playerWorldFeet,
+        float playerYawRadians,
+        Vector3 lookForward,
+        bool separate)
+    {
+        Vector3 feetLocal = separate ? playerWorldFeet : frame.ToLocal(playerWorldFeet);
+        Vector3 handsLocal = feetLocal + (Vector3.UnitY * DropHandsHeightMetres);
+        Vector3 flatForward = new(lookForward.X, 0f, lookForward.Z);
+        flatForward = flatForward.LengthSquared() > 1e-6f
+            ? Vector3.Normalize(flatForward)
+            : Facing.Forward(playerYawRadians);
+        Vector3 aheadLocal = handsLocal + (flatForward * DropForwardMetres);
+        Vector3 chosenLocal = barriers.Stops(Reaching.Hand, handsLocal, aheadLocal) ? handsLocal : aheadLocal;
+
+        float? supportLocalY = barriers.CastSupportDown(chosenLocal, DropSupportSearchMetres);
+        bool pendingSettle = supportLocalY is null;
+        float settledLocalY = supportLocalY ?? feetLocal.Y;
+
+        double wx = separate ? chosenLocal.X : chosenLocal.X + frame.Origin.X;
+        double wz = separate ? chosenLocal.Z : chosenLocal.Z + frame.Origin.Z;
+        double wy = separate ? settledLocalY : settledLocalY + frame.Origin.Y;
+        return (wx, wy, wz, handsLocal, pendingSettle);
+    }
+
+    /// <summary>
     /// Lays <paramref name="count"/> of <paramref name="item"/> onto settled ground in front of the player
     /// (stopping short of walls/shut doors via <see cref="WorldBarriers"/>), merging into a nearby bag within
     /// <see cref="BagMergeRadiusMetres"/> or creating a new <see cref="WorldContainerKind.GroundBag"/> (<c>docs/things.md</c>).
@@ -921,25 +1085,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         EnsureSessionBound();
 
         bool separate = inSeparateSpace();
-        Vector3 feetLocal = separate ? playerWorldFeet : frame.ToLocal(playerWorldFeet);
-        Vector3 handsLocal = feetLocal + (Vector3.UnitY * DropHandsHeightMetres);
-        Vector3 flatForward = new(lookForward.X, 0f, lookForward.Z);
-        flatForward = flatForward.LengthSquared() > 1e-6f
-            ? Vector3.Normalize(flatForward)
-            : Facing.Forward(playerYawRadians);
-        Vector3 aheadLocal = handsLocal + (flatForward * DropForwardMetres);
-        Vector3 chosenLocal = barriers.Stops(Reaching.Hand, handsLocal, aheadLocal) ? handsLocal : aheadLocal;
-
-        // Cast straight down from hand height in the active SpatialSession so underground caves, roofs, buried towers,
-        // and separate-space ledges settle onto the actual floor underneath rather than the overworld roof above (R13108-4).
-        // When no resident collision is loaded yet, defer settlement until Update sees real ground.
-        float? supportLocalY = barriers.CastSupportDown(chosenLocal, DropSupportSearchMetres);
-        bool pendingSettle = supportLocalY is null;
-        float settledLocalY = supportLocalY ?? feetLocal.Y;
-
-        double wx = separate ? chosenLocal.X : chosenLocal.X + frame.Origin.X;
-        double wz = separate ? chosenLocal.Z : chosenLocal.Z + frame.Origin.Z;
-        double wy = separate ? settledLocalY : settledLocalY + frame.Origin.Y;
+        (double wx, double wy, double wz, Vector3 handsLocal, bool pendingSettle) = ResolveDropSpot(playerWorldFeet, playerYawRadians, lookForward, separate);
 
         TrackedContainer? mergeTarget = FindNearbyGroundBag(handsLocal, wx, wy, wz, BagMergeRadiusMetres, separate);
         if (mergeTarget is not null)
@@ -1486,7 +1632,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     public string Write(Container container) => string.Empty;
     public void Read(Container container, string state) { }
     public void Gone(IReadOnlyList<EntityId> removed) { }
-    public string Call(in Lot lot) => ItemCatalog.Of(lot.Item).Name;
+    public string Call(in Lot lot)
+    {
+        if (lot.Unique is EntityId uid && holdings.Histories.NameOf(uid) is string uName) return uName;
+        if (lot.Stack is InventoryStackId sid && holdings.Histories.NameOf(new StackPlace(lot.In, sid)) is string sName) return sName;
+        return ItemCatalog.Of(lot.Item).Name;
+    }
     public string More(in Lot lot) => string.Empty;
     public int Compare(in Lot left, in Lot right) => ItemCatalog.Of(left.Item).Code.CompareTo(ItemCatalog.Of(right.Item).Code);
     public string KindOf(in Lot lot) => ItemCatalog.Of(lot.Item).Use.ToString();
@@ -1511,8 +1662,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             currentPlayerPlace = targetPlace;
             roster.Send(playerActor, Whereabouts.At(new Spot(targetPlace, lastPlayerFeetLocal, lastPlayerYaw)));
             roster.Step(0d);
-            if (roster.TryGet(playerActor, out Actor? standing) && standing is not null && !standing.Has<HoldsThings>())
-                standing.Give(new HoldsThings(contents, holdings.Pack, playerActor));
+            if (roster.TryGet(playerActor, out Actor? standing) && standing is not null)
+                AttachLocalPlayerPack(standing);
         }
 
         Barriers live = barriers.Current;
@@ -1820,17 +1971,25 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             actor.Give(holds);
         });
 
-        if (initialItems.Count > 0)
+        List<InventoryStack> stacks = [];
+        for (int i = 0; i < initialItems.Count; i++)
         {
-            using ContainerEdit edit = holdings.Containers.Edit();
-            for (int i = 0; i < initialItems.Count; i++)
-            {
-                SavedWorldItem item = initialItems[i];
-                if (item.Count <= 0 || !ItemCatalog.TryFind(item.ItemCode, out CatalogItem catalogItem)) continue;
-                edit.Add(holds.Container, catalogItem.DefinitionId, (ulong)item.Count, WhenFull.MoveWhatFits);
-            }
-            edit.Publish();
+            SavedWorldItem item = initialItems[i];
+            if (item.Count <= 0 || !ItemCatalog.TryFind(item.ItemCode, out CatalogItem catalogItem)) continue;
+            stacks.Add(new InventoryStack(InventoryStackId.Parse($"stack.{i + 1}"), catalogItem.DefinitionId, (ulong)item.Count));
         }
+
+        Spot provenanceSpot = new(ephemeral ? SeparatePlaceName : PlaceName, new Vector3((float)worldX, (float)worldY, (float)worldZ), yawRadians);
+        holdings.Provenance.RegisterContainer(
+            id,
+            holds.Container,
+            displayName.ToLowerInvariant(),
+            provenanceSpot,
+            FollowedBindingLocation.WorldContainer,
+            takesIn: kind == WorldContainerKind.PlacedContainer,
+            isList: true);
+        holdings.Provenance.RestoreContainerWithFollowedNames(id, holds.Container, stacks);
+
         if (opened)
             activeContents.Change(id, static (_, _) => { });
 
@@ -1849,8 +2008,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         EnsureTowerCachePopulated(source);
         source.Opened = true;
 
-        List<InventoryStack> snapshot = [.. holdings.Store.View(source.Container.Owner).Stacks];
-        if (snapshot.Count == 0)
+        InventoryView sourceView = holdings.Store.View(source.Container.Owner);
+        List<InventoryStack> snapshot = [.. sourceView.Stacks];
+        List<UniqueInventoryItem> uniqueSnapshot = [.. sourceView.UniqueItems];
+        if (snapshot.Count == 0 && uniqueSnapshot.Count == 0)
         {
             string emptyMsg = $"The {label} is empty.";
             lastOutcome = emptyMsg;
@@ -1861,29 +2022,44 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         List<(CatalogItem Item, int Count)> taken = [];
         int totalTaken = 0;
         int totalRemaining = 0;
-        using (ContainerEdit edit = holdings.Containers.Edit())
+        using (ContainerEdit edit = holdings.Containers.Edit(new Cause(Became.Taken, holdings.Provenance.PlayerActor)))
         {
+            Container destPack = holdings.PackFor(holdings.ReservedHotbarSlots?.Invoke());
             foreach (InventoryStack stack in snapshot)
             {
                 CatalogItem item = ItemCatalog.Of(stack.Definition);
                 int available = (int)stack.Quantity;
-                ContainerAddition added = holdings.Add(edit, item, available, whenFull: WhenFull.MoveWhatFits);
-                if (added.Added > 0)
+                ContainerMove moved = edit.MoveStack(source.Container, destPack, stack.Id, stack.Quantity, WhenFull.MoveWhatFits);
+                if (moved.Moved > 0)
                 {
-                    edit.Inventory.Consume(source.Container.Owner, stack.Id, added.Added);
-                    taken.Add((item, (int)added.Added));
-                    totalTaken += (int)added.Added;
+                    taken.Add((item, (int)moved.Moved));
+                    totalTaken += (int)moved.Moved;
                 }
 
-                int left = available - (int)added.Added;
+                int left = available - (int)moved.Moved;
                 if (left > 0) totalRemaining += left;
+            }
+
+            foreach (UniqueInventoryItem u in uniqueSnapshot)
+            {
+                CatalogItem item = ItemCatalog.Of(u.Definition);
+                ContainerMove moved = edit.MoveUnique(source.Container, destPack, u.Entity, WhenFull.MoveWhatFits);
+                if (moved.Moved > 0)
+                {
+                    taken.Add((item, 1));
+                    totalTaken++;
+                }
+                else
+                {
+                    totalRemaining++;
+                }
             }
 
             edit.Publish();
         }
 
         if (totalRemaining == 0 && source.Kind == WorldContainerKind.GroundBag)
-            RemoveContainerThing(source, markDirty: !source.Ephemeral);
+            RemoveContainerThing(source, new Cause(Became.ClearedAway), markDirty: !source.Ephemeral);
 
         if (!source.Ephemeral)
         {
@@ -2021,7 +2197,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         list.Add(entry.Id);
     }
 
-    private void RemoveContainerThing(TrackedContainer entry, bool markDirty = true)
+    private void RemoveContainerThing(TrackedContainer entry, Cause? cause = null, bool markDirty = true)
     {
         containersById.Remove(entry.Id);
         (int sx, int sz) = SquareOf(entry.WorldX, entry.WorldZ);
@@ -2031,6 +2207,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             if (list.Count == 0) containersBySquare.Remove((sx, sz));
         }
 
+        Container container = entry.Container;
+        holdings.Provenance.EndContainer(entry.Id, container, cause ?? new Cause(Became.ClearedAway));
+        if (!holdings.Store.TryGetInventory(container.Owner, out _))
+            localContainers.Restore(container, new ContainerContents([], []));
         (entry.Ephemeral ? separateThings : things).Remove(entry.Id);
         if (markDirty) dirty = true;
     }
@@ -2050,6 +2230,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             entry.WorldY = separate ? hitY : hitY + frame.Origin.Y;
             entry.PendingSettle = false;
             MoveThingToWorld(entry.Id, separate ? SeparatePlaceName : PlaceName, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians);
+            holdings.Provenance.MoveContainer(entry.Id, new Spot(separate ? SeparatePlaceName : PlaceName, new Vector3((float)entry.WorldX, (float)entry.WorldY, (float)entry.WorldZ), entry.YawRadians));
             if (!separate)
             {
                 dirty = true;
@@ -2092,7 +2273,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         List<TrackedContainer> bags = [.. containersById.Values.Where(c => c.Kind == WorldContainerKind.GroundBag && !c.Ephemeral)];
         if (bags.Count < MaxGroundBags) return;
         TrackedContainer oldest = bags.OrderBy(b => BagSequenceOf(b.Id)).First();
-        RemoveContainerThing(oldest);
+        RemoveContainerThing(oldest, new Cause(Became.ClearedAway));
     }
 
     private void RemoveStaleDoors(DoorKind kind, HashSet<string> expected)
@@ -2111,14 +2292,20 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         List<TrackedContainer> stale = [.. containersById.Values.Where(c => c.Kind == WorldContainerKind.PlacedContainer && !expected.Contains(c.Id))];
         foreach (TrackedContainer entry in stale)
-            RemoveContainerThing(entry);
+            RemoveContainerThing(entry, new Cause(Became.BrokenToPieces));
     }
 
     private void ClearRuntimeThings()
     {
         foreach (string id in doorsById.Keys.ToArray()) things.Remove(id);
         foreach (TrackedContainer entry in containersById.Values.ToArray())
+        {
+            Container container = entry.Container;
+            holdings.Provenance.RetireContainer(entry.Id, container);
+            if (!holdings.Store.TryGetInventory(container.Owner, out _))
+                localContainers.Restore(container, new ContainerContents([], []));
             (entry.Ephemeral ? separateThings : things).Remove(entry.Id);
+        }
         foreach (KeyValuePair<string, DynamicThingHandler> kv in dynamicHandlers.ToArray())
             (kv.Value.InSeparate ? separateThings : things).Remove(kv.Key);
         foreach ((ActorId id, _) in syncedOccupants.Values) roster.Remove(id, "reset");
@@ -2132,10 +2319,16 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private List<SavedWorldItem> SnapshotItems(TrackedContainer entry)
     {
         Dictionary<int, int> counts = [];
-        foreach (InventoryStack stack in holdings.Store.View(entry.Container.Owner).Stacks)
+        InventoryView view = holdings.Store.View(entry.Container.Owner);
+        foreach (InventoryStack stack in view.Stacks)
         {
             int code = ItemCatalog.Of(stack.Definition).Code;
             counts[code] = counts.TryGetValue(code, out int existing) ? existing + (int)stack.Quantity : (int)stack.Quantity;
+        }
+        foreach (UniqueInventoryItem u in view.UniqueItems)
+        {
+            int code = ItemCatalog.Of(u.Definition).Code;
+            counts[code] = counts.TryGetValue(code, out int existing) ? existing + 1 : 1;
         }
 
         return [.. counts.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key).Select(kv => new SavedWorldItem(kv.Key, kv.Value))];
@@ -2143,8 +2336,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     private int TotalItemCount(TrackedContainer entry)
     {
-        int total = 0;
-        foreach (InventoryStack stack in holdings.Store.View(entry.Container.Owner).Stacks)
+        InventoryView view = holdings.Store.View(entry.Container.Owner);
+        int total = view.UniqueItems.Count;
+        foreach (InventoryStack stack in view.Stacks)
             total += (int)stack.Quantity;
         return total;
     }
@@ -2278,5 +2472,30 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         public string Self => "player";
         public void About(List<RustyWorlds.Playing.Thing> things) { }
+    }
+
+    /// <summary>Keeps Histories-followed stacks unstacked and preserves names across radial Take moves on <see cref="localContainers"/> (#13247).</summary>
+    private sealed class FollowedBridgeDetails(Histories histories) : IItemDetails
+    {
+        public bool CanJoin(DetailsSource moving, DetailsSource onto)
+        {
+            if (moving.Stack is StackPlace a && histories.NameOf(a) is not null) return false;
+            if (onto.Stack is StackPlace b && histories.NameOf(b) is not null) return false;
+            return true;
+        }
+
+        public void Carry(IReadOnlyList<(DetailsSource From, StackPlace To)> made, IReadOnlyCollection<StackPlace> gone)
+        {
+            List<(StackPlace From, StackPlace To, string Name)> moved = [];
+            foreach ((DetailsSource from, StackPlace to) in made)
+            {
+                if (from.Stack is StackPlace src && histories.NameOf(src) is string name)
+                    moved.Add((src, to, name));
+            }
+            foreach ((StackPlace src, _, _) in moved)
+                histories.Set(src, null);
+            foreach ((_, StackPlace dst, string name) in moved)
+                histories.Set(dst, name);
+        }
     }
 }

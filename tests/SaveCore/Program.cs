@@ -15,6 +15,7 @@ using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
@@ -28,6 +29,7 @@ using CharacterStance = Rusty.Engine.CharacterStance;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
+using RustyWorlds.Handling;
 using RustyWorlds.Holding;
 using RustyWorlds.Hotbars;
 using RustyWorlds.Living;
@@ -35,6 +37,7 @@ using RustyWorlds.Moving;
 using RustyWorlds.Noticing;
 using RustyWorlds.Places;
 using RustyWorlds.Playing;
+using RustyWorlds.Questing;
 using RustyWorlds.Roads;
 using RustyWorlds.Time;
 using RustyWorlds.Trading;
@@ -712,6 +715,116 @@ SavedForm[] forms =
                     && pair.First.Asked == pair.Second.Asked
                     && pair.First.Rate == pair.Second.Rate))),
         seed => new PlayerAirwayCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.ItemHistories, new ItemHistoriesCodec(identity),
+        new ItemHistoriesSnapshot(
+            Histories:
+            [
+                new History("Reckoning House sealed dispatch",
+                [
+                    new Happened("entrusted", 360.0)
+                    {
+                        In = new Holder(null, new ActorId(1UL)),
+                        InName = "you",
+                        Where = new Spot("overworld", new Vector3(12f, 10f, -8f)),
+                        WhereName = "Port Lee",
+                        By = new ActorId(2UL),
+                        ByName = "Margot Thibodeau",
+                        Because = "overdue signal mast",
+                    },
+                    new Happened(Became.PutIn, 412.5)
+                    {
+                        In = new Holder("sled", null),
+                        InName = "expedition sled",
+                        Where = new Spot("overworld", new Vector3(14f, 10f, -9f)),
+                        WhereName = "Port Lee",
+                        By = new ActorId(1UL),
+                        ByName = "you",
+                    },
+                ]) { Missing = 0, IsAwaited = true },
+            ],
+            Bindings:
+            [
+                new SavedFollowedBinding("Reckoning House sealed dispatch", FollowedBindingLocation.Sled, "sled", -1, ItemCatalog.MapCase.Code, IsUnique: false),
+            ]),
+        1,
+        (left, right) => left.Histories.Count == right.Histories.Count
+            && left.Histories[0].Name == right.Histories[0].Name
+            && left.Histories[0].Missing == right.Histories[0].Missing
+            && left.Histories[0].IsAwaited == right.Histories[0].IsAwaited
+            && left.Histories[0].Lines.SequenceEqual(right.Histories[0].Lines)
+            && left.Bindings.SequenceEqual(right.Bindings),
+        seed => new ItemHistoriesCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.Quests, new QuestsCodec(identity),
+        new QuestsSaveSnapshot(
+            Clock: new ClockState(1200.5, 42.25)
+            {
+                Passages = [new PassageState("time-passing", 1100.0, 100.5, 0.0, null, Inside: false)],
+                StoppedBy = null,
+            },
+            Quests: new QuestsState(
+                Taken: 1L,
+                Quests:
+                [
+                    new QuestState("silent-signal-post, 1", SilentSignalPost.KindName, 360.0)
+                    {
+                        Waits =
+                        [
+                            new QuestWaits(SilentSignalPost.DispatchDelivered, 420.0, Asks: true),
+                            new QuestWaits(SilentSignalPost.DispatchLost, 420.0, Asks: false),
+                        ],
+                        Limits =
+                        [
+                            new QuestRuns(SilentSignalPost.AlmanacPress, 4200.0, 400.0),
+                        ],
+                        Came =
+                        [
+                            new QuestCame(SilentSignalPost.WordReachesYou, 400.0),
+                            new QuestCame(SilentSignalPost.Accepted, 420.0),
+                        ],
+                    },
+                ]),
+            Asks:
+            [
+                new FrontierAskState(
+                    QuestName: "silent-signal-post, 1",
+                    OriginTownKey: "town:Port Lee",
+                    OriginTownName: "Port Lee",
+                    OriginService: "inn",
+                    AskerName: "Margot Thibodeau",
+                    DestinationTownKey: "town:Brackwater",
+                    DestinationTownName: "Brackwater",
+                    DispatchName: SilentSignalPost.BaseDispatchName,
+                    DeadlineSeconds: 4200.0,
+                    Answer: FrontierAskAnswer.Yes,
+                    AnsweredAtSeconds: 420.0,
+                    DeliveryHandedOver: false,
+                    AskerInformed: false),
+            ],
+            Notes:
+            [
+                new FrontierAskNote(
+                    Id: "ask:silent-signal-post, 1",
+                    QuestName: "silent-signal-post, 1",
+                    Heading: "Silent signal post — Brackwater",
+                    Speaker: "Margot Thibodeau",
+                    RecordedAtSeconds: 420.0,
+                    Body: "Carrying the Reckoning House sealed dispatch upriver to Brackwater.",
+                    Settled: false),
+            ]),
+        1,
+        (left, right) => left.Clock.Now == right.Clock.Now
+            && left.Clock.Played == right.Clock.Played
+            && left.Clock.Passages.SequenceEqual(right.Clock.Passages)
+            && left.Quests.Taken == right.Quests.Taken
+            && left.Quests.Quests.Count == right.Quests.Quests.Count
+            && left.Quests.Quests[0].Name == right.Quests.Quests[0].Name
+            && left.Quests.Quests[0].Kind == right.Quests.Quests[0].Kind
+            && left.Quests.Quests[0].Waits.SequenceEqual(right.Quests.Quests[0].Waits)
+            && left.Quests.Quests[0].Limits.SequenceEqual(right.Quests.Quests[0].Limits)
+            && left.Quests.Quests[0].Came.SequenceEqual(right.Quests.Quests[0].Came)
+            && left.Asks.SequenceEqual(right.Asks)
+            && left.Notes.SequenceEqual(right.Notes),
+        seed => new QuestsCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -1348,6 +1461,48 @@ Check.That(Throws(() =>
     RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { Watches = [dup, dup] };
     roadCodec.Encode(in bad, w);
 }), "RoadTravelCodec refuses duplicate SavedRangeWatch ids");
+
+// ItemHistoriesCodec fail-closed semantic validation (#13247)
+ItemHistoriesCodec histCodec = new(identity);
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [new History("dup", [new Happened("given", 10d)]), new History("dup", [new Happened("given", 20d)])], []))),
+    "ItemHistoriesCodec refuses duplicate history names");
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [new History("empty", [])], []))),
+    "ItemHistoriesCodec refuses history with zero lines");
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [new History("nan", [new Happened("given", double.NaN)])], []))),
+    "ItemHistoriesCodec refuses non-finite Happened timestamp");
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [], [new SavedFollowedBinding("bad-item", FollowedBindingLocation.PackSlot, "", 0, 999_999, false)]))),
+    "ItemHistoriesCodec refuses unknown item code");
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [], [new SavedFollowedBinding("bad-slot", FollowedBindingLocation.PackSlot, "", -1, ItemCatalog.MapCase.Code, false)]))),
+    "ItemHistoriesCodec refuses invalid pack slot");
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [], [new SavedFollowedBinding("missing-cid", FollowedBindingLocation.WorldContainer, "", -1, ItemCatalog.MapCase.Code, false)]))),
+    "ItemHistoriesCodec refuses missing container id on WorldContainer binding");
+
+// QuestsCodec fail-closed semantic validation (#13247)
+QuestsCodec questsCodec = new(identity);
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(double.NaN), new QuestsState(0, []), [], []))),
+    "QuestsCodec refuses non-finite clock timestamp");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d), new QuestsState(-1, []), [], []))),
+    "QuestsCodec refuses negative Taken count");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d),
+    new QuestsState(2, [new QuestState("dup, 1", "k", 1d), new QuestState("dup, 1", "k", 2d)]), [], []))),
+    "QuestsCodec refuses duplicate quest names");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d), new QuestsState(0, []),
+    [new FrontierAskState("q, 1", "town:A", "A", "inn", "Host", "town:B", "B", "dispatch", -5d, FrontierAskAnswer.None, null, false, false)], []))),
+    "QuestsCodec refuses negative deadline");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d), new QuestsState(0, []), [],
+    [new FrontierAskNote("n1", "q, 1", "H", "S", 1d, "B", false), new FrontierAskNote("n1", "q, 1", "H", "S", 2d, "B", true)]))),
+    "QuestsCodec refuses duplicate note ids");
 
 return Check.Finish("SaveCore");
 

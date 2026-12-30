@@ -36,13 +36,29 @@ internal readonly record struct TownServiceOutcome(bool Done, string Text);
 /// <summary>One structured choice currently offered by a town keeper, in stable authored order (#13195).</summary>
 internal readonly record struct OfferedTownChoice(string Key, string Label, string Detail, string Reason, string Kind, bool Asked);
 
+/// <summary>What a product-supplied dynamic town topic said and did when chosen (#13247).</summary>
+internal readonly record struct TownExtraTopicOutcome(string Speech, string Outcome, bool Done = true, bool EndsConversation = false);
+
+/// <summary>One dynamic topic offered during a town conversation (such as an event-driven frontier ask, #13247).</summary>
+internal sealed record TownExtraTopic(
+    string Key,
+    string Label,
+    string Detail,
+    string Reason,
+    string Kind,
+    Func<TownExtraTopicOutcome> Run);
+
 /// <summary>
 /// A visit's conversations and services (#9895), from the town content: the welcome, the choices on
 /// offer under the visit's conditions, and what each one said and did. A choice that acts (a meal, a
 /// rest, supplies) is applied by the product through the existing survival and inventory owners and
 /// is then spent for the visit. Talking and browsing do nothing to the expedition.
 /// </summary>
-internal sealed class TownServices(TownContent content, TownSite site, Func<string, string?>? keeperName = null)
+internal sealed class TownServices(
+    TownContent content,
+    TownSite site,
+    Func<string, string?>? keeperName = null,
+    Func<TownSite, string, IReadOnlyList<TownExtraTopic>>? extraTopics = null)
 {
     internal const string Talk = "talk";
     internal const string Trade = "trade";
@@ -94,6 +110,23 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
         if (acted is { Done: true } && choice.Action != Trade) spent.Add((service, choice.Key));
     }
 
+    /// <summary>Finds a live product-supplied dynamic topic offered at <paramref name="service"/>, or null (#13247).</summary>
+    internal TownExtraTopic? FindExtraTopic(string service, string key)
+    {
+        if (extraTopics is null) return null;
+        foreach (TownExtraTopic topic in extraTopics(site, service))
+            if (string.Equals(topic.Key, key, StringComparison.Ordinal)) return topic;
+        return null;
+    }
+
+    /// <summary>Records the reply and outcome of a dynamic topic directly without modifying authored service tables (#13247).</summary>
+    internal void RecordDirect(string service, string key, string spokenReply, string actionOutcome)
+    {
+        reply = spokenReply ?? "";
+        outcome = actionOutcome ?? "";
+        asked.Add((service, key));
+    }
+
     /// <summary>Structured choices offered now in stable order, carrying availability reasons and asked marks (#13195).</summary>
     internal IReadOnlyList<OfferedTownChoice> DescribeChoices(string service, TownConditions conditions, Func<ServiceChoice, string?> blocked)
     {
@@ -109,6 +142,20 @@ internal sealed class TownServices(TownContent content, TownSite site, Func<stri
                 Reason: Clean(reason),
                 Kind: choice.Action == Talk ? Talk : "service",
                 Asked: asked.Contains((service, choice.Key))));
+        }
+
+        if (extraTopics is not null)
+        {
+            foreach (TownExtraTopic extra in extraTopics(site, service))
+            {
+                result.Add(new OfferedTownChoice(
+                    Key: extra.Key,
+                    Label: Clean(extra.Label),
+                    Detail: Clean(extra.Detail),
+                    Reason: Clean(extra.Reason),
+                    Kind: string.IsNullOrEmpty(extra.Kind) ? Talk : extra.Kind,
+                    Asked: asked.Contains((service, extra.Key))));
+            }
         }
         return result;
     }

@@ -77,10 +77,8 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
     private readonly Func<Vector3?, bool> hasTorchSurface;
     private readonly Func<Vector3?, (bool Placed, string Outcome)> placeTorchAtAim;
 
-    private readonly EntityStore actorStore = new();
     private readonly Ledger<object, object> ledger;
     private readonly Roster roster;
-    private readonly RustyWorlds.Handling.Things things;
     private readonly Contents contents;
     private readonly RustyWorlds.Handling.People people;
     private readonly PlayTime playTime;
@@ -116,27 +114,19 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
         this.hasTorchSurface = hasTorchSurface ?? throw new ArgumentNullException(nameof(hasTorchSurface));
         this.placeTorchAtAim = placeTorchAtAim ?? throw new ArgumentNullException(nameof(placeTorchAtAim));
 
-        actorStore.Register(EngineComponentTypes.Transform);
-        ledger = new Ledger<object, object>(this);
-        roster = new Roster(actorStore, ledger, this, now: 0d);
-        ActorOrigin origin = ActorOrigin.Seeded(PlaceName, PlayerThingId);
-        roster.Belong(PlaceName, [new(origin, new Spot(PlaceName, Vector3.Zero))]);
-        roster.Step(0d);
-        playerActor = ledger.Know(origin);
-
-        things = new RustyWorlds.Handling.Things(actorStore, this, static _ => { });
-        contents = new Contents(things, ledger, roster, this.inventory.Holdings.Containers, this);
+        // Share Holdings.Provenance's single authoritative Contents/Ledger/Roster/PlayerPack so
+        // PackUses consumption records into Histories without clobbering Histories.Belongs (#13247).
+        HoldingsProvenance provenance = this.inventory.Holdings.Provenance;
+        ledger = provenance.Ledger;
+        roster = provenance.Roster;
+        playerActor = provenance.PlayerActor;
+        contents = provenance.Contents;
+        playerPack = provenance.PlayerPack;
         people = new RustyWorlds.Handling.People(roster, PlayerBody, _ => PlayerThingId);
 
-        playerPack = new HoldsThings(contents, this.inventory.Holdings.Pack, playerActor);
         packUses = new PackUses(contents, this);
-
-        // Attach the player's HoldsThings and PackUses directly onto the player's actor in the roster.
         if (roster.TryGet(playerActor, out Actor? standing) && standing is not null)
-        {
-            standing.Give(playerPack);
             standing.Give(packUses);
-        }
 
         playTime = new PlayTime();
         // #12787 (RustyWorlds 0.1.33-dev+): split pause (alsoByHand: false, lets pack uses run and pass their
@@ -189,7 +179,6 @@ internal sealed class WanderingPackUses : IPackUseRules, IContentRules, IUseRule
     {
         if (disposed) return;
         disposed = true;
-        actorStore.Dispose();
     }
 
     /// <summary>Advances underway/owed hold-up time whenever <see cref="PlayTime.Goes"/> is true (live play OR a pack deed passing time in pause, #12787).</summary>

@@ -622,8 +622,33 @@ internal static class ItemCatalog
 
     private static readonly Dictionary<ItemDefinitionId, CatalogItem> ByDefinition = All.ToDictionary(item => item.DefinitionId);
 
-    /// <summary>The item an Engine stack is of.</summary>
-    internal static CatalogItem Of(ItemDefinitionId definition) => ByDefinition[definition];
+    private static readonly Dictionary<ItemDefinitionId, CatalogItem> ByUniqueDefinition = All.ToDictionary(
+        item => ItemDefinitionId.Parse($"craftsurvive.unique.{item.Id}"),
+        item => item);
+
+    private static readonly Dictionary<int, ItemDefinition> UniqueDefinitionsByCode = All.ToDictionary(
+        item => item.Code,
+        item => new ItemDefinition(
+            ItemDefinitionId.Parse($"craftsurvive.unique.{item.Id}"),
+            ItemKind.Unique,
+            1UL,
+            [],
+            [new ItemCapacityCost(Carry, item.CarryCost), new ItemCapacityCost(SledSpace, 1UL)],
+            null,
+            []));
+
+    /// <summary>Unique-item Engine definition mirroring <paramref name="item"/> for <see cref="RustyWorlds.Containers.ContainerEdit.Becomes"/> (#13247).</summary>
+    internal static ItemDefinition UniqueDefinitionOf(CatalogItem item) => UniqueDefinitionsByCode[item.Code];
+
+    /// <summary>Resolves a unique-item Engine definition back to its catalog item, if it is one (#13247).</summary>
+    internal static bool TryOfUnique(ItemDefinitionId definition, out CatalogItem item) =>
+        ByUniqueDefinition.TryGetValue(definition, out item!);
+
+    /// <summary>The item an Engine stack or unique item is of.</summary>
+    internal static CatalogItem Of(ItemDefinitionId definition) =>
+        ByDefinition.TryGetValue(definition, out CatalogItem? fungible)
+            ? fungible
+            : ByUniqueDefinition[definition];
 
     internal static bool TryFind(string id, out CatalogItem item)
     {

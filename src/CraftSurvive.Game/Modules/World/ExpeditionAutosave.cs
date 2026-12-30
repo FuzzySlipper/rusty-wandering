@@ -55,12 +55,13 @@ internal sealed class ExpeditionAutosave
         Func<bool> writeAll,
         Action<string>? onFailureNotice = null,
         double leastApartSeconds = LeastApartSeconds,
-        double periodicIntervalSeconds = PeriodicIntervalSeconds)
+        double periodicIntervalSeconds = PeriodicIntervalSeconds,
+        Meddling? meddling = null)
     {
         ArgumentNullException.ThrowIfNull(isDiagnosticSuppressed);
         this.writeAll = writeAll ?? throw new ArgumentNullException(nameof(writeAll));
         this.onFailureNotice = onFailureNotice;
-        Meddling = new Meddling();
+        Meddling = meddling ?? new Meddling();
         isOn = () => !isDiagnosticSuppressed() && !Meddling.Happened;
         autosave = new Autosave(leastApartSeconds, isOn);
         autosave.Every(Playing, () => periodicIntervalSeconds);

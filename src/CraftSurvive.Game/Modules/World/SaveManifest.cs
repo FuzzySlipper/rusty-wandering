@@ -130,7 +130,15 @@ internal static class SaveManifest
     internal static SaveKey PlayerAirway { get; } =
         new("player/airway", "player/airway.backup", "SurvivalModule", 0x5957_5241, 1);
 
+    /// <summary>Named-item provenance histories (<see cref="RustyWorlds.Containers.Histories"/>) and followed stack/unique item bindings across pack, worn gear, sled, world containers, and shops (#13247).</summary>
+    internal static SaveKey ItemHistories { get; } =
+        new("world/item-histories", "world/item-histories.backup", "Holdings", 0x5453_4948, 1);
+
+    /// <summary>Event-driven frontier asks (<see cref="RustyWorlds.Questing.Quests"/>), quest clock anchor, and player field notes (#13247).</summary>
+    internal static SaveKey Quests { get; } =
+        new("world/quests", "world/quests.backup", "QuestsModule", 0x5453_5157, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests];
 }

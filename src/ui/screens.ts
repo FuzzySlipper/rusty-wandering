@@ -485,6 +485,55 @@ export function mountScreens(
 
     const list = doc.createElement('div');
     list.className = 'wy-journal-places';
+
+    // Calm plain-prose field notes heard on the frontier (never a chore checklist, #13247).
+    const rawNotes = values['journalNotes'];
+    if (Array.isArray(rawNotes) && rawNotes.length > 0) {
+      const notesSection = doc.createElement('section');
+      notesSection.className = 'wy-journal-notes';
+      notesSection.setAttribute('aria-label', 'Field notes');
+      const notesHeading = doc.createElement('h3');
+      notesHeading.className = 'wy-journal-section-title';
+      notesHeading.textContent = 'Field Notes';
+      notesSection.append(notesHeading);
+      for (const item of rawNotes) {
+        if (typeof item !== 'object' || item === null) continue;
+        const rec = item as Record<string, unknown>;
+        const id = typeof rec['id'] === 'string' ? rec['id'] : '';
+        const headingText = typeof rec['heading'] === 'string' ? rec['heading'] : '';
+        const speakerText = typeof rec['speaker'] === 'string' ? rec['speaker'] : '';
+        const whenText = typeof rec['when'] === 'string' ? rec['when'] : '';
+        const bodyText = typeof rec['body'] === 'string' ? rec['body'] : '';
+        const settled = rec['settled'] === true;
+        if (headingText === '' && bodyText === '') continue;
+
+        const card = doc.createElement('article');
+        card.className = 'wy-journal-note wy-panel';
+        card.tabIndex = 0;
+        card.dataset.settled = settled ? 'true' : 'false';
+        card.dataset.redrawKey = `journal-note-${id || headingText}`;
+        const head = doc.createElement('div');
+        head.className = 'wy-journal-note-head';
+        const h = doc.createElement('span');
+        h.className = 'wy-journal-note-title';
+        h.textContent = headingText;
+        head.append(h);
+        const bylineParts = [speakerText, whenText].filter((part) => part !== '');
+        if (bylineParts.length > 0) {
+          const meta = doc.createElement('span');
+          meta.className = 'wy-journal-note-meta';
+          meta.textContent = bylineParts.join(' · ');
+          head.append(meta);
+        }
+        const copy = doc.createElement('p');
+        copy.className = 'wy-journal-note-body';
+        copy.textContent = bodyText;
+        card.append(head, copy);
+        notesSection.append(card);
+      }
+      if (notesSection.childElementCount > 1) list.append(notesSection);
+    }
+
     const summary = doc.createElement('p');
     summary.className = 'wy-form-note';
     summary.textContent = `${found} places charted, ${visited} visited. Filled marks show places you have stood at.`;
@@ -559,7 +608,7 @@ export function mountScreens(
       return 'system-persistent';
     }
     const step = (key: string): number => Math.round((number(values, key) ?? 0) / JOURNAL_STEP_METRES);
-    return `${journalFilter}/${text(values, 'journalPlaces')}/${step('playerX')}/${step('playerZ')}`;
+    return `${journalFilter}/${text(values, 'journalPlaces')}/${JSON.stringify(values['journalNotes'] ?? null)}/${step('playerX')}/${step('playerZ')}`;
   };
 
   const syncFullscreenClass = (): void => {
