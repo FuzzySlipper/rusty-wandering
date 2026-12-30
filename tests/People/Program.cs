@@ -5629,11 +5629,40 @@ Check.Section("Weather & seasonal clothing modulation: fitted adults/children/no
             FittedLook lucCold = presence.FittedFor(luc.Notable.Id)!;
             Check.Equal("capote", lucCold.Cut.Id, "Luc Bouchard shifts to capote when walking into cold zone on trail");
 
+            // R11712-1: approaching town activates portRoster while Luc is STILL on the trail in the Cold hysteresis band (0.50 > 0.46) -> must keep capote!
+            EnvironmentChannels holdCold = new(0, 0, 0, Cold: 0.50, 0, 0);
+            presence.Fittings.Cast(null, wardrobeFrames, travellers: [lucSnapC], travellerWeather: _ => holdCold);
+            Check.Equal(lucCold, presence.FittedFor(luc.Notable.Id)!,
+                "Luc Bouchard holds Cold capote on trail at 0.50 before town activation");
+            presence.Fittings.Cast(portRoster, wardrobeFrames, travellers: [lucSnapC], weather: holdCold, travellerWeather: _ => holdCold);
+            Check.Equal(ClothingWeatherTier.Cold, presence.Fittings.WeatherTierFor(luc.Notable.Id),
+                "R11712-1: activating town roster while Luc stays in travellers preserves Cold hysteresis tier at 0.50");
+            Check.Equal(lucCold, presence.FittedFor(luc.Notable.Id)!,
+                "R11712-1: Luc keeps capote when town roster activates while still on trail at Cold 0.50");
+
             // Town-gate handover into a cold town keeps cold look seamlessly (and carries hysteresis into 0.50 cold band!)
             TownRoster withLuc = portRoster with { People = [.. portRoster.People, lucOnRoad] };
-            presence.Fittings.Cast(withLuc, wardrobeFrames, weather: new EnvironmentChannels(0, 0, 0, Cold: 0.50, 0, 0));
+            presence.Fittings.Cast(withLuc, wardrobeFrames, weather: holdCold);
             Check.Equal(lucCold, presence.FittedFor(luc.Notable.Id)!,
                 "trail-to-town handover preserves Cold hysteresis tier across the town gate");
+
+            // R11712-1: Rain hysteresis (0.16 > 0.12) likewise stays engaged for a visible trail traveller across town roster changes!
+            EnvironmentChannels holdRain = new(Precipitation: 0.16, 0, 0, 0, 0, 0);
+            presence.Fittings.Cast(null, wardrobeFrames, reset: true, travellers: [lucSnapB], travellerWeather: TrailWx);
+            Check.Equal(ClothingWeatherTier.Rain, presence.Fittings.WeatherTierFor(luc.Notable.Id),
+                "R11712-1: Luc engages Rain tier on trail");
+            presence.Fittings.Cast(null, wardrobeFrames, travellers: [lucSnapB], travellerWeather: _ => holdRain);
+            Check.Equal(lucRain, presence.FittedFor(luc.Notable.Id)!,
+                "R11712-1: Luc holds Rain duster on trail at Precipitation 0.16");
+            presence.Fittings.Cast(portRoster, wardrobeFrames, travellers: [lucSnapB], weather: holdRain, travellerWeather: _ => holdRain);
+            Check.Equal(ClothingWeatherTier.Rain, presence.Fittings.WeatherTierFor(luc.Notable.Id),
+                "R11712-1: activating town roster while Luc stays in travellers preserves Rain hysteresis tier at 0.16");
+            Check.Equal(lucRain, presence.FittedFor(luc.Notable.Id)!,
+                "R11712-1: Luc keeps duster when town roster activates while still on trail at Precipitation 0.16");
+            // Explicit reset: true re-evaluates freshly from Fair (0.16 < 0.20 engage -> Fair surveyor)
+            presence.Fittings.Cast(portRoster, wardrobeFrames, reset: true, travellers: [lucSnapB], weather: holdRain, travellerWeather: _ => holdRain);
+            Check.Equal(ClothingWeatherTier.Fair, presence.Fittings.WeatherTierFor(luc.Notable.Id),
+                "R11712-1: explicit reset: true re-evaluates trail traveller freshly from Fair");
 
             // (c) Live PeoplePresence fallback parahuman/1 weather modulation & portrait parity (when fitted wardrobe is off)
             presence.Fittings.Disable();

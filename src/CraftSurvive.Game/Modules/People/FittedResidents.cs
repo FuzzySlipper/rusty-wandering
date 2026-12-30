@@ -84,6 +84,7 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         EnvironmentChannels weather = default,
         Func<Vector3, EnvironmentChannels>? travellerWeather = null)
     {
+        Dictionary<PersonId, ClothingWeatherTier>? previousTiers = null;
         if (reset || !ReferenceEquals(roster, current))
         {
             bool sameTown = !reset
@@ -91,10 +92,9 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
                 && current is not null
                 && string.Equals(roster.SettlementKey, current.SettlementKey, StringComparison.Ordinal);
 
-            // Preserve hysteresis tiers across trail-to-town handovers and same-town visitor arrival updates (#11712).
-            Dictionary<PersonId, ClothingWeatherTier>? previousTiers = !reset && autoFits.Count > 0
-                ? autoFits.ToDictionary(kv => kv.Key, kv => kv.Value.Tier)
-                : null;
+            // Preserve hysteresis tiers across trail-to-town handovers, roster changes while travellers remain on the trail, and same-town visitor updates (#11712, R11712-1).
+            if (!reset && autoFits.Count > 0)
+                previousTiers = autoFits.ToDictionary(kv => kv.Key, kv => kv.Value.Tier);
             Dictionary<PersonId, FittedLook>? preservedManual = null;
             if (sameTown && !disabled)
             {
@@ -221,7 +221,10 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
             if (FittedFrame.ForResident(trailFrames, person) is not FittedLook baseLook)
                 continue;
 
-            ClothingWeatherTier tier = PeopleWeatherClothing.Resolve(spotWeather, ClothingWeatherTier.Fair);
+            ClothingWeatherTier prevTier = previousTiers is not null && previousTiers.TryGetValue(person.Id, out ClothingWeatherTier prior)
+                ? prior
+                : ClothingWeatherTier.Fair;
+            ClothingWeatherTier tier = PeopleWeatherClothing.Resolve(spotWeather, prevTier);
             FittedLook applied = PeopleWeatherClothing.ModulateFitted(trailFrames, person, baseLook, tier);
             Assigned[person.Id] = applied;
             autoFits[person.Id] = new AutoFit(person, baseLook, applied, tier);
