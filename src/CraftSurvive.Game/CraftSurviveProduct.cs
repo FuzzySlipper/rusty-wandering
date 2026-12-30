@@ -327,6 +327,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             Trade = trade,
             ResolveFrontierRoute = ResolveFrontierQuestRoute,
             ResolveKeeperName = ResolveQuestKeeperName,
+            ResolveAskerHolder = ResolveQuestAskerHolder,
             OnStateChanged = () => autosave?.Ask(ExpeditionAutosave.Town),
         };
         survival = new SurvivalModule(holdings, player, conditions, ui,
@@ -652,6 +653,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         };
         creatures.Noticing = noticing;
         wildlife.Noticing = noticing;
+        quests.BindKnowledge(noticing.Knowledge, () => noticing.MarkUnsaved());
         combat.OnFirearmDischarged = (localPos, worldPos, grams, weaponId) =>
             noticing.ReportGunshot(localPos, worldPos, grams, weaponId);
         trade.OnGoodsStolen = (shopKey, shopLabel, worldPos, itemName, count) =>
@@ -708,7 +710,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 PlaceStands = at => terrain.PlaceStands(at),
             },
         };
-        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, quests, noticing, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
+        simulationModules = [conditions, actors, weather, snow, riverStage, dungeons, guideline, combat, ballistics, powderSmoke, survival, noticing, quests, creatures, wildlife, birds, parties, chemistry, indoorSmoke];
         interactionModules = [discovery, inventory, trade, blast, build, pieces, entityStore, lamps, casting, worldThings];
         presentationModules = [feedback, cold, tracks, horizon];
         gameplay = [.. simulationModules, .. interactionModules, .. presentationModules];

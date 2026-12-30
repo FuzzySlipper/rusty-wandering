@@ -40,6 +40,7 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
     private const int MaxSightingWatches = 512;
     private const int MaxTraceWatches = 512;
     private const int MaxFieldRoads = 256;
+    private const int MaxObstructions = 256;
     private const int MaxInfluences = 64;
     private const int MaxStringBytes = 512;
     private const double MaximumFatigue = 1.5;
@@ -135,6 +136,15 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             w.Write(permanentRoads.Count);
             foreach (SavedRoadDefinition road in permanentRoads)
                 WriteRoadDefinition(w, road);
+
+            IReadOnlyList<SavedRoadObstruction> obstructions = state.SavedObstructions;
+            w.Write(obstructions.Count);
+            foreach (SavedRoadObstruction obs in obstructions)
+            {
+                WriteString(w, obs.What);
+                WriteString(w, obs.Road);
+                w.Write(obs.Metres);
+            }
         }
 
         byte[] raw = payload.ToArray();
@@ -224,13 +234,23 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         for (int i = 0; i < permanentRoadCount; i++)
             permanentRoads.Add(ReadRoadDefinition(body, ref offset));
 
+        int obstructionCount = ReadCount(body, ref offset, MaxObstructions, "obstructions");
+        List<SavedRoadObstruction> obstructions = new(obstructionCount);
+        for (int i = 0; i < obstructionCount; i++)
+        {
+            obstructions.Add(new SavedRoadObstruction(
+                What: ReadString(body, ref offset, "obstruction what"),
+                Road: ReadString(body, ref offset, "obstruction road"),
+                Metres: ReadFiniteDouble(body, ref offset, "obstruction metres")));
+        }
+
         if (offset != body.Length)
             throw new InvalidOperationException($"{Key.Key} has {body.Length - offset} trailing bytes.");
 
         RoadTravelSaveSnapshot snapshot = new(
             clock, travel, ranges, meeting, journeys, roads, closedGates,
             fatigue, afloat, sledWithParty, walkLoad, refinedLegs, boatWithParty, watches,
-            sightingStates, sightingWatches, traceWatches, fieldRoads, closedCrossings, closedAreas, permanentRoads);
+            sightingStates, sightingWatches, traceWatches, fieldRoads, closedCrossings, closedAreas, permanentRoads, obstructions);
         Validate(snapshot);
         return snapshot;
     }
@@ -249,6 +269,7 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             throw new InvalidOperationException($"{Key.Key} holds negative refinedLegs {state.RefinedLegs}.");
         if (state.Ranges.Count > MaxRanges || state.Journeys.Count > MaxJourneys || state.Roads.Count > MaxRoads
             || state.SavedPermanentRoads.Count > MaxRoads
+            || state.SavedObstructions.Count > MaxObstructions
             || state.KnownClosedGates.Count > MaxClosedGates || state.SavedWatches.Count > MaxRanges
             || state.SavedSightingStates.Count > MaxSightingWatches || state.SavedSightingWatches.Count > MaxSightingWatches
             || state.SavedTraceWatches.Count > MaxTraceWatches || state.SavedFieldRoads.Count > MaxFieldRoads
@@ -397,6 +418,17 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         {
             if (areaId == 0)
                 throw new InvalidOperationException($"{Key.Key} holds an invalid zero closed area id.");
+        }
+
+        HashSet<string> obstructionIds = new(StringComparer.Ordinal);
+        foreach (SavedRoadObstruction obs in state.SavedObstructions)
+        {
+            if (obs is null || string.IsNullOrWhiteSpace(obs.What) || string.IsNullOrWhiteSpace(obs.Road)
+                || obs.Road.EndsWith(SavedRoadDefinition.PatrolReverseSuffix, StringComparison.Ordinal)
+                || !double.IsFinite(obs.Metres) || obs.Metres < 0d)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SavedRoadObstruction.");
+            if (!obstructionIds.Add(obs.What))
+                throw new InvalidOperationException($"{Key.Key} duplicates SavedRoadObstruction '{obs.What}'.");
         }
     }
 

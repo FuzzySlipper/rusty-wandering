@@ -51,6 +51,7 @@ internal static class RoadTravelChecks
         CheckRoadSightingsTracesAndWashedOutTrail();
         CheckRoadSightingsDatedDispatchAndSupersession();
         CheckFieldNetworkOpenGroundRoadJoinsCrossingsAndSave();
+        CheckRoadObstructionsLiesAcrossTryAgainAndSave();
         if (continent is not null)
             CheckContinentalTrailsGraph(continent);
     }
@@ -1629,6 +1630,189 @@ internal static class RoadTravelChecks
                     "regional FieldRoad live fatigue matches preview");
             }
         });
+    }
+
+    /// <summary>
+    /// Verifies <see cref="Journeys.LiesAcross"/> + <see cref="Journeys.TryAgain"/> via <see cref="ExpeditionRoads"/> (#13265):
+    /// identical obstruction halt and post-clear arrival moments whether near (InPlay), far (off-screen), or alternating
+    /// with save/reload; sequential obstructions on one road; zero delay when cleared early; patrol turnaround (<c>:rev</c>)
+    /// mapping; and <see cref="RoadRanges"/> refresh on halt/clear.
+    /// </summary>
+    private static void CheckRoadObstructionsLiesAcrossTryAgainAndSave()
+    {
+        // Place the road at Z = 500 so the player's own feet at (0, 0, 0) stay on Ground.Ready while the
+        // road itself can independently be near (Ground.Ready -> InPlay=true) or far (Ground.Elsewhere -> InPlay=false).
+        Road lane = new("timber-lane", Land, [new(0, 0, 500), new(300, 0, 500)]);
+        const double Start = 400d;
+        const double Speed = 5d;
+        const double FirstObstacleM = 90d;
+        const double SecondObstacleM = 180d;
+
+        // 1. Near (InPlay=true), Far (InPlay=false), and Alternating + save/reload MUST agree on halt metre, halt moment, and arrival moment!
+        foreach (string mode in (string[])["far", "near", "alternating-save"])
+        {
+            double arrivedAt = double.NaN;
+            ExpeditionRoadsHooks hooks = new()
+            {
+                OnJourneyArrived = (j, at) => { if (j.Name == "cart-1") arrivedAt = at; },
+            };
+            (ExpeditionRoads roads, _, Ledger<object, string> ledger, Roster roster, TestRosterRules rosterRules) = CreateHarness(hooks, startWorldSeconds: Start);
+            roster.Step(Start);
+            using (roads)
+            {
+                bool roadReady = mode == "near";
+                ActorGround RoadGround(Spot spot) => spot.Feet.Z < 50f ? ActorGround.Ready : (roadReady ? ActorGround.Ready : ActorGround.Elsewhere);
+                rosterRules.GroundOverride = spot => roads.ResolveGroundOverride(spot) ?? RoadGround(spot);
+
+                ActorId driver = ledger.Know(ActorOrigin.Named("road:cart-1"));
+                Journey cart = roads.LaunchRoadTraveller("cart-1", "Timber cart", lane, Speed, driver, hostile: false, patrolLoop: false);
+                Check.That(roads.PlaceRoadObstruction("storm-timber", lane.Name, FirstObstacleM),
+                    $"[{mode}] PlaceRoadObstruction wires LiesAcross");
+                Check.Equal(new Across("storm-timber", FirstObstacleM), cart.Across, $"[{mode}] cart.Across records obstruction");
+                Check.Equal(Start + (FirstObstacleM / Speed), cart.Next, $"[{mode}] cart.Next targets obstruction metre");
+
+                ExpeditionRoads active = roads;
+                double t = Start;
+                bool reloadedOnce = false;
+                void AdvanceTo(double target)
+                {
+                    while (t < target - 1e-9)
+                    {
+                        double step = Math.Min(target - t, 1.5d);
+                        if (mode == "alternating-save")
+                            roadReady = ((int)((t - Start) / 3d) % 2) == 0;
+                        t += step;
+                        active.SyncClockTo(t);
+                        if (mode == "alternating-save" && !reloadedOnce && t >= Start + 24d && active.Journeys.All.Count > 0)
+                        {
+                            reloadedOnce = true;
+                            RoadTravelSaveSnapshot snap = RoundTrip(active.SaveSnapshot());
+                            Check.Equal(1, snap.SavedObstructions.Count, "[alternating-save] snapshot persisted SavedRoadObstruction");
+                            Check.Equal(new Across("storm-timber", FirstObstacleM), snap.Journeys[0].Across, "[alternating-save] snapshot persisted JourneyState.Across");
+
+                            EntityStore s2 = new();
+                            s2.Register(EngineComponentTypes.Transform);
+                            Ledger<object, string> l2 = new(new TestActorMaker());
+                            ActorId p2 = l2.Know(ActorOrigin.Named("player"));
+                            _ = l2.Know(ActorOrigin.Named("road:cart-1"));
+                            TestRosterRules rr2 = new();
+                            Roster ros2 = new(s2, l2, rr2);
+                            ros2.Lived(snap.Clock.Now);
+                            ros2.Send(p2, Whereabouts.At(new Spot(Land, Vector3.Zero)));
+                            ros2.Step(snap.Clock.Now);
+                            ExpeditionRoads nextRoads = new(p2, l2, ros2, snap.Clock.Now, hooks, snap.Clock, Land);
+                            rr2.GroundOverride = spot => nextRoads.ResolveGroundOverride(spot) ?? RoadGround(spot);
+                            rr2.DirectedLookup = (who, _, moment) => nextRoads.Journeys.Where(who, moment);
+                            rr2.RoomLookup = (who, near, body) => nextRoads.ResolveJourneyRoom(who, near, body);
+                            nextRoads.RestoreSnapshot(snap);
+                            active.Dispose();
+                            active = nextRoads;
+                            rosterRules = rr2;
+                        }
+                    }
+                }
+
+                // Advance past obstruction arrival (Start + 18s -> Start + 30s): halted cleanly at 90 m in all modes!
+                AdvanceTo(Start + 30d);
+                Journey currentCart = active.Journeys.All.Single(j => j.Name == "cart-1");
+                if (mode == "near") Check.That(currentCart.InPlay, "[near] cart is actively in play while halted");
+                if (mode == "far") Check.That(!currentCart.InPlay, "[far] cart stays off-screen while halted");
+                Check.Equal(new Held(Halt.InTheWay, "storm-timber", Stays: true), currentCart.Held,
+                    $"[{mode}] cart halted deterministically by storm-timber");
+                Check.That(Math.Abs(currentCart.At(active.Clock.Now) - FirstObstacleM) < 1e-6,
+                    $"[{mode}] cart stopped at exact obstruction metre ({currentCart.At(active.Clock.Now):F3})");
+                Check.Equal(null, currentCart.Next, $"[{mode}] halted cart has null Next");
+
+                // Clear obstruction at Start + 30s -> resumes immediately near or far and arrives at Start + 30 + (300-90)/5 = Start + 72s!
+                Check.That(active.ClearRoadObstruction("storm-timber"), $"[{mode}] ClearRoadObstruction clears storm-timber");
+                Check.Equal(null, currentCart.Across, $"[{mode}] cart.Across cleared");
+                Check.Equal(null, currentCart.Held, $"[{mode}] cart.Held cleared (even while InPlay={currentCart.InPlay})");
+                Check.That(currentCart.Next is double nextAt && Math.Abs(nextAt - (Start + 72d)) < 1e-6,
+                    $"[{mode}] resumed cart targets exact arrival time ({currentCart.Next})");
+
+                AdvanceTo(Start + 80d);
+                Check.That(Math.Abs(arrivedAt - (Start + 72d)) < 1e-3,
+                    $"[{mode}] cart arrived at identical moment Start+72s (got {arrivedAt:F3})");
+                if (!ReferenceEquals(active, roads)) active.Dispose();
+            }
+        }
+
+        // 2. Two sequential obstructions on one road + save/reload + early clear zero-delay + patrol turnaround (:rev) mapping!
+        {
+            double secondArrived = double.NaN;
+            ExpeditionRoadsHooks hooks = new()
+            {
+                OnJourneyArrived = (j, at) => secondArrived = at,
+            };
+            (ExpeditionRoads roads, _, Ledger<object, string> ledger, Roster roster, TestRosterRules rosterRules) = CreateHarness(hooks, startWorldSeconds: Start);
+            roster.Step(Start);
+            using (roads)
+            {
+                ActorGround FarRoad(Spot spot) => spot.Feet.Z < 50f ? ActorGround.Ready : ActorGround.Elsewhere;
+                rosterRules.GroundOverride = spot => roads.ResolveGroundOverride(spot) ?? FarRoad(spot);
+                ActorId driver = ledger.Know(ActorOrigin.Named("road:patrol-1"));
+                Journey patrol = roads.LaunchRoadTraveller("patrol-1", "Frontier patrol", lane, Speed, driver, hostile: false, patrolLoop: true);
+
+                // Place two obstructions: 90 m and 180 m -> picks first (90 m).
+                roads.PlaceRoadObstruction("washout-1", lane.Name, FirstObstacleM);
+                roads.PlaceRoadObstruction("timber-2", lane.Name, SecondObstacleM);
+                Check.Equal(new Across("washout-1", FirstObstacleM), patrol.Across, "first of two obstructions wins");
+
+                roads.SyncClockTo(Start + 25d);
+                Check.Equal(new Held(Halt.InTheWay, "washout-1", Stays: true), patrol.Held, "patrol halted at washout-1");
+
+                // Save and reload right while held at washout-1 with timber-2 waiting behind it!
+                RoadTravelSaveSnapshot snap = RoundTrip(roads.SaveSnapshot());
+                Check.Equal(2, snap.SavedObstructions.Count, "both obstructions persisted in snapshot");
+
+                EntityStore s2 = new();
+                s2.Register(EngineComponentTypes.Transform);
+                Ledger<object, string> l2 = new(new TestActorMaker());
+                ActorId p2 = l2.Know(ActorOrigin.Named("player"));
+                _ = l2.Know(ActorOrigin.Named("road:patrol-1"));
+                TestRosterRules rr2 = new();
+                Roster ros2 = new(s2, l2, rr2);
+                ros2.Lived(snap.Clock.Now);
+                ros2.Send(p2, Whereabouts.At(new Spot(Land, Vector3.Zero)));
+                ros2.Step(snap.Clock.Now);
+                using ExpeditionRoads reloaded = new(p2, l2, ros2, snap.Clock.Now, hooks, snap.Clock, Land);
+                rr2.GroundOverride = spot => reloaded.ResolveGroundOverride(spot) ?? FarRoad(spot);
+                rr2.DirectedLookup = (who, _, moment) => reloaded.Journeys.Where(who, moment);
+                rr2.RoomLookup = (who, near, body) => reloaded.ResolveJourneyRoom(who, near, body);
+                reloaded.RestoreSnapshot(snap);
+
+                // Clear washout-1 -> automatically re-wires timber-2 at 180 m!
+                Journey pReload = reloaded.Journeys.All.Single(j => j.Name == "patrol-1");
+                Check.That(reloaded.ClearRoadObstruction("washout-1"), "cleared first obstruction after reload");
+                Check.Equal(new Across("timber-2", SecondObstacleM), pReload.Across,
+                    "clearing first obstruction automatically wires second obstruction ahead via LiesAcross");
+
+                // Clear timber-2 BEFORE patrol reaches 180 m (at Start + 35s -> 90 + 50 = 140 m) -> zero extra delay!
+                reloaded.SyncClockTo(Start + 35d);
+                Check.That(pReload.Held is null && Math.Abs(pReload.At(reloaded.Clock.Now) - 140d) < 1e-3,
+                    "patrol is moving at 140 m before reaching timber-2");
+                Check.That(reloaded.ClearRoadObstruction("timber-2"), "cleared timber-2 before arrival");
+                Check.Equal(null, pReload.Across, "no obstruction remains on road");
+
+                // Place a new obstruction BEHIND the patrol at 100 m -> does NOT stop outbound leg,
+                // instead stops the returning :rev patrol at 300 - 100 = 200 m along :rev!
+                reloaded.PlaceRoadObstruction("back-washout", lane.Name, 100d);
+                Check.Equal(null, pReload.Across, "obstruction placed behind patrol does not stop outbound leg");
+
+                // Finish outbound leg (arrives at Start + 25 + (300 - 90)/5 = Start + 67s) and advance 50s into return leg (250 m > 200 m)!
+                reloaded.SyncClockTo(Start + 120d);
+                Check.That(Math.Abs(secondArrived - (Start + 67d)) < 1e-3, $"outbound leg finished uninterrupted at Start+67s ({secondArrived:F3})");
+                Journey returning = reloaded.Journeys.All.Single(j => j.Name == "patrol-1");
+                Check.Equal(lane.Name + ExpeditionRoads.PatrolReverseSuffix, returning.Road.Name, "patrol reversed onto :rev road");
+                Check.Equal(new Held(Halt.InTheWay, "back-washout", Stays: true), returning.Held,
+                    "returning :rev patrol halted automatically at mirrored obstruction metre");
+                Check.That(Math.Abs(returning.At(reloaded.Clock.Now) - 200d) < 1e-6,
+                    $"returning patrol halted at 300 - 100 = 200 m along :rev ({returning.At(reloaded.Clock.Now):F3})");
+
+                Check.That(reloaded.ClearRoadObstruction("back-washout"), "cleared back-washout");
+                Check.That(returning.Held is null && returning.Across is null, "returning patrol resumed after clearing back-washout");
+            }
+        }
     }
 
     private sealed class TestValleyOpenGround : IOpenGround

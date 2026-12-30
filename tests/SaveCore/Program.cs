@@ -721,6 +721,10 @@ SavedForm[] forms =
                         RequiresUpstreamBoat: false,
                         RequiresPortageBoat: false,
                         Segments: [new RoadSegmentPace(0.0, 450.0, 10.0, LegMode.Walk)])),
+            ],
+            Obstructions:
+            [
+                new SavedRoadObstruction("storm-timber:wayfarer-road:0", "wayfarer-road:0", 145.5),
             ]),
         1,
         (left, right) => left.Clock.Now == right.Clock.Now
@@ -788,7 +792,8 @@ SavedForm[] forms =
             && left.SavedPermanentRoads.Count == right.SavedPermanentRoads.Count
             && left.SavedPermanentRoads[0].Name == right.SavedPermanentRoads[0].Name
             && left.SavedPermanentRoads[0].Points.SequenceEqual(right.SavedPermanentRoads[0].Points)
-            && left.SavedPermanentRoads[0].Profile.Segments.SequenceEqual(right.SavedPermanentRoads[0].Profile.Segments),
+            && left.SavedPermanentRoads[0].Profile.Segments.SequenceEqual(right.SavedPermanentRoads[0].Profile.Segments)
+            && left.SavedObstructions.SequenceEqual(right.SavedObstructions),
         seed => new RoadTravelCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerAirway, new PlayerAirwayCodec(identity),
         new PlayerAirwaySnapshot(
@@ -910,10 +915,7 @@ SavedForm[] forms =
                     DestinationTownName: "Brackwater",
                     DispatchName: SilentSignalPost.BaseDispatchName,
                     DeadlineSeconds: 4200.0,
-                    Answer: FrontierAskAnswer.Yes,
-                    AnsweredAtSeconds: 420.0,
-                    DeliveryHandedOver: false,
-                    AskerInformed: false),
+                    DeliveryHandedOver: false),
             ],
             Notes:
             [
@@ -1635,7 +1637,7 @@ Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
     "QuestsCodec refuses duplicate quest names");
 Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
     new ClockState(10d), new QuestsState(0, []),
-    [new FrontierAskState("q, 1", "town:A", "A", "inn", "Host", "town:B", "B", "dispatch", -5d, FrontierAskAnswer.None, null, false, false)], []))),
+    [new FrontierAskState("q, 1", "town:A", "A", "inn", "Host", "town:B", "B", "dispatch", -5d, false)], []))),
     "QuestsCodec refuses negative deadline");
 Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
     new ClockState(10d), new QuestsState(0, []), [],
@@ -1653,6 +1655,10 @@ Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
     new ClockState(10d),
     new QuestsState(1, [new QuestState("q, 1", "k", 1d) { AskedAt = double.NaN }]), [], []))),
     "QuestsCodec refuses non-finite QuestState.AskedAt (#13263)");
+Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
+    new ClockState(10d),
+    new QuestsState(1, [new QuestState("q, 1", "k", 1d) { AnsweredAt = double.PositiveInfinity }]), [], []))),
+    "QuestsCodec refuses non-finite QuestState.AnsweredAt (#13265)");
 
 // FightingStateCodec fail-closed semantic validation for ThreatState turn-wait fields (#13263)
 FightingStateCodec fightingCodec = new(identity);
@@ -1684,6 +1690,40 @@ Check.That(Throws(() =>
     };
     roadCodec.Encode(in bad, w);
 }), "RoadTravelCodec refuses negative JourneyState.Across.Metres (#13263)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Obstructions = [new SavedRoadObstruction("   ", "wayfarer-road:0", 12d)],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses blank SavedRoadObstruction.What (#13265)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Obstructions = [new SavedRoadObstruction("timber-1", "wayfarer-road:0:rev", 12d)],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses :rev road inside SavedRoadObstruction (#13265)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Obstructions = [new SavedRoadObstruction("timber-1", "wayfarer-road:0", -1d)],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses negative SavedRoadObstruction.Metres (#13265)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    SavedRoadObstruction dup = new("timber-1", "wayfarer-road:0", 15d);
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { Obstructions = [dup, dup] };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses duplicate SavedRoadObstruction ids (#13265)");
 
 // RoadTravelCodec fail-closed semantic validation for RoadSightings & FieldRoadState (#13245)
 Check.That(Throws(() =>

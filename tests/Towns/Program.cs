@@ -14,6 +14,7 @@ using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Interaction;
 using Rusty.Engine.Testing;
+using RustyWorlds.Noticing;
 using RustyWorlds.Questing;
 using RustyWorlds.Trading;
 
@@ -2299,19 +2300,21 @@ Check.Section("WanderingTownTalk (TalkView/TalkPage) and WanderingWordsLog (Text
     });
 });
 
-Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownModule, WanderingTownTalk, Holdings.Histories, and QuestsModule (#13247)", () =>
+Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownModule, WanderingTownTalk, Holdings.Histories, Knowledge, and QuestsModule (#13247, #13265)", () =>
 {
     string tempDir = Directory.CreateTempSubdirectory("craft-towns-quests-").FullName;
     try
     {
-    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tempDir });
+    TownSite originPort = sites[0];
+    TownSite upriverTown = sites[1];
+    double worldSeconds = WorldClock.Start.Seconds;
+    SaveIdentity saveId = new(1, 0x13247UL);
+    const string OriginAskerHolder = "person:margot-port-lee";
+
+    using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tempDir }))
+    {
     host.Call(engine =>
     {
-        TownSite originPort = sites[0];
-        TownSite upriverTown = sites[1];
-        double worldSeconds = WorldClock.Start.Seconds;
-        SaveIdentity saveId = new(1, 0x13247UL);
-
         using ProductStore store = new(engine);
         using ProductUiPublisher ui = new(engine);
         Holdings holdings = new(engine, store, saveId);
@@ -2325,6 +2328,7 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             Trade = trade,
             ResolveFrontierRoute = () => (originPort.Key, originPort.Name, upriverTown.Key, upriverTown.Name),
             ResolveKeeperName = (_, _) => "Margot Thibodeau",
+            ResolveAskerHolder = (_, _) => OriginAskerHolder,
         };
         // Mirror CraftSurviveProduct's production InventoryModule refresh -> synchronous NotifyItemMoved callback loop (#13247 R13247-5).
         string SnapshotPackSlots() => string.Join(";", holdings.Held().Select(s =>
@@ -2371,10 +2375,20 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             return town.Talk() && town.Open;
         }
 
-        // 1. Walk up to origin port inn and talk: OnOpened triggers word-reaches-you immediately.
-        Check.That(OpenInn(originPort), "opened inn conversation at origin port");
+        // 0. Wait.Of scoping: talking at the destination town before visiting origin port does NOT trigger WordReachesYou!
         Quest ask = quests.Quests.All.Single();
+        Check.That(OpenInn(upriverTown), "opened inn conversation at destination town first");
+        Check.That(!ask.Has(SilentSignalPost.WordReachesYou) && ask.Asker is null,
+            "Wait.Of keeps word-reaches-you unoffered when talking in another town (#13265)");
+        town.Back();
+
+        // 1. Walk up to origin port inn and talk: OnOpened triggers word-reaches-you and native QuestStep.Offers sets Asker/AskedAt!
+        Check.That(OpenInn(originPort), "opened inn conversation at origin port");
         Check.That(ask.Has(SilentSignalPost.WordReachesYou), "talking to origin inn keeper triggers word-reaches-you");
+        Check.Equal(OriginAskerHolder, ask.Asker, "native QuestStep.Offers names asker in Knowledge terms (#13265)");
+        Check.That(ask.AskedAt is double askedAt && Math.Abs(askedAt - worldSeconds) < 1e-6, "native Quest.AskedAt recorded (#13265)");
+        Check.Equal(QuestAnswer.None, ask.Answer, "native Quest.Answer starts at None (#13265)");
+        Check.That(!ask.IsKnown, "native Quest.IsKnown starts false (#13265)");
         Check.That(town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicAccept)
             && town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicLater)
             && town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicDecline),
@@ -2383,27 +2397,68 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.That(talk.View.Topics.Any(t => t.Id == QuestsModule.TopicAccept),
             "WanderingTownTalk projects dynamic frontier ask topic into TalkView");
 
-        // 2. Saying "Later" keeps ask open so the traveller can still accept!
+        // 2. Native Quests.Answers transition: Later -> Yes -> GivenBack -> Yes!
+        worldSeconds += 30d;
         string? laterReply = town.AskTopic(QuestsModule.TopicLater, _ => new(true, ""), _ => new(false, false, true), out string? laterRefusal, out _);
         Check.That(laterReply is not null && laterRefusal is null && ask.IsOpen && !ask.Has(SilentSignalPost.Accepted),
             "choosing Later leaves ask open to accept later");
+        Check.Equal(QuestAnswer.Later, ask.Answer, "native Quest.Answer records Later (#13265)");
+        Check.That(ask.AnsweredAt is double laterAt && Math.Abs(laterAt - worldSeconds) < 1e-6, "native Quest.AnsweredAt records Later moment (#13265)");
+        Check.That(!town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicLater)
+            && town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicAccept)
+            && town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicDecline),
+            "after Later, TopicLater is hidden while TopicAccept and TopicDecline stay available");
 
         // 3. Accepting gives the named Histories-followed Reckoning House sealed dispatch and records a calm field note.
+        worldSeconds += 30d;
         string? acceptReply = town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out string? acceptRefusal, out _);
         Check.That(acceptReply is not null && acceptRefusal is null && ask.Has(SilentSignalPost.Accepted),
             "accepting frontier ask advances to Accepted");
-        string dispatchName = quests.AskOf(ask.Name)!.DispatchName;
-        Check.That(holdings.CarriesFollowed(dispatchName, includeSled: false),
+        Check.Equal(QuestAnswer.Yes, ask.Answer, "native Quest.Answer records Yes (#13265)");
+        Check.That(quests.Quests.Answers(ask, QuestAnswer.No, worldSeconds) is string noAfterYes
+            && noAfterYes.Contains("give it back", StringComparison.OrdinalIgnoreCase),
+            "native Quests.Answers refuses No after Yes (must give it back first, #13265)");
+        string firstDispatchName = quests.AskOf(ask.Name)!.DispatchName;
+        Check.That(holdings.CarriesFollowed(firstDispatchName, includeSled: false),
             "accepting places named Histories-followed sealed dispatch into player pack");
         Check.That(quests.JournalNotesSnapshot().Count == 1 && !quests.JournalNotesSnapshot()[0].Settled,
             "Journal records one plain-prose unsettled field note");
+
+        // 3b. Give it back (Yes -> GivenBack) with synchronous inventory refresh callback: answer ends nothing, returns tube cleanly!
+        worldSeconds += 30d;
+        int movedCallbacksBeforeGiveBack = synchronousItemMovedCallbacks;
+        string? gbReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? gbRefusal, out _);
+        Check.That(gbReply is not null && gbRefusal is null, "returning dispatch in pack succeeds");
+        Check.That(synchronousItemMovedCallbacks > movedCallbacksBeforeGiveBack,
+            "returning dispatch invoked production inventory refresh + synchronous NotifyItemMoved callback (#13247 R13247-5)");
+        Check.That(ask.IsOpen && ask.End is null && ask.Answer == QuestAnswer.GivenBack,
+            "GivenBack keeps ask open with native QuestAnswer.GivenBack (an answer ends nothing, #13265)");
+        RustyWorlds.Containers.History? firstHistory = holdings.Histories.Of(firstDispatchName);
+        Check.That(!holdings.CarriesFollowed(firstDispatchName)
+            && firstHistory is { IsOver: true, Last.What: "returned" }
+            && firstHistory.Lines.Count(l => l.IsEnd) == 1,
+            "GivenBack ends first dispatch cleanly with exactly one 'returned' history end");
+        Check.That(town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicAccept),
+            "after GivenBack, origin keeper still offers TopicAccept so traveller can reconsider (#13265)");
+
+        // 3c. Re-accept (GivenBack -> Yes): reissues a fresh followed dispatch while keeping first tube's returned history intact!
+        worldSeconds += 30d;
+        string? reacceptReply = town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out string? reacceptRefusal, out _);
+        Check.That(reacceptReply is not null && reacceptRefusal is null && ask.IsOpen && ask.Answer == QuestAnswer.Yes,
+            "GivenBack -> Yes succeeds natively on the same open ask (#13265)");
+        string dispatchName = quests.AskOf(ask.Name)!.DispatchName;
+        Check.That(!string.Equals(dispatchName, firstDispatchName, StringComparison.Ordinal)
+            && holdings.CarriesFollowed(dispatchName, includeSled: false),
+            $"re-accepting after GivenBack issues a fresh followed dispatch ('{dispatchName}' != '{firstDispatchName}', #13265)");
+        Check.That(holdings.Histories.Of(firstDispatchName) is { IsOver: true, Last.What: "returned" },
+            "earlier returned dispatch provenance remains intact after reissue");
         town.Back();
 
         // 4. Selling the dispatch to a shop counter does NOT end the ask as dispatch-lost; destination keeper refuses delivery until retrieved!
         int dispatchSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == dispatchName).Slot;
         Check.That(trade.Sell(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, sourcePackSlot: dispatchSlot).Succeeded,
             "sold dispatch to town goods counter");
-        quests.NotifyItemMoved();
+        quests.NotifyItemMoved(dispatchName);
         Check.That(ask.IsOpen && !ask.Has(SilentSignalPost.DispatchLost),
             "selling dispatch to a shop keeps frontier ask open (not dispatch-lost)");
 
@@ -2422,6 +2477,10 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             "handing over sealed dispatch at destination completes dispatch-delivered");
         Check.That(!holdings.CarriesFollowed(dispatchName) && holdings.Histories.Of(dispatchName) is { IsOver: true, Last.What: "delivered" },
             "followed dispatch history ended cleanly as 'delivered'");
+        Check.That(!ask.IsKnown
+            && quests.Knowledge.GoesBy(SilentSignalPost.PlayerHolderId, ask.Name, worldSeconds).Goes?.Account.What == SilentSignalPost.WordDeliveredWhat
+            && quests.Knowledge.GoesBy(OriginAskerHolder, ask.Name, worldSeconds).Goes is null,
+            "after delivery, player knows firsthand in Knowledge while asker does NOT know yet (IsKnown=false, #13265)");
         town.Back();
 
         // Advance clock past almanac press deadline AFTER on-time delivery: ask must NOT expire as almanac-printed!
@@ -2431,57 +2490,42 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.That(ask.IsOpen && ask.End is null,
             "almanac-press passing after on-time delivery does NOT expire the ask (What counts is when it was done)");
 
-        // 6. Return to origin port and report word home -> settles with 20 copper stipend and settled field note!
+        // 6. Return to origin port and report word home -> Knowledge records How.Told -> native Quest.IsKnown becomes true -> settles with stipend!
         ulong purseBefore = trade.PurseCopper;
         Check.That(OpenInn(originPort), "returned to origin port inn");
         string? reportReply = town.AskTopic(QuestsModule.TopicReport, _ => new(true, ""), _ => new(false, false, true), out string? reportRefusal, out _);
         Check.That(reportReply is not null && reportRefusal is null && ask.End == SilentSignalPost.EndSettled,
             $"reporting word home settles the frontier ask (end={ask.End ?? "open"})");
+        Check.That(ask.IsKnown
+            && quests.Knowledge.GoesBy(OriginAskerHolder, ask.Name, worldSeconds).Goes is { How: How.Told, From: SilentSignalPost.PlayerHolderId } heard
+            && heard.Account.What == SilentSignalPost.WordDeliveredWhat,
+            "reporting word home records secondhand knowledge on asker and flips native Quest.IsKnown=true (#13265)");
         Check.Equal(purseBefore + SilentSignalPost.StipendCopper, trade.PurseCopper,
             "settling grants Reckoning House courier stipend");
         Check.That(quests.JournalNotesSnapshot().Single().Settled,
             "Journal field note is marked settled");
         town.Back();
 
-        // 7. Decline branch and GiveBack branch on fresh restarts.
+        // 7. Native No branch: turning down leaves ask open (an answer ends nothing), allows reconsidering OR settles as declined at almanac-press!
         holdings.Provenance.ClearHistories();
         quests.Restart();
-        Check.That(OpenInn(originPort), "opened inn for decline check");
-        town.AskTopic(QuestsModule.TopicDecline, _ => new(true, ""), _ => new(false, false, true), out _, out _);
-        Check.Equal(SilentSignalPost.EndDeclined, quests.Quests.All.Single().End, "declining ends frontier ask as declined");
+        Check.That(OpenInn(originPort), "opened inn for native No check (#13265)");
+        Quest noAsk = quests.Quests.All.Single();
+        string? declineReply = town.AskTopic(QuestsModule.TopicDecline, _ => new(true, ""), _ => new(false, false, true), out string? declineRefusal, out _);
+        Check.That(declineReply is not null && declineRefusal is null && noAsk.IsOpen && noAsk.End is null && noAsk.Answer == QuestAnswer.No,
+            "declining records native QuestAnswer.No and leaves ask open until almanac-press (#13265)");
+        Check.That(town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicAccept)
+            && !town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicDecline)
+            && !town.CurrentChoices.Any(c => c.Key == QuestsModule.TopicLater),
+            "after No, player can still reconsider via TopicAccept before press closes (#13265)");
         town.Back();
+        double noDeadline = quests.AskOf(noAsk.Name)!.DeadlineSeconds;
+        worldSeconds = noDeadline + 60d;
+        quests.SyncClockJump(worldSeconds);
+        Check.Equal(SilentSignalPost.EndDeclined, noAsk.End, "declined ask settles cleanly as declined when almanac goes to press (#13265)");
+        Check.That(quests.JournalNotesSnapshot().Single().Settled, "declined Journal note settles at almanac-press");
 
-        // 7b. R13247-5: Accept the dispatch, leave it in the pack, and return it immediately at the origin inn
-        //     with production inventory refresh + synchronous NotifyItemMoved callbacks wired -> MUST close as
-        //     EndGivenBack with the handback journal note and exactly one 'returned' history end (never dispatch-lost)!
-        holdings.Provenance.ClearHistories();
-        quests.Restart();
-        publishedPackSlots = SnapshotPackSlots();
-        Check.That(OpenInn(originPort), "opened inn for direct pack return check (#13247 R13247-5)");
-        town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out _, out _);
-        Quest directReturnAsk = quests.Quests.All.Single();
-        string directReturnDispatch = quests.AskOf(directReturnAsk.Name)!.DispatchName;
-        Check.That(holdings.CarriesFollowed(directReturnDispatch, includeSled: false), "direct return dispatch carried in pack");
-        int movedCallbacksBeforeDirectReturn = synchronousItemMovedCallbacks;
-        string? directReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? directReturnRefusal, out _);
-        Check.That(directReturnReply is not null && directReturnRefusal is null, "direct pack Return succeeds");
-        Check.That(synchronousItemMovedCallbacks > movedCallbacksBeforeDirectReturn,
-            "direct pack Return invoked production inventory refresh + synchronous NotifyItemMoved callback");
-        Check.Equal(SilentSignalPost.EndGivenBack, directReturnAsk.End,
-            $"direct pack Return ends ask as given-back rather than dispatch-lost (end={directReturnAsk.End ?? "open"})");
-        var directReturnNote = quests.JournalNotesSnapshot().Single();
-        Check.That(directReturnNote.Settled
-            && directReturnNote.Body.Contains("Handed back", StringComparison.Ordinal)
-            && !directReturnNote.Body.Contains("before reaching", StringComparison.Ordinal),
-            $"direct pack Return records handback journal note ({directReturnNote.Body})");
-        RustyWorlds.Containers.History? directReturnedHistory = holdings.Histories.Of(directReturnDispatch);
-        Check.That(!holdings.CarriesFollowed(directReturnDispatch)
-            && directReturnedHistory is { IsOver: true, Last.What: "returned" }
-            && directReturnedHistory.Lines.Count(l => l.IsEnd) == 1
-            && directReturnedHistory.Lines.Count(l => l.What == "returned") == 1,
-            "direct pack Return records exactly one 'returned' history end and removes dispatch from pack");
-        town.Back();
-
+        // 7b. R13247-4: GiveBack availability & retrieval check (sold / sled / chest refused without mutating Quest.Answer=Yes; retrieval enables GivenBack -> almanac-press settles EndGivenBack)!
         holdings.Provenance.ClearHistories();
         quests.Restart();
         publishedPackSlots = SnapshotPackSlots();
@@ -2496,7 +2540,7 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.Equal("", staleGiveBackTopic.Reason, "GiveBack topic is available while carrying dispatch in pack");
         town.Back();
 
-        // R13247-4a: Sell dispatch to Goods counter -> origin inn keeper MUST refuse return and leave ask open & dispatch alive!
+        // R13247-4a: Sell dispatch to Goods counter -> origin inn keeper MUST refuse return and leave ask open & Quest.Answer=Yes!
         int gbSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == giveBackDispatch).Slot;
         Check.That(trade.Sell(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, sourcePackSlot: gbSlot).Succeeded,
             "sold dispatch before attempting Return at origin inn");
@@ -2507,15 +2551,15 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         string? soldReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? soldReturnRefusal, out _);
         Check.That(soldReturnReply is null && !string.IsNullOrEmpty(soldReturnRefusal),
             "AskTopic refuses Return while dispatch is sold");
-        Check.That(giveBackAsk.IsOpen && giveBackAsk.End is null && quests.AskOf(giveBackAsk.Name)!.Answer == FrontierAskAnswer.Yes,
-            "refused Return while sold leaves frontier ask open with Answer=Yes");
+        Check.That(giveBackAsk.IsOpen && giveBackAsk.End is null && giveBackAsk.Answer == QuestAnswer.Yes,
+            "refused Return while sold leaves frontier ask open with native Answer=Yes");
         Check.That(holdings.Histories.Of(giveBackDispatch) is { IsOver: false },
             "refused Return while sold keeps dispatch history alive on the counter");
 
-        // Even invoking a stale captured GiveBack topic directly after selling MUST refuse without committing given-back!
+        // Even invoking a stale captured GiveBack topic directly after selling MUST refuse without mutating native Answer!
         TownExtraTopicOutcome staleOutcome = staleGiveBackTopic.Run();
         Check.That(!staleOutcome.Done && giveBackAsk.IsOpen && giveBackAsk.End is null
-            && quests.AskOf(giveBackAsk.Name)!.Answer == FrontierAskAnswer.Yes
+            && giveBackAsk.Answer == QuestAnswer.Yes
             && holdings.Histories.Of(giveBackDispatch) is { IsOver: false },
             "stale direct AnswerAsk(GivenBack) while dispatch is sold refuses and leaves ask open & dispatch unended");
         town.Back();
@@ -2533,8 +2577,8 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.That(blockedReturnSled.Reason.Contains("sled", StringComparison.OrdinalIgnoreCase),
             $"origin keeper explains dispatch is on sled ({blockedReturnSled.Reason})");
         string? sledReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? sledReturnRefusal, out _);
-        Check.That(sledReturnReply is null && !string.IsNullOrEmpty(sledReturnRefusal) && giveBackAsk.IsOpen,
-            "AskTopic refuses Return while dispatch is stowed on sled and leaves ask open");
+        Check.That(sledReturnReply is null && !string.IsNullOrEmpty(sledReturnRefusal) && giveBackAsk.IsOpen && giveBackAsk.Answer == QuestAnswer.Yes,
+            "AskTopic refuses Return while dispatch is stowed on sled and leaves ask open with Answer=Yes");
         town.Back();
 
         // R13247-4c: Unstow from sled, stash in a world chest -> origin keeper still refuses and leaves ask open!
@@ -2556,11 +2600,13 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             "origin keeper disables Return while dispatch is stashed in chest");
         string? chestReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? chestReturnRefusal, out _);
         Check.That(chestReturnReply is null && !string.IsNullOrEmpty(chestReturnRefusal) && giveBackAsk.IsOpen
+            && giveBackAsk.Answer == QuestAnswer.Yes
             && holdings.Histories.Of(giveBackDispatch) is { IsOver: false },
             "AskTopic refuses Return while stashed in chest, leaving ask open and dispatch intact");
         town.Back();
 
-        // R13247-4d: Retrieve dispatch from chest into pack -> Return succeeds with EXACTLY ONE 'returned' history end!
+        // R13247-4d: Retrieve dispatch from chest into pack -> Return succeeds with EXACTLY ONE 'returned' history end and stays open in GivenBack;
+        // save right while GivenBack is open, then verify save/reload parity and re-accept/expiry!
         Check.Equal(null, holdings.Change(edit =>
             edit.Move(stashChest, holdings.Pack, ItemCatalog.MapCase.DefinitionId, 1UL, RustyWorlds.Containers.WhenFull.RefuseAll).Moved == 1UL ? null : "pack full",
             new RustyWorlds.Containers.Cause(RustyWorlds.Containers.Became.Taken, holdings.Provenance.PlayerActor)),
@@ -2576,9 +2622,10 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.That(returnReply is not null && returnRefusal is null, "Return succeeds after retrieval");
         Check.That(synchronousItemMovedCallbacks > movedCallbacksBeforeRetrievedReturn,
             "retrieved Return invoked production inventory refresh + synchronous NotifyItemMoved callback");
-        Check.Equal(SilentSignalPost.EndGivenBack, giveBackAsk.End, "giving back ends frontier ask as given-back");
+        Check.That(giveBackAsk.IsOpen && giveBackAsk.End is null && giveBackAsk.Answer == QuestAnswer.GivenBack,
+            "retrieval + return transitions to native GivenBack without closing ask as dispatch-lost (#13265)");
         var retrievedReturnNote = quests.JournalNotesSnapshot().Single();
-        Check.That(retrievedReturnNote.Settled
+        Check.That(!retrievedReturnNote.Settled
             && retrievedReturnNote.Body.Contains("Handed back", StringComparison.Ordinal)
             && !retrievedReturnNote.Body.Contains("before reaching", StringComparison.Ordinal),
             $"retrieval + return records handback journal note ({retrievedReturnNote.Body})");
@@ -2589,7 +2636,46 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             && returnedHistory.Lines.Count(l => l.What == "returned") == 1,
             "retrieval + return records exactly one 'returned' history end and removes dispatch from pack");
         town.Back();
+
+        Check.Equal(0, quests.Warnings.Count, $"zero quest faults/warnings ({string.Join(" | ", quests.Warnings)})");
+        Check.That(holdings.SaveIfUnsaved() && quests.SaveNow(), "saved GivenBack ask and returned dispatch provenance (#13265)");
+        return true;
     });
+    }
+
+    // 8. Reload GivenBack ask into a brand-new host: native Asker/Answer=GivenBack survive cleanly, pack stays empty of returned tube,
+    //    and letting almanac-press pass settles EndGivenBack cleanly!
+    using (EngineTestHost reloadHost = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tempDir }))
+    {
+    reloadHost.Call(engine =>
+    {
+        using ProductStore store = new(engine);
+        using ProductUiPublisher ui = new(engine);
+        Holdings holdings = new(engine, store, saveId);
+        holdings.Start();
+        using QuestsModule quests = new(engine, store, saveId, holdings, () => worldSeconds, ui)
+        {
+            ResolveFrontierRoute = () => (originPort.Key, originPort.Name, upriverTown.Key, upriverTown.Name),
+            ResolveKeeperName = (_, _) => "Margot Thibodeau",
+            ResolveAskerHolder = (_, _) => OriginAskerHolder,
+        };
+        quests.Start();
+
+        Quest restored = quests.Quests.All.Single();
+        Check.That(restored.IsOpen && restored.Asker == OriginAskerHolder && restored.Answer == QuestAnswer.GivenBack && restored.AnsweredAt is not null,
+            "reloaded GivenBack ask preserves native Asker, Answer, and AnsweredAt (#13265)");
+        Check.That(quests.BuildTownTopics(originPort, "inn").Any(t => t.Key == QuestsModule.TopicAccept),
+            "reloaded GivenBack ask still offers TopicAccept before almanac-press (#13265)");
+
+        double gbDeadline = quests.AskOf(restored.Name)!.DeadlineSeconds;
+        worldSeconds = gbDeadline + 60d;
+        quests.SyncClockJump(worldSeconds);
+        Check.Equal(SilentSignalPost.EndGivenBack, restored.End,
+            "reloaded GivenBack ask settles cleanly as given-back at almanac-press (#13265)");
+        Check.That(quests.JournalNotesSnapshot().Single().Settled, "settled Journal note recorded after deadline");
+        return true;
+    });
+    }
     }
     finally
     {

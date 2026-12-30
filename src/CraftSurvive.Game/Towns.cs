@@ -414,6 +414,13 @@ public sealed partial class CraftSurviveProduct
             ? (ResolveAttendingServiceKeeper(site, service) ?? ResolveServiceKeeper(site, service))?.FullName
             : null;
 
+    /// <summary>Resolves a town service keeper's shared <see cref="RustyWorlds.Noticing.Knowledge"/> holder id for <see cref="RustyWorlds.Questing.QuestStep.Offers"/> (#13265).</summary>
+    private string? ResolveQuestAskerHolder(string townKey, string service) =>
+        TownNamed(townKey) is TownSite site
+        && (ResolveAttendingServiceKeeper(site, service) ?? ResolveServiceKeeper(site, service)) is PersonRecord keeper
+            ? Modules.Noticing.WanderingNoticingIds.PersonHolderId(keeper.Id)
+            : null;
+
     /// <summary>Names a provenance world spot by its nearest town if within sanctuary distance, or separate space (#13247).</summary>
     private string? ResolveProvenancePlaceName(RustyWorlds.Actors.Spot spot)
     {

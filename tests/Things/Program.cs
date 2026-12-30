@@ -1369,11 +1369,25 @@ Check.Section("Container destruction (dungeon exit, BreakContainer, stale placed
 
             CraftSurvive.Game.Modules.Terrain.VoxelAddress chestCell2 = new(7, 0, 7);
             chestBlocks.Place(BlockEntityKind.Container, chestCell2, 0);
+            CraftSurvive.Game.Modules.Terrain.VoxelAddress decoyCell = new(9, 0, 9);
+            chestBlocks.Place(BlockEntityKind.Container, decoyCell, 0);
             worldThings.SyncBuiltStructures(new BuildPieceSet(), chestBlocks);
             string chestId2 = WorldThingsModule.PlacedContainerId(chestCell2);
+            string decoyChestId = WorldThingsModule.PlacedContainerId(decoyCell);
             Check.Equal(1, worldThings.TransferToContainer(chestId2, minedSlot, ItemCatalog.MapCase, 1).Moved,
                 "stashed dispatch in second placed chest");
-            Check.That(minedQuest.IsOpen, "ask remains open while dispatch sits in second placed chest");
+
+            // Breaking a decoy chest containing an unrelated followed item must NOT trigger DispatchLost via Wait.Of (#13265)!
+            const string UnrelatedCompass = "Decoy surveyor compass";
+            Check.That(holdings.AddFollowedItem(ItemCatalog.Compass, UnrelatedCompass, new RustyWorlds.Containers.Cause("issued", holdings.Provenance.PlayerActor)),
+                "added unrelated followed compass for Wait.Of chest-break check");
+            int decoySlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == UnrelatedCompass).Slot;
+            Check.Equal(1, worldThings.TransferToContainer(decoyChestId, decoySlot, ItemCatalog.Compass, 1).Moved,
+                "stashed unrelated compass in decoy chest");
+            Check.That(worldThings.BreakContainer(decoyChestId), "broke decoy chest holding unrelated followed item");
+            chestBlocks.Break(decoyCell);
+            Check.That(minedQuest.IsOpen && minedQuest.End is null,
+                "Wait.Of keeps SilentSignalPost open when an unrelated followed item's chest is destroyed (#13265)");
 
             int callbacksBeforeMined = mutationCallbacks;
             Check.That(chestBlocks.Break(chestCell2), "broke second placed chest block entity");

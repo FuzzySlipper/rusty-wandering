@@ -35,6 +35,14 @@ public sealed partial class CraftSurviveProduct
         expeditionRoads?.SyncClockTo(conditions.Time.Seconds);
         SaveJourney();
     }
+    internal double AdvanceOffscreenRoadsAndWorldClock(double seconds)
+    {
+        double elapsed = expeditionRoads?.AdvanceWhileStationary(seconds, suppressCosts: true, suppressContacts: true) ?? 0d;
+        if (elapsed > 1e-9)
+            conditions.Pass(elapsed, save: true);
+        SaveJourney();
+        return elapsed;
+    }
     internal PartyTravel? SeenPartyTravel => party;
     internal RustyWorlds.Roads.RoutePreview? SeenPlannedRoadPreview => plannedRoadPreview;
     internal bool SeenBoatWithParty => boatWithParty;

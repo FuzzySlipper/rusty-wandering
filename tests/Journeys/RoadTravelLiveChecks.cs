@@ -41,6 +41,7 @@ internal static class RoadTravelLiveChecks
         RunSlipAwayInterruptedDuringEscapeWait();
         RunSubmergedDepartureRefusalAndZeroAllocProbe();
         RunSightingsTracesDispatchesAndFieldTravel();
+        RunRoadObstructionsNearFarAndReload();
     }
 
     /// <summary>
@@ -1030,5 +1031,127 @@ internal static class RoadTravelLiveChecks
             "#13245: directed SightingWatch reconstructed automatically on reload");
         Check.That(trip.Game.SeenRoads.Sightings.TraceWatches.Any(w => w.Id == "live-bend-tracks"),
             "#13245: TraceWatch reconstructed automatically on reload");
+    }
+
+    /// <summary>
+    /// Live headless <see cref="CraftSurviveProduct"/> proof of <see cref="Journeys.LiesAcross"/> +
+    /// <see cref="Journeys.TryAgain"/> via <see cref="ExpeditionRoads"/> (#13265): verifies a production road traveller
+    /// (<c>wayfarer:0</c>) halts deterministically at the obstruction metre both while off-screen (map travel) and
+    /// while in play (on foot), persists <see cref="JourneyState.Across"/> and <see cref="SavedRoadObstruction"/>
+    /// across <see cref="Expedition.CloseAndBegin"/>, and resumes cleanly when cleared.
+    /// </summary>
+    private static void RunRoadObstructionsNearFarAndReload()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "#13265: player grounded");
+
+        // Phase A: Off-screen obstruction while player is travelling on the map (InPlay == false).
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        trip.Press("go");
+        Check.That(trip.Wait(5, until: () => trip.Game.SeenRoads!.IsActive), "#13265: player entered map travel (journeys off-screen)");
+        trip.Press("pause");
+
+        const string OffscreenObstacle = "storm-timber:wayfarer:offscreen";
+        double offscreenMetres = trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey wayfarer = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            Check.That(!wayfarer.InPlay, "#13265: wayfarer:0 is off-screen while player is in active RoadTravel");
+            double nowM = wayfarer.At(roads.Clock.Now);
+            double blockM = Math.Min(wayfarer.Road.Length - 20d, nowM + 40d);
+            Check.That(blockM > nowM + 10d, $"#13265: enough road ahead to place obstruction ({nowM:F1} -> {blockM:F1} / {wayfarer.Road.Length:F1})");
+            Check.That(game.PlaceRoadObstruction(OffscreenObstacle, wayfarer.Road.Name, blockM),
+                "#13265: PlaceRoadObstruction wired LiesAcross off-screen");
+            Check.That(wayfarer.Across is { What: OffscreenObstacle } a && Math.Abs(a.Metres - blockM) < 1e-4,
+                $"#13265: wayfarer.Across set to {OffscreenObstacle}@{blockM:F1}");
+
+            // Advance the road clock and world clock together past arrival at the obstruction without moving the player!
+            double waitSeconds = ((blockM - nowM) / wayfarer.Speed) + 12d;
+            _ = game.AdvanceOffscreenRoadsAndWorldClock(waitSeconds);
+            Check.Equal(new Held(Halt.InTheWay, OffscreenObstacle, Stays: true), wayfarer.Held,
+                "#13265: off-screen wayfarer:0 halted deterministically at storm-timber");
+            Check.That(Math.Abs(wayfarer.At(roads.Clock.Now) - blockM) < 1e-4,
+                $"#13265: off-screen wayfarer:0 stopped at exact obstruction metre ({wayfarer.At(roads.Clock.Now):F2} vs {blockM:F2})");
+            return blockM;
+        });
+
+        // Persist and reload via CloseAndBegin -> JourneyState.Across, Held, and SavedRoadObstruction all survive!
+        trip.Press("pause");
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+        trip.Press("open");
+
+        trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey wayfarer = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            Check.That(wayfarer.Across is { What: OffscreenObstacle } a && Math.Abs(a.Metres - offscreenMetres) < 1e-4,
+                $"#13265: JourneyState.Across survived CloseAndBegin ({wayfarer.Across})");
+            Check.Equal(new Held(Halt.InTheWay, OffscreenObstacle, Stays: true), wayfarer.Held,
+                "#13265: halted off-screen Held state survived CloseAndBegin");
+            Check.That(roads.Obstructions.Any(o => o.What == OffscreenObstacle),
+                "#13265: SavedRoadObstruction survived CloseAndBegin");
+
+            // Clear via TryAgain while still off-screen -> resumes moving immediately!
+            Check.That(game.ClearRoadObstruction(OffscreenObstacle), "#13265: ClearRoadObstruction succeeded after reload");
+            Check.That(wayfarer.Across is null && wayfarer.Held is null && wayfarer.Next is not null,
+                "#13265: clearing off-screen obstruction freed wayfarer:0 via TryAgain");
+            _ = game.AdvanceOffscreenRoadsAndWorldClock(10d);
+            Check.That(wayfarer.At(roads.Clock.Now) > offscreenMetres + 15d,
+                $"#13265: wayfarer:0 advanced past cleared obstruction ({wayfarer.At(roads.Clock.Now):F1} > {offscreenMetres:F1})");
+            return true;
+        });
+
+        // Step down back to live on-foot play (InPlay == true).
+        trip.Press("halt");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive, asPlayed: true), "#13265: stepped down onto live ground");
+        trip.Press("close");
+
+        // Phase B: In-play obstruction while player walks on foot (InPlay == true)!
+        Check.That(trip.Wait(5, until: () => trip.Game.SeenRoads!.Journeys.All.Single(j => j.Name == "wayfarer:0").InPlay, asPlayed: true),
+            "#13265: wayfarer:0 came into live play after stepping down on foot");
+        const string NearObstacle = "washout:wayfarer:near";
+        double nearMetres = trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey wayfarer = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            Check.That(wayfarer.InPlay, "#13265: wayfarer:0 is in play while player is on foot");
+            double nowM = wayfarer.At(roads.Clock.Now);
+            if (nowM > wayfarer.Road.Length - 40d)
+            {
+                // Let it finish this leg and turn around so we have plenty of road ahead.
+                game.AdvanceWorldClockAndSaveRoads(((wayfarer.Road.Length - nowM) / wayfarer.Speed) + 5d);
+                wayfarer = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+                nowM = wayfarer.At(roads.Clock.Now);
+            }
+            double blockM = nowM + 16d;
+            Check.That(game.PlaceRoadObstruction(NearObstacle, wayfarer.Road.Name, blockM),
+                "#13265: PlaceRoadObstruction wired LiesAcross while InPlay=true");
+            return blockM;
+        });
+
+        Check.That(trip.Wait(15, until: () =>
+            trip.Game.SeenRoads!.Journeys.All.Single(j => j.Name == "wayfarer:0").Held is { Kind: Halt.InTheWay, By: NearObstacle, Stays: true },
+            asPlayed: true),
+            "#13265: in-play wayfarer:0 rolled up to washout and halted deterministically");
+
+        trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey wayfarer = roads.Journeys.All.Single(j => j.Name == "wayfarer:0");
+            Check.That(wayfarer.InPlay && Math.Abs(wayfarer.At(roads.Clock.Now) - nearMetres) < 1e-3,
+                $"#13265: in-play wayfarer:0 halted at exact washout metre ({wayfarer.At(roads.Clock.Now):F3} vs {nearMetres:F3})");
+            Check.That(game.ClearRoadObstruction(NearObstacle), "#13265: ClearRoadObstruction cleared in-play washout");
+            Check.That(wayfarer.Across is null && wayfarer.Held is null && wayfarer.Next is not null,
+                "#13265: TryAgain resumed in-play wayfarer:0 immediately");
+            return true;
+        });
+
+        Check.That(trip.Wait(10, until: () =>
+            trip.Game.SeenRoads!.Journeys.All.Single(j => j.Name == "wayfarer:0").At(trip.Game.SeenRoads.Clock.Now) > nearMetres + 5d,
+            asPlayed: true),
+            "#13265: cleared in-play wayfarer:0 resumed rolling forward past washout");
     }
 }

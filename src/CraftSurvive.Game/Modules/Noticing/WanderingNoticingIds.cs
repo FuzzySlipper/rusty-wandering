@@ -110,6 +110,7 @@ internal static class WanderingNoticingIds
     internal const string AccountRoadSpotted = "road-spotted";
     internal const string AccountRoadTracks = "road-tracks";
     internal const string AccountRoadDispatch = "road-dispatch";
+    internal const string AccountQuestDone = "quest-done";
     internal const string DispatchHolder = "dispatch";
     internal const double RoadSightingMatterSeconds = WorldClock.DaySeconds;
     internal const double RoadDispatchMatterSeconds = 2d * WorldClock.DaySeconds;

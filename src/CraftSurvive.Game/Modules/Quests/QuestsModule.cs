@@ -1,4 +1,3 @@
-using System.Globalization;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
@@ -7,18 +6,22 @@ using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
+using RustyWorlds.Handling;
+using RustyWorlds.Noticing;
 using RustyWorlds.Questing;
 using RustyWorlds.Time;
 
 namespace CraftSurvive.Game.Modules.Quests;
 
 /// <summary>
-/// Event-driven frontier asks owner over <see cref="RustyWorlds.Questing.Quests"/> and
-/// <see cref="RustyWorlds.Time.Clock"/> (#13247): pairs quests with <see cref="Holdings.Histories"/> for
-/// named-item provenance, projects dynamic frontier topics into town conversations, publishes calm prose
+/// Event-driven frontier asks owner over <see cref="RustyWorlds.Questing.Quests"/>,
+/// <see cref="RustyWorlds.Time.Clock"/>, and <see cref="RustyWorlds.Noticing.Knowledge"/> (#13247, #13265):
+/// pairs quests with <see cref="Holdings.Histories"/> for named-item provenance, adopts native
+/// <see cref="QuestStep.Offers"/> / <see cref="RustyWorlds.Questing.Quests.Answers"/> / <see cref="IQuestRules.Knows"/> /
+/// <see cref="Wait.Of"/>, projects dynamic frontier topics into town conversations, publishes calm prose
 /// field notes into the Journal (never a chore checklist), and persists cleanly under <see cref="SaveManifest.Quests"/>.
 /// </summary>
-internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHost
+internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IFrontierAskHost
 {
     internal const string TopicAccept = "ask.silent-signal-post.accept";
     internal const string TopicLater = "ask.silent-signal-post.later";
@@ -37,10 +40,14 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     private readonly List<FrontierAskNote> notes = [];
     private readonly List<string> warnings = [];
 
+    private Knowledge knowledge;
+    private bool externalKnowledge;
     private Clock clock;
     private (string TownKey, string TownName, string Service, string Speaker)? activeConversation;
     private bool dirty;
     private bool started;
+    private bool inClock;
+    private bool pendingInventoryMutation;
 
     internal QuestsModule(
         IEngineContext engine,
@@ -48,7 +55,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         SaveIdentity identity,
         Holdings holdings,
         Func<double> readWorldSeconds,
-        ProductUiPublisher? ui = null)
+        ProductUiPublisher? ui = null,
+        Knowledge? knowledge = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(saves);
@@ -56,24 +64,40 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         this.readWorldSeconds = readWorldSeconds ?? throw new ArgumentNullException(nameof(readWorldSeconds));
         this.ui = ui;
 
+        externalKnowledge = knowledge is not null;
+        this.knowledge = knowledge ?? new Knowledge(new QuestKnowingRules());
+
         saveSlot = new ProductSaveSlot<QuestsSaveSnapshot>(engine, saves, SaveManifest.Quests, new QuestsCodec(identity));
         kinds = [SilentSignalPost.Kind(this)];
-        quests = new RustyWorlds.Questing.Quests(kinds, warnings.Add);
+        quests = new RustyWorlds.Questing.Quests(kinds, warnings.Add, this);
         clock = CreateClock(new ClockState(readWorldSeconds()));
         holdings.Provenance.ContainerEnded += OnContainerEnded;
     }
 
     internal RustyWorlds.Questing.Quests Quests => quests;
     internal Clock Clock => clock;
+    internal Knowledge Knowledge => knowledge;
     internal IReadOnlyList<QuestKind> Kinds => kinds;
     internal IReadOnlyList<string> Warnings => warnings;
     internal bool Unsaved => dirty;
+
+    /// <summary>Binds the shared world <see cref="Knowledge"/> instance (e.g. from <c>WanderingNoticingModule</c>) before <see cref="Start"/>.</summary>
+    internal void BindKnowledge(Knowledge sharedKnowledge, Action? onMutated = null)
+    {
+        knowledge = sharedKnowledge ?? throw new ArgumentNullException(nameof(sharedKnowledge));
+        externalKnowledge = true;
+        if (onMutated is not null)
+            OnKnowledgeMutated = onMutated;
+    }
 
     /// <summary>Resolves the expedition's origin port and nearest upriver settlement (or fallback frontier post) for new asks.</summary>
     internal Func<(string OriginKey, string OriginName, string DestKey, string DestName)>? ResolveFrontierRoute { get; set; }
 
     /// <summary>Resolves the speaking keeper's display name for a town/service.</summary>
     internal Func<string, string, string?>? ResolveKeeperName { get; set; }
+
+    /// <summary>Resolves the speaking keeper's <see cref="Knowledge"/> holder id for a town/service (used by <see cref="QuestStep.Offers"/>).</summary>
+    internal Func<string, string, string?>? ResolveAskerHolder { get; set; }
 
     /// <summary>Optional trading module for paying out the Reckoning House courier stipend on settlement.</summary>
     internal WanderingTradeModule? Trade { get; set; }
@@ -84,7 +108,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     /// <summary>Invoked when a quest event adds/removes items from the player's pack so InventoryModule republishes.</summary>
     internal Action? OnInventoryMutated { get; set; }
 
-    /// <summary>Optional witness hook: informs Noticing knowledge when word of a completed ask reaches its asker.</summary>
+    /// <summary>Invoked whenever a quest writes to shared <see cref="Knowledge"/> so the owning noticing store marks unsaved.</summary>
+    internal Action? OnKnowledgeMutated { get; set; }
+
+    /// <summary>Optional witness hook: notified when word of a completed ask reaches its asker.</summary>
     internal Action<string, string, double>? OnAskerInformed { get; set; }
 
     /// <summary>Statically validates every registered <see cref="QuestKind"/> against <see cref="QuestEvents.All"/>.</summary>
@@ -120,8 +147,9 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             // Re-arm Histories.Await for any still-carried dispatch across reload.
             foreach (Quest q in quests.All)
             {
-                if (q.IsOpen && q.Has(SilentSignalPost.Accepted) && !q.Has(SilentSignalPost.DispatchDelivered)
-                    && asks.TryGetValue(q.Name, out FrontierAskState? ask))
+                if (q.IsOpen && q.Answer == QuestAnswer.Yes && !q.Has(SilentSignalPost.DispatchDelivered)
+                    && asks.TryGetValue(q.Name, out FrontierAskState? ask)
+                    && holdings.Histories.Of(ask.DispatchName) is { IsOver: false })
                 {
                     holdings.Histories.Await(ask.DispatchName);
                 }
@@ -153,6 +181,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         notes.Clear();
         warnings.Clear();
         activeConversation = null;
+        if (!externalKnowledge)
+            knowledge.Restore(new KnowledgeState(0L, []));
         double now = readWorldSeconds();
         clock = CreateClock(new ClockState(now));
         quests.Restore(new QuestsState(0L, []));
@@ -164,12 +194,21 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     /// <summary>Advances the quest clock in normal play to match <paramref name="targetSeconds"/>, settling any limits due in order.</summary>
     internal void SyncClockTo(double targetSeconds)
     {
-        if (!double.IsFinite(targetSeconds)) return;
+        if (!double.IsFinite(targetSeconds) || inClock) return;
         double delta = targetSeconds - clock.Now;
         if (delta > 1e-9d)
         {
-            clock.Step(delta);
+            inClock = true;
+            try
+            {
+                clock.Step(delta);
+            }
+            finally
+            {
+                inClock = false;
+            }
             holdings.Provenance.StepClock(clock.Now);
+            FlushPendingInventoryMutation();
         }
         else
         {
@@ -180,13 +219,22 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     /// <summary>Advances the quest clock across sleep, rest, fast travel, or time jumps without inflating play seconds.</summary>
     internal void SyncClockJump(double targetSeconds)
     {
-        if (!double.IsFinite(targetSeconds)) return;
+        if (!double.IsFinite(targetSeconds) || inClock) return;
         double delta = targetSeconds - clock.Now;
         if (delta > 1e-9d)
         {
-            clock.Begin("time-passing", delta);
-            clock.Pass();
+            inClock = true;
+            try
+            {
+                clock.Begin("time-passing", delta);
+                clock.Pass();
+            }
+            finally
+            {
+                inClock = false;
+            }
             holdings.Provenance.StepClock(clock.Now);
+            FlushPendingInventoryMutation();
         }
         else
         {
@@ -194,13 +242,19 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         }
     }
 
-    /// <summary>Tells <see cref="Quests"/> that an event happened and runs <see cref="Clock.Look"/> immediately.</summary>
-    internal void Tell(string what)
+    /// <summary>Tells <see cref="Quests"/> that an event happened (optionally scoped to <paramref name="thing"/> for <see cref="Wait.Of"/>) and runs <see cref="Clock.Look"/> immediately.</summary>
+    internal void Tell(string what, string? thing = null)
     {
         if (!started) return;
+        if (inClock)
+        {
+            quests.Tell(what, thing);
+            return;
+        }
         SyncClockTo(readWorldSeconds());
-        quests.Tell(what);
-        clock.Look();
+        quests.Tell(what, thing);
+        LookClock();
+        FlushPendingInventoryMutation();
     }
 
     /// <summary>Notifies quests that the player opened a town conversation with a keeper.</summary>
@@ -208,22 +262,22 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     {
         if (!started) return;
         activeConversation = (site.Key, site.Name, service, speakerName);
-        Tell(QuestEvents.TownTalk);
+        Tell(QuestEvents.TownTalk, site.Key);
     }
 
     /// <summary>Clears the active conversation context when the player parts from a keeper.</summary>
     internal void OnTownTalkClosed() => activeConversation = null;
 
     /// <summary>Notifies quests that items moved, broke, or changed owners (checks <see cref="Histories.Look"/> for awaited dispatches).</summary>
-    internal void NotifyItemMoved()
+    internal void NotifyItemMoved(string? itemName = null)
     {
         if (!started) return;
         holdings.Histories.Look();
-        Tell(QuestEvents.ItemMoved);
+        Tell(QuestEvents.ItemMoved, itemName);
     }
 
     /// <summary>Notifies quests that the player reached or discovered a named place.</summary>
-    internal void NotifyPlaceReached() => Tell(QuestEvents.PlaceReached);
+    internal void NotifyPlaceReached(string? thing = null) => Tell(QuestEvents.PlaceReached, thing);
 
     /// <summary>Returns the persisted ask metadata for <paramref name="questName"/>, if any.</summary>
     internal FrontierAskState? AskOf(string questName) => asks.GetValueOrDefault(questName);
@@ -244,9 +298,9 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     ];
 
     /// <summary>
-    /// Builds dynamic frontier-ask conversation topics for the currently spoken-to town keeper (#13247).
-    /// Offers calm, grounded frontier choices (never chore checklists), with clear refusal reasons when a
-    /// dispatch is stashed elsewhere or the pack is full.
+    /// Builds dynamic frontier-ask conversation topics for the currently spoken-to town keeper (#13247, #13265).
+    /// Offers calm, grounded frontier choices driven by native <see cref="Quest.Asker"/>, <see cref="Quest.Answer"/>,
+    /// and <see cref="Quest.IsKnown"/>, with clear refusal reasons when a dispatch is stashed elsewhere or the pack is full.
     /// </summary>
     internal IReadOnlyList<TownExtraTopic> BuildTownTopics(TownSite site, string service)
     {
@@ -264,10 +318,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
                 && string.Equals(service, ask.OriginService, StringComparison.OrdinalIgnoreCase);
             bool atDestination = MatchesTown(site, ask.DestinationTownKey, ask.DestinationTownName);
 
-            // 1. Origin keeper: offer Accept / Ask Later / Decline while awaiting player's answer.
-            if (atOrigin && quest.Has(SilentSignalPost.WordReachesYou) && !quest.Has(SilentSignalPost.Accepted))
+            // 1. Origin keeper: offer Accept (whenever not currently Yes) / Later (only while None) / Decline (while None or Later).
+            if (atOrigin && quest.Asker is not null && quest.Answer != QuestAnswer.Yes && !quest.Has(SilentSignalPost.DispatchDelivered))
             {
-                string deadlineText = FormatWorldTime(ask.DeadlineSeconds);
+                string deadlineText = FormatWorldTime(quest.Until(SilentSignalPost.AlmanacPress) ?? ask.DeadlineSeconds);
                 string packReason = CanFitDispatchInPack() ? "" : "Your pack is too full to carry the sealed dispatch.";
 
                 topics.Add(new TownExtraTopic(
@@ -276,9 +330,9 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
                     $"Before {deadlineText}",
                     packReason,
                     "service",
-                    () => AnswerAsk(quest, ask, FrontierAskAnswer.Yes)));
+                    () => AnswerAsk(quest, ask, QuestAnswer.Yes)));
 
-                if (ask.Answer != FrontierAskAnswer.Later)
+                if (quest.Answer == QuestAnswer.None)
                 {
                     topics.Add(new TownExtraTopic(
                         TopicLater,
@@ -286,20 +340,23 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
                         "Decide another time",
                         "",
                         TownServices.Talk,
-                        () => AnswerAsk(quest, ask, FrontierAskAnswer.Later)));
+                        () => AnswerAsk(quest, ask, QuestAnswer.Later)));
                 }
 
-                topics.Add(new TownExtraTopic(
-                    TopicDecline,
-                    $"Turn down the dispatch to {ask.DestinationTownName}",
-                    "Leave it for another courier",
-                    "",
-                    "service",
-                    () => AnswerAsk(quest, ask, FrontierAskAnswer.No)));
+                if (quest.Answer is QuestAnswer.None or QuestAnswer.Later)
+                {
+                    topics.Add(new TownExtraTopic(
+                        TopicDecline,
+                        $"Turn down the dispatch to {ask.DestinationTownName}",
+                        "Leave it for another courier",
+                        "",
+                        "service",
+                        () => AnswerAsk(quest, ask, QuestAnswer.No)));
+                }
             }
 
-            // 2. Destination settlement: hand over the Reckoning House sealed dispatch.
-            if (atDestination && quest.Has(SilentSignalPost.Accepted) && !quest.Has(SilentSignalPost.DispatchDelivered))
+            // 2. Destination settlement: hand over the Reckoning House sealed dispatch while carrying it on an accepted ask.
+            if (atDestination && quest.Answer == QuestAnswer.Yes && !quest.Has(SilentSignalPost.DispatchDelivered))
             {
                 topics.Add(new TownExtraTopic(
                     TopicDeliver,
@@ -307,32 +364,29 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
                     $"For {ask.DestinationTownName}'s signal house",
                     DispatchCarryRefusal(ask),
                     "service",
-                    () => DeliverAtDestination(quest, ask, site)));
+                    () => DeliverAtDestination(quest, ask)));
             }
 
-            // 3. Origin keeper after acceptance: either give it back (before delivery, carrying the dispatch) OR report word home (after delivery).
-            if (atOrigin && quest.Has(SilentSignalPost.Accepted))
+            // 3. Origin keeper while Yes (before delivery): give it back; OR after delivery (until asker knows): report word home.
+            if (atOrigin && quest.Answer == QuestAnswer.Yes && !quest.Has(SilentSignalPost.DispatchDelivered))
             {
-                if (!quest.Has(SilentSignalPost.DispatchDelivered))
-                {
-                    topics.Add(new TownExtraTopic(
-                        TopicGiveBack,
-                        $"Return the {ask.DestinationTownName} dispatch — I can't make the run",
-                        "Give the errand back",
-                        DispatchCarryRefusal(ask),
-                        "service",
-                        () => AnswerAsk(quest, ask, FrontierAskAnswer.GivenBack)));
-                }
-                else if (!ask.AskerInformed)
-                {
-                    topics.Add(new TownExtraTopic(
-                        TopicReport,
-                        $"Report the {ask.DestinationTownName} signal post tally",
-                        "Settle with the Reckoning House",
-                        "",
-                        "service",
-                        () => ReportWordHome(quest, ask)));
-                }
+                topics.Add(new TownExtraTopic(
+                    TopicGiveBack,
+                    $"Return the {ask.DestinationTownName} dispatch — I can't make the run",
+                    "Give the errand back",
+                    DispatchCarryRefusal(ask),
+                    "service",
+                    () => AnswerAsk(quest, ask, QuestAnswer.GivenBack)));
+            }
+            else if (atOrigin && quest.Has(SilentSignalPost.DispatchDelivered) && !quest.IsKnown)
+            {
+                topics.Add(new TownExtraTopic(
+                    TopicReport,
+                    $"Report the {ask.DestinationTownName} signal post tally",
+                    "Settle with the Reckoning House",
+                    "",
+                    "service",
+                    () => ReportWordHome(quest, ask)));
             }
         }
 
@@ -352,9 +406,47 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     public void Dispose() => holdings.Provenance.ContainerEnded -= OnContainerEnded;
 
-    private void OnContainerEnded(string _, Cause __) => NotifyItemMoved();
+    private void OnContainerEnded(string containerId, Cause _)
+    {
+        if (!started) return;
+        holdings.Histories.Look();
+        // Scope ItemMoved notifications strictly to followed items whose prior holder was the ended container
+        // so Wait.Of wakes only quests watching an affected dispatch.
+        foreach (History history in holdings.Histories.All)
+        {
+            if (history.IsOver && history.Lines.Count >= 2
+                && history.Lines[^2].In is Holder prev
+                && string.Equals(prev.Thing, containerId, StringComparison.Ordinal))
+            {
+                Tell(QuestEvents.ItemMoved, history.Name);
+            }
+        }
+    }
+
+    // --- IQuestRules ---
+
+    public bool Knows(string asker, Quest quest)
+    {
+        if (knowledge.GoesBy(asker, quest.Name, clock.Now).Goes is not Learned learned)
+            return false;
+        return string.Equals(learned.Account.What, SilentSignalPost.WordDeliveredWhat, StringComparison.Ordinal)
+            && learned.Since >= quest.Began;
+    }
 
     // --- IFrontierAskHost ---
+
+    public string OriginTownOf(Quest quest) => EnsureAskState(quest).OriginTownKey;
+
+    public string AskerOf(Quest quest)
+    {
+        FrontierAskState ask = EnsureAskState(quest);
+        string? resolved = ResolveAskerHolder?.Invoke(ask.OriginTownKey, ask.OriginService);
+        return !string.IsNullOrWhiteSpace(resolved)
+            ? resolved
+            : SilentSignalPost.DefaultAskerHolder(ask.OriginTownKey, ask.OriginService);
+    }
+
+    public string DispatchOf(Quest quest) => EnsureAskState(quest).DispatchName;
 
     public bool IsTalkingToOriginKeeper(Quest quest)
     {
@@ -368,12 +460,6 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             asks[quest.Name] = ask with { AskerName = speaker };
         return match;
     }
-
-    public bool HasAnswer(Quest quest, FrontierAskAnswer answer) =>
-        asks.TryGetValue(quest.Name, out FrontierAskState? ask) && ask.Answer == answer;
-
-    public bool IsAskerInformed(Quest quest) =>
-        asks.TryGetValue(quest.Name, out FrontierAskState? ask) && ask.AskerInformed && quest.Has(SilentSignalPost.DispatchDelivered);
 
     public double DeadlineOf(Quest quest)
     {
@@ -406,16 +492,19 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     public string? BringAccepted(Quest quest)
     {
-        FrontierAskState ask = EnsureAskState(quest);
+        _ = EnsureAskState(quest);
         if (!CanFitDispatchInPack())
             return "Your pack has no room for the Reckoning House sealed dispatch.";
-        asks[quest.Name] = ask with { Answer = FrontierAskAnswer.Yes, AnsweredAtSeconds = clock.Now };
+        if (quest.Answer != QuestAnswer.Yes)
+            return quests.Answers(quest, QuestAnswer.Yes, clock.Now);
         return null;
     }
 
     public string? BringDelivery(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
+        if (quest.Answer != QuestAnswer.Yes && quests.Answers(quest, QuestAnswer.Yes, clock.Now) is string answerWhy)
+            return answerWhy;
         if (holdings.Histories.Of(ask.DispatchName) is { IsOver: true })
             return $"'{ask.DispatchName}' is already gone.";
         if (!holdings.CarriesFollowed(ask.DispatchName, includeSled: true))
@@ -438,7 +527,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     public string? BringWordHome(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
-        asks[quest.Name] = ask with { AskerInformed = true };
+        InformAskerInKnowledge(quest, ask);
         return null;
     }
 
@@ -459,6 +548,15 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     public void OnAccepted(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
+        // When re-accepting after returning an earlier tube (Later -> Yes -> GivenBack -> Yes), preserve the returned
+        // tube's history untouched and issue a fresh followed provenance name for the new handover.
+        if (holdings.Histories.Of(ask.DispatchName) is { IsOver: true })
+        {
+            string nextName = SilentSignalPost.NextDispatchName(ask.QuestName, name => holdings.Histories.Of(name) is not null);
+            ask = ask with { DispatchName = nextName };
+            asks[quest.Name] = ask;
+        }
+
         ActorId askerActor = AskerActor(ask);
         if (holdings.Histories.Of(ask.DispatchName) is null)
         {
@@ -480,19 +578,20 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             body: $"Carrying the {ask.DispatchName} upriver to {ask.DestinationTownName} before the almanac press closes {deadline}. Bring word back to {ask.AskerName} in {ask.OriginTownName} once the mast log is checked.",
             settled: false);
         MarkDirty();
-        OnInventoryMutated?.Invoke();
+        pendingInventoryMutation = true;
     }
 
     public void OnDeclined(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
+        string deadline = FormatWorldTime(quest.Until(SilentSignalPost.AlmanacPress) ?? ask.DeadlineSeconds);
         UpsertNote(
             id: $"ask:{quest.Name}",
             questName: quest.Name,
             heading: $"Silent signal post — {ask.DestinationTownName}",
             speaker: ask.AskerName,
-            body: $"Left the Reckoning House dispatch for {ask.DestinationTownName} with {ask.AskerName} in {ask.OriginTownName}.",
-            settled: true);
+            body: $"Left the Reckoning House dispatch for {ask.DestinationTownName} with {ask.AskerName} in {ask.OriginTownName}; the almanac press closes {deadline}.",
+            settled: false);
         MarkDirty();
     }
 
@@ -507,16 +606,17 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             inventoryMutated = true;
         }
         holdings.Histories.LetGo(ask.DispatchName);
+        string deadline = FormatWorldTime(quest.Until(SilentSignalPost.AlmanacPress) ?? ask.DeadlineSeconds);
         UpsertNote(
             id: $"ask:{quest.Name}",
             questName: quest.Name,
             heading: $"Silent signal post — {ask.DestinationTownName}",
             speaker: ask.AskerName,
-            body: $"Handed back the {ask.DestinationTownName} dispatch at {ask.OriginTownName}; another courier will have to take the upriver run.",
-            settled: true);
+            body: $"Handed back the {ask.DestinationTownName} dispatch at {ask.OriginTownName}; another courier will have to take the upriver run before {deadline}.",
+            settled: false);
         MarkDirty();
         if (inventoryMutated)
-            OnInventoryMutated?.Invoke();
+            pendingInventoryMutation = true;
     }
 
     public void OnDispatchDelivered(Quest quest)
@@ -529,6 +629,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             inventoryMutated = true;
         }
         holdings.Histories.LetGo(ask.DispatchName);
+
+        // The traveller knows firsthand that the dispatch was delivered; the Port Lee asker does not know yet until told.
+        RecordPlayerDeliveryKnowledge(quest);
+
         UpsertNote(
             id: $"ask:{quest.Name}",
             questName: quest.Name,
@@ -538,7 +642,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             settled: false);
         MarkDirty();
         if (inventoryMutated)
-            OnInventoryMutated?.Invoke();
+            pendingInventoryMutation = true;
     }
 
     public void OnDispatchLost(Quest quest)
@@ -573,9 +677,36 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     public void OnAlmanacPress(Quest quest)
     {
-        // What counts is when it was done: if delivered before press time, AlmanacMissed stays false
-        // and the traveller can still bring word home later to settle the stipend.
+        // What counts is when it was done: if delivered before press time, AlmanacDeclined/AlmanacGivenBack/AlmanacMissed
+        // stay false and the traveller can still bring word home later to settle the stipend.
         dirty = true;
+    }
+
+    public void OnAlmanacDeclined(Quest quest)
+    {
+        FrontierAskState ask = EnsureAskState(quest);
+        UpsertNote(
+            id: $"ask:{quest.Name}",
+            questName: quest.Name,
+            heading: $"Silent signal post — {ask.DestinationTownName}",
+            speaker: ask.AskerName,
+            body: $"Left the Reckoning House dispatch for {ask.DestinationTownName} with {ask.AskerName} in {ask.OriginTownName}; the almanac has gone to press.",
+            settled: true);
+        MarkDirty();
+    }
+
+    public void OnAlmanacGivenBack(Quest quest)
+    {
+        FrontierAskState ask = EnsureAskState(quest);
+        holdings.Histories.LetGo(ask.DispatchName);
+        UpsertNote(
+            id: $"ask:{quest.Name}",
+            questName: quest.Name,
+            heading: $"Silent signal post — {ask.DestinationTownName}",
+            speaker: ask.AskerName,
+            body: $"Handed back the {ask.DestinationTownName} dispatch at {ask.OriginTownName}; the Reckoning House almanac has gone to press.",
+            settled: true);
+        MarkDirty();
     }
 
     public void OnAlmanacMissed(Quest quest)
@@ -594,27 +725,29 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     // --- Topic execution ---
 
-    private TownExtraTopicOutcome AnswerAsk(Quest quest, FrontierAskState ask, FrontierAskAnswer answer)
+    private TownExtraTopicOutcome AnswerAsk(Quest quest, FrontierAskState ask, QuestAnswer answer)
     {
+        SyncClockTo(readWorldSeconds());
         if (!quest.IsOpen)
             return new("That matter is already settled.", "", Done: false);
-        if (answer == ask.Answer)
-            return new("You have said so already.", "", Done: false);
-        if (answer == FrontierAskAnswer.GivenBack && ask.Answer != FrontierAskAnswer.Yes)
-            return new("You haven't said that you would take it.", "", Done: false);
-        if (answer == FrontierAskAnswer.GivenBack && quest.Has(SilentSignalPost.DispatchDelivered))
+        if (answer == QuestAnswer.GivenBack && quest.Has(SilentSignalPost.DispatchDelivered))
             return new("You already delivered that dispatch.", "", Done: false);
-        if (answer is FrontierAskAnswer.No or FrontierAskAnswer.Later && ask.Answer == FrontierAskAnswer.Yes)
-            return new("You already agreed to take it — you can only give it back.", "", Done: false);
-        if (answer == FrontierAskAnswer.Yes && !CanFitDispatchInPack())
+        if (answer == QuestAnswer.Yes && !CanFitDispatchInPack())
             return new("Your pack won't take the tube just now — clear a little room and ask again.", "", Done: false);
 
-        bool inventoryMutated = false;
-        if (answer == FrontierAskAnswer.GivenBack)
+        if (answer == QuestAnswer.GivenBack)
         {
             string carryRefusal = DispatchCarryRefusal(ask);
             if (carryRefusal.Length > 0)
                 return new(carryRefusal, "", Done: false);
+        }
+
+        string? refused = quests.Answers(quest, answer, clock.Now);
+        if (refused is not null)
+            return new(refused, "", Done: false);
+
+        if (answer == QuestAnswer.GivenBack)
+        {
             if (!holdings.ConsumeFollowedItem(
                 ask.DispatchName,
                 new Cause("returned", holdings.Provenance.PlayerActor),
@@ -622,42 +755,42 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             {
                 return new("You haven't got the sealed dispatch in your pack.", "", Done: false);
             }
-            inventoryMutated = true;
+            pendingInventoryMutation = true;
         }
 
-        asks[quest.Name] = ask with { Answer = answer, AnsweredAtSeconds = clock.Now };
         MarkDirty();
-        quests.Tell(QuestEvents.AskAnswered);
-        clock.Look();
-        if (inventoryMutated)
-            OnInventoryMutated?.Invoke();
+        LookClock();
+        FlushPendingInventoryMutation();
 
+        FrontierAskState current = asks.GetValueOrDefault(quest.Name) ?? ask;
         return answer switch
         {
-            FrontierAskAnswer.Yes => new(
-                $"Good. Keep the wax unbroken — {ask.DestinationTownName}'s keeper will know the Reckoning House seal. Bring word back whenever you're next in {ask.OriginTownName}.",
-                $"Received {ask.DispatchName} for {ask.DestinationTownName}."),
-            FrontierAskAnswer.Later => new(
+            QuestAnswer.Yes => new(
+                $"Good. Keep the wax unbroken — {current.DestinationTownName}'s keeper will know the Reckoning House seal. Bring word back whenever you're next in {current.OriginTownName}.",
+                $"Received {current.DispatchName} for {current.DestinationTownName}."),
+            QuestAnswer.Later => new(
                 "No rush past the press bell, friend. The tube stays behind the bar until you say yea or nay.",
                 ""),
-            FrontierAskAnswer.No => new(
-                $"Fair enough — I'll watch the quay for the next river skiff heading upriver to {ask.DestinationTownName}.",
-                $"Declined the {ask.DestinationTownName} dispatch."),
-            FrontierAskAnswer.GivenBack => new(
+            QuestAnswer.No => new(
+                $"Fair enough — I'll watch the quay for the next river skiff heading upriver to {current.DestinationTownName}.",
+                $"Declined the {current.DestinationTownName} dispatch."),
+            QuestAnswer.GivenBack => new(
                 "No shame in turning back on a hard road. I'll log the tube back for the Reckoners.",
-                $"Returned the {ask.DestinationTownName} dispatch."),
+                $"Returned the {current.DestinationTownName} dispatch."),
             _ => new("", "", Done: false),
         };
     }
 
-    private TownExtraTopicOutcome DeliverAtDestination(Quest quest, FrontierAskState ask, TownSite site)
+    private TownExtraTopicOutcome DeliverAtDestination(Quest quest, FrontierAskState ask)
     {
+        SyncClockTo(readWorldSeconds());
         if (!holdings.CarriesFollowed(ask.DispatchName, includeSled: false))
             return new("You haven't got the sealed dispatch in your pack.", "", Done: false);
 
         asks[quest.Name] = ask with { DeliveryHandedOver = true };
-        quests.Tell(QuestEvents.TownTalk);
-        clock.Look();
+        quests.Tell(QuestEvents.ItemMoved, ask.DispatchName);
+        LookClock();
+        FlushPendingInventoryMutation();
 
         return new(
             $"The Reckoning House seal! Our mast rope parted in the squall two days back — I'll enter the tide marks straight away. Tell {ask.AskerName} at {ask.OriginTownName} the post is back on the glass.",
@@ -666,15 +799,64 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     private TownExtraTopicOutcome ReportWordHome(Quest quest, FrontierAskState ask)
     {
-        asks[quest.Name] = ask with { AskerInformed = true };
-        OnAskerInformed?.Invoke(ask.AskerName, quest.Name, clock.Now);
-        quests.Tell(QuestEvents.WordBrought);
-        clock.Look();
+        SyncClockTo(readWorldSeconds());
+        string asker = InformAskerInKnowledge(quest, ask);
+        OnAskerInformed?.Invoke(asker, quest.Name, clock.Now);
+        quests.Tell(QuestEvents.WordBrought, quest.Name);
+        LookClock();
+        FlushPendingInventoryMutation();
 
         string stipend = FrontierCurrency.Format(SilentSignalPost.StipendCopper);
         return new(
             $"So the mast rope went in the squall — the Reckoners will be glad to hear the post holds. Here is {stipend} from the house purse for the run.",
             $"Settled {ask.DestinationTownName} signal post report (+{stipend}).");
+    }
+
+    private void LookClock()
+    {
+        if (inClock) return;
+        inClock = true;
+        try
+        {
+            clock.Look();
+        }
+        finally
+        {
+            inClock = false;
+        }
+    }
+
+    private void FlushPendingInventoryMutation()
+    {
+        if (!pendingInventoryMutation) return;
+        pendingInventoryMutation = false;
+        OnInventoryMutated?.Invoke();
+    }
+
+    private Account RecordPlayerDeliveryKnowledge(Quest quest)
+    {
+        Account learned = knowledge.Learns(
+            SilentSignalPost.PlayerHolderId,
+            new Account(quest.Name, SilentSignalPost.WordDeliveredWhat)
+            {
+                At = clock.Now,
+                By = SilentSignalPost.PlayerHolderId,
+                Sure = Sure.Certain,
+            },
+            How.Found,
+            clock.Now).Account;
+        OnKnowledgeMutated?.Invoke();
+        return learned;
+    }
+
+    private string InformAskerInKnowledge(Quest quest, FrontierAskState ask)
+    {
+        string asker = quest.Asker ?? AskerOf(quest);
+        Account playerAccount = knowledge.GoesBy(SilentSignalPost.PlayerHolderId, quest.Name, clock.Now).Goes?.Account
+            ?? RecordPlayerDeliveryKnowledge(quest);
+        _ = knowledge.Hears(asker, SilentSignalPost.PlayerHolderId, playerAccount, How.Told, clock.Now);
+        OnKnowledgeMutated?.Invoke();
+        return asker;
     }
 
     // --- Helpers ---
@@ -720,10 +902,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             DestinationTownName: destName,
             DispatchName: SilentSignalPost.DispatchNameFor(quest.Name),
             DeadlineSeconds: SilentSignalPost.DefaultDeadlineAfter(clock.Now),
-            Answer: FrontierAskAnswer.None,
-            AnsweredAtSeconds: null,
-            DeliveryHandedOver: false,
-            AskerInformed: false);
+            DeliveryHandedOver: false);
         asks[quest.Name] = created;
         return created;
     }
@@ -767,4 +946,17 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     private static bool MatchesTown(TownSite site, string key, string name) =>
         string.Equals(site.Key, key, StringComparison.OrdinalIgnoreCase)
         || string.Equals(site.Name, name, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Fallback <see cref="IKnowingRules"/> used when <see cref="QuestsModule"/> runs standalone without <c>WanderingNoticingModule</c>.</summary>
+    private sealed class QuestKnowingRules : IKnowingRules
+    {
+        public double Lasts(string holder, Learned learned) => double.PositiveInfinity;
+
+        public string Time(double at) => FormatWorldTime(at);
+
+        public string Say(Account account) =>
+            string.Equals(account.What, SilentSignalPost.WordDeliveredWhat, StringComparison.Ordinal)
+                ? $"word reached home that {account.Matter} is done"
+                : $"{account.Matter}: {account.What}";
+    }
 }

@@ -2250,13 +2250,44 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                 Check.That(makeOffer.Succeeded && meddling.Happened,
                     $"quests.make advances word-reaches-you and marks Meddling ({makeOffer.Message})");
 
-                DebugCommandResult makeAccept = qDebug.Make("silent", SilentSignalPost.Accepted);
-                Check.That(makeAccept.Succeeded && quests.Quests.Of(questName)!.Has(SilentSignalPost.Accepted),
-                    $"quests.make advances accepted and issues dispatch ({makeAccept.Message})");
+                DebugCommandResult whyOffered = qDebug.Why("silent");
+                string expectedAsker = SilentSignalPost.DefaultAskerHolder(SilentSignalPost.DefaultOriginTownKey, SilentSignalPost.DefaultOriginService);
+                Check.That(whyOffered.Succeeded
+                    && whyOffered.Message.Contains($"asked for by {expectedAsker}", StringComparison.Ordinal)
+                    && whyOffered.Message.Contains("no answer yet", StringComparison.Ordinal),
+                    $"quests.why reports native QuestStep.Offers asker and unanswered state ({whyOffered.Message})");
 
+                // Exercise Later via native Quests.Answers and confirm quests.why reports it cleanly.
+                Quest activeQuest = quests.Quests.Of(questName)!;
+                Check.Equal(null, quests.Quests.Answers(activeQuest, QuestAnswer.Later, quests.Clock.Now), "Quests.Answers accepts Later (#13265)");
+                DebugCommandResult whyLater = qDebug.Why("silent");
+                Check.That(whyLater.Succeeded && whyLater.Message.Contains("the player will say later", StringComparison.Ordinal),
+                    $"quests.why reports native Later answer ({whyLater.Message})");
+
+                DebugCommandResult makeAccept = qDebug.Make("silent", SilentSignalPost.Accepted);
+                Check.That(makeAccept.Succeeded && activeQuest.Has(SilentSignalPost.Accepted) && activeQuest.Answer == QuestAnswer.Yes,
+                    $"quests.make advances accepted, sets native Yes, and issues dispatch ({makeAccept.Message})");
+                DebugCommandResult whyAccepted = qDebug.Why("silent");
+                Check.That(whyAccepted.Succeeded
+                    && whyAccepted.Message.Contains($"asked for by {expectedAsker}", StringComparison.Ordinal)
+                    && whyAccepted.Message.Contains("the player said yes", StringComparison.Ordinal)
+                    && !whyAccepted.Message.Contains("They know that it is done", StringComparison.Ordinal),
+                    $"quests.why reports native Yes answer and not-yet-known state ({whyAccepted.Message})");
+
+                // Wait.Of isolation check: Tell(ItemMoved, "other-item") must NOT mark DispatchLost as Asks=true,
+                // while Tell(ItemMoved, dispatchName) DOES!
                 FrontierAskState askState = quests.AskOf(questName)!;
                 dispatchName = askState.DispatchName;
                 deadlineSeconds = askState.DeadlineSeconds;
+                quests.Clock.Look();
+                quests.Quests.Tell(QuestEvents.ItemMoved, "some-other-followed-item");
+                QuestState afterUnrelatedTell = quests.Quests.Read().Quests.Single();
+                Check.That(!afterUnrelatedTell.Waits.Single(w => w.Name == SilentSignalPost.DispatchLost).Asks,
+                    "Wait.Of ignores Quests.Tell(ItemMoved, unrelated-item) on DispatchLost (#13265)");
+                quests.Quests.Tell(QuestEvents.ItemMoved, dispatchName);
+                QuestState afterMatchingTell = quests.Quests.Read().Quests.Single();
+                Check.That(afterMatchingTell.Waits.Single(w => w.Name == SilentSignalPost.DispatchLost).Asks,
+                    "Wait.Of wakes DispatchLost on Quests.Tell(ItemMoved, dispatchName) (#13265)");
 
                 DebugCommandResult histList = hDebug.List();
                 DebugCommandResult histOf = hDebug.Of(dispatchName);
@@ -2297,12 +2328,21 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                 quests.Start();
 
                 Quest restored = quests.Quests.All.Single();
+                string expectedAsker = SilentSignalPost.DefaultAskerHolder(SilentSignalPost.DefaultOriginTownKey, SilentSignalPost.DefaultOriginService);
                 Check.That(restored.IsOpen && restored.Has(SilentSignalPost.Accepted)
+                    && restored.Asker == expectedAsker && restored.Answer == QuestAnswer.Yes && restored.AnsweredAt is not null
                     && restored.Until(SilentSignalPost.AlmanacPress) is double until && Math.Abs(until - deadlineSeconds) < 1e-6,
-                    "reloaded quest keeps accepted state and exact almanac-press deadline");
+                    "reloaded quest keeps native Asker/Answer/AnsweredAt, accepted state, and exact almanac-press deadline (#13265)");
                 Check.That(holdings.CarriesFollowed(dispatchName, includeSled: false),
                     "reloaded pack still carries followed sealed dispatch");
                 Check.That(quests.JournalNotesSnapshot().Count == 1, "reloaded Journal preserves field note");
+
+                QuestsDebugModule reloadedDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                DebugCommandResult whyReloaded = reloadedDebug.Why("silent");
+                Check.That(whyReloaded.Succeeded
+                    && whyReloaded.Message.Contains($"asked for by {expectedAsker}", StringComparison.Ordinal)
+                    && whyReloaded.Message.Contains("the player said yes", StringComparison.Ordinal),
+                    $"reloaded quests.why preserves native asker and answer ({whyReloaded.Message})");
 
                 // Advance clock past almanac press without delivering -> ends cleanly at exact deadline as almanac-printed!
                 worldSeconds = deadlineSeconds + 300d;
@@ -2312,7 +2352,29 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                 Check.That(restored.EndedAt is double endedAt && Math.Abs(endedAt - deadlineSeconds) < 1e-6,
                     "quest EndedAt records the exact deadline moment, not the jump target");
 
-                // 3. Dispatch-lost via actual container destruction (EndContainer) — NO manual NotifyItemMoved (#13247 R13247-3)!
+                // 2b. Full quests.make delivery + WordBroughtHome via Knowledge -> quests.why reports "They know that it is done"!
+                holdings.Provenance.ClearHistories();
+                quests.Restart();
+                QuestsDebugModule settleDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                Check.That(settleDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
+                    && settleDebug.Make("silent", SilentSignalPost.Accepted).Succeeded
+                    && settleDebug.Make("silent", SilentSignalPost.DispatchDelivered).Succeeded,
+                    "advanced ask to DispatchDelivered via quests.make");
+                Quest deliveredQuest = quests.Quests.All.Single();
+                Check.That(!deliveredQuest.IsKnown, "native Quest.IsKnown is still false before asker learns via Knowledge");
+                DebugCommandResult whyDelivered = settleDebug.Why("silent");
+                Check.That(whyDelivered.Succeeded && !whyDelivered.Message.Contains("They know that it is done", StringComparison.Ordinal),
+                    $"quests.why does not claim asker knows before WordBroughtHome ({whyDelivered.Message})");
+                Check.That(settleDebug.Make("silent", SilentSignalPost.WordBroughtHome).Succeeded
+                    && deliveredQuest.End == SilentSignalPost.EndSettled && deliveredQuest.IsKnown,
+                    "WordBroughtHome records Knowledge on asker, flips IsKnown=true, and ends as settled (#13265)");
+                DebugCommandResult whySettled = settleDebug.Why("silent");
+                Check.That(whySettled.Succeeded
+                    && whySettled.Message.Contains("settled", StringComparison.Ordinal)
+                    && whySettled.Message.Contains("They know that it is done", StringComparison.Ordinal),
+                    $"quests.why reports native IsKnown ('They know that it is done') after settlement ({whySettled.Message})");
+
+                // 3. Dispatch-lost via actual container destruction (EndContainer) — NO manual NotifyItemMoved (#13247 R13247-3, #13265 Wait.Of)!
                 holdings.Provenance.ClearHistories();
                 quests.Restart();
                 QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
@@ -2322,6 +2384,28 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                 Quest lostQuest = quests.Quests.All.Single();
                 string lostDispatch = quests.AskOf(lostQuest.Name)!.DispatchName;
                 int lostSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == lostDispatch).Slot;
+
+                // Breaking an unrelated chest holding a different followed item MUST NOT affect SilentSignalPost!
+                const string UnrelatedItem = "Surveyor brass compass";
+                Check.That(holdings.AddFollowedItem(ItemCatalog.Compass, UnrelatedItem, new Cause("issued", holdings.Provenance.PlayerActor)),
+                    "added unrelated followed compass to pack");
+                int compassSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == UnrelatedItem).Slot;
+                Container decoyChest = new(new EntityId(0xE_9099UL));
+                holdings.Provenance.RegisterContainer(
+                    "chest:obs:decoy",
+                    decoyChest,
+                    "decoy chest",
+                    new Spot(HoldingsProvenance.OverworldPlace, Vector3.Zero),
+                    FollowedBindingLocation.WorldContainer);
+                using (ContainerEdit moveCompass = holdings.Containers.Edit(new Cause(Became.PutIn, holdings.Provenance.PlayerActor)))
+                {
+                    Check.Equal(1UL, moveCompass.MoveStack(holdings.Pack, decoyChest, InventorySlots.Stack(compassSlot), 1UL, WhenFull.RefuseAll).Moved,
+                        "stashed unrelated compass in decoy chest");
+                    Check.That(moveCompass.Publish(), "published move into decoy chest");
+                }
+                holdings.Provenance.EndContainer("chest:obs:decoy", decoyChest, new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor));
+                Check.That(lostQuest.IsOpen && lostQuest.End is null,
+                    "destroying a chest holding only an unrelated followed item leaves SilentSignalPost open (#13265 Wait.Of)");
 
                 Container chest = new(new EntityId(0xE_9100UL));
                 holdings.Provenance.RegisterContainer(

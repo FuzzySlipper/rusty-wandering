@@ -28,6 +28,7 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
             return double.PositiveInfinity;
         return learned.Account.What switch
         {
+            WanderingNoticingIds.AccountQuestDone => double.PositiveInfinity,
             WanderingNoticingIds.AccountStolen
                 or WanderingNoticingIds.AccountMissingGoods
                 or WanderingNoticingIds.AccountStruck
@@ -51,7 +52,8 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
 
     public float Weighs(string holder, Learned learned) => learned.Account.What switch
     {
-        WanderingNoticingIds.AccountStolen
+        WanderingNoticingIds.AccountQuestDone
+            or WanderingNoticingIds.AccountStolen
             or WanderingNoticingIds.AccountStruck
             or WanderingNoticingIds.AccountBlast => SeriousWeight,
         WanderingNoticingIds.AccountShot
@@ -117,6 +119,7 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
             WanderingNoticingIds.AccountRoadSpotted => $"{Name(account.Matter)} was spotted on the road",
             WanderingNoticingIds.AccountRoadTracks => $"tracks of {Name(account.Matter)} on the road",
             WanderingNoticingIds.AccountRoadDispatch => $"dispatch about {Name(account.Matter)}",
+            WanderingNoticingIds.AccountQuestDone => $"word reached home that {account.Matter} is done",
             _ => string.IsNullOrEmpty(account.What) ? account.Matter : $"{account.What} ({account.Matter})",
         };
     }

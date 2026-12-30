@@ -116,6 +116,7 @@ public sealed partial class CraftSurviveProduct
             OnMeetingMet = HandleRoadMeetingMet,
             OnChangedLeg = (_, _, _) => FollowBoat(),
             OnBlocked = (_, gate, _) => { worldMessage = $"Stopped at {gate.Name}."; },
+            OnRoadObstructionChanged = () => autosave?.Ask(ExpeditionAutosave.Journey),
         };
 
         expeditionRoads = new ExpeditionRoads(
@@ -779,6 +780,14 @@ public sealed partial class CraftSurviveProduct
 
     /// <summary>Player-facing road sightings readout strictly from <see cref="RoadSightings"/> / <see cref="Knowledge"/> (never leaks hidden live positions, #13149, #13245).</summary>
     internal string RoadSightingsReadout() => expeditionRoads?.PlayerSightingsSummary(conditions.Time.Seconds) ?? "no road travel";
+
+    /// <summary>Places a persistent overland road obstruction on <paramref name="roadName"/> via <see cref="Journeys.LiesAcross"/> (#13265).</summary>
+    internal bool PlaceRoadObstruction(string what, string roadName, double metres) =>
+        expeditionRoads is not null && expeditionRoads.PlaceRoadObstruction(what, roadName, metres);
+
+    /// <summary>Clears a persistent overland road obstruction via <see cref="Journeys.TryAgain"/> (#13265).</summary>
+    internal bool ClearRoadObstruction(string what) =>
+        expeditionRoads is not null && expeditionRoads.ClearRoadObstruction(what);
 
     /// <summary>Read-only preview summary for <c>craft.travel.routes</c> (#13196).</summary>
     internal string RoadRoutesReadout()

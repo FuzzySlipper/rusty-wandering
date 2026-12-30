@@ -161,12 +161,19 @@ internal sealed record SavedTraceWatch(
     double ExitRange);
 
 /// <summary>
+/// Plain serializable persistent overland road obstruction (e.g. storm-felled timber or washout) tracked across
+/// <see cref="Journeys.LiesAcross"/> / <see cref="Journeys.TryAgain"/> so active and returning journeys halt at the
+/// exact metre whether near or far and resume cleanly when cleared (#13265).
+/// </summary>
+internal sealed record SavedRoadObstruction(string What, string Road, double Metres);
+
+/// <summary>
 /// Atomic persisted snapshot of Wandering Years' <see cref="RustyWorlds.Roads"/> travel state under
-/// <see cref="World.SaveManifest.TravelRoads"/> (#13196, #13245): clock anchor, active <see cref="WorldsTravelState"/>,
+/// <see cref="World.SaveManifest.TravelRoads"/> (#13196, #13245, #13265): clock anchor, active <see cref="WorldsTravelState"/>,
 /// <see cref="RangePairState"/> active intervals, open <see cref="MeetingOffer"/>, active road <see cref="JourneyState"/>s,
 /// dynamic road definitions, saved open-ground <see cref="FieldRoadState"/>s (world points and gates only, zero grid cells),
-/// traveller gate/crossing/area knowledge, expedition fatigue/boat/sled flags, registered watches, and
-/// <see cref="SightingWatchState"/> records.
+/// persistent road obstructions, traveller gate/crossing/area knowledge, expedition fatigue/boat/sled flags, registered watches,
+/// and <see cref="SightingWatchState"/> records.
 /// </summary>
 internal sealed record RoadTravelSaveSnapshot(
     ClockState Clock,
@@ -189,7 +196,8 @@ internal sealed record RoadTravelSaveSnapshot(
     IReadOnlyList<FieldRoadState>? FieldRoads = null,
     IReadOnlyList<string>? KnownClosedCrossings = null,
     IReadOnlyList<ulong>? KnownClosedAreas = null,
-    IReadOnlyList<SavedRoadDefinition>? PermanentRoads = null)
+    IReadOnlyList<SavedRoadDefinition>? PermanentRoads = null,
+    IReadOnlyList<SavedRoadObstruction>? Obstructions = null)
 {
     internal IReadOnlyList<SavedRangeWatch> SavedWatches => Watches ?? [];
     internal IReadOnlyList<SightingWatchState> SavedSightingStates => SightingStates ?? [];
@@ -199,6 +207,7 @@ internal sealed record RoadTravelSaveSnapshot(
     internal IReadOnlyList<string> SavedKnownClosedCrossings => KnownClosedCrossings ?? [];
     internal IReadOnlyList<ulong> SavedKnownClosedAreas => KnownClosedAreas ?? [];
     internal IReadOnlyList<SavedRoadDefinition> SavedPermanentRoads => PermanentRoads ?? [];
+    internal IReadOnlyList<SavedRoadObstruction> SavedObstructions => Obstructions ?? [];
 
     internal static RoadTravelSaveSnapshot Empty { get; } = new(
         Clock: new ClockState(0d),
@@ -221,5 +230,6 @@ internal sealed record RoadTravelSaveSnapshot(
         FieldRoads: [],
         KnownClosedCrossings: [],
         KnownClosedAreas: [],
-        PermanentRoads: []);
+        PermanentRoads: [],
+        Obstructions: []);
 }

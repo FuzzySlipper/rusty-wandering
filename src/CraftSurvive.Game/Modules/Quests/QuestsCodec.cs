@@ -70,10 +70,7 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
                 WriteString(w, ask.DestinationTownName);
                 WriteString(w, ask.DispatchName);
                 w.Write(ask.DeadlineSeconds);
-                w.Write((byte)ask.Answer);
-                WriteNullableDouble(w, ask.AnsweredAtSeconds);
                 w.Write(ask.DeliveryHandedOver);
-                w.Write(ask.AskerInformed);
             }
 
             w.Write(state.Notes.Count);
@@ -122,10 +119,7 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
                 DestinationTownName: ReadRequiredString(r, "ask destination town name"),
                 DispatchName: ReadRequiredString(r, "ask dispatch name"),
                 DeadlineSeconds: ReadFiniteDouble(r, "ask deadline"),
-                Answer: ReadAskAnswer(r),
-                AnsweredAtSeconds: ReadNullableFiniteDouble(r, "ask answeredAt"),
-                DeliveryHandedOver: ReadBool(r, "ask delivered"),
-                AskerInformed: ReadBool(r, "ask informed")));
+                DeliveryHandedOver: ReadBool(r, "ask delivered")));
         }
 
         int noteCount = ReadCount(r, MaxNotes, "notes");
@@ -232,10 +226,6 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
             ValidateString(ask.DispatchName, required: true, "ask dispatch name");
             if (!double.IsFinite(ask.DeadlineSeconds) || ask.DeadlineSeconds < 0d)
                 throw new InvalidOperationException($"{Key.Key} ask '{ask.QuestName}' has invalid deadline {ask.DeadlineSeconds}.");
-            if (!Enum.IsDefined(ask.Answer))
-                throw new InvalidOperationException($"{Key.Key} ask '{ask.QuestName}' has invalid answer {ask.Answer}.");
-            if (ask.AnsweredAtSeconds is double ansAt && !double.IsFinite(ansAt))
-                throw new InvalidOperationException($"{Key.Key} ask '{ask.QuestName}' has non-finite AnsweredAtSeconds.");
         }
 
         if (state.Notes.Count > MaxNotes)
@@ -403,15 +393,6 @@ internal sealed class QuestsCodec(SaveIdentity identity) : IProductStateCodec<Qu
         QuestAnswer answer = (QuestAnswer)raw;
         if (!Enum.IsDefined(answer))
             throw new InvalidOperationException($"{Key.Key} has unknown QuestAnswer {raw}.");
-        return answer;
-    }
-
-    private static FrontierAskAnswer ReadAskAnswer(BinaryReader r)
-    {
-        byte raw = r.ReadByte();
-        FrontierAskAnswer answer = (FrontierAskAnswer)raw;
-        if (!Enum.IsDefined(answer))
-            throw new InvalidOperationException($"{Key.Key} has unknown FrontierAskAnswer {raw}.");
         return answer;
     }
 

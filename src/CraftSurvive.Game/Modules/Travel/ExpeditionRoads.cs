@@ -141,6 +141,9 @@ internal sealed class ExpeditionRoadsHooks
 
     /// <summary>Optional live physical open/closed check for open-ground <see cref="FieldCrossing"/> gates (<see cref="ITravelRules.MayPass"/>).</summary>
     internal Func<RoadCourse, Gate, double, bool>? IsCrossingActuallyOpen { get; init; }
+
+    /// <summary>Called whenever a persistent road obstruction is placed or cleared via <see cref="Journeys.LiesAcross"/> / <see cref="Journeys.TryAgain"/> (#13265).</summary>
+    internal Action? OnRoadObstructionChanged { get; init; }
 }
 
 /// <summary>
@@ -182,6 +185,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     private readonly Dictionary<string, RoadProfile> profiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> gateOpenState = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> crossingOpenState = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedRoadObstruction> roadObstructions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedRangeWatch> registeredWatches = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedRangeWatch> travellerByJourney = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedSightingWatch> registeredSightingWatches = new(StringComparer.Ordinal);
@@ -316,6 +320,15 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     /// <summary>Registered <see cref="RoadProfile"/> definitions by road name.</summary>
     internal IReadOnlyDictionary<string, RoadProfile> Profiles => profiles;
 
+    /// <summary>Persistent overland road obstructions currently registered for <see cref="Journeys.LiesAcross"/> (#13265).</summary>
+    internal IReadOnlyCollection<SavedRoadObstruction> Obstructions => roadObstructions.Values;
+
+    /// <summary>Strips any <see cref="PatrolReverseSuffix"/> to return the canonical forward road name.</summary>
+    internal static string CanonicalRoadName(string roadName) =>
+        roadName.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal)
+            ? roadName[..^PatrolReverseSuffix.Length]
+            : roadName;
+
     /// <summary>Current immutable <see cref="RoadNetwork"/> built for route previews or active travel, if any.</summary>
     internal RoadNetwork? Network { get; private set; }
 
@@ -401,6 +414,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         }
 
         Journey journey = Journeys.SetOut(name, road, speed, driver);
+        ApplyRoadObstructionsToJourney(journey);
         double exitContact = contactExitRange ?? Math.Max(contactRange + 8d, DefaultContactExitRangeMetres);
         RegisterJourneyWatch(new SavedRangeWatch(
             WatchId: $"contact:{name}",
@@ -1027,6 +1041,171 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         }
     }
 
+    /// <summary>
+    /// Places or updates a persistent overland road obstruction (such as storm-felled timber or a washout) along
+    /// <paramref name="roadName"/> at <paramref name="metres"/> and wires <see cref="Journeys.LiesAcross"/> onto every
+    /// active journey approaching it, whether near/in-play or off-screen (#13265).
+    /// </summary>
+    internal bool PlaceRoadObstruction(string what, string roadName, double metres)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(what);
+        ArgumentException.ThrowIfNullOrWhiteSpace(roadName);
+        if (!double.IsFinite(metres) || metres < 0d)
+            throw new ArgumentOutOfRangeException(nameof(metres), metres, "Road obstruction metre must be finite and non-negative.");
+
+        bool passedReversed = roadName.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal);
+        string canonicalRoad = CanonicalRoadName(roadName);
+        double canonicalMetres = metres;
+        if (roadsByName.TryGetValue(canonicalRoad, out Road? forwardRoad))
+        {
+            if (metres > forwardRoad.Length)
+                throw new ArgumentOutOfRangeException(nameof(metres), metres, $"Road '{canonicalRoad}' goes from 0 to {forwardRoad.Length} m.");
+            canonicalMetres = passedReversed ? forwardRoad.Length - metres : metres;
+        }
+        else if (roadsByName.TryGetValue(roadName, out Road? actualRoad))
+        {
+            if (metres > actualRoad.Length)
+                throw new ArgumentOutOfRangeException(nameof(metres), metres, $"Road '{roadName}' goes from 0 to {actualRoad.Length} m.");
+            canonicalMetres = passedReversed ? actualRoad.Length - metres : metres;
+        }
+
+        string? previousRoad = null;
+        if (roadObstructions.TryGetValue(what, out SavedRoadObstruction? existing))
+        {
+            if (string.Equals(existing.Road, canonicalRoad, StringComparison.Ordinal) && Math.Abs(existing.Metres - canonicalMetres) <= 1e-9d)
+            {
+                SyncRoadObstructionsForRoad(canonicalRoad);
+                return false;
+            }
+            previousRoad = existing.Road;
+        }
+
+        if (Clock.Now > roster.Now)
+            roster.Lived(Clock.Now);
+
+        if (previousRoad is not null && !string.Equals(previousRoad, canonicalRoad, StringComparison.Ordinal))
+        {
+            Journeys.TryAgain(what);
+            roadObstructions[what] = new SavedRoadObstruction(what, canonicalRoad, canonicalMetres);
+            SyncRoadObstructionsForRoad(previousRoad);
+        }
+        else
+        {
+            roadObstructions[what] = new SavedRoadObstruction(what, canonicalRoad, canonicalMetres);
+        }
+
+        SyncRoadObstructionsForRoad(canonicalRoad);
+        Ranges.Refresh();
+        hooks.OnRoadObstructionChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// Places a persistent overland road obstruction at the nearest point along <paramref name="roadName"/> to
+    /// <paramref name="worldXZ"/> and wires <see cref="Journeys.LiesAcross"/> onto approaching journeys (#13265).
+    /// </summary>
+    internal bool PlaceRoadObstructionAtWorldPoint(string what, string roadName, Vector2 worldXZ)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(what);
+        ArgumentException.ThrowIfNullOrWhiteSpace(roadName);
+        string canonicalRoad = CanonicalRoadName(roadName);
+        if (!roadsByName.TryGetValue(canonicalRoad, out Road? road) && !roadsByName.TryGetValue(roadName, out road))
+            return false;
+        float y = (float)(hooks.HeightAt?.Invoke(worldXZ.X, worldXZ.Y) ?? 0d);
+        double metres = road.Nearest(new Vector3(worldXZ.X, y, worldXZ.Y), 0d, 0d, road.Length);
+        return PlaceRoadObstruction(what, road.Name, metres);
+    }
+
+    /// <summary>
+    /// Clears a persistent overland road obstruction, frees any halted journey via <see cref="Journeys.TryAgain"/>
+    /// (both off-screen and in play), and wires the next obstruction ahead on that road if another remains (#13265).
+    /// </summary>
+    internal bool ClearRoadObstruction(string what)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(what);
+        bool removed = roadObstructions.Remove(what, out SavedRoadObstruction? existing);
+
+        HashSet<string>? affectedRoads = null;
+        IReadOnlyList<Journey> active = Journeys.All;
+        for (int i = 0; i < active.Count; i++)
+        {
+            Journey j = active[i];
+            if (string.Equals(j.Across?.What, what, StringComparison.Ordinal)
+                || (j.Held is { } held && string.Equals(held.By, what, StringComparison.Ordinal)))
+            {
+                affectedRoads ??= new HashSet<string>(StringComparer.Ordinal);
+                affectedRoads.Add(CanonicalRoadName(j.Road.Name));
+            }
+        }
+
+        if (Clock.Now > roster.Now)
+            roster.Lived(Clock.Now);
+
+        Journeys.TryAgain(what);
+
+        if (existing is not null)
+            SyncRoadObstructionsForRoad(existing.Road);
+        if (affectedRoads is not null)
+        {
+            foreach (string road in affectedRoads)
+            {
+                if (existing is null || !string.Equals(road, existing.Road, StringComparison.Ordinal))
+                    SyncRoadObstructionsForRoad(road);
+            }
+        }
+
+        Ranges.Refresh();
+        if (removed || affectedRoads is not null)
+        {
+            hooks.OnRoadObstructionChanged?.Invoke();
+            return true;
+        }
+        return false;
+    }
+
+    private void SyncRoadObstructionsForRoad(string canonicalRoad)
+    {
+        if (Journeys.All.Count == 0) return;
+        foreach (Journey journey in Journeys.All.ToArray())
+        {
+            if (string.Equals(CanonicalRoadName(journey.Road.Name), canonicalRoad, StringComparison.Ordinal))
+                ApplyRoadObstructionsToJourney(journey);
+        }
+    }
+
+    private void ApplyRoadObstructionsToJourney(Journey journey)
+    {
+        if (roadObstructions.Count == 0 || !Journeys.All.Contains(journey)) return;
+        string canonicalRoad = CanonicalRoadName(journey.Road.Name);
+        bool reversed = journey.Road.Name.EndsWith(PatrolReverseSuffix, StringComparison.Ordinal);
+        double now = Math.Max(Clock.Now, roster.Now);
+        double currentMetres = journey.At(now);
+
+        SavedRoadObstruction? first = null;
+        double firstMetres = double.PositiveInfinity;
+        foreach (SavedRoadObstruction obs in roadObstructions.Values)
+        {
+            if (!string.Equals(obs.Road, canonicalRoad, StringComparison.Ordinal))
+                continue;
+            double mapped = reversed
+                ? Math.Clamp(journey.Road.Length - obs.Metres, 0d, journey.Road.Length)
+                : Math.Clamp(obs.Metres, 0d, journey.Road.Length);
+            bool alreadyMatched = string.Equals(journey.Across?.What, obs.What, StringComparison.Ordinal)
+                || (journey.Held is { Kind: Halt.InTheWay } held && string.Equals(held.By, obs.What, StringComparison.Ordinal));
+            if (!alreadyMatched && mapped < currentMetres - 1e-6d)
+                continue;
+            if (mapped < firstMetres - 1e-9d
+                || (Math.Abs(mapped - firstMetres) <= 1e-9d && first is not null && string.CompareOrdinal(obs.What, first.What) < 0))
+            {
+                first = obs;
+                firstMetres = mapped;
+            }
+        }
+
+        if (first is not null && Journeys.All.Contains(journey))
+            Journeys.LiesAcross(journey, first.What, firstMetres);
+    }
+
     /// <summary>Builds a read-only <see cref="WanderingRoutePolicy"/> reflecting traveller knowledge and forecast (never live hidden world state).</summary>
     internal WanderingRoutePolicy BuildRoutePolicy(Func<double, double, IReadOnlyList<TravelCost>, double>? customScore = null) => new(
         profiles,
@@ -1393,7 +1572,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             FieldRoads: fieldRoads,
             KnownClosedCrossings: [.. Knowledge.KnownClosedCrossings.OrderBy(c => c, StringComparer.Ordinal)],
             KnownClosedAreas: [.. Knowledge.KnownClosedAreas.OrderBy(a => a)],
-            PermanentRoads: savedPermanentRoads);
+            PermanentRoads: savedPermanentRoads,
+            Obstructions: [.. roadObstructions.Values.OrderBy(o => o.What, StringComparer.Ordinal)]);
     }
 
     private IReadOnlyList<FieldRoadState> CaptureActiveFieldRoads()
@@ -1422,10 +1602,14 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
         roadsByName.Clear();
         profiles.Clear();
+        roadObstructions.Clear();
         registeredWatches.Clear();
         travellerByJourney.Clear();
         registeredSightingWatches.Clear();
         registeredTraceWatches.Clear();
+
+        foreach (SavedRoadObstruction obs in saved.SavedObstructions)
+            roadObstructions[obs.What] = obs;
 
         if (permanentNetwork is not null)
         {
@@ -1651,7 +1835,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             : $"{Meetings.Phase.ToString().ToLowerInvariant()}:{Meetings.Offer?.OtherId ?? "?"}{(Meetings.Offer?.Forced == true ? "(forced)" : "")}";
         string refusal = Travel.WhyNotGo() ?? "none";
         return string.Create(CultureInfo.InvariantCulture,
-            $"roadPhase={phase} roadLegs={Travel.Legs.Count} legIdx={Travel.LegIndex} roadDist={Travel.Distance:F0}m roadFatigue={Travel.CostOf(TravelConditionModel.FatigueCostKind):F2} meeting={meeting} watches={Ranges.Watches.Count} sightingWatches={Sightings.Watches.Count} field={(HasFieldNetwork ? "on" : "off")} journeys={Journeys.All.Count} refusal={refusal}");
+            $"roadPhase={phase} roadLegs={Travel.Legs.Count} legIdx={Travel.LegIndex} roadDist={Travel.Distance:F0}m roadFatigue={Travel.CostOf(TravelConditionModel.FatigueCostKind):F2} meeting={meeting} watches={Ranges.Watches.Count} sightingWatches={Sightings.Watches.Count} field={(HasFieldNetwork ? "on" : "off")} journeys={Journeys.All.Count} obstructions={roadObstructions.Count} refusal={refusal}");
     }
 
     public void Dispose()
@@ -2029,7 +2213,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         return Rolled.There;
     }
 
-    bool IJourneyRules.StaysInTheWay(Journey journey, string what) => false;
+    bool IJourneyRules.StaysInTheWay(Journey journey, string what) => roadObstructions.ContainsKey(what);
 
     IReadOnlyList<Vector3>? IJourneyRules.WayBack(Journey journey, Vector3 from, Vector3 to) => [];
 
@@ -2060,7 +2244,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
                 RegisterRoad(revRoad, new RoadProfile(revName, LegMode.Walk, false, false, false,
                     [new RoadSegmentPace(0d, revRoad.Length, Math.Max(journey.Speed, TravelConditionModel.MinimumSpeedMetresPerSecond), LegMode.Walk)]));
             }
-            _ = Journeys.SetOut(journey.Name, revRoad, journey.Speed, journey.People);
+            Journey returning = Journeys.SetOut(journey.Name, revRoad, journey.Speed, journey.People);
+            ApplyRoadObstructionsToJourney(returning);
         }
     }
 
