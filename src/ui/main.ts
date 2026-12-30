@@ -286,7 +286,7 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
       return false;
     },
     captureKey: (event) => {
-      if (loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent() || commandRadial.isOpen() || castingRing.isOpen() || useMenu.isOpen()) {
+      if (loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent() || commandRadial.isOpen() || castingRing.isOpen() || (useMenu.isOpen() && !screens.isOpen())) {
         return false;
       }
       return screens.handlePackKey(event);

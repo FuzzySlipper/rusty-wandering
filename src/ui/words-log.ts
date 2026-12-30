@@ -46,7 +46,7 @@ export function mountWordsLog(
     if (facts === null) return;
     kept = Math.max(1, facts.kept);
     let changed = false;
-    if (facts.generation !== generation) {
+    if (facts.generation !== generation || facts.last < lastSeen) {
       generation = facts.generation;
       lastSeen = 0;
       buffer = [];

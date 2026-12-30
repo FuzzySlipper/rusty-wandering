@@ -2207,6 +2207,92 @@ Check.Section("WanderingTownTalk (TalkView/TalkPage) and WanderingWordsLog (Text
         // 5. TalkPage act=back closes both TalkView and TownModule cleanly.
         Check.That(townTalk.HandleInput([TalkPayload(new { act = "back" })]), "TalkPage handles act=back (#13195)");
         Check.That(!town.Open && !townTalk.View.IsOpen, "TalkPage act=back closes conversation cleanly (#13195)");
+
+        // 6. Default TalkPage numeric labels stay fixed 1..N (unaffected by hotbar rebinding, #13195 R13195-4).
+        static string? ReadFirstString(UiValue value, string propertyName)
+        {
+            ReadOnlySpan<StructuredValueNode> nodes = value.Nodes.Span;
+            ReadOnlySpan<byte> utf8 = value.Utf8.Span;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                StructuredValueNode node = nodes[i];
+                if (node.Kind == StructuredValueKind.String && node.KeyLen > 0)
+                {
+                    string key = Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
+                    if (string.Equals(key, propertyName, StringComparison.Ordinal))
+                        return Encoding.UTF8.GetString(utf8.Slice((int)node.TextOffset, (int)node.TextLen));
+                }
+            }
+            return null;
+        }
+        static double? ReadFirstNumber(UiValue value, string propertyName)
+        {
+            ReadOnlySpan<StructuredValueNode> nodes = value.Nodes.Span;
+            ReadOnlySpan<byte> utf8 = value.Utf8.Span;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                StructuredValueNode node = nodes[i];
+                if (node.Kind == StructuredValueKind.Number && node.KeyLen > 0)
+                {
+                    string key = Encoding.UTF8.GetString(utf8.Slice((int)node.KeyOffset, (int)node.KeyLen));
+                    if (string.Equals(key, propertyName, StringComparison.Ordinal))
+                        return node.NumberValue;
+                }
+            }
+            return null;
+        }
+        Check.Equal("1", ReadFirstString(initialTalkValue, "label"),
+            "TalkPage defaults first topic badge to 1 (#13195 R13195-4)");
+
+        // 7. ResetForWorld after a full 64+ entry World 1 batch bumps TextLog.Generation so World 2 greetings & replies never stall (#13195 R13195-2).
+        int genBeforeReset = wordsLog.Log.Generation;
+        for (int i = 0; i < 70; i++)
+            wordsLog.Add(RustyWorlds.Playing.TextKind.Notice, $"World 1 notice {i + 1}");
+        UiValue fullBatchValue;
+        {
+            Rusty.Engine.UiValueBuilder b = new();
+            uint root = wordsLog.Write(b);
+            fullBatchValue = b.Build(root);
+        }
+        Check.Equal(64, ReadArrayCount(fullBatchValue, "entries"), "World 1 emits a full 64-entry WordsPage batch (#13195 R13195-2)");
+        Check.That(wordsLog.HandleInput([WordsPayload(new { act = "have", generation = genBeforeReset, last = wordsLog.Log.Last, offerSeq = 0 })]),
+            "World 1 acknowledges full batch (#13195 R13195-2)");
+
+        wordsLog.ResetForWorld(town);
+        Check.That(wordsLog.Log.Generation > genBeforeReset && wordsLog.Log.Count == 0,
+            "ResetForWorld increments TextLog.Generation and empties kept entries (#13195 R13195-2)");
+        int world2Gen = wordsLog.Log.Generation;
+
+        long world2GreetingNum = wordsLog.Add(RustyWorlds.Playing.TextKind.Speech, "Fresh coast greeting.", speaker: "Mara");
+        UiValue world2First;
+        {
+            Rusty.Engine.UiValueBuilder b = new();
+            uint root = wordsLog.Write(b);
+            world2First = b.Build(root);
+        }
+        Check.Equal((double)world2Gen, ReadFirstNumber(world2First, "generation"),
+            "World 2 WordsPage emits the bumped TextLog.Generation (#13195 R13195-2)");
+        Check.Equal(1, ReadArrayCount(world2First, "entries"),
+            "World 2 streams its first greeting immediately (#13195 R13195-2)");
+        Check.That(Encoding.UTF8.GetString(world2First.Utf8.Span).Contains("Fresh coast greeting.", StringComparison.Ordinal),
+            "World 2 payload contains the new greeting text (#13195 R13195-2)");
+        Check.That(wordsLog.HandleInput([WordsPayload(new { act = "have", generation = world2Gen, last = world2GreetingNum, offerSeq = 0 })]),
+            "World 2 first greeting is acknowledged on new generation (#13195 R13195-2)");
+
+        wordsLog.Add(RustyWorlds.Playing.TextKind.Speech, "Second world follow-up.", speaker: "Mara");
+        UiValue world2Second;
+        {
+            Rusty.Engine.UiValueBuilder b = new();
+            uint root = wordsLog.Write(b);
+            world2Second = b.Build(root);
+        }
+        Check.Equal(1, ReadArrayCount(world2Second, "entries"),
+            "World 2 streams subsequent reply cleanly after acknowledging greeting (#13195 R13195-2)");
+
+        // DetachTown (Return to Title) also increments generation cleanly without resetting to 0.
+        wordsLog.DetachTown();
+        Check.That(wordsLog.Log.Generation > world2Gen && wordsLog.Log.Count == 0,
+            "DetachTown increments generation and clears entries on unload (#13195 R13195-2)");
     });
 });
 

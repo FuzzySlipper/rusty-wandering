@@ -17,7 +17,7 @@ namespace CraftSurvive.Game.Modules.World;
 internal sealed class WanderingWordsLog : IDisposable
 {
     private readonly ProductUiPublisher publisher;
-    private readonly TownModule? town;
+    private TownModule? town;
     private readonly TextLog log = new();
     private readonly WordsPage page = new();
     private bool disposed;
@@ -39,6 +39,33 @@ internal sealed class WanderingWordsLog : IDisposable
 
     /// <summary>Clears the log on world reset or new expedition, incrementing <see cref="TextLog.Generation"/>.</summary>
     internal void Clear() => log.Clear();
+
+    /// <summary>
+    /// Preserves the session's <see cref="TextLog"/> across world creation/reload while incrementing
+    /// <see cref="TextLog.Generation"/> via <see cref="TextLog.Clear"/> and rebinding town speech (#13195 R13195-2).
+    /// </summary>
+    internal void ResetForWorld(TownModule? nextTown)
+    {
+        if (disposed) return;
+        if (town is not null)
+            town.OnSpoken -= OnTownSpoken;
+        town = nextTown;
+        if (town is not null)
+            town.OnSpoken += OnTownSpoken;
+        log.Clear();
+    }
+
+    /// <summary>Detaches the current town and clears the log when returning to title without resetting generation to 0 (#13195 R13195-2).</summary>
+    internal void DetachTown()
+    {
+        if (disposed) return;
+        if (town is not null)
+        {
+            town.OnSpoken -= OnTownSpoken;
+            town = null;
+        }
+        log.Clear();
+    }
 
     /// <summary>Appends a line directly into the player's text log.</summary>
     internal long Add(TextKind kind, string text, string? speaker = null, bool wrong = false) =>

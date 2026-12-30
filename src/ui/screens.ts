@@ -979,7 +979,7 @@ export function mountScreens(
   let openedViaProjectionAt = -Infinity;
 
   const canTriggerShortcut = (): boolean =>
-    !layers.loading && !layers.menu && !layers.options && !layers.title && !layers.town && !layers.ring && !layers.developer && !isBlockedByWorldOrTitle();
+    !layers.loading && !layers.menu && !layers.options && !layers.title && !layers.town && !layers.ring && !layers.use && !layers.developer && !isBlockedByWorldOrTitle();
 
   const onKey = (event: KeyboardEvent): void => {
     if (event.repeat || !canTriggerShortcut()) return;

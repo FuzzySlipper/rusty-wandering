@@ -738,3 +738,339 @@ test('Portrait-preserving Town adapts TalkPage (`worlds.talk`) + WordsPage (`wor
     globalThis.HTMLElement = prevEl;
   }
 });
+
+test('Moving selection during a minded Use-key or controller hold cancels confirmation while direct digit holds survive (#13195 R13195-1)', async (t) => {
+  if (!existsSync(join(compiledRoot, 'use-menu.js'))) {
+    t.skip('Run pnpm run check:ui first to emit compiled JS');
+    return;
+  }
+  const { doc, win, body, FakeElement, FakeEvent, advanceMs } = createMiniDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEl = globalThis.HTMLElement;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.HTMLElement = FakeElement;
+
+  try {
+    const { mountUseMenu } = await import(pathToFileURL(join(compiledRoot, 'use-menu.js')).href);
+
+    const sampleUse = {
+      thing: 'bag:1',
+      title: 'Traveler pack',
+      chosen: 2,
+      lines: [
+        { label: '1', verb: 'take', words: 'Take all', whyNot: '', minded: false },
+        { label: '2', verb: 'inspect', words: 'Look inside', whyNot: '', minded: false },
+        { label: '3', verb: 'steal', words: 'Take owned goods', whyNot: '', minded: true },
+        { label: '4', verb: 'pry', words: 'Pry lock', whyNot: 'Needs a crowbar.', minded: false },
+      ],
+      said: '',
+      keys: '1–9 or click: act',
+    };
+
+    const ports = createFakePorts({ worldsUse: sampleUse });
+    const useMenu = mountUseMenu(body, ports.intents, ports.projection);
+
+    // 1. Controller A hold on minded chosen=2 -> move down & project chosen=3 (unchanged lines) before 350 ms -> cancels!
+    ports.claims.length = 0;
+    assert.equal(useMenu.handleButton('button-0'), true);
+    advanceMs(100);
+    assert.equal(useMenu.handleButton('button-13'), true);
+    ports.pushProjection({ worldsUse: { ...sampleUse, chosen: 3 } });
+    advanceMs(350);
+    useMenu.handleButtonRelease('button-0');
+    assert.equal(
+      ports.claims.some((c) => c.intent === 'worlds.use' && c.data?.act === 'choose'),
+      false,
+      'moving selection away during controller A hold must cancel minded confirmation through release',
+    );
+
+    // 2. Selection-based Use key (KeyE) hold on minded chosen=2 -> projected chosen=3 (unchanged lines) -> cancels!
+    ports.pushProjection({ worldsUse: sampleUse });
+    ports.claims.length = 0;
+    doc.dispatchEvent(new FakeEvent('keydown', { key: 'e', code: 'KeyE' }));
+    advanceMs(120);
+    ports.pushProjection({ worldsUse: { ...sampleUse, chosen: 3 } });
+    advanceMs(350);
+    doc.dispatchEvent(new FakeEvent('keyup', { key: 'e', code: 'KeyE' }));
+    assert.equal(
+      ports.claims.some((c) => c.intent === 'worlds.use' && c.data?.act === 'choose'),
+      false,
+      'moving selection away during Use-key hold must cancel minded confirmation through release',
+    );
+
+    // 3. Direct Digit3 hold on minded row 2 -> projected chosen=3 (unchanged lines) -> still confirms row 2!
+    ports.pushProjection({ worldsUse: sampleUse });
+    ports.claims.length = 0;
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '3', code: 'Digit3' }));
+    advanceMs(120);
+    ports.pushProjection({ worldsUse: { ...sampleUse, chosen: 3 } });
+    advanceMs(300);
+    assert.deepEqual(
+      ports.claims.at(-1),
+      {
+        intent: 'worlds.use',
+        data: { act: 'choose', thing: 'bag:1', line: 2, verb: 'steal', words: 'Take owned goods', held: true },
+      },
+      'direct digit hold must still confirm its addressed row when chosen moves elsewhere',
+    );
+    doc.dispatchEvent(new FakeEvent('keyup', { key: '3', code: 'Digit3' }));
+
+    useMenu.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.HTMLElement = prevEl;
+  }
+});
+
+test('WordsLogReader accepts and acknowledges a second world transcript after a full 64+ entry batch (#13195 R13195-2)', async (t) => {
+  if (!existsSync(join(compiledRoot, 'words-log.js'))) {
+    t.skip('Run pnpm run check:ui first to emit compiled JS');
+    return;
+  }
+  const { mountWordsLog } = await import(pathToFileURL(join(compiledRoot, 'words-log.js')).href);
+
+  const makeWords = (generation, last, entries) => ({
+    generation,
+    last,
+    kept: 300,
+    entries,
+    open: false,
+    atTheLine: false,
+    waits: false,
+    loads: false,
+    doing: null,
+    heldBy: null,
+    script: null,
+    offers: null,
+    scroll: null,
+  });
+
+  const ports = createFakePorts({ worldsWords: null });
+  const wordsLog = mountWordsLog(ports.intents, ports.projection);
+
+  // World 1: full 64-entry batch + overflow to 70 entries, all acknowledged.
+  const firstBatch = Array.from({ length: 64 }, (_, i) => ({
+    number: i + 1, kind: 'notice', text: `Old world line ${i + 1}`, speaker: null, wrong: false,
+  }));
+  ports.pushProjection({ worldsWords: makeWords(0, 70, firstBatch) });
+  assert.deepEqual(ports.claims.at(-1), {
+    intent: 'worlds.words',
+    data: { act: 'have', generation: 0, last: 64, offerSeq: 0 },
+  });
+
+  const restBatch = Array.from({ length: 6 }, (_, i) => ({
+    number: 65 + i, kind: 'notice', text: `Old world line ${65 + i}`, speaker: null, wrong: false,
+  }));
+  ports.pushProjection({ worldsWords: makeWords(0, 70, restBatch) });
+  assert.equal(wordsLog.lastNumber(), 70);
+
+  // World teardown / title publishes null worldsWords.
+  ports.pushProjection({ worldsWords: null });
+
+  // World 2: ResetForWorld increments TextLog.Generation (0 -> 1); first greeting starts at number 1.
+  ports.claims.length = 0;
+  ports.pushProjection({
+    worldsWords: makeWords(1, 1, [
+      { number: 1, kind: 'speech', text: 'Welcome to the new coast.', speaker: 'Sora', wrong: false },
+    ]),
+  });
+  assert.equal(wordsLog.generation(), 1);
+  assert.equal(wordsLog.lastNumber(), 1);
+  assert.deepEqual(wordsLog.entries().map((e) => e.text), ['Welcome to the new coast.']);
+  assert.deepEqual(ports.claims.at(-1), {
+    intent: 'worlds.words',
+    data: { act: 'have', generation: 1, last: 1, offerSeq: 0 },
+  });
+
+  // World 2 subsequent reply is accepted and acknowledged.
+  ports.claims.length = 0;
+  ports.pushProjection({
+    worldsWords: makeWords(1, 2, [
+      { number: 2, kind: 'speech', text: 'The ferry crosses at dawn.', speaker: 'Sora', wrong: false },
+    ]),
+  });
+  assert.equal(wordsLog.lastNumber(), 2);
+  assert.deepEqual(wordsLog.entries().map((e) => e.text), ['Welcome to the new coast.', 'The ferry crosses at dawn.']);
+  assert.deepEqual(ports.claims.at(-1), {
+    intent: 'worlds.words',
+    data: { act: 'have', generation: 1, last: 2, offerSeq: 0 },
+  });
+
+  wordsLog.dispose();
+});
+
+test('Escape/Back closes only the visible top layer over Use menu and shortcuts cannot stack Player Menu over Use (#13195 R13195-3)', async (t) => {
+  if (!existsSync(join(compiledRoot, 'use-menu.js')) || !existsSync(join(compiledRoot, 'worlds/worlds-escape.js'))) {
+    t.skip('Run pnpm run check:ui first to emit compiled JS');
+    return;
+  }
+  const { doc, win, body, FakeElement, FakeEvent } = createMiniDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEl = globalThis.HTMLElement;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.HTMLElement = FakeElement;
+
+  try {
+    const { mountUseMenu } = await import(pathToFileURL(join(compiledRoot, 'use-menu.js')).href);
+    const { mountEscape } = await import(pathToFileURL(join(compiledRoot, 'worlds/worlds-escape.js')).href);
+
+    let playerMenuOpen = true;
+    const ports = createFakePorts({
+      worldsUse: {
+        thing: 'bag:1',
+        title: 'Supply crate',
+        chosen: 0,
+        lines: [{ label: '1', verb: 'open', words: 'Open crate', whyNot: '', minded: false }],
+        said: '',
+        keys: '1–9 or click: act',
+      },
+    });
+    const useMenu = mountUseMenu(body, ports.intents, ports.projection, {
+      busy: () => playerMenuOpen,
+    });
+
+    const escape = mountEscape(body, {
+      layers: [
+        useMenu,
+        {
+          back() {
+            if (!playerMenuOpen) return false;
+            playerMenuOpen = false;
+            return true;
+          },
+        },
+      ],
+    });
+
+    // First Escape while Character/Player Menu is on top closes ONLY the visible top layer, NOT the Use list underneath!
+    ports.claims.length = 0;
+    doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', code: 'Escape' }));
+    doc.dispatchEvent(new FakeEvent('keyup', { key: 'Escape', code: 'Escape' }));
+    assert.equal(playerMenuOpen, false, 'first Escape closes the visible top Player Menu');
+    assert.equal(ports.claims.length, 0, 'first Escape must NOT dismiss the underlying Use menu while busy');
+
+    // Second Escape (now that Player Menu is closed and Use menu is topmost) dismisses the Use menu!
+    doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', code: 'Escape' }));
+    doc.dispatchEvent(new FakeEvent('keyup', { key: 'Escape', code: 'Escape' }));
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.use', data: { act: 'back' } });
+
+    // Source guardrail: Player Menu shortcuts also forbid stacking over an open Use menu (`!layers.use`).
+    const screensSrc = readFileSync(join(repoRoot, 'src/ui/screens.ts'), 'utf8');
+    assert.match(screensSrc, /canTriggerShortcut\s*=\s*\(\)\s*:\s*boolean\s*=>[\s\S]*?!layers\.use\b/);
+
+    escape.dispose();
+    useMenu.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.HTMLElement = prevEl;
+  }
+});
+
+test('Use and Talk badges stay synchronized with fixed 1–9 handlers after swapping hotbar slots (#13195 R13195-4)', async (t) => {
+  if (!existsSync(join(compiledRoot, 'use-menu.js')) || !existsSync(join(compiledRoot, 'town.js'))) {
+    t.skip('Run pnpm run check:ui first to emit compiled JS');
+    return;
+  }
+  const { doc, win, body, FakeElement, FakeEvent } = createMiniDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEl = globalThis.HTMLElement;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.HTMLElement = FakeElement;
+
+  try {
+    const { createLiveBindings } = await import(pathToFileURL(join(compiledRoot, 'bindings.js')).href);
+    const { mountUseMenu } = await import(pathToFileURL(join(compiledRoot, 'use-menu.js')).href);
+    const { mountTown } = await import(pathToFileURL(join(compiledRoot, 'town.js')).href);
+
+    // Simulate swapped Hotbar 1 <-> Hotbar 2 bindings on the live options port.
+    const fakeOptions = {
+      readControlScheme() {
+        return {
+          bindings: [
+            { action: 'hotbar1', key: 'Digit2', button: '', mouse: -1 },
+            { action: 'hotbar2', key: 'Digit1', button: '', mouse: -1 },
+            { action: 'use', key: 'KeyE', button: 'button-0', mouse: -1 },
+          ],
+        };
+      },
+      subscribeControlScheme() { return () => {}; },
+    };
+    const bindings = createLiveBindings(fakeOptions);
+
+    // 1. C# binds UsePage and TalkPage with shared default 1–9 labels, NOT HotbarNumberLabel.
+    const productSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/CraftSurviveProduct.cs'), 'utf8');
+    assert.doesNotMatch(productSrc, /HotbarNumberLabel/, 'Use and Talk must not relabel 1–9 choices from rebound Hotbar slots');
+    assert.match(productSrc, /BindWorldsUse\(values => worldThings\.WriteUseMenu\(values, keys: UseMenuKeysHelp\(\)\)\)/);
+    assert.match(productSrc, /BindWorldsTalk\(values => townTalk\.Write\(values, keys: TalkKeysHelp\(\)\)\)/);
+
+    // 2. Use menu badges "1" and "2" match Digit1 -> line 0 and Digit2 -> line 1 even with swapped hotbar bindings.
+    const usePorts = createFakePorts({
+      worldsUse: {
+        thing: 'crate:1',
+        title: 'Supply crate',
+        chosen: 0,
+        lines: [
+          { label: '1', verb: 'open', words: 'Open crate', whyNot: '', minded: false },
+          { label: '2', verb: 'inspect', words: 'Inspect crate', whyNot: '', minded: false },
+        ],
+        said: '',
+        keys: '1–9 or click: act',
+      },
+    });
+    const useMenu = mountUseMenu(body, usePorts.intents, usePorts.projection, { bindings });
+    const useBadges = Array.from(useMenu.element.querySelectorAll('.number')).map((el) => el.textContent);
+    assert.deepEqual(useBadges, ['1', '2']);
+    usePorts.claims.length = 0;
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '1', code: 'Digit1' }));
+    assert.equal(usePorts.claims.at(-1)?.data?.line, 0, 'Digit1 selects choice labeled 1');
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '2', code: 'Digit2' }));
+    assert.equal(usePorts.claims.at(-1)?.data?.line, 1, 'Digit2 selects choice labeled 2');
+    useMenu.dispose();
+
+    // 3. Talk badges "1" and "2" match Digit1 -> topic 0 and Digit2 -> topic 1 even with swapped hotbar bindings.
+    const talkPorts = createFakePorts({
+      townOpen: 1,
+      townSelected: 'inn',
+      townSelectedName: "The Gull's Rest",
+      townVisit: '1',
+      townSpeaker: 'Mara',
+      townRole: 'Innkeeper',
+      townPortrait: '',
+      townSpeech: 'Good evening.',
+      townOutcome: '',
+      townChoices: 'news|Ask for news|Local rumours|1||talk;meal|Take a warm meal|Restores food|1||service',
+      worldsTalk: {
+        who: '1:inn',
+        title: 'Mara',
+        chosen: 0,
+        topics: [
+          { id: 'news', label: '1', words: 'Ask for news', whyNot: '', asked: false },
+          { id: 'meal', label: '2', words: 'Take a warm meal', whyNot: '', asked: false },
+        ],
+        said: '',
+        keys: '1–9 or click: ask',
+      },
+    });
+    const town = mountTown(body, talkPorts.ui, talkPorts.intents, talkPorts.projection, undefined, undefined);
+    const talkBadges = Array.from(body.querySelectorAll('.wy-choice-num')).map((el) => el.textContent);
+    assert.deepEqual(talkBadges, ['1', '2']);
+    talkPorts.claims.length = 0;
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '1', code: 'Digit1' }));
+    assert.equal(talkPorts.claims.at(-1)?.data?.id, 'news', 'Digit1 selects talk topic labeled 1');
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '2', code: 'Digit2' }));
+    assert.equal(talkPorts.claims.at(-1)?.data?.id, 'meal', 'Digit2 selects talk topic labeled 2');
+    town.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.HTMLElement = prevEl;
+  }
+});

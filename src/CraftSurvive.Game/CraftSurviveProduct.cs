@@ -487,11 +487,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return true;
         };
         ui.BindWorldsPack(packScreen.WritePack, packScreen.WriteHotbar);
-        wordsLog?.Dispose();
-        wordsLog = new WanderingWordsLog(ui, town);
+        if (wordsLog is null)
+            wordsLog = new WanderingWordsLog(ui, town);
+        else
+            wordsLog.ResetForWorld(town);
         townTalk = new WanderingTownTalk(town, ApplyTownService, TownConditionsNow, () => ui.Publish());
-        ui.BindWorldsUse(values => worldThings.WriteUseMenu(values, HotbarNumberLabel, UseMenuKeysHelp()));
-        ui.BindWorldsTalk(values => townTalk.Write(values, HotbarNumberLabel, TalkKeysHelp()));
+        ui.BindWorldsUse(values => worldThings.WriteUseMenu(values, keys: UseMenuKeysHelp()));
+        ui.BindWorldsTalk(values => townTalk.Write(values, keys: TalkKeysHelp()));
         ui.BindWorldsWords(values => wordsLog.Write(values, hidden: OnTitle));
         player.OnUseKeyCancel = () =>
         {
@@ -797,12 +799,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world",
             readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world",
             readDaysSummary: PeopleDaysReadout);
-
-    private string HotbarNumberLabel(int place) =>
-        place >= 1 && place <= WanderingControls.HotbarSlots.Length
-        && playerInput.Controls.Label(WanderingControls.HotbarSlots[place - 1]) is { Length: > 0 } label
-            ? label
-            : place.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private string UseMenuKeysHelp() =>
         playerInput.OnController
@@ -1324,8 +1320,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         dungeons.SpaceClosing -= OnSeparateSpaceClosing;
         packScreen?.Close();
         packScreen?.Dispose();
-        wordsLog?.Dispose();
-        wordsLog = null;
+        wordsLog?.DetachTown();
         townTalk = null;
         ui.BindWorldsPack(null, null);
         ui.BindWorldsUse(null);

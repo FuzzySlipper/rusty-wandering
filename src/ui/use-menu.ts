@@ -62,6 +62,7 @@ export function mountUseMenu(
     readonly trigger: string;
     readonly index: number;
     readonly meant: string;
+    readonly followsSelection: boolean;
     spoiled: boolean;
     fired: boolean;
   } | null = null;
@@ -101,14 +102,28 @@ export function mountUseMenu(
     holdTimer = 0;
   };
 
+  const holdStillMatches = (hold: NonNullable<typeof activeHold>): boolean =>
+    latest !== null
+    && (!hold.followsSelection || latest.chosen === hold.index)
+    && snapshotOf(hold.index) === hold.meant;
+
+  const spoilActiveHold = (): void => {
+    if (activeHold === null) return;
+    activeHold.spoiled = true;
+    setRowHolding(activeHold.index, false);
+    view?.clearTimeout(holdTimer);
+    holdTimer = 0;
+  };
+
   const stepChosen = (delta: number): void => {
     if (latest === null || latest.lines.length === 0) return;
     const count = latest.lines.length;
     const next = ((latest.chosen + delta) % count + count) % count;
+    if (next !== latest.chosen && activeHold?.followsSelection) spoilActiveHold();
     ask({ act: 'point', thing: latest.thing, line: next });
   };
 
-  const beginChoose = (trigger: string, index: number): void => {
+  const beginChoose = (trigger: string, index: number, followsSelection: boolean): void => {
     if (latest === null) return;
     const line = latest.lines[index];
     const req = requestOf(index);
@@ -119,13 +134,12 @@ export function mountUseMenu(
       return;
     }
     clearHold();
-    activeHold = { trigger, index, meant, spoiled: false, fired: false };
+    activeHold = { trigger, index, meant, followsSelection, spoiled: false, fired: false };
     setRowHolding(index, true);
     holdTimer = view?.setTimeout(() => {
       if (activeHold === null || activeHold.spoiled || activeHold.fired) return;
-      if (latest === null || snapshotOf(activeHold.index) !== activeHold.meant) {
-        activeHold.spoiled = true;
-        setRowHolding(activeHold.index, false);
+      if (!holdStillMatches(activeHold)) {
+        spoilActiveHold();
         return;
       }
       const nowReq = requestOf(activeHold.index);
@@ -139,7 +153,7 @@ export function mountUseMenu(
     if (activeHold === null || activeHold.trigger !== trigger) return;
     const was = activeHold;
     clearHold();
-    if (was.fired || was.spoiled || latest === null || snapshotOf(was.index) !== was.meant) return;
+    if (was.fired || was.spoiled || !holdStillMatches(was)) return;
     const req = requestOf(was.index);
     if (req !== null) ask({ ...req, held: false });
   };
@@ -179,7 +193,7 @@ export function mountUseMenu(
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      beginChoose(`key:${event.code || event.key}`, numIdx);
+      beginChoose(`key:${event.code || event.key}`, numIdx, false);
       return;
     }
 
@@ -187,7 +201,7 @@ export function mountUseMenu(
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      beginChoose(`key:${event.code}`, latest.chosen);
+      beginChoose(`key:${event.code}`, latest.chosen, true);
     }
   };
 
@@ -216,11 +230,8 @@ export function mountUseMenu(
     latest = facts;
     if (facts === null) {
       clearHold();
-    } else if (activeHold !== null && snapshotOf(activeHold.index) !== activeHold.meant) {
-      activeHold.spoiled = true;
-      setRowHolding(activeHold.index, false);
-      view?.clearTimeout(holdTimer);
-      holdTimer = 0;
+    } else if (activeHold !== null && !holdStillMatches(activeHold)) {
+      spoilActiveHold();
     }
     mounted.show(facts);
   };
@@ -237,7 +248,7 @@ export function mountUseMenu(
     element: mounted.element,
     isOpen: () => latest !== null,
     back: () => {
-      if (latest === null) return false;
+      if (latest === null || options.busy?.() === true) return false;
       clearHold();
       return mounted.back();
     },
@@ -252,7 +263,7 @@ export function mountUseMenu(
         return true;
       }
       if (button === CONTROLLER.accept || button === 'button-2') {
-        beginChoose(`pad:${button}`, latest.chosen);
+        beginChoose(`pad:${button}`, latest.chosen, true);
         return true;
       }
       return false;
