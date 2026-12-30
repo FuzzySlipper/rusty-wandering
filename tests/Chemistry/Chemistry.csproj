@@ -9,6 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <ProjectReference Include="../../external/rusty-chemistry/src/RustyChemistry/RustyChemistry.csproj" />
     <Compile Include="$(ProductModules)Content/BlockId.cs" LinkBase="Product/Content" />
     <Compile Include="$(ProductModules)Content/BlockDefinition.cs" LinkBase="Product/Content" />
