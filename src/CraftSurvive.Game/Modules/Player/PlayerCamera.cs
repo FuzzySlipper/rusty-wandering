@@ -179,7 +179,7 @@ internal sealed class PlayerCamera : IDisposable
     internal void Create(Vector3 eye, LookState look, FpsInput fpsInput, ulong update)
     {
         ArgumentNullException.ThrowIfNull(fpsInput);
-        view.Place(look, resetAim: false);
+        view.Place(ClampLook(look), resetAim: false);
         SyncHandFovOverride(BaseWorldFov(fpsInput));
         camera = engine.CameraView.CreateCamera(view.Describe(eye, fpsInput));
         engine.CameraView.SetActiveCamera(camera);
@@ -190,15 +190,18 @@ internal sealed class PlayerCamera : IDisposable
     /// <summary>The next sample jumps rather than interpolating: a teleport, load, recovery, or rebase moved the eye.</summary>
     internal void Cut() => view.Cut();
 
-    /// <summary>Sets authoritative facing and requests a discontinuity cut.</summary>
+    /// <summary>Sets authoritative facing (clamped to Engine <see cref="PlayerBody.Look"/> bounds) and requests a discontinuity cut.</summary>
     internal void Place(LookState look, bool resetAim = false)
     {
-        view.Place(look, resetAim);
+        view.Place(ClampLook(look), resetAim);
         SyncHandFovOverride(BaseWorldFov(null));
     }
 
-    /// <summary>Sets authoritative facing directly without altering cut state.</summary>
-    internal void SetLook(LookState look) => view.SetLook(look);
+    /// <summary>Sets authoritative facing directly (clamped to Engine <see cref="PlayerBody.Look"/> bounds) without altering cut state.</summary>
+    internal void SetLook(LookState look) => view.SetLook(ClampLook(look));
+
+    private static LookState ClampLook(LookState look) =>
+        Rusty.Engine.Look.IntegrateClamped(new LookRequest(look, Vector2.Zero, PlayerBody.Look)).After;
 
     /// <summary>Marks an explicit discontinuity cut on a world-origin rebase while preserving facing and aim.</summary>
     internal void MoveOrigin() => view.MoveOrigin();

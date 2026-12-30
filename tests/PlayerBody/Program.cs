@@ -1861,7 +1861,18 @@ host.Call(engine =>
         Check.That(options.TryChange("cameraMotion", "100", out _), "restore cameraMotion to 100");
         inputState.Consume([], 1f / 60f);
 
-        // 5. Steady-state Publish performs zero heap allocations.
+        // 5. SetLook and Place clamp pitch and normalize yaw through Engine Look.IntegrateClamped (#13264).
+        playerCamera.SetLook(new LookState(3f * MathF.PI, -MathF.PI / 2f));
+        Check.That(playerCamera.Look.PitchRadians >= PlayerConstants.MinimumPitchRadians - 1e-5f
+            && playerCamera.Look.PitchRadians <= PlayerConstants.MaximumPitchRadians + 1e-5f,
+            $"PlayerCamera.SetLook clamps negative pitch to Engine bounds (got {playerCamera.Look.PitchRadians:F4})");
+        playerCamera.Place(new LookState(-3f * MathF.PI, MathF.PI / 2f), resetAim: false);
+        Check.That(playerCamera.Look.PitchRadians >= PlayerConstants.MinimumPitchRadians - 1e-5f
+            && playerCamera.Look.PitchRadians <= PlayerConstants.MaximumPitchRadians + 1e-5f,
+            $"PlayerCamera.Place clamps positive pitch to Engine bounds (got {playerCamera.Look.PitchRadians:F4})");
+        playerCamera.SetLook(startLook);
+
+        // 6. Steady-state Publish performs zero heap allocations.
         playerCamera.Publish(standEye, inputState.FpsInput, 0.244d, 11UL, in bigSway);
         long allocBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 60; i++)
