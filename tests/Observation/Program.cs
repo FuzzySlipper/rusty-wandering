@@ -7,12 +7,14 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
@@ -2274,12 +2276,37 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                     && !whyAccepted.Message.Contains("They know that it is done", StringComparison.Ordinal),
                     $"quests.why reports native Yes answer and not-yet-known state ({whyAccepted.Message})");
 
-                // Wait.Of isolation check: Tell(ItemMoved, "other-item") must NOT mark DispatchLost as Asks=true,
-                // while Tell(ItemMoved, dispatchName) DOES!
+                // Wait.Of isolation check (#13265, R13265-1):
+                // 1) Product parameterless NotifyItemMoved() after unrelated unfollowed inventory changes emits ZERO ItemMoved tells
+                //    and leaves DispatchLost / DispatchDelivered completely asleep (zero wait evaluations).
                 FrontierAskState askState = quests.AskOf(questName)!;
                 dispatchName = askState.DispatchName;
                 deadlineSeconds = askState.DeadlineSeconds;
                 quests.Clock.Look();
+                long tellsBeforeUnrelated = quests.ItemMovedTellCount;
+                long evalsBeforeUnrelated = quests.DispatchWaitEvaluationCount;
+                Check.That(holdings.Change(edit =>
+                {
+                    holdings.Add(edit, ItemCatalog.Ration, 2);
+                    return null;
+                }, new Cause("packed", holdings.Provenance.PlayerActor)) is null, "added unrelated unfollowed rations to pack");
+                quests.NotifyItemMoved();
+                Check.Equal(tellsBeforeUnrelated, quests.ItemMovedTellCount,
+                    "parameterless NotifyItemMoved after ordinary unfollowed item add emits zero ItemMoved tells (#13265 R13265-1)");
+                Check.Equal(evalsBeforeUnrelated, quests.DispatchWaitEvaluationCount,
+                    "ordinary unfollowed item add never wakes DispatchLost or DispatchDelivered (#13265 R13265-1)");
+
+                // 2) Moving a DIFFERENT followed item emits only a scoped tell for that other item; Wait.Of still keeps dispatch waits asleep!
+                const string OtherFollowed = "Surveyor brass compass (decoy)";
+                Check.That(holdings.AddFollowedItem(ItemCatalog.Compass, OtherFollowed, new Cause("issued", holdings.Provenance.PlayerActor)),
+                    "added unrelated followed compass");
+                quests.NotifyItemMoved();
+                Check.Equal(tellsBeforeUnrelated + 1, quests.ItemMovedTellCount,
+                    "parameterless NotifyItemMoved emits one scoped tell for the changed unrelated followed item (#13265 R13265-1)");
+                Check.Equal(evalsBeforeUnrelated, quests.DispatchWaitEvaluationCount,
+                    "Wait.Of keeps SilentSignalPost dispatch waits asleep when an unrelated followed item changes (#13265 R13265-1)");
+
+                // 3) Direct Tell(ItemMoved, unrelated) vs Tell(ItemMoved, dispatchName) on Quests.Read() Asks bit:
                 quests.Quests.Tell(QuestEvents.ItemMoved, "some-other-followed-item");
                 QuestState afterUnrelatedTell = quests.Quests.Read().Quests.Single();
                 Check.That(!afterUnrelatedTell.Waits.Single(w => w.Name == SilentSignalPost.DispatchLost).Asks,
@@ -2433,6 +2460,163 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                     $"journal note settles immediately on container destruction ({quests.JournalNotesSnapshot().Single().Body})");
                 return true;
             });
+        }
+
+        // 4. R13265-2: Shared Knowledge (WanderingKnowingRules + NoticingStateCodec on SaveManifest.WorldNoticing)
+        //    bound via QuestsModule.BindKnowledge across BOTH pre-report and post-report reloads!
+        //    (Full CraftSurviveProduct + WanderingNoticingModule wiring is also verified in tests/Actions.)
+        string sharedKnowledgeDir = Directory.CreateTempSubdirectory("craft-obs-quests-knowledge-").FullName;
+        try
+        {
+            double sharedClock = WorldClock.Start.Seconds;
+            string sharedQuestName = "";
+            string sharedAsker = SilentSignalPost.DefaultAskerHolder(SilentSignalPost.DefaultOriginTownKey, SilentSignalPost.DefaultOriginService);
+            double sharedDeadline = 0d;
+
+            static (Knowledge Knowledge, ProductSaveSlot<NoticingSaveData> Slot) OpenSharedNoticingKnowledge(
+                IEngineContext engine,
+                ProductStore store,
+                SaveIdentity id)
+            {
+                ProductSaveSlot<NoticingSaveData> slot = new(
+                    engine,
+                    store,
+                    SaveManifest.WorldNoticing,
+                    new NoticingStateCodec(id));
+                Knowledge knowledge = new(new StubKnowingRules());
+                if (slot.Restore().State is NoticingSaveData loaded)
+                    knowledge.Restore(loaded.Knowledge);
+                return (knowledge, slot);
+            }
+
+            static bool SaveSharedKnowledge(Knowledge knowledge, ProductSaveSlot<NoticingSaveData> slot, double at) =>
+                slot.Save(new NoticingSaveData(knowledge.Read(at), new TracesState(0, []), [], 1));
+
+            // Session A: accept, deliver on time through TopicDeliver, pass almanac-press deadline, save shared Noticing + Quests!
+            using (EngineTestHost hostA = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = sharedKnowledgeDir }))
+            {
+                hostA.Call(engine =>
+                {
+                    using ProductStore store = new(engine);
+                    using ProductUiPublisher ui = new(engine);
+                    Holdings holdings = new(engine, store, saveId);
+                    holdings.Start();
+                    (Knowledge sharedKnowledge, ProductSaveSlot<NoticingSaveData> noticingSlot) = OpenSharedNoticingKnowledge(engine, store, saveId);
+                    bool noticingUnsaved = false;
+                    using QuestsModule quests = new(engine, store, saveId, holdings, () => sharedClock, ui);
+                    quests.BindKnowledge(sharedKnowledge, () => noticingUnsaved = true);
+                    quests.Start();
+
+                    QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                    Check.That(qDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
+                        && qDebug.Make("silent", SilentSignalPost.Accepted).Succeeded,
+                        "Session A advanced ask to Accepted (#13265 R13265-2)");
+                    Quest q = quests.Quests.All.Single();
+                    sharedQuestName = q.Name;
+                    FrontierAskState ask = quests.AskOf(q.Name)!;
+                    sharedDeadline = ask.DeadlineSeconds;
+
+                    TownExtraTopic deliverTopic = quests.BuildTownTopics(ask.DestinationTownKey, ask.DestinationTownName, "inn")
+                        .Single(t => t.Key == QuestsModule.TopicDeliver);
+                    TownExtraTopicOutcome delivered = deliverTopic.Run();
+                    Check.That(delivered.Done && q.Has(SilentSignalPost.DispatchDelivered) && !q.IsKnown,
+                        "Session A delivered dispatch on time with IsKnown=false before reporting (#13265 R13265-2)");
+                    Check.That(noticingUnsaved,
+                        "delivery fired BindKnowledge onKnowledgeMutated callback (#13265 R13265-2)");
+
+                    sharedClock = sharedDeadline + 600d;
+                    quests.SyncClockJump(sharedClock);
+                    Check.That(q.IsOpen && q.End is null, "ask remains open after deadline when delivered on time");
+                    Check.That(holdings.SaveIfUnsaved() && quests.SaveIfUnsaved() && SaveSharedKnowledge(sharedKnowledge, noticingSlot, sharedClock),
+                        "Session A saved Holdings, Quests, and shared Noticing Knowledge (#13265 R13265-2)");
+                    return true;
+                });
+            }
+
+            // Session B (reload BEFORE reporting): pending TopicReport stays available past deadline; report home & save!
+            using (EngineTestHost hostB = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = sharedKnowledgeDir }))
+            {
+                hostB.Call(engine =>
+                {
+                    using ProductStore store = new(engine);
+                    using ProductUiPublisher ui = new(engine);
+                    Holdings holdings = new(engine, store, saveId);
+                    holdings.Start();
+                    (Knowledge sharedKnowledge, ProductSaveSlot<NoticingSaveData> noticingSlot) = OpenSharedNoticingKnowledge(engine, store, saveId);
+                    bool noticingUnsaved = false;
+                    using QuestsModule quests = new(engine, store, saveId, holdings, () => sharedClock, ui);
+                    quests.BindKnowledge(sharedKnowledge, () => noticingUnsaved = true);
+                    quests.Start();
+
+                    Quest restored = quests.Quests.Of(sharedQuestName)!;
+                    FrontierAskState ask = quests.AskOf(sharedQuestName)!;
+                    Check.That(restored.IsOpen && restored.Has(SilentSignalPost.DispatchDelivered) && !restored.IsKnown,
+                        "Session B reload preserves delivered open ask with IsKnown=false before reporting (#13265 R13265-2)");
+                    Check.That(sharedKnowledge.GoesBy(SilentSignalPost.PlayerHolderId, sharedQuestName, sharedClock).Goes?.Account.What == SilentSignalPost.WordDeliveredWhat,
+                        "Session B reload preserves player's firsthand delivery Knowledge in Noticing save slot (#13265 R13265-2)");
+
+                    TownExtraTopic? pendingReport = quests.BuildTownTopics(ask.OriginTownKey, ask.OriginTownName, ask.OriginService)
+                        .SingleOrDefault(t => t.Key == QuestsModule.TopicReport);
+                    Check.That(pendingReport is not null && string.IsNullOrEmpty(pendingReport.Reason),
+                        "Session B reload still offers pending TopicReport after on-time delivery and past deadline (#13265 R13265-2)");
+
+                    QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                    DebugCommandResult whyBeforeReport = qDebug.Why("silent");
+                    Check.That(whyBeforeReport.Succeeded && !whyBeforeReport.Message.Contains("They know that it is done", StringComparison.Ordinal),
+                        $"Session B quests.why does not claim asker knows before reporting ({whyBeforeReport.Message})");
+
+                    TownExtraTopicOutcome reported = pendingReport!.Run();
+                    Check.That(reported.Done && restored.End == SilentSignalPost.EndSettled && restored.IsKnown,
+                        "Session B TopicReport records Knowledge on asker, flips IsKnown=true, and settles ask (#13265 R13265-2)");
+                    Check.That(noticingUnsaved,
+                        "Session B TopicReport fired BindKnowledge onKnowledgeMutated callback (#13265 R13265-2)");
+                    Check.That(holdings.SaveIfUnsaved() && quests.SaveIfUnsaved() && SaveSharedKnowledge(sharedKnowledge, noticingSlot, sharedClock),
+                        "Session B saved settled Quests and updated shared Noticing Knowledge (#13265 R13265-2)");
+                    return true;
+                });
+            }
+
+            // Session C (reload AFTER reporting): restored settled quest retains IsKnown=true & quests.why via shared Noticing!
+            using (EngineTestHost hostC = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = sharedKnowledgeDir }))
+            {
+                hostC.Call(engine =>
+                {
+                    using ProductStore store = new(engine);
+                    using ProductUiPublisher ui = new(engine);
+                    Holdings holdings = new(engine, store, saveId);
+                    holdings.Start();
+                    (Knowledge sharedKnowledge, ProductSaveSlot<NoticingSaveData> _) = OpenSharedNoticingKnowledge(engine, store, saveId);
+                    using QuestsModule quests = new(engine, store, saveId, holdings, () => sharedClock, ui);
+                    quests.BindKnowledge(sharedKnowledge);
+                    quests.Start();
+
+                    Quest restoredSettled = quests.Quests.Of(sharedQuestName)!;
+                    Check.Equal(SilentSignalPost.EndSettled, restoredSettled.End,
+                        "Session C reload restores settled quest end (#13265 R13265-2)");
+                    Check.That(restoredSettled.IsKnown,
+                        "Session C reload retains native Quest.IsKnown=true from persisted shared Noticing Knowledge (#13265 R13265-2)");
+                    Check.That(sharedKnowledge.GoesBy(sharedAsker, sharedQuestName, sharedClock).Goes is { How: How.Told, From: SilentSignalPost.PlayerHolderId },
+                        "Session C reload restores asker's secondhand Knowledge entry (#13265 R13265-2)");
+
+                    QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                    DebugCommandResult whyRestored = qDebug.Why("silent");
+                    Check.That(whyRestored.Succeeded
+                        && whyRestored.Message.Contains("settled", StringComparison.Ordinal)
+                        && whyRestored.Message.Contains("They know that it is done", StringComparison.Ordinal),
+                        $"Session C reloaded quests.why preserves 'They know that it is done' ({whyRestored.Message})");
+
+                    // Negative control: without BindKnowledge on the exact same saved store, IsKnown would be lost!
+                    using QuestsModule unboundQuests = new(engine, store, saveId, holdings, () => sharedClock, ui);
+                    unboundQuests.Start();
+                    Check.That(!unboundQuests.Quests.Of(sharedQuestName)!.IsKnown,
+                        "negative control: omitting BindKnowledge loses restored IsKnown on the same save store (#13265 R13265-2)");
+                    return true;
+                });
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(sharedKnowledgeDir, recursive: true); } catch { }
         }
     }
     finally
@@ -2812,7 +2996,10 @@ sealed class TestOverlay(string name, string shows, Action<Drawing> draw, Action
 
 sealed class StubKnowingRules : IKnowingRules
 {
-    public double Lasts(string holder, Learned learned) => 3600d;
+    public double Lasts(string holder, Learned learned) =>
+        string.Equals(learned.Account.What, SilentSignalPost.WordDeliveredWhat, StringComparison.Ordinal)
+            ? double.PositiveInfinity
+            : 3600d;
     public Sure Trusts(string holder, string from, Account account, How how) => Sure.Fairly;
     public int Most(string holder) => 30;
     public float Weighs(string holder, Learned learned) => 1f;

@@ -5,12 +5,15 @@ using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Towns;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Moving;
@@ -42,6 +45,16 @@ public sealed partial class CraftSurviveProduct
     internal PlayerActionModule ProbeActions => actions;
 
     internal InventoryModule ProbeInventory => inventory;
+
+    internal Holdings ProbeHoldings => holdings;
+
+    internal QuestsModule ProbeQuests => quests;
+
+    internal WanderingNoticingModule? ProbeNoticing => noticing;
+
+    internal WanderingTradeModule ProbeTrade => trade;
+
+    internal bool ProbeFlushExpeditionSaves() => FlushExpeditionSaves();
 
     internal SurvivalModule ProbeSurvival => survival;
 

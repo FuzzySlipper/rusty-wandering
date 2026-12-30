@@ -30,6 +30,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     internal const string TopicDeliver = "ask.silent-signal-post.deliver";
     internal const string TopicReport = "ask.silent-signal-post.report";
 
+    private readonly record struct HistoryMark(int Ever, bool IsOver, string LastWhat, double LastAt);
+
     private readonly Holdings holdings;
     private readonly Func<double> readWorldSeconds;
     private readonly ProductUiPublisher? ui;
@@ -37,6 +39,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     private readonly QuestKind[] kinds;
     private readonly RustyWorlds.Questing.Quests quests;
     private readonly Dictionary<string, FrontierAskState> asks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HistoryMark> observedHistories = new(StringComparer.Ordinal);
+    private readonly List<string> changedHistoryScratch = [];
     private readonly List<FrontierAskNote> notes = [];
     private readonly List<string> warnings = [];
 
@@ -48,6 +52,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     private bool started;
     private bool inClock;
     private bool pendingInventoryMutation;
+    private long itemMovedTellCount;
+    private long dispatchWaitEvaluationCount;
 
     internal QuestsModule(
         IEngineContext engine,
@@ -80,6 +86,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     internal IReadOnlyList<QuestKind> Kinds => kinds;
     internal IReadOnlyList<string> Warnings => warnings;
     internal bool Unsaved => dirty;
+    internal long ItemMovedTellCount => itemMovedTellCount;
+    internal long DispatchWaitEvaluationCount => dispatchWaitEvaluationCount;
 
     /// <summary>Binds the shared world <see cref="Knowledge"/> instance (e.g. from <c>WanderingNoticingModule</c>) before <see cref="Start"/>.</summary>
     internal void BindKnowledge(Knowledge sharedKnowledge, Action? onMutated = null)
@@ -166,6 +174,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
             dirty = false;
         }
 
+        SyncObservedHistories();
         PublishJournalNotes();
     }
 
@@ -187,6 +196,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
         clock = CreateClock(new ClockState(now));
         quests.Restore(new QuestsState(0L, []));
         EnsureSeedFrontierAsk();
+        SyncObservedHistories();
         dirty = true;
         PublishJournalNotes();
     }
@@ -268,12 +278,58 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     /// <summary>Clears the active conversation context when the player parts from a keeper.</summary>
     internal void OnTownTalkClosed() => activeConversation = null;
 
-    /// <summary>Notifies quests that items moved, broke, or changed owners (checks <see cref="Histories.Look"/> for awaited dispatches).</summary>
+    /// <summary>
+    /// Notifies quests that items moved, broke, or changed owners (checks <see cref="Histories.Look"/> for awaited dispatches).
+    /// Always scopes <see cref="QuestEvents.ItemMoved"/> tells to affected followed item names so <see cref="Wait.Of"/>
+    /// keeps dispatch waits asleep on ordinary unfollowed inventory and trade mutations (#13265 R13265-1).
+    /// </summary>
     internal void NotifyItemMoved(string? itemName = null)
     {
         if (!started) return;
         holdings.Histories.Look();
-        Tell(QuestEvents.ItemMoved, itemName);
+        if (!string.IsNullOrWhiteSpace(itemName))
+        {
+            RecordObservedHistory(itemName);
+            itemMovedTellCount++;
+            Tell(QuestEvents.ItemMoved, itemName);
+            return;
+        }
+
+        changedHistoryScratch.Clear();
+        foreach (History history in holdings.Histories.All)
+        {
+            HistoryMark mark = MarkOf(history);
+            if (!observedHistories.TryGetValue(history.Name, out HistoryMark prev) || prev != mark)
+            {
+                observedHistories[history.Name] = mark;
+                changedHistoryScratch.Add(history.Name);
+            }
+        }
+
+        if (observedHistories.Count > holdings.Histories.All.Count)
+        {
+            List<string>? stale = null;
+            foreach (string tracked in observedHistories.Keys)
+            {
+                if (holdings.Histories.Of(tracked) is null)
+                    (stale ??= []).Add(tracked);
+            }
+            if (stale is not null)
+            {
+                foreach (string name in stale)
+                    observedHistories.Remove(name);
+            }
+        }
+
+        if (changedHistoryScratch.Count == 0)
+            return;
+
+        string[] affected = changedHistoryScratch.ToArray();
+        foreach (string affectedName in affected)
+        {
+            itemMovedTellCount++;
+            Tell(QuestEvents.ItemMoved, affectedName);
+        }
     }
 
     /// <summary>Notifies quests that the player reached or discovered a named place.</summary>
@@ -302,7 +358,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     /// Offers calm, grounded frontier choices driven by native <see cref="Quest.Asker"/>, <see cref="Quest.Answer"/>,
     /// and <see cref="Quest.IsKnown"/>, with clear refusal reasons when a dispatch is stashed elsewhere or the pack is full.
     /// </summary>
-    internal IReadOnlyList<TownExtraTopic> BuildTownTopics(TownSite site, string service)
+    internal IReadOnlyList<TownExtraTopic> BuildTownTopics(TownSite site, string service) =>
+        BuildTownTopics(site.Key, site.Name, service);
+
+    internal IReadOnlyList<TownExtraTopic> BuildTownTopics(string townKey, string townName, string service)
     {
         if (!started) return [];
         List<TownExtraTopic> topics = [];
@@ -314,9 +373,9 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
             if (!asks.TryGetValue(quest.Name, out FrontierAskState? ask))
                 continue;
 
-            bool atOrigin = MatchesTown(site, ask.OriginTownKey, ask.OriginTownName)
+            bool atOrigin = MatchesTown(townKey, townName, ask.OriginTownKey, ask.OriginTownName)
                 && string.Equals(service, ask.OriginService, StringComparison.OrdinalIgnoreCase);
-            bool atDestination = MatchesTown(site, ask.DestinationTownKey, ask.DestinationTownName);
+            bool atDestination = MatchesTown(townKey, townName, ask.DestinationTownKey, ask.DestinationTownName);
 
             // 1. Origin keeper: offer Accept (whenever not currently Yes) / Later (only while None) / Decline (while None or Later).
             if (atOrigin && quest.Asker is not null && quest.Answer != QuestAnswer.Yes && !quest.Has(SilentSignalPost.DispatchDelivered))
@@ -418,6 +477,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
                 && history.Lines[^2].In is Holder prev
                 && string.Equals(prev.Thing, containerId, StringComparison.Ordinal))
             {
+                RecordObservedHistory(history.Name);
+                itemMovedTellCount++;
                 Tell(QuestEvents.ItemMoved, history.Name);
             }
         }
@@ -469,8 +530,11 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
         return deadline;
     }
 
-    public bool IsDeliveryHandedOver(Quest quest) =>
-        asks.TryGetValue(quest.Name, out FrontierAskState? ask) && ask.DeliveryHandedOver;
+    public bool IsDeliveryHandedOver(Quest quest)
+    {
+        dispatchWaitEvaluationCount++;
+        return asks.TryGetValue(quest.Name, out FrontierAskState? ask) && ask.DeliveryHandedOver;
+    }
 
     public bool IsDispatchReturned(Quest quest) =>
         asks.TryGetValue(quest.Name, out FrontierAskState? ask)
@@ -478,6 +542,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
 
     public bool IsDispatchIrrecoverablyGone(Quest quest)
     {
+        dispatchWaitEvaluationCount++;
         if (!asks.TryGetValue(quest.Name, out FrontierAskState? ask)) return false;
         return holdings.Histories.Of(ask.DispatchName) is { IsOver: true } history
             && !string.Equals(history.Last.What, "returned", StringComparison.Ordinal)
@@ -514,6 +579,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
                 if (!holdings.AddFollowedItem(ItemCatalog.MapCase, ask.DispatchName, new Cause("entrusted", AskerActor(ask))))
                     return "Your pack has no room for the Reckoning House sealed dispatch.";
                 holdings.Histories.Await(ask.DispatchName);
+                SyncObservedHistories();
             }
             else
             {
@@ -569,6 +635,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
         }
 
         holdings.Histories.Await(ask.DispatchName);
+        SyncObservedHistories();
         string deadline = FormatWorldTime(quest.Until(SilentSignalPost.AlmanacPress) ?? ask.DeadlineSeconds);
         UpsertNote(
             id: $"ask:{quest.Name}",
@@ -606,6 +673,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
             inventoryMutated = true;
         }
         holdings.Histories.LetGo(ask.DispatchName);
+        SyncObservedHistories();
         string deadline = FormatWorldTime(quest.Until(SilentSignalPost.AlmanacPress) ?? ask.DeadlineSeconds);
         UpsertNote(
             id: $"ask:{quest.Name}",
@@ -629,6 +697,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
             inventoryMutated = true;
         }
         holdings.Histories.LetGo(ask.DispatchName);
+        SyncObservedHistories();
 
         // The traveller knows firsthand that the dispatch was delivered; the Port Lee asker does not know yet until told.
         RecordPlayerDeliveryKnowledge(quest);
@@ -649,6 +718,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
     {
         FrontierAskState ask = EnsureAskState(quest);
         holdings.Histories.LetGo(ask.DispatchName);
+        SyncObservedHistories();
         string how = holdings.Histories.Of(ask.DispatchName)?.Last.What ?? "lost";
         UpsertNote(
             id: $"ask:{quest.Name}",
@@ -788,8 +858,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
             return new("You haven't got the sealed dispatch in your pack.", "", Done: false);
 
         asks[quest.Name] = ask with { DeliveryHandedOver = true };
+        itemMovedTellCount++;
         quests.Tell(QuestEvents.ItemMoved, ask.DispatchName);
         LookClock();
+        SyncObservedHistories();
         FlushPendingInventoryMutation();
 
         return new(
@@ -943,9 +1015,29 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IQuestRules, IF
         OnStateChanged?.Invoke();
     }
 
-    private static bool MatchesTown(TownSite site, string key, string name) =>
-        string.Equals(site.Key, key, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(site.Name, name, StringComparison.OrdinalIgnoreCase);
+    private static HistoryMark MarkOf(History history) =>
+        history.Lines.Count > 0
+            ? new(history.Ever, history.IsOver, history.Last.What, history.Last.At)
+            : new(history.Ever, history.IsOver, "", 0d);
+
+    private void RecordObservedHistory(string name)
+    {
+        if (holdings.Histories.Of(name) is History history)
+            observedHistories[name] = MarkOf(history);
+        else
+            observedHistories.Remove(name);
+    }
+
+    private void SyncObservedHistories()
+    {
+        observedHistories.Clear();
+        foreach (History history in holdings.Histories.All)
+            observedHistories[history.Name] = MarkOf(history);
+    }
+
+    private static bool MatchesTown(string siteKey, string siteName, string key, string name) =>
+        string.Equals(siteKey, key, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(siteName, name, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Fallback <see cref="IKnowingRules"/> used when <see cref="QuestsModule"/> runs standalone without <c>WanderingNoticingModule</c>.</summary>
     private sealed class QuestKnowingRules : IKnowingRules

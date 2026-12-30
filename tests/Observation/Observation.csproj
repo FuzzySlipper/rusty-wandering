@@ -34,6 +34,7 @@
     <Compile Include="$(ProductModules)People/PeopleDebugModule.cs" LinkBase="Product/People" />
     <Compile Include="$(ProductModules)Trading/TradeDebugModule.cs" LinkBase="Product/Trading" />
     <Compile Include="$(ProductModules)Noticing/NoticingDebugModule.cs" LinkBase="Product/Noticing" />
+    <Compile Include="$(ProductModules)Noticing/NoticingStateCodec.cs" LinkBase="Product/Noticing" />
     <Compile Include="$(ProductModules)World/SaveDebugModule.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)World/TravelDebugModule.cs" LinkBase="Product/World" />
     <Compile Include="$(ProductModules)Travel/BoatKind.cs" LinkBase="Product/Travel" />

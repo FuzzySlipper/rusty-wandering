@@ -2454,11 +2454,24 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             "earlier returned dispatch provenance remains intact after reissue");
         town.Back();
 
-        // 4. Selling the dispatch to a shop counter does NOT end the ask as dispatch-lost; destination keeper refuses delivery until retrieved!
+        // 4. Ordinary unrelated trade + NotifyItemMoved() must NOT wake dispatch waits (#13265 R13265-1);
+        //    selling the actual dispatch does NOT end the ask as dispatch-lost and destination keeper refuses delivery until retrieved!
+        long tellsBeforeUnrelatedTrade = quests.ItemMovedTellCount;
+        long evalsBeforeUnrelatedTrade = quests.DispatchWaitEvaluationCount;
+        Check.That(trade.Buy(originPort, TradeCatalog.ProvisionerService, ItemCatalog.Ration, 1).Succeeded,
+            "bought unrelated unfollowed ration at town provisioner counter");
+        quests.NotifyItemMoved();
+        Check.Equal(tellsBeforeUnrelatedTrade, quests.ItemMovedTellCount,
+            "unrelated town trade + parameterless NotifyItemMoved emits zero ItemMoved tells (#13265 R13265-1)");
+        Check.Equal(evalsBeforeUnrelatedTrade, quests.DispatchWaitEvaluationCount,
+            "unrelated town trade leaves SilentSignalPost dispatch waits asleep (#13265 R13265-1)");
+
         int dispatchSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == dispatchName).Slot;
         Check.That(trade.Sell(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, sourcePackSlot: dispatchSlot).Succeeded,
             "sold dispatch to town goods counter");
-        quests.NotifyItemMoved(dispatchName);
+        quests.NotifyItemMoved();
+        Check.Equal(tellsBeforeUnrelatedTrade + 1, quests.ItemMovedTellCount,
+            "selling the actual dispatch triggers one scoped ItemMoved tell via history diff (#13265 R13265-1)");
         Check.That(ask.IsOpen && !ask.Has(SilentSignalPost.DispatchLost),
             "selling dispatch to a shop keeps frontier ask open (not dispatch-lost)");
 
