@@ -1,3 +1,4 @@
+import { exportUniforms } from "./uniforms.js";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Vector3, MathUtils } from "three";
@@ -80,6 +81,7 @@ function neckwear(rig, item, face, spec) {
 export async function fit(people, source, outfits, dest, filter) {
   const plan = json(source),
     folder = join(people, "parahuman/overlay/wardrobe");
+  if (plan.service) return exportUniforms(plan.service, join(people, "fitted"), outfits, dest, filter);
   if (plan.blocks) return exportHats(plan, dirname(source), join(people, "fitted"), outfits, dest, filter);
   const paths = new Map(json(join(folder, "index.json")).pieces.map((p) => [p.id, join(folder, p.file)]));
   const take = (id, tint) => asset(paths.get(id), tint);

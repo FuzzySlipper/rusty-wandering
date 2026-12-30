@@ -126,7 +126,9 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         return [.. doc.RootElement.GetProperty("frames").EnumerateArray().Select(frame =>
             new FittedFrame(Text(frame, "id"),
                 PeopleCatalog.ParseGender(Text(frame, "gender"), FittedWardrobe.Catalog),
-                Names(frame, "blockedHats"), Names(frame, "bonnets"),
+                frame.TryGetProperty("issuedHats", out _)
+                    ? [.. Names(frame, "blockedHats"), .. Names(frame, "issuedHats")]
+                    : Names(frame, "blockedHats"), Names(frame, "bonnets"),
                 [.. frame.GetProperty("faces").EnumerateArray().Select(Head)],
                 [.. frame.GetProperty("outfits").EnumerateArray().Select(cut =>
                     new FittedCut(Text(cut, "id"), Text(cut, "mesh"),
@@ -281,7 +283,10 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
         string[] parts = faceId.Split('+');
         if (parts.Length is not (1 or 3)) return null;
         var face = Pick(parts[0] == "seed" ? TownFaces(seed) : Faces, parts[0], "identity", f => f.Id);
-        var cut = Pick(Outfits, cutId, "ensemble", c => c.Id);
+        // Unassigned service kits are available by recipe. They must not
+        // change the civilian pool or its seeded order.
+        var cut = Pick(cutId == "seed" ? [.. Outfits.Where(c => c.Profiles.Length > 0)] : Outfits,
+            cutId, "ensemble", c => c.Id);
         var dye = cut is null ? null : Pick(cut.Dyes, dyeId, "colorway", d => d.Id);
         if (face is null || cut is null || dye is null) return null;
         // A wardrobe preview can change just the hat on an existing kit.

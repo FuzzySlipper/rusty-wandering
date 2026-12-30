@@ -9,6 +9,7 @@
     {
       "id": "m_med_nrw",
       "gender": "male",
+      "issuedHats": ["line-shako","marine-shako","sailor-flat","navy-peak"],
       "scalpCuts": ["receding", "thinning", "balding"],
       "children": [
         {"id":"child-6-8-trey","band":"6-8","hair":["short","side-parted"],"eyes":1.12695,"source":"Trey","cuts":["shirt","pullover"],"winter":{"style":"woodsman","swatch":"spruce","hat":"knit-watchcap","scarf":"berry-wool"}},
@@ -1189,7 +1190,17 @@
             "mire": {"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]},
             "clay": {"outer":[1.22,0.67,0.52],"shirt":[0.72,0.72,0.81],"legs":[0.62,0.73,0.66]}
           }
-        }
+        },
+        {"id":"muster","mesh":"smock.glb","service":"Militia","label":"Town levy","profiles":[],"kits":[{"id":"issue","hat":"slouch-felt","carry":"muster-kit"}],"dyes":{"oat":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"muster.png"},
+        {"id":"volunteer","mesh":"surveyor.glb","service":"Militia","label":"Drilled volunteer","profiles":[],"kits":[{"id":"issue","hat":"forage-kepi","carry":"volunteer-kit"}],"dyes":{"drab":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"volunteer.png"},
+        {"id":"infantry","mesh":"warden.glb","service":"Army","label":"Line infantry","profiles":[],"kits":[{"id":"issue","hat":"line-shako","carry":"infantry-kit"}],"dyes":{"madder":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"infantry.png"},
+        {"id":"garrison","mesh":"formal.glb","service":"Army","label":"Garrison officer","profiles":[],"kits":[{"id":"issue","hat":"line-shako","carry":"garrison-kit"}],"dyes":{"scarlet":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"garrison.png"},
+        {"id":"foremast","mesh":"deck.glb","service":"Merchant crew","label":"Port hand","profiles":[],"kits":[{"id":"issue","hat":"knit-watchcap","carry":"foremast-kit"}],"dyes":{"salt":{"outer":[1,1,1],"shirt":[0.81,0.78,0.72],"legs":[0.43,0.51,0.64]}},"fabric":"sailor.png"},
+        {"id":"coaster","mesh":"reefer.glb","service":"Merchant crew","label":"Coastal sailor","profiles":[],"kits":[{"id":"issue","hat":"mariner-cap","carry":"coaster-kit"}],"dyes":{"weathered":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"coaster.png"},
+        {"id":"bluejacket","mesh":"reefer.glb","service":"Navy","label":"Naval rating","profiles":[],"kits":[{"id":"issue","hat":"sailor-flat","carry":"bluejacket-kit"}],"dyes":{"indigo":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"bluejacket.png"},
+        {"id":"commodore","mesh":"formal.glb","service":"Navy","label":"Naval officer","profiles":[],"kits":[{"id":"issue","hat":"navy-peak","carry":"commodore-kit"}],"dyes":{"midnight":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"commodore.png"},
+        {"id":"ship-marine","mesh":"warden.glb","service":"Marines","label":"Shipboard marine","profiles":[],"kits":[{"id":"issue","hat":"forage-kepi","carry":"ship-marine-kit"}],"dyes":{"pine":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"ship-marine.png"},
+        {"id":"marine-guard","mesh":"warden.glb","service":"Marines","label":"Marine guard","profiles":[],"kits":[{"id":"issue","hat":"marine-shako","carry":"marine-guard-kit"}],"dyes":{"bottle":{"outer":[1,1,1],"shirt":[1,1,1],"legs":[1,1,1]}},"fabric":"marine-guard.png"}
       ]
     },
     {

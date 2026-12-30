@@ -234,13 +234,23 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
       if (hairOnly && !newCuts.length) continue;
       const pinned = named && frame.outfits.find((o) => o.id === cut)?.kits?.find((k) => k.id === kit)?.hat;
       const wanted = (h) => !filter.length || filter.includes(id) || filter.includes(h);
-      const selected = blockedHats.filter((h) => wanted(h) && (!named || pinned === h));
+      const selected = [...blockedHats, ...(frame.issuedHats ?? [])].filter((h) => wanted(h) && (!named || pinned === h));
       const sewn = bonnets.filter((h) => wanted(h) && (!named || pinned === h));
       if (!selected.length && !sewn.length) continue;
       const rig = open(join(named ? outfits : fitted, id + "-portrait.glb"));
       const { styles, facial } = grooming.find((g) => g.id === id);
       const source = open(join(figures, Object.values(styles)[0].file));
       const skull = measure(source);
+      for (const name of hairOnly ? [] : selected) {
+        save(
+          join(destination, id + "-" + name + ".glb"),
+          rig,
+          await hat(rig, skull, plan.blocks[name]),
+          plan.blocks[name].swing
+        );
+      }
+      // The issued blocks fit the existing pressed hair.
+      if (!sewn.length && !selected.some((h) => blockedHats.includes(h))) continue;
       if (newCuts.some((name) => frame.scalpCuts?.includes(name))) {
         const outfit = json(join(figures, facial.brush, "atelier.outfit.json"));
         const original = open(join(figures, facial.file));
@@ -274,14 +284,6 @@ export async function exportHats(plan, folder, fitted, outfits, destination, fil
         }
       }
       if (!selected.length) continue;
-      for (const name of hairOnly ? [] : selected) {
-        save(
-          join(destination, id + "-" + name + ".glb"),
-          rig,
-          await hat(rig, skull, plan.blocks[name]),
-          plan.blocks[name].swing
-        );
-      }
       // One pressed copy per haircut clears the lowest and closest band
       // offered on this frame. Never flatten the uncovered hairstyle.
       const seats = blockedHats.map((h) =>

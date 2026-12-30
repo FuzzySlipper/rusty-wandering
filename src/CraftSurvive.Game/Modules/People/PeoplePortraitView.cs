@@ -28,6 +28,8 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
     private const float HattedDistance = 1.105f;
     private const float HattedEyeDrop = 0.032f;
     private const string StovepipeHat = "stovepipe-hat";
+    private const string LineShako = "line-shako";
+    private const string MarineShako = "marine-shako";
     private const float TallHatDistance = 1.16f;
     private const float TallHatEyeDrop = 0.01f;
     private const float FittedKeyIntensity = 1.45f;
@@ -215,7 +217,7 @@ internal sealed class PeoplePortraitView(IEngineContext engine) : IDisposable
         bool fittedHead = fitted.Look is not null;
         var (distance, drop) = fitted.Look?.Kit?.Hat switch
         {
-            StovepipeHat => (TallHatDistance, TallHatEyeDrop),
+            StovepipeHat or LineShako or MarineShako => (TallHatDistance, TallHatEyeDrop),
             not null => (HattedDistance, HattedEyeDrop),
             null when fittedHead => (FittedDistance, FittedEyeDrop),
             _ => (PortraitDistance, 0f),

@@ -1,4 +1,11 @@
 {
+  "uniforms": {
+    "proofs": [
+      ["Land and sea", "parahuman-work/metahuman-tailoring/colours/Lineup.png"],
+      ["Service portraits", "parahuman-work/metahuman-tailoring/colours/Portraits.png"],
+      ["Port Lee", "parahuman-work/metahuman-tailoring/colours/PortLee.png"]
+    ]
+  },
   "bodies": {
     "proofs": [
       ["Builds at one scale", "parahuman-work/metahuman-tailoring/body-study/Builds.png"],

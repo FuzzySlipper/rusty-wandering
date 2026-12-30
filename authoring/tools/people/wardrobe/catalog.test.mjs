@@ -147,17 +147,42 @@ test("the outfits CSV preserves commas, quotes, newlines and absent fields", () 
   );
 });
 
+test("uniforms can be tried on every wearer without entering civilian profiles", () => {
+  const uniforms = catalog(source, []).fits.filter((f) => f.service);
+  const photos = new Set();
+  const plans = project + "authoring/assets/parahuman-work/metahuman-tailoring/colours/gear.json";
+  const { service } = JSON.parse(readFileSync(plans));
+  assert.deepEqual(uniforms.map((cut) => cut.id).sort(), Object.keys(service).sort());
+  for (const cut of uniforms) {
+    const frame = source.frames.find((f) => f.id === cut.frame);
+    const plan = service[cut.id];
+    assert.deepEqual(cut.profiles, []);
+    assert.equal(cut.service, plan.branch);
+    assert.equal(cut.mesh, plan.base + ".glb");
+    assert.equal(cut.fabric, plan.fabric ?? cut.id + ".png");
+    assert.deepEqual(cut.looks.map((l) => l.face), frame.faces.map((f) => f.id));
+    for (const look of cut.looks) {
+      assert.equal(look.kit.hat, plan.hat);
+      assert.equal(look.kit.carry, cut.id + "-kit");
+      assert.equal(look.recipe, [look.face, cut.id, plan.dye, "issue"].join("/"));
+      assert.ok(!photos.has(look.photo), look.photo);
+      photos.add(look.photo);
+    }
+  }
+});
+
 test("each fitted hat has one pattern and cannot be replaced by a scaled mesh on rebuild", () => {
   const plans = project + "authoring/assets/parahuman-work/metahuman-tailoring/";
   const gear = (name) => JSON.parse(readFileSync(plans + "fitted-" + name + "/gear.json"));
   const patterns = gear("hats");
   const overlays = ["jackets", "weather", "faces"].map((name) => gear(name).headwear);
-  for (const { blockedHats, bonnets } of source.frames) {
-    for (const id of [...blockedHats, ...bonnets]) {
+  for (const { blockedHats, issuedHats = [], bonnets } of source.frames) {
+    const blocks = [...blockedHats, ...issuedHats];
+    for (const id of [...blocks, ...bonnets]) {
       assert.ok(!overlays.some((pieces) => pieces[id]), id);
-      assert.equal(Boolean(patterns.blocks[id]), blockedHats.includes(id), id);
+      assert.equal(Boolean(patterns.blocks[id]), blocks.includes(id), id);
       assert.equal(Boolean(patterns.bonnets[id]), bonnets.includes(id), id);
-      assert.ok(!(blockedHats.includes(id) && bonnets.includes(id)), id);
+      assert.ok(!(blocks.includes(id) && bonnets.includes(id)), id);
     }
   }
 });

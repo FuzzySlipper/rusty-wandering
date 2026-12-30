@@ -251,43 +251,67 @@ export function cap(skull, spec) {
     brass = new Sheet();
   // The sailor's cap has an overhanging, folded crown. The kepi rises
   // towards the back and falls forward to a piped front seam.
-  const rows = marine
+  const shako = spec.style === "shako",
+    flat = spec.style === "sailor-flat";
+  const rows = shako
     ? [
         [0, 1],
-        [0.033, 1.01],
-        [0.044, 1.045],
-        [0.055, 1.235],
-        [0.064, 1.27],
-        [0.074, 1.215],
-        [0.08, 0.98],
-        [0.084, 0.67],
-        [0.087, 0.34],
-        [0.089, 0],
+        [0.028, 1.02],
+        [0.09, 1.066],
+        [0.128, 1.09],
+        [0.138, 1.085],
+        [0.141, 1.045],
+        [0.14, 0.6],
+        [0.14, 0],
       ]
-    : [
-        [0, 1],
-        [0.03, 1.01],
-        [0.052, 0.98],
-        [0.09, 0.93],
-        [0.099, 0.91],
-        [0.103, 0.89],
-        [0.104, 0.83],
-        [0.103, 0.54],
-        [0.104, 0.29],
-        [0.105, 0],
-      ];
+    : flat
+      ? [
+          [0, 1],
+          [0.027, 1.02],
+          [0.071, 1.05],
+          [0.077, 1.03],
+          [0.08, 0.92],
+          [0.079, 0.62],
+          [0.078, 0],
+        ]
+      : marine
+        ? [
+            [0, 1],
+            [0.033, 1.01],
+            [0.044, 1.045],
+            [0.055, 1.235],
+            [0.064, 1.27],
+            [0.074, 1.215],
+            [0.08, 0.98],
+            [0.084, 0.67],
+            [0.087, 0.34],
+            [0.089, 0],
+          ]
+        : [
+            [0, 1],
+            [0.03, 1.01],
+            [0.052, 0.98],
+            [0.09, 0.93],
+            [0.099, 0.91],
+            [0.103, 0.89],
+            [0.104, 0.83],
+            [0.103, 0.54],
+            [0.104, 0.29],
+            [0.105, 0],
+          ];
   function crown(u, v) {
     const a = u * 2 * PI,
       [h, r] = rows[Math.round(v * (rows.length - 1))];
-    const sag = marine ? 0.006 * sin(a + 0.5) + 0.004 * cos(3 * a + 1) : -0.022 * cos(a);
+    const sag = shako || flat ? 0 : marine ? 0.006 * sin(a + 0.5) + 0.004 * cos(3 * a + 1) : -0.022 * cos(a);
     const top = ease(0.033, 0.082, h);
     const q = around(a, h + sag * top * r, 0, r);
     q[1] = lerp(q[1], skull.eyeY + (h + 0.046) * s, 1 - r);
-    q[2] += s * top * (marine ? 0.006 : 0.018);
+    q[2] += s * top * (marine ? 0.006 : shako || flat ? 0 : 0.018);
     return q;
   }
   fabric.panel(count, rows.length - 1, [0.015, 0.015, 0.97, 0.72], crown);
   const peak = (u, v, drop = 0) => {
+    if (flat) return around(u * 2 * PI, drop + 0.006 * v * v, spec.brim * v);
     const a = (u * 2 - 1) * 1.24,
       tip = Math.max(0.018, cos((u - 0.5) * PI)) ** 0.66;
     return around(a, drop - v * tip * spec.drop - 0.005 * v * v, -0.002 + (spec.brim * tip + 0.002) * v);
@@ -314,10 +338,38 @@ export function cap(skull, spec) {
       );
     });
   }
+  const details = [];
+  if (shako) {
+    // A cord around the leather crown, two shallow swags and the oval
+    // brass plate. Both shakos use the same block as the forage cap.
+    brass.panel(count, 1, [0, 0, 1, 0.2], (u, v) => around(u * 2 * PI, 0.123 + 0.007 * v, 0.002, 1.09));
+    for (const lift of [0.041, 0.05])
+      brass.panel(36, 1, [0, 0, 1, 0.2], (u, v) => {
+        const t = u * 2 - 1;
+        return around(1.45 * t, lift + 0.038 * t * t + v * 0.004, 0.006, 1.04 + 0.03 * t * t);
+      });
+    brass.panel(24, 5, [0, 0, 1, 1], (u, v) =>
+      around(
+        0.185 * cos(2 * PI * u) * (1 - v),
+        0.084 + 0.023 * sin(2 * PI * u) * (1 - v),
+        0.009 + 0.007 * v,
+        1.065
+      )
+    );
+    const tuft = new Sheet();
+    tuft.panel(20, 10, [0, 0, 1, 1], (u, v) => {
+      const a = 2 * PI * u,
+        b = PI * v;
+      const r = 0.021 * (1 + 0.07 * sin(9 * a + 2 * b)) * sin(b);
+      return around(0.16 * cos(a) * sin(b), 0.15 - 0.029 * cos(b), 0.004 + r * sin(a), 1.06);
+    });
+    details.push(tuft.part("wool tuft", spec.tuft));
+  }
   return [
     fabric.part("garment.hat"),
     band.part("garment.hat.band"),
     leather.part("peak", spec.peak),
     brass.part("brass", spec.trim),
+    ...details,
   ];
 }

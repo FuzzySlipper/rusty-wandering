@@ -11,7 +11,7 @@ const garmentSlots = ["top", "bottom", "cloak"];
 function grooming(frame, face, kit, hair = face.hair[0], beard = face.beards[0]) {
   const part = (name) => "groom/" + face.id + "-" + name + ".glb";
   if (face.wrapHair === hair && kit?.neck) hair += "-wrap";
-  if (frame.blockedHats.includes(kit?.hat)) hair += "-hat";
+  if (frame.blockedHats.includes(kit?.hat) || frame.issuedHats?.includes(kit?.hat)) hair += "-hat";
   return [part(hair), ...(["none", "shadow"].includes(beard) ? [] : [part(beard)])];
 }
 

@@ -1,0 +1,14 @@
+{
+  "service": {
+    "muster": {"base":"smock","branch":"Militia","label":"Town levy","hat":"slouch-felt","dye":"oat","band":"#a33428","belts":"single","leather":"#694430"},
+    "volunteer": {"base":"surveyor","branch":"Militia","label":"Drilled volunteer","hat":"forage-kepi","dye":"drab","outer":"#65634a","shirt":"#b6ab87","legs":"#756452","facing":"#86352d","belts":"single","leather":"#56372b","buttons":5},
+    "infantry": {"base":"warden","branch":"Army","label":"Line infantry","hat":"line-shako","dye":"madder","outer":"#a1332f","shirt":"#982e29","legs":"#d2c6a8","facing":"#273952","belts":"single","leather":"#f5e6bb","buttons":7,"boards":"#d8ba74","trim":1},
+    "garrison": {"base":"formal","branch":"Army","label":"Garrison officer","hat":"line-shako","dye":"scarlet","outer":"#aa342d","shirt":"#972c28","legs":"#3c4961","facing":"#202d45","buttons":7,"boards":"#d9a650","fringe":true,"sash":"#702031","trim":3,"stripe":"#c9a34e"},
+    "foremast": {"base":"deck","branch":"Merchant crew","label":"Port hand","hat":"knit-watchcap","dye":"salt","fabric":"sailor.png","tie":"#993f2e","sash":"#554136"},
+    "coaster": {"base":"reefer","branch":"Merchant crew","label":"Coastal sailor","hat":"mariner-cap","dye":"weathered","outer":"#575c59","shirt":"#c9b48a","legs":"#574737","tie":"#9f5030"},
+    "bluejacket": {"base":"reefer","branch":"Navy","label":"Naval rating","hat":"sailor-flat","dye":"indigo","outer":"#253f60","shirt":"#efdfbb","legs":"#e2d6b8","tie":"#1a1f2a","bib":"#39547b","trim":2},
+    "commodore": {"base":"formal","branch":"Navy","label":"Naval officer","hat":"navy-peak","dye":"midnight","outer":"#162f50","shirt":"#e2ce98","legs":"#ede0c5","facing":"#192b45","buttons":6,"double":true,"boards":"#e3b858","fringe":true,"trim":3},
+    "ship-marine": {"base":"warden","branch":"Marines","label":"Shipboard marine","hat":"forage-kepi","dye":"pine","outer":"#295349","shirt":"#274939","legs":"#47545a","facing":"#a33831","belts":"cross","leather":"#c4a574","buttons":6,"boards":"#992c26","trim":1},
+    "marine-guard": {"base":"warden","branch":"Marines","label":"Marine guard","hat":"marine-shako","dye":"bottle","outer":"#16463b","shirt":"#1f4d40","legs":"#e7dfca","facing":"#b3342d","belts":"cross","leather":"#f4ead8","buttons":7,"boards":"#ae382b","trim":2}
+  }
+}

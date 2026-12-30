@@ -43,7 +43,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       local = false;
     }
   }
-  const fitName = (id) => db.plan.startingFits[id]?.label ?? human(id);
+  const fitName = (id) => db.plan.startingFits[id]?.label ?? db.fits.find(f => f.id === id)?.label ?? human(id);
   const byId = new Map();
   const lists = {};
   function add(id, name, rows, description) {
@@ -94,6 +94,14 @@ export function mountWardrobe(root, db, photos, host = {}) {
     fabrics,
     "Select a dye to open its recipe. Choose a shared cut to compare different prints on the same wearer."
   );
+  const uniforms = fabrics.filter((f) => f.service).map((f) => ({ ...f }));
+  if (uniforms.length)
+    add(
+      "uniforms",
+      "Uniforms",
+      uniforms,
+      "Choose a wearer to compare the same person across land and sea. Open any kit for its game recipe."
+    );
   add(
     "plan",
     "Conversion plan",
@@ -143,6 +151,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
         mesh: f.mesh,
         fabric: f.fabric,
         profiles: f.profiles,
+        service: f.service,
         ensemble: f.ensemble,
         factors: f.dyes[l.dye],
       }))
@@ -259,6 +268,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     pin: ["Named wearers", (r) => (pinned(r) ? ["Named look"] : ["Other outfits"]), (s) => s],
     stage: ["Progress", (r) => [stage(r)], (s) => s],
     cloak: ["Outer layer", (r) => [r.dimensions?.cloak], human],
+    service: ["Service", (r) => [r.service], (name) => name],
     cut: ["Fabric", (r) => [r.cut], fitName],
     mesh: ["Shared cut", (r) => [r.mesh], (name) => human(name.replace(".glb", ""))],
     face: ["Wearer", (r) => unique(r.looks?.map((l) => l.face) ?? [r.face]), human],
@@ -273,6 +283,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
     faces: ["gender", "age", "townPool", "hairstyle", "whiskers", "hat", "stage"],
     bodies: ["gender", "kind"],
     notables: ["gender", "kind"],
+    uniforms: ["service", "face"],
     fabrics: ["pass", "group", "mesh", "face", "profile"],
     cloth: ["kind", "status", "group", "stage"],
     gear: ["kind", "group", "stage"],
@@ -401,6 +412,13 @@ export function mountWardrobe(root, db, photos, host = {}) {
     <span class="cardInfo"><h4>${escape(section === "fits" ? row.name : title(row))}</h4><p>${escape(subtitle)}</p>
     <span class="token">${badge}</span></span></button>`;
   }
+  function uniformCard(row) {
+    const look = row.looks.find((l) => l.face === filters.face) ?? row.looks[0];
+    return `<button class="card" data-key="fits/${escape(look.recipe)}">
+      <span class="tile">${pic(look.photo + (back ? "-back" : ""), row.name)}</span>
+      <span class="cardInfo"><h4>${escape(row.name)}</h4><p>${escape(row.service)} · ${escape(human(look.face))}</p>
+      <span class="token">${escape(human(look.dye))}</span></span></button>`;
+  }
   function fabricRow(row) {
     const face = filters.face || row.looks[0].face;
     const colours = row.looks.filter((l) => l.face === face);
@@ -483,14 +501,16 @@ export function mountWardrobe(root, db, photos, host = {}) {
       (section === "outfits"
         ? `<button id="source" aria-pressed="${originals}">${originals ? "Show fitted" : "Show originals"}</button>`
         : "") +
-      (["outfits", "fits", "fabrics", "notables"].includes(section)
+      (["outfits", "fits", "fabrics", "notables", "uniforms"].includes(section)
         ? `<button id="rotate" aria-pressed="${back}">${back ? "Front view" : "Rear view"}</button>`
         : "") +
       (section === "plan"
         ? `<button id="print">${host.plan ? "Plan PDF" : "Print plan"}</button>`
         : '<button id="export">Save list</button>');
     $("sidebar").innerHTML =
-      section === "bodies" ? bodySummary() : section === "faces"
+      section === "bodies" ? bodySummary() : section === "uniforms"
+        ? `<h4>Port Lee</h4><p>These kits can be selected by recipe. Ordinary residents keep their civilian wardrobe.</p>${proofLinks(db.plan.uniforms)}`
+        : section === "faces"
         ? `${townMix()}${proofLinks(db.plan.portraits)}<p>${link("hair", "Original hair & beards →")}</p>`
         : proofLinks(db.plan.passes[filters.pass - 1]) +
           `<h4>Conversion</h4><p>${db.outfits.filter((r) => r.fitted?.length).length} of ${db.outfits.length} outfits linked to in-game fits · ${progress()} marked checked.</p>
@@ -508,7 +528,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       section === "plan"
         ? planView(rows)
         : rows.length
-          ? join(rows, section === "fabrics" ? fabricRow : card)
+          ? join(rows, section === "fabrics" ? fabricRow : section === "uniforms" ? uniformCard : card)
           : '<div class="empty">No matches. <button class="link" data-section="' +
             section +
             '">Reset filters</button></div>';
@@ -609,7 +629,7 @@ export function mountWardrobe(root, db, photos, host = {}) {
       return (
         heading +
         `<div class="compare">${figure(row.photo, "Town model · front")}${figure(row.photo + "-back", "Town model · rear")}</div>
-      ${proofLinks(db.plan.passes[outfit(row.ensemble)?.pass - 1])}
+      ${proofLinks(row.service ? db.plan.uniforms : db.plan.passes[outfit(row.ensemble)?.pass - 1])}
       <h3>${escape(row.recipe)}</h3><p>Try this on a service keeper with a town loaded. Use the same keeper in conversation.</p>
       <pre>${escape(command(row))}</pre>
       ${lists.faces ? `<button class="link" data-key="faces/${escape(row.face)}">View ${escape(human(row.face))} in Faces &amp; hair →</button>` : ""}
@@ -622,9 +642,13 @@ export function mountWardrobe(root, db, photos, host = {}) {
       <p>Try the same coat without accessories</p><pre>${escape(command({ ...row, recipe: row.recipe.split("/").slice(0, 3).join("/") + "/bare" }))}</pre>`
           : ""
       }
-      <button class="link" data-section="fabrics" data-mesh="${escape(row.mesh)}" data-face="${escape(row.face)}">Compare on ${escape(human(row.face))} →</button>
+      ${row.service
+        ? `<button class="link" data-section="uniforms" data-wearer="${escape(row.face)}">Compare uniforms on ${escape(human(row.face))} →</button>`
+        : `<button class="link" data-section="fabrics" data-mesh="${escape(row.mesh)}" data-face="${escape(row.face)}">Compare on ${escape(human(row.face))} →</button>`}
       <details><summary>Material multipliers</summary><pre>${escape(JSON.stringify(row.factors, null, 2))}</pre></details>
-      <h4>Eligible profiles</h4>${profileButtons(row.profiles)}
+      ${row.service && !row.profiles.length
+        ? `<h4>${escape(row.service)}</h4><p>By recipe only. No civilian profiles assigned.</p>`
+        : `<h4>Eligible profiles</h4>${profileButtons(row.profiles)}`}
       ${related("Original ensemble", [outfit(row.ensemble)])}
       ${related("Other recipes in this fabric", siblings)}
       ${related(

@@ -517,6 +517,14 @@ Check.Section("Fitted wardrobe resolves each frame independently", () =>
         "switching the bag or taking off the kit preserves the survey coat");
     Check.That(body.Resolve(TestWorldSeed, "victor", "reefer", "sea", "pack") == null,
         "a harness can only be worn over a compatible coat");
+    var soldier = body.Resolve(TestWorldSeed, "victor", "infantry", "madder", "issue")!;
+    Check.That(soldier.Headwear == HatFit.Blocked && soldier.Accessories().SequenceEqual(new[]
+    {
+        "gear/victor-line-shako.glb", "gear/infantry-kit.glb"
+    }), "a soldier wears the shako fitted to his head and the equipment fitted to his coat");
+    Check.That(Enumerable.Range(0, 128).All(i =>
+        body.Resolve((ulong)i, "seed", "seed", "seed")!.Cut.Profiles.Length > 0),
+        "a random civilian outfit never selects unassigned service equipment");
     var traveller = body.Resolve(TestWorldSeed, "victor", "wayfarer", "moss", "pass")!;
     Check.That(traveller.Accessories().SequenceEqual(new[]
     {

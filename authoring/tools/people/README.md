@@ -463,6 +463,24 @@ changes. Leave these hat IDs out of the scaled accessory lists in
 the other `gear.json` files. Check each hairstyle from the side and back, then
 refresh **Fitted previews** for the portable page and Hub.
 
+**Uniforms** reuse a settled cut. After changing its shape or paint, regenerate
+the uniform fabric and matching equipment together from the repository root.
+Pass a cut ID at the end to limit the rebuild.
+
+```sh
+node authoring/tools/people/gear/build.mjs "$studio" \
+  authoring/assets/parahuman-work/metahuman-tailoring/colours/gear.json \
+  "$parts" "$parts/gear"
+```
+
+Copy the fabric PNGs and `gear/*-kit.glb` to the corresponding paths under
+`content/game/people/fitted`. Each kit takes the carry slot. Its weights and
+build shapes come from the coat or shirt. Fit the service hats separately with
+the hat build above. The frame's `issuedHats` share pressed hair with other
+blocked hats while staying out of the civilian hairstyle gallery. In
+`wardrobe.json`, set `service` to group the cut in **Uniforms** and leave
+`profiles` empty for recipe-only use. Refresh **Fitted previews** after copying.
+
 The hat build also grows the cuts defined in `fitted-faces/gear.json` on the heads
 that list them in `wardrobe.json`. Each uses the wearer's dry brush and
 Studio scalp measurements. Adjust `recede` for the temples, `crown` for the

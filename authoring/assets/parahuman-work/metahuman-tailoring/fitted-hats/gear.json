@@ -8,6 +8,10 @@
     }
   },
   "blocks": {
+    "line-shako": {"style":"shako","brim":0.055,"drop":0.023,"cloth":"#222536","band":"#32221c","peak":"#28211d","trim":"#e1b653","tuft":"#f6ecda","seed":127},
+    "marine-shako": {"style":"shako","brim":0.053,"drop":0.025,"cloth":"#19342e","band":"#aa3126","peak":"#27221c","trim":"#dfb057","tuft":"#b22e22","seed":122},
+    "sailor-flat": {"style":"sailor-flat","brim":0.047,"drop":0.009,"cloth":"#f1dfb2","band":"#1b324f","peak":"#ebd9a9","trim":"#c59437","seed":143},
+    "navy-peak": {"style":"mariner","brim":0.055,"drop":0.017,"cloth":"#202d43","band":"#111c2e","peak":"#2c251f","trim":"#eec166","seed":162},
     "knit-watchcap": { "style": "watch", "cloth": "#365b73", "band": "#35536b", "seed": 75 },
     "fur-cap": { "style": "fur", "cloth": "#8c4536", "band": "#593b31", "seed": 165 },
     "coonskin-cap": { "style": "raccoon", "cloth": "#816a54", "band": "#96795d", "seed": 178, "swing": { "parent": "head", "name": "tail", "peak": 0.18, "sway": true, "travel": [0.010, 0, -0.004] } },
