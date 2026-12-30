@@ -634,7 +634,7 @@ internal static class Step2Runs
         Check.That(takeRuns == 1 && !useKey.ShowingList,
             "Choose(1) on open UseKey list dispatches second offer through shared Catalog and closes list (R12727-1)");
 
-        // 1b. #13195: WanderingUseKey UsePage (worlds.use): numbered 1-9 lines, rule-9 check, minded hold-to-confirm, and act=back.
+        // 1b. #13195 / #13243: WanderingUseKey unified radial CommandsPage (worlds.commands): 8-direction Radial.OfUses, rule-9 check, minded hold-to-confirm, and act=back.
         int stealRuns = 0;
         UseOffer[] pagedOffers =
         [
@@ -644,7 +644,8 @@ internal static class Step2Runs
         ];
         stage.Call(_ => useKey.Update(isDown: true, StepDt, eyes, forward, () => pagedOffers));
         stage.Call(_ => useKey.Update(isDown: true, 0.40f, eyes, forward, () => pagedOffers));
-        Check.That(useKey.ShowingList && useKey.Shown.Count == 3, "UsePage test opens 3-line hold list (#13195)");
+        Check.That(useKey.ShowingList && useKey.Shown.Count == 3 && useKey.Ring.IsOpen,
+            "CommandsPage test opens 3-offer hold radial (#13195, #13243)");
         string useJson = stage.Call(_ =>
         {
             Rusty.Engine.UiValueBuilder b = new();
@@ -654,51 +655,54 @@ internal static class Step2Runs
         Check.That(useJson.Contains("Supply chest", StringComparison.Ordinal)
             && useJson.Contains("Take owned goods", StringComparison.Ordinal)
             && useJson.Contains("Needs a crowbar.", StringComparison.Ordinal),
-            "UsePage writes title, minded line, and refusal note (#13195)");
+            "CommandsPage writes title, minded line, and refusal note (#13195, #13243)");
 
-        static ProductInputEvent UsePayload(object data) => new()
+        static ProductInputEvent CommandsPayload(object data) => new()
         {
             Kind = InputEventKind.DirectProductPayload,
             ValueKind = InputValueKind.ProductPayload,
-            Intent = System.Text.Encoding.UTF8.GetBytes("worlds.use"),
-            PayloadContract = System.Text.Encoding.UTF8.GetBytes("worlds.use.v1"),
+            Intent = System.Text.Encoding.UTF8.GetBytes("worlds.commands"),
+            PayloadContract = System.Text.Encoding.UTF8.GetBytes("worlds.commands.v1"),
             PayloadData = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(data),
         };
 
-        // Rule-9 mismatch (wrong words) refuses without running and keeps list open.
+        // Fixed verb clock placement from WorldThingsModule.UseVerbPlaces: steal sits at slot 3.
+        int stealSlot = CraftSurvive.Game.Modules.Things.WorldThingsModule.UseVerbPlaces["steal"];
+
+        // Rule-9 mismatch (wrong words) refuses without running and keeps radial open.
         (bool staleHandled, string? staleOut) = stage.Call(_ =>
         {
-            bool ok = useKey.HandleUseInput([UsePayload(new { act = "choose", thing = WanderingUseKey.FacedThingId, line = 1, verb = "steal", words = "Stale label", held = true })], out string? o);
+            bool ok = useKey.HandleUseInput([CommandsPayload(new { act = "choose", line = stealSlot, words = "Stale label", held = true })], out string? o);
             return (ok, o);
         });
-        Check.That(staleHandled && stealRuns == 0 && useKey.ShowingList && !string.IsNullOrEmpty(staleOut),
-            "UsePage refuses stale rule-9 label mismatch without acting (#13195)");
+        Check.That(staleHandled && stealRuns == 0 && useKey.ShowingList && useKey.Ring.IsOpen && !string.IsNullOrEmpty(staleOut),
+            "CommandsPage refuses stale rule-9 label mismatch without acting (#13195, #13243)");
 
-        // Minded action without held=true refuses with HoldForIt and keeps list open.
+        // Minded action without held=true refuses with HoldForIt and keeps radial open.
         (bool tapRefused, string? tapWhy) = stage.Call(_ =>
         {
-            bool ok = useKey.HandleUseInput([UsePayload(new { act = "choose", thing = WanderingUseKey.FacedThingId, line = 1, verb = "steal", words = "Take owned goods", held = false })], out string? o);
+            bool ok = useKey.HandleUseInput([CommandsPayload(new { act = "choose", line = stealSlot, words = "Take owned goods", held = false })], out string? o);
             return (ok, o);
         });
-        Check.That(tapRefused && stealRuns == 0 && useKey.ShowingList && !string.IsNullOrEmpty(tapWhy),
-            "UsePage refuses unheld click on minded offer (#13195)");
+        Check.That(tapRefused && stealRuns == 0 && useKey.ShowingList && useKey.Ring.IsOpen && !string.IsNullOrEmpty(tapWhy),
+            "CommandsPage refuses unheld click on minded offer (#13195, #13243)");
 
-        // Minded action WITH held=true executes and closes list.
+        // Minded action WITH held=true executes and closes radial.
         (bool heldRan, string? heldOut) = stage.Call(_ =>
         {
-            bool ok = useKey.HandleUseInput([UsePayload(new { act = "choose", thing = WanderingUseKey.FacedThingId, line = 1, verb = "steal", words = "Take owned goods", held = true })], out string? o);
+            bool ok = useKey.HandleUseInput([CommandsPayload(new { act = "choose", line = stealSlot, words = "Take owned goods", held = true })], out string? o);
             return (ok, o);
         });
-        Check.That(heldRan && stealRuns == 1 && !useKey.ShowingList && heldOut == "taken",
-            "UsePage executes minded offer when held=true and closes list (#13195)");
+        Check.That(heldRan && stealRuns == 1 && !useKey.ShowingList && !useKey.Ring.IsOpen && heldOut == "taken",
+            "CommandsPage executes minded offer when held=true and closes radial (#13195, #13243)");
 
-        // Reopen and verify act=back closes list cleanly.
+        // Reopen and verify act=back closes radial cleanly.
         stage.Call(_ => useKey.Update(isDown: false, StepDt, eyes, forward, () => pagedOffers));
         stage.Call(_ => useKey.Update(isDown: true, StepDt, eyes, forward, () => pagedOffers));
         stage.Call(_ => useKey.Update(isDown: true, 0.40f, eyes, forward, () => pagedOffers));
-        Check.That(useKey.ShowingList, "hold list reopened for act=back (#13195)");
-        stage.Call(_ => useKey.HandleUseInput([UsePayload(new { act = "back" })], out string? _));
-        Check.That(!useKey.ShowingList, "UsePage act=back closes list cleanly (#13195)");
+        Check.That(useKey.ShowingList && useKey.Ring.IsOpen, "hold radial reopened for act=back (#13195, #13243)");
+        stage.Call(_ => useKey.HandleUseInput([CommandsPayload(new { act = "back" })], out string? _));
+        Check.That(!useKey.ShowingList && !useKey.Ring.IsOpen, "CommandsPage act=back closes radial cleanly (#13195, #13243)");
         stage.Call(_ => useKey.Update(isDown: false, StepDt, eyes, forward, () => pagedOffers));
 
         // 2. #11308 Use key move (KeyE / controller X) across keeper talk, tower gate, and dungeon enter/leave.

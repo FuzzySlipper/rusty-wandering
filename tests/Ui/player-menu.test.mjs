@@ -1314,16 +1314,20 @@ test('Choosing Look inside from Use list opens two-sided container Pack once whi
       town: false, use: false, developer: false, loading: false, scene: false,
     });
 
-    const sampleUse = {
-      thing: 'bag:1',
+    const sampleCommands = {
       title: 'Ground bag',
-      chosen: 0,
+      hasBack: false,
+      pointed: 1,
       lines: [
-        { label: '1', verb: 'inspect', words: 'Look inside', whyNot: '', minded: false },
-        { label: '2', verb: 'take', words: 'Take all', whyNot: '', minded: false },
+        null,
+        { label: '2', words: 'Look inside', whyNot: '', opens: false, key: null, minded: false, holding: false },
+        null,
+        { label: '4', words: 'Take all', whyNot: '', opens: false, key: null, minded: false, holding: false },
       ],
       said: '',
-      keys: '1–9 or click: act',
+      keys: '1–8 or click: act',
+      buttons: [],
+      number: null,
     };
 
     const twoSidedBagPack = {
@@ -1376,7 +1380,7 @@ test('Choosing Look inside from Use list opens two-sided container Pack once whi
       packItems: '',
       screenOpenSequence: 0,
       screenOpenTarget: '',
-      worldsUse: null,
+      worldsCommands: null,
       worldsPack: null,
       worldsHotbar: null,
     };
@@ -1402,21 +1406,21 @@ test('Choosing Look inside from Use list opens two-sided container Pack once whi
     });
 
     try {
-      // 1. Hold E on ground bag -> Use menu opens and sets layers.use = true.
-      ports.pushProjection({ ...baseState, worldsUse: sampleUse });
+      // 1. Hold E on ground bag -> Use radial opens and sets layers.use = true.
+      ports.pushProjection({ ...baseState, worldsCommands: sampleCommands });
       assert.equal(useMenu.isOpen(), true);
       assert.equal(layers.use, true);
 
-      // Manual shortcut U (Character) remains blocked while Use list is open.
+      // Manual shortcut U (Character) remains blocked while Use radial is open.
       env.doc.dispatchEvent(new env.FakeEvent('keydown', { key: 'u', code: 'KeyU', bubbles: true, cancelable: true }));
-      assert.equal(screens.isOpen(), false, 'U shortcut must not open Character while Use menu is open');
+      assert.equal(screens.isOpen(), false, 'U shortcut must not open Character while Use radial is open');
       assert.equal(openTransitions, 0);
 
-      // 2. Choose "Look inside" -> C# closes Use (worldsUse: null) and increments screenOpenSequence for 'pack' in the same projection.
+      // 2. Choose "Look inside" -> C# closes Use (worldsCommands: null) and increments screenOpenSequence for 'pack' in the same projection.
       // Because mountScreens subscribed before mountUseMenu, layers.use is still true when screens runs!
       ports.pushProjection({
         ...baseState,
-        worldsUse: null,
+        worldsCommands: null,
         worldsPack: twoSidedBagPack,
         screenOpenSequence: 1,
         screenOpenTarget: 'pack',
@@ -1430,15 +1434,15 @@ test('Choosing Look inside from Use list opens two-sided container Pack once whi
       assert.equal(useMenu.isOpen(), false);
       assert.equal(layers.use, false);
 
-      // 3. Also cover the mid-UseKey.Choose two-projection sequence: screenOpenSequence arrives while worldsUse is still non-null, then worldsUse clears.
+      // 3. Also cover the mid-UseKey.Choose two-projection sequence: screenOpenSequence arrives while worldsCommands is still non-null, then worldsCommands clears.
       screens.close();
       wasScreenOpen = false;
-      ports.pushProjection({ ...baseState, worldsUse: sampleUse, screenOpenSequence: 1, screenOpenTarget: 'pack' });
+      ports.pushProjection({ ...baseState, worldsCommands: sampleCommands, screenOpenSequence: 1, screenOpenTarget: 'pack' });
       assert.equal(useMenu.isOpen(), true);
       assert.equal(layers.use, true);
       ports.pushProjection({
         ...baseState,
-        worldsUse: sampleUse,
+        worldsCommands: sampleCommands,
         worldsPack: twoSidedBagPack,
         screenOpenSequence: 2,
         screenOpenTarget: 'pack',
@@ -1447,12 +1451,12 @@ test('Choosing Look inside from Use list opens two-sided container Pack once whi
       assert.equal(openTransitions, 2, 'second transition opens Pack exactly once');
       ports.pushProjection({
         ...baseState,
-        worldsUse: null,
+        worldsCommands: null,
         worldsPack: twoSidedBagPack,
         screenOpenSequence: 2,
         screenOpenTarget: 'pack',
       });
-      assert.equal(screens.isOpen(), true, 'Pack stays open after UseKey.Close clears worldsUse');
+      assert.equal(screens.isOpen(), true, 'Pack stays open after UseKey.Close clears worldsCommands');
       assert.equal(useMenu.isOpen(), false);
       assert.equal(layers.use, false);
     } finally {

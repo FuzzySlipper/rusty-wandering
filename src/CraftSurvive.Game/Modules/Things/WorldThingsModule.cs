@@ -15,6 +15,7 @@ using Rusty.Engine.Mechanics;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Commands;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Handling;
@@ -96,6 +97,32 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal static readonly Verb InspectVerb = new("inspect", "Looks inside.");
     internal static readonly Verb UseVerb = new("use", "Uses it.");
 
+    /// <summary>
+    /// Fixed 8-direction clock placement for thing/person use verbs on the unified radial
+    /// (<see cref="Radial.OfUses"/>, #13243) so talk, inspect, open/shut, take, use, enter/leave,
+    /// boat/sled, and pry keep consistent directions across every object.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, int> UseVerbPlaces = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["talk"] = 0,
+        ["ask"] = 0,
+        ["inspect"] = 1,
+        ["search"] = 1,
+        ["open"] = 2,
+        ["shut"] = 2,
+        ["take"] = 3,
+        ["steal"] = 3,
+        ["use"] = 4,
+        ["button"] = 4,
+        ["enter"] = 5,
+        ["leave"] = 5,
+        ["gate"] = 5,
+        ["board"] = 6,
+        ["boat"] = 6,
+        ["sled"] = 6,
+        ["pry"] = 7,
+    };
+
     private static readonly Use OpenDoorUse = new(OpenVerb, "Open door") { Carries = 6f };
     private static readonly Use ShutDoorUse = new(ShutVerb, "Shut door") { Carries = 6f };
     private static readonly Use OpenGateUse = new(OpenVerb, "Open Ancient tower gate") { Carries = 10f };
@@ -125,7 +152,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Uses? uses;
     private Pointing? pointing;
     private UseKey? useKey;
-    private readonly UsePage usePage = new();
+    private CommandRing? commandRing;
+    private string? ringThingId;
+    private readonly CommandsPage commandsPage = new();
     private string lastUseSaid = string.Empty;
     private ThingsOverlay? thingsOverlay;
 
@@ -223,7 +252,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.UseKey"/> instance.</summary>
     internal UseKey UseKey { get { EnsureSessionBound(); return useKey!; } }
 
-    /// <summary>True while the interactive multi-offer hold-Use menu (<see cref="UsePage"/>) is open (#13195).</summary>
+    /// <summary>True while the interactive multi-offer hold-Use radial (<see cref="CommandsPage"/>) is open (#13195, #13243).</summary>
     internal bool IsUseMenuOpen => useKey?.Showing is not null && useKey.Shown.Count > 0;
 
     /// <summary>Latest refusal or status sentence shown on the interactive use menu.</summary>
@@ -491,6 +520,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         uses!.Step(dt);
         SettleDeferredGroundBags();
         SyncSavedDoorStates();
+        SyncCommandRing();
+        if (commandRing is { IsOpen: true } && commandRing.Update() is Refusal gone)
+        {
+            lastUseSaid = gone.Why;
+            onRefused?.Invoke(gone.Why);
+            RefreshPrompt();
+        }
     }
 
     public void Dispose()
@@ -947,6 +983,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         wasUseDown = isDown;
         SyncSavedDoorStates();
+        SyncCommandRing();
+        if (commandRing is { IsOpen: true } && commandRing.Update() is Refusal gone)
+        {
+            lastUseSaid = gone.Why;
+            if (string.IsNullOrEmpty(lastOutcome)) lastOutcome = gone.Why;
+            onRefused?.Invoke(gone.Why);
+        }
         RefreshPrompt();
         return (actedInStep || useKey.Showing is not null, lastOutcome);
     }
@@ -1008,15 +1051,19 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         RefreshPrompt();
     }
 
-    /// <summary>Moves selection up or down when the multi-use hold list is open.</summary>
+    /// <summary>Moves selection round the open multi-use radial.</summary>
     internal void MoveHoldList(int delta)
     {
         if (useKey?.Showing is null) return;
-        useKey.Move(delta);
+        SyncCommandRing();
+        if (commandRing is { IsOpen: true })
+            commandRing.Go(delta);
+        else
+            useKey.Move(delta);
         RefreshPrompt();
     }
 
-    /// <summary>Cancels any pending hold on focus loss or menu handoff without firing a tap; preserves an already-open use list per <see cref="UseKey.LetGo"/> (#13195).</summary>
+    /// <summary>Cancels any pending hold on focus loss or menu handoff without firing a tap; preserves an already-open use radial per <see cref="UseKey.LetGo"/> (#13195, #13243).</summary>
     internal void LetGo()
     {
         wasUseDown = false;
@@ -1026,14 +1073,17 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             return;
         }
         useKey.LetGo();
+        commandRing?.Lose();
         RefreshPrompt();
     }
 
-    /// <summary>Closes any open multi-offer hold-Use menu (e.g. when Pause, Title, Town, Map, or Pack opens).</summary>
+    /// <summary>Closes any open multi-offer hold-Use radial (e.g. when Pause, Title, Town, Map, or Pack opens).</summary>
     internal void CloseUseList()
     {
         wasUseDown = false;
         lastUseSaid = string.Empty;
+        ringThingId = null;
+        commandRing?.Close();
         if (useKey is null)
         {
             CurrentPrompt = null;
@@ -1044,16 +1094,20 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         RefreshPrompt();
     }
 
-    /// <summary>Writes <c>worldsUse</c> projection facts via <see cref="UsePage"/> for <c>worlds-use.ts</c>, or null while no list is open (#13195).</summary>
-    internal uint WriteUseMenu(Rusty.Engine.UiValueBuilder values, Func<int, string>? numberLabel = null, string keys = "")
+    /// <summary>Writes <c>worldsCommands</c> projection facts via <see cref="CommandsPage"/> for <c>worlds-commands.ts</c>, or null while no radial is open (#13195, #13243).</summary>
+    internal uint WriteUseMenu(Rusty.Engine.UiValueBuilder values, Func<int, string>? numberLabel = null, string keys = "", bool types = true)
     {
-        if (disposed || useKey?.Showing is not string thingId || useKey.Shown.Count == 0)
-            return usePage.Write(values, null, string.Empty, WouldRefuseUse);
+        if (disposed)
+            return commandsPage.Write(values, null);
 
-        return usePage.Write(values, useKey, TitleForThing(thingId), WouldRefuseUse, numberLabel, lastUseSaid, keys);
+        SyncCommandRing();
+        if (commandRing is not { IsOpen: true })
+            return commandsPage.Write(values, null);
+
+        return commandsPage.Write(values, commandRing, lastUseSaid, keys, numberLabel: numberLabel, types: types);
     }
 
-    /// <summary>Handles incoming <c>worlds.use</c> product payload intents (mouse click, numbered 1–9, Enter/Use, Escape/Back, rule-9 &amp; minded hold checks, #13195).</summary>
+    /// <summary>Handles incoming <c>worlds.commands</c> product payload intents (pointer, numbered 1–8, arrows/Enter/Use, Escape/Back, inline number picker, rule-9 &amp; minded hold checks, #13195, #13243).</summary>
     internal bool HandleUseInput(ReadOnlySpan<ProductInputEvent> input, out string? outcome)
     {
         outcome = null;
@@ -1064,13 +1118,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         for (int i = 0; i < input.Length; i++)
         {
             ProductInputEvent ev = input[i];
-            if (ev.ValueKind != InputValueKind.ProductPayload || !UsePage.Intent.Matches(ev))
+            if (ev.ValueKind != InputValueKind.ProductPayload || !CommandsPage.Intent.Matches(ev))
                 continue;
 
             EnsureSessionBound();
+            SyncCommandRing();
             actedInStep = false;
             lastOutcome = null;
-            if (!usePage.Do(useKey, ev, out Refusal? refused))
+            if (!commandsPage.Do(commandRing, arranging: null, ev, out Refusal? refused))
                 continue;
 
             anyHandled = true;
@@ -1086,11 +1141,43 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 outcome = lastOutcome;
             }
 
+            SyncCommandRing();
             SyncSavedDoorStates();
             RefreshPrompt();
         }
 
         return anyHandled;
+    }
+
+    private void SyncCommandRing()
+    {
+        if (commandRing is null)
+            return;
+
+        if (useKey?.Showing is string thingId && useKey.Shown.Count > 0)
+        {
+            if (!commandRing.IsOpen || !string.Equals(ringThingId, thingId, StringComparison.Ordinal))
+            {
+                Ring useRing = Radial.OfUses(TitleForThing(thingId), useKey, out int? defaultSlot, UseVerbPlaces, WouldRefuseUse);
+                string openedThingId = thingId;
+                ringThingId = openedThingId;
+                lastUseSaid = string.Empty;
+                commandRing.Open(useRing, held: false, defaultSlot: defaultSlot, onClose: () =>
+                {
+                    if (string.Equals(ringThingId, openedThingId, StringComparison.Ordinal))
+                    {
+                        ringThingId = null;
+                        if (useKey is { } activeKey && string.Equals(activeKey.Showing, openedThingId, StringComparison.Ordinal))
+                            activeKey.Close();
+                    }
+                });
+            }
+        }
+        else if (commandRing.IsOpen)
+        {
+            ringThingId = null;
+            commandRing.Close();
+        }
     }
 
     private Refusal? WouldRefuseUse(string thingId, string verbName)
@@ -1343,6 +1430,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     private void RebindSession(Barriers live, RustyWorlds.Handling.Things active)
     {
+        ringThingId = null;
+        commandRing?.Close();
         boundBarriers = live;
         boundThings = active;
         uses = new Uses(ledger, roster, live, this, active);
@@ -1350,6 +1439,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         useKey = new UseKey(uses, pointing, playerActor, DispatchAsked)
         {
             WouldRefuse = WouldRefuseUse,
+        };
+        commandRing = new CommandRing(new Ring("Actions", (RingLine?)null), _ => { }, _ => null)
+        {
+            OnPoint = tag =>
+            {
+                if (useKey is { Showing: not null } key && tag is >= 0 and int idx && idx < key.Shown.Count && idx != key.Chosen)
+                    key.Move(idx - key.Chosen);
+            },
         };
         thingsOverlay = new ThingsOverlay(uses, () => playerActor, reach: 12f);
     }

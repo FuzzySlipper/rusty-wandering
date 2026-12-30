@@ -406,6 +406,8 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
                 throw new InvalidOperationException($"{Key.Key} holds an unknown Spared value.");
             if (one.Making is HeldState mk) ValidateHandName(mk.Hand);
             if (one.Ready is HeldState rd) ValidateHandName(rd.Hand);
+            if (one.Up is UpheldState up && up.Turn < 0)
+                throw new InvalidOperationException($"{Key.Key} holds a negative UpheldState.Turn value.");
         }
         foreach (ShotState shot in state.Strikes.Shots)
         {
@@ -449,6 +451,12 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
     {
         if (!Enum.IsDefined(doing.Is))
             throw new InvalidOperationException($"{Key.Key} holds an unknown DoingState.Is value.");
+        if (!float.IsFinite(doing.PushWhole.X) || !float.IsFinite(doing.PushWhole.Y) || !float.IsFinite(doing.PushWhole.Z))
+            throw new InvalidOperationException($"{Key.Key} holds a non-finite DoingState.PushWhole value.");
+        if (!float.IsFinite(doing.PushTakes) || doing.PushTakes < 0f)
+            throw new InvalidOperationException($"{Key.Key} holds an invalid DoingState.PushTakes value.");
+        if (doing.Fallen is float fallen && (!float.IsFinite(fallen) || fallen < 0f))
+            throw new InvalidOperationException($"{Key.Key} holds an invalid DoingState.Fallen value.");
         if (doing.Blow is BlowState b) ValidateBlow(in b);
         if (doing.Left is BlowState l) ValidateBlow(in l);
         if (doing.None is BlowState n) ValidateBlow(in n);
@@ -559,7 +567,10 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         w.Write(doing.IsOpen);
         WriteVector3(w, doing.Push);
         w.Write(doing.PushLasts);
+        WriteVector3(w, doing.PushWhole);
+        w.Write(doing.PushTakes);
         WriteVector3(w, doing.Goes);
+        WriteNullableFloat(w, doing.Fallen);
         w.Write(doing.SinceFlinch);
         w.Write(doing.Count);
         w.Write(doing.Rise);
@@ -658,6 +669,7 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         }
         w.Write(up.Spared.Count);
         foreach (ActorId id in up.Spared) w.Write(id.Value);
+        w.Write(up.Turn);
     }
 
     private static void WriteNullableLunge(BinaryWriter w, LungeState? lunge)
@@ -876,7 +888,10 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         bool isOpen = ReadBool(body, ref offset, "doing isOpen");
         Vector3 push = ReadVector3(body, ref offset, "doing push");
         float pushLasts = ReadFiniteFloat(body, ref offset, "doing pushLasts");
+        Vector3 pushWhole = ReadVector3(body, ref offset, "doing pushWhole");
+        float pushTakes = ReadFiniteFloat(body, ref offset, "doing pushTakes");
         Vector3 goes = ReadVector3(body, ref offset, "doing goes");
+        float? fallen = ReadNullableFiniteFloat(body, ref offset, "doing fallen");
         float sinceFlinch = ReadFiniteFloat(body, ref offset, "doing sinceFlinch");
         uint count = ReadUInt32(body, ref offset, "doing count");
         float rise = ReadFiniteFloat(body, ref offset, "doing rise");
@@ -892,7 +907,10 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
             IsOpen = isOpen,
             Push = push,
             PushLasts = pushLasts,
+            PushWhole = pushWhole,
+            PushTakes = pushTakes,
             Goes = goes,
+            Fallen = fallen,
             SinceFlinch = sinceFlinch,
             Count = count,
             Rise = rise,
@@ -1007,7 +1025,8 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         List<ActorId> spared = new(sparedCount);
         for (int i = 0; i < sparedCount; i++)
             spared.Add(new ActorId(ReadUInt64(body, ref offset, "upheld spared id")));
-        return new UpheldState(at, forSec, beats, wants, far, met, spared);
+        int turn = ReadInt32(body, ref offset, "upheld turn");
+        return new UpheldState(at, forSec, beats, wants, far, met, spared) { Turn = turn };
     }
 
     private static LungeState? ReadNullableLunge(ReadOnlySpan<byte> body, ref int offset)

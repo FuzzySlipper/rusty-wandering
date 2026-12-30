@@ -3,7 +3,7 @@ import type { WordsFacts } from './worlds/words-console.js';
 import type { HotbarFacts } from './worlds/worlds-hotbar.js';
 import type { PackFacts } from './worlds/worlds-pack.js';
 import type { TalkFacts } from './worlds/worlds-talk.js';
-import type { UseFacts } from './worlds/worlds-use.js';
+import type { CommandsFacts } from './worlds/worlds-commands.js';
 
 export type StatusSeverity = 'positive' | 'neutral' | 'warn' | 'danger' | 'arcane' | 'cold' | 'wet';
 
@@ -481,11 +481,11 @@ export function readProjectedWorldsHotbar(values: Values): HotbarFacts | null {
   return raw as unknown as HotbarFacts;
 }
 
-/** Validates the shared Rusty Worlds `worldsUse` projection (`RustyWorlds.Presentation.UsePage`, #13195). */
-export function readProjectedWorldsUse(values: Values): UseFacts | null {
-  const raw = values['worldsUse'];
-  if (!isRecord(raw) || typeof raw['thing'] !== 'string' || !Array.isArray(raw['lines'])) return null;
-  return raw as unknown as UseFacts;
+/** Validates the shared Rusty Worlds `worldsCommands` projection (`RustyWorlds.Presentation.CommandsPage`, #13195, #13243). */
+export function readProjectedWorldsCommands(values: Values): CommandsFacts | null {
+  const raw = values['worldsCommands'];
+  if (!isRecord(raw) || typeof raw['title'] !== 'string' || !Array.isArray(raw['lines'])) return null;
+  return raw as unknown as CommandsFacts;
 }
 
 /** Validates the shared Rusty Worlds `worldsTalk` projection (`RustyWorlds.Presentation.TalkPage`, #13195). */

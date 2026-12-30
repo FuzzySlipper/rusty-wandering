@@ -1,7 +1,7 @@
 import type { RustyApplicationUiProjectionView } from '@rusty-engine/product-ui';
 import { mountCompass } from './compass.js';
 import { number, projectionValues, text, type Values } from './hud.js';
-import { readProjectedOutcomeLog, readProjectedPrompt, readProjectedStatuses, readProjectedWorldsUse, type ProjectedPrompt } from './projection.js';
+import { readProjectedOutcomeLog, readProjectedPrompt, readProjectedStatuses, readProjectedWorldsCommands, type ProjectedPrompt } from './projection.js';
 import { redraw } from './redraw.js';
 
 const FLASH_MS = 420;
@@ -389,7 +389,7 @@ export function mountOverlay(host: HTMLElement, projection: RustyApplicationUiPr
   let latestValues: Values | null = null;
 
   const drawPrompt = (values: Values): void => {
-    if (readProjectedWorldsUse(values) !== null) {
+    if (readProjectedWorldsCommands(values) !== null) {
       prompt.hidden = true;
       return;
     }

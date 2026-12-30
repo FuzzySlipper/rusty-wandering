@@ -777,7 +777,7 @@ test('Developer Tools use shared RustyWorlds.Developing menu, overlays, and timi
   assert.doesNotMatch(weaponCatalogSrc, /class MeleeSwingMachine/, 'prototype MeleeSwingMachine is retired in favor of WanderingFighting (#13109)');
 });
 
-test('RustyWorlds v0.1.110-dev Escape/Back, UsePage, TalkPage, WordsPage, and PageLines.Panel wiring stays intact (#13195)', () => {
+test('RustyWorlds v0.1.114-dev Escape/Back, CommandsPage, TalkPage, WordsPage, and PageLines.Panel wiring stays intact (#13195, #13243)', () => {
   const mainSrc = readFileSync(join(uiRoot, 'main.ts'), 'utf8');
   const screensSrc = readFileSync(join(uiRoot, 'screens.ts'), 'utf8');
   const devSrc = readFileSync(join(uiRoot, 'developer.ts'), 'utf8');
@@ -798,12 +798,12 @@ test('RustyWorlds v0.1.110-dev Escape/Back, UsePage, TalkPage, WordsPage, and Pa
   assert.match(screensSrc, /worldsHotbar\.back\(\)/, 'screens.ts delegates Hotbar Back to worldsHotbar.back() (act: "back")');
   assert.match(screensSrc, /worldsPack\.back\(\)/, 'screens.ts delegates Pack Back to worldsPack.back() (act: "back")');
 
-  // 2. UsePage / worlds-use.ts + intents in csproj
-  assert.match(csprojSrc, /Include="worlds\.use"\s+Value="payload:worlds\.use\.v1"/, 'CraftSurvive.Game.csproj declares worlds.use intent');
+  // 2. Unified radial CommandsPage / worlds-commands.ts + intents in csproj
+  assert.match(csprojSrc, /Include="worlds\.commands"\s+Value="payload:worlds\.commands\.v1"/, 'CraftSurvive.Game.csproj declares worlds.commands intent');
   assert.match(csprojSrc, /Include="worlds\.talk"\s+Value="payload:worlds\.talk\.v1"/, 'CraftSurvive.Game.csproj declares worlds.talk intent');
   assert.match(csprojSrc, /Include="worlds\.words"\s+Value="payload:worlds\.words\.v1"/, 'CraftSurvive.Game.csproj declares worlds.words intent');
-  assert.match(useMenuSrc, /from '\.\/worlds\/worlds-use\.js'/, 'use-menu.ts wraps shared worlds-use.ts');
-  assert.match(layoutCss, /\.worlds-use\s+\.panel/, 'layout.css skins .worlds-use panel with Frontier Ledger tokens');
+  assert.match(useMenuSrc, /from '\.\/worlds\/worlds-commands\.js'/, 'use-menu.ts wraps shared worlds-commands.ts');
+  assert.match(layoutCss, /\.worlds-commands\s+\.ring/, 'layout.css skins .worlds-commands ring with Frontier Ledger tokens');
 
   // 3. Portrait-preserving Town adapter over TalkPage + WordsPage incremental TextLog
   assert.match(townSrc, /viewport\.anchor\(anchor,\s*portraitWindow\)/, 'town.ts preserves 3D parahuman portrait cutout via viewport.anchor');

@@ -31,7 +31,7 @@ internal static class ProductUiProjection
         ThingsPromptSnapshot? thingsPrompt = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsPack = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsHotbar = null,
-        Func<EngineUiValueBuilder, uint>? writeWorldsUse = null,
+        Func<EngineUiValueBuilder, uint>? writeWorldsCommands = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsTalk = null,
         Func<EngineUiValueBuilder, uint>? writeWorldsWords = null)
     {
@@ -317,9 +317,9 @@ internal static class ProductUiProjection
             fields.Add(("worldsHotbar", writeWorldsHotbar(builder)));
         }
 
-        if (writeWorldsUse is not null)
+        if (writeWorldsCommands is not null)
         {
-            fields.Add(("worldsUse", writeWorldsUse(builder)));
+            fields.Add(("worldsCommands", writeWorldsCommands(builder)));
         }
 
         if (writeWorldsTalk is not null)

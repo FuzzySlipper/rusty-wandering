@@ -1,8 +1,8 @@
 /**
  * Mounted behavioral tests for Rusty Worlds v0.1.110-dev screen adoption (#13195 / #13150):
  * 1. Unified Escape / pointer-lock Escape / repeat-Escape suppression / controller Back (`worlds-escape.ts`)
- * 2. Interactive multi-offer Use menu (`UsePage` / `worlds-use.ts` / `use-menu.ts`: click, 1-9, arrows, controller,
- *    350 ms minded hold-to-confirm, rule-9 spoil guard, and crosshair prompt suppression)
+ * 2. Interactive multi-offer Use radial (`CommandsPage` / `worlds-commands.ts` / `use-menu.ts`: click, 1-8, arrows,
+ *    controller, inline Number… picker, 350 ms minded hold-to-confirm, rule-9 spoil guard, and prompt suppression)
  * 3. Portrait-preserving Town conversation over `TalkView` / `TalkPage` (`worlds.talk`) + incremental `WordsPage`
  *    (`worlds.words` `have`/`want` acks) with non-overwriting scrollable replies and reachable disabled choices.
  */
@@ -99,6 +99,7 @@ function createMiniDom() {
       this.scrollTop = 0;
       this.scrollHeight = 400;
       this.clientHeight = 120;
+      this.value = '';
       this.dataset = new Proxy({}, {
         get: (_, prop) => {
           const attr = 'data-' + String(prop).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
@@ -211,6 +212,8 @@ function createMiniDom() {
     }
     click() { this.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true })); }
     focus() { activeElement = this; }
+    blur() { if (activeElement === this) activeElement = null; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
   }
 
   const win = {
@@ -459,11 +462,11 @@ test('Unified Escape/Back (`worlds-escape.ts`) suppresses repeat Escape, interce
   }
 });
 
-test('Interactive Use menu (`use-menu.ts` + `worlds-use.ts`) supports click, 1–9, arrows, controller, 350 ms minded hold, and rule-9 spoil guard (#13195)', async (t) => {
+test('Interactive Use radial (`use-menu.ts` + `worlds-commands.ts`) supports click, 1–8, arrows skipping null slots, controller, inline Number…, 350 ms minded hold, and rule-9 spoil guard (#13195, #13243)', async (t) => {
   const useMenuPath = join(compiledRoot, 'use-menu.js');
   const layersPath = join(compiledRoot, 'layers.js');
   if (!existsSync(useMenuPath)) {
-    t.skip('Run pnpm run check:ui before Use menu tests');
+    t.skip('Run pnpm run check:ui before Use radial tests');
     return;
   }
 
@@ -481,96 +484,119 @@ test('Interactive Use menu (`use-menu.ts` + `worlds-use.ts`) supports click, 1�
     layers.use = false;
     layers.changed = () => {};
 
-    const sampleUse = {
-      thing: 'bag:1',
+    const sampleCommands = {
       title: 'Ground bag',
-      chosen: 0,
+      hasBack: false,
+      pointed: 1,
       lines: [
-        { label: '1', verb: 'take', words: 'Take all', whyNot: '', minded: false },
-        { label: '2', verb: 'inspect', words: 'Look inside', whyNot: '', minded: false },
-        { label: '3', verb: 'steal', words: 'Take owned goods', whyNot: '', minded: true },
-        { label: '4', verb: 'pry', words: 'Pry lock', whyNot: 'Needs a crowbar.', minded: false },
+        null,
+        { label: '2', words: 'Look inside', whyNot: '', opens: false, key: null, minded: false, holding: false },
+        null,
+        { label: '4', words: 'Take all', whyNot: '', opens: false, key: null, minded: false, holding: false },
+        { label: '5', words: 'Take owned goods', whyNot: '', opens: false, key: null, minded: true, holding: false },
+        null,
+        null,
+        { label: '8', words: 'Pry lock', whyNot: 'Needs a crowbar.', opens: false, key: null, minded: false, holding: false },
       ],
       said: '',
-      keys: '1–9 or click: act',
+      keys: '1–8 or click: act',
+      buttons: [],
+      number: null,
     };
 
-    const ports = createFakePorts({ worldsUse: null });
+    const ports = createFakePorts({ worldsCommands: null });
     const useMenu = mountUseMenu(body, ports.intents, ports.projection);
     assert.equal(useMenu.isOpen(), false);
     assert.equal(layers.use, false);
 
-    // Push open worldsUse projection -> opens dialog and unlocks cursor via layers.use
-    ports.pushProjection({ worldsUse: sampleUse });
+    // Push open worldsCommands projection -> opens radial and unlocks cursor via layers.use
+    ports.pushProjection({ worldsCommands: sampleCommands });
     assert.equal(useMenu.isOpen(), true);
-    assert.equal(layers.use, true, 'opening worldsUse sets layers.use so cursor unlocks');
-    assert.equal(useMenu.element.querySelectorAll('.line').length, 4, 'renders all 4 offered use lines');
-    assert.equal(useMenu.element.querySelectorAll('.line')[3].classList.contains('cannot'), true, 'disabled line stays rendered with .cannot');
+    assert.equal(layers.use, true, 'opening worldsCommands sets layers.use so cursor unlocks');
+    assert.equal(useMenu.element.querySelectorAll('.line').length, 8, 'renders all 8 clock slots');
+    assert.equal(useMenu.element.querySelectorAll('.line')[0].classList.contains('empty'), true, 'unused clock direction marks .empty');
+    assert.equal(useMenu.element.querySelectorAll('.line')[7].classList.contains('cannot'), true, 'disabled slice stays rendered with .cannot');
 
-    // Pressing ArrowDown steps selection via worlds.use { act: 'point' }
+    // Pressing ArrowDown steps past null slot 2 to next non-null slot 3 via worlds.commands { act: 'point' }
     ports.claims.length = 0;
     doc.dispatchEvent(new FakeEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown' }));
-    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.use', data: { act: 'point', thing: 'bag:1', line: 1 } });
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.commands', data: { act: 'point', line: 3, words: 'Take all' } });
 
-    // Pressing Digit2 picks line 1 directly with rule-9 verb + words
+    // Pressing Digit1 on an empty (null) slot does nothing; Digit4 picks slot 3 directly with rule-9 words
     ports.claims.length = 0;
-    doc.dispatchEvent(new FakeEvent('keydown', { key: '2', code: 'Digit2' }));
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '1', code: 'Digit1' }));
+    assert.equal(ports.claims.length, 0, 'digit on empty null clock slot is ignored');
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '4', code: 'Digit4' }));
     assert.deepEqual(ports.claims.at(-1), {
-      intent: 'worlds.use',
-      data: { act: 'choose', thing: 'bag:1', line: 1, verb: 'inspect', words: 'Look inside', held: false },
+      intent: 'worlds.commands',
+      data: { act: 'choose', line: 3, words: 'Take all', held: false },
     });
 
-    // Minded action (Digit3): quick tap sends held: false; holding >= 350 ms sends held: true!
+    // Minded action (Digit5 -> slot 4): quick tap sends held: false; holding >= 350 ms sends held: true!
     ports.claims.length = 0;
-    doc.dispatchEvent(new FakeEvent('keydown', { key: '3', code: 'Digit3' }));
-    assert.equal(ports.claims.length, 0, 'minded Digit3 waits for hold or release');
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '5', code: 'Digit5' }));
+    assert.equal(ports.claims.length, 0, 'minded Digit5 waits for hold or release');
     advanceMs(100);
-    doc.dispatchEvent(new FakeEvent('keyup', { key: '3', code: 'Digit3' }));
+    doc.dispatchEvent(new FakeEvent('keyup', { key: '5', code: 'Digit5' }));
     assert.deepEqual(ports.claims.at(-1), {
-      intent: 'worlds.use',
-      data: { act: 'choose', thing: 'bag:1', line: 2, verb: 'steal', words: 'Take owned goods', held: false },
+      intent: 'worlds.commands',
+      data: { act: 'choose', line: 4, words: 'Take owned goods', held: false },
     });
 
     ports.claims.length = 0;
-    doc.dispatchEvent(new FakeEvent('keydown', { key: '3', code: 'Digit3' }));
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '5', code: 'Digit5' }));
     advanceMs(360);
     assert.deepEqual(ports.claims.at(-1), {
-      intent: 'worlds.use',
-      data: { act: 'choose', thing: 'bag:1', line: 2, verb: 'steal', words: 'Take owned goods', held: true },
+      intent: 'worlds.commands',
+      data: { act: 'choose', line: 4, words: 'Take owned goods', held: true },
     });
-    doc.dispatchEvent(new FakeEvent('keyup', { key: '3', code: 'Digit3' }));
+    doc.dispatchEvent(new FakeEvent('keyup', { key: '5', code: 'Digit5' }));
     assert.equal(ports.claims.length, 1, 'releasing after fired minded hold does not double-send');
 
-    // Rule-9 spoil guard: if the minded line changes while holding, timer does NOT fire!
+    // Rule-9 spoil guard: if the minded slice changes while holding, timer does NOT fire!
     ports.claims.length = 0;
-    doc.dispatchEvent(new FakeEvent('keydown', { key: '3', code: 'Digit3' }));
+    doc.dispatchEvent(new FakeEvent('keydown', { key: '5', code: 'Digit5' }));
     advanceMs(150);
     ports.pushProjection({
-      worldsUse: {
-        ...sampleUse,
-        lines: sampleUse.lines.map((l, i) => (i === 2 ? { ...l, words: 'Something else now' } : l)),
+      worldsCommands: {
+        ...sampleCommands,
+        lines: sampleCommands.lines.map((l, i) => (i === 4 && l ? { ...l, words: 'Something else now' } : l)),
       },
     });
     advanceMs(300);
-    doc.dispatchEvent(new FakeEvent('keyup', { key: '3', code: 'Digit3' }));
-    assert.equal(ports.claims.length, 0, 'rule-9 spoil guard cancels minded hold when the line changes underneath');
+    doc.dispatchEvent(new FakeEvent('keyup', { key: '5', code: 'Digit5' }));
+    assert.equal(ports.claims.length, 0, 'rule-9 spoil guard cancels minded hold when the slice changes underneath');
 
-    // Controller D-pad Down + A choose & back() sends worlds.use { act: 'back' }
-    ports.pushProjection({ worldsUse: sampleUse });
+    // Controller D-pad Down + A choose & back() sends worlds.commands { act: 'back' }
+    ports.pushProjection({ worldsCommands: sampleCommands });
     ports.claims.length = 0;
     assert.equal(useMenu.handleButton('button-13'), true);
-    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.use', data: { act: 'point', thing: 'bag:1', line: 1 } });
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.commands', data: { act: 'point', line: 3, words: 'Take all' } });
     assert.equal(useMenu.handleButton('button-0'), true);
     assert.deepEqual(ports.claims.at(-1), {
-      intent: 'worlds.use',
-      data: { act: 'choose', thing: 'bag:1', line: 0, verb: 'take', words: 'Take all', held: false },
+      intent: 'worlds.commands',
+      data: { act: 'choose', line: 1, words: 'Look inside', held: false },
     });
-    assert.equal(useMenu.back(), true);
-    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.use', data: { act: 'back' } });
 
-    ports.pushProjection({ worldsUse: null });
+    // Inline Number… picker controller step & confirm + back()
+    ports.pushProjection({
+      worldsCommands: {
+        ...sampleCommands,
+        hasBack: true,
+        number: { title: 'Take rations', unit: 'how many', least: 1, most: 10, value: 5, whole: true, minded: false, typed: null, verb: 'Take', types: false },
+      },
+    });
+    ports.claims.length = 0;
+    assert.equal(useMenu.handleButton('button-12'), true);
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.commands', data: { act: 'number-step', step: 1 } });
+    assert.equal(useMenu.handleButton('button-0'), true);
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.commands', data: { act: 'number-confirm', value: 5, typed: null, held: false } });
+    assert.equal(useMenu.back(), true);
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.commands', data: { act: 'back' } });
+
+    ports.pushProjection({ worldsCommands: null });
     assert.equal(useMenu.isOpen(), false);
-    assert.equal(layers.use, false, 'closing worldsUse clears layers.use');
+    assert.equal(layers.use, false, 'closing worldsCommands clears layers.use');
     useMenu.dispose();
   } finally {
     globalThis.document = prevDoc;
@@ -755,65 +781,67 @@ test('Moving selection during a minded Use-key or controller hold cancels confir
   try {
     const { mountUseMenu } = await import(pathToFileURL(join(compiledRoot, 'use-menu.js')).href);
 
-    const sampleUse = {
-      thing: 'bag:1',
+    const sampleCommands = {
       title: 'Traveler pack',
-      chosen: 2,
+      hasBack: false,
+      pointed: 2,
       lines: [
-        { label: '1', verb: 'take', words: 'Take all', whyNot: '', minded: false },
-        { label: '2', verb: 'inspect', words: 'Look inside', whyNot: '', minded: false },
-        { label: '3', verb: 'steal', words: 'Take owned goods', whyNot: '', minded: true },
-        { label: '4', verb: 'pry', words: 'Pry lock', whyNot: 'Needs a crowbar.', minded: false },
+        { label: '1', words: 'Take all', whyNot: '', opens: false, key: null, minded: false, holding: false },
+        { label: '2', words: 'Look inside', whyNot: '', opens: false, key: null, minded: false, holding: false },
+        { label: '3', words: 'Take owned goods', whyNot: '', opens: false, key: null, minded: true, holding: false },
+        { label: '4', words: 'Pry lock', whyNot: 'Needs a crowbar.', opens: false, key: null, minded: false, holding: false },
       ],
       said: '',
-      keys: '1–9 or click: act',
+      keys: '1–8 or click: act',
+      buttons: [],
+      number: null,
     };
 
-    const ports = createFakePorts({ worldsUse: sampleUse });
+    const ports = createFakePorts({ worldsCommands: sampleCommands });
     const useMenu = mountUseMenu(body, ports.intents, ports.projection);
 
-    // 1. Controller A hold on minded chosen=2 -> move down & project chosen=3 (unchanged lines) before 350 ms -> cancels!
+    // 1. Controller A hold on minded pointed=2 -> move down & project pointed=3 (unchanged lines) before 350 ms -> cancels!
     ports.claims.length = 0;
     assert.equal(useMenu.handleButton('button-0'), true);
     advanceMs(100);
     assert.equal(useMenu.handleButton('button-13'), true);
-    ports.pushProjection({ worldsUse: { ...sampleUse, chosen: 3 } });
+    ports.pushProjection({ worldsCommands: { ...sampleCommands, pointed: 3 } });
     advanceMs(350);
     useMenu.handleButtonRelease('button-0');
     assert.equal(
-      ports.claims.some((c) => c.intent === 'worlds.use' && c.data?.act === 'choose'),
+      ports.claims.some((c) => c.intent === 'worlds.commands' && c.data?.act === 'choose'),
       false,
       'moving selection away during controller A hold must cancel minded confirmation through release',
     );
 
-    // 2. Selection-based Use key (KeyE) hold on minded chosen=2 -> projected chosen=3 (unchanged lines) -> cancels!
-    ports.pushProjection({ worldsUse: sampleUse });
+    // 2. Selection-based Use key (KeyE) hold on minded pointed=2 -> projected pointed=3 (unchanged lines) -> cancels!
+    ports.pushProjection({ worldsCommands: sampleCommands });
     ports.claims.length = 0;
     doc.dispatchEvent(new FakeEvent('keydown', { key: 'e', code: 'KeyE' }));
     advanceMs(120);
-    ports.pushProjection({ worldsUse: { ...sampleUse, chosen: 3 } });
+    ports.pushProjection({ worldsCommands: { ...sampleCommands, pointed: 3 } });
     advanceMs(350);
     doc.dispatchEvent(new FakeEvent('keyup', { key: 'e', code: 'KeyE' }));
     assert.equal(
-      ports.claims.some((c) => c.intent === 'worlds.use' && c.data?.act === 'choose'),
+      ports.claims.some((c) => c.intent === 'worlds.commands' && c.data?.act === 'choose'),
       false,
       'moving selection away during Use-key hold must cancel minded confirmation through release',
     );
 
-    // 3. Direct Digit3 hold on minded row 2 -> projected chosen=3 (unchanged lines) -> still confirms row 2!
-    ports.pushProjection({ worldsUse: sampleUse });
+    // 3. Direct Digit3 hold on minded slice 2 -> projected pointed=3 (unchanged lines) -> still confirms slice 2!
+    ports.pushProjection({ worldsCommands: sampleCommands });
     ports.claims.length = 0;
     doc.dispatchEvent(new FakeEvent('keydown', { key: '3', code: 'Digit3' }));
     advanceMs(120);
-    ports.pushProjection({ worldsUse: { ...sampleUse, chosen: 3 } });
+    ports.pushProjection({ worldsCommands: { ...sampleCommands, pointed: 3 } });
     advanceMs(300);
     assert.deepEqual(
       ports.claims.at(-1),
       {
-        intent: 'worlds.use',
-        data: { act: 'choose', thing: 'bag:1', line: 2, verb: 'steal', words: 'Take owned goods', held: true },
+        intent: 'worlds.commands',
+        data: { act: 'choose', line: 2, words: 'Take owned goods', held: true },
       },
-      'direct digit hold must still confirm its addressed row when chosen moves elsewhere',
+      'direct digit hold must still confirm its addressed slice when pointed moves elsewhere',
     );
     doc.dispatchEvent(new FakeEvent('keyup', { key: '3', code: 'Digit3' }));
 
@@ -921,13 +949,15 @@ test('Escape/Back closes only the visible top layer over Use menu and shortcuts 
 
     let playerMenuOpen = true;
     const ports = createFakePorts({
-      worldsUse: {
-        thing: 'bag:1',
+      worldsCommands: {
         title: 'Supply crate',
-        chosen: 0,
-        lines: [{ label: '1', verb: 'open', words: 'Open crate', whyNot: '', minded: false }],
+        hasBack: false,
+        pointed: 0,
+        lines: [{ label: '1', words: 'Open crate', whyNot: '', opens: false, key: null, minded: false, holding: false }],
         said: '',
-        keys: '1–9 or click: act',
+        keys: '1–8 or click: act',
+        buttons: [],
+        number: null,
       },
     });
     const useMenu = mountUseMenu(body, ports.intents, ports.projection, {
@@ -947,17 +977,17 @@ test('Escape/Back closes only the visible top layer over Use menu and shortcuts 
       ],
     });
 
-    // First Escape while Character/Player Menu is on top closes ONLY the visible top layer, NOT the Use list underneath!
+    // First Escape while Character/Player Menu is on top closes ONLY the visible top layer, NOT the Use radial underneath!
     ports.claims.length = 0;
     doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', code: 'Escape' }));
     doc.dispatchEvent(new FakeEvent('keyup', { key: 'Escape', code: 'Escape' }));
     assert.equal(playerMenuOpen, false, 'first Escape closes the visible top Player Menu');
-    assert.equal(ports.claims.length, 0, 'first Escape must NOT dismiss the underlying Use menu while busy');
+    assert.equal(ports.claims.length, 0, 'first Escape must NOT dismiss the underlying Use radial while busy');
 
-    // Second Escape (now that Player Menu is closed and Use menu is topmost) dismisses the Use menu!
+    // Second Escape (now that Player Menu is closed and Use radial is topmost) dismisses the Use radial!
     doc.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', code: 'Escape' }));
     doc.dispatchEvent(new FakeEvent('keyup', { key: 'Escape', code: 'Escape' }));
-    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.use', data: { act: 'back' } });
+    assert.deepEqual(ports.claims.at(-1), { intent: 'worlds.commands', data: { act: 'back' } });
 
     // Source guardrail: Player Menu shortcuts also forbid stacking over an open Use menu (`!layers.use`).
     const screensSrc = readFileSync(join(repoRoot, 'src/ui/screens.ts'), 'utf8');
@@ -1005,24 +1035,26 @@ test('Use and Talk badges stay synchronized with fixed 1–9 handlers after swap
     };
     const bindings = createLiveBindings(fakeOptions);
 
-    // 1. C# binds UsePage and TalkPage with shared default 1–9 labels, NOT HotbarNumberLabel.
+    // 1. C# binds CommandsPage and TalkPage with shared default 1–8 / 1–9 labels, NOT HotbarNumberLabel.
     const productSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/CraftSurviveProduct.cs'), 'utf8');
-    assert.doesNotMatch(productSrc, /HotbarNumberLabel/, 'Use and Talk must not relabel 1–9 choices from rebound Hotbar slots');
-    assert.match(productSrc, /BindWorldsUse\(values => worldThings\.WriteUseMenu\(values, keys: UseMenuKeysHelp\(\)\)\)/);
+    assert.doesNotMatch(productSrc, /HotbarNumberLabel/, 'Use radial and Talk must not relabel numbered choices from rebound Hotbar slots');
+    assert.match(productSrc, /BindWorldsCommands\(values => worldThings\.WriteUseMenu\(values, keys: UseMenuKeysHelp\(\), types: !playerInput\.OnController\)\)/);
     assert.match(productSrc, /BindWorldsTalk\(values => townTalk\.Write\(values, keys: TalkKeysHelp\(\)\)\)/);
 
-    // 2. Use menu badges "1" and "2" match Digit1 -> line 0 and Digit2 -> line 1 even with swapped hotbar bindings.
+    // 2. Use radial badges "1" and "2" match Digit1 -> line 0 and Digit2 -> line 1 even with swapped hotbar bindings.
     const usePorts = createFakePorts({
-      worldsUse: {
-        thing: 'crate:1',
+      worldsCommands: {
         title: 'Supply crate',
-        chosen: 0,
+        hasBack: false,
+        pointed: 0,
         lines: [
-          { label: '1', verb: 'open', words: 'Open crate', whyNot: '', minded: false },
-          { label: '2', verb: 'inspect', words: 'Inspect crate', whyNot: '', minded: false },
+          { label: '1', words: 'Open crate', whyNot: '', opens: false, key: null, minded: false, holding: false },
+          { label: '2', words: 'Inspect crate', whyNot: '', opens: false, key: null, minded: false, holding: false },
         ],
         said: '',
-        keys: '1–9 or click: act',
+        keys: '1–8 or click: act',
+        buttons: [],
+        number: null,
       },
     });
     const useMenu = mountUseMenu(body, usePorts.intents, usePorts.projection, { bindings });

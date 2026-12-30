@@ -504,7 +504,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         else
             wordsLog.ResetForWorld(town);
         townTalk = new WanderingTownTalk(town, ApplyTownService, TownConditionsNow, () => ui.Publish());
-        ui.BindWorldsUse(values => worldThings.WriteUseMenu(values, keys: UseMenuKeysHelp()));
+        ui.BindWorldsCommands(values => worldThings.WriteUseMenu(values, keys: UseMenuKeysHelp(), types: !playerInput.OnController));
         ui.BindWorldsTalk(values => townTalk.Write(values, keys: TalkKeysHelp()));
         ui.BindWorldsWords(values => wordsLog.Write(values, hidden: OnTitle));
         player.OnUseKeyCancel = () =>
@@ -815,8 +815,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private string UseMenuKeysHelp() =>
         playerInput.OnController
-            ? "D-pad / LB RB: choose · A / X: act (hold if minded) · B: close"
-            : "1–9 or click: act (hold if minded) · ↑↓ / Enter: choose · Esc: close";
+            ? "D-pad / LB RB: choose · A / X: act (hold if minded) · B: back"
+            : "1–8 or click: act (hold if minded) · Arrows / Enter: choose · Esc / Right-click: back";
 
     private string TalkKeysHelp() =>
         playerInput.OnController
@@ -1337,7 +1337,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         wordsLog?.DetachTown();
         townTalk = null;
         ui.BindWorldsPack(null, null);
-        ui.BindWorldsUse(null);
+        ui.BindWorldsCommands(null);
         ui.BindWorldsTalk(null);
         ui.BindWorldsWords(null);
         ResetExpeditionRoads();

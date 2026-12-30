@@ -342,7 +342,7 @@ internal sealed class ProductUiPublisher : IDisposable
     private ThingsPromptSnapshot? thingsPrompt;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsPackWriter;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsHotbarWriter;
-    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsUseWriter;
+    private Func<Rusty.Engine.UiValueBuilder, uint>? worldsCommandsWriter;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsTalkWriter;
     private Func<Rusty.Engine.UiValueBuilder, uint>? worldsWordsWriter;
 
@@ -425,7 +425,7 @@ internal sealed class ProductUiPublisher : IDisposable
     {
         world = null; player = null; discovery = null; actions = null; conditions = null; survival = null; inventory = null; dungeon = null; sled = null;
         chemistry = null; thingsPrompt = null; worldsPackWriter = null; worldsHotbarWriter = null;
-        worldsUseWriter = null; worldsTalkWriter = null; worldsWordsWriter = null;
+        worldsCommandsWriter = null; worldsTalkWriter = null; worldsWordsWriter = null;
         ResetOutcomes();
     }
 
@@ -437,7 +437,7 @@ internal sealed class ProductUiPublisher : IDisposable
         worldsHotbarWriter = hotbarWriter;
     }
 
-    internal void BindWorldsUse(Func<Rusty.Engine.UiValueBuilder, uint>? useWriter) => worldsUseWriter = useWriter;
+    internal void BindWorldsCommands(Func<Rusty.Engine.UiValueBuilder, uint>? commandsWriter) => worldsCommandsWriter = commandsWriter;
 
     internal void BindWorldsTalk(Func<Rusty.Engine.UiValueBuilder, uint>? talkWriter) => worldsTalkWriter = talkWriter;
 
@@ -590,7 +590,7 @@ internal sealed class ProductUiPublisher : IDisposable
         sequence++;
         engine.Ui.PublishProjection(new UiProjection(stream,
             ProductUiProjection.Create(facts, player, discovery, actions, conditions, survival, inventory, dungeon, map, sled, menu, town,
-                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter, worldsUseWriter, worldsTalkWriter, worldsWordsWriter)));
+                chemistry, outcomeLog, thingsPrompt, worldsPackWriter, worldsHotbarWriter, worldsCommandsWriter, worldsTalkWriter, worldsWordsWriter)));
     }
 
     public void Dispose()

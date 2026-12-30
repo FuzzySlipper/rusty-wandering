@@ -118,9 +118,9 @@ internal static class SaveManifest
     internal static SaveKey WorldNoticing { get; } =
         new("world/noticing", "world/noticing.backup", "WanderingNoticingModule", 0x4354_4E57, 1);
 
-    /// <summary>Active combat &amp; blast state (#13157, #13182, #13194): shared Strikes, burning Blasts fuses, placed kegs, Doing, Guard, Pressure, and two-hand HeldHands.</summary>
+    /// <summary>Active combat &amp; blast state (#13157, #13182, #13194, #13243): shared Strikes, burning Blasts fuses, placed kegs, Doing (including push-whole/fallen), Guard, Pressure, and two-hand HeldHands.</summary>
     internal static SaveKey CombatFighting { get; } =
-        new("combat/fighting", "combat/fighting.backup", "CombatModule", 0x4847_4946, 2);
+        new("combat/fighting", "combat/fighting.backup", "CombatModule", 0x4847_4946, 3);
 
     /// <summary>Active RustyWorlds.Roads travel state (#13196): RoadTravel trip record, RoadRanges pair intervals &amp; watches, open RoadMeetings offer, and active route roads/knowledge.</summary>
     internal static SaveKey TravelRoads { get; } =

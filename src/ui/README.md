@@ -49,7 +49,7 @@ disclosure in the Pause/Title menu; no floating developer button sits on the gam
 ## Input and navigation
 
 - **One interaction owner (`interaction.ts`):** Tracks open cursor surfaces (`layers.ts`, including
-  `use` for the interactive `worlds-use.ts` hold-Use menu) and switches between `'interface'` and
+  `use` for the interactive `worlds-commands.ts` hold-Use radial) and switches between `'interface'` and
   `'gameplay'`, calling `context.ui.focusGameplay()` on resume. Free-cursor 3D scenes (world map,
   town conversation) mark `layers.scene` before unlocking so pointer-lock loss is not taken for Escape.
 - **Unified Escape & Back (`worlds/worlds-escape.ts` + `navigation.ts`):** `mountEscape` mounts in
@@ -63,8 +63,8 @@ disclosure in the Pause/Title menu; no floating developer button sits on the gam
   `travel-event` > `title` > `town` > `world-map`). Handles Tab wrapping, spatial arrow/D-pad/stick
   movement, Escape/B back, LB/RB tab stepping, PgUp/PgDn & LT/RT paging (including scrollable town
   conversation replies), `.keyed-navigation` focus rings for Servo, and device-aware footer hints.
-- **Shared Rusty Worlds screen primitives:** `use-menu.ts` wraps `worlds-use.ts` (`UsePage`, `worlds.use`)
-  for numbered `1`–`9` hold-`E` multi-offer menus with 350 ms minded hold-to-confirm and rule-9 safety;
+- **Shared Rusty Worlds screen primitives:** `use-menu.ts` wraps `worlds-commands.ts` (`CommandsPage` + `CommandRing`, `worlds.commands`)
+  for numbered `1`–`8` hold-`E` unified radials with fixed clock directions, 350 ms minded hold-to-confirm, inline `Number…` pickers, and rule-9 safety;
   `town.ts` preserves the 3D `rusty-parahuman` portrait cutout (`viewport.anchor`) while adapting
   `TalkView` / `TalkPage` (`worlds.talk`) and `words-log.ts` (`TextLog` / `WordsPage`, `worlds.words`)
   so topics stay in fixed order with `✓` asked marks, reachable `aria-disabled` reasons, and

@@ -1,8 +1,10 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Things;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Commands;
 using RustyWorlds.Handling;
 using RustyWorlds.Places;
 using RustyWorlds.Playing;
@@ -47,7 +49,10 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     private UseKey useKey = null!;
 
     private readonly List<string> currentOfferIds = [];
-    private readonly UsePage usePage = new();
+    private readonly CommandsPage commandsPage = new();
+    private CommandRing commandRing = null!;
+    private string ringTitle = "Actions";
+    private bool ringActive;
     private IReadOnlyList<UseOffer> currentOffers = [];
     private string? lastOutcome;
     private string lastUseSaid = string.Empty;
@@ -80,6 +85,8 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
 
     private void BindSession(SpatialSession session)
     {
+        ringActive = false;
+        commandRing?.Close();
         boundSession = session;
         Barriers barriers = new(spatial, session);
         uses = new Uses(ledger, roster, barriers, this, usables);
@@ -87,6 +94,14 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
         useKey = new UseKey(uses, pointing, playerActor, wrappedAsk)
         {
             WouldRefuse = WouldRefuseOffer,
+        };
+        commandRing = new CommandRing(new Ring("Actions", (RingLine?)null), _ => { }, _ => null)
+        {
+            OnPoint = tag =>
+            {
+                if (useKey is { Showing: not null } key && tag is >= 0 and int idx && idx < key.Shown.Count && idx != key.Chosen)
+                    key.Move(idx - key.Chosen);
+            },
         };
     }
 
@@ -112,10 +127,13 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     /// <summary>The underlying <see cref="RustyWorlds.Handling.UseKey"/> instance owning hold timing and list selection.</summary>
     internal UseKey Underlying => useKey;
 
-    /// <summary>Shared <see cref="UsePage"/> publishing and handling <c>worlds.use</c> menu intents (#13195).</summary>
-    internal UsePage Page => usePage;
+    /// <summary>Shared <see cref="CommandsPage"/> publishing and handling <c>worlds.commands</c> radial intents (#13195, #13243).</summary>
+    internal CommandsPage Page => commandsPage;
 
-    /// <summary>Latest refusal or status sentence from the interactive use menu.</summary>
+    /// <summary>Underlying <see cref="CommandRing"/> hosting the transient thing-use radial (#13243).</summary>
+    internal CommandRing Ring => commandRing;
+
+    /// <summary>Latest refusal or status sentence from the interactive use radial.</summary>
     internal string LastSaid => lastUseSaid;
 
     /// <summary>Offers currently shown after holding Use on a multi-use object; empty when no list is open.</summary>
@@ -124,11 +142,18 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     /// <summary>Whether a multi-use list is currently shown.</summary>
     internal bool ShowingList => useKey.Showing is not null;
 
-    /// <summary>Writes <c>worldsUse</c> projection facts for <c>worlds-use.ts</c>, or null while no list is open (#13195).</summary>
-    internal uint WriteUseMenu(Rusty.Engine.UiValueBuilder values, string title = "Actions", Func<int, string>? numberLabel = null, string keys = "") =>
-        usePage.Write(values, useKey, title, WouldRefuseOffer, numberLabel, lastUseSaid, keys);
+    /// <summary>Writes <c>worldsCommands</c> projection facts for <c>worlds-commands.ts</c>, or null while no radial is open (#13195, #13243).</summary>
+    internal uint WriteUseMenu(Rusty.Engine.UiValueBuilder values, string title = "Actions", Func<int, string>? numberLabel = null, string keys = "", bool types = true)
+    {
+        if (disposed)
+            return commandsPage.Write(values, null);
+        SyncCommandRing(title);
+        if (!commandRing.IsOpen)
+            return commandsPage.Write(values, null);
+        return commandsPage.Write(values, commandRing, lastUseSaid, keys, numberLabel: numberLabel, types: types);
+    }
 
-    /// <summary>Handles incoming <c>worlds.use</c> product payload intents with rule-9 and minded-hold validation (#13195).</summary>
+    /// <summary>Handles incoming <c>worlds.commands</c> product payload intents with rule-9 and minded-hold validation (#13195, #13243).</summary>
     internal bool HandleUseInput(ReadOnlySpan<ProductInputEvent> input, out string? outcome)
     {
         outcome = null;
@@ -138,10 +163,11 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
         for (int i = 0; i < input.Length; i++)
         {
             ProductInputEvent ev = input[i];
-            if (ev.ValueKind != InputValueKind.ProductPayload || !UsePage.Intent.Matches(ev))
+            if (ev.ValueKind != InputValueKind.ProductPayload || !CommandsPage.Intent.Matches(ev))
                 continue;
+            SyncCommandRing();
             lastOutcome = null;
-            if (!usePage.Do(useKey, ev, out Refusal? refused))
+            if (!commandsPage.Do(commandRing, arranging: null, ev, out Refusal? refused))
                 continue;
             anyHandled = true;
             if (refused is not null)
@@ -154,8 +180,39 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
                 lastUseSaid = string.Empty;
                 outcome = lastOutcome;
             }
+            SyncCommandRing();
         }
         return anyHandled;
+    }
+
+    private void SyncCommandRing(string? requestedTitle = null)
+    {
+        string title = string.IsNullOrWhiteSpace(requestedTitle) ? ringTitle : requestedTitle;
+        if (useKey.Showing is not null && useKey.Shown.Count > 0)
+        {
+            if (!commandRing.IsOpen || !string.Equals(ringTitle, title, StringComparison.Ordinal))
+            {
+                int? preservedPointed = commandRing.IsOpen ? commandRing.Pointed : null;
+                Ring useRing = Radial.OfUses(title, useKey, out int? defaultSlot, WorldThingsModule.UseVerbPlaces, WouldRefuseOffer);
+                ringTitle = title;
+                ringActive = false;
+                commandRing.Open(useRing, held: false, defaultSlot: preservedPointed ?? defaultSlot, onClose: () =>
+                {
+                    if (ringActive)
+                    {
+                        ringActive = false;
+                        if (useKey.Showing is not null)
+                            useKey.Close();
+                    }
+                });
+                ringActive = true;
+            }
+        }
+        else if (commandRing.IsOpen)
+        {
+            ringActive = false;
+            commandRing.Close();
+        }
     }
 
     /// <summary>Verb IDs currently offered by the faced object(s) so shared <see cref="WanderingActions"/> accepts every offer.</summary>
@@ -194,6 +251,12 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
         actedInCurrentUpdate = false;
         lastOutcome = null;
         _ = useKey.Update(isDown, MathF.Max(0f, elapsedSeconds));
+        SyncCommandRing();
+        if (commandRing.IsOpen && commandRing.Update() is Refusal gone)
+        {
+            lastUseSaid = gone.Why;
+            if (string.IsNullOrEmpty(lastOutcome)) lastOutcome = gone.Why;
+        }
         return (actedInCurrentUpdate || useKey.Showing is not null, lastOutcome);
     }
 
@@ -221,7 +284,11 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     }
 
     /// <summary>Cancels any pending hold on focus loss or menu handoff without firing a tap.</summary>
-    internal void LetGo() => useKey.LetGo();
+    internal void LetGo()
+    {
+        useKey.LetGo();
+        commandRing.Lose();
+    }
 
     // --- IActorMaker<object, object> ---
     public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, object? notes) =>

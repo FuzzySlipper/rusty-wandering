@@ -381,7 +381,7 @@ SavedForm[] forms =
                         Broken = [9001UL],
                         Making = new HeldState("spark", 13UL, new ActorId(77UL), new Vector3(0f, 0f, -1f), 0.25f, false, false, 0.85f, "left"),
                         Ready = new HeldState("ward", 11UL, null, null, 0.6f, false, false, 0.8f, "left"),
-                        Up = new UpheldState(new ActorId(77UL), 0.5f, 2, new Vector3(0f, 0f, -1f), 6.5f, [new UpheldMet(new ActorId(77UL), 9.5d)], [new ActorId(88UL)]),
+                        Up = new UpheldState(new ActorId(77UL), 0.5f, 2, new Vector3(0f, 0f, -1f), 6.5f, [new UpheldMet(new ActorId(77UL), 9.5d)], [new ActorId(88UL)]) { Turn = 2 },
                         Lunge = new LungeState("land", true, new Vector3(9f, 2f, -3f), 1.4f, 0.2d, 0.35f, 0.5f, [new ActorId(77UL)]),
                     },
                 ],
@@ -408,7 +408,10 @@ SavedForm[] forms =
                 IsOpen = false,
                 Push = new Vector3(0.4f, 0f, 0f),
                 PushLasts = 0.12f,
+                PushWhole = new Vector3(0.8f, 0f, 0f),
+                PushTakes = 0.25f,
                 Goes = new Vector3(0.05f, 0f, 0f),
+                Fallen = null,
                 SinceFlinch = 1.5f,
                 Count = 5u,
                 Rise = 0.1f,
@@ -429,7 +432,7 @@ SavedForm[] forms =
             HitAnyThisSwing: true,
             ActorDoings:
             [
-                new SavedActorDoing(new ActorId(77UL), new DoingState { Is = DoingIs.Stagger, Into = 0.2f, Lasts = 0.85f, SinceFlinch = 0.2f, Count = 2u }),
+                new SavedActorDoing(new ActorId(77UL), new DoingState { Is = DoingIs.Stagger, Into = 0.2f, Lasts = 0.85f, Fallen = 1.75f, SinceFlinch = 0.2f, Count = 2u }),
             ],
             StrikesPlayerPressure: new PressureState(0.9f, [new ThreatOf(new ActorId(77UL), new ThreatState { SinceKnown = 0.3f, HasShot = true })]),
             PlayerPressureLeft: 0.75f,
@@ -473,6 +476,7 @@ SavedForm[] forms =
             && left.Strikes.UnderWay[0].Making == right.Strikes.UnderWay[0].Making
             && left.Strikes.UnderWay[0].Ready == right.Strikes.UnderWay[0].Ready
             && left.Strikes.UnderWay[0].Up!.Beats == right.Strikes.UnderWay[0].Up!.Beats
+            && left.Strikes.UnderWay[0].Up!.Turn == right.Strikes.UnderWay[0].Up!.Turn
             && left.Strikes.UnderWay[0].Up!.Met.SequenceEqual(right.Strikes.UnderWay[0].Up!.Met)
             && left.Strikes.UnderWay[0].Lunge!.Place == right.Strikes.UnderWay[0].Lunge!.Place
             && left.Strikes.Shots.Count == right.Strikes.Shots.Count
@@ -1197,6 +1201,28 @@ Check.Section("FightingStateCodec rejects invalid HeldHandsState bounds (#13194)
     {
         PlayerHands = new HeldHandsState(new HeldHandState("blade", "blade", RegripLeft: -0.05f), default),
     })), "FightingStateCodec refuses negative RegripLeft");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerDoing = new DoingState { PushTakes = -0.1f },
+    })), "FightingStateCodec refuses negative DoingState.PushTakes (#13243)");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerDoing = new DoingState { Fallen = -0.5f },
+    })), "FightingStateCodec refuses negative DoingState.Fallen (#13243)");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerDoing = new DoingState { PushWhole = new Vector3(float.NaN, 0f, 0f) },
+    })), "FightingStateCodec refuses non-finite DoingState.PushWhole (#13243)");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        Strikes = new StrikesState(1UL,
+        [
+            new UnderWayState(new ActorId(1UL))
+            {
+                Up = new UpheldState(null, 0.2f, 1, Vector3.UnitZ, 3f, [], []) { Turn = -1 },
+            },
+        ], []),
+    })), "FightingStateCodec refuses negative UpheldState.Turn (#13243)");
 });
 
 // RoadTravelCodec fail-closed semantic validation (#13196)
