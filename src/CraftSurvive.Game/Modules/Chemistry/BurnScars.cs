@@ -10,41 +10,78 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 namespace CraftSurvive.Game.Modules.Chemistry;
 
 /// <summary>
-/// A grass fire's scars healing (#10296; owner 2026-10-26: a scar grows back, it is not a permanent state). The chemistry
-/// field writes burnt ground into the terrain as the scar block; this keeps when each column of it burnt, and every few
-/// seconds grows back the scar cells that are due, near the player, to what the generator made there. Writing a cell back
-/// to its generated block releases its terrain override, so healing frees the overlay entries burning took. Cells heal
-/// patchily: each one is due somewhere between the earliest share of the regrowth time and the whole of it, by its hash.
-/// The ledger is saved; a scar cell it does not know (a lost save) counts as burnt when first seen.
+/// Narrow terrain seam used by <see cref="BurnScars"/> so regrowth policy, overlay release and lost-ledger recovery
+/// run directly against both the live <c>TerrainWorld</c> and headless <c>TerrainOverlayState</c> checks (#10400).
+/// </summary>
+internal interface IScarTerrain
+{
+    IEnumerable<VoxelAddress> EditedTo(ushort material);
+
+    bool IsResident(VoxelAddress cell);
+
+    ushort GeneratedAt(VoxelAddress cell);
+
+    bool TrySetCells(IReadOnlyList<VoxelAddress> cells, ushort material, out string? refusal);
+}
+
+/// <summary>
+/// A grass fire's scars healing through a sprouting stage (#10296, #10400; owner 2026-10-26: a scar grows back, it is
+/// not a permanent state). Fire writes <see cref="BlockId.BurntGround"/> into the terrain; this keeps when each 16x16
+/// column last burnt, advances due vertical cell stacks first from <see cref="BlockId.BurntGround"/> to
+/// <see cref="BlockId.SproutingGround"/> (keeping the existing overlay entry in place — zero extra entries), and then
+/// heals them back to what the generator made there (releasing the overlay entry back to 0). Both surface and subsurface
+/// cells in a vertical column transition together so char underneath never bleeds into sprouting or healed turf. The
+/// ledger is saved under <see cref="SaveManifest.ChemistryScars"/>; a burnt or sprouting cell without a ledger entry
+/// (lost save or evicted column) recovers and finishes healing rather than stalling permanently.
 /// </summary>
 internal sealed class BurnScars
 {
-    private readonly TerrainWorld terrain;
+    private readonly IScarTerrain terrain;
     private readonly ScarSetting setting;
     private readonly ushort scar;
+    private readonly ushort sprout;
     private readonly ProductSaveSlot<IReadOnlyList<ScarColumn>> slot;
+    private readonly Action<IReadOnlyList<VoxelAddress>>? onTransitioned;
     private readonly Dictionary<(int X, int Z), double> burnt = [];
     private double sinceHeal;
     private bool dirty;
-    private long healed, refused;
+    private long sprouted, healed, refused;
     private string lastRefusal = "none";
 
-    internal BurnScars(IEngineContext engine, ProductStore store, SaveIdentity identity, TerrainWorld terrain, ScarSetting setting)
+    internal BurnScars(
+        IEngineContext engine,
+        ProductStore store,
+        SaveIdentity identity,
+        IScarTerrain terrain,
+        ScarSetting setting,
+        Action<IReadOnlyList<VoxelAddress>>? onTransitioned = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(store);
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         this.setting = setting ?? throw new ArgumentNullException(nameof(setting));
+        this.onTransitioned = onTransitioned;
         scar = (ushort)setting.Block;
+        sprout = (ushort)setting.SproutBlock;
         slot = new ProductSaveSlot<IReadOnlyList<ScarColumn>>(engine, store, SaveManifest.ChemistryScars, new BurnScarsCodec(identity));
     }
 
-    /// <summary>The scar block: the terrain cells that are burnt ground.</summary>
+    /// <summary>The initial char block written when grass burns.</summary>
     internal BlockId Block => setting.Block;
+
+    /// <summary>The middle sprouting block written partway through regrowth.</summary>
+    internal BlockId SproutBlock => setting.SproutBlock;
+
+    /// <summary>Whether <paramref name="material"/> is either stage of a healing burn scar (burnt or sprouting).</summary>
+    internal bool IsScarBlock(ushort material) => material == scar || material == sprout;
 
     internal int Columns => burnt.Count;
 
-    /// <summary>Reads the saved ledger; without one, the scars standing in the terrain are timed from when they are first seen.</summary>
+    internal long SproutedCount => sprouted;
+
+    internal long HealedCount => healed;
+
+    /// <summary>Reads the saved ledger; without one, burnt or sprouting scars standing in the terrain recover when first seen.</summary>
     internal void Start()
     {
         burnt.Clear();
@@ -68,7 +105,7 @@ internal sealed class BurnScars
         Forget();
     }
 
-    /// <summary>Every few seconds, grows back the due scar cells near the player and saves a changed ledger.</summary>
+    /// <summary>Every few seconds, advances due scar cells near the player and saves a changed ledger.</summary>
     internal void Update(double elapsed, double hours, Vector3 near)
     {
         sinceHeal += elapsed;
@@ -96,30 +133,116 @@ internal sealed class BurnScars
         }
     }
 
-    internal string Readout() => string.Create(CultureInfo.InvariantCulture,
-        $"scars columns={burnt.Count} healed={healed} refused={refused} lastRefusal={lastRefusal} restore={slot.RestoreOutcome} saves={slot.Saves}");
+    internal string Readout()
+    {
+        int burntNow = 0;
+        foreach (VoxelAddress _ in terrain.EditedTo(scar)) burntNow++;
+        int sproutingNow = 0;
+        foreach (VoxelAddress _ in terrain.EditedTo(sprout)) sproutingNow++;
+        return string.Create(CultureInfo.InvariantCulture,
+            $"scars columns={burnt.Count} burnt={burntNow} sprouting={sproutingNow} sprouted={sprouted} healed={healed} refused={refused} lastRefusal={lastRefusal} restore={slot.RestoreOutcome} saves={slot.Saves}");
+    }
+
+    private sealed class VerticalStack
+    {
+        internal List<VoxelAddress>? Burnt;
+        internal List<VoxelAddress>? Sprouting;
+    }
 
     private void Heal(double hours, Vector3 near)
     {
         double regrowHours = setting.RegrowDays * HoursPerDay;
         double reach = setting.HealReach * setting.HealReach;
-        List<VoxelAddress> due = [];
-        HashSet<(int X, int Z)> standing = [];
+
+        Dictionary<(long X, long Z), VerticalStack> stacks = [];
+        HashSet<(int X, int Z)> columnsWithSprouts = [];
+
         foreach (VoxelAddress cell in terrain.EditedTo(scar))
         {
-            (int, int) column = Column(cell);
-            if (!burnt.TryGetValue(column, out double at))
+            if (!stacks.TryGetValue((cell.X, cell.Z), out VerticalStack? stack))
             {
-                burnt[column] = hours;
-                dirty = true;
+                stacks[(cell.X, cell.Z)] = stack = new VerticalStack();
+            }
+
+            (stack.Burnt ??= []).Add(cell);
+        }
+
+        foreach (VoxelAddress cell in terrain.EditedTo(sprout))
+        {
+            if (!stacks.TryGetValue((cell.X, cell.Z), out VerticalStack? stack))
+            {
+                stacks[(cell.X, cell.Z)] = stack = new VerticalStack();
+            }
+
+            (stack.Sprouting ??= []).Add(cell);
+            columnsWithSprouts.Add(Column(cell));
+        }
+
+        List<VoxelAddress> toSprout = [];
+        List<VoxelAddress> toHeal = [];
+        HashSet<(int X, int Z)> standing = [];
+        HashSet<(int X, int Z)> recovered = [];
+        int queued = 0;
+
+        foreach (((long x, long z), VerticalStack stack) in stacks)
+        {
+            (int X, int Z) column = ((int)(x >> ColumnShift), (int)(z >> ColumnShift));
+            if (recovered.Contains(column))
+            {
                 standing.Add(column);
                 continue;
             }
 
-            bool close = Vector2.DistanceSquared(new Vector2(cell.X, cell.Z), new Vector2(near.X, near.Z)) <= reach && terrain.IsResident(cell);
-            if (due.Count < setting.CellsPerHeal && close && ScarHealing.Due(cell.X, cell.Z, at, hours, regrowHours, setting.Earliest))
+            if (!burnt.TryGetValue(column, out double at))
             {
-                due.Add(cell);
+                // Lost ledger or evicted column: recover burnt columns from now and already-sprouting columns from
+                // the sprout threshold so sprouting scars finish healing rather than stalling or re-serving char time.
+                burnt[column] = columnsWithSprouts.Contains(column)
+                    ? hours - (regrowHours * setting.SproutEarliest)
+                    : hours;
+                dirty = true;
+                recovered.Add(column);
+                standing.Add(column);
+                continue;
+            }
+
+            ScarStage stage = ScarHealing.Stage(x, z, at, hours, regrowHours,
+                setting.SproutEarliest, setting.SproutLatest, setting.Earliest);
+            if (stage == ScarStage.Burnt)
+            {
+                standing.Add(column);
+                continue;
+            }
+
+            bool close = Vector2.DistanceSquared(new Vector2(x, z), new Vector2(near.X, near.Z)) <= reach;
+            if (stage == ScarStage.Sprouting)
+            {
+                // Even once burnt cells in this stack sprout, the column stays alive in the ledger until healed.
+                standing.Add(column);
+                if (stack.Burnt is { Count: > 0 } burntCells
+                    && close
+                    && AllResident(burntCells)
+                    && (queued + burntCells.Count <= setting.CellsPerHeal || queued == 0))
+                {
+                    toSprout.AddRange(burntCells);
+                    queued += burntCells.Count;
+                }
+
+                continue;
+            }
+
+            // ScarStage.Healed: heal every burnt and sprouting cell in this vertical stack together so subsurface
+            // char or sprouting dirt never bleeds into a healed surface.
+            int needed = (stack.Burnt?.Count ?? 0) + (stack.Sprouting?.Count ?? 0);
+            if (needed > 0
+                && close
+                && AllResident(stack.Burnt)
+                && AllResident(stack.Sprouting)
+                && (queued + needed <= setting.CellsPerHeal || queued == 0))
+            {
+                if (stack.Burnt is not null) toHeal.AddRange(stack.Burnt);
+                if (stack.Sprouting is not null) toHeal.AddRange(stack.Sprouting);
+                queued += needed;
             }
             else
             {
@@ -127,22 +250,37 @@ internal sealed class BurnScars
             }
         }
 
-        foreach (IGrouping<ushort, VoxelAddress> back in due.GroupBy(terrain.GeneratedAt))
+        if (toSprout.Count > 0)
         {
-            TerrainWorldEditResult result = terrain.TryEditCells([.. back], TerrainEditKind.Set, back.Key);
-            if (result is TerrainWorldEditApplied)
+            if (terrain.TrySetCells(toSprout, sprout, out string? refusal))
             {
-                healed += back.Count();
+                sprouted += toSprout.Count;
+                onTransitioned?.Invoke(toSprout);
             }
             else
             {
-                refused += back.Count();
-                lastRefusal = TerrainWorldEditResult.Format(result);
-                foreach (VoxelAddress cell in back) standing.Add(Column(cell));
+                refused += toSprout.Count;
+                lastRefusal = refusal ?? "refused";
             }
         }
 
-        // A column with no scar left has healed whole.
+        foreach (IGrouping<ushort, VoxelAddress> back in toHeal.GroupBy(terrain.GeneratedAt))
+        {
+            VoxelAddress[] batch = [.. back];
+            if (terrain.TrySetCells(batch, back.Key, out string? refusal))
+            {
+                healed += batch.Length;
+                onTransitioned?.Invoke(batch);
+            }
+            else
+            {
+                refused += batch.Length;
+                lastRefusal = refusal ?? "refused";
+                foreach (VoxelAddress cell in batch) standing.Add(Column(cell));
+            }
+        }
+
+        // A column with neither burnt nor sprouting cells left has healed whole.
         foreach ((int X, int Z) column in burnt.Keys.Where(column => !standing.Contains(column)).ToList())
         {
             burnt.Remove(column);
@@ -150,7 +288,25 @@ internal sealed class BurnScars
         }
     }
 
-    /// <summary>Past the ledger's bound, the oldest columns are forgotten: their scars count as burnt when next seen.</summary>
+    private bool AllResident(List<VoxelAddress>? cells)
+    {
+        if (cells is null)
+        {
+            return true;
+        }
+
+        for (int index = 0; index < cells.Count; index++)
+        {
+            if (!terrain.IsResident(cells[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Past the ledger's bound, the oldest columns are forgotten: their scars recover when next seen.</summary>
     private void Forget()
     {
         if (burnt.Count <= ScarColumn.MostColumns)
@@ -173,5 +329,4 @@ internal sealed class BurnScars
     private const int ColumnShift = 4;
 
     private const double HoursPerDay = 24;
-
 }

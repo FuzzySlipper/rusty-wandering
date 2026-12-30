@@ -180,8 +180,9 @@ internal sealed class ChemistryModule : IProductModule
         settings = ChemistrySettings.Parse(content.ReadText(ChemistrySettings.ContentPath));
         pack = ChemistryPack.Read(content.ReadText(settings.PackPath));
         blocks = new BlockChemistry(settings, pack);
-        scars = new BurnScars(engine, store, terrain.SaveIdentity, terrain, settings.Scars);
-        look = new GrassFireLook(engine, frame, fogVolumes, cell => terrain.MaterialAt(cell) == (ushort)scars.Block);
+        scars = new BurnScars(engine, store, terrain.SaveIdentity, new TerrainScarSurface(terrain), settings.Scars,
+            cells => look?.ClearBurntGroundDecals(cells));
+        look = new GrassFireLook(engine, frame, fogVolumes, cell => scars.IsScarBlock(terrain.MaterialAt(cell)));
         heatQuantity = pack.Quantity("heat");
         moistureQuantity = pack.Quantity("moisture");
         chargeQuantity = pack.Quantity("charge");
@@ -1519,5 +1520,27 @@ internal sealed class ChemistryModule : IProductModule
         }
 
         return values;
+    }
+
+    private sealed class TerrainScarSurface(TerrainWorld terrain) : IScarTerrain
+    {
+        public IEnumerable<VoxelAddress> EditedTo(ushort material) => terrain.EditedTo(material);
+
+        public bool IsResident(VoxelAddress cell) => terrain.IsResident(cell);
+
+        public ushort GeneratedAt(VoxelAddress cell) => terrain.GeneratedAt(cell);
+
+        public bool TrySetCells(IReadOnlyList<VoxelAddress> cells, ushort material, out string? refusal)
+        {
+            TerrainWorldEditResult result = terrain.TryEditCells(cells, TerrainEditKind.Set, material);
+            if (result is TerrainWorldEditApplied)
+            {
+                refusal = null;
+                return true;
+            }
+
+            refusal = TerrainWorldEditResult.Format(result);
+            return false;
+        }
     }
 }

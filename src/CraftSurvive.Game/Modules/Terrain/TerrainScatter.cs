@@ -65,6 +65,7 @@ internal sealed class TerrainScatter : IDisposable
     // Bare earth carries no field stones: a town's yard is trodden earth (#9895). Nor does snow: its rocks gather in patches (#10629, PlantTiles).
     private static readonly BlockId[] Stony = [BlockId.Grass, BlockId.DryGrass, BlockId.Stone, BlockId.Gravel, BlockId.BeddedSandstone, BlockId.BeddedLimestone];
     private static readonly BlockId[] DryMeadow = [BlockId.DryGrass];
+    private static readonly BlockId[] SproutingMeadow = [BlockId.SproutingGround];
 
     /// <summary>
     /// Dry meadow's grass (#10041): the meadow's clumps in straw, a little sparser, each variant a kind of its own with
@@ -73,6 +74,18 @@ internal sealed class TerrainScatter : IDisposable
     private static readonly uint[] DryGrassKeys = [11, 12, 13, 14];
     private const float DryGrassShare = 0.8f;
     private static readonly Color DryCardColor = new(1.3f, 1.05f, 0.55f, 1);
+
+    /// <summary>
+    /// Young shoots on regrowing burn scars (#10400): sparse, shorter tender grass clumps on <see cref="BlockId.SproutingGround"/>
+    /// over voxel terrain only (edited scars never come from the recipe's mid/far vegetation tiles).
+    /// </summary>
+    private static readonly uint[] SproutingGrassKeys = [15, 16];
+    private static readonly int[] SproutingCardCells = [0, 3];
+    private const float SproutingGrassShare = 0.38f;
+    private const float SproutingScaleMin = 0.65f, SproutingScaleMax = 1.1f;
+    private const float SproutingCardHeightScale = 0.45f;
+    private static readonly Vector3 SproutingTintLow = new(0.76f, 0.86f, 0.66f), SproutingTintHigh = new(1.06f, 1.10f, 0.88f);
+    private static readonly Color SproutingCardColor = new(0.88f, 1.08f, 0.72f, 1);
 
     /// <summary>
     /// The cards past the blades (rusty-engine #12262) stand between the blades and the bare far ground, and must match
@@ -121,15 +134,16 @@ internal sealed class TerrainScatter : IDisposable
     /// </summary>
     private const bool SinksUnderSnow = true;
 
-    private readonly Material grass, dryCard, farMeadow, farDry, shadeGrass, blade, plant, stone;
+    private readonly Material grass, dryCard, sproutingCard, farMeadow, farDry, shadeGrass, blade, plant, stone;
     /// <summary>Textured props (leaf-card bushes, frond ferns, #9685, and field stones, #9831), and each layer's material.</summary>
     private readonly PropMaterials textured;
     private readonly Dictionary<uint, Material> layerMaterials = [];
     private readonly List<MeshResource> grassMeshes = [];
     private readonly Dictionary<uint, Appearance> grassLooks = [];
+    private readonly List<Appearance> sproutingCardLooks = [];
     private readonly List<Appearance> farLooks = [];
     private readonly List<(Appearance Look, float Share)> shadeLooks = [];
-    private readonly List<(Appearance Near, Appearance Lite)> meadowBlades = [], dryBlades = [], shadeBlades = [];
+    private readonly List<(Appearance Near, Appearance Lite)> meadowBlades = [], dryBlades = [], shadeBlades = [], sproutingBlades = [];
     private readonly List<Appearance> bladeLooks = [];
     private readonly List<MeshResource> propMeshes = [];
     private readonly Dictionary<uint, Appearance> looks = [];
@@ -155,6 +169,14 @@ internal sealed class TerrainScatter : IDisposable
             SinksUnderSnow = SinksUnderSnow,
         });
         dryCard = engine.Graphics.CreateMaterial(new MaterialRequest(DryCardColor, grassTexture, GrassRoughness, white, Vector3.Zero, 0, true) with
+        {
+            AlphaMode = MaterialAlphaMode.Mask,
+            AlphaCutoff = GrassAlphaCutoff,
+            WindBend = GrassWindBend,
+            WindFlutter = GrassWindFlutter,
+            SinksUnderSnow = SinksUnderSnow,
+        });
+        sproutingCard = engine.Graphics.CreateMaterial(new MaterialRequest(SproutingCardColor, grassTexture, GrassRoughness, white, Vector3.Zero, 0, true) with
         {
             AlphaMode = MaterialAlphaMode.Mask,
             AlphaCutoff = GrassAlphaCutoff,
@@ -212,6 +234,18 @@ internal sealed class TerrainScatter : IDisposable
             dryBlades.Add((BladeLook(style, GrassBlades.DryPalette, seed + DrySeedOffset, false), BladeLook(style, GrassBlades.DryPalette, seed + DrySeedOffset, true)));
             shadeBlades.Add((BladeLook(style, GrassBlades.ShadePalette, seed + ShadeSeedOffset, false),
                 BladeLook(style, GrassBlades.ShadePalette, seed + ShadeSeedOffset, true)));
+        }
+
+        for (int index = 0; index < SproutingGrassKeys.Length; index++)
+        {
+            GrassBlades.Style style = GrassBlades.Sprouting[index % GrassBlades.Sprouting.Length];
+            int seed = BladeSeed + SproutingSeedOffset + (int)SproutingGrassKeys[index];
+            sproutingBlades.Add((BladeLook(style, GrassBlades.SproutingPalette, seed, false),
+                BladeLook(style, GrassBlades.SproutingPalette, seed, true)));
+            GrassVariant cardVariant = new(SproutingGrassKeys[index], SproutingCardCells[index], 1f / SproutingGrassKeys.Length, SproutingCardHeightScale);
+            MeshResource cardMesh = engine.Graphics.CreateMeshResource(Clump(sproutingCard, cardVariant, ClumpRoot, ClumpTip, 0));
+            grassMeshes.Add(cardMesh);
+            sproutingCardLooks.Add(engine.Graphics.CreateMeshAppearance(cardMesh));
         }
 
         foreach (GrassVariant variant in GrassVariants)
@@ -292,6 +326,17 @@ internal sealed class TerrainScatter : IDisposable
                 (uint)(MaximumGrass * share), mid, far, Math.Min(grassDensity, TileGrassDensityLimit) * share);
         }
 
+        float sproutingVariantShare = SproutingGrassShare / SproutingGrassKeys.Length;
+        for (int index = 0; index < SproutingGrassKeys.Length; index++)
+        {
+            (Appearance Look, Material Material) card = (sproutingCardLooks[index], sproutingCard);
+            (Appearance Look, Material Material) near = Blades ? (sproutingBlades[index].Near, blade) : card;
+            (Appearance Look, Material Material) mid = Blades ? (sproutingBlades[index].Lite, blade) : card;
+            yield return new(SproutingGrassKeys[index], near.Look, near.Material, grassDensity * sproutingVariantShare, SproutingMeadow,
+                GrassSlopeDegrees, GrassLean, SproutingScaleMin, SproutingScaleMax, SproutingTintLow, SproutingTintHigh,
+                SproutingGrassKeys[index] + GrassSeedOffset, false, (uint)(MaximumGrass * sproutingVariantShare), mid, card, 0f);
+        }
+
         foreach (Layer layer in Layers)
         {
             float density = layer.Density * (grassDensity > 0 ? 1 : 0);
@@ -346,6 +391,8 @@ internal sealed class TerrainScatter : IDisposable
         looks.Clear();
         foreach (Appearance look in grassLooks.Values) look.Dispose();
         grassLooks.Clear();
+        foreach (Appearance look in sproutingCardLooks) look.Dispose();
+        sproutingCardLooks.Clear();
         foreach (Appearance look in farLooks) look.Dispose();
         farLooks.Clear();
         foreach ((Appearance look, _) in shadeLooks) look.Dispose();
@@ -359,6 +406,7 @@ internal sealed class TerrainScatter : IDisposable
         grass.Dispose();
         shadeGrass.Dispose();
         dryCard.Dispose();
+        sproutingCard.Dispose();
         farMeadow.Dispose();
         farDry.Dispose();
         blade.Dispose();
@@ -373,7 +421,7 @@ internal sealed class TerrainScatter : IDisposable
     /// variant's atlas cell; vertex alpha 0 at the root and 1 at the tip weights the wind's flutter.
     /// </summary>
     /// <summary>The blade clumps' layouts are seeded from this, and the shade grass's from it offset, so they differ.</summary>
-    private const int BladeSeed = 10038, ShadeSeedOffset = 500, DrySeedOffset = 1000;
+    private const int BladeSeed = 10038, ShadeSeedOffset = 500, DrySeedOffset = 1000, SproutingSeedOffset = 1500;
 
     private Appearance BladeLook(GrassBlades.Style style, GrassBlades.Palette palette, int seed, bool lite)
     {

@@ -91,6 +91,7 @@ internal static class GroundTrackPolicy
         ((uint)TerrainLayers.Layer(BlockId.Snow), SnowGroundId),
         ((uint)TerrainLayers.Layer(BlockId.DryGrass), MudGroundId),
         ((uint)TerrainLayers.Layer(BlockId.BurntGround), MudGroundId),
+        ((uint)TerrainLayers.Layer(BlockId.SproutingGround), MudGroundId),
         ((uint)TerrainLayers.AnyLayer(BlockId.CaveMud), MudGroundId),
         ((uint)TerrainLayers.AnyLayer(BlockId.TrodEarth), MudGroundId),
     ];
@@ -115,7 +116,7 @@ internal static class GroundTrackPolicy
 
     /// <summary>Whether <paramref name="block"/> is a soil/earth block that softens into mud when wet and unfrozen.</summary>
     internal static bool IsMuddyBlock(BlockId block) => block is
-        BlockId.Grass or BlockId.Dirt or BlockId.DryGrass or BlockId.BurntGround or BlockId.TrodEarth or BlockId.CaveMud or BlockId.CaveSilt;
+        BlockId.Grass or BlockId.Dirt or BlockId.DryGrass or BlockId.BurntGround or BlockId.SproutingGround or BlockId.TrodEarth or BlockId.CaveMud or BlockId.CaveSilt;
 
     /// <summary>
     /// Soft-mud layer depth (metres): zero when dry or freezing so dry grass/earth under canopies never deforms

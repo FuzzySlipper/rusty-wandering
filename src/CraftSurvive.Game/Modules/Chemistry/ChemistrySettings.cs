@@ -55,10 +55,35 @@ internal sealed record ChemistrySettings(
 
         JsonElement budget = Member(root, "budget"), field = Member(root, "field"), ambient = Member(root, "ambient"), fires = Member(root, "fires"),
             scars = Member(root, "scars"), casting = Member(root, "casting"), castLooks = Member(root, "castLooks");
-        float earliest = Number(scars, "earliest");
-        if (earliest is < 0 or > 1)
+        BlockId scarBlock = Block(Text(Member(scars, "block"), "scars.block"), "scars.block");
+        BlockId sproutBlock = Block(Text(Member(scars, "sproutBlock"), "scars.sproutBlock"), "scars.sproutBlock");
+        if (sproutBlock == scarBlock)
         {
-            throw new InvalidDataException($"{ContentPath}: scars.earliest must be a share from 0 to 1");
+            throw new InvalidDataException($"{ContentPath}: scars.sproutBlock must differ from scars.block");
+        }
+
+        float regrowDays = Number(scars, "regrowDays");
+        if (!float.IsFinite(regrowDays) || regrowDays <= 0f)
+        {
+            throw new InvalidDataException($"{ContentPath}: scars.regrowDays must be positive");
+        }
+
+        float sproutEarliest = Number(scars, "sproutEarliest");
+        float sproutLatest = Number(scars, "sproutLatest");
+        float earliest = Number(scars, "earliest");
+        if (sproutEarliest is < 0 or > 1)
+        {
+            throw new InvalidDataException($"{ContentPath}: scars.sproutEarliest must be a share from 0 to 1");
+        }
+
+        if (sproutLatest < sproutEarliest || sproutLatest > 1)
+        {
+            throw new InvalidDataException($"{ContentPath}: scars.sproutLatest must be a share from scars.sproutEarliest to 1");
+        }
+
+        if (earliest < sproutEarliest || earliest > 1)
+        {
+            throw new InvalidDataException($"{ContentPath}: scars.earliest must be a share from scars.sproutEarliest to 1");
         }
 
         return new ChemistrySettings(
@@ -78,7 +103,7 @@ internal sealed record ChemistrySettings(
                 Number(ambient, "refreshSeconds")),
             new FireSetting([.. Member(fires, "materials").EnumerateArray().Select(material => Text(material, "fires.materials"))],
                 Whole(fires, "slots"), Whole(fires, "clusterCells"), Text(Member(fires, "burnt"), "fires.burnt")),
-            new ScarSetting(Block(Text(Member(scars, "block"), "scars.block"), "scars.block"), Number(scars, "regrowDays"), earliest,
+            new ScarSetting(scarBlock, sproutBlock, regrowDays, sproutEarliest, sproutLatest, earliest,
                 Number(scars, "healSeconds"), Whole(scars, "cellsPerHeal"), Number(scars, "healReach")),
             new CastingSetting(Text(Member(casting, "grammar"), "casting.grammar"), Text(Member(casting, "formulas"), "casting.formulas"),
                 Number(casting, "reach")),
@@ -163,11 +188,21 @@ internal sealed record AmbientSetting(float WarmHeat, float ColdHeat, float Wind
 internal sealed record FireSetting(IReadOnlyList<string> Materials, int Slots, int ClusterCells, string Burnt);
 
 /// <summary>
-/// The scar a grass fire leaves (#10296): the block burnt ground is written as, the days it takes to grow back (each cell
-/// due from the earliest share of them), how often due cells near the player are grown back, how many at once, and how
-/// near (metres).
+/// The scar a grass fire leaves (#10296, #10400): the char block (<see cref="Block"/>) sprouts into
+/// <see cref="SproutBlock"/> between <see cref="SproutEarliest"/> and <see cref="SproutLatest"/> of
+/// <see cref="RegrowDays"/>, then heals back to generated ground between <see cref="Earliest"/> and 1.0 of
+/// <see cref="RegrowDays"/>; how often due cells near the player advance, how many at once, and how near (metres).
 /// </summary>
-internal sealed record ScarSetting(BlockId Block, float RegrowDays, float Earliest, float HealSeconds, int CellsPerHeal, float HealReach);
+internal sealed record ScarSetting(
+    BlockId Block,
+    BlockId SproutBlock,
+    float RegrowDays,
+    float SproutEarliest,
+    float SproutLatest,
+    float Earliest,
+    float HealSeconds,
+    int CellsPerHeal,
+    float HealReach);
 
 /// <summary>Casting (#10529): the development compiler's grammar, the compiled formulas the game carries, and how far (metres) a cast aims.</summary>
 internal sealed record CastingSetting(string GrammarPath, string FormulasPath, float Reach);

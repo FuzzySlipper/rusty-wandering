@@ -113,6 +113,12 @@ internal static class BlockRegistry
             BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f,
             Climbable: true, Hardness: MaterialHardness.Soft),
 
+        // Regrowing burn scar (#10400): written by BurnScars between BurntGround and the generator's meadow.
+        new(BlockId.SproutingGround, "sprouting-ground", "sprouting-ground", null, BlockTransparency.Opaque,
+            Solid: true, Collidable: true, Occludes: true, Replaceable: false,
+            BlastResistance: 0.6f, LightEmission: 0f, LightAttenuation: 1f,
+            Climbable: true, Hardness: MaterialHardness.Soft),
+
         // The cave's own rock (#10095): drawn in caves by the cave materials; their atlas tiles (tinted stone) are
         // stand-ins, as they are never placed in the open world.
         new(BlockId.WashedRock, "washed-rock", "washed-rock", null, BlockTransparency.Opaque,

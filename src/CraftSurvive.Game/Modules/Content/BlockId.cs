@@ -83,4 +83,11 @@ internal enum BlockId : ushort
 
     /// <summary>A town's trodden earth (#11423): its lanes, working yards and gardens, drawn in the cave silt's map as plain ground.</summary>
     TrodEarth = 31,
+
+    /// <summary>
+    /// Regrowing burn scar (#10400): weathered char with emerging green shoots and sparse young grass, written by
+    /// <c>BurnScars</c> partway between <see cref="BurntGround"/> and the generator's meadow. Drawn as sprouting ground
+    /// near the player, as ordinary ground far off.
+    /// </summary>
+    SproutingGround = 32,
 }

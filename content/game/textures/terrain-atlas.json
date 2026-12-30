@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "image": "terrain-atlas.png",
-  "contentHash": "sha256:9715d5ea0aa8e7e7d21de2137e2503cad410cc9af1defe75eb801df884cc6ef5",
+  "contentHash": "sha256:f021916e169352c073063eea702602b28aed730e864ba35386eec114bd240fd4",
   "extent": [
     256,
-    512
+    576
   ],
   "tileExtent": [
     64,
@@ -331,6 +331,16 @@
       "contentMin": [
         192,
         448
+      ],
+      "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
+    },
+    {
+      "id": "sprouting-ground",
+      "block": "sprouting-ground",
+      "face": "base",
+      "contentMin": [
+        0,
+        512
       ],
       "authored": "authoring/tools/generators/generate-terrain-atlas.mjs"
     }

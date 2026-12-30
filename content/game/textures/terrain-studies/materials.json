@@ -89,6 +89,14 @@
     "triplanarSharpness": 4
   },
   {
+    "id": "sprouting-ground",
+    "width": 512,
+    "height": 512,
+    "sha256": "9dc6757f43b179faa3b139303b3d62bb42a34db21c5285aa11f650f16ce35864",
+    "metresPerTile": 6,
+    "triplanarSharpness": 4
+  },
+  {
     "id": "trodden-earth",
     "path": "textures/cave-materials/silt.png",
     "width": 128,

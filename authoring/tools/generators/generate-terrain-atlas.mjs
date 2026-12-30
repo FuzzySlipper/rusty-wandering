@@ -14,9 +14,10 @@ const METADATA_PATH = 'content/game/textures/terrain-atlas.json';
 const TILE = 64;
 const GRID = 4;
 // A fifth row holds the blocks added after the V1 floor (#10041: dry grass; #10095: the cave's own rock, which
-// runs on into a sixth and seventh; #11288: a canyon's bedded rock, in an eighth). The cave rock's and the bedded rock's
-// tiles are stand-ins: caves and canyon walls draw them in their own materials.
-const ROWS = 8;
+// runs on into a sixth and seventh; #11288: a canyon's bedded rock, in an eighth; #10400: sprouting burn-scar ground,
+// in a ninth). The cave rock's and the bedded rock's tiles are stand-ins: caves and canyon walls draw them in their
+// own materials.
+const ROWS = 9;
 const EXTENT = TILE * GRID;
 const HEIGHT = TILE * ROWS;
 
@@ -208,7 +209,17 @@ const painters = {
   paving: (x, y) => tint(painters.cobblestone(x, y), [1.08, 1.02, 0.92]),
   // A town's lanes and yards (#11423): the cave mud dried and trodden, as the walking ground draws them in the mud's map.
   'trodden-earth': (x, y) => tint(painters['cave-mud'](x, y), [1.12, 1.06, 0.98]),
+  // A burn scar regrowing (#10400): charred grass breaking into fresh young shoots, matching make-sprouting-ground.py.
+  'sprouting-ground': (x, y) => sprouting(sourcePixel(0, 0, x, y), x, y),
 };
+
+function sprouting(rgba, x, y) {
+  const n = noise(hash('sprouting-ground'), x >> 2, y >> 2);
+  if (n > 0.62) {
+    return tint(rgba, [0.92, 1.02, 0.78]);
+  }
+  return charred(rgba);
+}
 
 function charred([r, g, b, a]) {
   const value = Math.max(r, g, b) / 255;
@@ -279,6 +290,7 @@ const layout = [
   { id: 'bedded-limestone', block: 'bedded-limestone', face: 'base', at: [TILE, TILE * 7] },
   { id: 'paving', block: 'paving', face: 'base', at: [TILE * 2, TILE * 7] },
   { id: 'trodden-earth', block: 'trodden-earth', face: 'base', at: [TILE * 3, TILE * 7] },
+  { id: 'sprouting-ground', block: 'sprouting-ground', face: 'base', at: [0, TILE * 8] },
 ];
 
 // The source tiles keep their coordinates in every atlas so far (128 and 256 wide), so they copy across.

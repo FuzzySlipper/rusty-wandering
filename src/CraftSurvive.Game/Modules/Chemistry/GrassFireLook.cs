@@ -55,8 +55,9 @@ internal sealed class GrassFireLook : IDisposable
     private readonly Dictionary<VoxelAddress, int> burningDecals = [];
     private readonly Stack<int> freeBurning = new(Enumerable.Range(0, MostBurningDecals).Reverse());
     private readonly (VoxelAddress Cell, double At, bool Cold, bool TimberChar)?[] burnt = new (VoxelAddress, double, bool, bool)?[MostBurntDecals];
+    private readonly Dictionary<VoxelAddress, int> groundBurntSlots = [];
     private readonly Dictionary<VoxelAddress, int> timberCharSlots = [];
-    private readonly Queue<int> cooling = [];
+    private readonly Queue<(int Slot, double At)> cooling = [];
     private readonly Stack<int> freeBurnt = new(Enumerable.Range(0, MostBurntDecals).Reverse());
 
     private Fire? boundFire;
@@ -172,24 +173,28 @@ internal sealed class GrassFireLook : IDisposable
             presentation?.Update((float)elapsed);
         }
 
-        while (cooling.TryPeek(out int slot) && burnt[slot] is { TimberChar: false } entry && seconds - entry.At >= CoolingSeconds)
+        while (cooling.TryPeek(out (int Slot, double At) queued))
         {
-            cooling.Dequeue();
-            if (scarred(entry.Cell))
+            if (burnt[queued.Slot] is not { Cold: false, TimberChar: false } entry || entry.At != queued.At)
             {
-                Remove(BurntId(slot));
-                burnt[slot] = null;
-                freeBurnt.Push(slot);
+                cooling.Dequeue();
                 continue;
             }
 
-            burnt[slot] = entry with { Cold = true };
-            Place(BurntId(slot), entry.Cell, CharRegion(entry.Cell), Vector3.Zero);
-        }
+            if (seconds - entry.At < CoolingSeconds)
+            {
+                break;
+            }
 
-        while (cooling.TryPeek(out int stale) && burnt[stale] is null or { Cold: true } or { TimberChar: true })
-        {
             cooling.Dequeue();
+            if (scarred(entry.Cell))
+            {
+                ReleaseGroundBurntSlot(queued.Slot, entry.Cell);
+                continue;
+            }
+
+            burnt[queued.Slot] = entry with { Cold = true };
+            Place(BurntId(queued.Slot), entry.Cell, CharRegion(entry.Cell), Vector3.Zero);
         }
 
         sinceCooled += elapsed;
@@ -197,6 +202,21 @@ internal sealed class GrassFireLook : IDisposable
         {
             sinceCooled = 0;
             Cool();
+        }
+    }
+
+    /// <summary>
+    /// Releases any lingering cooling or cold char ground decals on cells that <see cref="BurnScars"/> has advanced
+    /// to sprouting or healed ground (#10400), preventing dark char decals from sitting over sprouting or meadow turf.
+    /// </summary>
+    internal void ClearBurntGroundDecals(IEnumerable<VoxelAddress> cells)
+    {
+        foreach (VoxelAddress cell in cells)
+        {
+            if (groundBurntSlots.TryGetValue(cell, out int slot))
+            {
+                ReleaseGroundBurntSlot(slot, cell);
+            }
         }
     }
 
@@ -215,6 +235,7 @@ internal sealed class GrassFireLook : IDisposable
         }
 
         burningDecals.Clear();
+        groundBurntSlots.Clear();
         timberCharSlots.Clear();
         for (int slot = 0; slot < burnt.Length; slot++)
         {
@@ -337,14 +358,31 @@ internal sealed class GrassFireLook : IDisposable
 
     private void AddBurntGroundDecal(VoxelAddress cell, Vector3 near)
     {
+        if (groundBurntSlots.TryGetValue(cell, out int existing))
+        {
+            burnt[existing] = (cell, seconds, Cold: false, TimberChar: false);
+            cooling.Enqueue((existing, seconds));
+            Place(BurntId(existing), cell, CoolingRegion(cell), CoolingGlow);
+            return;
+        }
+
         if (!TryTakeBurntSlot(cell, near, out int slot))
         {
             return;
         }
 
+        groundBurntSlots[cell] = slot;
         burnt[slot] = (cell, seconds, Cold: false, TimberChar: false);
-        cooling.Enqueue(slot);
+        cooling.Enqueue((slot, seconds));
         Place(BurntId(slot), cell, CoolingRegion(cell), CoolingGlow);
+    }
+
+    private void ReleaseGroundBurntSlot(int slot, VoxelAddress cell)
+    {
+        groundBurntSlots.Remove(cell);
+        Remove(BurntId(slot));
+        burnt[slot] = null;
+        freeBurnt.Push(slot);
     }
 
     private void AddCharredTimberDecal(VoxelAddress cell, Vector3 near)
@@ -397,9 +435,16 @@ internal sealed class GrassFireLook : IDisposable
             return false;
         }
 
-        if (burnt[farthest] is { TimberChar: true } evicted)
+        if (burnt[farthest] is { } evicted)
         {
-            timberCharSlots.Remove(evicted.Cell);
+            if (evicted.TimberChar)
+            {
+                timberCharSlots.Remove(evicted.Cell);
+            }
+            else
+            {
+                groundBurntSlots.Remove(evicted.Cell);
+            }
         }
 
         slot = farthest;
@@ -425,9 +470,9 @@ internal sealed class GrassFireLook : IDisposable
 
     private void Cool()
     {
-        foreach (int slot in cooling)
+        foreach ((int slot, double at) in cooling)
         {
-            if (burnt[slot] is { Cold: false, TimberChar: false } entry)
+            if (burnt[slot] is { Cold: false, TimberChar: false } entry && entry.At == at)
             {
                 Place(BurntId(slot), entry.Cell, CoolingRegion(entry.Cell), Cooling(entry.At));
             }

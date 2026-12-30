@@ -34,6 +34,22 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
     Check.That(defaults.All(m => m.MaterialSlot != (uint)BlockId.BurntGround)
         && wandering.All(m => m.MaterialSlot != (uint)BlockId.BurntGround),
         "BurntGround never burns again");
+
+    // SproutingGround (#10400): sparse young shoots scorch back to BurntGround under direct flame, harder to catch and
+    // below self-sustaining spread compared to full living Grass.
+    FireMatter defaultSprouting = defaults.Single(m => m.MaterialSlot == (uint)BlockId.SproutingGround);
+    FireMatter wanderingSprouting = wandering.Single(m => m.MaterialSlot == (uint)BlockId.SproutingGround);
+    Check.That(defaultSprouting.Remains == FireRemains.Slot && defaultSprouting.RemainsSlot == (uint)BlockId.BurntGround
+        && wanderingSprouting.Remains == FireRemains.Slot && wanderingSprouting.RemainsSlot == (uint)BlockId.BurntGround,
+        "SproutingGround scorches back to BurntGround on both fire paces");
+    Check.That(defaultSprouting.Skin > defaultGreen.Skin && defaultSprouting.Power < defaultGreen.Power
+        && defaultSprouting.Sustains < 1f && defaultSprouting.Creeps < defaultGreen.Creeps,
+        "Default-pace SproutingGround is harder to ignite, weaker, and non-self-sustaining compared to Grass");
+    Check.That(wanderingSprouting.Skin > wanderingGreen.Skin && wanderingSprouting.Power < wanderingGreen.Power
+        && wanderingSprouting.Sustains < 1f && wanderingSprouting.Creeps < wanderingGreen.Creeps,
+        "Wandering-pace SproutingGround is harder to ignite, weaker, and non-self-sustaining compared to Grass");
+    Check.That(WorldFireMatters.IsFlammableCover(BlockId.SproutingGround) && !WorldFireMatters.IsFlammableCover(BlockId.BurntGround),
+        "SproutingGround is sparse flammable cover while BurntGround is bare");
     Check.That(WorldFireMatters.CharredTimberSlot > TerrainConstants.MaximumMaterial,
         "CharredTimberSlot stays above valid BlockId slots");
 
@@ -109,6 +125,26 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
     Check.Equal(5, residentConsumed, "non-resident queued entries are consumed without stalling the queue");
     Check.That(residentOnly.Count == 1 && residentOnly[BlockId.BurntGround].SequenceEqual([new VoxelAddress(1, 10, 1)]),
         "only resident burnt cells write back, skipping non-resident cells and non-resident Dirt beneath a chunk boundary");
+
+    // Re-burning SproutingGround (#10400) writes BurntGround over both the sprouting surface and subsurface SproutingGround.
+    FireChange[] sproutingBurn =
+    [
+        new(new Rusty.Engine.VoxelAddress(7, 10, 2), default, default, default, Vector3.Zero, 1f, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
+        new(new Rusty.Engine.VoxelAddress(8, 10, 2), default, default, default, Vector3.Zero, 1f, FireEvent.Bared, (uint)BlockId.SproutingGround, Solid: true, Ground: true),
+    ];
+    Dictionary<VoxelAddress, BlockId> sproutingWorld = new()
+    {
+        [new(7, 10, 2)] = BlockId.SproutingGround,
+        [new(7, 9, 2)] = BlockId.SproutingGround,
+        [new(8, 10, 2)] = BlockId.SproutingGround,
+        [new(8, 9, 2)] = BlockId.Dirt,
+    };
+    Dictionary<BlockId, List<VoxelAddress>> reburnt = FireWriteBack.Choose(FireWriteBack.Wanted(sproutingBurn),
+        c => (ushort)sproutingWorld.GetValueOrDefault(c, BlockId.Air), allowed: 10, out int reburntConsumed);
+    Check.Equal(2, reburntConsumed, "both SproutingGround burn events consumed");
+    Check.That(reburnt[BlockId.BurntGround].Contains(new(7, 10, 2)) && reburnt[BlockId.BurntGround].Contains(new(7, 9, 2))
+        && reburnt[BlockId.BurntGround].Contains(new(8, 10, 2)) && reburnt[BlockId.BurntGround].Contains(new(8, 9, 2)),
+        "re-burning SproutingGround writes BurntGround over both surface and subsurface SproutingGround/Dirt");
 }
 
 // 4. Bagua casting content check: zero combustion transforms remain in pack.json, while all 64 hexagrams & torch formula still compile.
@@ -207,9 +243,10 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
         _ = engine.Fire.Read(fire);
         _ = engine.Fire.ReadBurning(fire);
 
-        // Exercise GrassFireLook (GPU FirePresentation + burning/charred/burnt ground decals + origin rebase).
+        // Exercise GrassFireLook (GPU FirePresentation + burning/charred/burnt ground decals + scarred handoff + ClearBurntGroundDecals + origin rebase).
         bool fogVolumeFlag = true;
-        using GrassFireLook look = new(engine, frame, on => fogVolumeFlag = on, _ => false);
+        HashSet<VoxelAddress> scarredCells = [];
+        using GrassFireLook look = new(engine, frame, on => fogVolumeFlag = on, scarredCells.Contains);
         look.Bind(fire, session);
         Check.That(!fogVolumeFlag, "GPU FirePresentation keeps outdoor volumetric fog volumes off");
 
@@ -218,12 +255,24 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
             new(new Rusty.Engine.VoxelAddress(4, 1, 4), default, default, default, new Vector3(4.5f, 1.5f, 4.5f), 1f, FireEvent.Caught, (uint)BlockId.DryGrass, Solid: true, Ground: false),
             new(new Rusty.Engine.VoxelAddress(6, 2, 4), default, default, default, new Vector3(6.5f, 2.5f, 4.5f), 1f, FireEvent.Charred, WorldFireMatters.CharredTimberSlot, Solid: true, Ground: false),
             new(new Rusty.Engine.VoxelAddress(3, 1, 4), default, default, default, new Vector3(3.5f, 1.5f, 4.5f), 1f, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
+            new(new Rusty.Engine.VoxelAddress(5, 1, 4), default, default, default, new Vector3(5.5f, 1.5f, 4.5f), 1f, FireEvent.Burnt, (uint)BlockId.BurntGround, Solid: true, Ground: false),
         ];
         look.Observe(synthetic, new Vector3(4f, 2f, 4f));
         look.Tick(0.1);
         Check.Equal(1, look.BurningDecals, "Caught event places a burning ground decal");
         Check.Equal(1, look.CharredTimberDecals, "Charred event places a charred timber decal");
-        Check.Equal(2, look.BurntDecals, "Burnt ground + charred timber decals occupy burnt decal pool");
+        Check.Equal(3, look.BurntDecals, "burnt ground + charred timber decals occupy burnt decal pool");
+
+        // ClearBurntGroundDecals immediately releases a ground decal when BurnScars transitions a cell without touching timber char.
+        look.ClearBurntGroundDecals([new VoxelAddress(5, 1, 4)]);
+        Check.Equal(2, look.BurntDecals, "ClearBurntGroundDecals removes targeted ground burnt decal immediately");
+        Check.Equal(1, look.CharredTimberDecals, "ClearBurntGroundDecals leaves charred timber decals intact");
+
+        // Cooling expiry releases ground decal cleanly when scarred() matches (e.g. BurntGround or SproutingGround).
+        scarredCells.Add(new VoxelAddress(3, 1, 4));
+        look.Tick(26.0);
+        Check.Equal(1, look.BurntDecals, "cooling expiry releases ground decal once terrain holds burnt or sprouting scar block");
+        Check.Equal(1, look.CharredTimberDecals, "timber char decal remains after ground scar handoff");
 
         // WorldFrame +1024 m origin rebase (#12604): decals re-anchor and FirePresentation recreates cleanly.
         using (WorldOriginPrepared prepared = engine.WorldOrigin.Prepare(new WorldOriginPrepareRequest(
@@ -263,6 +312,8 @@ using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
         "Glass has thermal properties");
     Check.That(IndoorSmokeMaterials.All.Any(m => m.MaterialSlot == (uint)BlockId.Stone && m.Conductivity > 0f),
         "Stone has thermal properties");
+    Check.That(IndoorSmokeMaterials.All.Any(m => m.MaterialSlot == (uint)BlockId.SproutingGround && m.Conductivity > 0f && m.HeatCapacity > 0f),
+        "SproutingGround has earth thermal properties in IndoorSmokeMaterials");
     Check.That(IndoorSmokeMaterials.OpenSlots.Contains((uint)BlockId.TreeCore),
         "TreeCore is in OpenSlots so exterior trees do not seal doorways");
     Check.That(IndoorSmokeMaterials.IsStructuralBurnBlock(BlockId.Planks)
@@ -751,6 +802,248 @@ Console.WriteLine("Chemistry / engine.Fire / engine.Smoke checks passed.");
 }
 
 Console.WriteLine("PowderSmoke (#12436) checks passed.");
+
+// 9. Multi-stage burn-scar regrowth (#10400): ScarHealing stages, ChemistrySettings validation, BurnScars
+//    BurntGround -> SproutingGround -> GeneratedAt transitions, vertical column coherence, zero extra overlay
+//    entries during sprouting, full overlay release at 100%, lost-ledger recovery for burnt & sprouting scars,
+//    and re-burning during sprouting.
+{
+    // 9a. Adapter settings & validation.
+    string contentRoot = FindContentRoot();
+    string adapterJson = File.ReadAllText(Path.Combine(contentRoot, ChemistrySettings.ContentPath));
+    ChemistrySettings parsed = ChemistrySettings.Parse(adapterJson);
+    ScarSetting liveScar = parsed.Scars;
+    Check.Equal(BlockId.BurntGround, liveScar.Block, "adapter scars.block is BurntGround");
+    Check.Equal(BlockId.SproutingGround, liveScar.SproutBlock, "adapter scars.sproutBlock is SproutingGround");
+    Check.That(liveScar.SproutEarliest > 0f && liveScar.SproutEarliest < liveScar.Earliest
+        && liveScar.SproutLatest > liveScar.SproutEarliest && liveScar.SproutLatest < 1f,
+        $"adapter scar stage shares form an ordered multi-stage window ({liveScar.SproutEarliest}..{liveScar.SproutLatest}, heal {liveScar.Earliest}..1)");
+    Check.That(parsed.Blocks.ContainsKey(BlockId.SproutingGround), "adapter blocks maps SproutingGround");
+
+    Check.Throws<InvalidDataException>(() => ChemistrySettings.Parse(adapterJson.Replace("\"SproutingGround\"", "\"BurntGround\"", StringComparison.Ordinal)),
+        "scars.sproutBlock equal to scars.block is rejected");
+    Check.Throws<InvalidDataException>(() => ChemistrySettings.Parse(adapterJson.Replace("\"sproutLatest\": 0.65", "\"sproutLatest\": 0.1", StringComparison.Ordinal)),
+        "scars.sproutLatest below sproutEarliest is rejected");
+    Check.Throws<InvalidDataException>(() => ChemistrySettings.Parse(adapterJson.Replace("\"earliest\": 0.5", "\"earliest\": 0.1", StringComparison.Ordinal)),
+        "scars.earliest below sproutEarliest is rejected");
+
+    // 9b. Pure ScarHealing.Stage progression across 0%, 40%, 70%, 100% and strict monotonicity.
+    double regrowHours = liveScar.RegrowDays * 24d;
+    (int Burnt, int Sprouting, int Healed) CountStages(double share)
+    {
+        int b = 0, s = 0, h = 0;
+        for (long z = -10; z < 10; z++)
+        for (long x = -10; x < 10; x++)
+        {
+            switch (ScarHealing.Stage(x, z, 100d, 100d + (regrowHours * share), regrowHours,
+                liveScar.SproutEarliest, liveScar.SproutLatest, liveScar.Earliest))
+            {
+                case ScarStage.Burnt: b++; break;
+                case ScarStage.Sprouting: s++; break;
+                case ScarStage.Healed: h++; break;
+            }
+        }
+
+        return (b, s, h);
+    }
+
+    var at0 = CountStages(0d);
+    var at40 = CountStages(0.40d);
+    var at70 = CountStages(0.70d);
+    var at100 = CountStages(1.00d);
+    Check.That(at0 == (400, 0, 0), $"0% regrowth is 100% burnt (got {at0})");
+    Check.That(at40.Burnt > 40 && at40.Sprouting > 40 && at40.Healed == 0,
+        $"40% regrowth mixes burnt and sprouting with zero abrupt meadow jumps (got {at40})");
+    Check.That(at70.Burnt == 0 && at70.Sprouting > 40 && at70.Healed > 40,
+        $"70% regrowth mixes sprouting shoots and returning meadow with no bare char left (got {at70})");
+    Check.That(at100 == (0, 0, 400), $"100% regrowth is 100% healed (got {at100})");
+
+    for (long z = -8; z <= 8; z++)
+    for (long x = -8; x <= 8; x++)
+    {
+        ScarStage prev = ScarStage.Burnt;
+        bool sawSprouting = false;
+        for (int step = 0; step <= 40; step++)
+        {
+            ScarStage next = ScarHealing.Stage(x, z, 0d, regrowHours * (step / 40d), regrowHours,
+                liveScar.SproutEarliest, liveScar.SproutLatest, liveScar.Earliest);
+            Check.That(next >= prev, $"ScarHealing.Stage is monotonic at ({x},{z}) step {step}: {prev} -> {next}");
+            if (next == ScarStage.Sprouting) sawSprouting = true;
+            prev = next;
+        }
+
+        Check.That(sawSprouting && prev == ScarStage.Healed, $"every column ({x},{z}) passes through Sprouting before Healed");
+    }
+
+    // 9c. Real BurnScars + real TerrainOverlayState + EngineTestHost persistence:
+    //     multi-stage transitions, vertical Grass+Dirt coherence under tight CellsPerHeal, zero extra overlay entries
+    //     during sprouting, full release at 100%, lost-ledger recovery for both BurntGround & SproutingGround, and re-burn.
+    string scarPersistDir = Path.Combine(Path.GetTempPath(), $"rw-scars-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(scarPersistDir);
+    try
+    {
+    using EngineTestHost scarHost = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = scarPersistDir });
+    scarHost.Call(engine =>
+    {
+        ulong seed = TerrainConstants.DefaultSeed;
+        static ushort Generated(VoxelAddress cell) => cell.Y >= 10 ? (ushort)BlockId.Grass : (ushort)BlockId.Dirt;
+
+        TerrainOverlayState overlay = new(seed, Generated);
+        OverlayScarTerrain surface = new(overlay, Generated);
+        // Tight CellsPerHeal=5 forces multi-tick batching and proves vertical (surface+subsurface) stacks never split.
+        ScarSetting tight = liveScar with { HealSeconds = 1f, CellsPerHeal = 5, HealReach = 160f };
+
+        using ProductStore store = new(engine);
+        SaveIdentity id = new(1u, seed);
+        List<VoxelAddress> transitioned = [];
+        BurnScars scars = new(engine, store, id, surface, tight, cells => transitioned.AddRange(cells));
+        scars.Start();
+        Check.Equal(0, overlay.Count, "overlay starts at 0 entries before ignition");
+
+        // Burn a 10x10 patch of Grass (y=10) + subsurface Dirt (y=9) = 200 cells.
+        List<VoxelAddress> burntPatch = [];
+        for (long z = 0; z < 10; z++)
+        for (long x = 0; x < 10; x++)
+        {
+            burntPatch.Add(new VoxelAddress(x, 10, z));
+            burntPatch.Add(new VoxelAddress(x, 9, z));
+        }
+
+        Check.That(surface.TrySetCells(burntPatch, (ushort)BlockId.BurntGround, out _), "initial burn writes 200 BurntGround cells");
+        scars.Burnt(burntPatch, 100d);
+        Check.Equal(200, overlay.Count, "charred patch holds 200 overlay entries");
+        Check.Equal(1, scars.Columns, "16x16 ledger tracks the burnt column");
+        Check.That(scars.Readout().Contains("burnt=200 sprouting=0", StringComparison.Ordinal),
+            $"Readout exposes burnt/sprouting counts ({scars.Readout()})");
+
+        void AssertVerticalCoherence(string phase)
+        {
+            for (long z = 0; z < 10; z++)
+            for (long x = 0; x < 10; x++)
+            {
+                ushort top = surface.MaterialAt(new VoxelAddress(x, 10, z));
+                ushort under = surface.MaterialAt(new VoxelAddress(x, 9, z));
+                if (top == (ushort)BlockId.BurntGround)
+                {
+                    Check.Equal((ushort)BlockId.BurntGround, under, $"{phase}: BurntGround surface ({x},{z}) keeps BurntGround beneath");
+                }
+                else if (top == (ushort)BlockId.SproutingGround)
+                {
+                    Check.Equal((ushort)BlockId.SproutingGround, under, $"{phase}: SproutingGround surface ({x},{z}) keeps SproutingGround beneath (no char bleed)");
+                }
+                else
+                {
+                    Check.That(top == (ushort)BlockId.Grass && under == (ushort)BlockId.Dirt,
+                        $"{phase}: healed column ({x},{z}) restores Grass and Dirt together (got {top}/{under})");
+                }
+            }
+        }
+
+        // Advance to 40% regrowth across multiple small-budget ticks: verify zero extra overlay entries & vertical coherence every tick.
+        double hours40 = 100d + (regrowHours * 0.40d);
+        for (int tick = 0; tick < 50; tick++)
+        {
+            scars.Update(1.0, hours40, new Vector3(5f, 10f, 5f));
+            Check.Equal(200, overlay.Count, $"40% tick {tick}: BurntGround -> SproutingGround adds ZERO extra overlay entries");
+            AssertVerticalCoherence($"40% tick {tick}");
+        }
+
+        int burntAt40 = surface.EditedTo((ushort)BlockId.BurntGround).Count();
+        int sproutingAt40 = surface.EditedTo((ushort)BlockId.SproutingGround).Count();
+        Check.That(burntAt40 > 0 && sproutingAt40 > 0 && burntAt40 + sproutingAt40 == 200,
+            $"40% regrowth splits 200 scar cells between burnt ({burntAt40}) and sprouting ({sproutingAt40})");
+        Check.Equal(1, scars.Columns, "ledger stays alive while burnt/sprouting cells remain at 40%");
+        Check.That(transitioned.Count == sproutingAt40, "onTransitioned fired for every sprouted cell");
+        Check.That(scars.Readout().Contains($"burnt={burntAt40} sprouting={sproutingAt40}", StringComparison.Ordinal),
+            $"Readout reports live 40% burnt/sprouting counts ({scars.Readout()})");
+
+        // Advance to 70% regrowth: all char sprouts, partial meadow heals & releases overlay entries, ledger stays alive for sprouting cells.
+        double hours70 = 100d + (regrowHours * 0.70d);
+        for (int tick = 0; tick < 60; tick++)
+        {
+            scars.Update(1.0, hours70, new Vector3(5f, 10f, 5f));
+            AssertVerticalCoherence($"70% tick {tick}");
+        }
+
+        int burntAt70 = surface.EditedTo((ushort)BlockId.BurntGround).Count();
+        int sproutingAt70 = surface.EditedTo((ushort)BlockId.SproutingGround).Count();
+        Check.Equal(0, burntAt70, "70% regrowth has zero bare char cells remaining");
+        Check.That(sproutingAt70 > 0 && sproutingAt70 < 200, $"70% regrowth has both sprouting ({sproutingAt70}) and healed ({200 - sproutingAt70}) cells");
+        Check.Equal(sproutingAt70, overlay.Count, "healed cells released their overlay entries at 70%");
+        Check.Equal(1, scars.Columns, "ledger stays alive while sprouting cells remain at 70%");
+
+        // Re-burn one 2x2 sprouting corner back to BurntGround at 70% and verify unburnt sprouting cells never regress.
+        List<VoxelAddress> reburnCorner = [];
+        for (long z = 0; z < 10 && reburnCorner.Count < 4; z++)
+        for (long x = 0; x < 10 && reburnCorner.Count < 4; x++)
+        {
+            if (surface.MaterialAt(new VoxelAddress(x, 10, z)) == (ushort)BlockId.SproutingGround)
+            {
+                reburnCorner.Add(new VoxelAddress(x, 10, z));
+                reburnCorner.Add(new VoxelAddress(x, 9, z));
+            }
+        }
+
+        Check.That(reburnCorner.Count >= 2, "found sprouting stack to re-burn");
+        Check.That(surface.TrySetCells(reburnCorner, (ushort)BlockId.BurntGround, out _), "re-burn sets corner back to BurntGround");
+        scars.Burnt(reburnCorner, hours70);
+        scars.Update(1.0, hours70 + 1d, new Vector3(5f, 10f, 5f));
+        Check.Equal(sproutingAt70 - reburnCorner.Count, surface.EditedTo((ushort)BlockId.SproutingGround).Count(),
+            "re-burning a corner restarts column clock without regressing surviving SproutingGround cells back to BurntGround");
+
+        // Advance to 100% past the re-burn timestamp: every burnt and sprouting cell heals and overlay returns to 0.
+        double hoursDone = hours70 + regrowHours + 1d;
+        for (int tick = 0; tick < 60; tick++)
+        {
+            scars.Update(1.0, hoursDone, new Vector3(5f, 10f, 5f));
+            AssertVerticalCoherence($"100% tick {tick}");
+        }
+
+        Check.Equal(0, overlay.Count, "100% regrowth releases ALL terrain overlay entries back to 0");
+        Check.Equal(0, scars.Columns, "100% regrowth prunes finished column from ledger");
+        Check.That(scars.Readout().Contains("burnt=0 sprouting=0", StringComparison.Ordinal),
+            $"Readout confirms zero burnt and zero sprouting at 100% ({scars.Readout()})");
+
+        // 9d. Lost-ledger recovery for BOTH BurntGround and SproutingGround-only columns.
+        TerrainOverlayState lostOverlay = new(seed + 1, Generated);
+        OverlayScarTerrain lostSurface = new(lostOverlay, Generated);
+        VoxelAddress[] orphanSprout = [new(32, 10, 0), new(32, 9, 0)];
+        VoxelAddress[] orphanBurnt = [new(64, 10, 0), new(64, 9, 0)];
+        Check.That(lostSurface.TrySetCells(orphanSprout, (ushort)BlockId.SproutingGround, out _), "seeded orphan SproutingGround column");
+        Check.That(lostSurface.TrySetCells(orphanBurnt, (ushort)BlockId.BurntGround, out _), "seeded orphan BurntGround column");
+        Check.Equal(4, lostOverlay.Count, "lost-ledger overlay starts with 4 scar cells across 2 columns");
+
+        store.WorldGeneration = 99;
+        BurnScars recovered = new(engine, store, new SaveIdentity(1u, seed + 1), lostSurface, liveScar with { HealSeconds = 1f });
+        recovered.Start();
+        Check.Equal(0, recovered.Columns, "fresh lost ledger starts empty");
+
+        // First heal tick recovers both columns without regressing orphanSprout back to BurntGround.
+        recovered.Update(1.0, 500d, new Vector3(48f, 10f, 0f));
+        Check.Equal(2, recovered.Columns, "lost-ledger recovery adopts both SproutingGround and BurntGround columns");
+        Check.Equal((ushort)BlockId.SproutingGround, lostSurface.MaterialAt(orphanSprout[0]),
+            "recovered SproutingGround cell does not regress to BurntGround");
+
+        // After remaining sprouting time (1 - sproutEarliest) * regrowHours, the orphan SproutingGround heals completely.
+        double afterRemainingSprout = 500d + (regrowHours * (1d - liveScar.SproutEarliest)) + 0.1d;
+        recovered.Update(1.0, afterRemainingSprout, new Vector3(48f, 10f, 0f));
+        Check.Equal((ushort)BlockId.Grass, lostSurface.MaterialAt(orphanSprout[0]), "orphan SproutingGround heals back to Grass");
+        Check.Equal((ushort)BlockId.Dirt, lostSurface.MaterialAt(orphanSprout[1]), "orphan SproutingGround subsurface heals back to Dirt");
+        Check.Equal(1, recovered.Columns, "healed orphan sprouting column leaves the ledger while burnt column remains");
+
+        // After full regrowHours from recovery, the orphan BurntGround column finishes healing too.
+        recovered.Update(1.0, 500d + regrowHours + 0.1d, new Vector3(48f, 10f, 0f));
+        Check.Equal(0, lostOverlay.Count, "both lost-ledger scar columns heal and release every overlay entry");
+        Check.Equal(0, recovered.Columns, "ledger is empty once all recovered scars heal");
+    });
+    }
+    finally
+    {
+        try { Directory.Delete(scarPersistDir, recursive: true); } catch { }
+    }
+}
+
+Console.WriteLine("Burn-scar sprouting regrowth (#10400) checks passed.");
 return;
 
 static string FindContentRoot()
@@ -762,4 +1055,37 @@ static string FindContentRoot()
     }
 
     throw new DirectoryNotFoundException("No content/game folder found above test binary.");
+}
+
+file sealed class OverlayScarTerrain(TerrainOverlayState overlay, Func<VoxelAddress, ushort> generated) : IScarTerrain
+{
+    public IEnumerable<VoxelAddress> EditedTo(ushort material)
+    {
+        ReadOnlyMemory<TerrainOverlayEntry> entries = overlay.Snapshot().View;
+        for (int index = 0; index < entries.Length; index++)
+        {
+            TerrainOverlayEntry entry = entries.Span[index];
+            if (entry.Material == material) yield return entry.Address;
+        }
+    }
+
+    public bool IsResident(VoxelAddress cell) => true;
+
+    public ushort GeneratedAt(VoxelAddress cell) => generated(cell);
+
+    public ushort MaterialAt(VoxelAddress cell) => overlay.TryGetMaterial(cell, out ushort mat) ? mat : generated(cell);
+
+    public bool TrySetCells(IReadOnlyList<VoxelAddress> cells, ushort material, out string? refusal)
+    {
+        TerrainVoxelEdit[] edits = [.. cells.Select(cell => new TerrainVoxelEdit(cell, material))];
+        if (!overlay.Admits(edits))
+        {
+            refusal = "overlay full";
+            return false;
+        }
+
+        overlay.Apply(new TerrainEditAccepted(edits));
+        refusal = null;
+        return true;
+    }
 }

@@ -87,12 +87,16 @@ internal static class OverlayChecks
             Check.That(trusted.Entries.SequenceEqual(checkedOne.Entries) && trusted.View.Length == checkedOne.Entries.Length,
                 "the overlay's own snapshot is in canonical order, as the checking constructor would make it");
 
-            // An edit back to what the recipe made releases the cell's override (#10296: a scar growing back).
+            // An edit back to what the recipe made releases the cell's override (#10296: a scar growing back),
+            // and transitioning BurntGround -> SproutingGround in place takes zero extra entries (#10400).
             VoxelAddress scar = new(70, 9, -12);
             TerrainOverlayState healing = new(seed, address => address == scar ? TerrainConstants.GrassMaterial : TerrainConstants.StoneMaterial);
             TerrainEditAccepted Set(ushort material) => new([new TerrainVoxelEdit(scar, material)]);
-            healing.Apply(Set(TerrainConstants.DirtMaterial));
-            Check.That(healing.Count == 1 && healing.TouchesChunk(scar.Chunk) && healing.TouchesColumn(scar.X, scar.Z), "a changed cell takes an override");
+            healing.Apply(Set((ushort)BlockId.BurntGround));
+            Check.That(healing.Count == 1 && healing.TouchesChunk(scar.Chunk) && healing.TouchesColumn(scar.X, scar.Z), "a charred cell takes one override");
+            healing.Apply(Set((ushort)BlockId.SproutingGround));
+            Check.That(healing.Count == 1 && healing.TryGetMaterial(scar, out ushort sprouting) && sprouting == (ushort)BlockId.SproutingGround,
+                "transitioning BurntGround -> SproutingGround keeps the same single override with zero extra entries");
             Check.That(healing.Admits([new TerrainVoxelEdit(scar, TerrainConstants.GrassMaterial)]), "an edit back to the recipe is admitted");
             healing.Apply(Set(TerrainConstants.GrassMaterial));
             Check.That(healing.Count == 0 && !healing.TouchesChunk(scar.Chunk) && !healing.TouchesColumn(scar.X, scar.Z)

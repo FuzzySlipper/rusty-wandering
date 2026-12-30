@@ -32,6 +32,16 @@ internal static class GrassBlades
         new(Blades: 70, Spread: 0.46f, HeightMin: 0.15f, HeightMax: 0.32f, LeanMin: 0.35f, LeanMax: 0.85f, Curve: 0.6f, Width: 0.02f, DryShare: 0.03f),
     ];
 
+    /// <summary>
+    /// Young shoots emerging on regrowing burn scars (#10400): fewer, shorter, more upright blades than mature meadow
+    /// with almost no dry tips, so sprouting ground reads as tender sparse growth over dark char.
+    /// </summary>
+    internal static readonly Style[] Sprouting =
+    [
+        new(Blades: 18, Spread: 0.22f, HeightMin: 0.10f, HeightMax: 0.24f, LeanMin: 0.12f, LeanMax: 0.38f, Curve: 0.32f, Width: 0.017f, DryShare: 0.02f),
+        new(Blades: 24, Spread: 0.30f, HeightMin: 0.12f, HeightMax: 0.28f, LeanMin: 0.18f, LeanMax: 0.50f, Curve: 0.42f, Width: 0.019f, DryShare: 0.02f),
+    ];
+
     // The meadow grass's colours, as the atlas's middle and light blades read lit. Vertex colours are squared on the way
     // to the screen, so each is the square root of the linear colour wanted.
     internal static readonly Palette MeadowPalette = new(new(0.173f, 0.245f, 0.110f), new(0.283f, 0.424f, 0.173f), new(0.469f, 0.583f, 0.224f),
@@ -44,6 +54,11 @@ internal static class GrassBlades
     // Shade grass under the canopy: cooler and darker, and its tips never dry.
     internal static readonly Palette ShadePalette = new(new(0.134f, 0.200f, 0.122f), new(0.224f, 0.346f, 0.173f), new(0.346f, 0.490f, 0.224f),
         new(0.346f, 0.490f, 0.224f), 0.1f);
+
+    // Young shoots on regrowing burn scars (#10400): dark mossy root meeting weathered char, fresh spring-green body,
+    // sunlit warm chartreuse tip.
+    internal static readonly Palette SproutingPalette = new(new(0.145f, 0.220f, 0.100f), new(0.310f, 0.480f, 0.175f), new(0.520f, 0.640f, 0.235f),
+        new(0.420f, 0.460f, 0.200f), 0.10f);
 
     /// <summary>Near blades bend in this many segments; the middle distance's in fewer, a third as many and wider.</summary>
     private const int NearSegments = 3, LiteSegments = 2, LiteShare = 3;

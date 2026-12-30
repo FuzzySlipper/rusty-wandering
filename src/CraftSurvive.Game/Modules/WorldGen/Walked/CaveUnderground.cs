@@ -730,7 +730,7 @@ internal sealed class CaveUnderground
 
     /// <summary>The ground's soil and turf, which a tendril's carved faces never show (#11388).</summary>
     private static bool IsSoil(ushort material) =>
-        (BlockId)material is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt or BlockId.BurntGround or BlockId.Snow;
+        (BlockId)material is BlockId.Grass or BlockId.DryGrass or BlockId.Dirt or BlockId.BurntGround or BlockId.SproutingGround or BlockId.Snow;
 
     private static bool AnyTower(CavePlacement[] near)
     {

@@ -222,18 +222,90 @@ internal static class FieldWindow
 /// <summary>The lowest and highest surface cell heights of a chunk column.</summary>
 internal readonly record struct SurfaceBand(long Low, long High);
 
-/// <summary>When a grass fire's scar grows back, column by column (#10296): patchily, each column somewhere in the regrowth time.</summary>
+/// <summary>The regrowth stage a scarred ground column (x, z) has reached (#10400).</summary>
+internal enum ScarStage
+{
+    Burnt = 0,
+    Sprouting = 1,
+    Healed = 2,
+}
+
+/// <summary>
+/// When a grass fire's scar grows back, column by column (#10296, #10400): organically patchy across a scar, first
+/// breaking through char as sprouting ground and then returning to generated meadow. A vertical column (x, z) moves
+/// as one so subsurface dirt transitions alongside its surface and char underneath never bleeds through.
+/// </summary>
 internal static class ScarHealing
 {
+    private const double PatchCells = 4d;
+    private const double CoarseWeight = 0.72d;
+    private const double FineWeight = 0.28d;
+    private const double ContrastLow = 0.14d;
+    private const double ContrastSpan = 0.72d;
+
     /// <summary>
-    /// Whether a scar cell is due to grow back: its column burnt at <paramref name="burntHours"/>, and its column's hash puts
-    /// it between the <paramref name="earliest"/> share of the regrowth time and the whole of it. A column heals whole, the
-    /// charred ground beneath with the surface, so a healed surface never blends with char under it.
+    /// Which regrowth stage vertical column (<paramref name="x"/>, <paramref name="z"/>) has reached at
+    /// <paramref name="hours"/> after burning at <paramref name="burntHours"/>. Strictly monotonic in elapsed time
+    /// and guaranteed to be <see cref="ScarStage.Burnt"/> before <paramref name="sproutEarliest"/> and
+    /// <see cref="ScarStage.Healed"/> at or past <paramref name="regrowHours"/>.
     /// </summary>
+    internal static ScarStage Stage(
+        long x,
+        long z,
+        double burntHours,
+        double hours,
+        double regrowHours,
+        double sproutEarliest,
+        double sproutLatest,
+        double earliest)
+    {
+        double elapsed = hours - burntHours;
+        if (regrowHours <= 0d)
+        {
+            return elapsed >= 0d ? ScarStage.Healed : ScarStage.Burnt;
+        }
+
+        double u = PatchUnit(x, z);
+        double healShare = earliest + ((1d - earliest) * u);
+        if (elapsed >= regrowHours * healShare)
+        {
+            return ScarStage.Healed;
+        }
+
+        double sproutShare = sproutEarliest + ((sproutLatest - sproutEarliest) * u);
+        if (elapsed >= regrowHours * sproutShare)
+        {
+            return ScarStage.Sprouting;
+        }
+
+        return ScarStage.Burnt;
+    }
+
+    /// <summary>Whether a scar column is due to finish healing back to generated ground.</summary>
     internal static bool Due(long x, long z, double burntHours, double hours, double regrowHours, double earliest)
     {
-        double share = earliest + ((1 - earliest) * Unit(x, z));
+        double share = earliest + ((1d - earliest) * PatchUnit(x, z));
         return hours - burntHours >= regrowHours * share;
+    }
+
+    /// <summary>
+    /// Spatially correlated progress rank in [0, 1] for vertical column (<paramref name="x"/>, <paramref name="z"/>):
+    /// 4 m smooth colonies blended with 1 m detail so scars sprout in organic patches and returning meadow is framed
+    /// by a living margin of sprouting ground.
+    /// </summary>
+    internal static double PatchUnit(long x, long z)
+    {
+        double sx = x / PatchCells, sz = z / PatchCells;
+        long gx = (long)Math.Floor(sx), gz = (long)Math.Floor(sz);
+        double fx = sx - gx, fz = sz - gz;
+        fx = fx * fx * (3d - (2d * fx));
+        fz = fz * fz * (3d - (2d * fz));
+
+        double a = Unit(gx, gz) + ((Unit(gx + 1, gz) - Unit(gx, gz)) * fx);
+        double b = Unit(gx, gz + 1) + ((Unit(gx + 1, gz + 1) - Unit(gx, gz + 1)) * fx);
+        double coarse = a + ((b - a) * fz);
+        double combined = (CoarseWeight * coarse) + (FineWeight * Unit(x, z));
+        return Math.Clamp((combined - ContrastLow) / ContrastSpan, 0d, 1d);
     }
 
     /// <summary>The column's hash as a number from 0 to 1.</summary>

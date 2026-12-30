@@ -36,6 +36,9 @@ internal static class FarPaletteChecks
             && Map(BlockId.Snow) == "frost-stone" && Map(BlockId.Gravel) == "frost-stone" && Map(BlockId.DryGrass) == "dry-meadow"
             && Map(BlockId.TrodEarth) == "trodden-earth" && Map(BlockId.Paving) == "paving",
             "each far ground draws its walking ground's map: meadow, rock, sand, frost, dry meadow, trodden earth, paving");
+        Check.That(FarPalette.Layer(BlockId.BurntGround) == FarPalette.MeadowLayer
+            && FarPalette.Layer(BlockId.SproutingGround) == FarPalette.MeadowLayer,
+            "burnt and sprouting fire scars stay ordinary meadow ground on the far field (#10296, #10400)");
         Check.That(FarPalette.Layers.Length == FarPalette.IceLayer + 1 && FarPalette.Layers[FarPalette.IceLayer] == FarShore.IceMap
             && FarPalette.Layers[FarPalette.RipeLayer] == FarPalette.RipeMap,
             "the palette ends with the ripe crops and ice (liquid water is the water channel's, #11496)");

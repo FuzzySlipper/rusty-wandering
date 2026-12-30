@@ -117,6 +117,7 @@ internal static class IndoorSmokeMaterials
         new((uint)BlockId.Grass, EarthConductivity, EarthHeatCapacity),
         new((uint)BlockId.DryGrass, EarthConductivity, EarthHeatCapacity),
         new((uint)BlockId.BurntGround, EarthConductivity, EarthHeatCapacity),
+        new((uint)BlockId.SproutingGround, EarthConductivity, EarthHeatCapacity),
         new((uint)BlockId.Sand, EarthConductivity, EarthHeatCapacity),
         new((uint)BlockId.Gravel, EarthConductivity, EarthHeatCapacity),
         new((uint)BlockId.CaveMud, EarthConductivity, EarthHeatCapacity),

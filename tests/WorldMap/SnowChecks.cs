@@ -157,9 +157,11 @@ internal static class SnowChecks
             "drying mud fills faster than wet mud and frozen mud holds");
         IReadOnlyList<(uint Layer, uint GroundId)> layerBindings = GroundTrackPolicy.SoftLayerBindings();
         Check.That(layerBindings.Any(b => b.Layer == (uint)TerrainLayers.Layer(BlockId.Grass) && b.GroundId == GroundTrackPolicy.MudGroundId)
+            && layerBindings.Any(b => b.Layer == (uint)TerrainLayers.Layer(BlockId.SproutingGround) && b.GroundId == GroundTrackPolicy.MudGroundId)
+            && GroundTrackPolicy.IsMuddyBlock(BlockId.SproutingGround)
             && layerBindings.Any(b => b.Layer == (uint)TerrainLayers.AnyLayer(BlockId.TrodEarth) && b.GroundId == GroundTrackPolicy.MudGroundId)
             && layerBindings.All(b => b.Layer != (uint)TerrainLayers.Layer(BlockId.Stone) && b.Layer != (uint)TerrainLayers.Layer(BlockId.Paving)),
-            "soft surface layer bindings include soil and town earth and exclude bare stone and paving");
+            "soft surface layer bindings include soil, sprouting ground and town earth and exclude bare stone and paving");
         GroundSole paw = GroundTrackPolicy.PawSole();
         Check.That(paw.Across == 16 && paw.Along == 16 && paw.Relief.Span.ToArray().Any(float.IsFinite) && paw.Relief.Span.ToArray().Any(float.IsNaN),
             "paw sole relief has both pressing pads and empty background cells");

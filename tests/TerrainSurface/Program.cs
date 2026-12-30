@@ -175,6 +175,12 @@ Check.Section("independent blend controls", () =>
         && TerrainLayers.Layer(BlockId.Snow) == TerrainLayers.Layer(BlockId.Gravel)
         && TerrainLayers.Layer(BlockId.Water) == -1 && TerrainLayers.Layer(BlockId.Planks) == -1,
         "aliases preserve four visuals while leaving water and construction outside the blend");
+    Check.That(TerrainLayers.Layer(BlockId.SproutingGround) >= 0
+        && TerrainLayers.Layer(BlockId.SproutingGround) != TerrainLayers.Layer(BlockId.BurntGround)
+        && TerrainLayers.Layer(BlockId.SproutingGround) != TerrainLayers.Layer(BlockId.Grass)
+        && TerrainLayers.IsWalkingGround(BlockId.SproutingGround)
+        && TerrainLayers.AllNames.Length <= 32,
+        "SproutingGround owns a distinct walking terrain layer within the 32-layer Engine palette (#10400)");
 });
 
 // Generated props (#9664): authoring/tools/generators/stylise-mesh.py writes a prop mesh, which PropMesh reads into an

@@ -86,7 +86,7 @@ internal sealed class BallEffects(IEngineContext engine)
             ChipEditStrength: 0f),
 
         BlockId.Grass or BlockId.Dirt or BlockId.Sand or BlockId.Gravel or BlockId.Snow
-            or BlockId.DryGrass or BlockId.BurntGround or BlockId.CaveMud or BlockId.CaveSilt
+            or BlockId.DryGrass or BlockId.BurntGround or BlockId.SproutingGround or BlockId.CaveMud or BlockId.CaveSilt
             or BlockId.TrodEarth => new(
             BallImpactMaterial.Earth,
             new Color(0.49f, 0.39f, 0.27f, 1f),

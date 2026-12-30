@@ -36,6 +36,16 @@ internal static class WorldFireMatters
     private const float DefaultGreenGrassCreeps = 0.03f;
     private const float DefaultGreenGrassHolds = 1.4f;
 
+    // Sparse damp young shoots on regrowing burn scars (#10400): harder to ignite and weaker than full meadow,
+    // below self-sustaining spread so a sprouting scar slows wildfires while still scorching back to BurntGround
+    // under direct flame or a strong fire front.
+    private const float SproutingPowerShare = 0.45f;
+    private const float SproutingSeconds = 6f;
+    private const float DefaultSproutingSkin = 520f;
+    private const float DefaultSproutingSustains = 0.55f;
+    private const float DefaultSproutingCreeps = 0.01f;
+    private const float DefaultSproutingHolds = 1.6f;
+
     // Wandering-tuned still-air grass pace: lower Skin and higher Creeps so still-air meadow fires stay lively while wind still dominates.
     private const float WanderingDryGrassSkin = 55f;
     private const float WanderingDryGrassSeconds = 11f;
@@ -46,6 +56,11 @@ internal static class WorldFireMatters
     private const float WanderingGreenGrassSustains = 1.05f;
     private const float WanderingGreenGrassCreeps = 0.16f;
     private const float WanderingGreenGrassHolds = 1.2f;
+
+    private const float WanderingSproutingSkin = 280f;
+    private const float WanderingSproutingSustains = 0.65f;
+    private const float WanderingSproutingCreeps = 0.04f;
+    private const float WanderingSproutingHolds = 1.5f;
 
     // Standing tree trunk cores (TreeCore, 3 voxels tall): ignites from passing grass fire, burns vertically, clears to fell tree.
     private const float DefaultTreeIgnites = 310f;
@@ -99,6 +114,7 @@ internal static class WorldFireMatters
                 Remains = FireRemains.Slot,
                 RemainsSlot = (uint)BlockId.BurntGround,
             },
+            SproutingMatter(DefaultSproutingSkin, DefaultSproutingSustains, DefaultSproutingCreeps, DefaultSproutingHolds),
             FireMatters.Timber((uint)BlockId.TreeCore, CharredTimberSlot) with
             {
                 Ignites = DefaultTreeIgnites,
@@ -138,6 +154,7 @@ internal static class WorldFireMatters
                 Remains = FireRemains.Slot,
                 RemainsSlot = (uint)BlockId.BurntGround,
             },
+            SproutingMatter(WanderingSproutingSkin, WanderingSproutingSustains, WanderingSproutingCreeps, WanderingSproutingHolds),
             FireMatters.Timber((uint)BlockId.TreeCore, CharredTimberSlot) with
             {
                 Ignites = WanderingTreeIgnites,
@@ -176,7 +193,23 @@ internal static class WorldFireMatters
         ],
     };
 
-    internal static bool IsFlammableCover(BlockId block) => block is BlockId.Grass or BlockId.DryGrass;
+    private static FireMatter SproutingMatter(float skin, float sustains, float creeps, float holds)
+    {
+        FireMatter grass = FireMatters.Grass((uint)BlockId.SproutingGround);
+        return grass with
+        {
+            Skin = skin,
+            Power = grass.Power * SproutingPowerShare,
+            Seconds = SproutingSeconds,
+            Sustains = sustains,
+            Creeps = creeps,
+            Holds = holds,
+            Remains = FireRemains.Slot,
+            RemainsSlot = (uint)BlockId.BurntGround,
+        };
+    }
+
+    internal static bool IsFlammableCover(BlockId block) => block is BlockId.Grass or BlockId.DryGrass or BlockId.SproutingGround;
 }
 
 /// <summary>
@@ -236,8 +269,8 @@ internal readonly record struct FireWriteBackRule(BlockId Block, IReadOnlyList<B
 /// </summary>
 internal static class FireWriteBack
 {
-    private static readonly BlockId[] GrassOver = [BlockId.Grass, BlockId.DryGrass];
-    private static readonly BlockId[] GrassBeneath = [BlockId.Dirt];
+    private static readonly BlockId[] GrassOver = [BlockId.Grass, BlockId.DryGrass, BlockId.SproutingGround];
+    private static readonly BlockId[] GrassBeneath = [BlockId.Dirt, BlockId.SproutingGround];
     private static readonly BlockId[] TimberOver = [BlockId.Log, BlockId.Planks, BlockId.TreeCore];
     private static readonly BlockId[] GlassOver = [BlockId.Glass];
     private static readonly BlockId[] NoBeneath = [];

@@ -152,7 +152,7 @@ internal static class FarPalette
         BlockId.DryGrass => DryMeadowLayer,
         BlockId.TrodEarth => EarthLayer,
         BlockId.Paving => PavingLayer,
-        // A fire's scar is too small to read from afar (#10296): it weighs as the meadow it burnt.
+        // A fire's scar (burnt or sprouting, #10296/#10400) is too small to read from afar: it weighs as the meadow it burnt.
         _ => MeadowLayer,
     };
 

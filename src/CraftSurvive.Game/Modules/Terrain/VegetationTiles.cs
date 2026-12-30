@@ -60,6 +60,7 @@ internal sealed class VegetationTiles : IDisposable
     private readonly Func<TerrainOverlayState> overlay;
     private readonly VegetationField mid, far;
     private readonly VegetationStreamer midStreamer, farStreamer;
+    private readonly HashSet<uint> activeLayers = [];
     private (double X, double Y, double Z) focus;
 
     internal VegetationTiles(IEngineContext engine, TerrainRecipe recipe, SpatialSession session, Func<TerrainOverlayState> overlay,
@@ -81,6 +82,11 @@ internal sealed class VegetationTiles : IDisposable
     {
         foreach (TerrainScatter.Kind kind in kinds)
         {
+            if (kind.TileDensity <= 0 && !activeLayers.Contains(kind.Key))
+            {
+                continue;
+            }
+
             VegetationLayerRequest near = new VegetationLayerRequest(mid, kind.Key, kind.Mid.Look, kind.Mid.Material, kind.TileDensity, MidReach) with
             {
                 Grounds = kind.Ground.Aggregate(0UL, (mask, block) => mask | VegetationLayerRequest.Ground(BlockRegistry.Get(block).Slot)),
@@ -112,8 +118,13 @@ internal sealed class VegetationTiles : IDisposable
             });
             if (kind.TileDensity > 0)
             {
+                activeLayers.Add(kind.Key);
                 engine.Vegetation.SetLayerDetail(new VegetationLayerDetailRequest(far, kind.Key, ReadOnlyMemory<VegetationLod>.Empty, 0,
                     new VegetationThinningPoint[] { new(MidReach, 1f), new(reach, FarKeptShare) }, ThinnedMaximumScale));
+            }
+            else
+            {
+                activeLayers.Remove(kind.Key);
             }
         }
     }
