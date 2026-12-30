@@ -1005,6 +1005,255 @@ host.Call(engine =>
         Check(unstowedNamed == 1 && holdings.FollowedNameOfSlot(targetPackSlot) == NamedDispatch,
             "14.8 Unstowing from Sled restores followed dispatch into Pack with identity intact (#13247)");
         screen.Close();
+
+        // =========================================================================
+        // 15. #13247 R13247-2: Explicit unnamed vs named selection on Sled, Chest, and Counter in BOTH directions
+        // =========================================================================
+        {
+            // Cleanly ensure we have exactly 1 named dispatch and 1 ordinary MapCase (both unmarked, Mark.None) in Pack.
+            while (holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null))
+            {
+                int dropOrdinary = holdings.Held().First(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null).Slot;
+                inventory.Drop(dropOrdinary, 1, ItemCatalog.MapCase.Id);
+            }
+            inventory.Grant(ItemCatalog.MapCase.Id, 1);
+            Check(holdings.Held().Count(s => s.Item == ItemCatalog.MapCase) == 2
+                && holdings.Held().Count(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) == NamedDispatch) == 1
+                && holdings.Held().Count(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null) == 1,
+                "15.0 Pack holds exactly 1 named dispatch and 1 ordinary MapCase (same ownership mark) for R13247-2 checks");
+
+            int FindOpenLine(string expectedLabel)
+            {
+                IReadOnlyList<RustyWorlds.Handling.SearchLine?> places = screen.Search.Open.Places;
+                for (int i = 0; i < places.Count; i++)
+                {
+                    if (places[i] is RustyWorlds.Handling.SearchLine line && string.Equals(screen.Call(line), expectedLabel, StringComparison.Ordinal))
+                        return i;
+                }
+                return -1;
+            }
+
+            int FindOwnLine(string expectedLabel)
+            {
+                IReadOnlyList<RustyWorlds.Handling.SearchLine?> places = screen.Search.Mine.Places;
+                for (int i = 0; i < places.Count; i++)
+                {
+                    if (places[i] is RustyWorlds.Handling.SearchLine line && string.Equals(screen.Call(line), expectedLabel, StringComparison.Ordinal))
+                        return i;
+                }
+                return -1;
+            }
+
+            void MoveOwnLineToOpen(string label)
+            {
+                int place = FindOwnLine(label);
+                Check(place >= 0, $"Found pack line '{label}' at place {place}");
+                string key = screen.Search.Mine.Places[place]!.Value.Lot.Key;
+                screen.HandleInput([
+                    PackInput(new { act = "pick", own = true, place, key }),
+                    PackInput(new { act = "put", own = false, place = -1, key = (string?)null, carries = key, dragged = true }),
+                ]);
+            }
+
+            void TakeOpenLineToPack(string label, int destSlot = -1)
+            {
+                int place = FindOpenLine(label);
+                Check(place >= 0, $"Found open-side line '{label}' at place {place}");
+                string key = screen.Search.Open.Places[place]!.Value.Lot.Key;
+                if (destSlot >= 0)
+                {
+                    screen.HandleInput([
+                        PackInput(new { act = "pick", own = false, place, key }),
+                        PackInput(new { act = "put", own = true, place = destSlot, key = (string?)null, carries = key, dragged = true }),
+                    ]);
+                }
+                else
+                {
+                    screen.HandleInput([
+                        PackInput(new { act = "choose", own = false, place, key }),
+                    ]);
+                    string? useErr = screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+                    Check(useErr is null, $"Using open-side line '{label}' succeeded (refusal={useErr ?? "none"})");
+                }
+            }
+
+            // --- 15A. SLED: Pack -> Sled (dispatch FIRST, ordinary SECOND) and Sled -> Pack per displayed line ---
+            Check(screen.OpenSled() is null, "15A.1 Open Sled beside Pack");
+            MoveOwnLineToOpen(NamedDispatch);
+            Check(!holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.CarriesFollowed(NamedDispatch, includeSled: true)
+                && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
+                "15A.2 Moving named line Pack->Sled moved ONLY the dispatch first and left ordinary MapCase in Pack");
+
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            Check(!holdings.Held().Any(s => s.Item == ItemCatalog.MapCase) && holdings.OnSled(ItemCatalog.MapCase) == 2,
+                "15A.3 Moving ordinary line Pack->Sled stowed ordinary MapCase second (both copies now on Sled)");
+
+            // Both displayed lines must appear distinctly on Sled, and choosing the ordinary line MUST NOT take the dispatch!
+            Check(FindOpenLine(NamedDispatch) >= 0 && FindOpenLine(ItemCatalog.MapCase.Name) >= 0,
+                "15A.4 Sled displays both 'Reckoning House sealed dispatch' and 'Surveyor's Map Case'");
+            TakeOpenLineToPack(ItemCatalog.MapCase.Name);
+            Check(!holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.CarriesFollowed(NamedDispatch, includeSled: true)
+                && holdings.Held().Count(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null) == 1,
+                "15A.5 Choosing ordinary line on Sled (via use) took ONLY ordinary MapCase and left dispatch on Sled");
+
+            // Also verify dragging ordinary line to a specific empty pack slot takes ONLY ordinary (never dispatch).
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            int sledEmptySlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+            TakeOpenLineToPack(ItemCatalog.MapCase.Name, sledEmptySlot);
+            Check(holdings.Held().Any(s => s.Slot == sledEmptySlot && s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null)
+                && !holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.CarriesFollowed(NamedDispatch, includeSled: true),
+                "15A.6 Dragging ordinary line from Sled to specific pack slot moved ONLY ordinary MapCase");
+
+            // Explicit UnnamedOnly refuses when ONLY the dispatch remains on sled; Named(dispatch) takes the dispatch!
+            inventory.TransferFromSledToSlot(ItemCatalog.MapCase, 1, -1, out int refusalMoved, followedSelection: FollowedSelection.UnnamedOnly);
+            Check(refusalMoved == 0 && holdings.CarriesFollowed(NamedDispatch, includeSled: true),
+                "15A.7 Explicit UnnamedOnly refuses when only the dispatch remains on Sled");
+
+            // Now with both copies back on Sled (dispatch first, ordinary second), choose the NAMED line -> moves ONLY dispatch!
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            TakeOpenLineToPack(NamedDispatch);
+            Check(holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && !holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null)
+                && holdings.OnSled(ItemCatalog.MapCase) == 1,
+                "15A.8 Choosing named line on Sled moved ONLY dispatch and left ordinary MapCase on Sled");
+
+            // Explicit Named(dispatch) refuses when ONLY ordinary MapCase remains on Sled.
+            inventory.TransferFromSledToSlot(ItemCatalog.MapCase, 1, -1, out int namedRefusalMoved, followedSelection: FollowedSelection.Named(NamedDispatch));
+            Check(namedRefusalMoved == 0 && holdings.OnSled(ItemCatalog.MapCase) == 1,
+                "15A.9 Explicit Named refuses when only ordinary MapCase remains on Sled");
+
+            // Unrestricted bulk request (TakeAll / FollowedSelection.Any) takes BOTH copies!
+            MoveOwnLineToOpen(NamedDispatch);
+            Check(holdings.OnSled(ItemCatalog.MapCase) == 2, "15A.10 Both copies back on Sled for bulk TakeAll check");
+            inventory.TransferFromSledToSlot(ItemCatalog.MapCase, 2, -1, out int bulkSledMoved, followedSelection: FollowedSelection.Any);
+            Check(bulkSledMoved == 2 && holdings.OnSled(ItemCatalog.MapCase) == 0
+                && holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
+                "15A.11 Unrestricted bulk sled transfer (FollowedSelection.Any) takes both ordinary and named copies");
+            screen.CloseOpenSide();
+
+            // --- 15B. PLACED CHEST: Pack -> Chest (dispatch FIRST, ordinary SECOND) and Chest -> Pack per displayed line ---
+            TerrainVoxelAddress r2ChestCell = new(
+                (int)Math.Floor(player.WorldFeetPosition.X) + 1,
+                (int)Math.Floor(player.WorldFeetPosition.Y),
+                (int)Math.Floor(player.WorldFeetPosition.Z));
+            chestEntities.Place(BlockEntityKind.Container, r2ChestCell);
+            worldThings.SyncBuiltStructures(null, chestEntities);
+            string r2ChestId = WorldThingsModule.PlacedContainerId(r2ChestCell);
+            Check(screen.OpenWorldContainer(r2ChestId) is null, $"15B.1 Open placed chest beside Pack (lastSaid={screen.LastSaid})");
+
+            MoveOwnLineToOpen(NamedDispatch);
+            Check(!holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
+                "15B.2 Moving named line Pack->Chest stashed ONLY dispatch first");
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            Check(!holdings.Held().Any(s => s.Item == ItemCatalog.MapCase),
+                "15B.3 Moving ordinary line Pack->Chest stashed ordinary MapCase second");
+
+            Check(FindOpenLine(NamedDispatch) >= 0 && FindOpenLine(ItemCatalog.MapCase.Name) >= 0,
+                "15B.4 Chest displays both 'Reckoning House sealed dispatch' and 'Surveyor's Map Case'");
+            TakeOpenLineToPack(ItemCatalog.MapCase.Name);
+            Check(!holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.Held().Count(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null) == 1
+                && worldThings.SnapshotFollowedContainerItems(r2ChestId).Any(f => f.Name == NamedDispatch),
+                "15B.5 Choosing ordinary line in Chest (via use) took ONLY ordinary MapCase and left dispatch in Chest");
+
+            // Dragging ordinary line from Chest to a specific empty pack slot also leaves dispatch in Chest!
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            int chestEmptySlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+            TakeOpenLineToPack(ItemCatalog.MapCase.Name, chestEmptySlot);
+            Check(holdings.Held().Any(s => s.Slot == chestEmptySlot && s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null)
+                && !holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && worldThings.SnapshotFollowedContainerItems(r2ChestId).Any(f => f.Name == NamedDispatch),
+                "15B.6 Dragging ordinary line from Chest to specific pack slot moved ONLY ordinary MapCase");
+
+            Check(worldThings.TransferFromContainer(r2ChestId, ItemCatalog.MapCase, 1, -1, followedSelection: FollowedSelection.UnnamedOnly).Moved == 0,
+                "15B.7 Explicit UnnamedOnly refuses when only dispatch remains in Chest");
+
+            // Choosing named line moves ONLY dispatch and leaves ordinary MapCase in Chest!
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            TakeOpenLineToPack(NamedDispatch);
+            Check(holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && !holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null)
+                && worldThings.TryGetContainerInfo(r2ChestId, out var r2ChestInfo) && r2ChestInfo.Items.Any(i => i.Item == ItemCatalog.MapCase && i.Count == 1),
+                "15B.8 Choosing named line in Chest moved ONLY dispatch and left ordinary MapCase in Chest");
+
+            Check(worldThings.TransferFromContainer(r2ChestId, ItemCatalog.MapCase, 1, -1, followedSelection: FollowedSelection.Named(NamedDispatch)).Moved == 0,
+                "15B.9 Explicit Named refuses when only ordinary MapCase remains in Chest");
+
+            // Unrestricted bulk request takes BOTH from Chest!
+            MoveOwnLineToOpen(NamedDispatch);
+            (int bulkChestMoved, _) = worldThings.TransferFromContainer(r2ChestId, ItemCatalog.MapCase, 2, -1, followedSelection: FollowedSelection.Any);
+            Check(bulkChestMoved == 2 && holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
+                "15B.10 Unrestricted bulk chest transfer (FollowedSelection.Any) takes both ordinary and named copies");
+            screen.CloseOpenSide();
+
+            // --- 15C. SHOP COUNTER: Pack -> Counter (dispatch FIRST, ordinary SECOND) and Counter -> Pack per displayed line ---
+            trade.SetPurseCoins(crowns: 5UL, silvers: 0UL, coppers: 0UL);
+            Check(screen.OpenShop(portSite, TradeCatalog.GoodsService) is null, "15C.1 Open Goods counter beside Pack");
+
+            // Clear any pre-existing ordinary MapCases on the counter so our 2 sold items are the exact copies under test.
+            while (trade.Buy(portSite, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, followedSelection: FollowedSelection.UnnamedOnly).Succeeded)
+            {
+                int extraOrd = holdings.Held().First(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null).Slot;
+                inventory.Drop(extraOrd, 1, ItemCatalog.MapCase.Id);
+            }
+            if (!holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null))
+                inventory.Grant(ItemCatalog.MapCase.Id, 1);
+            screen.Update();
+
+            MoveOwnLineToOpen(NamedDispatch);
+            Check(!holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && trade.SnapshotFollowedShelfItems(portSite, TradeCatalog.GoodsService).Any(f => f.Name == NamedDispatch)
+                && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
+                "15C.2 Selling named line Pack->Counter sold ONLY dispatch first");
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            Check(!holdings.Held().Any(s => s.Item == ItemCatalog.MapCase),
+                "15C.3 Selling ordinary line Pack->Counter sold ordinary MapCase second");
+
+            Check(FindOpenLine(NamedDispatch) >= 0 && FindOpenLine(ItemCatalog.MapCase.Name) >= 0,
+                "15C.4 Shop counter displays both 'Reckoning House sealed dispatch' and 'Surveyor's Map Case'");
+            TakeOpenLineToPack(ItemCatalog.MapCase.Name);
+            Check(!holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.Held().Count(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null) == 1
+                && trade.SnapshotFollowedShelfItems(portSite, TradeCatalog.GoodsService).Any(f => f.Name == NamedDispatch),
+                "15C.5 Buying ordinary line on Counter (via use) bought ONLY ordinary MapCase and left dispatch on Counter");
+
+            // Dragging ordinary line from Counter to a specific pack slot also leaves dispatch on Counter!
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            int shopEmptySlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
+            TakeOpenLineToPack(ItemCatalog.MapCase.Name, shopEmptySlot);
+            Check(holdings.Held().Any(s => s.Slot == shopEmptySlot && s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null)
+                && !holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && trade.SnapshotFollowedShelfItems(portSite, TradeCatalog.GoodsService).Any(f => f.Name == NamedDispatch),
+                "15C.6 Dragging ordinary line from Counter to specific pack slot bought ONLY ordinary MapCase");
+
+            Check(!trade.Buy(portSite, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, followedSelection: FollowedSelection.UnnamedOnly).Succeeded,
+                "15C.7 Explicit UnnamedOnly Buy refuses when only dispatch remains on Counter");
+
+            // Buying named line moves ONLY dispatch and leaves ordinary MapCase on Counter!
+            MoveOwnLineToOpen(ItemCatalog.MapCase.Name);
+            TakeOpenLineToPack(NamedDispatch);
+            Check(holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && !holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null)
+                && !trade.SnapshotFollowedShelfItems(portSite, TradeCatalog.GoodsService).Any(f => f.Name == NamedDispatch),
+                "15C.8 Buying named line on Counter bought ONLY dispatch and left ordinary MapCase on Counter");
+
+            Check(!trade.Buy(portSite, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, followedSelection: FollowedSelection.Named(NamedDispatch)).Succeeded,
+                "15C.9 Explicit Named Buy refuses when only ordinary MapCase remains on Counter");
+
+            // Unrestricted bulk Buy (FollowedSelection.Any) buys BOTH copies!
+            MoveOwnLineToOpen(NamedDispatch);
+            TradeOutcome bulkBuy = trade.Buy(portSite, TradeCatalog.GoodsService, ItemCatalog.MapCase, 2, followedSelection: FollowedSelection.Any);
+            Check(bulkBuy.Succeeded && holdings.CarriesFollowed(NamedDispatch, includeSled: false)
+                && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
+                $"15C.10 Unrestricted bulk Buy (FollowedSelection.Any) buys both ordinary and named copies ({bulkBuy.Message})");
+            screen.Close();
+        }
     }
     finally
     {

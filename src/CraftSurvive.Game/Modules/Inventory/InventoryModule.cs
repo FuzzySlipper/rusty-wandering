@@ -652,8 +652,9 @@ internal sealed class InventoryModule : IProductModule
 
     /// <summary>
     /// Moves up to <paramref name="count"/> from a specific pack slot onto the sled (#13110), saving atomically.
+    /// When <paramref name="followedSelection"/> is supplied, verifies the source slot matches the selected named or unnamed lot (#13247 R13247-2).
     /// </summary>
-    internal string TransferSlotToSled(int fromSlot, CatalogItem item, int count, out int moved)
+    internal string TransferSlotToSled(int fromSlot, CatalogItem item, int count, out int moved, FollowedSelection? followedSelection = null)
     {
         moved = 0;
         if (!InventorySlots.IsSlot(fromSlot) || count <= 0)
@@ -661,6 +662,10 @@ internal sealed class InventoryModule : IProductModule
 
         SlotContents? source = Held().FirstOrDefault(c => c.Slot == fromSlot && c.Item == item) is { Count: > 0 } found ? found : null;
         if (source is not SlotContents existing)
+            return "It isn't there any more.";
+
+        FollowedSelection effective = followedSelection ?? FollowedSelection.Any;
+        if (!effective.IsAny && !effective.Matches(holdings.FollowedNameOfSlot(fromSlot)))
             return "It isn't there any more.";
 
         int room = Math.Max(0, ItemCatalog.SledLimit - holdings.SledLoad);
@@ -694,32 +699,67 @@ internal sealed class InventoryModule : IProductModule
 
     /// <summary>
     /// Moves up to <paramref name="count"/> from the sled into <paramref name="targetSlot"/> (or auto-fills when -1, #13110),
-    /// preserving ownership marks and refusing mixed-owner merges (#13113 R13113-2).
+    /// preserving ownership marks, refusing mixed-owner merges (#13113 R13113-2), and respecting explicit named/unnamed lot selection (#13247 R13247-2).
     /// </summary>
-    internal string TransferFromSledToSlot(CatalogItem item, int count, int targetSlot, out int moved, Mark? preferredMark = null, string? preferredFollowedName = null)
+    internal string TransferFromSledToSlot(
+        CatalogItem item,
+        int count,
+        int targetSlot,
+        out int moved,
+        Mark? preferredMark = null,
+        string? preferredFollowedName = null,
+        FollowedSelection? followedSelection = null)
     {
         moved = 0;
         if (count <= 0)
             return "Choose something to take.";
 
-        int available = holdings.OnSled(item);
-        int wanted = Math.Min(count, available);
-        if (wanted <= 0)
-            return "It isn't there any more.";
-
-        ulong carryRoom = holdings.PackLoad >= ItemCatalog.CarryLimit ? 0UL : (ItemCatalog.CarryLimit - holdings.PackLoad) / Math.Max(1UL, item.CarryCost);
-        int byWeight = (int)Math.Min((ulong)wanted, carryRoom);
-        if (byWeight <= 0)
-            return "The pack is full.";
-
+        FollowedSelection effective = FollowedSelection.Resolve(followedSelection, preferredFollowedName);
         Cause takeCause = new(Became.Taken, holdings.Provenance.PlayerActor);
-        if (!string.IsNullOrEmpty(preferredFollowedName))
+        InventoryView sledView = holdings.Store.View(holdings.Sled.Owner);
+
+        if (effective.FollowedName is string exactName)
         {
-            InventoryStack? followedStack = holdings.Store.View(holdings.Sled.Owner).Stacks
-                .FirstOrDefault(s => s.Definition == item.DefinitionId && s.Quantity > 0
-                    && string.Equals(holdings.Histories.NameOf(new StackPlace(holdings.Sled.Owner, s.Id)), preferredFollowedName, StringComparison.Ordinal));
+            InventoryStack? followedStack = null;
+            foreach (InventoryStack candidate in sledView.Stacks)
+            {
+                if (candidate.Definition == item.DefinitionId && candidate.Quantity > 0
+                    && string.Equals(holdings.Histories.NameOf(new StackPlace(holdings.Sled.Owner, candidate.Id)), exactName, StringComparison.Ordinal))
+                {
+                    followedStack = candidate;
+                    break;
+                }
+            }
+
+            UniqueInventoryItem? followedUnique = null;
+            if (followedStack is null)
+            {
+                foreach (UniqueInventoryItem candidate in sledView.UniqueItems)
+                {
+                    if (ItemCatalog.Of(candidate.Definition) == item
+                        && string.Equals(holdings.Histories.NameOf(candidate.Entity), exactName, StringComparison.Ordinal))
+                    {
+                        followedUnique = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (followedStack is null && followedUnique is null)
+                return "It isn't there any more.";
+
+            if (holdings.PackLoad + item.CarryCost > ItemCatalog.CarryLimit)
+                return "The pack is full.";
+
             if (followedStack is InventoryStack { Quantity: > 0 } exact)
             {
+                if (InventorySlots.IsSlot(targetSlot))
+                {
+                    SlotContents? existingAtTarget = Held().FirstOrDefault(c => c.Slot == targetSlot) is { Count: > 0 } occ ? occ : null;
+                    if (existingAtTarget is not null)
+                        return existingAtTarget.Value.Item == item ? "Named items cannot be stacked together." : "Something else lies there.";
+                }
+
                 Container dest = InventorySlots.IsSlot(targetSlot) ? holdings.Pack : holdings.PackFor(ReservedHotbarSlots?.Invoke());
                 InventoryStackId? onto = InventorySlots.IsSlot(targetSlot) ? InventorySlots.Stack(targetSlot) : null;
                 string? exactFailed = holdings.Change(edit =>
@@ -728,20 +768,48 @@ internal sealed class InventoryModule : IProductModule
                     return move.Moved == 1UL ? null : "The pack is full.";
                 }, takeCause);
                 if (exactFailed is not null) return exactFailed;
-                moved = 1;
-                last = $"took 1 {item.Id}";
-                Publish();
-                SaveNow();
-                return $"Took {preferredFollowedName} from the sled.";
             }
+            else if (followedUnique is UniqueInventoryItem exactUnique)
+            {
+                Container dest = InventorySlots.IsSlot(targetSlot) ? holdings.Pack : holdings.PackFor(ReservedHotbarSlots?.Invoke());
+                string? exactFailed = holdings.Change(edit =>
+                {
+                    ContainerMove move = edit.MoveUnique(holdings.Sled, dest, exactUnique.Entity, WhenFull.RefuseAll);
+                    return move.Moved == 1UL ? null : "The pack is full.";
+                }, takeCause);
+                if (exactFailed is not null) return exactFailed;
+            }
+
+            moved = 1;
+            last = $"took 1 {item.Id}";
+            Publish();
+            SaveNow();
+            return $"Took {exactName} from the sled.";
         }
 
-        List<(InventoryStack Stack, Mark Mark)> sledStacks =
+        List<(InventoryStack Stack, Mark Mark, string? FollowedName)> sledStacks =
         [
-            .. holdings.Store.View(holdings.Sled.Owner).Stacks
+            .. sledView.Stacks
                 .Where(s => s.Definition == item.DefinitionId && s.Quantity > 0)
-                .Select(s => (s, holdings.Marks.Of(new StackPlace(holdings.Sled.Owner, s.Id)))),
+                .Select(s =>
+                {
+                    StackPlace place = new(holdings.Sled.Owner, s.Id);
+                    return (s, holdings.Marks.Of(place), holdings.Histories.NameOf(place));
+                })
+                .Where(entry => effective.Matches(entry.Item3)),
         ];
+
+        int available = effective.IsUnnamedOnly
+            ? sledStacks.Sum(s => (int)s.Stack.Quantity)
+            : holdings.OnSled(item);
+        int wanted = Math.Min(count, available);
+        if (wanted <= 0)
+            return "It isn't there any more.";
+
+        ulong carryRoom = holdings.PackLoad >= ItemCatalog.CarryLimit ? 0UL : (ItemCatalog.CarryLimit - holdings.PackLoad) / Math.Max(1UL, item.CarryCost);
+        int byWeight = (int)Math.Min((ulong)wanted, carryRoom);
+        if (byWeight <= 0)
+            return "The pack is full.";
 
         if (InventorySlots.IsSlot(targetSlot))
         {
@@ -752,32 +820,48 @@ internal sealed class InventoryModule : IProductModule
             if (slotRoom <= 0)
                 return existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.";
 
+            List<(InventoryStack Stack, Mark Mark, string? FollowedName)> slotCandidates = existing is not null
+                ? [.. sledStacks.Where(s => s.FollowedName is null)]
+                : sledStacks;
+
             Mark chosenMark;
             if (existing is not null)
             {
                 if (holdings.IsFollowedSlot(targetSlot))
                     return "Named items cannot be stacked together.";
+                if (slotCandidates.Count == 0)
+                    return "Named items cannot be stacked together.";
                 Mark targetMark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(targetSlot)));
                 if (preferredMark is Mark pref && !Equals(pref, targetMark))
                     return "Goods with different owners cannot be stacked together.";
-                if (!sledStacks.Any(s => Equals(s.Mark, targetMark)))
+                if (!slotCandidates.Any(s => Equals(s.Mark, targetMark)))
                     return "Goods with different owners cannot be stacked together.";
                 chosenMark = targetMark;
             }
-            else if (preferredMark is Mark pref && sledStacks.Any(s => Equals(s.Mark, pref)))
+            else if (preferredMark is Mark pref && slotCandidates.Any(s => Equals(s.Mark, pref)))
             {
                 chosenMark = pref;
             }
-            else if (sledStacks.Count > 0)
+            else if (preferredMark is Mark && effective.IsUnnamedOnly)
             {
-                chosenMark = sledStacks[0].Mark;
+                return "It isn't there any more.";
+            }
+            else if (slotCandidates.Count > 0)
+            {
+                chosenMark = slotCandidates[0].Mark;
             }
             else
             {
                 return "It isn't there any more.";
             }
 
-            List<InventoryStack> matching = [.. sledStacks.Where(s => Equals(s.Mark, chosenMark)).Select(s => s.Stack)];
+            List<InventoryStack> matching =
+            [
+                .. slotCandidates
+                    .Where(s => Equals(s.Mark, chosenMark))
+                    .OrderBy(s => s.FollowedName is not null)
+                    .Select(s => s.Stack),
+            ];
             int matchingTotal = matching.Sum(s => (int)s.Quantity);
             int amount = Math.Min(Math.Min(byWeight, slotRoom), matchingTotal);
             if (amount <= 0)
@@ -801,9 +885,14 @@ internal sealed class InventoryModule : IProductModule
 
             moved = amount;
         }
-        else if (preferredMark is Mark pref && sledStacks.Any(s => Equals(s.Mark, pref)))
+        else if (effective.IsUnnamedOnly || (preferredMark is Mark prefCheck && sledStacks.Any(s => Equals(s.Mark, prefCheck))))
         {
-            List<InventoryStack> matching = [.. sledStacks.Where(s => Equals(s.Mark, pref)).Select(s => s.Stack)];
+            List<InventoryStack> matching = preferredMark is Mark pref
+                ? [.. sledStacks.Where(s => Equals(s.Mark, pref)).Select(s => s.Stack)]
+                : [.. sledStacks.Select(s => s.Stack)];
+            if (matching.Count == 0)
+                return "It isn't there any more.";
+
             Container dest = holdings.PackFor(ReservedHotbarSlots?.Invoke());
             int totalMoved = 0;
             holdings.Change(edit =>

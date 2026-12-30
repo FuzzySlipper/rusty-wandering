@@ -1249,6 +1249,146 @@ Check.Section("Container radial reaches Take sub-ring, transfers exact Number…
     finally { Directory.Delete(dir, true); }
 });
 
+// 11. #13247 R13247-3: Destroying a container (dungeon exit, BreakContainer, or broken placed chest) immediately reaches dispatch-lost without manual NotifyItemMoved!
+Check.Section("Container destruction (dungeon exit, BreakContainer, stale placed chest) reaches dispatch-lost immediately without manual NotifyItemMoved (#13247 R13247-3)", () =>
+{
+    string dir = TempFolder("quest-container-loss");
+    try
+    {
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
+        host.Call(engine =>
+        {
+            using ProductStore store = new(engine);
+            using ProductUiPublisher ui = new(engine);
+            using SpatialSession overworldSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            using SpatialSession dungeonSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(engine, overworldSession);
+            VoxelMaterialRules.Apply(engine, dungeonSession);
+            SetBoxVoxels(engine, overworldSession, -2, 12, -1, -1, -2, 12, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(engine, dungeonSession, -2, 12, -1, -1, -2, 12, TerrainConstants.StoneMaterial);
+
+            bool inDungeon = false;
+            double worldSeconds = CraftSurvive.Game.Modules.Sky.WorldClock.Start.Seconds;
+            WorldFrame frame = new();
+            Holdings holdings = new(engine, store, identity);
+            holdings.Start();
+            WorldBarriers barriers = new(engine.Spatial, () => inDungeon ? dungeonSession : overworldSession, () => overworldSession);
+            int mutationCallbacks = 0;
+            using WorldThingsModule worldThings = new(
+                engine,
+                store,
+                identity,
+                holdings,
+                barriers,
+                frame,
+                (_, _) => 0d,
+                () => inDungeon,
+                onInventoryMutated: () => mutationCallbacks++);
+            worldThings.Start();
+
+            using CraftSurvive.Game.Modules.Quests.QuestsModule quests = new(engine, store, identity, holdings, () => worldSeconds, ui);
+            quests.Start();
+            RustyWorlds.Developing.QuestsDebugModule qDebug = new(
+                () => quests.Quests,
+                () => quests.Clock,
+                CraftSurvive.Game.Modules.Quests.QuestsModule.FormatWorldTime,
+                new RustyWorlds.Developing.Meddling());
+
+            // Path A: Drop accepted dispatch inside a dungeon (separate space) and leave -> ClearSeparateSpaceThings ends ask immediately!
+            Check.That(qDebug.Make("silent", CraftSurvive.Game.Modules.Quests.SilentSignalPost.WordReachesYou).Succeeded
+                && qDebug.Make("silent", CraftSurvive.Game.Modules.Quests.SilentSignalPost.Accepted).Succeeded,
+                "accepted ask before dungeon drop");
+            RustyWorlds.Questing.Quest dungeonQuest = quests.Quests.All.Single();
+            string dungeonDispatch = quests.AskOf(dungeonQuest.Name)!.DispatchName;
+            int dungeonSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == dungeonDispatch).Slot;
+
+            inDungeon = true;
+            string sepBagId = worldThings.DropFromPackSlot(new Vector3(1f, 0f, 1f), 0f, -Vector3.UnitZ, dungeonSlot, ItemCatalog.MapCase, 1);
+            Check.That(!string.IsNullOrEmpty(sepBagId), "dropped accepted dispatch into ephemeral dungeon bag");
+            Check.That(dungeonQuest.IsOpen && dungeonQuest.End is null, "ask remains open while inside dungeon");
+
+            int callbacksBeforeExit = mutationCallbacks;
+            worldThings.ClearSeparateSpaceThings();
+            inDungeon = false;
+            Check.That(mutationCallbacks > callbacksBeforeExit,
+                "ClearSeparateSpaceThings raises inventory callback on non-empty dungeon bag destruction");
+            Check.Equal(CraftSurvive.Game.Modules.Quests.SilentSignalPost.EndDispatchLost, dungeonQuest.End,
+                "dungeon exit reaches dispatch-lost immediately without manual NotifyItemMoved");
+            Check.That(holdings.Histories.Of(dungeonDispatch) is { IsOver: true, Last.What: RustyWorlds.Containers.Became.GoneWithItsPlace },
+                "dungeon cleanup ends dispatch history with GoneWithItsPlace");
+            Check.That(quests.JournalNotesSnapshot().Single().Settled
+                && !quests.JournalNotesSnapshot().Single().Body.Contains("Carrying", StringComparison.Ordinal),
+                "journal note settles immediately on dungeon exit");
+
+            // Advancing past deadline later must keep dispatch-lost as the settled end.
+            worldSeconds = quests.AskOf(dungeonQuest.Name)!.DeadlineSeconds + 600d;
+            quests.SyncClockJump(worldSeconds);
+            Check.Equal(CraftSurvive.Game.Modules.Quests.SilentSignalPost.EndDispatchLost, dungeonQuest.End,
+                "almanac deadline never overwrites dispatch-lost");
+
+            // Path B: Stash accepted dispatch in a placed chest and break the chest via BreakContainer -> immediate dispatch-lost!
+            holdings.Provenance.ClearHistories();
+            quests.Restart();
+            Check.That(qDebug.Make("silent", CraftSurvive.Game.Modules.Quests.SilentSignalPost.WordReachesYou).Succeeded
+                && qDebug.Make("silent", CraftSurvive.Game.Modules.Quests.SilentSignalPost.Accepted).Succeeded,
+                "accepted ask before BreakContainer check");
+            RustyWorlds.Questing.Quest breakQuest = quests.Quests.All.Single();
+            string breakDispatch = quests.AskOf(breakQuest.Name)!.DispatchName;
+            int breakSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == breakDispatch).Slot;
+
+            BlockEntityIndex chestBlocks = new();
+            CraftSurvive.Game.Modules.Terrain.VoxelAddress chestCell = new(4, 0, 4);
+            chestBlocks.Place(BlockEntityKind.Container, chestCell, 0);
+            worldThings.SyncBuiltStructures(new BuildPieceSet(), chestBlocks);
+            string chestId = WorldThingsModule.PlacedContainerId(chestCell);
+            Check.Equal(1, worldThings.TransferToContainer(chestId, breakSlot, ItemCatalog.MapCase, 1).Moved,
+                "stashed dispatch in placed chest");
+            Check.That(breakQuest.IsOpen, "ask remains open while dispatch sits in placed chest");
+
+            int callbacksBeforeBreak = mutationCallbacks;
+            Check.That(worldThings.BreakContainer(chestId), "BreakContainer destroys chest holding dispatch");
+            chestBlocks.Break(chestCell);
+            Check.That(mutationCallbacks > callbacksBeforeBreak,
+                "BreakContainer raises inventory callback on non-empty chest destruction");
+            Check.Equal(CraftSurvive.Game.Modules.Quests.SilentSignalPost.EndDispatchLost, breakQuest.End,
+                "BreakContainer reaches dispatch-lost immediately without manual NotifyItemMoved");
+            Check.That(holdings.Histories.Of(breakDispatch) is { IsOver: true, Last.What: RustyWorlds.Containers.Became.BrokenToPieces },
+                "breaking chest ends dispatch history with BrokenToPieces");
+            Check.That(quests.JournalNotesSnapshot().Single().Settled,
+                "journal note settles immediately on BreakContainer");
+
+            // Path C: Stale placed chest removed via SyncBuiltStructures (block mined/blasted) -> immediate dispatch-lost!
+            holdings.Provenance.ClearHistories();
+            quests.Restart();
+            Check.That(qDebug.Make("silent", CraftSurvive.Game.Modules.Quests.SilentSignalPost.WordReachesYou).Succeeded
+                && qDebug.Make("silent", CraftSurvive.Game.Modules.Quests.SilentSignalPost.Accepted).Succeeded,
+                "accepted ask before SyncBuiltStructures chest-removal check");
+            RustyWorlds.Questing.Quest minedQuest = quests.Quests.All.Single();
+            string minedDispatch = quests.AskOf(minedQuest.Name)!.DispatchName;
+            int minedSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == minedDispatch).Slot;
+
+            CraftSurvive.Game.Modules.Terrain.VoxelAddress chestCell2 = new(7, 0, 7);
+            chestBlocks.Place(BlockEntityKind.Container, chestCell2, 0);
+            worldThings.SyncBuiltStructures(new BuildPieceSet(), chestBlocks);
+            string chestId2 = WorldThingsModule.PlacedContainerId(chestCell2);
+            Check.Equal(1, worldThings.TransferToContainer(chestId2, minedSlot, ItemCatalog.MapCase, 1).Moved,
+                "stashed dispatch in second placed chest");
+            Check.That(minedQuest.IsOpen, "ask remains open while dispatch sits in second placed chest");
+
+            int callbacksBeforeMined = mutationCallbacks;
+            Check.That(chestBlocks.Break(chestCell2), "broke second placed chest block entity");
+            worldThings.SyncBuiltStructures(new BuildPieceSet(), chestBlocks);
+            Check.That(mutationCallbacks > callbacksBeforeMined,
+                "RemoveStalePlacedContainers raises inventory callback on chest removal");
+            Check.Equal(CraftSurvive.Game.Modules.Quests.SilentSignalPost.EndDispatchLost, minedQuest.End,
+                "SyncBuiltStructures chest removal reaches dispatch-lost immediately without manual NotifyItemMoved");
+            Check.That(quests.JournalNotesSnapshot().Single().Settled,
+                "journal note settles immediately when placed chest is mined/blasted");
+        });
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
 return Check.Finish("Things");
 
 sealed class TestSessionSpace(SpatialSession session) : CreatureSpace

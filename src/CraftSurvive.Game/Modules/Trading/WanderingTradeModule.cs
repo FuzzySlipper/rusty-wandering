@@ -316,7 +316,8 @@ internal sealed class WanderingTradeModule :
 
     /// <summary>
     /// Buys <paramref name="count"/> of <paramref name="item"/> from <paramref name="site"/>'s <paramref name="service"/>
-    /// counter in one atomic <see cref="Deal"/> (goods move shelf → pack, coins &amp; change move purse ↔ till).
+    /// counter in one atomic <see cref="Deal"/> (goods move shelf → pack, coins &amp; change move purse ↔ till),
+    /// respecting explicit named/unnamed lot selection (#13247 R13247-2).
     /// </summary>
     internal TradeOutcome Buy(
         TownSite site,
@@ -325,7 +326,8 @@ internal sealed class WanderingTradeModule :
         int count,
         int targetPackSlot = -1,
         Func<bool>? keeperAtCounter = null,
-        string? preferredFollowedName = null)
+        string? preferredFollowedName = null,
+        FollowedSelection? followedSelection = null)
     {
         EnsureStarted();
         if (!TradeCatalog.IsShopService(service))
@@ -339,12 +341,77 @@ internal sealed class WanderingTradeModule :
         if (keeperAtCounter is not null && !keeperAtCounter())
             return new TradeOutcome(false, "Nobody is at the counter just now.");
 
-        int available = ShelfItemCount(shop, item);
-        if (available < count)
+        FollowedSelection effective = FollowedSelection.Resolve(followedSelection, preferredFollowedName);
+        List<Goes> goodsMoves = [];
+
+        if (effective.FollowedName is string exactName)
         {
-            return new TradeOutcome(false, available == 0
-                ? $"The counter has no {item.Name.ToLowerInvariant()} left."
-                : $"The counter only has {available} {item.Name.ToLowerInvariant()}.");
+            if (count != 1 || !TryFindFollowedShelfLot(shop, item, exactName, out Lot followedLot))
+                return new TradeOutcome(false, $"The counter doesn't have {exactName}.");
+            Portion portion = InventorySlots.IsSlot(targetPackSlot)
+                ? new Portion(followedLot, 1UL) { Onto = targetPackSlot }
+                : new Portion(followedLot, 1UL);
+            goodsMoves.Add(new Goes(shop.ShelfThingId, playerActor, portion)
+            {
+                Ends = true,
+                Cause = new Cause("bought", playerActor, shop.PlaceName),
+                WhenShort = $"The counter doesn't have {exactName}.",
+            });
+        }
+        else if (effective.IsUnnamedOnly)
+        {
+            List<(Lot Lot, ulong Take)> selectedLots = CollectShelfLots(shop, item, (ulong)count, FollowedSelection.UnnamedOnly, out int availableUnnamed);
+            if (availableUnnamed < count)
+            {
+                return new TradeOutcome(false, availableUnnamed == 0
+                    ? $"The counter has no {item.Name.ToLowerInvariant()} left."
+                    : $"The counter only has {availableUnnamed} {item.Name.ToLowerInvariant()}.");
+            }
+
+            foreach ((Lot lot, ulong take) in selectedLots)
+            {
+                Portion portion = InventorySlots.IsSlot(targetPackSlot)
+                    ? new Portion(lot, take) { Onto = targetPackSlot }
+                    : new Portion(lot, take);
+                goodsMoves.Add(new Goes(shop.ShelfThingId, playerActor, portion)
+                {
+                    Ends = true,
+                    Cause = new Cause("bought", playerActor, shop.PlaceName),
+                    WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
+                });
+            }
+        }
+        else
+        {
+            int available = ShelfItemCount(shop, item);
+            if (available < count)
+            {
+                return new TradeOutcome(false, available == 0
+                    ? $"The counter has no {item.Name.ToLowerInvariant()} left."
+                    : $"The counter only has {available} {item.Name.ToLowerInvariant()}.");
+            }
+
+            bool targetOccupied = InventorySlots.IsSlot(targetPackSlot)
+                && holdings.Held().Any(c => c.Slot == targetPackSlot && c.Count > 0);
+            FollowedSelection slotFilter = targetOccupied ? FollowedSelection.UnnamedOnly : FollowedSelection.Any;
+            if (InventorySlots.IsSlot(targetPackSlot) && TryFindShelfLot(shop, item, slotFilter, out Lot shelfLot) && shelfLot.Count >= (ulong)count)
+            {
+                goodsMoves.Add(new Goes(shop.ShelfThingId, playerActor, new Portion(shelfLot, (ulong)count) { Onto = targetPackSlot })
+                {
+                    Ends = true,
+                    Cause = new Cause("bought", playerActor, shop.PlaceName),
+                    WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
+                });
+            }
+            else
+            {
+                goodsMoves.Add(new Goes(shop.ShelfThingId, playerActor, item.DefinitionId, (ulong)count)
+                {
+                    Ends = true,
+                    Cause = new Cause("bought", playerActor, shop.PlaceName),
+                    WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
+                });
+            }
         }
 
         Price price = TradeCatalog.BuyPrice(item, count, site, service);
@@ -362,39 +429,7 @@ internal sealed class WanderingTradeModule :
             return new TradeOutcome(false, msg, price);
         }
 
-        Goes goodsMove;
-        if (!string.IsNullOrEmpty(preferredFollowedName) && TryFindFollowedShelfLot(shop, item, preferredFollowedName, out Lot followedLot))
-        {
-            Portion portion = InventorySlots.IsSlot(targetPackSlot)
-                ? new Portion(followedLot, 1UL) { Onto = targetPackSlot }
-                : new Portion(followedLot, 1UL);
-            goodsMove = new Goes(shop.ShelfThingId, playerActor, portion)
-            {
-                Ends = true,
-                Cause = new Cause("bought", playerActor, shop.PlaceName),
-                WhenShort = $"The counter doesn't have {preferredFollowedName}.",
-            };
-        }
-        else if (InventorySlots.IsSlot(targetPackSlot) && TryFindShelfLot(shop, item, out Lot shelfLot) && shelfLot.Count >= (ulong)count)
-        {
-            goodsMove = new Goes(shop.ShelfThingId, playerActor, new Portion(shelfLot, (ulong)count) { Onto = targetPackSlot })
-            {
-                Ends = true,
-                Cause = new Cause("bought", playerActor, shop.PlaceName),
-                WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
-            };
-        }
-        else
-        {
-            goodsMove = new Goes(shop.ShelfThingId, playerActor, item.DefinitionId, (ulong)count)
-            {
-                Ends = true,
-                Cause = new Cause("bought", playerActor, shop.PlaceName),
-                WhenShort = $"The counter doesn't have {count} {item.Name.ToLowerInvariant()}.",
-            };
-        }
-
-        Deal deal = new([goodsMove, .. coinMoves])
+        Deal deal = new([.. goodsMoves, .. coinMoves])
         {
             Cause = new Cause("bought", playerActor, shop.PlaceName),
             Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
@@ -404,7 +439,7 @@ internal sealed class WanderingTradeModule :
             return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: true), price);
 
         CommitTradeMutation();
-        string itemName = !string.IsNullOrEmpty(preferredFollowedName) ? preferredFollowedName : item.Name.ToLowerInvariant();
+        string itemName = effective.FollowedName ?? item.Name.ToLowerInvariant();
         return new TradeOutcome(
             true,
             $"Bought {count} {itemName} for {FrontierCurrency.Format(price.Total)} ({price}).",
@@ -414,7 +449,8 @@ internal sealed class WanderingTradeModule :
 
     /// <summary>
     /// Sells <paramref name="count"/> of <paramref name="item"/> from the player's pack to <paramref name="site"/>'s
-    /// <paramref name="service"/> counter in one atomic <see cref="Deal"/>. Refuses unowned/stolen goods and empty tills cleanly.
+    /// <paramref name="service"/> counter in one atomic <see cref="Deal"/>. Refuses unowned/stolen goods and empty tills cleanly,
+    /// and respects explicit named/unnamed lot selection (#13247 R13247-2).
     /// </summary>
     internal TradeOutcome Sell(
         TownSite site,
@@ -422,7 +458,8 @@ internal sealed class WanderingTradeModule :
         CatalogItem item,
         int count,
         int sourcePackSlot = -1,
-        Func<bool>? keeperAtCounter = null)
+        Func<bool>? keeperAtCounter = null,
+        FollowedSelection? followedSelection = null)
     {
         EnsureStarted();
         if (!TradeCatalog.IsShopService(service))
@@ -436,21 +473,27 @@ internal sealed class WanderingTradeModule :
         if (keeperAtCounter is not null && !keeperAtCounter())
             return new TradeOutcome(false, "Nobody is at the counter just now.");
 
-        // Validate ownership: town counters never buy goods marked not yours (docs/goods.md).
+        FollowedSelection effective = followedSelection ?? FollowedSelection.Any;
+
+        // Validate ownership and explicit named/unnamed selection: town counters never buy goods marked not yours (docs/goods.md).
         if (InventorySlots.IsSlot(sourcePackSlot))
         {
             SlotContents? atSlot = holdings.Held().FirstOrDefault(s => s.Slot == sourcePackSlot && s.Item == item) is { Count: > 0 } occ ? occ : null;
             if (atSlot is null || atSlot.Value.Count < count)
+                return new TradeOutcome(false, "It isn't there any more.");
+            if (!effective.IsAny && !effective.Matches(holdings.FollowedNameOfSlot(sourcePackSlot)))
                 return new TradeOutcome(false, "It isn't there any more.");
             if (IsPackSlotNotYours(sourcePackSlot))
                 return new TradeOutcome(false, "The keeper won't buy goods that aren't yours.");
         }
         else
         {
-            int ownedCount = CountOwnedInPack(item);
-            int totalCount = holdings.Held().Where(s => s.Item == item).Sum(s => s.Count);
+            int ownedCount = CountOwnedInPack(item, effective);
+            int totalCount = holdings.Held()
+                .Where(s => s.Item == item && effective.Matches(holdings.FollowedNameOfSlot(s.Slot)))
+                .Sum(s => s.Count);
             if (totalCount < count)
-                return new TradeOutcome(false, $"You don't carry {count} {item.Name.ToLowerInvariant()}.");
+                return new TradeOutcome(false, $"You don't carry {count} {(effective.FollowedName ?? item.Name.ToLowerInvariant())}.");
             if (ownedCount < count)
                 return new TradeOutcome(false, "The keeper won't buy goods that aren't yours.");
         }
@@ -473,8 +516,11 @@ internal sealed class WanderingTradeModule :
             return new TradeOutcome(false, msg, price);
         }
 
-        Goes goodsMove = BuildSellGoodsMove(shop, item, count, sourcePackSlot);
-        Deal deal = new([goodsMove, .. coinMoves])
+        List<Goes> goodsMoves = BuildSellGoodsMoves(shop, item, count, sourcePackSlot, effective);
+        if (goodsMoves.Count == 0)
+            return new TradeOutcome(false, "It isn't there any more.", price);
+
+        Deal deal = new([.. goodsMoves, .. coinMoves])
         {
             Cause = new Cause("sold", playerActor, shop.PlaceName),
             Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
@@ -484,7 +530,7 @@ internal sealed class WanderingTradeModule :
             return new TradeOutcome(false, DescribeRefusal(refused!.Value, intoPack: false), price);
 
         CommitTradeMutation();
-        string itemName = item.Name.ToLowerInvariant();
+        string itemName = effective.FollowedName ?? item.Name.ToLowerInvariant();
         return new TradeOutcome(
             true,
             $"Sold {count} {itemName} for {FrontierCurrency.Format(price.Total)} ({price}).",
@@ -739,6 +785,15 @@ internal sealed class WanderingTradeModule :
                 var key = (item.Code, owner);
                 grouped[key] = grouped.TryGetValue(key, out int prev) ? prev + (int)stack.Quantity : (int)stack.Quantity;
             }
+            foreach (UniqueInventoryItem u in view.UniqueItems)
+            {
+                if (FrontierCurrency.IsCoin(u.Definition)) continue;
+                CatalogItem item = ItemCatalog.Of(u.Definition);
+                Mark mark = holdings.Marks.Of(u.Entity);
+                string owner = mark == Mark.None ? "" : (mark.Of.Group ?? "");
+                var key = (item.Code, owner);
+                grouped[key] = grouped.TryGetValue(key, out int prev) ? prev + 1 : 1;
+            }
             foreach (KeyValuePair<(int Code, string Owner), int> kv in grouped.OrderBy(k => k.Key.Code).ThenBy(k => k.Key.Owner, StringComparer.Ordinal))
                 stock.Add(new SavedShopItem(kv.Key.Code, kv.Value, kv.Key.Owner));
 
@@ -980,14 +1035,24 @@ internal sealed class WanderingTradeModule :
         Flow restock = new(
             shop.FlowName,
             Flow.EachDay(TradeCatalog.DailyRestockHour, day: 24d),
-            _ => 1UL,
             _ =>
             {
                 OnShopRestocked?.Invoke(shop.ShopKey);
-                return BuildRestockDeal(shop, baseStock, minDailyTill);
-            });
+                return NeedsRestock(shop, baseStock, minDailyTill) ? 1UL : 0UL;
+            },
+            _ => BuildRestockDeal(shop, baseStock, minDailyTill));
 
         flows.Add(restock, now, restoredFlow);
+    }
+
+    private bool NeedsRestock(ShopCounter shop, IReadOnlyList<ShopStockLine> baseStock, ulong minDailyTill)
+    {
+        foreach (ShopStockLine line in baseStock)
+        {
+            if (ShelfItemCount(shop, line.Item) < line.TargetCount)
+                return true;
+        }
+        return FrontierCurrency.Money.In(shop.TillHolder.Lots) < minDailyTill;
     }
 
     /// <summary>
@@ -1023,28 +1088,64 @@ internal sealed class WanderingTradeModule :
         return new Deal([.. parts]) { Cause = new Cause("restocked") };
     }
 
-    private Goes BuildSellGoodsMove(ShopCounter shop, CatalogItem item, int count, int sourcePackSlot)
+    private List<Goes> BuildSellGoodsMoves(ShopCounter shop, CatalogItem item, int count, int sourcePackSlot, FollowedSelection selection)
     {
         if (InventorySlots.IsSlot(sourcePackSlot))
         {
             InventoryStackId stackId = InventorySlots.Stack(sourcePackSlot);
             Lot? match = playerPackHolder.Lots.FirstOrDefault(l => l.Stack == stackId && l.Item == item.DefinitionId);
-            if (match is Lot lot && lot.Count >= (ulong)count)
+            if (match is Lot lot && lot.Count >= (ulong)count && selection.Matches(LotFollowedName(lot)))
             {
-                return new Goes(playerActor, shop.ShelfThingId, new Portion(lot, (ulong)count))
-                {
-                    Ends = true,
-                    WhenShort = $"You don't carry {count} {item.Name.ToLowerInvariant()} in that slot.",
-                };
+                return
+                [
+                    new Goes(playerActor, shop.ShelfThingId, new Portion(lot, (ulong)count))
+                    {
+                        Ends = true,
+                        WhenShort = $"You don't carry {count} {item.Name.ToLowerInvariant()} in that slot.",
+                    },
+                ];
             }
+            return [];
         }
 
-        return new Goes(playerActor, shop.ShelfThingId, item.DefinitionId, (ulong)count)
+        if (!selection.IsAny)
+        {
+            List<Goes> moves = [];
+            ulong remaining = (ulong)count;
+            foreach (Lot lot in playerPackHolder.Lots)
+            {
+                if (remaining == 0) break;
+                if (lot.Item != item.DefinitionId || lot.Count == 0) continue;
+                if (lot.Stack is InventoryStackId sid && IsPackSlotNotYours(InventorySlots.SlotOf(sid))) continue;
+                if (!selection.Matches(LotFollowedName(lot))) continue;
+                ulong take = Math.Min(remaining, lot.Count);
+                moves.Add(new Goes(playerActor, shop.ShelfThingId, new Portion(lot, take))
+                {
+                    Ends = true,
+                    WhenShort = $"You don't carry {count} {(selection.FollowedName ?? item.Name.ToLowerInvariant())}.",
+                });
+                remaining -= take;
+            }
+            return remaining == 0 ? moves : [];
+        }
+
+        return
+        [
+            new Goes(playerActor, shop.ShelfThingId, item.DefinitionId, (ulong)count)
+            {
+                Ends = true,
+                WhenShort = $"You don't carry {count} {item.Name.ToLowerInvariant()}.",
+            },
+        ];
+    }
+
+    private Goes BuildSellGoodsMove(ShopCounter shop, CatalogItem item, int count, int sourcePackSlot) =>
+        BuildSellGoodsMoves(shop, item, count, sourcePackSlot, FollowedSelection.Any).FirstOrDefault()
+        ?? new Goes(playerActor, shop.ShelfThingId, item.DefinitionId, (ulong)count)
         {
             Ends = true,
             WhenShort = $"You don't carry {count} {item.Name.ToLowerInvariant()}.",
         };
-    }
 
     private void EnsureStolenMarkApplied(CatalogItem item, int count, Mark stolenMark)
     {
@@ -1171,15 +1272,19 @@ internal sealed class WanderingTradeModule :
         OnTradeMutated?.Invoke();
     }
 
+    private string? LotFollowedName(in Lot lot) =>
+        lot.Unique is EntityId uid
+            ? holdings.Histories.NameOf(uid)
+            : lot.Stack is InventoryStackId sid
+                ? holdings.Histories.NameOf(new StackPlace(lot.In, sid))
+                : null;
+
     private bool TryFindFollowedShelfLot(ShopCounter shop, CatalogItem item, string followedName, out Lot found)
     {
         foreach (Lot lot in shop.ShelfHolder.Lots)
         {
-            if (lot.Item != item.DefinitionId) continue;
-            string? name = lot.Unique is EntityId uid
-                ? holdings.Histories.NameOf(uid)
-                : lot.Stack is InventoryStackId sid ? holdings.Histories.NameOf(new StackPlace(lot.In, sid)) : null;
-            if (string.Equals(name, followedName, StringComparison.Ordinal))
+            if (ItemCatalog.Of(lot.Item) != item) continue;
+            if (string.Equals(LotFollowedName(lot), followedName, StringComparison.Ordinal))
             {
                 found = lot;
                 return true;
@@ -1227,45 +1332,88 @@ internal sealed class WanderingTradeModule :
     private int ShelfItemCount(ShopCounter shop, CatalogItem item)
     {
         int total = 0;
-        foreach (InventoryStack stack in holdings.Store.View(shop.ShelfContainer.Owner).Stacks)
+        InventoryView view = holdings.Store.View(shop.ShelfContainer.Owner);
+        foreach (InventoryStack stack in view.Stacks)
         {
             if (stack.Definition == item.DefinitionId) total += (int)stack.Quantity;
+        }
+        foreach (UniqueInventoryItem u in view.UniqueItems)
+        {
+            if (ItemCatalog.Of(u.Definition) == item) total++;
         }
         return total;
     }
 
-    private bool TryFindShelfLot(ShopCounter shop, CatalogItem item, out Lot found)
+    private bool TryFindShelfLot(ShopCounter shop, CatalogItem item, FollowedSelection selection, out Lot found)
     {
+        Lot? namedFallback = null;
         foreach (Lot lot in shop.ShelfHolder.Lots)
         {
-            if (lot.Item == item.DefinitionId && lot.Count > 0)
+            if (lot.Item != item.DefinitionId || lot.Count == 0) continue;
+            string? name = LotFollowedName(lot);
+            if (!selection.Matches(name)) continue;
+            if (name is null || selection.FollowedName is not null)
             {
                 found = lot;
                 return true;
             }
+            namedFallback ??= lot;
+        }
+        if (namedFallback is Lot fallback)
+        {
+            found = fallback;
+            return true;
         }
         found = default;
         return false;
     }
 
+    private List<(Lot Lot, ulong Take)> CollectShelfLots(ShopCounter shop, CatalogItem item, ulong needed, FollowedSelection selection, out int totalAvailable)
+    {
+        List<(Lot Lot, ulong Take)> result = [];
+        totalAvailable = 0;
+        ulong left = needed;
+        foreach (Lot lot in shop.ShelfHolder.Lots)
+        {
+            if (lot.Item != item.DefinitionId || lot.Count == 0) continue;
+            if (!selection.Matches(LotFollowedName(lot))) continue;
+            totalAvailable += (int)lot.Count;
+            if (left > 0)
+            {
+                ulong take = Math.Min(left, lot.Count);
+                result.Add((lot, take));
+                left -= take;
+            }
+        }
+        return result;
+    }
+
     private List<ItemCount> SnapshotShelfItems(ShopCounter shop)
     {
         Dictionary<CatalogItem, int> counts = [];
-        foreach (InventoryStack stack in holdings.Store.View(shop.ShelfContainer.Owner).Stacks)
+        InventoryView view = holdings.Store.View(shop.ShelfContainer.Owner);
+        foreach (InventoryStack stack in view.Stacks)
         {
             if (stack.Quantity == 0 || FrontierCurrency.IsCoin(stack.Definition)) continue;
             CatalogItem item = ItemCatalog.Of(stack.Definition);
             counts[item] = counts.TryGetValue(item, out int prev) ? prev + (int)stack.Quantity : (int)stack.Quantity;
         }
+        foreach (UniqueInventoryItem u in view.UniqueItems)
+        {
+            if (FrontierCurrency.IsCoin(u.Definition)) continue;
+            CatalogItem item = ItemCatalog.Of(u.Definition);
+            counts[item] = counts.TryGetValue(item, out int prev) ? prev + 1 : 1;
+        }
         return [.. counts.OrderBy(kv => kv.Key.Code).Select(kv => new ItemCount(kv.Key, kv.Value))];
     }
 
-    private int CountOwnedInPack(CatalogItem item)
+    private int CountOwnedInPack(CatalogItem item, FollowedSelection selection = default)
     {
         int owned = 0;
         foreach (SlotContents sc in holdings.Held())
         {
-            if (sc.Item == item && sc.Count > 0 && !IsPackSlotNotYours(sc.Slot))
+            if (sc.Item == item && sc.Count > 0 && !IsPackSlotNotYours(sc.Slot)
+                && selection.Matches(holdings.FollowedNameOfSlot(sc.Slot)))
                 owned += sc.Count;
         }
         return owned;

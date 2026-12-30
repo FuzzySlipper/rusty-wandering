@@ -2438,14 +2438,100 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
 
         holdings.Provenance.ClearHistories();
         quests.Restart();
-        Check.That(OpenInn(originPort), "opened inn for give-back check");
+        Check.That(OpenInn(originPort), "opened inn for give-back availability & retrieval check (#13247 R13247-4)");
         town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out _, out _);
-        string giveBackDispatch = quests.AskOf(quests.Quests.All.Single().Name)!.DispatchName;
-        Check.That(holdings.CarriesFollowed(giveBackDispatch), "dispatch received before give-back");
-        town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out _, out _);
-        Check.Equal(SilentSignalPost.EndGivenBack, quests.Quests.All.Single().End, "giving back ends frontier ask as given-back");
-        Check.That(!holdings.CarriesFollowed(giveBackDispatch) && holdings.Histories.Of(giveBackDispatch) is { IsOver: true, Last.What: "returned" },
-            "giving back returns dispatch with explicit 'returned' history end");
+        Quest giveBackAsk = quests.Quests.All.Single();
+        string giveBackDispatch = quests.AskOf(giveBackAsk.Name)!.DispatchName;
+        Check.That(holdings.CarriesFollowed(giveBackDispatch, includeSled: false), "dispatch received in pack before give-back");
+
+        // Capture the live GiveBack topic delegate while carrying the dispatch so we can also test stale execution after selling!
+        TownExtraTopic staleGiveBackTopic = quests.BuildTownTopics(originPort, "inn").Single(t => t.Key == QuestsModule.TopicGiveBack);
+        Check.Equal("", staleGiveBackTopic.Reason, "GiveBack topic is available while carrying dispatch in pack");
+        town.Back();
+
+        // R13247-4a: Sell dispatch to Goods counter -> origin inn keeper MUST refuse return and leave ask open & dispatch alive!
+        int gbSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == giveBackDispatch).Slot;
+        Check.That(trade.Sell(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, sourcePackSlot: gbSlot).Succeeded,
+            "sold dispatch before attempting Return at origin inn");
+        Check.That(OpenInn(originPort), "reopened origin inn while dispatch is sold on shop counter");
+        OfferedTownChoice blockedReturnSold = town.CurrentChoices.Single(c => c.Key == QuestsModule.TopicGiveBack);
+        Check.That(blockedReturnSold.Reason.Contains("not carrying", StringComparison.OrdinalIgnoreCase),
+            $"origin keeper disables Return while dispatch is sold ({blockedReturnSold.Reason})");
+        string? soldReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? soldReturnRefusal, out _);
+        Check.That(soldReturnReply is null && !string.IsNullOrEmpty(soldReturnRefusal),
+            "AskTopic refuses Return while dispatch is sold");
+        Check.That(giveBackAsk.IsOpen && giveBackAsk.End is null && quests.AskOf(giveBackAsk.Name)!.Answer == FrontierAskAnswer.Yes,
+            "refused Return while sold leaves frontier ask open with Answer=Yes");
+        Check.That(holdings.Histories.Of(giveBackDispatch) is { IsOver: false },
+            "refused Return while sold keeps dispatch history alive on the counter");
+
+        // Even invoking a stale captured GiveBack topic directly after selling MUST refuse without committing given-back!
+        TownExtraTopicOutcome staleOutcome = staleGiveBackTopic.Run();
+        Check.That(!staleOutcome.Done && giveBackAsk.IsOpen && giveBackAsk.End is null
+            && quests.AskOf(giveBackAsk.Name)!.Answer == FrontierAskAnswer.Yes
+            && holdings.Histories.Of(giveBackDispatch) is { IsOver: false },
+            "stale direct AnswerAsk(GivenBack) while dispatch is sold refuses and leaves ask open & dispatch unended");
+        town.Back();
+
+        // R13247-4b: Buy dispatch back and stow on sled -> origin keeper still refuses until brought in pack!
+        Check.That(trade.Buy(originPort, TradeCatalog.GoodsService, ItemCatalog.MapCase, 1, preferredFollowedName: giveBackDispatch).Succeeded,
+            "bought dispatch back from goods counter");
+        int gbSlotAfterBuy = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == giveBackDispatch).Slot;
+        Check.Equal(null, holdings.Change(edit =>
+            edit.MoveStack(holdings.Pack, holdings.Sled, InventorySlots.Stack(gbSlotAfterBuy), 1UL, RustyWorlds.Containers.WhenFull.RefuseAll).Moved == 1UL ? null : "sled full",
+            new RustyWorlds.Containers.Cause(RustyWorlds.Containers.Became.PutIn, holdings.Provenance.PlayerActor)),
+            "stowed dispatch onto sled");
+        Check.That(OpenInn(originPort), "opened origin inn while dispatch is stowed on sled");
+        OfferedTownChoice blockedReturnSled = town.CurrentChoices.Single(c => c.Key == QuestsModule.TopicGiveBack);
+        Check.That(blockedReturnSled.Reason.Contains("sled", StringComparison.OrdinalIgnoreCase),
+            $"origin keeper explains dispatch is on sled ({blockedReturnSled.Reason})");
+        string? sledReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? sledReturnRefusal, out _);
+        Check.That(sledReturnReply is null && !string.IsNullOrEmpty(sledReturnRefusal) && giveBackAsk.IsOpen,
+            "AskTopic refuses Return while dispatch is stowed on sled and leaves ask open");
+        town.Back();
+
+        // R13247-4c: Unstow from sled, stash in a world chest -> origin keeper still refuses and leaves ask open!
+        Check.Equal(1, holdings.Unstow(ItemCatalog.MapCase, 1), "retrieved dispatch from sled back into pack");
+        int gbSlotForChest = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == giveBackDispatch).Slot;
+        RustyWorlds.Containers.Container stashChest = new(new Rusty.Engine.Entities.EntityId(0xE_9400UL));
+        holdings.Provenance.RegisterContainer(
+            "chest:town:r4",
+            stashChest,
+            "placed chest",
+            new RustyWorlds.Actors.Spot(HoldingsProvenance.OverworldPlace, Vector3.Zero),
+            FollowedBindingLocation.WorldContainer);
+        Check.Equal(null, holdings.Change(edit =>
+            edit.MoveStack(holdings.Pack, stashChest, InventorySlots.Stack(gbSlotForChest), 1UL, RustyWorlds.Containers.WhenFull.RefuseAll).Moved == 1UL ? null : "chest full",
+            new RustyWorlds.Containers.Cause(RustyWorlds.Containers.Became.PutIn, holdings.Provenance.PlayerActor)),
+            "stashed dispatch in placed chest");
+        Check.That(OpenInn(originPort), "opened origin inn while dispatch is stashed in chest");
+        Check.That(town.CurrentChoices.Single(c => c.Key == QuestsModule.TopicGiveBack).Reason.Contains("not carrying", StringComparison.OrdinalIgnoreCase),
+            "origin keeper disables Return while dispatch is stashed in chest");
+        string? chestReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? chestReturnRefusal, out _);
+        Check.That(chestReturnReply is null && !string.IsNullOrEmpty(chestReturnRefusal) && giveBackAsk.IsOpen
+            && holdings.Histories.Of(giveBackDispatch) is { IsOver: false },
+            "AskTopic refuses Return while stashed in chest, leaving ask open and dispatch intact");
+        town.Back();
+
+        // R13247-4d: Retrieve dispatch from chest into pack -> Return succeeds with EXACTLY ONE 'returned' history end!
+        Check.Equal(null, holdings.Change(edit =>
+            edit.Move(stashChest, holdings.Pack, ItemCatalog.MapCase.DefinitionId, 1UL, RustyWorlds.Containers.WhenFull.RefuseAll).Moved == 1UL ? null : "pack full",
+            new RustyWorlds.Containers.Cause(RustyWorlds.Containers.Became.Taken, holdings.Provenance.PlayerActor)),
+            "retrieved dispatch from chest back into pack");
+        holdings.Provenance.RetireContainer("chest:town:r4", stashChest);
+        Check.That(holdings.CarriesFollowed(giveBackDispatch, includeSled: false), "dispatch carried in pack after retrieval");
+        Check.That(OpenInn(originPort), "opened origin inn with dispatch back in pack");
+        Check.Equal("", town.CurrentChoices.Single(c => c.Key == QuestsModule.TopicGiveBack).Reason,
+            "Return topic is enabled again once dispatch is retrieved into pack");
+        string? returnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? returnRefusal, out _);
+        Check.That(returnReply is not null && returnRefusal is null, "Return succeeds after retrieval");
+        Check.Equal(SilentSignalPost.EndGivenBack, giveBackAsk.End, "giving back ends frontier ask as given-back");
+        RustyWorlds.Containers.History? returnedHistory = holdings.Histories.Of(giveBackDispatch);
+        Check.That(!holdings.CarriesFollowed(giveBackDispatch)
+            && returnedHistory is { IsOver: true, Last.What: "returned" }
+            && returnedHistory.Lines.Count(l => l.IsEnd) == 1
+            && returnedHistory.Lines.Count(l => l.What == "returned") == 1,
+            "retrieval + return records exactly one 'returned' history end and removes dispatch from pack");
         town.Back();
     });
     }

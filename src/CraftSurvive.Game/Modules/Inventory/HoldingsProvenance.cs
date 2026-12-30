@@ -132,6 +132,9 @@ internal sealed class HoldingsProvenance :
     /// <summary>Optional resolver translating a world <see cref="Spot"/> into a readable frontier location name (town or landmark).</summary>
     internal Func<Spot, string?>? PlaceNameResolver { get => placeNameResolver; set => placeNameResolver = value; }
 
+    /// <summary>Raised immediately after <see cref="EndContainer"/> permanently removes a container and ends its followed items' histories (#13247 R13247-3).</summary>
+    internal event Action<string, Cause>? ContainerEnded;
+
     /// <summary>Binds live ownership rules (supplied by <c>WanderingTradeModule</c>) onto the shared <see cref="Ownership"/>.</summary>
     internal void BindOwnership(IOwnerRules? rules) => externalOwnerRules = rules;
 
@@ -310,6 +313,8 @@ internal sealed class HoldingsProvenance :
 
         if (container is not null && inventoryStore.TryGetInventory(container.Owner, out _))
             containers.Retire(container);
+
+        ContainerEnded?.Invoke(id, cause);
     }
 
     /// <summary>Records restored followed-item bindings for containers that load lazily (world containers, shop shelves).</summary>
@@ -396,7 +401,7 @@ internal sealed class HoldingsProvenance :
         if (pendingRestoredNames.Remove(containerId, out List<SavedFollowedBinding>? list) && list.Count > 0)
         {
             int nextFollowedSeq = 1;
-            Dictionary<int, int> fungibleNeeded = [];
+            Dictionary<int, int> baseDeductionsNeeded = [];
             List<SavedFollowedBinding> fungibleBindings = [];
             foreach (SavedFollowedBinding b in list)
             {
@@ -407,24 +412,25 @@ internal sealed class HoldingsProvenance :
                     EntityId id = AllocateUniqueItemEntity();
                     nextUniques.Add(new ItemState(id, ItemCatalog.UniqueDefinitionOf(item)));
                     nextUniqueNames.Add((id, b.Name));
+                    baseDeductionsNeeded[b.ItemCode] = baseDeductionsNeeded.TryGetValue(b.ItemCode, out int uc) ? uc + 1 : 1;
                 }
                 else
                 {
                     fungibleBindings.Add(b);
-                    fungibleNeeded[b.ItemCode] = fungibleNeeded.TryGetValue(b.ItemCode, out int c) ? c + 1 : 1;
+                    baseDeductionsNeeded[b.ItemCode] = baseDeductionsNeeded.TryGetValue(b.ItemCode, out int c) ? c + 1 : 1;
                 }
             }
 
-            // Deduct 1 from matching fungible stacks for each fungible followed binding so total counts match.
+            // Deduct 1 from matching base stacks for each followed binding (fungible or unique) so total counts reconcile (#13247 R13247-1).
             foreach (InventoryStack stack in baseStacks)
             {
                 ulong qty = stack.Quantity;
                 if (ItemCatalog.TryFind(ItemCatalog.Of(stack.Definition).Code, out CatalogItem item)
-                    && fungibleNeeded.TryGetValue(item.Code, out int need) && need > 0)
+                    && baseDeductionsNeeded.TryGetValue(item.Code, out int need) && need > 0)
                 {
                     ulong take = Math.Min(qty, (ulong)need);
                     qty -= take;
-                    fungibleNeeded[item.Code] = need - (int)take;
+                    baseDeductionsNeeded[item.Code] = need - (int)take;
                 }
 
                 if (qty > 0)
@@ -468,12 +474,22 @@ internal sealed class HoldingsProvenance :
     }
 
     /// <summary>Collects every live followed item binding across pack, worn gear, sled, world containers, and shop shelves.</summary>
-    internal List<SavedFollowedBinding> CaptureBindings(Container pack, Container sled, Container worn)
+    internal List<SavedFollowedBinding> CaptureBindings(
+        Container pack,
+        Container sled,
+        Container worn,
+        Func<EntityId, int> wornUniqueSlotOf)
     {
+        ArgumentNullException.ThrowIfNull(wornUniqueSlotOf);
         List<SavedFollowedBinding> result = [];
         HashSet<string> captured = new(StringComparer.Ordinal);
 
-        void Scan(Container container, FollowedBindingLocation loc, string containerId, Func<InventoryStackId, int> slotOf)
+        void Scan(
+            Container container,
+            FollowedBindingLocation loc,
+            string containerId,
+            Func<InventoryStackId, int> slotOf,
+            Func<EntityId, int>? uniqueSlotOf = null)
         {
             if (!inventoryStore.TryGetInventory(container.Owner, out _)) return;
             InventoryView view = inventoryStore.View(container.Owner);
@@ -489,12 +505,13 @@ internal sealed class HoldingsProvenance :
                 if (histories.NameOf(item.Entity) is not string name) continue;
                 if (!captured.Add(name)) continue;
                 int code = ItemCatalog.Of(item.Definition).Code;
-                result.Add(new SavedFollowedBinding(name, loc, containerId, -1, code, IsUnique: true));
+                int slotIndex = uniqueSlotOf?.Invoke(item.Entity) ?? -1;
+                result.Add(new SavedFollowedBinding(name, loc, containerId, slotIndex, code, IsUnique: true));
             }
         }
 
         Scan(pack, FollowedBindingLocation.PackSlot, string.Empty, InventorySlots.SlotOf);
-        Scan(worn, FollowedBindingLocation.WornSlot, WornThingId, Holdings.WornSlotOf);
+        Scan(worn, FollowedBindingLocation.WornSlot, WornThingId, Holdings.WornSlotOf, wornUniqueSlotOf);
         Scan(sled, FollowedBindingLocation.Sled, SledThingId, static _ => -1);
 
         foreach (RegisteredContainer entry in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))

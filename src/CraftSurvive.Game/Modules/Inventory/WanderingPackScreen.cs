@@ -1282,13 +1282,13 @@ internal sealed class WanderingPackScreen :
             CatalogItem item = ItemCatalog.Of(takingLot.Item);
             int count = (int)Math.Clamp(search.Many, 1UL, (ulong)int.MaxValue);
             Mark sledLineMark = openThing == SledThingId ? MirrorMarkOf(takingLot) : RustyWorlds.Containers.Mark.None;
-            string? followedName = MirrorFollowedNameOf(takingLot);
+            FollowedSelection selection = FollowedSelection.FromLineName(MirrorFollowedNameOf(takingLot));
             (int moved, string outcome) = openThing == SledThingId
-                ? TakeFromSled(item, count, targetSlot, sledLineMark, followedName)
+                ? TakeFromSled(item, count, targetSlot, sledLineMark, selection)
                 : openThing == ShopCounterThingId
-                    ? BuyFromShop(item, count, targetSlot, followedName)
+                    ? BuyFromShop(item, count, targetSlot, selection)
                 : worldThings is not null && activeWorldContainerId is not null
-                    ? worldThings.TransferFromContainer(activeWorldContainerId, item, count, targetSlot, followedName)
+                    ? worldThings.TransferFromContainer(activeWorldContainerId, item, count, targetSlot, followedSelection: selection)
                     : (0, "It isn't there any more.");
 
             lastSaid = outcome;
@@ -1331,12 +1331,13 @@ internal sealed class WanderingPackScreen :
             if (!InventorySlots.IsSlot(slot))
                 return new Refusal(RefusalKind.Changed, "It isn't there any more.");
 
+            FollowedSelection selection = FollowedSelection.FromLineName(MirrorFollowedNameOf(puttingLot));
             (int moved, string outcome) = openThing == SledThingId
-                ? PutToSled(slot, item, count)
+                ? PutToSled(slot, item, count, selection)
                 : openThing == ShopCounterThingId
-                    ? SellToShop(slot, item, count)
+                    ? SellToShop(slot, item, count, selection)
                 : worldThings is not null && activeWorldContainerId is not null
-                    ? worldThings.TransferToContainer(activeWorldContainerId, slot, item, count)
+                    ? worldThings.TransferToContainer(activeWorldContainerId, slot, item, count, selection)
                     : (0, "It isn't there any more.");
 
             lastSaid = outcome;
@@ -1349,31 +1350,31 @@ internal sealed class WanderingPackScreen :
         }
     }
 
-    private (int Moved, string Outcome) TakeFromSled(CatalogItem item, int count, int targetSlot, Mark preferredMark, string? preferredFollowedName = null)
+    private (int Moved, string Outcome) TakeFromSled(CatalogItem item, int count, int targetSlot, Mark preferredMark, FollowedSelection selection)
     {
-        string outcome = inventory.TransferFromSledToSlot(item, count, targetSlot, out int moved, preferredMark, preferredFollowedName);
+        string outcome = inventory.TransferFromSledToSlot(item, count, targetSlot, out int moved, preferredMark, followedSelection: selection);
         return (moved, outcome);
     }
 
-    private (int Moved, string Outcome) PutToSled(int slot, CatalogItem item, int count)
+    private (int Moved, string Outcome) PutToSled(int slot, CatalogItem item, int count, FollowedSelection selection = default)
     {
-        string outcome = inventory.TransferSlotToSled(slot, item, count, out int moved);
+        string outcome = inventory.TransferSlotToSled(slot, item, count, out int moved, selection);
         return (moved, outcome);
     }
 
-    private (int Moved, string Outcome) BuyFromShop(CatalogItem item, int count, int targetSlot, string? preferredFollowedName = null)
+    private (int Moved, string Outcome) BuyFromShop(CatalogItem item, int count, int targetSlot, FollowedSelection selection)
     {
         if (trade is null || activeShopSite is null || activeShopService is null)
             return (0, "The counter is closed.");
-        TradeOutcome result = trade.Buy(activeShopSite, activeShopService, item, count, targetSlot, activeShopKeeperAtCounter, preferredFollowedName);
+        TradeOutcome result = trade.Buy(activeShopSite, activeShopService, item, count, targetSlot, activeShopKeeperAtCounter, followedSelection: selection);
         return (result.Moved, result.Message);
     }
 
-    private (int Moved, string Outcome) SellToShop(int slot, CatalogItem item, int count)
+    private (int Moved, string Outcome) SellToShop(int slot, CatalogItem item, int count, FollowedSelection selection = default)
     {
         if (trade is null || activeShopSite is null || activeShopService is null)
             return (0, "The counter is closed.");
-        TradeOutcome result = trade.Sell(activeShopSite, activeShopService, item, count, slot, activeShopKeeperAtCounter);
+        TradeOutcome result = trade.Sell(activeShopSite, activeShopService, item, count, slot, activeShopKeeperAtCounter, selection);
         return (result.Moved, result.Message);
     }
 
@@ -1482,29 +1483,12 @@ internal sealed class WanderingPackScreen :
                 return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
             }
 
-            string? failed = holdings.Change(edit =>
-            {
-                InventoryStackId wornStack = Holdings.WornStack(eqSlot);
-                if (holdings.Store.TryGetInventory(holdings.WornContainer.Owner, out _)
-                    && holdings.Store.View(holdings.WornContainer.Owner).Stacks.Any(s => s.Id == wornStack))
-                {
-                    ContainerMove mv = edit.MoveStack(holdings.WornContainer, holdings.Sled, wornStack, 1UL, WhenFull.RefuseAll);
-                    return mv.Moved == 1UL ? null : "The sled is full.";
-                }
-
-                Mark wornMark = holdings.WornMarkOf(eqSlot);
-                edit.Add(holdings.Sled, item.DefinitionId, 1UL, WhenFull.RefuseAll,
-                    mark: wornMark == RustyWorlds.Containers.Mark.None ? null : wornMark);
-                return null;
-            }, new Cause(Became.PutIn, holdings.Provenance.PlayerActor));
-            if (failed is not null)
+            if (holdings.MoveWornToSled(eqSlot, item) is not null)
             {
                 lastSaid = "The sled is full.";
                 return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
             }
 
-            holdings.Wear(eqSlot, null);
-            holdings.SetWornMark(eqSlot, RustyWorlds.Containers.Mark.None);
             inventory.RefreshAfterExternalTransfer();
             holdings.Save();
             truthMutatedInCall = true;
@@ -1655,6 +1639,30 @@ internal sealed class WanderingPackScreen :
                 sledStacks.Add(new InventoryStack(mirrorId, item.DefinitionId, stack.Quantity));
                 if (stackMark != RustyWorlds.Containers.Mark.None)
                     sledStackMarks.Add((mirrorId, stackMark));
+                if (followedName is not null)
+                    mirrorStackNames[new StackPlace(mirrorSled.Owner, mirrorId)] = followedName;
+            }
+        }
+        foreach (UniqueInventoryItem u in holdings.Store.View(holdings.Sled.Owner).UniqueItems)
+        {
+            if (FrontierCurrency.IsCoin(u.Definition)) continue;
+            CatalogItem item = ItemCatalog.Of(u.Definition);
+            Mark uniqueMark = holdings.Marks.Of(u.Entity);
+            string? followedName = holdings.Histories.NameOf(u.Entity);
+            if (item.IsWearable)
+            {
+                EntityId id = StablePackUniqueId(10_000 + (++sledWearableSeq), item.Code);
+                sledUniques.Add(new ItemState(id, MirrorDefinitions[item.DefinitionId]));
+                uniqueToCatalog[id] = item;
+                sledUniqueMarks.Add((id, uniqueMark));
+                if (followedName is not null) mirrorUniqueNames[id] = followedName;
+            }
+            else
+            {
+                InventoryStackId mirrorId = InventoryStackId.Parse($"sled.{item.Code}.{++sledSeq}");
+                sledStacks.Add(new InventoryStack(mirrorId, item.DefinitionId, 1UL));
+                if (uniqueMark != RustyWorlds.Containers.Mark.None)
+                    sledStackMarks.Add((mirrorId, uniqueMark));
                 if (followedName is not null)
                     mirrorStackNames[new StackPlace(mirrorSled.Owner, mirrorId)] = followedName;
             }

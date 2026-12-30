@@ -60,6 +60,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         kinds = [SilentSignalPost.Kind(this)];
         quests = new RustyWorlds.Questing.Quests(kinds, warnings.Add);
         clock = CreateClock(new ClockState(readWorldSeconds()));
+        holdings.Provenance.ContainerEnded += OnContainerEnded;
     }
 
     internal RustyWorlds.Questing.Quests Quests => quests;
@@ -300,24 +301,16 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             // 2. Destination settlement: hand over the Reckoning House sealed dispatch.
             if (atDestination && quest.Has(SilentSignalPost.Accepted) && !quest.Has(SilentSignalPost.DispatchDelivered))
             {
-                bool carrying = holdings.CarriesFollowed(ask.DispatchName, includeSled: false);
-                bool onSled = !carrying && holdings.CarriesFollowed(ask.DispatchName, includeSled: true);
-                string whyNot = carrying
-                    ? ""
-                    : onSled
-                        ? "The sealed dispatch is stowed on your sled. Bring it in your pack."
-                        : "You are not carrying the Reckoning House sealed dispatch.";
-
                 topics.Add(new TownExtraTopic(
                     TopicDeliver,
                     $"Hand over the {ask.DispatchName}",
                     $"For {ask.DestinationTownName}'s signal house",
-                    whyNot,
+                    DispatchCarryRefusal(ask),
                     "service",
                     () => DeliverAtDestination(quest, ask, site)));
             }
 
-            // 3. Origin keeper after acceptance: either give it back (before delivery) OR report word home (after delivery).
+            // 3. Origin keeper after acceptance: either give it back (before delivery, carrying the dispatch) OR report word home (after delivery).
             if (atOrigin && quest.Has(SilentSignalPost.Accepted))
             {
                 if (!quest.Has(SilentSignalPost.DispatchDelivered))
@@ -326,7 +319,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
                         TopicGiveBack,
                         $"Return the {ask.DestinationTownName} dispatch — I can't make the run",
                         "Give the errand back",
-                        "",
+                        DispatchCarryRefusal(ask),
                         "service",
                         () => AnswerAsk(quest, ask, FrontierAskAnswer.GivenBack)));
                 }
@@ -357,7 +350,9 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     internal bool SaveIfUnsaved() => !dirty || SaveNow();
 
-    public void Dispose() { }
+    public void Dispose() => holdings.Provenance.ContainerEnded -= OnContainerEnded;
+
+    private void OnContainerEnded(string _, Cause __) => NotifyItemMoved();
 
     // --- IFrontierAskHost ---
 
@@ -390,6 +385,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
 
     public bool IsDeliveryHandedOver(Quest quest) =>
         asks.TryGetValue(quest.Name, out FrontierAskState? ask) && ask.DeliveryHandedOver;
+
+    public bool IsDispatchReturned(Quest quest) =>
+        asks.TryGetValue(quest.Name, out FrontierAskState? ask)
+        && holdings.Histories.Of(ask.DispatchName) is { IsOver: true, Last.What: "returned" };
 
     public bool IsDispatchIrrecoverablyGone(Quest quest)
     {
@@ -498,9 +497,10 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     public void OnGivenBack(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
-        if (holdings.CarriesFollowed(ask.DispatchName, includeSled: true))
+        if (holdings.Histories.Of(ask.DispatchName) is not { IsOver: true, Last.What: "returned" })
         {
-            holdings.ConsumeFollowedItem(ask.DispatchName, new Cause("returned", holdings.Provenance.PlayerActor), includeSled: true);
+            if (!holdings.ConsumeFollowedItem(ask.DispatchName, new Cause("returned", holdings.Provenance.PlayerActor), includeSled: false))
+                throw new InvalidOperationException($"Cannot settle given-back without returning '{ask.DispatchName}'.");
             OnInventoryMutated?.Invoke();
         }
         holdings.Histories.LetGo(ask.DispatchName);
@@ -594,10 +594,27 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             return new("You have said so already.", "", Done: false);
         if (answer == FrontierAskAnswer.GivenBack && ask.Answer != FrontierAskAnswer.Yes)
             return new("You haven't said that you would take it.", "", Done: false);
+        if (answer == FrontierAskAnswer.GivenBack && quest.Has(SilentSignalPost.DispatchDelivered))
+            return new("You already delivered that dispatch.", "", Done: false);
         if (answer is FrontierAskAnswer.No or FrontierAskAnswer.Later && ask.Answer == FrontierAskAnswer.Yes)
             return new("You already agreed to take it — you can only give it back.", "", Done: false);
         if (answer == FrontierAskAnswer.Yes && !CanFitDispatchInPack())
             return new("Your pack won't take the tube just now — clear a little room and ask again.", "", Done: false);
+
+        if (answer == FrontierAskAnswer.GivenBack)
+        {
+            string carryRefusal = DispatchCarryRefusal(ask);
+            if (carryRefusal.Length > 0)
+                return new(carryRefusal, "", Done: false);
+            if (!holdings.ConsumeFollowedItem(
+                ask.DispatchName,
+                new Cause("returned", holdings.Provenance.PlayerActor),
+                includeSled: false))
+            {
+                return new("You haven't got the sealed dispatch in your pack.", "", Done: false);
+            }
+            OnInventoryMutated?.Invoke();
+        }
 
         asks[quest.Name] = ask with { Answer = answer, AnsweredAtSeconds = clock.Now };
         MarkDirty();
@@ -708,6 +725,15 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         if (holdings.PackLoad + ItemCatalog.MapCase.CarryCost > ItemCatalog.CarryLimit)
             return false;
         return holdings.Held().Count < InventorySlots.Count;
+    }
+
+    private string DispatchCarryRefusal(FrontierAskState ask)
+    {
+        if (holdings.CarriesFollowed(ask.DispatchName, includeSled: false))
+            return "";
+        return holdings.CarriesFollowed(ask.DispatchName, includeSled: true)
+            ? "The sealed dispatch is stowed on your sled. Bring it in your pack."
+            : "You are not carrying the Reckoning House sealed dispatch.";
     }
 
     private void UpsertNote(string id, string questName, string heading, string speaker, string body, bool settled)

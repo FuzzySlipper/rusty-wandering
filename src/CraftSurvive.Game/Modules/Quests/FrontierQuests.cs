@@ -69,6 +69,7 @@ internal interface IFrontierAskHost
     bool HasAnswer(Quest quest, FrontierAskAnswer answer);
     double DeadlineOf(Quest quest);
     bool IsDeliveryHandedOver(Quest quest);
+    bool IsDispatchReturned(Quest quest);
     bool IsDispatchIrrecoverablyGone(Quest quest);
     bool IsAskerInformed(Quest quest);
     string? BringOriginTalk(Quest quest);
@@ -198,7 +199,7 @@ internal static class SilentSignalPost
                     Ends = EndDeclined,
                     Needs = "turn down carrying the dispatch",
                 },
-                new Wait(GivenBack, q => host.HasAnswer(q, FrontierAskAnswer.GivenBack), host.OnGivenBack)
+                new Wait(GivenBack, q => host.HasAnswer(q, FrontierAskAnswer.GivenBack) && host.IsDispatchReturned(q), host.OnGivenBack)
                 {
                     AtFirst = false,
                     On = [QuestEvents.AskAnswered],

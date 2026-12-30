@@ -9,6 +9,53 @@ using RustyWorlds.Handling;
 namespace CraftSurvive.Game.Modules.Inventory;
 
 /// <summary>
+/// Distinguishes how a transfer or trade selects among fungible and followed copies of an item (#13247 R13247-2):
+/// <see cref="Any"/> for unrestricted bulk requests (such as Take All), <see cref="UnnamedOnly"/> when the player
+/// explicitly chose an ordinary displayed line, or <see cref="Named"/> when the player chose a specific followed item.
+/// </summary>
+internal readonly record struct FollowedSelection
+{
+    private readonly bool unnamedOnly;
+    private readonly string? name;
+
+    private FollowedSelection(bool unnamedOnly, string? name)
+    {
+        this.unnamedOnly = unnamedOnly;
+        this.name = name;
+    }
+
+    /// <summary>Unrestricted bulk request: any matching stack is eligible.</summary>
+    internal static FollowedSelection Any => default;
+
+    /// <summary>Explicitly selected ordinary (unfollowed) lot: never matches a followed named item.</summary>
+    internal static FollowedSelection UnnamedOnly => new(unnamedOnly: true, name: null);
+
+    /// <summary>Explicitly selected followed item: matches only the lot carrying <paramref name="name"/>.</summary>
+    internal static FollowedSelection Named(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return new(unnamedOnly: false, name: name);
+    }
+
+    /// <summary>Builds an explicit lot selection from a displayed line's optional followed name.</summary>
+    internal static FollowedSelection FromLineName(string? followedName) =>
+        string.IsNullOrEmpty(followedName) ? UnnamedOnly : Named(followedName);
+
+    /// <summary>Resolves an optional explicit selection alongside the legacy optional followed name parameter.</summary>
+    internal static FollowedSelection Resolve(FollowedSelection? selection, string? preferredFollowedName) =>
+        selection ?? (!string.IsNullOrEmpty(preferredFollowedName) ? Named(preferredFollowedName) : Any);
+
+    internal bool IsAny => !unnamedOnly && name is null;
+    internal bool IsUnnamedOnly => unnamedOnly;
+    internal string? FollowedName => name;
+
+    internal bool Matches(string? actualFollowedName) =>
+        name is not null ? string.Equals(actualFollowedName, name, StringComparison.Ordinal)
+        : unnamedOnly ? actualFollowedName is null
+        : true;
+}
+
+/// <summary>
 /// Everything the expedition owns together with its survival tracks, in one Engine
 /// <see cref="InventoryStore"/> and one atomic save (#11804, #12503, #12510, #13247): the pack, the gear worn,
 /// the goods on the sled, hunger/breath/wetness/chill, and named-item provenance (<see cref="Histories"/>).
@@ -43,6 +90,7 @@ internal sealed class Holdings
     private readonly ItemContainers containers;
     private readonly Dictionary<EquipmentSlot, CatalogItem> worn = [];
     private readonly Dictionary<EquipmentSlot, Mark> wornMarks = [];
+    private readonly Dictionary<EquipmentSlot, EntityId> wornUniqueEntities = [];
     private readonly ProductSaveSlot<CarriedItems> slot;
     private readonly ProductSaveSlot<ItemHistoriesSnapshot> historiesSlot;
     private bool started;
@@ -71,6 +119,14 @@ internal sealed class Holdings
     {
         for (int i = 0; i < WornStackIds.Length; i++)
             if (WornStackIds[i].Equals(stack)) return i;
+        return -1;
+    }
+
+    /// <summary>Equipment slot index for a unique item entity currently inside <see cref="WornContainer"/>, or -1 if none (#13247 R13247-1).</summary>
+    internal int WornSlotOf(EntityId uniqueEntity)
+    {
+        foreach (KeyValuePair<EquipmentSlot, EntityId> pair in wornUniqueEntities)
+            if (pair.Value.Equals(uniqueEntity)) return (int)pair.Key;
         return -1;
     }
 
@@ -160,16 +216,22 @@ internal sealed class Holdings
     {
         if (wornMarks.TryGetValue(where, out Mark cached) && cached != Mark.None)
             return cached;
-        return store.TryGetInventory(wornContainer.Owner, out _)
-            ? marks.Of(new StackPlace(wornContainer.Owner, WornStack(where)))
-            : Mark.None;
+        if (!store.TryGetInventory(wornContainer.Owner, out _))
+            return Mark.None;
+        if (wornUniqueEntities.TryGetValue(where, out EntityId uid))
+            return marks.Of(uid);
+        return marks.Of(new StackPlace(wornContainer.Owner, WornStack(where)));
     }
 
     /// <summary>Sets or clears the ownership mark carried by worn gear in <paramref name="where"/> (#13113 R13113-2).</summary>
     internal void SetWornMark(EquipmentSlot where, Mark mark)
     {
         if (store.TryGetInventory(wornContainer.Owner, out _))
+        {
             marks.Set(new StackPlace(wornContainer.Owner, WornStack(where)), mark);
+            if (wornUniqueEntities.TryGetValue(where, out EntityId uid))
+                marks.Set(uid, mark);
+        }
 
         Mark existing = wornMarks.TryGetValue(where, out Mark prev) ? prev : Mark.None;
         if (Equals(existing, mark)) return;
@@ -185,6 +247,8 @@ internal sealed class Holdings
         {
             for (int i = 0; i < WornStackIds.Length; i++)
                 marks.Set(new StackPlace(wornContainer.Owner, WornStackIds[i]), Mark.None);
+            foreach (EntityId uid in wornUniqueEntities.Values)
+                marks.Set(uid, Mark.None);
         }
 
         if (wornMarks.Count == 0) return;
@@ -347,6 +411,7 @@ internal sealed class Holdings
         List<ItemState> wornUniques = [];
         List<(EntityId Id, string Name)> wornUniqueNames = [];
         List<(InventoryStackId Id, string Name)> wornStackNames = [];
+        wornUniqueEntities.Clear();
 
         List<InventoryStack> sledStacks = [.. SledStacks(owned.Sled)];
         List<ItemState> sledUniques = [];
@@ -382,15 +447,22 @@ internal sealed class Holdings
                         if (EquipmentSlots.IsValid((EquipmentSlot)b.SlotIndex))
                         {
                             EquipmentSlot eqSlot = (EquipmentSlot)b.SlotIndex;
+                            InventoryStackId stackId = WornStack(eqSlot);
                             if (b.IsUnique)
                             {
-                                EntityId uid = provenance.AllocateUniqueItemEntity();
-                                wornUniques.Add(new ItemState(uid, ItemCatalog.UniqueDefinitionOf(item)));
-                                wornUniqueNames.Add((uid, b.Name));
+                                // Reconcile with base worn entry so the equipment slot holds only the transformed unique item (#13247 R13247-1).
+                                int baseIdx = wornStacks.FindIndex(s => s.Id == stackId && s.Definition == item.DefinitionId);
+                                if (baseIdx >= 0)
+                                {
+                                    wornStacks.RemoveAt(baseIdx);
+                                    EntityId uid = provenance.AllocateUniqueItemEntity();
+                                    wornUniques.Add(new ItemState(uid, ItemCatalog.UniqueDefinitionOf(item)));
+                                    wornUniqueNames.Add((uid, b.Name));
+                                    wornUniqueEntities[eqSlot] = uid;
+                                }
                             }
                             else
                             {
-                                InventoryStackId stackId = WornStack(eqSlot);
                                 if (wornStacks.Any(s => s.Id == stackId && s.Definition == item.DefinitionId))
                                     wornStackNames.Add((stackId, b.Name));
                             }
@@ -400,17 +472,34 @@ internal sealed class Holdings
                     case FollowedBindingLocation.Sled:
                         if (b.IsUnique)
                         {
-                            EntityId uid = provenance.AllocateUniqueItemEntity();
-                            sledUniques.Add(new ItemState(uid, ItemCatalog.UniqueDefinitionOf(item)));
-                            sledUniqueNames.Add((uid, b.Name));
-                        }
-                        else
-                        {
-                            // Split 1 piece off a matching sled stack so the followed item occupies its own 1-piece stack.
+                            // SledGoods counts unique items in PlayerInventory.Sled; deduct 1 from unnamed base sled stacks so reload never duplicates (#13247 R13247-1).
+                            bool reconciled = false;
                             for (int i = 0; i < sledStacks.Count; i++)
                             {
                                 if (sledStacks[i].Definition != item.DefinitionId || sledStacks[i].Quantity == 0) continue;
-                                if (sledStacks[i].Quantity == 1 && !sledStackNames.Any(n => n.Id == sledStacks[i].Id))
+                                if (sledStackNames.Any(n => n.Id == sledStacks[i].Id)) continue;
+                                if (sledStacks[i].Quantity == 1)
+                                    sledStacks.RemoveAt(i);
+                                else
+                                    sledStacks[i] = new InventoryStack(sledStacks[i].Id, sledStacks[i].Definition, sledStacks[i].Quantity - 1);
+                                reconciled = true;
+                                break;
+                            }
+                            if (reconciled)
+                            {
+                                EntityId uid = provenance.AllocateUniqueItemEntity();
+                                sledUniques.Add(new ItemState(uid, ItemCatalog.UniqueDefinitionOf(item)));
+                                sledUniqueNames.Add((uid, b.Name));
+                            }
+                        }
+                        else
+                        {
+                            // Split 1 piece off an unnamed matching sled stack so the followed item occupies its own 1-piece stack.
+                            for (int i = 0; i < sledStacks.Count; i++)
+                            {
+                                if (sledStacks[i].Definition != item.DefinitionId || sledStacks[i].Quantity == 0) continue;
+                                if (sledStackNames.Any(n => n.Id == sledStacks[i].Id)) continue;
+                                if (sledStacks[i].Quantity == 1)
                                 {
                                     sledStackNames.Add((sledStacks[i].Id, b.Name));
                                     break;
@@ -480,6 +569,12 @@ internal sealed class Holdings
     /// <summary>Unique items currently held inside the pack (e.g. items transformed via <see cref="ContainerEdit.Becomes"/>, #13247).</summary>
     internal IReadOnlyList<UniqueInventoryItem> UniqueHeld() => store.View(pack.Owner).UniqueItems;
 
+    /// <summary>Unique items currently stowed on the sled (e.g. transformed via <see cref="ContainerEdit.Becomes"/>, #13247 R13247-1).</summary>
+    internal IReadOnlyList<UniqueInventoryItem> UniqueSled() => store.View(sled.Owner).UniqueItems;
+
+    /// <summary>Unique items currently worn in equipment slots (e.g. transformed via <see cref="ContainerEdit.Becomes"/>, #13247 R13247-1).</summary>
+    internal IReadOnlyList<UniqueInventoryItem> UniqueWorn() => store.View(wornContainer.Owner).UniqueItems;
+
     /// <summary>What the pack weighs, against <see cref="ItemCatalog.CarryLimit"/>.</summary>
     internal ulong PackLoad => store.View(pack.Owner).Capacity.FirstOrDefault(usage => usage.Metric == ItemCatalog.Carry).Used;
 
@@ -507,10 +602,13 @@ internal sealed class Holdings
         InventoryStackId wornStack = WornStack(targetSlot);
         bool hasWornStack = store.TryGetInventory(wornContainer.Owner, out _)
             && store.View(wornContainer.Owner).Stacks.Any(s => s.Id == wornStack);
+        bool hasWornUnique = wornUniqueEntities.TryGetValue(targetSlot, out EntityId previousUniqueId)
+            && store.TryGetInventory(wornContainer.Owner, out _)
+            && store.View(wornContainer.Owner).UniqueItems.Any(u => u.Entity.Equals(previousUniqueId));
 
         string? failed = Change(edit =>
         {
-            if (previous is null || !hasWornStack)
+            if (previous is null || (!hasWornStack && !hasWornUnique))
             {
                 edit.Cause = new Cause("equipped", provenance.PlayerActor);
                 ContainerMove moved = edit.MoveStack(pack, wornContainer, fromStack, 1UL, WhenFull.RefuseAll, onto: wornStack);
@@ -518,13 +616,15 @@ internal sealed class Holdings
             }
 
             // Atomic swap: move incoming pack item to temporary slot in WornContainer (freeing pack slot & load),
-            // move previously worn item back into pack slot, then slide incoming item into its equipment slot.
+            // move previously worn item back into pack, then slide incoming item into its equipment slot.
             edit.Cause = new Cause("equipped", provenance.PlayerActor);
             ContainerMove toSwap = edit.MoveStack(pack, wornContainer, fromStack, 1UL, WhenFull.RefuseAll, onto: WornSwapStack);
             if (toSwap.Moved != 1UL) return Why(toSwap.Stop);
 
             edit.Cause = new Cause("unequipped", provenance.PlayerActor);
-            ContainerMove returned = edit.MoveStack(wornContainer, pack, wornStack, 1UL, WhenFull.RefuseAll, onto: fromStack);
+            ContainerMove returned = hasWornUnique
+                ? edit.MoveUnique(wornContainer, pack, previousUniqueId, WhenFull.RefuseAll)
+                : edit.MoveStack(wornContainer, pack, wornStack, 1UL, WhenFull.RefuseAll, onto: fromStack);
             if (returned.Moved != 1UL) return Why(returned.Stop);
 
             edit.Cause = new Cause("equipped", provenance.PlayerActor);
@@ -534,6 +634,7 @@ internal sealed class Holdings
 
         if (failed is not null) return failed;
 
+        wornUniqueEntities.Remove(targetSlot);
         Wear(targetSlot, candidate);
         SyncWornMarkFromContainer(targetSlot);
         return null;
@@ -554,11 +655,21 @@ internal sealed class Holdings
         InventoryStackId wornStack = WornStack(equipSlot);
         bool hasWornStack = store.TryGetInventory(wornContainer.Owner, out _)
             && store.View(wornContainer.Owner).Stacks.Any(s => s.Id == wornStack);
+        bool hasWornUnique = wornUniqueEntities.TryGetValue(equipSlot, out EntityId wornUniqueId)
+            && store.TryGetInventory(wornContainer.Owner, out _)
+            && store.View(wornContainer.Owner).UniqueItems.Any(u => u.Entity.Equals(wornUniqueId));
 
         int resolvedSlot = -1;
         string? failed = Change(edit =>
         {
             edit.Cause = new Cause("unequipped", provenance.PlayerActor);
+            if (hasWornUnique)
+            {
+                Container dest = targetPackSlot >= 0 ? pack : PackFor(keepFree);
+                ContainerMove moved = edit.MoveUnique(wornContainer, dest, wornUniqueId, WhenFull.RefuseAll);
+                if (moved.Moved != 1UL) return Why(moved.Stop);
+                return null;
+            }
             if (hasWornStack)
             {
                 Container dest = targetPackSlot >= 0 ? pack : PackFor(keepFree);
@@ -586,6 +697,7 @@ internal sealed class Holdings
         if (failed is not null) return failed;
 
         placedSlot = resolvedSlot;
+        wornUniqueEntities.Remove(equipSlot);
         Wear(equipSlot, null);
         SetWornMark(equipSlot, Mark.None);
         return null;
@@ -593,9 +705,11 @@ internal sealed class Holdings
 
     private void SyncWornMarkFromContainer(EquipmentSlot eqSlot)
     {
-        Mark mark = store.TryGetInventory(wornContainer.Owner, out _)
-            ? marks.Of(new StackPlace(wornContainer.Owner, WornStack(eqSlot)))
-            : Mark.None;
+        Mark mark = !store.TryGetInventory(wornContainer.Owner, out _)
+            ? Mark.None
+            : wornUniqueEntities.TryGetValue(eqSlot, out EntityId uid)
+                ? marks.Of(uid)
+                : marks.Of(new StackPlace(wornContainer.Owner, WornStack(eqSlot)));
         Mark prev = wornMarks.TryGetValue(eqSlot, out Mark cached) ? cached : Mark.None;
         if (Equals(prev, mark)) return;
         if (mark == Mark.None) wornMarks.Remove(eqSlot);
@@ -699,10 +813,49 @@ internal sealed class Holdings
     internal bool IsFollowedSlot(int slot) => FollowedNameOfSlot(slot) is not null;
 
     /// <summary>Name of the followed item currently worn in <paramref name="eqSlot"/>, or null.</summary>
-    internal string? FollowedNameOfWorn(EquipmentSlot eqSlot) =>
-        store.TryGetInventory(wornContainer.Owner, out _)
-            ? Histories.NameOf(new StackPlace(wornContainer.Owner, WornStack(eqSlot)))
-            : null;
+    internal string? FollowedNameOfWorn(EquipmentSlot eqSlot)
+    {
+        if (!store.TryGetInventory(wornContainer.Owner, out _)) return null;
+        if (wornUniqueEntities.TryGetValue(eqSlot, out EntityId uid) && Histories.NameOf(uid) is string uniqueName)
+            return uniqueName;
+        return Histories.NameOf(new StackPlace(wornContainer.Owner, WornStack(eqSlot)));
+    }
+
+    /// <summary>Moves a worn item (fungible stack or transformed unique) directly onto the sled in one atomic edit (#13247 R13247-1).</summary>
+    internal string? MoveWornToSled(EquipmentSlot eqSlot, CatalogItem item)
+    {
+        bool hasWornUnique = wornUniqueEntities.TryGetValue(eqSlot, out EntityId wornUid)
+            && store.TryGetInventory(wornContainer.Owner, out _)
+            && store.View(wornContainer.Owner).UniqueItems.Any(u => u.Entity.Equals(wornUid));
+        InventoryStackId wornStack = WornStack(eqSlot);
+        bool hasWornStack = store.TryGetInventory(wornContainer.Owner, out _)
+            && store.View(wornContainer.Owner).Stacks.Any(s => s.Id == wornStack);
+
+        string? failed = Change(edit =>
+        {
+            if (hasWornUnique)
+            {
+                ContainerMove mv = edit.MoveUnique(wornContainer, sled, wornUid, WhenFull.RefuseAll);
+                return mv.Moved == 1UL ? null : "The sled is full.";
+            }
+            if (hasWornStack)
+            {
+                ContainerMove mv = edit.MoveStack(wornContainer, sled, wornStack, 1UL, WhenFull.RefuseAll);
+                return mv.Moved == 1UL ? null : "The sled is full.";
+            }
+
+            Mark wornMark = WornMarkOf(eqSlot);
+            edit.Add(sled, item.DefinitionId, 1UL, WhenFull.RefuseAll,
+                mark: wornMark == Mark.None ? null : wornMark);
+            return null;
+        }, new Cause(Became.PutIn, provenance.PlayerActor));
+
+        if (failed is not null) return failed;
+        wornUniqueEntities.Remove(eqSlot);
+        Wear(eqSlot, null);
+        SetWornMark(eqSlot, Mark.None);
+        return null;
+    }
 
     /// <summary>Begins following one item in pack slot <paramref name="slot"/> under <paramref name="name"/> (splitting 1 piece out if stacked).</summary>
     internal bool FollowPackSlot(int slot, string name, Cause? first = null)
@@ -781,6 +934,13 @@ internal sealed class Holdings
             {
                 if (!string.Equals(Histories.NameOf(new StackPlace(container.Owner, stack.Id)), name, StringComparison.Ordinal))
                     continue;
+                int wornIdx = ReferenceEquals(container, wornContainer) ? WornSlotOf(stack.Id) : -1;
+                if (ReferenceEquals(container, wornContainer))
+                {
+                    if (wornIdx < 0 || !EquipmentSlots.IsValid((EquipmentSlot)wornIdx)) return false;
+                    if (intoItem.Gear is null || intoItem.Gear.Slot != (EquipmentSlot)wornIdx) return false;
+                }
+                Mark priorMark = marks.Of(new StackPlace(container.Owner, stack.Id));
                 using ContainerEdit edit = containers.Edit(how ?? new Cause(Became.MadeInto, provenance.PlayerActor));
                 if (!edit.UseStack(container, stack.Id, 1UL)) return false;
                 EntityId nextId = provenance.AllocateUniqueItemEntity();
@@ -788,11 +948,13 @@ internal sealed class Holdings
                 if (!edit.AddUnique(container, nextState)) return false;
                 if (!edit.Becomes(name, container, nextId, how ?? new Cause(Became.MadeInto, provenance.PlayerActor))) return false;
                 if (!edit.Publish()) return false;
+                if (priorMark != Mark.None) marks.Set(nextId, priorMark);
                 if (ReferenceEquals(container, wornContainer))
                 {
-                    int wornIdx = WornSlotOf(stack.Id);
-                    if (wornIdx >= 0 && EquipmentSlots.IsValid((EquipmentSlot)wornIdx))
-                        Wear((EquipmentSlot)wornIdx, intoItem);
+                    EquipmentSlot eqSlot = (EquipmentSlot)wornIdx;
+                    wornUniqueEntities[eqSlot] = nextId;
+                    Wear(eqSlot, intoItem);
+                    SyncWornMarkFromContainer(eqSlot);
                 }
                 return true;
             }
@@ -801,13 +963,29 @@ internal sealed class Holdings
             {
                 if (!string.Equals(Histories.NameOf(u.Entity), name, StringComparison.Ordinal))
                     continue;
+                int wornIdx = ReferenceEquals(container, wornContainer) ? WornSlotOf(u.Entity) : -1;
+                if (ReferenceEquals(container, wornContainer))
+                {
+                    if (wornIdx < 0 || !EquipmentSlots.IsValid((EquipmentSlot)wornIdx)) return false;
+                    if (intoItem.Gear is null || intoItem.Gear.Slot != (EquipmentSlot)wornIdx) return false;
+                }
+                Mark priorMark = marks.Of(u.Entity);
                 using ContainerEdit edit = containers.Edit(how ?? new Cause(Became.MadeInto, provenance.PlayerActor));
                 if (!edit.UseUnique(container, u.Entity)) return false;
                 EntityId nextId = provenance.AllocateUniqueItemEntity();
                 ItemState nextState = new(nextId, ItemCatalog.UniqueDefinitionOf(intoItem));
                 if (!edit.AddUnique(container, nextState)) return false;
                 if (!edit.Becomes(name, container, nextId, how ?? new Cause(Became.MadeInto, provenance.PlayerActor))) return false;
-                return edit.Publish();
+                if (!edit.Publish()) return false;
+                if (priorMark != Mark.None) marks.Set(nextId, priorMark);
+                if (ReferenceEquals(container, wornContainer))
+                {
+                    EquipmentSlot eqSlot = (EquipmentSlot)wornIdx;
+                    wornUniqueEntities[eqSlot] = nextId;
+                    Wear(eqSlot, intoItem);
+                    SyncWornMarkFromContainer(eqSlot);
+                }
+                return true;
             }
         }
 
@@ -863,8 +1041,17 @@ internal sealed class Holdings
             {
                 if (!string.Equals(Histories.NameOf(u.Entity), name, StringComparison.Ordinal))
                     continue;
+                int wornIdx = ReferenceEquals(container, wornContainer) ? WornSlotOf(u.Entity) : -1;
                 using ContainerEdit edit = containers.Edit(cause);
-                return edit.UseUnique(container, u.Entity) && edit.Publish();
+                if (!edit.UseUnique(container, u.Entity) || !edit.Publish()) return false;
+                if (ReferenceEquals(container, wornContainer) && wornIdx >= 0 && EquipmentSlots.IsValid((EquipmentSlot)wornIdx))
+                {
+                    EquipmentSlot eqSlot = (EquipmentSlot)wornIdx;
+                    wornUniqueEntities.Remove(eqSlot);
+                    Wear(eqSlot, null);
+                    SetWornMark(eqSlot, Mark.None);
+                }
+                return true;
             }
         }
         return false;
@@ -931,6 +1118,7 @@ internal sealed class Holdings
             marks.Set(new StackPlace(pack.Owner, InventorySlots.Stack(s)), Mark.None);
 
         ReplaceContainer(wornContainer, new ContainerContents([new InventoryStack(WornStack(EquipmentSlot.MainHand), ItemCatalog.Blade.DefinitionId, 1UL)], []), []);
+        wornUniqueEntities.Clear();
         worn.Clear();
         ClearWornMarks();
         Wear(EquipmentSlot.MainHand, ItemCatalog.Blade);
@@ -965,7 +1153,7 @@ internal sealed class Holdings
     internal bool SaveHistoriesNow()
     {
         IReadOnlyList<History> all = Histories.Read();
-        List<SavedFollowedBinding> bindings = provenance.CaptureBindings(pack, sled, wornContainer);
+        List<SavedFollowedBinding> bindings = provenance.CaptureBindings(pack, sled, wornContainer, WornSlotOf);
         if (!historiesSlot.Save(new ItemHistoriesSnapshot(all, bindings)))
             return false;
         hadSavedHistories = all.Count > 0 || bindings.Count > 0;
@@ -1028,7 +1216,7 @@ internal sealed class Holdings
             hash = Mix(hash, last.In?.Person?.Value ?? 0UL);
         }
 
-        foreach (SavedFollowedBinding b in provenance.CaptureBindings(pack, sled, wornContainer)
+        foreach (SavedFollowedBinding b in provenance.CaptureBindings(pack, sled, wornContainer, WornSlotOf)
             .OrderBy(one => one.Name, StringComparer.Ordinal))
         {
             hash = MixString(hash, b.Name);

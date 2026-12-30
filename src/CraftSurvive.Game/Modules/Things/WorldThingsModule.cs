@@ -413,87 +413,183 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     /// <summary>
     /// Moves up to <paramref name="count"/> of <paramref name="item"/> from world container <paramref name="containerId"/>
-    /// into <see cref="Holdings.Pack"/> (preferring <paramref name="targetPackSlot"/> or <paramref name="preferredFollowedName"/> when given),
-    /// using <see cref="ContainerEdit.MoveStack"/> with explicit <see cref="Cause"/> so followed provenance travels intact (#13110, #13247).
+    /// into <see cref="Holdings.Pack"/> (respecting <paramref name="targetPackSlot"/> and explicit <paramref name="followedSelection"/>),
+    /// using <see cref="ContainerEdit.MoveStack"/> with explicit <see cref="Cause"/> so followed provenance travels intact (#13110, #13247, R13247-2).
     /// </summary>
-    internal (int Moved, string Outcome) TransferFromContainer(string containerId, CatalogItem item, int count, int targetPackSlot = -1, string? preferredFollowedName = null)
+    internal (int Moved, string Outcome) TransferFromContainer(
+        string containerId,
+        CatalogItem item,
+        int count,
+        int targetPackSlot = -1,
+        string? preferredFollowedName = null,
+        FollowedSelection? followedSelection = null)
     {
         if (count <= 0 || !containersById.TryGetValue(containerId, out TrackedContainer? source))
             return (0, "It isn't there any more.");
 
+        FollowedSelection effective = FollowedSelection.Resolve(followedSelection, preferredFollowedName);
         EnsureTowerCachePopulated(source);
         source.Opened = true;
         InventoryView sourceView = holdings.Store.View(source.Container.Owner);
-        int available = sourceView.Stacks
-            .Where(s => s.Definition == item.DefinitionId)
-            .Sum(s => (int)s.Quantity);
-        int wanted = Math.Min(count, available);
-        if (wanted <= 0)
-            return (0, "It isn't there any more.");
-
-        ulong carryRoom = holdings.PackLoad >= ItemCatalog.CarryLimit ? 0UL : (ItemCatalog.CarryLimit - holdings.PackLoad) / Math.Max(1UL, item.CarryCost);
-        int byWeight = (int)Math.Min((ulong)wanted, carryRoom);
-        if (byWeight <= 0)
-            return (0, "The pack is full.");
 
         Cause takeCause = new(Became.Taken, holdings.Provenance.PlayerActor);
         int moved = 0;
+        int wanted;
 
-        if (!string.IsNullOrEmpty(preferredFollowedName))
+        if (effective.FollowedName is string exactName)
         {
-            InventoryStack exact = sourceView.Stacks.FirstOrDefault(s =>
-                s.Definition == item.DefinitionId && s.Quantity > 0
-                && string.Equals(holdings.Histories.NameOf(new StackPlace(source.Container.Owner, s.Id)), preferredFollowedName, StringComparison.Ordinal));
-            if (exact.Quantity > 0)
+            wanted = 1;
+            InventoryStack? exactStack = null;
+            foreach (InventoryStack candidate in sourceView.Stacks)
             {
+                if (candidate.Definition == item.DefinitionId && candidate.Quantity > 0
+                    && string.Equals(holdings.Histories.NameOf(new StackPlace(source.Container.Owner, candidate.Id)), exactName, StringComparison.Ordinal))
+                {
+                    exactStack = candidate;
+                    break;
+                }
+            }
+
+            UniqueInventoryItem? exactUnique = null;
+            if (exactStack is null)
+            {
+                foreach (UniqueInventoryItem candidate in sourceView.UniqueItems)
+                {
+                    if (ItemCatalog.Of(candidate.Definition) == item
+                        && string.Equals(holdings.Histories.NameOf(candidate.Entity), exactName, StringComparison.Ordinal))
+                    {
+                        exactUnique = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (exactStack is null && exactUnique is null)
+                return (0, "It isn't there any more.");
+
+            if (holdings.PackLoad + item.CarryCost > ItemCatalog.CarryLimit)
+                return (0, "The pack is full.");
+
+            if (exactStack is InventoryStack exact)
+            {
+                if (InventorySlots.IsSlot(targetPackSlot))
+                {
+                    SlotContents? occ = holdings.Held().FirstOrDefault(c => c.Slot == targetPackSlot) is { Count: > 0 } existingSlot ? existingSlot : null;
+                    if (occ is not null)
+                        return (0, occ.Value.Item == item ? "Named items cannot be stacked together." : "Something else lies there.");
+                }
+
                 InventoryStackId? onto = InventorySlots.IsSlot(targetPackSlot) ? InventorySlots.Stack(targetPackSlot) : null;
                 using ContainerEdit edit = holdings.Containers.Edit(takeCause);
                 ContainerMove move = edit.MoveStack(source.Container, holdings.Pack, exact.Id, 1UL, WhenFull.RefuseAll, onto: onto);
                 if (move.Moved == 1UL && edit.Publish()) moved = 1;
                 else return (0, "The pack is full.");
             }
-        }
-
-        if (moved == 0 && InventorySlots.IsSlot(targetPackSlot))
-        {
-            SlotContents? existing = holdings.Held().FirstOrDefault(c => c.Slot == targetPackSlot) is { Count: > 0 } occ ? occ : null;
-            int slotRoom = existing is null
-                ? (int)item.MaxStack
-                : existing.Value.Item == item ? Math.Max(0, (int)item.MaxStack - existing.Value.Count) : 0;
-            int amount = Math.Min(byWeight, slotRoom);
-            if (amount <= 0)
-                return (0, existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.");
-
-            if (existing is not null && holdings.IsFollowedSlot(targetPackSlot))
-                return (0, "Named items cannot be stacked together.");
-
-            InventoryStackId onto = InventorySlots.Stack(targetPackSlot);
-            List<InventoryStack> matching = [.. sourceView.Stacks.Where(s => s.Definition == item.DefinitionId && s.Quantity > 0)];
-            int takenHere = 0;
-            string? failed = holdings.Change(edit =>
+            else if (exactUnique is UniqueInventoryItem uniqueMatch)
             {
-                int left = amount;
-                for (int i = 0; i < matching.Count && left > 0; i++)
-                {
-                    ulong take = (ulong)Math.Min(left, (int)matching[i].Quantity);
-                    ContainerMove mv = edit.MoveStack(source.Container, holdings.Pack, matching[i].Id, take, WhenFull.MoveWhatFits, onto: onto);
-                    takenHere += (int)mv.Moved;
-                    left -= (int)mv.Moved;
-                    if (mv.Moved < take) break;
-                }
-                return takenHere > 0 ? null : "The pack is full.";
-            }, takeCause);
-            if (failed is not null)
-                return (0, "The pack is full.");
-            moved = takenHere;
+                using ContainerEdit edit = holdings.Containers.Edit(takeCause);
+                ContainerMove move = edit.MoveUnique(source.Container, holdings.Pack, uniqueMatch.Entity, WhenFull.RefuseAll);
+                if (move.Moved == 1UL && edit.Publish()) moved = 1;
+                else return (0, "The pack is full.");
+            }
         }
-        else if (moved == 0)
+        else
         {
-            using ContainerEdit edit = holdings.Containers.Edit(takeCause);
-            ContainerMove mv = edit.Move(source.Container, holdings.Pack, item.DefinitionId, (ulong)wanted, WhenFull.MoveWhatFits);
-            if (mv.Moved > 0 && edit.Publish()) moved = (int)mv.Moved;
-            if (moved <= 0)
+            List<(InventoryStack Stack, string? FollowedName)> eligibleStacks =
+            [
+                .. sourceView.Stacks
+                    .Where(s => s.Definition == item.DefinitionId && s.Quantity > 0)
+                    .Select(s => (s, holdings.Histories.NameOf(new StackPlace(source.Container.Owner, s.Id))))
+                    .Where(entry => effective.Matches(entry.Item2)),
+            ];
+            List<UniqueInventoryItem> eligibleUniques = effective.IsAny
+                ? [.. sourceView.UniqueItems.Where(u => ItemCatalog.Of(u.Definition) == item)]
+                : [];
+
+            int available = eligibleStacks.Sum(e => (int)e.Stack.Quantity) + eligibleUniques.Count;
+            wanted = Math.Min(count, available);
+            if (wanted <= 0)
+                return (0, "It isn't there any more.");
+
+            ulong carryRoom = holdings.PackLoad >= ItemCatalog.CarryLimit ? 0UL : (ItemCatalog.CarryLimit - holdings.PackLoad) / Math.Max(1UL, item.CarryCost);
+            int byWeight = (int)Math.Min((ulong)wanted, carryRoom);
+            if (byWeight <= 0)
                 return (0, "The pack is full.");
+
+            if (InventorySlots.IsSlot(targetPackSlot))
+            {
+                SlotContents? existing = holdings.Held().FirstOrDefault(c => c.Slot == targetPackSlot) is { Count: > 0 } occ ? occ : null;
+                int slotRoom = existing is null
+                    ? (int)item.MaxStack
+                    : existing.Value.Item == item ? Math.Max(0, (int)item.MaxStack - existing.Value.Count) : 0;
+                int amount = Math.Min(byWeight, slotRoom);
+                if (amount <= 0)
+                    return (0, existing is not null && existing.Value.Item != item ? "Something else lies there." : "That stack is full.");
+
+                if (existing is not null && holdings.IsFollowedSlot(targetPackSlot))
+                    return (0, "Named items cannot be stacked together.");
+
+                List<InventoryStack> matching = existing is not null
+                    ? [.. eligibleStacks.Where(e => e.FollowedName is null).Select(e => e.Stack)]
+                    : [.. eligibleStacks.OrderBy(e => e.FollowedName is not null).Select(e => e.Stack)];
+                if (matching.Count == 0)
+                    return (0, existing is not null ? "Named items cannot be stacked together." : "It isn't there any more.");
+
+                InventoryStackId onto = InventorySlots.Stack(targetPackSlot);
+                int takenHere = 0;
+                string? failed = holdings.Change(edit =>
+                {
+                    int left = amount;
+                    for (int i = 0; i < matching.Count && left > 0; i++)
+                    {
+                        ulong take = (ulong)Math.Min(left, (int)matching[i].Quantity);
+                        ContainerMove mv = edit.MoveStack(source.Container, holdings.Pack, matching[i].Id, take, WhenFull.MoveWhatFits, onto: onto);
+                        takenHere += (int)mv.Moved;
+                        left -= (int)mv.Moved;
+                        if (mv.Moved < take) break;
+                    }
+                    return takenHere > 0 ? null : "The pack is full.";
+                }, takeCause);
+                if (failed is not null)
+                    return (0, "The pack is full.");
+                moved = takenHere;
+            }
+            else if (effective.IsUnnamedOnly)
+            {
+                int takenHere = 0;
+                string? failed = holdings.Change(edit =>
+                {
+                    int left = byWeight;
+                    for (int i = 0; i < eligibleStacks.Count && left > 0; i++)
+                    {
+                        ulong take = (ulong)Math.Min(left, (int)eligibleStacks[i].Stack.Quantity);
+                        ContainerMove mv = edit.MoveStack(source.Container, holdings.Pack, eligibleStacks[i].Stack.Id, take, WhenFull.MoveWhatFits);
+                        takenHere += (int)mv.Moved;
+                        left -= (int)mv.Moved;
+                        if (mv.Moved < take) break;
+                    }
+                    return takenHere > 0 ? null : "The pack is full.";
+                }, takeCause);
+                if (failed is not null)
+                    return (0, "The pack is full.");
+                moved = takenHere;
+            }
+            else
+            {
+                using ContainerEdit edit = holdings.Containers.Edit(takeCause);
+                ContainerMove mv = edit.Move(source.Container, holdings.Pack, item.DefinitionId, (ulong)wanted, WhenFull.MoveWhatFits);
+                int takenHere = (int)mv.Moved;
+                foreach (UniqueInventoryItem u in eligibleUniques)
+                {
+                    if (takenHere >= wanted) break;
+                    ContainerMove uMv = edit.MoveUnique(source.Container, holdings.Pack, u.Entity, WhenFull.MoveWhatFits);
+                    if (uMv.Moved == 1UL) takenHere++;
+                    else break;
+                }
+                if (takenHere > 0 && edit.Publish()) moved = takenHere;
+                if (moved <= 0)
+                    return (0, "The pack is full.");
+            }
         }
 
         if (source.Kind == WorldContainerKind.GroundBag && TotalItemCount(source) == 0)
@@ -512,7 +608,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         onInventoryMutated?.Invoke();
 
         string label = ContainerDisplayName(source.Kind).ToLowerInvariant();
-        string name = !string.IsNullOrEmpty(preferredFollowedName) ? preferredFollowedName : item.Name.ToLowerInvariant();
+        string name = effective.FollowedName ?? item.Name.ToLowerInvariant();
         string outcome = moved < wanted
             ? $"Took {moved} of {wanted} {name} from the {label}; the pack is full."
             : $"Took {moved} {name} from the {label}.";
@@ -524,7 +620,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// Moves up to <paramref name="count"/> of <paramref name="item"/> from pack slot <paramref name="sourcePackSlot"/>
     /// into a <see cref="WorldContainerKind.PlacedContainer"/> chest with explicit <see cref="Cause"/> (#13110, #13247).
     /// </summary>
-    internal (int Moved, string Outcome) TransferToContainer(string containerId, int sourcePackSlot, CatalogItem item, int count)
+    internal (int Moved, string Outcome) TransferToContainer(
+        string containerId,
+        int sourcePackSlot,
+        CatalogItem item,
+        int count,
+        FollowedSelection? followedSelection = null)
     {
         if (count <= 0 || !containersById.TryGetValue(containerId, out TrackedContainer? target))
             return (0, "It isn't there any more.");
@@ -535,6 +636,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         SlotContents? source = holdings.Held().FirstOrDefault(c => c.Slot == sourcePackSlot && c.Item == item) is { Count: > 0 } occ ? occ : null;
         if (source is not SlotContents existing)
+            return (0, "It isn't there any more.");
+
+        FollowedSelection effective = followedSelection ?? FollowedSelection.Any;
+        if (!effective.IsAny && !effective.Matches(holdings.FollowedNameOfSlot(sourcePackSlot)))
             return (0, "It isn't there any more.");
 
         // Placed chests do not persist per-stack ownership marks; prevent laundering stolen goods into chests (#13113 R13113-2).
@@ -2208,11 +2313,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
 
         Container container = entry.Container;
+        bool hadItems = holdings.Store.TryGetInventory(container.Owner, out _) && TotalItemCount(entry) > 0;
         holdings.Provenance.EndContainer(entry.Id, container, cause ?? new Cause(Became.ClearedAway));
         if (!holdings.Store.TryGetInventory(container.Owner, out _))
             localContainers.Restore(container, new ContainerContents([], []));
         (entry.Ephemeral ? separateThings : things).Remove(entry.Id);
         if (markDirty) dirty = true;
+        if (hadItems) onInventoryMutated?.Invoke();
     }
 
     private void SettleDeferredGroundBags()

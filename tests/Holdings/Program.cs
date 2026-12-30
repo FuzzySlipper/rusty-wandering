@@ -902,6 +902,173 @@ try
             });
         }
     });
+
+    Check.Section("TransformFollowedItem preserves pack, sled, and worn slots without duplication or invalid bindings across save/reload (#13247 R13247-1)", () =>
+    {
+        const string PackTransformed = "Stamped pack map case";
+        const string SledTransformed = "Stamped sled map case";
+        const string WornTransformed = "Stamped off-hand map case";
+        const string SoloSledTransformed = "Solo sled sealed case";
+
+        // 1. Pack, Sled (with an ordinary sibling MapCase), and Worn (OffHand) transformations all survive multiple save/reloads cleanly.
+        string folder = Path.Combine(root, "transform-all-locations");
+        using (TestGame game = new(folder))
+        {
+            game.Play(() =>
+            {
+                Histories histories = game.Holdings.Histories;
+                ActorId playerActor = game.Holdings.Provenance.PlayerActor;
+
+                // Pack: 1 ordinary MapCase + 1 followed MapCase transformed into unique.
+                game.Pack.Grant(ItemCatalog.MapCase.Id, 1);
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.MapCase, PackTransformed, new Cause("issued", playerActor)),
+                    "added pack followed MapCase");
+                Check.Equal(null, histories.WhatIsWrongAfter(PackTransformed, () =>
+                {
+                    Check.That(game.Holdings.TransformFollowedItem(PackTransformed, ItemCatalog.MapCase, new Cause(Became.MadeInto, playerActor)),
+                        "transformed pack followed MapCase");
+                }), "WhatIsWrongAfter clean on pack transformation");
+
+                // Sled: 1 ordinary MapCase + 1 followed MapCase stowed on sled, then transformed into unique on sled.
+                game.Pack.Grant(ItemCatalog.MapCase.Id, 1);
+                int ordinaryForSled = game.Holdings.Held().First(s => s.Item == ItemCatalog.MapCase && game.Holdings.FollowedNameOfSlot(s.Slot) is null).Slot;
+                game.Pack.TransferSlotToSled(ordinaryForSled, ItemCatalog.MapCase, 1, out int movedOrd);
+                Check.Equal(1, movedOrd, "stowed ordinary MapCase onto sled");
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.MapCase, SledTransformed, new Cause("issued", playerActor)),
+                    "added sled followed MapCase");
+                int sledFollowSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == SledTransformed).Slot;
+                game.Pack.TransferSlotToSled(sledFollowSlot, ItemCatalog.MapCase, 1, out int movedFol);
+                Check.Equal(1, movedFol, "stowed followed MapCase onto sled");
+                Check.Equal(null, histories.WhatIsWrongAfter(SledTransformed, () =>
+                {
+                    Check.That(game.Holdings.TransformFollowedItem(SledTransformed, ItemCatalog.MapCase, new Cause(Became.MadeInto, playerActor)),
+                        "transformed followed MapCase on sled");
+                }), "WhatIsWrongAfter clean on sled transformation");
+                Check.Equal(2, game.OnSled(ItemCatalog.MapCase), "sled holds 1 ordinary + 1 transformed unique before save");
+
+                // Worn: equip followed MapCase into OffHand, then transform while equipped.
+                Check.That(game.Holdings.AddFollowedItem(ItemCatalog.MapCase, WornTransformed, new Cause("issued", playerActor)),
+                    "added wearable followed MapCase");
+                int wornFollowSlot = game.Holdings.Held().Single(s => game.Holdings.FollowedNameOfSlot(s.Slot) == WornTransformed).Slot;
+                game.Pack.Equip(wornFollowSlot, EquipmentSlot.OffHand);
+                Check.Equal(WornTransformed, game.Holdings.FollowedNameOfWorn(EquipmentSlot.OffHand), "OffHand holds followed MapCase before transform");
+                Check.Equal(null, histories.WhatIsWrongAfter(WornTransformed, () =>
+                {
+                    Check.That(game.Holdings.TransformFollowedItem(WornTransformed, ItemCatalog.MapCase, new Cause(Became.MadeInto, playerActor)),
+                        "transformed worn followed MapCase while equipped in OffHand");
+                }), "WhatIsWrongAfter clean on worn transformation");
+                Check.Equal(WornTransformed, game.Holdings.FollowedNameOfWorn(EquipmentSlot.OffHand), "OffHand still reports transformed worn name");
+                Check.Equal((int)EquipmentSlot.OffHand, game.Holdings.WornSlotOf(game.Holdings.UniqueWorn().Single().Entity),
+                    "WornSlotOf resolves transformed OffHand unique entity to EquipmentSlot.OffHand");
+
+                // Save MUST succeed without ItemHistoriesCodec rejecting worn slot -1!
+                Check.That(game.Holdings.Save(), "Holdings.Save persists pack, sled, and worn unique bindings cleanly");
+                return true;
+            });
+        }
+
+        // Reload #1 and Save again to prove repeated round-trips never duplicate sled cargo or break worn bindings.
+        for (int roundTrip = 1; roundTrip <= 2; roundTrip++)
+        {
+            using TestGame reloaded = new(folder);
+            reloaded.Play(() =>
+            {
+                Histories histories = reloaded.Holdings.Histories;
+                histories.Look();
+
+                // Pack check: 1 ordinary stack + 1 unique transformed MapCase.
+                Check.Equal(1, reloaded.Holdings.Held().Count(s => s.Item == ItemCatalog.MapCase),
+                    $"round {roundTrip}: pack keeps exactly 1 ordinary MapCase stack");
+                Check.Equal(1, reloaded.Holdings.UniqueHeld().Count(u => histories.NameOf(u.Entity) == PackTransformed),
+                    $"round {roundTrip}: pack keeps exactly 1 unique '{PackTransformed}'");
+                Check.That(histories.Of(PackTransformed) is { IsOver: false } p && p.Last.What != Became.Lost,
+                    $"round {roundTrip}: pack transformed history unbroken");
+
+                // Sled check: total OnSled == 2 (1 ordinary stack + 1 unique transformed), NEVER duplicated!
+                Check.Equal(2, reloaded.OnSled(ItemCatalog.MapCase),
+                    $"round {roundTrip}: sled total MapCase count stays 2 (no duplication)");
+                Check.Equal(2, reloaded.SledLoad,
+                    $"round {roundTrip}: SledLoad stays 2 (no duplication)");
+                int sledStackCount = reloaded.Holdings.Store.View(reloaded.Holdings.Sled.Owner).Stacks
+                    .Where(s => s.Definition == ItemCatalog.MapCase.DefinitionId)
+                    .Sum(s => (int)s.Quantity);
+                Check.Equal(1, sledStackCount,
+                    $"round {roundTrip}: sled has exactly 1 ordinary MapCase stack (not 2)");
+                Check.Equal(1, reloaded.Holdings.UniqueSled().Count(u => histories.NameOf(u.Entity) == SledTransformed),
+                    $"round {roundTrip}: sled has exactly 1 unique '{SledTransformed}'");
+                Check.That(histories.Of(SledTransformed) is { IsOver: false } s && s.Last.What != Became.Lost,
+                    $"round {roundTrip}: sled transformed history unbroken");
+
+                // Worn check: OffHand holds ONLY the unique item (no duplicate worn stack!), valid slot preserved.
+                Check.That(reloaded.Holdings.Worn.TryGetValue(EquipmentSlot.OffHand, out CatalogItem? offHand) && offHand == ItemCatalog.MapCase,
+                    $"round {roundTrip}: OffHand remains equipped with MapCase");
+                Check.Equal(WornTransformed, reloaded.Holdings.FollowedNameOfWorn(EquipmentSlot.OffHand),
+                    $"round {roundTrip}: FollowedNameOfWorn(OffHand) restores '{WornTransformed}'");
+                Check.That(!reloaded.Holdings.Store.View(reloaded.Holdings.WornContainer.Owner).Stacks.Any(st => st.Id == Holdings.WornStack(EquipmentSlot.OffHand)),
+                    $"round {roundTrip}: WornContainer has no duplicate fungible stack for OffHand");
+                Check.Equal(1, reloaded.Holdings.UniqueWorn().Count(u => histories.NameOf(u.Entity) == WornTransformed),
+                    $"round {roundTrip}: WornContainer has exactly 1 unique '{WornTransformed}'");
+                Check.Equal((int)EquipmentSlot.OffHand, reloaded.Holdings.WornSlotOf(reloaded.Holdings.UniqueWorn().Single().Entity),
+                    $"round {roundTrip}: restored worn unique keeps EquipmentSlot.OffHand binding");
+                Check.That(histories.Of(WornTransformed) is { IsOver: false } w && w.Last.What != Became.Lost,
+                    $"round {roundTrip}: worn transformed history unbroken");
+
+                if (roundTrip == 1)
+                {
+                    Check.That(reloaded.Holdings.Save() && reloaded.Holdings.SaveHistoriesNow(),
+                        "round 1 re-save succeeds with valid worn slot and reconciled totals");
+                }
+                else
+                {
+                    // Unequipping transformed worn item after reload moves the unique cleanly back to Pack!
+                    Check.Equal(null, histories.WhatIsWrongAfter(WornTransformed, () =>
+                    {
+                        reloaded.Pack.Unequip(EquipmentSlot.OffHand, -1, out _);
+                    }), "unequipping restored transformed worn MapCase keeps provenance clean");
+                    Check.That(!reloaded.Holdings.Worn.ContainsKey(EquipmentSlot.OffHand), "OffHand cleared after unequip");
+                    Check.Equal(0, reloaded.Holdings.UniqueWorn().Count, "WornContainer unique cleared after unequip");
+                    Check.That(reloaded.Holdings.UniqueHeld().Any(u => histories.NameOf(u.Entity) == WornTransformed),
+                        "unequipped transformed MapCase now sits as unique in pack");
+                }
+
+                return true;
+            });
+        }
+
+        // 2. Solo transformed item on sled (no ordinary copy at all): must reload as count=1 with zero fungible stacks!
+        string soloFolder = Path.Combine(root, "transform-solo-sled");
+        using (TestGame solo = new(soloFolder))
+        {
+            solo.Play(() =>
+            {
+                ActorId playerActor = solo.Holdings.Provenance.PlayerActor;
+                Check.That(solo.Holdings.AddFollowedItem(ItemCatalog.MapCase, SoloSledTransformed, new Cause("issued", playerActor)),
+                    "added solo sled followed MapCase");
+                int slot = solo.Holdings.Held().Single(s => solo.Holdings.FollowedNameOfSlot(s.Slot) == SoloSledTransformed).Slot;
+                solo.Pack.TransferSlotToSled(slot, ItemCatalog.MapCase, 1, out int moved);
+                Check.Equal(1, moved, "stowed solo followed MapCase onto sled");
+                Check.That(solo.Holdings.TransformFollowedItem(SoloSledTransformed, ItemCatalog.MapCase, new Cause(Became.MadeInto, playerActor)),
+                    "transformed solo sled MapCase");
+                Check.That(solo.Holdings.Save(), "saved solo sled transformed item");
+                return true;
+            });
+        }
+
+        using (TestGame soloReloaded = new(soloFolder))
+        {
+            soloReloaded.Play(() =>
+            {
+                soloReloaded.Holdings.Histories.Look();
+                Check.Equal(1, soloReloaded.OnSled(ItemCatalog.MapCase), "solo transformed sled item reloads with count=1 (not 2)");
+                Check.Equal(0, soloReloaded.Holdings.Store.View(soloReloaded.Holdings.Sled.Owner).Stacks.Count,
+                    "solo transformed sled item creates zero phantom ordinary stacks");
+                Check.Equal(1, soloReloaded.Holdings.UniqueSled().Count, "solo transformed sled item restores as 1 unique item");
+                Check.Equal(SoloSledTransformed, soloReloaded.Holdings.Histories.NameOf(soloReloaded.Holdings.UniqueSled()[0].Entity),
+                    "solo transformed sled item preserves its exact provenance name");
+                return true;
+            });
+        }
+    });
 }
 finally
 {

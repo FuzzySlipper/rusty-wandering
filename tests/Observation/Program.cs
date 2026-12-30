@@ -2293,20 +2293,41 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                 Check.That(restored.EndedAt is double endedAt && Math.Abs(endedAt - deadlineSeconds) < 1e-6,
                     "quest EndedAt records the exact deadline moment, not the jump target");
 
-                // 3. Dispatch-lost branch: destroying the followed dispatch before delivery ends ask as dispatch-lost.
+                // 3. Dispatch-lost via actual container destruction (EndContainer) — NO manual NotifyItemMoved (#13247 R13247-3)!
                 holdings.Provenance.ClearHistories();
                 quests.Restart();
                 QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
                 Check.That(qDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
                     && qDebug.Make("silent", SilentSignalPost.Accepted).Succeeded,
-                    "advanced fresh ask to Accepted for dispatch-lost check");
+                    "advanced fresh ask to Accepted for container-destruction dispatch-lost check");
                 Quest lostQuest = quests.Quests.All.Single();
                 string lostDispatch = quests.AskOf(lostQuest.Name)!.DispatchName;
-                Check.That(holdings.ConsumeFollowedItem(lostDispatch, new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor)),
-                    "destroyed followed dispatch with explicit BrokenToPieces cause");
-                quests.NotifyItemMoved();
+                int lostSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == lostDispatch).Slot;
+
+                Container chest = new(new EntityId(0xE_9100UL));
+                holdings.Provenance.RegisterContainer(
+                    "chest:obs:1",
+                    chest,
+                    "placed chest",
+                    new Spot(HoldingsProvenance.OverworldPlace, Vector3.Zero),
+                    FollowedBindingLocation.WorldContainer);
+                using (ContainerEdit moveIntoChest = holdings.Containers.Edit(new Cause(Became.PutIn, holdings.Provenance.PlayerActor)))
+                {
+                    Check.Equal(1UL, moveIntoChest.MoveStack(holdings.Pack, chest, InventorySlots.Stack(lostSlot), 1UL, WhenFull.RefuseAll).Moved,
+                        "stashed accepted dispatch into chest");
+                    Check.That(moveIntoChest.Publish(), "published move into chest");
+                }
+                Check.That(lostQuest.IsOpen && lostQuest.End is null, "stashing dispatch in chest keeps ask open");
+
+                // Ending the container notifies QuestsModule automatically without any manual quests.NotifyItemMoved() call!
+                holdings.Provenance.EndContainer("chest:obs:1", chest, new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor));
                 Check.Equal(SilentSignalPost.EndDispatchLost, lostQuest.End,
-                    "irrevocably destroying the dispatch before delivery ends ask as dispatch-lost");
+                    "EndContainer reaches dispatch-lost immediately WITHOUT manual NotifyItemMoved (R13247-3)");
+                Check.That(holdings.Histories.Of(lostDispatch) is { IsOver: true, Last.What: Became.BrokenToPieces },
+                    "EndContainer records explicit BrokenToPieces history end");
+                Check.That(quests.JournalNotesSnapshot().Single().Settled
+                    && !quests.JournalNotesSnapshot().Single().Body.Contains("Carrying", StringComparison.Ordinal),
+                    $"journal note settles immediately on container destruction ({quests.JournalNotesSnapshot().Single().Body})");
                 return true;
             });
         }

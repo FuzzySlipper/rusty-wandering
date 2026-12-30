@@ -1485,6 +1485,20 @@ Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
     [], [new SavedFollowedBinding("bad-slot", FollowedBindingLocation.PackSlot, "", -1, ItemCatalog.MapCase.Code, false)]))),
     "ItemHistoriesCodec refuses invalid pack slot");
 Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
+    [], [new SavedFollowedBinding("bad-worn-unique", FollowedBindingLocation.WornSlot, "worn", -1, ItemCatalog.MapCase.Code, true)]))),
+    "ItemHistoriesCodec refuses invalid worn slot -1 on unique binding (#13247 R13247-1)");
+{
+    ItemHistoriesSnapshot wornUniqueSnap = new(
+        [new History("worn-case", [new Happened(Became.MadeInto, 42d)])],
+        [new SavedFollowedBinding("worn-case", FollowedBindingLocation.WornSlot, "worn", (int)EquipmentSlot.OffHand, ItemCatalog.MapCase.Code, true)]);
+    ItemHistoriesSnapshot wornUniqueBack = histCodec.Decode(histCodec.Encode(wornUniqueSnap));
+    Check.That(wornUniqueBack.Bindings.Count == 1
+        && wornUniqueBack.Bindings[0].Location == FollowedBindingLocation.WornSlot
+        && wornUniqueBack.Bindings[0].SlotIndex == (int)EquipmentSlot.OffHand
+        && wornUniqueBack.Bindings[0].IsUnique,
+        "ItemHistoriesCodec round-trips unique WornSlot binding with preserved equipment slot (#13247 R13247-1)");
+}
+Check.That(Throws(() => histCodec.Encode(new ItemHistoriesSnapshot(
     [], [new SavedFollowedBinding("missing-cid", FollowedBindingLocation.WorldContainer, "", -1, ItemCatalog.MapCase.Code, false)]))),
     "ItemHistoriesCodec refuses missing container id on WorldContainer binding");
 
