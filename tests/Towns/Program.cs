@@ -2326,6 +2326,21 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
             ResolveFrontierRoute = () => (originPort.Key, originPort.Name, upriverTown.Key, upriverTown.Name),
             ResolveKeeperName = (_, _) => "Margot Thibodeau",
         };
+        // Mirror CraftSurviveProduct's production InventoryModule refresh -> synchronous NotifyItemMoved callback loop (#13247 R13247-5).
+        string SnapshotPackSlots() => string.Join(";", holdings.Held().Select(s =>
+            $"{s.Slot}|{s.Item.Id}|{holdings.FollowedNameOfSlot(s.Slot) ?? s.Item.Name}|{s.Count}"));
+        string publishedPackSlots = SnapshotPackSlots();
+        int synchronousItemMovedCallbacks = 0;
+        quests.OnInventoryMutated = () =>
+        {
+            string nowSlots = SnapshotPackSlots();
+            if (!string.Equals(publishedPackSlots, nowSlots, StringComparison.Ordinal))
+            {
+                publishedPackSlots = nowSlots;
+                synchronousItemMovedCallbacks++;
+                quests.NotifyItemMoved();
+            }
+        };
         quests.Start();
 
         Check.Equal(0, quests.CheckKinds().Count, "QuestKind.Check passes with zero faults on Wandering's frontier ask");
@@ -2436,8 +2451,40 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.Equal(SilentSignalPost.EndDeclined, quests.Quests.All.Single().End, "declining ends frontier ask as declined");
         town.Back();
 
+        // 7b. R13247-5: Accept the dispatch, leave it in the pack, and return it immediately at the origin inn
+        //     with production inventory refresh + synchronous NotifyItemMoved callbacks wired -> MUST close as
+        //     EndGivenBack with the handback journal note and exactly one 'returned' history end (never dispatch-lost)!
         holdings.Provenance.ClearHistories();
         quests.Restart();
+        publishedPackSlots = SnapshotPackSlots();
+        Check.That(OpenInn(originPort), "opened inn for direct pack return check (#13247 R13247-5)");
+        town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out _, out _);
+        Quest directReturnAsk = quests.Quests.All.Single();
+        string directReturnDispatch = quests.AskOf(directReturnAsk.Name)!.DispatchName;
+        Check.That(holdings.CarriesFollowed(directReturnDispatch, includeSled: false), "direct return dispatch carried in pack");
+        int movedCallbacksBeforeDirectReturn = synchronousItemMovedCallbacks;
+        string? directReturnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? directReturnRefusal, out _);
+        Check.That(directReturnReply is not null && directReturnRefusal is null, "direct pack Return succeeds");
+        Check.That(synchronousItemMovedCallbacks > movedCallbacksBeforeDirectReturn,
+            "direct pack Return invoked production inventory refresh + synchronous NotifyItemMoved callback");
+        Check.Equal(SilentSignalPost.EndGivenBack, directReturnAsk.End,
+            $"direct pack Return ends ask as given-back rather than dispatch-lost (end={directReturnAsk.End ?? "open"})");
+        var directReturnNote = quests.JournalNotesSnapshot().Single();
+        Check.That(directReturnNote.Settled
+            && directReturnNote.Body.Contains("Handed back", StringComparison.Ordinal)
+            && !directReturnNote.Body.Contains("before reaching", StringComparison.Ordinal),
+            $"direct pack Return records handback journal note ({directReturnNote.Body})");
+        RustyWorlds.Containers.History? directReturnedHistory = holdings.Histories.Of(directReturnDispatch);
+        Check.That(!holdings.CarriesFollowed(directReturnDispatch)
+            && directReturnedHistory is { IsOver: true, Last.What: "returned" }
+            && directReturnedHistory.Lines.Count(l => l.IsEnd) == 1
+            && directReturnedHistory.Lines.Count(l => l.What == "returned") == 1,
+            "direct pack Return records exactly one 'returned' history end and removes dispatch from pack");
+        town.Back();
+
+        holdings.Provenance.ClearHistories();
+        quests.Restart();
+        publishedPackSlots = SnapshotPackSlots();
         Check.That(OpenInn(originPort), "opened inn for give-back availability & retrieval check (#13247 R13247-4)");
         town.AskTopic(QuestsModule.TopicAccept, _ => new(true, ""), _ => new(false, false, true), out _, out _);
         Quest giveBackAsk = quests.Quests.All.Single();
@@ -2523,9 +2570,18 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
         Check.That(OpenInn(originPort), "opened origin inn with dispatch back in pack");
         Check.Equal("", town.CurrentChoices.Single(c => c.Key == QuestsModule.TopicGiveBack).Reason,
             "Return topic is enabled again once dispatch is retrieved into pack");
+        publishedPackSlots = SnapshotPackSlots();
+        int movedCallbacksBeforeRetrievedReturn = synchronousItemMovedCallbacks;
         string? returnReply = town.AskTopic(QuestsModule.TopicGiveBack, _ => new(true, ""), _ => new(false, false, true), out string? returnRefusal, out _);
         Check.That(returnReply is not null && returnRefusal is null, "Return succeeds after retrieval");
+        Check.That(synchronousItemMovedCallbacks > movedCallbacksBeforeRetrievedReturn,
+            "retrieved Return invoked production inventory refresh + synchronous NotifyItemMoved callback");
         Check.Equal(SilentSignalPost.EndGivenBack, giveBackAsk.End, "giving back ends frontier ask as given-back");
+        var retrievedReturnNote = quests.JournalNotesSnapshot().Single();
+        Check.That(retrievedReturnNote.Settled
+            && retrievedReturnNote.Body.Contains("Handed back", StringComparison.Ordinal)
+            && !retrievedReturnNote.Body.Contains("before reaching", StringComparison.Ordinal),
+            $"retrieval + return records handback journal note ({retrievedReturnNote.Body})");
         RustyWorlds.Containers.History? returnedHistory = holdings.Histories.Of(giveBackDispatch);
         Check.That(!holdings.CarriesFollowed(giveBackDispatch)
             && returnedHistory is { IsOver: true, Last.What: "returned" }

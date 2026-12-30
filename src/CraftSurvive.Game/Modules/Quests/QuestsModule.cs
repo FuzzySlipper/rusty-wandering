@@ -393,7 +393,9 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     public bool IsDispatchIrrecoverablyGone(Quest quest)
     {
         if (!asks.TryGetValue(quest.Name, out FrontierAskState? ask)) return false;
-        return holdings.Histories.Of(ask.DispatchName) is { IsOver: true };
+        return holdings.Histories.Of(ask.DispatchName) is { IsOver: true } history
+            && !string.Equals(history.Last.What, "returned", StringComparison.Ordinal)
+            && !string.Equals(history.Last.What, "delivered", StringComparison.Ordinal);
     }
 
     public string? BringOriginTalk(Quest quest)
@@ -477,8 +479,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             speaker: ask.AskerName,
             body: $"Carrying the {ask.DispatchName} upriver to {ask.DestinationTownName} before the almanac press closes {deadline}. Bring word back to {ask.AskerName} in {ask.OriginTownName} once the mast log is checked.",
             settled: false);
-        OnInventoryMutated?.Invoke();
         MarkDirty();
+        OnInventoryMutated?.Invoke();
     }
 
     public void OnDeclined(Quest quest)
@@ -497,11 +499,12 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
     public void OnGivenBack(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
+        bool inventoryMutated = false;
         if (holdings.Histories.Of(ask.DispatchName) is not { IsOver: true, Last.What: "returned" })
         {
             if (!holdings.ConsumeFollowedItem(ask.DispatchName, new Cause("returned", holdings.Provenance.PlayerActor), includeSled: false))
                 throw new InvalidOperationException($"Cannot settle given-back without returning '{ask.DispatchName}'.");
-            OnInventoryMutated?.Invoke();
+            inventoryMutated = true;
         }
         holdings.Histories.LetGo(ask.DispatchName);
         UpsertNote(
@@ -512,15 +515,18 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             body: $"Handed back the {ask.DestinationTownName} dispatch at {ask.OriginTownName}; another courier will have to take the upriver run.",
             settled: true);
         MarkDirty();
+        if (inventoryMutated)
+            OnInventoryMutated?.Invoke();
     }
 
     public void OnDispatchDelivered(Quest quest)
     {
         FrontierAskState ask = EnsureAskState(quest);
+        bool inventoryMutated = false;
         if (holdings.CarriesFollowed(ask.DispatchName, includeSled: true))
         {
             holdings.ConsumeFollowedItem(ask.DispatchName, new Cause("delivered", holdings.Provenance.PlayerActor), includeSled: true);
-            OnInventoryMutated?.Invoke();
+            inventoryMutated = true;
         }
         holdings.Histories.LetGo(ask.DispatchName);
         UpsertNote(
@@ -531,6 +537,8 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             body: $"Delivered the {ask.DispatchName} to {ask.DestinationTownName}'s signal house. Bring word back to {ask.AskerName} at {ask.OriginTownName} when you next pass through.",
             settled: false);
         MarkDirty();
+        if (inventoryMutated)
+            OnInventoryMutated?.Invoke();
     }
 
     public void OnDispatchLost(Quest quest)
@@ -601,6 +609,7 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
         if (answer == FrontierAskAnswer.Yes && !CanFitDispatchInPack())
             return new("Your pack won't take the tube just now — clear a little room and ask again.", "", Done: false);
 
+        bool inventoryMutated = false;
         if (answer == FrontierAskAnswer.GivenBack)
         {
             string carryRefusal = DispatchCarryRefusal(ask);
@@ -613,13 +622,15 @@ internal sealed class QuestsModule : IProductModule, ITimeRules, IFrontierAskHos
             {
                 return new("You haven't got the sealed dispatch in your pack.", "", Done: false);
             }
-            OnInventoryMutated?.Invoke();
+            inventoryMutated = true;
         }
 
         asks[quest.Name] = ask with { Answer = answer, AnsweredAtSeconds = clock.Now };
         MarkDirty();
         quests.Tell(QuestEvents.AskAnswered);
         clock.Look();
+        if (inventoryMutated)
+            OnInventoryMutated?.Invoke();
 
         return answer switch
         {
