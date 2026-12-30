@@ -119,6 +119,8 @@ function createMiniDom() {
     }
     get className() { return this._className; }
     set className(v) { this.classList.setFromString(v); }
+    get childElementCount() { return this.children.filter((c) => typeof c !== 'string').length; }
+    get firstElementChild() { return this.children.find((c) => typeof c !== 'string') ?? null; }
     get textContent() {
       if (this.children.length === 0) return this._textContent;
       return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join('');
@@ -176,6 +178,17 @@ function createMiniDom() {
         cur = cur.parentElement;
       }
       return false;
+    }
+    closest(selector) {
+      const attr = selector.startsWith('[') && selector.endsWith(']') ? selector.slice(1, -1) : null;
+      const cls = selector.startsWith('.') ? selector.slice(1) : null;
+      let cur = this;
+      while (cur) {
+        if (attr && cur.attrs.has(attr)) return cur;
+        if (cls && cur.classList.contains(cls)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
     }
     querySelectorAll(selector) {
       const cls = selector.startsWith('.') ? selector.slice(1) : null;
@@ -251,6 +264,7 @@ function createMiniDom() {
     defaultView: win,
     get activeElement() { return activeElement; },
     createElement(tag) { return new FakeElement(tag, doc); },
+    createTextNode(text) { return String(text ?? ''); },
     addEventListener(type, fn) {
       const list = docListeners.get(type) ?? [];
       list.push(fn);
@@ -1100,6 +1114,185 @@ test('Use and Talk badges stay synchronized with fixed 1–9 handlers after swap
     doc.dispatchEvent(new FakeEvent('keydown', { key: '2', code: 'Digit2' }));
     assert.equal(talkPorts.claims.at(-1)?.data?.id, 'meal', 'Digit2 selects talk topic labeled 2');
     town.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.HTMLElement = prevEl;
+  }
+});
+
+test('Resting Words console (`mountWordsConsole` via `words-log.ts`) respects setCovered across play, menu, close, and Town with single acks (#13243 R13243-2)', async (t) => {
+  const wordsLogPath = join(compiledRoot, 'words-log.js');
+  const townPath = join(compiledRoot, 'town.js');
+  const layersPath = join(compiledRoot, 'layers.js');
+  if (!existsSync(wordsLogPath) || !existsSync(townPath)) {
+    t.skip('Run pnpm run check:ui before resting Words console tests');
+    return;
+  }
+
+  const { doc, body, win, FakeElement } = createMiniDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEl = globalThis.HTMLElement;
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.HTMLElement = FakeElement;
+
+  try {
+    const { mountWordsLog } = await import(pathToFileURL(wordsLogPath).href);
+    const { mountTown } = await import(pathToFileURL(townPath).href);
+    const { layers } = await import(pathToFileURL(layersPath).href);
+    Object.assign(layers, {
+      screen: false, ring: false, menu: false, options: false, title: false,
+      town: false, use: false, developer: false, loading: false, scene: false,
+    });
+
+    const makeWords = (generation, last, entries) => ({
+      generation,
+      last,
+      kept: 300,
+      entries,
+      open: false,
+      atTheLine: false,
+      waits: false,
+      loads: false,
+      doing: null,
+      heldBy: null,
+      script: null,
+      offers: null,
+      scroll: null,
+    });
+
+    const ports = createFakePorts({ townOpen: 0 });
+    const fakeUi = { setCursorMode() {}, setInteractionMode() {}, focusGameplay() {} };
+    let menuOpen = false;
+    let townOpen = false;
+
+    const wordsLog = mountWordsLog(ports.intents, ports.projection, {
+      host: body,
+      quietMs: 0,
+    });
+    const town = mountTown(body, fakeUi, ports.intents, ports.projection, undefined, wordsLog);
+
+    const syncCoverage = () => {
+      const covered = menuOpen;
+      wordsLog.setCovered(covered);
+      wordsLog.setUnlocked(!covered && townOpen);
+    };
+    layers.changed = () => {
+      townOpen = layers.town;
+      syncCoverage();
+    };
+
+    assert.ok(wordsLog.element !== null, 'mountWordsLog mounts the real .worlds-words resting console');
+    assert.equal(wordsLog.element.classList.contains('worlds-words'), true);
+
+    // 1. In play: resting log becomes visible when an entry arrives, with EXACTLY ONE `have` ack (no duplicates).
+    ports.claims.length = 0;
+    ports.pushProjection({
+      townOpen: 0,
+      worldsWords: makeWords(1, 1, [
+        { number: 1, kind: 'notice', text: 'You light the lantern.', speaker: null, wrong: false },
+      ]),
+    });
+    syncCoverage();
+    assert.equal(wordsLog.element.hidden, false, 'resting log is visible in play');
+    assert.equal(wordsLog.element.classList.contains('covered'), false, 'resting log is uncovered in play');
+    assert.equal(wordsLog.element.classList.contains('unlocked'), false, 'resting log stays passive/locked in play');
+    assert.ok(wordsLog.element.textContent.includes('You light the lantern.'), 'resting log renders entry text');
+    const playAcks = ports.claims.filter((c) => c.intent === 'worlds.words');
+    assert.deepEqual(playAcks, [{ intent: 'worlds.words', data: { act: 'have', generation: 1, last: 1, offerSeq: 0 } }],
+      'resting console sends exactly one worlds.words have ack with zero duplicates');
+
+    // 2. With a menu/pack open: setCovered(true) hides the resting log while new entries still buffer with single ack.
+    menuOpen = true;
+    syncCoverage();
+    assert.equal(wordsLog.element.classList.contains('covered'), true, 'opening a menu covers the resting log');
+    wordsLog.element.classList.add('quiet');
+    ports.claims.length = 0;
+    ports.pushProjection({
+      townOpen: 0,
+      worldsWords: makeWords(1, 2, [
+        { number: 2, kind: 'deed', text: 'Packed 4 bandages.', speaker: null, wrong: false },
+      ]),
+    });
+    const coveredAcks = ports.claims.filter((c) => c.intent === 'worlds.words');
+    assert.deepEqual(coveredAcks, [{ intent: 'worlds.words', data: { act: 'have', generation: 1, last: 2, offerSeq: 0 } }],
+      'entries arriving while covered send exactly one have ack');
+
+    // 3. After closing the menu: setCovered(false) reveals and wakes the resting log with what arrived while covered.
+    menuOpen = false;
+    syncCoverage();
+    assert.equal(wordsLog.element.classList.contains('covered'), false, 'closing menu uncovers the resting log');
+    assert.equal(wordsLog.element.classList.contains('quiet'), false, 'uncovering wakes the resting log');
+    assert.equal(wordsLog.element.hidden, false, 'resting log stays visible after closing menu');
+    assert.ok(wordsLog.element.textContent.includes('Packed 4 bandages.'), 'entries received while covered show after close');
+
+    // 4. During Town conversation: resting log remains uncovered & unlocked while Town keeps its transcript with single acks.
+    ports.claims.length = 0;
+    ports.pushProjection({
+      townOpen: 1,
+      townSelected: 'inn',
+      townSelectedName: "The Gull's Rest",
+      townVisit: '1',
+      townSpeaker: 'Mara',
+      townRole: 'Innkeeper',
+      townPortrait: '',
+      townSpeech: 'Warm soup by the hearth.',
+      townOutcome: '',
+      townChoices: 'news|Ask for news|Local rumours|1||talk',
+      worldsTalk: {
+        who: '1:inn',
+        title: 'Mara',
+        chosen: 0,
+        topics: [{ id: 'news', label: '1', words: 'Ask for news', whyNot: '', asked: false }],
+        said: '',
+        keys: '1–9 or click: ask',
+      },
+      worldsWords: makeWords(1, 3, [
+        { number: 3, kind: 'speech', text: 'Warm soup by the hearth.', speaker: 'Mara', wrong: false },
+      ]),
+    });
+    assert.equal(town.isOpen(), true, 'Town conversation is open');
+    assert.equal(wordsLog.element.classList.contains('covered'), false, 'resting log stays uncovered during Town conversation');
+    assert.equal(wordsLog.element.classList.contains('unlocked'), true, 'resting log unlocks for scrolling during Town conversation');
+    assert.ok(wordsLog.element.textContent.includes('Warm soup by the hearth.'), 'resting log shows Town speech');
+    const townAcks = ports.claims.filter((c) => c.intent === 'worlds.words');
+    assert.deepEqual(townAcks, [{ intent: 'worlds.words', data: { act: 'have', generation: 1, last: 3, offerSeq: 0 } }],
+      'Town + resting console still emit exactly one worlds.words have ack');
+
+    // Second Town reply verifies Town transcript preserves earlier speech alongside resting log.
+    ports.claims.length = 0;
+    ports.pushProjection({
+      townOpen: 1,
+      townSelected: 'inn',
+      townSelectedName: "The Gull's Rest",
+      townVisit: '1',
+      townSpeaker: 'Mara',
+      townRole: 'Innkeeper',
+      townPortrait: '',
+      townSpeech: 'The upriver ferry is overdue.',
+      townOutcome: '',
+      townChoices: 'news|Ask for news|Local rumours|1||talk',
+      worldsTalk: {
+        who: '1:inn',
+        title: 'Mara',
+        chosen: 0,
+        topics: [{ id: 'news', label: '1', words: 'Ask for news', whyNot: '', asked: true }],
+        said: '',
+        keys: '1–9 or click: ask',
+      },
+      worldsWords: makeWords(1, 4, [
+        { number: 4, kind: 'speech', text: 'The upriver ferry is overdue.', speaker: 'Mara', wrong: false },
+      ]),
+    });
+    const townLog = body.querySelector('.wy-town-log');
+    assert.equal(townLog.hidden, false, 'Town transcript renders earlier replies');
+    assert.ok(townLog.textContent.includes('Warm soup by the hearth.'), 'Town transcript preserves greeting');
+    assert.equal(ports.claims.filter((c) => c.intent === 'worlds.words').length, 1, 'second Town turn still sends single ack');
+
+    town.dispose();
+    wordsLog.dispose();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

@@ -48,6 +48,7 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     private Pointing pointing = null!;
     private UseKey useKey = null!;
 
+    private readonly Func<Search?>? searchProvider;
     private readonly List<string> currentOfferIds = [];
     private readonly CommandsPage commandsPage = new();
     private CommandRing commandRing = null!;
@@ -59,10 +60,11 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
     private bool actedInCurrentUpdate;
     private bool disposed;
 
-    internal WanderingUseKey(ISpatialService spatial, Func<SpatialSession> currentSession, Func<Asked, Refusal?> ask)
+    internal WanderingUseKey(ISpatialService spatial, Func<SpatialSession> currentSession, Func<Asked, Refusal?> ask, Func<Search?>? searchProvider = null)
     {
         this.spatial = spatial ?? throw new ArgumentNullException(nameof(spatial));
         this.currentSession = currentSession ?? throw new ArgumentNullException(nameof(currentSession));
+        this.searchProvider = searchProvider;
         ArgumentNullException.ThrowIfNull(ask);
 
         wrappedAsk = asked =>
@@ -93,6 +95,7 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
         pointing = new Pointing(uses, playerActor, new PointingTuning { Far = 4.0f });
         useKey = new UseKey(uses, pointing, playerActor, wrappedAsk)
         {
+            Search = searchProvider?.Invoke(),
             WouldRefuse = WouldRefuseOffer,
         };
         commandRing = new CommandRing(new Ring("Actions", (RingLine?)null), _ => { }, _ => null)
@@ -193,7 +196,7 @@ internal sealed class WanderingUseKey : IActorMaker<object, object>, IRosterRule
             if (!commandRing.IsOpen || !string.Equals(ringTitle, title, StringComparison.Ordinal))
             {
                 int? preservedPointed = commandRing.IsOpen ? commandRing.Pointed : null;
-                Ring useRing = Radial.OfUses(title, useKey, out int? defaultSlot, WorldThingsModule.UseVerbPlaces, WouldRefuseOffer);
+                Ring useRing = Radial.OfUses(title, useKey, out int? defaultSlot, WorldThingsModule.UseVerbPlaces, WouldRefuseOffer, search: searchProvider?.Invoke());
                 ringTitle = title;
                 ringActive = false;
                 commandRing.Open(useRing, held: false, defaultSlot: preservedPointed ?? defaultSlot, onClose: () =>

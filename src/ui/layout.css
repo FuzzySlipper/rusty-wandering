@@ -2786,3 +2786,52 @@
   font-size: .8rem;
   font-weight: 700;
 }
+
+/* --- Shared Rusty Worlds resting Words log (`words-console.ts`, #13243 R13243-2) --- */
+.wy-hud .worlds-words {
+  position: absolute;
+  left: var(--hud-edge);
+  bottom: 9.5rem;
+  width: min(26rem, 34vw);
+  z-index: 13;
+  background: var(--surface-chrome-solid);
+  border: 1px solid var(--border-chrome);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-plate);
+  color: var(--ink-chrome);
+  font-family: var(--font-body);
+  font-size: .84rem;
+  line-height: 1.42;
+}
+
+.wy-hud .worlds-words.passive {
+  background: var(--surface-hud-plate);
+  border-color: var(--border-chrome-subtle);
+}
+
+.wy-hud .worlds-words__speaker {
+  color: var(--accent-bright);
+}
+
+.wy-hud .worlds-words__speech {
+  color: var(--ink-chrome-bright);
+  border-left-color: var(--accent-bright);
+}
+
+.wy-hud .worlds-words__peek button,
+.wy-hud .worlds-words__bar button,
+.wy-hud .worlds-words__send {
+  font-family: var(--font-label);
+  color: var(--ink-chrome-bright);
+  background: var(--surface-chrome-raised);
+  border-color: var(--border-chrome);
+  border-radius: var(--radius-control);
+}
+
+.wy-hud .worlds-words__input {
+  font-family: var(--font-body);
+  color: var(--ink-chrome-bright);
+  background: var(--surface-chrome-inset);
+  border-color: var(--border-chrome);
+  border-radius: var(--radius-control);
+}

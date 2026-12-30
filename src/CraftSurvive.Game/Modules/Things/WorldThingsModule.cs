@@ -95,7 +95,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal static readonly Verb ShutVerb = new("shut", "Shuts it.");
     internal static readonly Verb TakeVerb = new("take", "Takes what fits into your pack.");
     internal static readonly Verb InspectVerb = new("inspect", "Looks inside.");
-    internal static readonly Verb UseVerb = new("use", "Uses it.");
+    internal static readonly Verb UseVerb = new("interact", "Uses it.");
 
     /// <summary>
     /// Fixed 8-direction clock placement for thing/person use verbs on the unified radial
@@ -112,6 +112,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         ["shut"] = 2,
         ["take"] = 3,
         ["steal"] = 3,
+        ["interact"] = 4,
         ["use"] = 4,
         ["button"] = 4,
         ["enter"] = 5,
@@ -143,6 +144,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly RustyWorlds.Handling.Things things;
     private readonly RustyWorlds.Handling.Things separateThings;
     private readonly Contents contents;
+    private readonly Contents separateContents;
     private readonly RustyWorlds.Handling.People people;
 
     private Barriers? walkingBarriers;
@@ -151,6 +153,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private RustyWorlds.Handling.Things? boundThings;
     private Uses? uses;
     private Pointing? pointing;
+    private Search? worldSearch;
+    private RustyWorlds.Playing.Actions? worldActions;
+    private UseActions? worldUseActions;
     private UseKey? useKey;
     private CommandRing? commandRing;
     private string? ringThingId;
@@ -229,6 +234,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         things = new RustyWorlds.Handling.Things(store, this, warnings.Add);
         separateThings = new RustyWorlds.Handling.Things(store, this, warnings.Add);
         contents = new Contents(things, ledger, roster, holdings.Containers, this) { JoinsWithin = BagMergeRadiusMetres };
+        separateContents = new Contents(separateThings, ledger, roster, holdings.Containers, this) { JoinsWithin = BagMergeRadiusMetres };
         people = new RustyWorlds.Handling.People(roster, PlayerBody, who => who == playerActor ? "player" : $"actor-{who.Value}");
 
         if (roster.TryGet(playerActor, out Actor? playerStanding) && playerStanding is not null)
@@ -251,6 +257,23 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.UseKey"/> instance.</summary>
     internal UseKey UseKey { get { EnsureSessionBound(); return useKey!; } }
+
+    /// <summary>Underlying live container <see cref="RustyWorlds.Handling.Search"/> bound to the active space (#13243).</summary>
+    internal Search Search { get { EnsureSessionBound(); return worldSearch!; } }
+
+    /// <summary>Underlying <see cref="RustyWorlds.Handling.UseActions"/> wiring container portion verbs into <see cref="DispatchAsked"/> (#13243).</summary>
+    internal UseActions UseActions { get { EnsureSessionBound(); return worldUseActions!; } }
+
+    /// <summary>Underlying unified <see cref="RustyWorlds.Commands.CommandRing"/> for thing/container radials (#13243).</summary>
+    internal CommandRing CommandRing { get { EnsureSessionBound(); return commandRing!; } }
+
+    /// <summary>Marks a world container shut or open so <see cref="Search.WhyCannotTake"/> and <see cref="CommandRing.Update"/> step back cleanly (#13243).</summary>
+    internal void SetContainerShut(string containerId, bool shut, string? reason = null)
+    {
+        if (!containersById.TryGetValue(containerId, out TrackedContainer? entry))
+            return;
+        entry.ShutReason = shut ? (string.IsNullOrWhiteSpace(reason) ? contents.IsShut : reason) : null;
+    }
 
     /// <summary>True while the interactive multi-offer hold-Use radial (<see cref="CommandsPage"/>) is open (#13195, #13243).</summary>
     internal bool IsUseMenuOpen => useKey?.Showing is not null && useKey.Shown.Count > 0;
@@ -1158,7 +1181,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         {
             if (!commandRing.IsOpen || !string.Equals(ringThingId, thingId, StringComparison.Ordinal))
             {
-                Ring useRing = Radial.OfUses(TitleForThing(thingId), useKey, out int? defaultSlot, UseVerbPlaces, WouldRefuseUse);
+                Ring useRing = Radial.OfUses(TitleForThing(thingId), useKey, out int? defaultSlot, UseVerbPlaces, WouldRefuseUse, search: worldSearch);
                 string openedThingId = thingId;
                 ringThingId = openedThingId;
                 lastUseSaid = string.Empty;
@@ -1222,6 +1245,17 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         EnsureSessionBound();
         if (!ActiveThings.TryGet(thingId, out Usable usable))
             return $"refused: unknown thing '{thingId}'";
+
+        if (string.Equals(verbName, TakeVerb.Name, StringComparison.OrdinalIgnoreCase)
+            && containersById.TryGetValue(thingId, out TrackedContainer? directContainer))
+        {
+            if (directContainer.ShutReason is string shutReason)
+                return shutReason;
+            PartialTransferOutcome outcome = TakeWhatFits(directContainer, ContainerDisplayName(directContainer.Kind).ToLowerInvariant());
+            SyncSavedDoorStates();
+            RefreshPrompt();
+            return outcome.Summary;
+        }
 
         List<Use> available = [];
         uses!.Of(playerActor, in usable, available);
@@ -1387,6 +1421,61 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             {
                 dirty = true;
             }
+            return;
+        }
+
+        if (used.How == UsedHow.Done && containersById.TryGetValue(used.Thing, out TrackedContainer? container))
+        {
+            if (string.Equals(used.Verb.Name, InspectVerb.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                InspectContainer(container);
+                return;
+            }
+
+            if (string.Equals(used.Verb.Name, contents.Take.Verb.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                container.Opened = true;
+                string label = ContainerDisplayName(container.Kind).ToLowerInvariant();
+                List<(CatalogItem Item, int Count)> taken = [];
+                if (used.Hands is { Went.Count: > 0 } hand)
+                {
+                    Dictionary<int, (CatalogItem Item, int Count)> grouped = [];
+                    foreach (Handed h in hand.Went)
+                    {
+                        CatalogItem item = ItemCatalog.Of(h.Item);
+                        grouped[item.Code] = grouped.TryGetValue(item.Code, out (CatalogItem Item, int Count) prev)
+                            ? (item, prev.Count + (int)h.Count)
+                            : (item, (int)h.Count);
+                    }
+                    taken.AddRange(grouped.OrderBy(kv => kv.Key).Select(kv => kv.Value));
+                }
+
+                int remaining = TotalItemCount(container);
+                if (remaining == 0 && container.Kind == WorldContainerKind.GroundBag)
+                    RemoveContainerThing(container, markDirty: !container.Ephemeral);
+
+                if (!container.Ephemeral)
+                {
+                    dirty = true;
+                    holdings.SaveIfUnsaved();
+                    SaveNow();
+                }
+                else
+                {
+                    holdings.SaveIfUnsaved();
+                }
+                onInventoryMutated?.Invoke();
+
+                string msg = taken.Count == 0
+                    ? used.Hands?.WhyStayed ?? $"The {label} is empty."
+                    : used.Hands is { Stayed: > 0 } stayed
+                        ? $"Took {DescribeCounts(taken)} from the {label} ({stayed.Stayed} stayed: {stayed.WhyStayed})."
+                        : remaining > 0
+                            ? $"Took {DescribeCounts(taken)} from the {label} ({remaining} item(s) remain)."
+                            : $"Took {DescribeCounts(taken)} from the {label}.";
+                lastOutcome = msg;
+                onNotice?.Invoke(msg);
+            }
         }
     }
 
@@ -1398,10 +1487,19 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     public void Read(Container container, string state) { }
     public void Gone(IReadOnlyList<EntityId> removed) { }
     public string Call(in Lot lot) => ItemCatalog.Of(lot.Item).Name;
-    public string More(in Lot lot) => ItemCatalog.Of(lot.Item).Name;
+    public string More(in Lot lot) => string.Empty;
     public int Compare(in Lot left, in Lot right) => ItemCatalog.Of(left.Item).Code.CompareTo(ItemCatalog.Of(right.Item).Code);
     public string KindOf(in Lot lot) => ItemCatalog.Of(lot.Item).Use.ToString();
-    public string Why(in Asking asking, ContainerStop stop, bool taking) => stop.ToString();
+    public string Why(in Asking asking, ContainerStop stop, bool taking) => stop switch
+    {
+        ContainerStop.Limit => taking ? "The pack is too heavy." : "It doesn't hold any more.",
+        ContainerStop.Slots => taking ? "The pack is full." : "There is no room for it.",
+        ContainerStop.NotTaken => taking ? "You can't carry that." : "That doesn't go in there.",
+        ContainerStop.Kept => "It has to stay where it is.",
+        ContainerStop.NotThere => "Nobody is there to deal with.",
+        ContainerStop.Equipped => "It is in use.",
+        _ => "There is nothing left of it.",
+    };
 
     // --- Private helpers ---
 
@@ -1434,12 +1532,19 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         commandRing?.Close();
         boundBarriers = live;
         boundThings = active;
+        Contents activeContents = ReferenceEquals(active, separateThings) ? separateContents : contents;
         uses = new Uses(ledger, roster, live, this, active);
         pointing = new Pointing(uses, playerActor, new PointingTuning { Far = DefaultReachMetres });
+        worldSearch = new Search(uses, activeContents, playerActor, DispatchAsked);
         useKey = new UseKey(uses, pointing, playerActor, DispatchAsked)
         {
+            Search = worldSearch,
             WouldRefuse = WouldRefuseUse,
         };
+        WalkGround worldGround = new(live);
+        Sight worldSight = new(new ThingsSightRules(), worldGround);
+        worldActions = new RustyWorlds.Playing.Actions(worldSight, static _ => { }, static () => { });
+        worldUseActions = new UseActions(worldActions, worldSight, uses, useKey, playerActor, worldSearch);
         commandRing = new CommandRing(new Ring("Actions", (RingLine?)null), _ => { }, _ => null)
         {
             OnPoint = tag =>
@@ -1468,6 +1573,15 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Refusal? DispatchAsked(Asked asked)
     {
         actedInStep = true;
+        // Container portion actions (such as Radial `Take ›` / `Number…` via `Search.TakeFrom`) omit Id and
+        // route through `UseActions` so `Search.Find` resolves the exact pointed pile and count (#13243).
+        if (string.IsNullOrEmpty(asked.Id) && worldActions is not null)
+        {
+            Refusal? actionRefusal = worldActions.Ask(asked);
+            if (actionRefusal is not null) onRefused?.Invoke(actionRefusal.Why);
+            return actionRefusal;
+        }
+
         string targetId = !string.IsNullOrEmpty(asked.Id) ? asked.Id : (asked.To ?? string.Empty);
         if (string.IsNullOrEmpty(targetId))
             return new Refusal(RefusalKind.AgainstTheRules, "Nothing to use.");
@@ -1502,22 +1616,51 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
         if (useKey.Showing is string listThingId && useKey.Shown.Count > 0)
         {
-            List<ThingsPromptChoice> choices = new(useKey.Shown.Count);
+            if (commandRing is { IsOpen: true })
+            {
+                IReadOnlyList<ShownLine?> radial = commandRing.Shown();
+                List<ThingsPromptChoice> choices = [];
+                int chosenIdx = 0;
+                for (int i = 0; i < radial.Count; i++)
+                {
+                    if (radial[i] is not ShownLine line) continue;
+                    if (commandRing.Pointed == i) chosenIdx = choices.Count;
+                    string verb = line.Asks is Asked asks ? asks.Do : (line.Opens ? "open-ring" : "use");
+                    choices.Add(new ThingsPromptChoice(verb, line.Words, line.WhyNot));
+                }
+
+                if (choices.Count > 0)
+                {
+                    ThingsPromptChoice chosen = choices[Math.Clamp(chosenIdx, 0, choices.Count - 1)];
+                    CurrentPrompt = new ThingsPromptSnapshot(
+                        ThingId: listThingId,
+                        Action: ActionFor(listThingId, chosen.VerbId),
+                        Label: chosen.Label,
+                        Detail: "1–8 / Arrows / D-pad: choose · Enter / E / A: act",
+                        Refusal: chosen.Refusal,
+                        ShowingList: true,
+                        Choices: choices,
+                        ChosenIndex: chosenIdx);
+                    return;
+                }
+            }
+
+            List<ThingsPromptChoice> fallbackChoices = new(useKey.Shown.Count);
             for (int i = 0; i < useKey.Shown.Count; i++)
             {
                 Use u = useKey.Shown[i];
-                choices.Add(new ThingsPromptChoice(u.Verb.Name, u.Words, u.WhyNot));
+                fallbackChoices.Add(new ThingsPromptChoice(u.Verb.Name, u.Words, u.WhyNot));
             }
 
-            Use chosen = useKey.Shown[Math.Clamp(useKey.Chosen, 0, useKey.Shown.Count - 1)];
+            Use fallbackChosen = useKey.Shown[Math.Clamp(useKey.Chosen, 0, useKey.Shown.Count - 1)];
             CurrentPrompt = new ThingsPromptSnapshot(
                 ThingId: listThingId,
-                Action: ActionFor(listThingId, chosen.Verb.Name),
-                Label: chosen.Words,
+                Action: ActionFor(listThingId, fallbackChosen.Verb.Name),
+                Label: fallbackChosen.Words,
                 Detail: "Wheel / Arrows / D-pad: choose · Press E to act",
-                Refusal: chosen.WhyNot,
+                Refusal: fallbackChosen.WhyNot,
                 ShowingList: true,
-                Choices: choices,
+                Choices: fallbackChoices,
                 ChosenIndex: useKey.Chosen);
             return;
         }
@@ -1589,7 +1732,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             return DoorBlockedMessage;
         if (dynamicHandlers.TryGetValue(thingId, out DynamicThingHandler? dyn) && !string.IsNullOrEmpty(dyn.Spec.Detail))
             return dyn.Spec.Detail;
-        if (offerCount > 1)
+        if (offerCount > 1 || (worldSearch is not null && worldSearch.HasTakeOptions(thingId)))
             return "Hold for more";
         return string.Empty;
     }
@@ -1647,19 +1790,20 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         IReadOnlyList<SavedWorldItem> initialItems,
         bool ephemeral = false)
     {
-        EntityId containerEntity = store.Create();
-        Container container = new(containerEntity);
-        List<InventoryStack> stacks = [];
-        for (int i = 0; i < initialItems.Count; i++)
+        Contents activeContents = ephemeral ? separateContents : contents;
+        string displayName = ContainerDisplayName(kind);
+        TrackedContainer tracked = new(id, kind, worldX, worldY, worldZ, yawRadians, opened, ephemeral);
+        HoldsThings holds = new(activeContents)
         {
-            SavedWorldItem item = initialItems[i];
-            if (item.Count <= 0 || !ItemCatalog.TryFind(item.ItemCode, out CatalogItem catalogItem)) continue;
-            stacks.Add(new InventoryStack(InventoryStackId.Parse($"stack.{i + 1}"), catalogItem.DefinitionId, (ulong)item.Count));
-        }
-
-        holdings.Containers.Restore(container, new ContainerContents(stacks, []), []);
-
-        TrackedContainer tracked = new(id, kind, worldX, worldY, worldZ, yawRadians, opened, container, ephemeral);
+            Look = new Use(InspectVerb, $"Look inside {displayName.ToLowerInvariant()}"),
+            LookEmpty = new Use(InspectVerb, $"{displayName} (empty)"),
+            TakesIn = kind == WorldContainerKind.PlacedContainer,
+            GoesWhenEmpty = false,
+            KnownAtOnce = true,
+            WhyShut = _ => tracked.ShutReason,
+            OpenTo = _ => tracked.ShutReason is null,
+        };
+        tracked.Holds = holds;
         containersById[id] = tracked;
         IndexContainerSquare(tracked);
 
@@ -1669,13 +1813,27 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             Reach = ContainerReachMetres,
         };
         Spot spot = new(ephemeral ? SeparatePlaceName : PlaceName, WorldToLocal(worldX, worldY, worldZ), yawRadians);
-        ContainerThingUses useAdapter = new(tracked, this);
         (ephemeral ? separateThings : things).Add(id, in spot, shape, actor =>
         {
             if (kind == WorldContainerKind.GroundBag)
                 actor.Give(new Loose());
-            actor.Give(useAdapter);
+            actor.Give(holds);
         });
+
+        if (initialItems.Count > 0)
+        {
+            using ContainerEdit edit = holdings.Containers.Edit();
+            for (int i = 0; i < initialItems.Count; i++)
+            {
+                SavedWorldItem item = initialItems[i];
+                if (item.Count <= 0 || !ItemCatalog.TryFind(item.ItemCode, out CatalogItem catalogItem)) continue;
+                edit.Add(holds.Container, catalogItem.DefinitionId, (ulong)item.Count, WhenFull.MoveWhatFits);
+            }
+            edit.Publish();
+        }
+        if (opened)
+            activeContents.Change(id, static (_, _) => { });
+
         return tracked;
     }
 
@@ -2068,7 +2226,6 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         double worldZ,
         float yawRadians,
         bool opened,
-        Container container,
         bool ephemeral)
     {
         internal string Id { get; } = id;
@@ -2079,55 +2236,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         internal float YawRadians { get; } = yawRadians;
         internal bool Opened { get; set; } = opened;
         internal bool PendingSettle { get; set; }
-        internal Container Container { get; } = container;
+        internal HoldsThings Holds { get; set; } = null!;
+        internal Container Container => Holds.Container;
+        internal string? ShutReason { get; set; }
         internal bool Ephemeral { get; } = ephemeral;
         internal ulong TowerCacheSeed { get; set; }
-    }
-
-    private sealed class ContainerThingUses(TrackedContainer entry, WorldThingsModule owner) : IOffersUses
-    {
-        public IReadOnlyList<Verb> Verbs { get; } = [TakeVerb, InspectVerb];
-
-        public void Offer(in Asking asking, List<Use> uses)
-        {
-            string name = ContainerDisplayName(entry.Kind);
-            bool unrolledTower = entry.Kind == WorldContainerKind.TowerCache && !entry.Opened && entry.TowerCacheSeed != 0UL;
-            int total = owner.TotalItemCount(entry);
-            if (unrolledTower)
-            {
-                uses.Add(new Use(TakeVerb, $"Open {name.ToLowerInvariant()}"));
-                uses.Add(new Use(InspectVerb, $"Look inside {name.ToLowerInvariant()}"));
-            }
-            else if (total > 0)
-            {
-                string primaryLabel = entry.Kind == WorldContainerKind.GroundBag
-                    ? $"Pick up {name.ToLowerInvariant()} ({total})"
-                    : $"Take from {name.ToLowerInvariant()} ({total})";
-                uses.Add(new Use(TakeVerb, primaryLabel));
-                uses.Add(new Use(InspectVerb, $"Look inside {name.ToLowerInvariant()}"));
-            }
-            else
-            {
-                uses.Add(new Use(InspectVerb, $"{name} (empty)"));
-            }
-        }
-
-        public string? Do(in Asking asking, Verb verb)
-        {
-            if (verb == TakeVerb)
-            {
-                owner.TakeWhatFits(entry, ContainerDisplayName(entry.Kind).ToLowerInvariant());
-                return null;
-            }
-
-            if (verb == InspectVerb)
-            {
-                owner.InspectContainer(entry);
-                return null;
-            }
-
-            return null;
-        }
     }
 
     private sealed class DynamicThingHandler(DynamicWorldThing spec, bool inSeparate, WorldThingsModule owner) : IOffersUses
@@ -2159,5 +2272,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
             return null;
         }
+    }
+
+    private sealed class ThingsSightRules : ISightRules
+    {
+        public string Self => "player";
+        public void About(List<RustyWorlds.Playing.Thing> things) { }
     }
 }

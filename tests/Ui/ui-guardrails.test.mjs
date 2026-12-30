@@ -798,18 +798,25 @@ test('RustyWorlds v0.1.114-dev Escape/Back, CommandsPage, TalkPage, WordsPage, a
   assert.match(screensSrc, /worldsHotbar\.back\(\)/, 'screens.ts delegates Hotbar Back to worldsHotbar.back() (act: "back")');
   assert.match(screensSrc, /worldsPack\.back\(\)/, 'screens.ts delegates Pack Back to worldsPack.back() (act: "back")');
 
-  // 2. Unified radial CommandsPage / worlds-commands.ts + intents in csproj
+  // 2. Unified radial CommandsPage / worlds-commands.ts + live Search + intents in csproj
+  const thingsSrc = readFileSync(join(repoRoot, 'src/CraftSurvive.Game/Modules/Things/WorldThingsModule.cs'), 'utf8');
   assert.match(csprojSrc, /Include="worlds\.commands"\s+Value="payload:worlds\.commands\.v1"/, 'CraftSurvive.Game.csproj declares worlds.commands intent');
   assert.match(csprojSrc, /Include="worlds\.talk"\s+Value="payload:worlds\.talk\.v1"/, 'CraftSurvive.Game.csproj declares worlds.talk intent');
   assert.match(csprojSrc, /Include="worlds\.words"\s+Value="payload:worlds\.words\.v1"/, 'CraftSurvive.Game.csproj declares worlds.words intent');
   assert.match(useMenuSrc, /from '\.\/worlds\/worlds-commands\.js'/, 'use-menu.ts wraps shared worlds-commands.ts');
   assert.match(layoutCss, /\.worlds-commands\s+\.ring/, 'layout.css skins .worlds-commands ring with Frontier Ledger tokens');
+  assert.match(thingsSrc, /Search\s*=\s*worldSearch/, 'WorldThingsModule wires live container Search onto UseKey (#13243 R13243-1)');
+  assert.match(thingsSrc, /Radial\.OfUses\([\s\S]*?search:\s*worldSearch/, 'WorldThingsModule passes live Search to Radial.OfUses for Take › and Number… (#13243 R13243-1)');
 
-  // 3. Portrait-preserving Town adapter over TalkPage + WordsPage incremental TextLog
+  // 3. Portrait-preserving Town adapter over TalkPage + resting mountWordsConsole with setCovered
   assert.match(townSrc, /viewport\.anchor\(anchor,\s*portraitWindow\)/, 'town.ts preserves 3D parahuman portrait cutout via viewport.anchor');
   assert.match(townSrc, /TALK_INTENT/, 'town.ts routes conversation choices and back through worlds.talk');
   assert.match(townSrc, /aria-disabled/, 'town.ts keeps unavailable topics focusable via aria-disabled');
+  assert.match(wordsLogSrc, /mountWordsConsole/, 'words-log.ts mounts shared resting mountWordsConsole (#13243 R13243-2)');
   assert.match(wordsLogSrc, /WORDS_INTENT/, 'words-log.ts acknowledges WordsPage incremental TextLog via worlds.words');
+  assert.match(mainSrc, /wordsLog\.setCovered\(covered\)/, 'main.ts wires setCovered coverage to screens and menus (#13243 R13243-2)');
+  assert.match(mainSrc, /wordsLog\.setUnlocked\(!covered\s*&&\s*town\.isOpen\(\)\)/, 'main.ts leaves resting log visible and unlocked during Town conversation (#13243 R13243-2)');
+  assert.match(layoutCss, /\.wy-hud\s+\.worlds-words/, 'layout.css skins .worlds-words resting log with Frontier Ledger tokens');
 
   // 4. Structured developer menu panels via PageLines.Panel
   assert.match(pagesSrc, /page\.Panel\(/, 'WanderingDeveloperPages emits structured PageLines.Panel blocks');

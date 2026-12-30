@@ -63,10 +63,9 @@ disclosure in the Pause/Title menu; no floating developer button sits on the gam
   `travel-event` > `title` > `town` > `world-map`). Handles Tab wrapping, spatial arrow/D-pad/stick
   movement, Escape/B back, LB/RB tab stepping, PgUp/PgDn & LT/RT paging (including scrollable town
   conversation replies), `.keyed-navigation` focus rings for Servo, and device-aware footer hints.
-- **Shared Rusty Worlds screen primitives:** `use-menu.ts` wraps `worlds-commands.ts` (`CommandsPage` + `CommandRing`, `worlds.commands`)
-  for numbered `1`–`8` hold-`E` unified radials with fixed clock directions, 350 ms minded hold-to-confirm, inline `Number…` pickers, and rule-9 safety;
-  `town.ts` preserves the 3D `rusty-parahuman` portrait cutout (`viewport.anchor`) while adapting
-  `TalkView` / `TalkPage` (`worlds.talk`) and `words-log.ts` (`TextLog` / `WordsPage`, `worlds.words`)
-  so topics stay in fixed order with `✓` asked marks, reachable `aria-disabled` reasons, and
-  non-overwriting scrollable replies; `WanderingDeveloperPages` emits live `PageLines.Panel` blocks
+- **Shared Rusty Worlds screen primitives:** `use-menu.ts` wraps `worlds-commands.ts` (`CommandsPage` + `CommandRing` + live container `Search`, `worlds.commands`)
+  for numbered `1`–`8` hold-`E` unified radials with fixed clock directions, container `Take ›` / inline `Number…` pickers, 350 ms minded hold-to-confirm, and rule-9 safety;
+  `words-log.ts` mounts the shared resting `mountWordsConsole` (`TextLog` / `WordsPage`, `worlds.words`) with `setCovered` menu/screen coverage (staying visible in play and beside Town conversations while sending a single `have`/`want` ack);
+  `town.ts` preserves the 3D `rusty-parahuman` portrait cutout (`viewport.anchor`) while adapting `TalkView` / `TalkPage` (`worlds.talk`) and `wordsLog.entries()`
+  so topics stay in fixed order with `✓` asked marks, reachable `aria-disabled` reasons, and non-overwriting scrollable replies; `WanderingDeveloperPages` emits live `PageLines.Panel` blocks
   ("How to play now" and structured status panels).

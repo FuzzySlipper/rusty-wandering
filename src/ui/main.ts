@@ -206,7 +206,16 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
 
   const disposeOverlay = mountOverlay(playHud, context.projection);
   const hotbar = mountHotbar(playHud, context.intents, context.projection);
-  const wordsLog = mountWordsLog(context.intents, context.projection);
+  const wordsLog = mountWordsLog(context.intents, context.projection, {
+    host: shell,
+    focusGame: (clicked) => {
+      if (!context.ui.active()) return;
+      context.ui.setInteractionMode('gameplay');
+      if (!clicked) context.ui.focusGameplay();
+    },
+    leaveGame: () => context.ui.setInteractionMode('interface'),
+    input: context.input,
+  });
   const loading = mountLoading(shell, context.projection, () => sync());
   const world = mountWorld(shell, playHud, context.ui, context.intents, context.projection, () => sync());
   const screens = mountScreens(shell, context.intents, context.projection, {
@@ -243,23 +252,45 @@ export function mountProductUi(root: Element, context: RustyApplicationUiContext
   const useMenu = mountUseMenu(shell, context.intents, context.projection, {
     bindings: liveBindings,
     busy: () => loading.isOpen() || isOptionsOpen() || confirm.open() || selectList.isOpen() || world.hasEvent()
-      || developer.hasKeys() || screens.isOpen() || town.isOpen() || title.isOpen()
+      || developer.hasKeys() || wordsLog.hasKeys() || screens.isOpen() || town.isOpen() || title.isOpen()
       || commandRadial.isOpen() || castingRing.isOpen(),
     onStateChange: () => sync(),
   });
+  // Cover the resting Words log behind screens and menus, leaving it visible in play and beside Town conversation (#13243 R13243-2).
+  const isWordsCovered = (devOpen = developer.isOpen()): boolean =>
+    title.isOpen()
+    || loading.isOpen()
+    || screens.isOpen()
+    || isOptionsOpen()
+    || world.isOpen()
+    || world.hasEvent()
+    || confirm.open()
+    || selectList.isOpen()
+    || commandRadial.isOpen()
+    || castingRing.isOpen()
+    || useMenu.isOpen()
+    || devOpen;
+  const syncWordsCoverage = (devOpen = developer.isOpen()): void => {
+    const covered = isWordsCovered(devOpen);
+    wordsLog.setCovered(covered);
+    wordsLog.setUnlocked(!covered && town.isOpen());
+  };
   const applyModalSuspension = (devOpen = developer.isOpen()): void => {
     // Keep sibling/background modal <dialog>s suspended while Developer Tools, Options, or a blocking travel/loading modal owns the top layer (#11782 R11782-13, #12646).
     const suspended = devOpen || isOptionsOpen() || world.hasEvent() || loading.isOpen();
     screens.setSuspended(suspended);
     commandRadial.setSuspended(suspended);
     castingRing.setSuspended(suspended);
+    syncWordsCoverage(devOpen);
   };
   suspendModals = (open: boolean) => applyModalSuspension(open);
   isDeveloperBlocked = () => loading.isOpen() || confirm.open() || selectList.isOpen() || isOptionsOpen() || world.hasEvent();
   isEscapePaused = () => loading.isOpen() || isOptionsOpen() || confirm.open() || selectList.isOpen() || world.hasEvent();
   escapeLayers.push(
+    trackEscapeLayer({ back: () => wordsLog.hasKeys() && wordsLog.back() }),
     trackEscapeLayer({ back: () => developer.hasKeys() && developer.close() }),
     trackEscapeLayer({ back: () => developer.close() }),
+    trackEscapeLayer(wordsLog),
     trackEscapeLayer(useMenu),
   );
 

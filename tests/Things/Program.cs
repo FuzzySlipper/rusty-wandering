@@ -347,20 +347,19 @@ Check.Section("Ground drop bags respect walls, merge nearby, survive origin reba
             Vector3 expectedLocal = frame.ToLocal(afterRebase.WorldX, afterRebase.WorldY, afterRebase.WorldZ);
             Check.That(Vector3.Distance(rebasedUsable.Placed.At, expectedLocal) < 0.01f, "rebased bag local position matches new WorldFrame");
 
-            // Multi-use hold-for-list on stocked bag (Pick up + Look inside): holding past HoldFor reveals 2 choices,
-            // releasing keeps the list open, moving picks choice 1, and pressing E runs it cleanly.
+            // Multi-use hold-for-radial on stocked bag (Look inside + Take ›): holding past HoldFor reveals 2 radial choices,
+            // releasing keeps the radial open, and confirming Look inside inspects without emptying.
             Vector3 bagEye = expectedLocal + new Vector3(0f, 1.62f, 1.5f);
             Vector3 bagForward = Vector3.Normalize(expectedLocal + new Vector3(0f, 0.15f, 0f) - bagEye);
             things.StepUseKey(true, 0.05f, bagEye, bagForward);
             things.StepUseKey(true, 0.40f, bagEye, bagForward);
             Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2 },
-                $"holding E on stocked ground bag opens 2-choice list (showing={things.CurrentPrompt?.ShowingList}, choices={things.CurrentPrompt?.Choices.Count})");
+                $"holding E on stocked ground bag opens 2-choice radial (showing={things.CurrentPrompt?.ShowingList}, choices={things.CurrentPrompt?.Choices.Count})");
             things.StepUseKey(false, 0.05f, bagEye, bagForward);
-            things.MoveHoldList(1); // Choose "Look inside"
             (_, string? inspectOutcome) = things.StepUseKey(true, 0.05f, bagEye, bagForward);
             things.StepUseKey(false, 0.05f, bagEye, bagForward);
             Check.That(inspectOutcome is not null && inspectOutcome.Contains("holds:", StringComparison.OrdinalIgnoreCase),
-                $"confirming second choice inspects bag without taking ({inspectOutcome ?? "null"})");
+                $"confirming Look inside inspects bag without taking ({inspectOutcome ?? "null"})");
             Check.Equal(2, things.GroundBagCount, "inspecting bag leaves bag and items untouched");
         }
 
@@ -632,21 +631,24 @@ Check.Section("Keyboard and controller input select second action in hold list w
             Vector3 forward = Vector3.Normalize(bagUsable.Placed.At + new Vector3(0f, 0.15f, 0f) - eye);
             int bandagesBefore = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count);
 
-            // Keyboard path: hold KeyE until hold list opens, release KeyE (list stays open), press ArrowDown, tap KeyE -> executes Look inside!
+            // Keyboard path: hold KeyE until radial opens (Look inside + Take ›), release KeyE (radial stays open),
+            // press ArrowDown to highlight Take ›, then ArrowUp back to Look inside, tap KeyE -> executes Look inside!
             PlayerInputFrame pressE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Pressed }], 0.05f);
             things.StepUseKey(pressE.UseHeld, 0.05f, eye, forward);
             PlayerInputFrame holdE = input.Consume([], 0.40f);
             things.StepUseKey(holdE.UseHeld, 0.40f, eye, forward);
             Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2, ChosenIndex: 0 },
-                $"holding KeyE opens 2-choice hold list at index 0 (got showing={things.CurrentPrompt?.ShowingList}, idx={things.CurrentPrompt?.ChosenIndex})");
+                $"holding KeyE opens 2-choice radial at index 0 (got showing={things.CurrentPrompt?.ShowingList}, idx={things.CurrentPrompt?.ChosenIndex})");
             PlayerInputFrame releaseE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Released }], 0.05f);
             things.StepUseKey(releaseE.UseHeld, 0.05f, eye, forward);
 
             PlayerInputFrame downKey = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.ArrowDown, Edge = InputEdge.Pressed }], 0.05f);
-            Check.Equal(1, downKey.HoldListSteps, "ArrowDown while hold list is open produces HoldListSteps=1");
-            Check.Equal(0, downKey.HotbarSteps, "ArrowDown while hold list is open does not step hotbar");
+            Check.Equal(1, downKey.HoldListSteps, "ArrowDown while radial is open produces HoldListSteps=1");
+            Check.Equal(0, downKey.HotbarSteps, "ArrowDown while radial is open does not step hotbar");
             things.MoveHoldList(downKey.HoldListSteps);
-            Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "hold list moves to choice 1 (Look inside)");
+            Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "radial moves to choice 1 (Take sub-ring)");
+            things.MoveHoldList(-1);
+            Check.Equal(0, things.CurrentPrompt?.ChosenIndex, "radial returns to choice 0 (Look inside)");
 
             PlayerInputFrame confirmE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Pressed }], 0.05f);
             (_, string? kbOutcome) = things.StepUseKey(confirmE.UseHeld, 0.05f, eye, forward);
@@ -658,20 +660,21 @@ Check.Section("Keyboard and controller input select second action in hold list w
                 "selecting Look inside via keyboard leaves inventory untouched");
             Check.Equal(1, things.GroundBagCount, "ground bag remains in world after keyboard Look inside");
 
-            // Controller path: hold Button2 (X), release, press Button13 (D-pad Down), tap Button2 -> executes Look inside without HotbarUse!
+            // Controller path: hold Button2 (X), release, press Button13 (D-pad Down) to Take ›, back to Look inside, tap Button2 -> executes Look inside without HotbarUse!
             PlayerInputFrame pressX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Pressed }], 0.05f);
             things.StepUseKey(pressX.UseHeld, 0.05f, eye, forward);
             PlayerInputFrame holdX = input.Consume([], 0.40f);
             things.StepUseKey(holdX.UseHeld, 0.40f, eye, forward);
-            Check.That(things.CurrentPrompt is { ShowingList: true, ChosenIndex: 0 }, "holding controller X opens hold list");
+            Check.That(things.CurrentPrompt is { ShowingList: true, ChosenIndex: 0 }, "holding controller X opens radial");
             PlayerInputFrame releaseX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Released }], 0.05f);
             things.StepUseKey(releaseX.UseHeld, 0.05f, eye, forward);
 
             PlayerInputFrame dpadDown = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button13, Edge = InputEdge.Pressed }], 0.05f);
-            Check.Equal(1, dpadDown.HoldListSteps, "controller D-pad Down moves hold list forward");
-            Check.That(!dpadDown.HotbarUseRequested, "hold list suppresses HotbarUse");
+            Check.Equal(1, dpadDown.HoldListSteps, "controller D-pad Down moves radial forward");
+            Check.That(!dpadDown.HotbarUseRequested, "radial suppresses HotbarUse");
             things.MoveHoldList(dpadDown.HoldListSteps);
-            Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "controller D-pad Down selects Look inside");
+            Check.Equal(1, things.CurrentPrompt?.ChosenIndex, "controller D-pad Down selects Take sub-ring");
+            things.MoveHoldList(-1);
 
             PlayerInputFrame confirmX = input.Consume([new ProductInputEvent { Kind = InputEventKind.ControllerButton, ControllerButton = ControllerButton.Button2, Edge = InputEdge.Pressed }], 0.05f);
             (_, string? padOutcome) = things.StepUseKey(confirmX.UseHeld, 0.05f, eye, forward);
@@ -1128,6 +1131,119 @@ Check.Section("Real solid voxel tower gate shell opens via one transition (leaf,
             Check.That(things2.IsDoorOpen("door:tower:99"), "reloaded TowerGate starts open from automatic Told save");
             Check.That(!barriers2.Stops(Reaching.Hand, new Vector3(1.0f, 1.62f, 0.5f), new Vector3(1.0f, 1.62f, -3.5f)),
                 "reloaded TowerGate leaves no invisible shut barrier");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 10. R13243-1: Unified radial container Take › sub-ring, inline Number… exact transfer, and shut-container step-back.
+Check.Section("Container radial reaches Take sub-ring, transfers exact Number… count, and steps back when shut (#13243 R13243-1)", () =>
+{
+    string dir = TempFolder("radial-take");
+    try
+    {
+        static ProductInputEvent CmdPayload(object data) => new()
+        {
+            Kind = InputEventKind.DirectProductPayload,
+            ValueKind = InputValueKind.ProductPayload,
+            Intent = System.Text.Encoding.UTF8.GetBytes("worlds.commands"),
+            PayloadContract = System.Text.Encoding.UTF8.GetBytes("worlds.commands.v1"),
+            PayloadData = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(data),
+        };
+
+        string bagId;
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, session);
+            SetBoxVoxels(host.Engine, session, -3, 3, -1, -1, -3, 3, TerrainConstants.StoneMaterial);
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            holdings.StartOver();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+            things.Start();
+
+            // Stock a ground bag with a stacked item (6 Bandages) and a second stack (3 Torches).
+            bagId = things.DropToGround(new Vector3(0f, 0f, -1.3f), 0f, -Vector3.UnitZ, ItemCatalog.Bandage, 6);
+            string merged = things.DropToGround(new Vector3(0f, 0f, -1.3f), 0f, -Vector3.UnitZ, ItemCatalog.Torch, 3);
+            Check.Equal(bagId, merged, "second drop merges into same ground bag");
+            Check.That(things.Things.TryGet(bagId, out Usable bagUsable), "stocked bag registered in Things");
+            Check.That(things.Search.HasTakeOptions(bagId), "live Search reports HasTakeOptions on stocked ground bag");
+
+            Vector3 eye = new(0f, 1.62f, 0f);
+            Vector3 forward = Vector3.Normalize(bagUsable.Placed.At + new Vector3(0f, 0.15f, 0f) - eye);
+            int bandagesBefore = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count);
+
+            // 1. Hold Use -> opens unified radial with Look inside (slot 1) and Take › (slot 3).
+            things.StepUseKey(true, 0.05f, eye, forward);
+            things.StepUseKey(true, 0.40f, eye, forward);
+            things.StepUseKey(false, 0.05f, eye, forward);
+            Check.That(things.IsUseMenuOpen && things.CommandRing.IsOpen, "holding Use opens unified radial on stocked bag");
+            int takeSlot = WorldThingsModule.UseVerbPlaces["take"];
+            IReadOnlyList<RustyWorlds.Commands.ShownLine?> rootLines = things.CommandRing.Shown();
+            Check.That(rootLines[takeSlot] is { Words: "Take", Opens: true },
+                $"radial slot {takeSlot} exposes Take sub-ring (got '{rootLines[takeSlot]?.Words ?? "null"}', opens={rootLines[takeSlot]?.Opens})");
+
+            // 2. Choose Take › -> lists Bandage (opens), Torch (opens), and All.
+            Check.That(things.HandleUseInput([CmdPayload(new { act = "choose", line = takeSlot, words = "Take" })], out _),
+                "choosing Take opens container Take sub-ring");
+            Check.Equal("Take", things.CommandRing.Title, "radial entered Take sub-ring");
+            IReadOnlyList<RustyWorlds.Commands.ShownLine?> takeLines = things.CommandRing.Shown();
+            int bandageLine = -1;
+            for (int i = 0; i < takeLines.Count; i++)
+                if (takeLines[i] is { Words: "Bandage", Opens: true }) bandageLine = i;
+            Check.That(bandageLine >= 0, "Take sub-ring offers stacked Bandage amount sub-ring");
+
+            // 3. Choose Bandage -> enters Take bandage amount ring (1 / Half (3) / All (6) / Number…).
+            Check.That(things.HandleUseInput([CmdPayload(new { act = "choose", line = bandageLine, words = "Bandage" })], out _),
+                "choosing Bandage opens amount sub-ring");
+            IReadOnlyList<RustyWorlds.Commands.ShownLine?> amountLines = things.CommandRing.Shown();
+            Check.That(amountLines.Count >= 4 && amountLines[3] is { Words: "Number…", Opens: true },
+                $"amount sub-ring exposes Number… picker (got '{(amountLines.Count >= 4 ? amountLines[3]?.Words : "missing")}')");
+
+            // 4. Choose Number… -> opens inline picker (1..6), set 4, confirm -> transfers exactly 4 bandages!
+            Check.That(things.HandleUseInput([CmdPayload(new { act = "choose", line = 3, words = "Number…" })], out _),
+                "choosing Number… opens inline number picker");
+            Check.That(things.CommandRing.Picking is { Least: 1, Most: 6 },
+                $"inline picker bounds match 6 stacked bandages (got {things.CommandRing.Picking?.Least}..{things.CommandRing.Picking?.Most})");
+            Check.That(things.HandleUseInput([CmdPayload(new { act = "number-set", value = 4, typed = "4" })], out _),
+                "number-set updates inline picker to 4");
+            Check.That(things.HandleUseInput([CmdPayload(new { act = "number-confirm", value = 4, typed = "4", held = false })], out string? takeMsg),
+                "number-confirm executes radial Take");
+
+            int bandagesAfter = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage).Sum(s => s.Count);
+            Check.Equal(bandagesBefore + 4, bandagesAfter, "Number… transferred exact chosen amount (4 bandages) into pack");
+            Check.That(!things.CommandRing.IsOpen && !things.IsUseMenuOpen, "successful Number… transfer closes radial cleanly");
+            Check.That(takeMsg is not null && takeMsg.Contains("4 Bandage", StringComparison.Ordinal),
+                $"transfer reports exact taken count ({takeMsg ?? "null"})");
+            Check.That(things.TryGetContainerInfo(bagId, out WorldThingsModule.WorldContainerInfo afterTake), "bag remains with remaining items");
+            Check.Equal(2, afterTake.Items.Single(i => i.Item == ItemCatalog.Bandage).Count, "exact remainder (2 bandages) stayed in bag");
+            Check.Equal(3, afterTake.Items.Single(i => i.Item == ItemCatalog.Torch).Count, "untouched torches stayed in bag");
+
+            // 5. Reopen radial -> step into Take › -> Torch -> Number…, then shut container -> Update steps back cleanly!
+            things.StepUseKey(true, 0.05f, eye, forward);
+            things.StepUseKey(true, 0.40f, eye, forward);
+            things.StepUseKey(false, 0.05f, eye, forward);
+            things.HandleUseInput([CmdPayload(new { act = "choose", line = takeSlot, words = "Take" })], out _);
+            IReadOnlyList<RustyWorlds.Commands.ShownLine?> reopenedTake = things.CommandRing.Shown();
+            int torchLine = -1;
+            for (int i = 0; i < reopenedTake.Count; i++)
+                if (reopenedTake[i] is { Words: "Torch", Opens: true }) torchLine = i;
+            Check.That(torchLine >= 0, "reopened Take sub-ring offers stacked Torch");
+            things.HandleUseInput([CmdPayload(new { act = "choose", line = torchLine, words = "Torch" })], out _);
+            things.HandleUseInput([CmdPayload(new { act = "choose", line = 3, words = "Number…" })], out _);
+            Check.That(things.CommandRing.Picking is not null && things.CommandRing.HasBack,
+                "radial is inside Number… picker before container closes");
+
+            things.SetContainerShut(bagId, shut: true, reason: "The lid snapped shut.");
+            things.Update(MakeStep(1, 0.05d));
+            Check.That(things.CommandRing.Picking is null && !things.CommandRing.HasBack,
+                "shutting container steps CommandRing back out of Number… and Take sub-rings");
+            Check.Equal("The lid snapped shut.", things.LastUseSaid,
+                "shutting container surfaces shut reason on the radial");
         }
     }
     finally { Directory.Delete(dir, true); }
