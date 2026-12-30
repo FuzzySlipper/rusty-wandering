@@ -125,10 +125,16 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     internal const float DefaultDriverClearanceMetres = 0.8f;
 
     /// <summary>Default contact watch distance for meeting road travellers.</summary>
-    internal const double DefaultContactRangeMetres = 16d;
+    internal const double DefaultContactRangeMetres = 22d;
+
+    /// <summary>Default hysteresis exit distance for road contact watches.</summary>
+    internal const double DefaultContactExitRangeMetres = 36d;
 
     /// <summary>Default sighting watch distance for spotting road travellers ahead.</summary>
     internal const double DefaultSightingRangeMetres = 80d;
+
+    /// <summary>Default hysteresis exit distance for road sighting watches.</summary>
+    internal const double DefaultSightingExitRangeMetres = 96d;
 
     private readonly ActorId player;
     private readonly Ledger ledger;
@@ -138,6 +144,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     private readonly Dictionary<string, Road> roadsByName = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RoadProfile> profiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> gateOpenState = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedRangeWatch> registeredWatches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedRangeWatch> travellerByJourney = new(StringComparer.Ordinal);
     private readonly List<TravelCost> costsReported = [];
     private readonly List<RangeEvent> rangeHistory = [];
     private readonly List<string> legTransitions = [];
@@ -155,6 +163,10 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     private int refinedLegs;
     private bool allowNightMultiplier = true;
     private double weatherHorizonSeconds = TravelConditionModel.DefaultWeatherHorizonSeconds;
+    private bool restingWhileWaiting;
+    private bool suppressContactsWhileWaiting;
+    private IReadOnlyList<RouteLeg>? boundTravelLegs;
+    private double partyRouteOriginAlongLegs;
 
     private sealed class LandingPreparation
     {
@@ -267,6 +279,90 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     /// <summary>Whether the sled currently travels with the party.</summary>
     internal bool SledWithParty => sledWithParty;
 
+    /// <summary>Whether the boat currently travels with the party (#13196 R13196-3).</summary>
+    internal bool BoatWithParty => hasBoat;
+
+    /// <summary>Looks up registered metadata (hostile flag, display name, patrol loop) for a watched road traveller (#13196 R13196-1).</summary>
+    internal bool TryGetTravellerMeta(string otherId, out SavedRangeWatch meta) =>
+        travellerByJourney.TryGetValue(otherId, out meta!);
+
+    /// <summary>
+    /// Launches a real gameplay road traveller (<see cref="Journeys.SetOut"/>) and registers its live
+    /// <see cref="RoadRanges"/> contact (and optional sighting) watches so contacts work in production
+    /// and survive save/reload cleanly (#13141, #13143, #13196 R13196-1).
+    /// </summary>
+    internal Journey LaunchRoadTraveller(
+        string name,
+        string displayName,
+        Road road,
+        double speed,
+        ActorId driver,
+        bool hostile,
+        bool patrolLoop = true,
+        double contactRange = DefaultContactRangeMetres,
+        double? contactExitRange = null,
+        double? sightingRange = DefaultSightingRangeMetres,
+        double? sightingExitRange = DefaultSightingExitRangeMetres)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
+        ArgumentNullException.ThrowIfNull(road);
+
+        if (!roadsByName.ContainsKey(road.Name))
+        {
+            RegisterRoad(road, new RoadProfile(road.Name, LegMode.Walk, false, false, false,
+                [new RoadSegmentPace(0d, road.Length, Math.Max(speed, TravelConditionModel.MinimumSpeedMetresPerSecond), LegMode.Walk)]));
+        }
+
+        Journey journey = Journeys.SetOut(name, road, speed, driver);
+        double exitContact = contactExitRange ?? Math.Max(contactRange + 8d, DefaultContactExitRangeMetres);
+        RegisterJourneyWatch(new SavedRangeWatch(
+            WatchId: $"contact:{name}",
+            JourneyName: name,
+            OtherId: name,
+            OtherActor: driver,
+            Range: contactRange,
+            ExitRange: exitContact,
+            Kind: "contact",
+            CheckEveryMetres: RangeWatch.DefaultCheckEveryMetres,
+            Hostile: hostile,
+            DisplayName: displayName,
+            PatrolLoop: patrolLoop));
+
+        if (sightingRange is double sRange && sRange > contactRange)
+        {
+            double exitSight = sightingExitRange ?? Math.Max(sRange + 12d, DefaultSightingExitRangeMetres);
+            RegisterJourneyWatch(new SavedRangeWatch(
+                WatchId: $"sight:{name}",
+                JourneyName: name,
+                OtherId: name,
+                OtherActor: driver,
+                Range: sRange,
+                ExitRange: exitSight,
+                Kind: "sighting",
+                CheckEveryMetres: RangeWatch.DefaultCheckEveryMetres,
+                Hostile: hostile,
+                DisplayName: displayName,
+                PatrolLoop: patrolLoop));
+        }
+
+        return journey;
+    }
+
+    private void RegisterJourneyWatch(SavedRangeWatch spec)
+    {
+        registeredWatches[spec.WatchId] = spec;
+        if (string.Equals(spec.Kind, "contact", StringComparison.Ordinal) || !travellerByJourney.ContainsKey(spec.JourneyName))
+            travellerByJourney[spec.JourneyName] = spec;
+
+        if (Ranges.Watches.Any(w => string.Equals(w.Id, spec.WatchId, StringComparison.Ordinal)))
+            return;
+
+        RoadSubject playerSub = RoadSubject.Of("player", Travel, player);
+        RoadSubject otherSub = RoadSubject.Of(spec.OtherId, Journeys, spec.JourneyName, spec.OtherActor);
+        Ranges.Watch(new RangeWatch(spec.WatchId, playerSub, otherSub, spec.Range, spec.Kind, spec.ExitRange, spec.CheckEveryMetres));
+    }
+
     /// <summary>Current live expedition fatigue including the uncommitted moving slice, bounded to [0, <see cref="PartyTravel.MaximumFatigue"/>].</summary>
     internal double Fatigue
     {
@@ -334,12 +430,60 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             Travel.RefreshCondition();
     }
 
-    /// <summary>Applies a rest/camp fatigue recovery (matching <see cref="PartyTravel.Rest"/>).</summary>
-    internal void Rest(double hours)
+    /// <summary>
+    /// Applies a rest/camp fatigue recovery (matching <see cref="PartyTravel.Rest"/>) and advances the road clock
+    /// through the actual rest interval without moving the player or incurring duplicate travel charges (#13196 R13196-4).
+    /// </summary>
+    internal void Rest(double hours, double? targetClockSeconds = null)
     {
         bool full = hours >= PartyTravel.FullRestHours;
         double next = full ? 0d : Math.Max(0d, Fatigue - (hours * PartyTravel.RecoveryPerHour));
         SetFatigue(next);
+
+        double restSeconds = targetClockSeconds is double target && double.IsFinite(target) && target > Clock.Now
+            ? target - Clock.Now
+            : hours * TravelConditionModel.WorldSecondsPerGameHour;
+        if (!(restSeconds > 1e-9) || !double.IsFinite(restSeconds)) return;
+
+        if (Travel.IsActive)
+            AdvanceWhileStationary(restSeconds, suppressCosts: true, suppressContacts: true);
+        else
+            SyncClockTo(Clock.Now + restSeconds);
+    }
+
+    /// <summary>
+    /// Advances an active road trip's clock in place by <paramref name="seconds"/> through <see cref="RoadTravel.Wait"/>
+    /// without moving the player, optionally suppressing duplicate travel cost rates and passing contacts during camp (#13196 R13196-4).
+    /// </summary>
+    internal void AdvanceWhileStationary(double seconds, bool suppressCosts, bool suppressContacts)
+    {
+        if (!(seconds > 1e-9) || !double.IsFinite(seconds)) return;
+        if (!Travel.IsActive || Travel.IsSteppingDown || Meetings.WhyNotGo is not null) return;
+
+        if (Travel.Phase == TravelPhase.Moving)
+            Travel.Halt("Camp");
+
+        double targetNow = Clock.Now + seconds;
+        bool prevResting = restingWhileWaiting;
+        bool prevSuppress = suppressContactsWhileWaiting;
+        restingWhileWaiting = suppressCosts;
+        suppressContactsWhileWaiting = suppressContacts;
+        try
+        {
+            if (Travel.Wait(seconds) is not null) return;
+            for (int guard = 0; guard < 256 && Travel.Phase == TravelPhase.Waiting && Clock.Now < targetNow - 1e-6; guard++)
+            {
+                double remaining = targetNow - Clock.Now;
+                TravelStep step = Travel.Advance(remaining);
+                if (step.Outcome == Passing.Held || step.Elapsed <= 1e-9)
+                    break;
+            }
+        }
+        finally
+        {
+            restingWhileWaiting = prevResting;
+            suppressContactsWhileWaiting = prevSuppress;
+        }
     }
 
     /// <summary>Sets the map playback speed multiplier (1, 2, or 4) without touching <see cref="Clock.Pace"/>.</summary>
@@ -448,15 +592,83 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         ActivePreview = preview;
         this.refinedLegs = refinedLegs;
         if (Travel.IsActive)
-            return Travel.Reroute(preview, resume: !paused, destination: destination);
+        {
+            string? rerouteRefused = Travel.Reroute(preview, resume: !paused, destination: destination);
+            if (rerouteRefused is null)
+            {
+                afloat = CurrentMode != LegMode.Walk;
+                BindPartyRouteOrigin(fromStartOfCurrentLegs: true);
+            }
+            return rerouteRefused;
+        }
 
         committedTravelFatigueApplied = 0d;
         costsReported.Clear();
         legTransitions.Clear();
         string? refused = Travel.SetOut(preview, paused: paused, playback: Travel.Playback, destination: destination);
         if (refused is null)
+        {
             afloat = CurrentMode != LegMode.Walk;
+            BindPartyRouteOrigin(fromStartOfCurrentLegs: true);
+        }
         return refused;
+    }
+
+    /// <summary>
+    /// Reroutes an active trip onto newly built legs (for example after continental head refinement), keeping
+    /// elapsed time, cumulative distance, and incurred costs while rebinding party-route progress to 0 (#13196 R13196-5).
+    /// </summary>
+    internal string? Reroute(IReadOnlyList<RouteLeg> legs, bool resume, string? destination = null, int? refinedLegs = null)
+    {
+        ArgumentNullException.ThrowIfNull(legs);
+        if (!Travel.IsActive || legs.Count == 0) return null;
+        string? refused = Travel.Reroute(legs, resume: resume, destination: destination);
+        if (refused is null)
+        {
+            if (refinedLegs is int count) this.refinedLegs = Math.Max(0, count);
+            afloat = CurrentMode != LegMode.Walk;
+            BindPartyRouteOrigin(fromStartOfCurrentLegs: true);
+        }
+        return refused;
+    }
+
+    /// <summary>Flat metres covered from the start of the active <see cref="RoadTravel.Legs"/> sequence up to <see cref="Clock.Now"/>.</summary>
+    internal double DistanceAlongCurrentLegs()
+    {
+        if (!Travel.IsActive || Travel.Legs.Count == 0) return 0d;
+        double along = 0d;
+        int curIdx = Math.Clamp(Travel.LegIndex, 0, Travel.Legs.Count - 1);
+        for (int i = 0; i < curIdx; i++)
+            along += Math.Abs(Travel.Legs[i].ToMetres - Travel.Legs[i].FromMetres);
+        RouteLeg cur = Travel.Legs[curIdx];
+        along += Math.Abs(Travel.At(Clock.Now) - cur.FromMetres);
+        return along;
+    }
+
+    /// <summary>Records the origin along <see cref="RoadTravel.Legs"/> that the current <see cref="PartyTravel.Route"/> starts from (#13196 R13196-5).</summary>
+    internal void BindPartyRouteOrigin(bool fromStartOfCurrentLegs)
+    {
+        if (!Travel.IsActive)
+        {
+            boundTravelLegs = null;
+            partyRouteOriginAlongLegs = 0d;
+            return;
+        }
+        boundTravelLegs = Travel.Legs;
+        partyRouteOriginAlongLegs = fromStartOfCurrentLegs ? 0d : DistanceAlongCurrentLegs();
+    }
+
+    /// <summary>
+    /// Flat metres progressed along the currently bound <see cref="PartyTravel.Route"/> polyline (never polluted by
+    /// cumulative distance travelled before a mid-trip refine, replan, or reload, #13196 R13196-5).
+    /// </summary>
+    internal double DistanceAlongBoundPartyRoute()
+    {
+        if (!Travel.IsActive || Travel.Legs.Count == 0) return 0d;
+        double alongCurrent = DistanceAlongCurrentLegs();
+        if (!ReferenceEquals(boundTravelLegs, Travel.Legs))
+            return alongCurrent;
+        return Math.Max(0d, alongCurrent - partyRouteOriginAlongLegs);
     }
 
     /// <summary>Refreshes live travel conditions immediately (e.g. after unexpected weather, load, or fatigue change).</summary>
@@ -609,6 +821,14 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             }
         }
 
+        HashSet<string> activeJourneyNames = new(journeyStates.Select(j => j.Name), StringComparer.Ordinal);
+        List<SavedRangeWatch> savedWatches =
+        [
+            .. registeredWatches.Values
+                .Where(w => activeJourneyNames.Contains(w.JourneyName))
+                .OrderBy(w => w.WatchId, StringComparer.Ordinal),
+        ];
+
         // Persist committedFatigue so mid-slice uncommitted fatigue is recomputed cleanly from TravelState on reload without double-charging.
         return new RoadTravelSaveSnapshot(
             Clock: Clock.Read(),
@@ -622,12 +842,14 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             Afloat: Afloat,
             SledWithParty: sledWithParty,
             WalkLoadMultiplier: walkLoadMultiplier,
-            RefinedLegs: refinedLegs);
+            RefinedLegs: refinedLegs,
+            BoatWithParty: hasBoat,
+            Watches: savedWatches);
     }
 
     /// <summary>
     /// Restores a saved <see cref="RoadTravelSaveSnapshot"/> in the documented <c>docs/travel.md</c> order:
-    /// roads &amp; knowledge -> journeys -> travel -> ranges -> meetings, without firing duplicate costs or arrivals.
+    /// roads &amp; knowledge -> journeys -> travel -> ranges &amp; watches -> meetings, without firing duplicate costs or arrivals.
     /// </summary>
     internal void RestoreSnapshot(RoadTravelSaveSnapshot saved)
     {
@@ -635,6 +857,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
         roadsByName.Clear();
         profiles.Clear();
+        registeredWatches.Clear();
+        travellerByJourney.Clear();
         foreach (SavedRoadDefinition def in saved.Roads)
         {
             Road road = def.ToRoad();
@@ -645,6 +869,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         Knowledge.Restore(saved.KnownClosedGates);
         committedFatigue = Math.Clamp(saved.Fatigue, 0d, PartyTravel.MaximumFatigue);
         afloat = saved.Afloat;
+        hasBoat = saved.BoatWithParty;
         sledWithParty = saved.SledWithParty;
         walkLoadMultiplier = Math.Max(1d, saved.WalkLoadMultiplier);
         refinedLegs = saved.RefinedLegs;
@@ -661,7 +886,20 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             ? SumCost(savedCosts, TravelConditionModel.FatigueCostKind)
             : 0d;
 
+        // Restore saved range interval states FIRST, then reconstruct active RangeWatch registrations so
+        // RoadRanges.Watch pops each queued interval state and resumes live exit/re-entry detection (#13196 R13196-1).
         Ranges.Restore(saved.Ranges);
+        foreach (SavedRangeWatch watch in saved.SavedWatches)
+        {
+            if (Journeys.TryGet(watch.JourneyName, out Journey? restoredJourney))
+            {
+                SavedRangeWatch resolved = watch.OtherActor.HasValue || restoredJourney.People.Count == 0
+                    ? watch
+                    : watch with { OtherActor = restoredJourney.People[0] };
+                RegisterJourneyWatch(resolved);
+            }
+        }
+
         Meetings.Restore(saved.Meeting);
 
         if (!Travel.IsActive && Journeys.All.Count > 0)
@@ -676,13 +914,17 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             Where = who => who == player && Travel.IsActive ? Travel.Where() : null,
         };
 
-    /// <summary>Rebuilds a <see cref="TravelRoute"/> view of the remaining active <see cref="RoadTravel"/> legs after reload (#13196).</summary>
+    /// <summary>
+    /// Rebuilds a <see cref="TravelRoute"/> view of the remaining active <see cref="RoadTravel"/> legs after reload,
+    /// preserving every intermediate polyline vertex and per-segment speed and <see cref="LegMode"/> (#13196 R13196-3, R13196-5).
+    /// </summary>
     internal TravelRoute? RebuildPartyRoute()
     {
         if (!Travel.IsActive || Travel.Legs.Count == 0) return null;
         List<Vector2> pts = [];
         List<double> hours = [];
         List<LegMode> modes = [];
+        int remainingRefined = 0;
 
         for (int i = Travel.LegIndex; i < Travel.Legs.Count; i++)
         {
@@ -693,30 +935,93 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             if (Math.Abs(endM - startM) <= 1e-4) continue;
             RoadProfile? profile = profiles.GetValueOrDefault(road.Name);
 
-            Spot aSpot = road.At(startM, leg.Direction);
-            Spot bSpot = road.At(endM, leg.Direction);
-            Vector2 a = new(aSpot.Feet.X, aSpot.Feet.Z);
-            Vector2 b = new(bSpot.Feet.X, bSpot.Feet.Z);
-            if (pts.Count == 0) pts.Add(a);
-            else if (Vector2.Distance(pts[^1], a) > 0.1f)
+            double lowM = Math.Min(startM, endM);
+            double highM = Math.Max(startM, endM);
+            List<double> marks = [startM, endM];
+
+            // Preserve every intermediate polyline vertex along the remaining portion of this road.
+            IReadOnlyList<Vector3> roadPts = road.Points;
+            double cumulative = 0d;
+            double refinedEndMetres = -1d;
+            if (i == Travel.LegIndex && profile is { PrimaryMode: LegMode.Walk, RefinedLegs: > 0 } && leg.Direction == RoadDirection.Forward)
+                refinedEndMetres = 0d;
+            for (int k = 1; k < roadPts.Count; k++)
             {
-                double gap = Vector2.Distance(pts[^1], a);
-                pts.Add(a);
-                hours.Add(gap / TravelCostModel.MetresPerHour);
-                modes.Add(profile?.PrimaryMode ?? LegMode.Walk);
+                double dx = (double)roadPts[k].X - roadPts[k - 1].X;
+                double dz = (double)roadPts[k].Z - roadPts[k - 1].Z;
+                cumulative += Math.Sqrt((dx * dx) + (dz * dz));
+                if (refinedEndMetres >= 0d && k <= profile!.RefinedLegs)
+                    refinedEndMetres = cumulative;
+                if (cumulative > lowM + 1e-4 && cumulative < highM - 1e-4)
+                    marks.Add(cumulative);
             }
 
-            pts.Add(b);
-            double dist = Math.Abs(endM - startM);
-            double speed = profile is { Segments.Count: > 0 }
-                ? profile.Segments[profile.SegmentIndexAt(startM, leg.Direction)].BaseSpeedMetresPerSecond
-                : TravelConditionModel.OpenGroundSpeedMetresPerSecond;
-            hours.Add((dist / Math.Max(speed, TravelConditionModel.MinimumSpeedMetresPerSecond)) * TravelConditionModel.GameHoursPerWorldSecond);
-            modes.Add(profile?.PrimaryMode ?? LegMode.Walk);
+            // Preserve every speed or mode boundary from the road's segment profile.
+            if (profile is { Segments.Count: > 0 })
+            {
+                for (int s = 0; s < profile.Segments.Count; s++)
+                {
+                    double segStart = profile.Segments[s].StartMetres;
+                    double segEnd = profile.Segments[s].EndMetres;
+                    if (segStart > lowM + 1e-4 && segStart < highM - 1e-4)
+                        marks.Add(segStart);
+                    if (segEnd > lowM + 1e-4 && segEnd < highM - 1e-4)
+                        marks.Add(segEnd);
+                }
+            }
+
+            if (leg.Direction == RoadDirection.Forward)
+                marks.Sort();
+            else
+                marks.Sort((a, b) => b.CompareTo(a));
+
+            int refinedInFirstLeg = 0;
+            double prevM = marks[0];
+            for (int m = 1; m < marks.Count; m++)
+            {
+                double nextM = marks[m];
+                double dist = Math.Abs(nextM - prevM);
+                if (dist <= 1e-4) continue;
+
+                Spot aSpot = road.At(prevM, leg.Direction);
+                Spot bSpot = road.At(nextM, leg.Direction);
+                Vector2 a = new(aSpot.Feet.X, aSpot.Feet.Z);
+                Vector2 b = new(bSpot.Feet.X, bSpot.Feet.Z);
+
+                double midM = (prevM + nextM) * 0.5d;
+                RoadSegmentPace? pace = profile is { Segments.Count: > 0 }
+                    ? profile.Segments[profile.SegmentIndexAt(midM, leg.Direction)]
+                    : null;
+                LegMode segMode = pace?.Mode ?? profile?.PrimaryMode ?? LegMode.Walk;
+                double speed = pace?.BaseSpeedMetresPerSecond ?? TravelConditionModel.OpenGroundSpeedMetresPerSecond;
+
+                if (pts.Count == 0)
+                {
+                    pts.Add(a);
+                }
+                else if (Vector2.Distance(pts[^1], a) > 0.1f)
+                {
+                    double gap = Vector2.Distance(pts[^1], a);
+                    pts.Add(a);
+                    hours.Add((gap / Math.Max(speed, TravelConditionModel.MinimumSpeedMetresPerSecond)) * TravelConditionModel.GameHoursPerWorldSecond);
+                    modes.Add(segMode);
+                }
+
+                pts.Add(b);
+                hours.Add((dist / Math.Max(speed, TravelConditionModel.MinimumSpeedMetresPerSecond)) * TravelConditionModel.GameHoursPerWorldSecond);
+                modes.Add(segMode);
+                if (refinedEndMetres > 0d && nextM <= refinedEndMetres + 1e-3)
+                    refinedInFirstLeg++;
+                prevM = nextM;
+            }
+
+            if (i == Travel.LegIndex && refinedInFirstLeg > 0)
+                remainingRefined = refinedInFirstLeg;
         }
 
         if (pts.Count < 2 || hours.Count == 0) return null;
-        return new TravelRoute(Travel.Destination ?? "destination", [.. pts], [.. hours], refinedLegs, [.. modes]);
+        BindPartyRouteOrigin(fromStartOfCurrentLegs: false);
+        return new TravelRoute(Travel.Destination ?? "destination", [.. pts], [.. hours], remainingRefined, [.. modes]);
     }
 
     /// <summary>Explains active road travel and meeting state for the developer inspector.</summary>
@@ -806,11 +1111,15 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
     TravelCondition? ITravelRules.ActualWaitingConditionAt(RoadCourse course, double moment)
     {
+        double? until = allowNightMultiplier ? TravelConditionModel.NextNightBoundaryAfter(moment) : null;
+        if (restingWhileWaiting)
+        {
+            return new TravelCondition(Math.Max(course.Speed, TravelConditionModel.MinimumSpeedMetresPerSecond), null, until, null, "camping");
+        }
         double hunger = hooks.HungerPerWorldSecond?.Invoke() ?? 0d;
         IReadOnlyList<TravelCostRate>? rates = hunger > 0d
             ? [new TravelCostRate(TravelConditionModel.SatietyCostKind, perMetre: 0d, perTime: hunger)]
             : null;
-        double? until = allowNightMultiplier ? TravelConditionModel.NextNightBoundaryAfter(moment) : null;
         return new TravelCondition(Math.Max(course.Speed, TravelConditionModel.MinimumSpeedMetresPerSecond), rates, until, null, "waiting");
     }
 
@@ -884,6 +1193,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
     MeetingDecision IMeetingRules.OnContact(RangeEvent entered)
     {
+        if (suppressContactsWhileWaiting)
+            return MeetingDecision.Pass;
         if (hooks.DecideContact is not null)
             return hooks.DecideContact(entered);
         if (!string.Equals(entered.Kind, "contact", StringComparison.Ordinal))
@@ -972,7 +1283,30 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
     void IJourneyRules.Went(Journey journey) => hooks.OnJourneyWent?.Invoke(journey);
 
-    void IJourneyRules.Arrived(Journey journey, double moment) => hooks.OnJourneyArrived?.Invoke(journey, moment);
+    void IJourneyRules.Arrived(Journey journey, double moment)
+    {
+        hooks.OnJourneyArrived?.Invoke(journey, moment);
+
+        // Patrolling road travellers reverse cleanly along their road so road traffic remains live across the world (#13196 R13196-1).
+        if (travellerByJourney.TryGetValue(journey.Name, out SavedRangeWatch? meta)
+            && meta.PatrolLoop
+            && journey.People.Count > 0
+            && ledger.FateIfKnown(journey.People[0]) is Fate.Alive or Fate.Down
+            && !Journeys.TryGet(journey.Name, out _))
+        {
+            const string ReverseSuffix = ":rev";
+            string revName = journey.Road.Name.EndsWith(ReverseSuffix, StringComparison.Ordinal)
+                ? journey.Road.Name[..^ReverseSuffix.Length]
+                : journey.Road.Name + ReverseSuffix;
+            if (!roadsByName.TryGetValue(revName, out Road? revRoad))
+            {
+                revRoad = new Road(revName, journey.Road.Place, journey.Road.Points.Reverse());
+                RegisterRoad(revRoad, new RoadProfile(revName, LegMode.Walk, false, false, false,
+                    [new RoadSegmentPace(0d, revRoad.Length, Math.Max(journey.Speed, TravelConditionModel.MinimumSpeedMetresPerSecond), LegMode.Walk)]));
+            }
+            _ = Journeys.SetOut(journey.Name, revRoad, journey.Speed, journey.People);
+        }
+    }
 
     void IJourneyRules.Ended(Journey journey, in Spot stands, double moment) { }
 

@@ -27,9 +27,105 @@ public sealed partial class CraftSurviveProduct
     internal PlayerController SeenPlayer => player;
     internal TerrainWorld SeenTerrain => terrain;
     internal ExpeditionRoads? SeenRoads => expeditionRoads;
+    internal PartyTravel? SeenPartyTravel => party;
+    internal RustyWorlds.Roads.RoutePreview? SeenPlannedRoadPreview => plannedRoadPreview;
+    internal bool SeenBoatWithParty => boatWithParty;
+    internal bool SeenSledWithParty => sledWithParty;
+    internal string SeenBoatReadout => BoatReadout();
     internal string SeenRoadRefusal => RoadRefusalReadout();
     internal string SeenRoadRoutes => RoadRoutesReadout();
     internal string SeenRoadMeeting(string action = "status") => RoadMeetingCommand(action);
+
+    internal Vector2 FindAnyWater() => AnyWater();
+
+    internal void PutBoatAt(BoatKind kind, Vector2 at)
+    {
+        boat.Put(Boats.For(kind), at, 0);
+        boat.Save();
+    }
+
+    /// <summary>Starts a real winding river route through production <see cref="BuildAndPreviewRoadPlan"/> + <see cref="TravelAction"/> ("go") on regional test maps (#13196 R13196-3).</summary>
+    internal void BeginWindingRiverTrip(TravelRoute riverRoute)
+    {
+        party ??= new PartyTravel(riverRoute.Points[0]);
+        party.Relocate(riverRoute.Points[0]);
+        boatWithParty = true;
+        party.Take(riverRoute);
+        _ = BuildAndPreviewRoadPlan(null, riverRoute, riverRoute.Destination, boatIgnoresSledLoad: boat.Boat is { Spec.CarriesSled: false });
+        TravelAction("go");
+    }
+
+    /// <summary>Places a 3x3 column of solid stone voxels through the entire ground-search band, obstructing both on-ground and arrival-clearance spots (#13196 R13196-2).</summary>
+    internal bool PlaceSolidColumn(double x, double z, int heightAboveSurface = 24)
+    {
+        long cx = (long)Math.Floor(x);
+        long cz = (long)Math.Floor(z);
+        long baseY = terrain.Recipe.SurfaceAt(cx, cz);
+        List<VoxelAddress> cells = [];
+        for (long dx = -1; dx <= 1; dx++)
+            for (long dz = -1; dz <= 1; dz++)
+                for (long y = baseY; y <= baseY + heightAboveSurface; y++)
+                    cells.Add(new VoxelAddress(cx + dx, y, cz + dz));
+        return terrain.TryEditCells(cells, TerrainEditKind.Set, TerrainConstants.StoneMaterial) is TerrainWorldEditApplied;
+    }
+
+    /// <summary>Clears the 3x3 stone column placed by <see cref="PlaceSolidColumn"/> (#13196 R13196-2).</summary>
+    internal void ClearSolidColumn(double x, double z, int heightAboveSurface = 24)
+    {
+        long cx = (long)Math.Floor(x);
+        long cz = (long)Math.Floor(z);
+        long baseY = terrain.Recipe.SurfaceAt(cx, cz);
+        List<VoxelAddress> cells = [];
+        for (long dx = -1; dx <= 1; dx++)
+            for (long dz = -1; dz <= 1; dz++)
+                for (long y = baseY; y <= baseY + heightAboveSurface; y++)
+                    cells.Add(new VoxelAddress(cx + dx, y, cz + dz));
+        _ = terrain.TryEditCells(cells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial);
+    }
+
+    /// <summary>Finds a 5-point winding path lying on real floating water for live river reload checks (#13196 R13196-3).</summary>
+    internal Vector2[] FindWindingWaterPath(Vector2 start)
+    {
+        BoatFloat canoe = new(Boats.Canoe, start.X, start.Y, 0);
+        bool Floats(Vector2 p) => canoe.Floats(boat.WaterAt(p.X, p.Y));
+        bool SegmentFloats(Vector2 a, Vector2 b)
+        {
+            for (int i = 0; i <= 8; i++)
+                if (!Floats(Vector2.Lerp(a, b, i / 8f))) return false;
+            return true;
+        }
+
+        Vector2[][] patterns =
+        [
+            [new(0, 0), new(48, 0), new(48, 48), new(96, 48), new(96, 96)],
+            [new(0, 0), new(-48, 0), new(-48, 48), new(-96, 48), new(-96, 96)],
+            [new(0, 0), new(48, 0), new(48, -48), new(96, -48), new(96, -96)],
+            [new(0, 0), new(-48, 0), new(-48, -48), new(-96, -48), new(-96, -96)],
+            [new(0, 0), new(32, 0), new(32, 32), new(64, 32), new(64, 64)],
+            [new(0, 0), new(-32, 0), new(-32, -32), new(-64, -32), new(-64, -64)],
+        ];
+
+        // Try around the supplied water seed and nearby sea offsets so every bend lies strictly on deep floating water.
+        for (int radius = 0; radius <= 320; radius += 32)
+        {
+            for (int dx = -radius; dx <= radius; dx += 32)
+            for (int dz = -radius; dz <= radius; dz += 32)
+            {
+                if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != radius) continue;
+                Vector2 origin = start + new Vector2(dx, dz);
+                if (!Floats(origin)) continue;
+                foreach (Vector2[] pattern in patterns)
+                {
+                    Vector2[] pts = [.. pattern.Select(o => origin + o)];
+                    bool ok = true;
+                    for (int i = 0; i + 1 < pts.Length; i++)
+                        if (!SegmentFloats(pts[i], pts[i + 1])) { ok = false; break; }
+                    if (ok) return pts;
+                }
+            }
+        }
+        throw new InvalidOperationException("Could not find a 5-point winding floating water path on the test world.");
+    }
 
     internal bool SeenMap => mapOpen;
 

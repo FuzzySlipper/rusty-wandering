@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Inventory;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
@@ -11,6 +12,7 @@ using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
+using RustyWorlds.Land;
 using RustyWorlds.Places;
 using RustyWorlds.Roads;
 using PartyTravelState = CraftSurvive.Game.Modules.Travel.TravelState;
@@ -117,12 +119,19 @@ public sealed partial class CraftSurviveProduct
             expeditionRoads.RestoreSnapshot(saved);
             if (saved.Travel is not null)
             {
-                party = new PartyTravel(expeditionRoads.CurrentPosition2D);
-                if (encounter.Now.Stop is null && expeditionRoads.RebuildPartyRoute() is TravelRoute restoredRoute)
-                    party.Take(restoredRoute);
-                SyncPartyFromExpeditionRoads(expeditionRoads.Travel.Phase);
+                boatWithParty = saved.BoatWithParty && boat.Boat is not null;
                 sledWithParty = saved.SledWithParty;
+                party = new PartyTravel(expeditionRoads.CurrentPosition2D);
                 ApplySledLoad();
+                expeditionRoads.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
+                if (encounter.Now.Stop is null && expeditionRoads.RebuildPartyRoute() is TravelRoute restoredRoute)
+                {
+                    PartyTravelState initialState = expeditionRoads.Travel.Phase == WorldsTravelPhase.Arrived
+                        ? PartyTravelState.Arrived
+                        : PartyTravelState.Paused;
+                    party.Take(restoredRoute, initialState);
+                }
+                SyncPartyFromExpeditionRoads(expeditionRoads.Travel.Phase);
                 if (expeditionRoads.Meetings.Offer is MeetingOffer openOffer)
                     pendingMeetingOffer = openOffer;
             }
@@ -131,6 +140,212 @@ public sealed partial class CraftSurviveProduct
                 party ??= new PartyTravel(PlayerGround);
                 party.SetFatigue(saved.Fatigue);
             }
+        }
+
+        if (saved is null || (saved.Journeys.Count == 0 && saved.Travel is null))
+            SeedGameplayRoadTraffic();
+    }
+
+    /// <summary>
+    /// Populates live gameplay road travellers (<see cref="Journeys.SetOut"/> + <see cref="RoadRanges.Watch"/>) on fresh worlds:
+    /// itinerant <see cref="WorldNotables"/> explorers and frontier raiders on continents, or deterministic site-to-site
+    /// road traders and raider patrols on regional maps (#13141, #13143, #13196 R13196-1).
+    /// </summary>
+    private void SeedGameplayRoadTraffic()
+    {
+        if (expeditionRoads is null) return;
+        const double WayfarerSpeed = 4.0d;
+        const double RaiderSpeed = 4.5d;
+        const double ExplorerSpeed = 6.0d;
+        const double MinRoadLengthMetres = 200d;
+        const float MinHomeClearanceMetres = 180f;
+
+        Vector2 homeAt = new((float)home.Home.X, (float)home.Home.Z);
+        bool spawnedAny = false;
+
+        List<Vector3> LiftPoints(IEnumerable<Vector2> pts)
+        {
+            List<Vector3> lifted = [];
+            foreach (Vector2 p in pts)
+            {
+                Vector3 v = new(p.X, (float)worlds.Current.Map.Sample(p.X, p.Y).Elevation, p.Y);
+                if (lifted.Count == 0 || Vector2.DistanceSquared(new(lifted[^1].X, lifted[^1].Z), p) > 0.01f)
+                    lifted.Add(v);
+            }
+            return lifted;
+        }
+
+        if (worlds.Current.Map.Scale.Continental)
+        {
+            ulong worldSeed = unchecked((ulong)worlds.Current.Map.Configuration.Seed);
+            foreach (ResolvedNotable entry in ResolveWorldNotables())
+            {
+                if (!entry.Spec.Itinerant || entry.CircuitLegs.Length == 0) continue;
+                TrailLeg leg = WorldNotables.JourneyOf(entry, worldSeed, conditions.Time)?.Leg ?? entry.CircuitLegs[0];
+                List<Vector3> pts = LiftPoints(leg.Waypoints.Select(w => new Vector2((float)w.X, (float)w.Z)));
+                if (pts.Count < 2) continue;
+                Road road = new($"explorer-road:{entry.Notable.NotableId}", GameActors.Land, pts);
+                if (road.Length < MinRoadLengthMetres) continue;
+
+                ActorId driver = actors.Ledger.Know(ActorOrigin.Named($"road:explorer:{entry.Notable.NotableId}"));
+                expeditionRoads.LaunchRoadTraveller(
+                    name: $"explorer:{entry.Notable.NotableId}",
+                    displayName: entry.Notable.FullName,
+                    road: road,
+                    speed: ExplorerSpeed,
+                    driver: driver,
+                    hostile: false,
+                    patrolLoop: true);
+                spawnedAny = true;
+            }
+
+            TrailPaths? trails = SettledLand.Country(worlds.Current.Map).Paths;
+            if (trails is not null)
+            {
+                TrailPath? remoteStretch = trails.Paths
+                    .Where(p => p.Points.Length >= 2)
+                    .OrderByDescending(p =>
+                    {
+                        var mid = p.Points[p.Points.Length / 2];
+                        return Vector2.Distance(new Vector2((float)mid.X, (float)mid.Z), homeAt);
+                    })
+                    .FirstOrDefault(p =>
+                    {
+                        var mid = p.Points[p.Points.Length / 2];
+                        return creatures.Sanctuary?.Invoke(mid.X, mid.Z) != true;
+                    });
+                if (remoteStretch is TrailPath stretch)
+                {
+                    List<Vector3> pts = LiftPoints(stretch.Points.Select(w => new Vector2((float)w.X, (float)w.Z)));
+                    if (pts.Count >= 2)
+                    {
+                        Road raiderRoad = new("raider-road:frontier-0", GameActors.Land, pts);
+                        if (raiderRoad.Length >= MinRoadLengthMetres)
+                        {
+                            ActorId raider = actors.Ledger.Know(ActorOrigin.Named("road:raiders:frontier-0"));
+                            expeditionRoads.LaunchRoadTraveller(
+                                name: "raiders:frontier-0",
+                                displayName: "Frontier raiders",
+                                road: raiderRoad,
+                                speed: RaiderSpeed,
+                                driver: raider,
+                                hostile: true,
+                                patrolLoop: true);
+                            spawnedAny = true;
+                        }
+                    }
+                }
+            }
+        }
+        else
+        {
+            // Regional map: build deterministic overland roads from outer MapSites (and passable perimeter fallbacks),
+            // staying clear of the starting home camp so fresh games have both friendly and hostile road traffic.
+            float radius = (float)worlds.Current.Map.Radius;
+            List<Vector2> candidates = [.. worlds.Current.Map.Sites
+                .Select(s => new Vector2((float)s.X, (float)s.Z))
+                .Where(p => Vector2.Distance(p, homeAt) >= MinHomeClearanceMetres)
+                .OrderBy(p =>
+                {
+                    double a = Math.Atan2(p.Y - homeAt.Y, p.X - homeAt.X);
+                    return a < 0d ? a + (2d * Math.PI) : a;
+                })];
+
+            // Supplement with deterministic passable outer-ring anchors in east/south/north sectors if few sites exist.
+            foreach (double deg in new[] { 15d, 65d, 115d, -35d, -80d })
+            {
+                double rad = deg * Math.PI / 180d;
+                Vector2 probe = homeAt + new Vector2((float)(Math.Cos(rad) * radius * 0.55f), (float)(Math.Sin(rad) * radius * 0.55f));
+                if (TravelRouter.Nearest(TravelCost, probe) is int node and >= 0)
+                {
+                    Vector2 snapped = new((float)worlds.Current.Map.Grid.X(node), (float)worlds.Current.Map.Grid.Z(node));
+                    if (Vector2.Distance(snapped, homeAt) >= MinHomeClearanceMetres
+                        && candidates.All(c => Vector2.Distance(c, snapped) >= 160f))
+                    {
+                        candidates.Add(snapped);
+                    }
+                }
+            }
+
+            List<TravelRoute> chosenRoutes = [];
+            for (int i = 0; i < candidates.Count && chosenRoutes.Count < 2; i++)
+            {
+                for (int j = i + 1; j < candidates.Count && chosenRoutes.Count < 2; j++)
+                {
+                    Vector2 a = candidates[i];
+                    Vector2 b = candidates[j];
+                    if (Vector2.Distance(a, b) < MinRoadLengthMetres) continue;
+                    // Keep regional patrols in distinct sectors from the west spawn-to-tundra corridor when possible.
+                    if (chosenRoutes.Count > 0 && Vector2.Distance(a, chosenRoutes[0].Points[0]) < 120f) continue;
+                    if (TravelRouter.Plan(TravelCost, a, b, $"road-{chosenRoutes.Count}") is not TravelRoute route) continue;
+                    if (route.Metres < MinRoadLengthMetres) continue;
+                    if (route.Points.Any(pt => Vector2.Distance(pt, homeAt) < MinHomeClearanceMetres)) continue;
+                    if (route.Points.Any(pt => pt.X < -100f && pt.Y < 0f)) continue;
+                    chosenRoutes.Add(route);
+                    break;
+                }
+            }
+
+            // Relax sector filter only if a watery/unusual map couldn't form 2 routes outside the west quadrant.
+            for (int i = 0; i < candidates.Count && chosenRoutes.Count < 2; i++)
+            {
+                for (int j = i + 1; j < candidates.Count && chosenRoutes.Count < 2; j++)
+                {
+                    Vector2 a = candidates[i];
+                    Vector2 b = candidates[j];
+                    if (Vector2.Distance(a, b) < MinRoadLengthMetres) continue;
+                    if (chosenRoutes.Any(r => Vector2.Distance(r.Points[0], a) < 80f && Vector2.Distance(r.Points[^1], b) < 80f)) continue;
+                    if (TravelRouter.Plan(TravelCost, a, b, $"road-{chosenRoutes.Count}") is not TravelRoute route) continue;
+                    if (route.Metres < MinRoadLengthMetres) continue;
+                    if (route.Points.Any(pt => Vector2.Distance(pt, homeAt) < 100f)) continue;
+                    chosenRoutes.Add(route);
+                    break;
+                }
+            }
+
+            if (chosenRoutes.Count >= 1)
+            {
+                List<Vector3> pts = LiftPoints(chosenRoutes[0].Points);
+                if (pts.Count >= 2)
+                {
+                    Road traderRoad = new("wayfarer-road:0", GameActors.Land, pts);
+                    ActorId trader = actors.Ledger.Know(ActorOrigin.Named("road:wayfarer:0"));
+                    expeditionRoads.LaunchRoadTraveller(
+                        name: "wayfarer:0",
+                        displayName: "a road trader",
+                        road: traderRoad,
+                        speed: WayfarerSpeed,
+                        driver: trader,
+                        hostile: false,
+                        patrolLoop: true);
+                    spawnedAny = true;
+                }
+            }
+
+            if (chosenRoutes.Count >= 2)
+            {
+                List<Vector3> pts = LiftPoints(chosenRoutes[1].Points);
+                if (pts.Count >= 2)
+                {
+                    Road raiderRoad = new("raider-road:0", GameActors.Land, pts);
+                    ActorId raider = actors.Ledger.Know(ActorOrigin.Named("road:raiders:0"));
+                    expeditionRoads.LaunchRoadTraveller(
+                        name: "raiders:0",
+                        displayName: "Road raiders",
+                        road: raiderRoad,
+                        speed: RaiderSpeed,
+                        driver: raider,
+                        hostile: true,
+                        patrolLoop: true);
+                    spawnedAny = true;
+                }
+            }
+        }
+
+        if (spawnedAny)
+        {
+            actors.Changed();
+            actors.Save();
         }
     }
 
@@ -223,11 +438,16 @@ public sealed partial class CraftSurviveProduct
         if (StopsAfloat && boat.Boat is Boat craft)
         {
             if (FloatingNear(at2, craft.Spec) is not Vector2 afloatAt) return null;
-            double waterY = terrain.Recipe.WaterSurfaceAt((long)Math.Floor(afloatAt.X), (long)Math.Floor(afloatAt.Y));
-            return near with { Feet = new Vector3(afloatAt.X, (float)waterY, afloatAt.Y) };
+            if (boat.SeatAt(afloatAt) is not Vector3 deck) return null;
+            if (!player.CanTeleport(deck.X, deck.Y, deck.Z)) return null;
+            return near with { Feet = new Vector3(afloatAt.X, deck.Y, afloatAt.Y) };
         }
 
         float groundY = (float)terrain.GroundAt(at2.X, at2.Y);
+        Vector3 feet = player.WorldFeetPosition;
+        bool relocating = Vector2.Distance(at2, new(feet.X, feet.Z)) > PartyRelocateMetres;
+        if (relocating && !player.CanTeleport(at2.X, groundY + ArrivalClearance, at2.Y))
+            return null;
         return near with { Feet = new Vector3(at2.X, groundY, at2.Y) };
     }
 
@@ -246,12 +466,32 @@ public sealed partial class CraftSurviveProduct
         if (!string.Equals(entered.Kind, "contact", StringComparison.Ordinal))
             return MeetingDecision.Pass;
         string other = entered.First.Actor == actors.Player ? entered.Second.Id : entered.First.Id;
+        if (expeditionRoads is not null && expeditionRoads.TryGetTravellerMeta(other, out SavedRangeWatch meta))
+        {
+            if (meta.Hostile)
+            {
+                if (PartyInSanctuary || StopsAfloat || expeditionRoads.Afloat)
+                    return MeetingDecision.Pass;
+                return MeetingDecision.MeetNow($"{meta.DisplayName} bar the road!");
+            }
+            return MeetingDecision.Offer($"You meet {meta.DisplayName} on the road.");
+        }
         return MeetingDecision.Offer($"You meet {other} on the road.");
+    }
+
+    private void ClearPlannedRoadPreview()
+    {
+        plannedRoadChoices = null;
+        plannedRoadPreview = null;
+        plannedRoadDestination = null;
+        plannedRoadIsNew = false;
     }
 
     private void HandleRoadSteppedDown(Spot landed)
     {
         conditions.Pass(0, save: true);
+        // Invalidate the consumed preview so reopening the map without walking away rebuilds only the remaining route (#13196 R13196-6).
+        ClearPlannedRoadPreview();
         Vector2 landed2 = new(landed.Feet.X, landed.Feet.Z);
         if (party is not null)
             party.SyncFromRoad(landed2, party.State == PartyTravelState.Arrived ? PartyTravelState.Arrived : PartyTravelState.Paused, expeditionRoads?.Fatigue ?? party.Fatigue);
@@ -315,18 +555,22 @@ public sealed partial class CraftSurviveProduct
         PublishWorld();
     }
 
-    /// <summary>Builds a read-only <see cref="RoadNetwork"/> and <see cref="RoutePreview"/> from Wandering's planned walking/boat routes (#13140).</summary>
-    private void SyncRoadPlanFromParty(TravelRoute? walkRoute, TravelRoute? boatRoute, string destinationName)
+    /// <summary>
+    /// Builds a read-only <see cref="RoadNetwork"/> and <see cref="RoutePreview"/> from Wandering's candidate walk and boat routes
+    /// before confirmation, returning the priced <see cref="RouteChoices"/> and graph so <see cref="PlanForParty"/> derives
+    /// party route and sled/boat transport decisions from <see cref="RouteChoices.Best"/> (#13140, #13196 R13196-7).
+    /// </summary>
+    private (RouteChoices? Choices, ExpeditionRoadGraph? Graph) BuildAndPreviewRoadPlan(
+        TravelRoute? walkRoute,
+        TravelRoute? boatRoute,
+        string destinationName,
+        bool boatIgnoresSledLoad = false)
     {
-        if (expeditionRoads is null || party is null) return;
-        TravelRoute? active = party.Route;
-        if (active is null || active.Points.Length < 2)
+        if (expeditionRoads is null || party is null) return (null, null);
+        if ((walkRoute is null || walkRoute.Points.Length < 2) && (boatRoute is null || boatRoute.Points.Length < 2))
         {
-            plannedRoadChoices = null;
-            plannedRoadPreview = null;
-            plannedRoadDestination = null;
-            plannedRoadIsNew = false;
-            return;
+            ClearPlannedRoadPreview();
+            return (null, null);
         }
 
         expeditionRoads.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
@@ -335,11 +579,12 @@ public sealed partial class CraftSurviveProduct
         string prefix = string.Create(CultureInfo.InvariantCulture, $"trip-{conditions.Time.Seconds:F2}");
         ExpeditionRoadGraph graph = ExpeditionRoadNetwork.BuildForTrip(
             destinationName,
-            walkRoute ?? (active.ByBoat ? null : active),
-            boatRoute ?? (active.ByBoat ? active : null),
+            walkRoute,
+            boatRoute,
             heightAt: (x, z) => worlds.Current.Map.Sample(x, z).Elevation,
             place: GameActors.Land,
-            prefix: prefix);
+            prefix: prefix,
+            boatIgnoresSledLoad: boatIgnoresSledLoad);
         expeditionRoads.UseGraph(graph);
 
         if (graph.StartPoint is OnRoad start)
@@ -349,14 +594,29 @@ public sealed partial class CraftSurviveProduct
             plannedRoadPreview = choices.Best;
             plannedRoadDestination = destinationName;
             plannedRoadIsNew = true;
+            return (choices, graph);
         }
-        else
-        {
-            plannedRoadChoices = null;
-            plannedRoadPreview = null;
-            plannedRoadDestination = null;
-            plannedRoadIsNew = false;
-        }
+
+        ClearPlannedRoadPreview();
+        return (null, graph);
+    }
+
+    /// <summary>
+    /// Rebuilds the paused route and <see cref="plannedRoadPreview"/> from the current landing spot using only the
+    /// unspent fraction of the active segment so resuming after Explore here stays continuous (#13196 R13196-6).
+    /// </summary>
+    private void RebuildRemainingRoadPlan()
+    {
+        if (party is null || party.Route is null || expeditionRoads is null || expeditionRoads.IsActive) return;
+        if (party.State is not (PartyTravelState.Paused or PartyTravelState.Planned)) return;
+        if (party.RemainingRoute() is not TravelRoute remaining || remaining.Points.Length < 2) return;
+
+        party.Take(remaining, party.State == PartyTravelState.Paused ? PartyTravelState.Paused : PartyTravelState.Planned);
+        _ = BuildAndPreviewRoadPlan(
+            remaining.ByBoat ? null : remaining,
+            remaining.ByBoat ? remaining : null,
+            remaining.Destination,
+            boatIgnoresSledLoad: boat.Boat is { Spec.CarriesSled: false });
     }
 
     /// <summary>Read-only preview summary for <c>craft.travel.routes</c> (#13196).</summary>
@@ -436,10 +696,9 @@ public sealed partial class CraftSurviveProduct
             (bool planned, string? byBoat) = PlanForParty(resumed.Points[^1], resumed.Destination);
             if (planned && party.Route is TravelRoute route) worldMessage = byBoat is null ? RoutePreview(route) : $"{byBoat} {RoutePreview(route)}";
         }
-        else if (party.Route is TravelRoute kept && expeditionRoads is { IsActive: false } && plannedRoadPreview is null)
+        else if (party.Route is not null && expeditionRoads is { IsActive: false } && plannedRoadPreview is null)
         {
-            TravelRoute remaining = kept.From(party.Leg, party.Position, 1d);
-            SyncRoadPlanFromParty(remaining.ByBoat ? null : remaining, remaining.ByBoat ? remaining : null, kept.Destination);
+            RebuildRemainingRoadPlan();
         }
         mapView?.MoveParty(party.Position);
         mapView?.ShowRoute(party.Route?.Points);
@@ -563,14 +822,12 @@ public sealed partial class CraftSurviveProduct
                     if (!expeditionRoads.IsActive)
                     {
                         expeditionRoads.SyncClockTo(conditions.Time.Seconds);
-                        if (plannedRoadPreview is null && party.Route is TravelRoute existingRoute)
-                        {
-                            TravelRoute remaining = existingRoute.From(party.Leg, party.Position, 1d);
-                            SyncRoadPlanFromParty(remaining.ByBoat ? null : remaining, remaining.ByBoat ? remaining : null, existingRoute.Destination);
-                        }
+                        if (plannedRoadPreview is null && party.Route is not null)
+                            RebuildRemainingRoadPlan();
 
-                        string? refusal = plannedRoadPreview is { Legs.Count: > 0 } preview
-                            ? expeditionRoads.GoByPreview(preview, destination: party.Route.Destination, paused: false, refinedLegs: party.Route.RefinedLegs)
+                        TravelRoute? currentRoute = party.Route;
+                        string? refusal = plannedRoadPreview is { Legs.Count: > 0 } preview && currentRoute is not null
+                            ? expeditionRoads.GoByPreview(preview, destination: currentRoute.Destination, paused: false, refinedLegs: currentRoute.RefinedLegs)
                             : expeditionRoads.Travel.WhyNotGo();
                         if (refusal is not null) throw new FormatException(refusal);
                         plannedRoadIsNew = false;
@@ -599,7 +856,15 @@ public sealed partial class CraftSurviveProduct
                 if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
                     expeditionRoads.Travel.Halt("Paused.");
                 party.Pause();
-                SettleParty();
+                if (expeditionRoads is { IsActive: true })
+                {
+                    conditions.Pass(0, save: true);
+                    SaveJourney();
+                }
+                else
+                {
+                    SettleParty();
+                }
                 break;
             case "halt":
                 if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
@@ -766,20 +1031,36 @@ public sealed partial class CraftSurviveProduct
             }
             else
             {
-                double travelled = expeditionRoads.Travel.Distance;
+                double travelled = expeditionRoads.DistanceAlongBoundPartyRoute();
+                LegMode activeMode = expeditionRoads.CurrentMode;
                 double acc = 0d;
                 int foundLeg = route.LegHours.Length - 1;
                 double foundProg = 1d;
                 for (int i = 0; i < route.LegHours.Length && i + 1 < route.Points.Length; i++)
                 {
                     double segLen = Vector2.Distance(route.Points[i], route.Points[i + 1]);
-                    if (travelled <= acc + segLen + 1e-4 || i == route.LegHours.Length - 1)
+                    bool isLast = i == route.LegHours.Length - 1;
+                    if (segLen <= 1e-4 && !isLast)
+                        continue;
+
+                    double segEnd = acc + segLen;
+                    if (isLast || travelled < segEnd - 1e-4)
                     {
                         foundLeg = i;
                         foundProg = segLen > 1e-6 ? Math.Clamp((travelled - acc) / segLen, 0d, 1d) : 0d;
                         break;
                     }
-                    acc += segLen;
+                    if (travelled <= segEnd + 1e-4)
+                    {
+                        // At an exact segment boundary, prefer advancing into the next segment when RoadTravel has already switched mode (or on same-mode bends).
+                        if (route.Mode(i) == activeMode && route.Mode(i + 1) != activeMode)
+                        {
+                            foundLeg = i;
+                            foundProg = 1d;
+                            break;
+                        }
+                    }
+                    acc = segEnd;
                 }
                 syncedLeg = foundLeg;
                 syncedProgress = foundProg;
@@ -803,7 +1084,7 @@ public sealed partial class CraftSurviveProduct
         if (built.Legs.Count == 0) return;
         for (int i = 0; i < built.Roads.Count; i++)
             expeditionRoads.RegisterRoad(built.Roads[i], built.Profiles[built.Roads[i].Name]);
-        _ = expeditionRoads.Travel.Reroute(built.Legs, resume: expeditionRoads.Travel.Phase == WorldsTravelPhase.Moving, destination: refined.Destination);
+        _ = expeditionRoads.Reroute(built.Legs, resume: expeditionRoads.Travel.Phase == WorldsTravelPhase.Moving, destination: refined.Destination, refinedLegs: refined.RefinedLegs);
     }
 
     /// <summary>Wounds a party travelling in the open owes the weather, carried between updates until whole.</summary>
@@ -834,6 +1115,8 @@ public sealed partial class CraftSurviveProduct
     private void Camp(double dayHours = DayCampHours, bool overNight = true)
     {
         if (party is null) throw new FormatException("Open the map to make camp.");
+        if (expeditionRoads is { IsActive: true, Travel.Phase: WorldsTravelPhase.Moving } && !expeditionRoads.Travel.IsSteppingDown)
+            expeditionRoads.Travel.Halt("Camp");
         party.Pause();
         // The camp is made where the party stands once it does: at a stop whose ground is still being made ready, later (#11390).
         _ = SettleParty(() => CampHere(dayHours, overNight));
@@ -870,6 +1153,8 @@ public sealed partial class CraftSurviveProduct
 
         bool arrived = party.State == PartyTravelState.Arrived;
         string? destination = party.Route?.Destination;
+        if (expeditionRoads is { IsActive: true })
+            SyncPartyFromExpeditionRoads(arrived ? WorldsTravelPhase.Arrived : WorldsTravelPhase.Paused);
         party.Pause();
 
         if (expeditionRoads is { IsActive: true })
@@ -988,6 +1273,7 @@ public sealed partial class CraftSurviveProduct
     {
         holdings.SaveIfUnsaved();
         worldThings.SaveIfUnsaved();
+        actors.Save();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();
         _ = SaveExpeditionRoads();

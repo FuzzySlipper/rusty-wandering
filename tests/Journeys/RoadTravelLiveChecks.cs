@@ -1,18 +1,22 @@
 using System.Numerics;
-using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Travel;
-using RustyWorlds.Actors;
 using RustyWorlds.Places;
 using RustyWorlds.Roads;
 
 namespace CraftSurvive.Game.Tests;
 
 /// <summary>
-/// Live headless <see cref="CraftSurviveProduct"/> integration proof for <see cref="RustyWorlds.Roads"/> (#13196):
-/// <see cref="ITravelRules.RefusesToGo"/> during real active <see cref="Strikes"/> blows &amp; lit <see cref="Blasts"/> powder fuses,
-/// <see cref="RoadRanges"/> + <see cref="RoadMeetings"/> voluntary offer / persistence across <c>CloseAndBegin</c> /
-/// <see cref="Journeys.CouldCome"/> <see cref="TripOutcome.NoRoom"/> guard / pass / forced ambush step-down,
-/// and <c>craft.travel.routes</c> / <c>craft.travel.refusal</c> / <c>craft.travel.meeting</c> debug readouts.
+/// Live headless <see cref="CraftSurviveProduct"/> integration proof for <see cref="RustyWorlds.Roads"/> (#13196, R13196-1..R13196-7):
+/// <list type="bullet">
+/// <item><see cref="ITravelRules.RefusesToGo"/> during real active <see cref="Strikes"/> blows &amp; lit <see cref="Blasts"/> powder fuses</item>
+/// <item>R13196-1: production road traffic (<see cref="Journeys.SetOut"/> + <see cref="RoadRanges.Watch"/>), voluntary offer + forced ambush decisions without test overrides, and post-load watch reconstruction with post-load Exit &amp; re-Enter</item>
+/// <item>R13196-2: real voxel-obstructed player landing keeps the trip open with <see cref="TripOutcome.NoRoom"/> (no synthetic room override)</item>
+/// <item>R13196-3: paused winding river reload restores <c>boatWithParty</c>, intermediate bend geometry, boat following, and afloat settlement</item>
+/// <item>R13196-4: camping overnight advances the active road clock without movement or duplicate charges, restoring post-rest daylight pricing</item>
+/// <item>R13196-5: mid-trip replanning and reload track leg, mode, and remaining hours relative to current route origin</item>
+/// <item>R13196-6: Explore here invalidates the consumed preview so reopening the map and pressing Go continues from the landing with only the unspent fraction of the first segment</item>
+/// <item>R13196-7: forecast conditions flipping the winning branch from boat to walk derive party route and sled retention from <see cref="RouteChoices.Best"/> before confirmation</item>
+/// </list>
 /// </summary>
 internal static class RoadTravelLiveChecks
 {
@@ -20,11 +24,32 @@ internal static class RoadTravelLiveChecks
 
     internal static void Run()
     {
+        RunRefusalsAndProductionContacts();
+        RunObstructedLandingWithoutOverride();
+        RunExploreHereReopenAndContinue();
+        RunCampOvernightAdvancesRoadClock();
+        RunWindingRiverReloadAndMidTripReplan();
+        RunForecastFlipBranchSelection();
+    }
+
+    /// <summary>
+    /// Live <see cref="ITravelRules.RefusesToGo"/> during real combat blows and lit powder fuses, plus
+    /// R13196-1 production road contacts (voluntary trader + forced raiders, ZERO test-only registration or MeetNow override)
+    /// and post-load watch reconstruction with Exit and re-Enter.
+    /// </summary>
+    private static void RunRefusalsAndProductionContacts()
+    {
         using Expedition trip = new();
         trip.Press("menu-play");
         Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "player stands on ground");
         Check.That(trip.Game.SeenRoads is not null, "ExpeditionRoads is initialized on live world start");
         Check.Equal("none", trip.Game.SeenRoadRefusal, "no refusal while standing clear on foot");
+
+        // R13196-1: a fresh game already populates production road journeys and live RoadRanges watches with zero test registration.
+        Check.That(trip.Game.SeenRoads!.Journeys.All.Count >= 2,
+            $"new game seeds production road journeys ({trip.Game.SeenRoads.Journeys.All.Count})");
+        Check.That(trip.Game.SeenRoads.Ranges.Watches.Count >= 4,
+            $"new game registers production RoadRanges watches ({trip.Game.SeenRoads.Ranges.Watches.Count})");
 
         // 1. Live RefusesToGo(settingOut: true) during a real active Strikes blow (#13143, #13196).
         bool struck = trip.Ask(game => game.SeenCombat.BeginStrike());
@@ -37,7 +62,7 @@ internal static class RoadTravelLiveChecks
         Check.That(trip.Game.SeenRoadRoutes.Contains("options=", StringComparison.Ordinal),
             $"craft.travel.routes reports read-only preview ({trip.Game.SeenRoadRoutes})");
         trip.Press("go");
-        Check.That(trip.Game.SeenRoads!.IsActive == false && trip.Game.SeenParty.Does != "Travelling",
+        Check.That(trip.Game.SeenRoads.IsActive == false && trip.Game.SeenParty.Does != "Travelling",
             $"pressing go during an active blow is refused ({trip.Game.SeenMessage})");
         Check.That(trip.Game.SeenMessage.Contains("blow", StringComparison.OrdinalIgnoreCase),
             $"UI message surfaces blow refusal ({trip.Game.SeenMessage})");
@@ -59,134 +84,458 @@ internal static class RoadTravelLiveChecks
         trip.Press("open");
         _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
         trip.Press("go");
-        Check.That(trip.Game.SeenRoads!.IsActive == false && trip.Game.SeenParty.Does != "Travelling",
+        Check.That(trip.Game.SeenRoads.IsActive == false && trip.Game.SeenParty.Does != "Travelling",
             $"pressing go while a powder fuse burns is refused ({trip.Game.SeenMessage})");
         trip.Press("close");
         Check.That(trip.Wait(8, until: () => trip.Game.SeenBlast.LitCount == 0 && trip.Game.SeenRoadRefusal == "none"),
             $"powder charge finishes and clears RefusesToGo ({trip.Game.SeenRoadRefusal})");
 
-        // 3. Live RoadRanges + RoadMeetings voluntary offer -> CloseAndBegin persistence -> CouldCome NoRoom -> Pass -> resume!
-        trip.Press("open");
-        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
-        trip.Ask(game =>
+        // 3. R13196-1: Intercept the real production friendly traveller ("wayfarer:0") WITHOUT any test-only
+        //    Journeys.SetOut, Ranges.Watch, or TravelMeetingPolicyOverride!
+        (Vector2 interceptFrom, Vector2 interceptTo, Vector2 chaseTarget, string traderName) = trip.Ask(game =>
         {
             ExpeditionRoads roads = game.SeenRoads!;
-            Road playerLeg = roads.Network!.Roads[0];
-            // Trace exact reversed points along the player's planned road so the oncoming trader meets head-on at 0 m!
-            double traderStart = Math.Min(playerLeg.Length, 420d);
-            Road oncoming = new("live-trader-road", GameActors.Land, SampleAlong(playerLeg, traderStart, 0d));
-            roads.RegisterRoad(oncoming, new RoadProfile(oncoming.Name, LegMode.Walk, false, false, false,
-                [new RoadSegmentPace(0d, oncoming.Length, 6d, LegMode.Walk)]));
-
-            ActorId trader = game.SeenActors.Ledger.Know(ActorOrigin.Named("road:trader-live"));
-            game.SeenActors.Changed();
-            game.SeenActors.Save();
-            Journey wagon = roads.Journeys.SetOut("live-trader-wagon", oncoming, speed: 6d, trader);
-            roads.Ranges.Watch(new RangeWatch("live-contact-trader",
-                RoadSubject.Of("player", roads.Travel, game.SeenActors.Player),
-                RoadSubject.Of(wagon.Name, roads.Journeys, wagon.Name, trader),
-                range: 18d, kind: "contact", exitRange: 28d));
-            game.TravelMeetingPolicyOverride = _ => MeetingDecision.Offer("Meet road trader?");
-            return true;
+            Journey wayfarer = roads.Journeys.All.First(j => j.Name.StartsWith("wayfarer:", StringComparison.Ordinal));
+            double nowM = wayfarer.At(roads.Clock.Now);
+            double aheadM = nowM + 180d <= wayfarer.Road.Length ? nowM + 180d : wayfarer.Road.Length;
+            Vector3 startSpot = wayfarer.Road.At(aheadM).Feet;
+            Vector3 goalSpot = wayfarer.Road.At(0d).Feet;
+            Vector3 endSpot = wayfarer.Road.At(wayfarer.Road.Length).Feet;
+            return (new Vector2(startSpot.X, startSpot.Z), new Vector2(goalSpot.X, goalSpot.Z), new Vector2(endSpot.X, endSpot.Z), wayfarer.Name);
         });
-
+        Check.That(trip.Ask(game => game.TeleportTo(interceptFrom.X, interceptFrom.Y)), "player moves onto production wayfarer road");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "player grounded on wayfarer road");
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(interceptTo.X, interceptTo.Y));
         trip.Press("go");
-        Check.That(trip.Game.SeenRoads!.IsActive && trip.Game.SeenParty.Does == "Travelling",
-            $"live multi-leg trip started ({trip.Game.SeenMessage})");
+        Check.That(trip.Game.SeenRoads.IsActive && trip.Game.SeenParty.Does == "Travelling",
+            $"trip along production wayfarer road started ({trip.Game.SeenMessage})");
 
-        Check.That(trip.Wait(20, until: () => trip.Game.SeenRoads!.Meetings.Offer is not null),
-            $"RoadRanges contact triggered RoadMeetings offer ({trip.Game.SeenRoads!.Readout()})");
+        Check.That(trip.Wait(30, until: () => trip.Game.SeenRoads.Meetings.Offer is not null),
+            $"production RoadRanges contact opened voluntary offer ({trip.Game.SeenRoads.Readout()})");
+        string watchId = trip.Game.SeenRoads.Meetings.Offer!.WatchId;
+        Check.Equal(traderName, trip.Game.SeenRoads.Meetings.Offer.OtherId, "production offer names live wayfarer");
+        Check.That(!trip.Game.SeenRoads.Meetings.Offer.Forced, "wayfarer contact is voluntary Offer");
         Check.Equal("encounter", trip.Game.SeenEvent, "open RoadMeetings offer surfaces encounter choices on map");
-        Check.That(trip.Game.SeenRoadMeeting("status").Contains("live-trader-wagon", StringComparison.Ordinal),
+        Check.That(trip.Game.SeenRoadMeeting("status").Contains(traderName, StringComparison.Ordinal),
             $"craft.travel.meeting status reports open offer ({trip.Game.SeenRoadMeeting("status")})");
 
-        // Reload right while the RoadMeetings offer is open -> SaveManifest.TravelRoads restores Travel, Journeys, Ranges, and MeetingOffer!
+        // Reload right while the voluntary MeetingOffer is open -> watches MUST reconstruct automatically!
         trip.CloseAndBegin();
         trip.Press("menu-play");
         trip.Press("open");
-        Check.That(trip.Game.SeenRoads is { IsActive: true, Meetings.Offer: { OtherId: "live-trader-wagon", Forced: false } },
+        Check.That(trip.Game.SeenRoads is { IsActive: true, Meetings.Offer: { Forced: false } restoredOffer } && restoredOffer.OtherId == traderName,
             $"RoadTravel + open MeetingOffer survived CloseAndBegin ({trip.Game.SeenRoads?.Readout()})");
+        Check.That(trip.Game.SeenRoads!.Ranges.Watches.Any(w => w.Id == watchId),
+            $"saved contact watch '{watchId}' reconstructed automatically on reload (watches={trip.Game.SeenRoads.Ranges.Watches.Count})");
+        Check.That(trip.Game.SeenRoads.Ranges.IsInRange(watchId),
+            "reconstructed contact watch resumed active InRange interval across reload");
         Check.Equal("encounter", trip.Game.SeenEvent, "AskAgain re-presents restored RoadMeetings offer on open");
 
-        // Guard Journeys.CouldCome / AlsoFits live: blocking driver room produces TripOutcome.NoRoom without leaving road!
-        trip.Ask(game =>
-        {
-            game.TravelJourneyRoomOverride = (_, _, _) => null;
-            return true;
-        });
+        // Verify Journeys.CouldCome / AlsoFits NoRoom guard with blocked driver room, then clear override and Pass!
+        trip.Ask(game => { game.TravelJourneyRoomOverride = (_, _, _) => null; return true; });
         trip.Press("event", $"\"choice\":\"{TravelEvents.Meet}\"");
         Check.That(trip.Wait(60, until: () => trip.Game.SeenRoads!.Travel.LastLanding is { How: TripOutcome.NoRoom }, asPlayed: true),
             $"blocked driver room produced TripOutcome.NoRoom ({trip.Game.SeenRoads!.Travel.LastLanding})");
         Check.That(trip.Game.SeenRoads!.IsActive && trip.Game.SeenRoads.Meetings.Offer is not null,
             "NoRoom left player on road with meeting offer still open");
+        trip.Ask(game => { game.TravelJourneyRoomOverride = null; return true; });
 
-        // Now clear room override and Pass -> resumes travelling along restored route!
-        trip.Ask(game =>
-        {
-            game.TravelJourneyRoomOverride = null;
-            return true;
-        });
+        // Pass and move beyond ExitRange -> prove REAL post-load Exit without any test watch registration!
         trip.Press("event", $"\"choice\":\"{TravelEvents.Pass}\"");
         Check.That(trip.Game.SeenRoads!.Meetings.Offer is null && trip.Game.SeenParty.Does == "Travelling",
             $"Pass cleared offer and resumed travelling ({trip.Game.SeenParty.Does})");
+        Check.That(trip.Wait(20, until: () => !trip.Game.SeenRoads.Ranges.IsInRange(watchId)),
+            $"post-load reconstructed watch emitted Exit once beyond ExitRange ({trip.Game.SeenRoads.Readout()})");
+        Check.That(trip.Game.SeenRoads.RangeEvents.Any(e => e.WatchId == watchId && e.Event == RangeEventKind.Exit),
+            "post-load Exit event recorded on reconstructed watch");
 
-        // 4. Live forced ambush (MeetNow): refuses Pass and refuses Go until met, then lands cleanly onto live ground!
+        // Turn back by planning toward the far end of wayfarer's road and chasing -> prove REAL post-load re-Enter opens a fresh MeetingOffer!
         trip.Press("pause");
-        trip.Ask(game =>
+        Vector2 liveChaseEnd = trip.Ask(game =>
+        {
+            Journey w = game.SeenRoads!.Journeys.All.First(j => j.Name == traderName);
+            Vector3 end = w.Road.At(w.Road.Length).Feet;
+            return new Vector2(end.X, end.Z);
+        });
+        _ = trip.Ask(game => game.Plan(liveChaseEnd.X, liveChaseEnd.Y));
+        trip.Press("go");
+        Check.That(trip.Wait(35, until: () => trip.Game.SeenRoads.Meetings.Offer is { OtherId: var who } && who == traderName),
+            $"chasing wayfarer after post-load Exit triggered real post-load re-Enter and new MeetingOffer ({trip.Game.SeenRoads.Readout()}, chaseEnd={chaseTarget})");
+        Check.That(trip.Game.SeenRoads.RangeEvents.Any(e => e.WatchId == watchId && e.Event == RangeEventKind.Enter),
+            "post-load re-Enter event recorded on reconstructed watch");
+
+        // 4. R13196-1: Intercept the real production hostile patrol ("raiders:0") WITHOUT TravelMeetingPolicyOverride ->
+        //    production DefaultRoadContactDecision decides MeetNow (forced ambush)!
+        trip.Press("event", $"\"choice\":\"{TravelEvents.Pass}\"");
+        trip.Press("halt");
+        trip.Press("close");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
+            "stepped down before testing production raider ambush");
+
+        (Vector2 raidFrom, Vector2 raidTo, string raiderName) = trip.Ask(game =>
         {
             ExpeditionRoads roads = game.SeenRoads!;
-            Road leg = roads.Travel.Course!.Value.Road;
-            double here = roads.Travel.At(roads.Clock.Now);
-            double ahead = Math.Min(leg.Length, here + 120d);
-            double behind = Math.Max(0d, here - 40d);
-            Road ambushRoad = new("live-ambush-road", GameActors.Land, SampleAlong(leg, ahead, behind));
-            roads.RegisterRoad(ambushRoad, new RoadProfile(ambushRoad.Name, LegMode.Walk, false, false, false,
-                [new RoadSegmentPace(0d, ambushRoad.Length, 8d, LegMode.Walk)]));
-            ActorId bandit = game.SeenActors.Ledger.Know(ActorOrigin.Named("road:bandit-live"));
-            Journey band = roads.Journeys.SetOut("live-bandits", ambushRoad, speed: 8d, bandit);
-            roads.Ranges.Watch(new RangeWatch("live-contact-bandits",
-                RoadSubject.Of("player", roads.Travel, game.SeenActors.Player),
-                RoadSubject.Of(band.Name, roads.Journeys, band.Name, bandit),
-                range: 18d, kind: "contact", exitRange: 28d));
-            game.TravelMeetingPolicyOverride = _ => MeetingDecision.MeetNow("Bandits bar the road!");
-            game.TravelJourneyRoomOverride = (_, _, _) => null; // force initial NoRoom so forced offer stays visible for refusal assertions!
-            return true;
+            Journey raiders = roads.Journeys.All.First(j => j.Name.StartsWith("raiders:", StringComparison.Ordinal));
+            double nowM = raiders.At(roads.Clock.Now);
+            double aheadM = nowM + 180d <= raiders.Road.Length ? nowM + 180d : raiders.Road.Length;
+            Vector3 startSpot = raiders.Road.At(aheadM).Feet;
+            Vector3 goalSpot = raiders.Road.At(0d).Feet;
+            return (new Vector2(startSpot.X, startSpot.Z), new Vector2(goalSpot.X, goalSpot.Z), raiders.Name);
         });
+        Check.That(trip.Ask(game => game.TeleportTo(raidFrom.X, raidFrom.Y)), "player moves onto production raider road");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "player grounded on raider road");
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(raidTo.X, raidTo.Y));
+        // Briefly block driver room so the production MeetNow ambush holds in Forced state for refusal assertions.
+        trip.Ask(game => { game.TravelJourneyRoomOverride = (_, _, _) => null; return true; });
         trip.Press("go");
-        Check.That(trip.Wait(30, until: () => trip.Game.SeenRoads!.Meetings.Offer is { Forced: true } && !trip.Game.SeenRoads.Travel.IsSteppingDown, asPlayed: true),
-            $"forced ambush opened and held after NoRoom ({trip.Game.SeenRoads!.Readout()})");
-        Check.That(trip.Game.SeenRoadRefusal.Contains("Bandits bar the road!", StringComparison.Ordinal),
-            $"RefusesToGo(false) reports forced ambush ({trip.Game.SeenRoadRefusal})");
-        Check.That(trip.Game.SeenWarning.Contains("Bandits bar the road!", StringComparison.Ordinal),
-            $"map warning surfaces forced ambush refusal ({trip.Game.SeenWarning})");
+        Check.That(trip.Wait(35, until: () => trip.Game.SeenRoads!.Meetings.Offer is { Forced: true } && !trip.Game.SeenRoads.Travel.IsSteppingDown, asPlayed: true),
+            $"production raider patrol triggered forced MeetNow ambush without policy override ({trip.Game.SeenRoads!.Readout()})");
+        Check.Equal(raiderName, trip.Game.SeenRoads.Meetings.Offer!.OtherId, "forced ambush comes from production raiders journey");
+        Check.That(trip.Game.SeenRoadRefusal.Contains("bar the road", StringComparison.OrdinalIgnoreCase),
+            $"RefusesToGo(false) reports production forced ambush ({trip.Game.SeenRoadRefusal})");
+        Check.That(trip.Game.SeenWarning.Contains("bar the road", StringComparison.OrdinalIgnoreCase),
+            $"map warning surfaces production forced ambush ({trip.Game.SeenWarning})");
         trip.Press("go");
-        Check.That(trip.Game.SeenParty.Does != "Travelling", "go is refused during unresolved forced ambush");
+        Check.That(trip.Game.SeenParty.Does != "Travelling", "go is refused during unresolved production forced ambush");
 
-        // Clear driver room and meet the ambush -> steps down onto live ground and spawns ambush!
-        trip.Ask(game =>
-        {
-            game.TravelJourneyRoomOverride = null;
-            return true;
-        });
+        // Clear driver room override and meet the ambush -> steps down cleanly onto live ground!
+        trip.Ask(game => { game.TravelJourneyRoomOverride = null; return true; });
         trip.Press("event", $"\"choice\":\"{TravelEvents.Meet}\"");
         Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
-            $"meeting forced ambush stepped down onto live ground ({trip.Game.SeenRoads!.Readout()})");
+            $"meeting production forced ambush stepped down onto live ground ({trip.Game.SeenRoads!.Readout()})");
         Check.That(trip.Game.SeenRoads!.Meetings.Offer is null, "forced meeting offer cleared after landing");
     }
 
-    private static List<Vector3> SampleAlong(Road road, double fromMetres, double toMetres, double stepMetres = 15d)
+    /// <summary>
+    /// R13196-2: A physically obstructed landing (real solid stone voxels blocking both arrival clearance and ground fit,
+    /// with NO synthetic room override) fails the crossing with <see cref="TripOutcome.NoRoom"/> before committing, keeps the
+    /// trip open, preserves the old physical position, and lands cleanly once the obstruction is cleared.
+    /// </summary>
+    private static void RunObstructedLandingWithoutOverride()
     {
-        List<Vector3> pts = [];
-        double span = Math.Abs(toMetres - fromMetres);
-        int count = Math.Max(2, (int)Math.Ceiling(span / stepMetres) + 1);
-        for (int i = 0; i < count; i++)
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-2: player grounded at start");
+        Vector3 feetBefore = trip.Game.SeenFeet;
+
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        trip.Press("go");
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Travel.Distance >= 48d),
+            "R13196-2: party moves past relocate threshold");
+        trip.Press("pause");
+
+        Vector2 landingSpot = trip.Game.SeenParty.At;
+        double metresBefore = trip.Game.SeenRoads!.Travel.At(trip.Game.SeenRoads.Clock.Now);
+        Check.That(Vector2.Distance(landingSpot, new(feetBefore.X, feetBefore.Z)) > 20f,
+            "R13196-2: landing spot requires relocation");
+        Check.That(trip.Wait(30, until: () => trip.Ask(g => g.SeenPlayer.ArrivalReady(landingSpot.X, landingSpot.Y)), asPlayed: true),
+            "R13196-2: landing ground is ready");
+
+        // Place REAL solid stone voxels across the landing column (NO TravelLandingRoomOverride!).
+        Check.That(trip.Ask(game => game.PlaceSolidColumn(landingSpot.X, landingSpot.Y)),
+            "R13196-2: placed real solid stone column at landing spot");
+        Check.That(!trip.Ask(game => game.SeenPlayer.CanTeleport(landingSpot.X, game.GroundAt(landingSpot.X, landingSpot.Y) + 4d, landingSpot.Y)),
+            "R13196-2: PlayerController.CanTeleport reports obstructed landing");
+
+        trip.Press("close");
+        Check.That(trip.Wait(30, until: () => trip.Game.SeenRoads!.Travel.LastLanding is { How: TripOutcome.NoRoom }, asPlayed: true),
+            $"R13196-2: obstructed landing failed with TripOutcome.NoRoom before committing ({trip.Game.SeenRoads!.Travel.LastLanding})");
+        Check.That(trip.Game.SeenRoads.IsActive && trip.Game.SeenMap,
+            "R13196-2: failed NoRoom kept road trip open and map open");
+        Check.That(Math.Abs(trip.Game.SeenRoads.Travel.At(trip.Game.SeenRoads.Clock.Now) - metresBefore) < 1e-3,
+            "R13196-2: failed NoRoom preserved exact road metres");
+        Check.That(Vector3.Distance(trip.Game.SeenFeet, feetBefore) < 0.5f,
+            "R13196-2: player physical position stayed untouched at old spot");
+
+        // Clear the real stone obstruction and retry Explore here -> lands cleanly at landingSpot!
+        trip.Ask(game => { game.ClearSolidColumn(landingSpot.X, landingSpot.Y); return true; });
+        trip.Press("close");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
+            "R13196-2: retry succeeded once stone obstruction was cleared");
+        Check.That(Vector2.Distance(trip.PlayerAt, landingSpot) < 4f,
+            $"R13196-2: player now stands at cleared landing ({trip.PlayerAt} vs {landingSpot})");
+    }
+
+    /// <summary>
+    /// R13196-6: Stepping down partway through a walk invalidates the consumed preview; reopening the map without
+    /// walking away and pressing Go continues from the landing with only the unspent fraction of the first segment.
+    /// </summary>
+    private static void RunExploreHereReopenAndContinue()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-6: player grounded");
+
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        double totalHours = trip.Game.SeenPartyTravel!.RemainingHours;
+        Vector2 originalStart = trip.Game.SeenPartyTravel.Route!.Points[0];
+
+        trip.Press("go");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenRoads!.Travel.Distance >= 180d),
+            "R13196-6: walked partway toward Field");
+        trip.Press("pause");
+
+        Vector2 midPos = trip.Game.SeenParty.At;
+        double midRemainingHours = trip.Game.SeenPartyTravel.RemainingHours;
+        Check.That(Vector2.Distance(midPos, originalStart) > 140f, "R13196-6: party progressed well past original start");
+        Check.That(midRemainingHours < totalHours * 0.85d && midRemainingHours > 0.1d,
+            $"R13196-6: remaining hours shrank partway ({midRemainingHours:F2}h vs {totalHours:F2}h)");
+
+        // Step down via Explore here.
+        trip.Press("close");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
+            "R13196-6: Explore here stepped down cleanly");
+        Check.That(trip.Game.SeenPlannedRoadPreview is null, "R13196-6: HandleRoadSteppedDown invalidated consumed plannedRoadPreview");
+
+        // Reopen the map WITHOUT walking away -> rebuilds from landing with only the unspent first-segment fraction!
+        trip.Press("open");
+        TravelRoute? rebuiltRoute = trip.Game.SeenPartyTravel.Route;
+        Check.That(rebuiltRoute is not null && Vector2.Distance(rebuiltRoute.Points[0], midPos) < 4f,
+            $"R13196-6: rebuilt route starts at landing ({rebuiltRoute?.Points[0]} vs {midPos}), not original start ({originalStart})");
+        Check.That(Math.Abs(trip.Game.SeenPartyTravel.RemainingHours - midRemainingHours) < 0.12d,
+            $"R13196-6: remaining hours stayed continuous ({trip.Game.SeenPartyTravel.RemainingHours:F2}h vs {midRemainingHours:F2}h)");
+        Check.That(trip.Game.SeenPlannedRoadPreview is not null, "R13196-6: fresh plannedRoadPreview built for remaining route");
+
+        // Press Go -> starts right from midPos (never replays original start) and finishes at Field!
+        trip.Press("go");
+        Check.That(trip.Game.SeenRoads!.IsActive && Vector2.Distance(trip.Game.SeenRoads.CurrentPosition2D, midPos) < 4f,
+            $"R13196-6: resumed RoadTravel starts at landing ({trip.Game.SeenRoads.CurrentPosition2D} vs {midPos})");
+        Check.That(trip.Wait(30, until: () => trip.Game.SeenParty.Does == "Arrived"),
+            "R13196-6: resumed trip completes continuously to Field");
+    }
+
+    /// <summary>
+    /// R13196-4: Camping overnight and sheltering through a weather front during an active road trip advance
+    /// <see cref="ExpeditionRoads.Clock"/> through the actual rest interval without moving or incurring duplicate charges,
+    /// so resumed travel immediately uses post-rest daylight and post-front weather pricing.
+    /// </summary>
+    private static void RunCampOvernightAdvancesRoadClock()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-4: player grounded");
+
+        trip.Ask(game =>
         {
-            double t = count == 1 ? 0d : (double)i / (count - 1);
-            double m = Math.Clamp(fromMetres + ((toMetres - fromMetres) * t), 0d, road.Length);
-            Vector3 feet = road.At(m).Feet;
-            if (pts.Count == 0 || Vector3.DistanceSquared(pts[^1], feet) > 0.01f)
-                pts.Add(feet);
-        }
-        return pts;
+            game.SetNightAndHome(22.0, Vector2.Zero);
+            // Summon a real rain front right over the starting path so pre-rest travel pays BOTH night AND weather cost!
+            game.SummonRainFrontAt(0, 0);
+            return true;
+        });
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        trip.Press("go");
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Travel.Distance >= 30d || trip.Game.SeenEvent == "weather"),
+            "R13196-4: party moved briefly in night + rain front");
+        if (trip.Game.SeenEvent == "weather")
+            trip.Press("event", $"\"choice\":\"{TravelEvents.Press}\"");
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Travel.Distance >= 30d),
+            "R13196-4: party progressed under night + rain front");
+        double nightStormSpeed = trip.Game.SeenRoads!.Travel.Course!.Value.Speed;
+        Check.That(TravelConditionModel.IsNightAt(trip.Game.SeenRoads.Clock.Now), "R13196-4: road clock is at night before camp");
+
+        trip.Press("pause");
+        double clockBefore = trip.Game.SeenRoads.Clock.Now;
+        double distBefore = trip.Game.SeenRoads.Travel.Distance;
+        double satietyBefore = trip.Game.SeenRoads.Travel.CostOf(TravelConditionModel.SatietyCostKind);
+        double fatigueCostBefore = trip.Game.SeenRoads.Travel.CostOf(TravelConditionModel.FatigueCostKind);
+
+        trip.Press("camp");
+        Check.That(trip.Wait(60, until: () => !TravelConditionModel.IsNightAt(trip.Game.SeenRoads.Clock.Now), asPlayed: true),
+            $"R13196-4: overnight camp advanced active road clock to daylight (clock={trip.Game.SeenRoads.Clock.Now:F1}s, msg={trip.Game.SeenMessage})");
+        Check.That(trip.Game.SeenRoads.IsActive, "R13196-4: road trip stays active across camp");
+        Check.That(trip.Game.SeenRoads.Clock.Now > clockBefore + 250d,
+            $"R13196-4: road clock advanced through full overnight rest ({clockBefore:F1} -> {trip.Game.SeenRoads.Clock.Now:F1})");
+        Check.That(Math.Abs(trip.Game.SeenRoads.Travel.Distance - distBefore) < 1e-3,
+            "R13196-4: overnight camp did not move the party");
+        Check.That(Math.Abs(trip.Game.SeenRoads.Travel.CostOf(TravelConditionModel.SatietyCostKind) - satietyBefore) < 1e-3
+            && Math.Abs(trip.Game.SeenRoads.Travel.CostOf(TravelConditionModel.FatigueCostKind) - fatigueCostBefore) < 1e-3,
+            "R13196-4: overnight camp incurred zero duplicate RoadTravel charges");
+
+        // Also test sheltering through a daytime rain front via weather event -> road clock advances through shelter hours!
+        trip.Press("go");
+        double daySpeed = trip.Game.SeenRoads.Travel.Course!.Value.Speed;
+        Check.That(daySpeed > nightStormSpeed * 1.6d,
+            $"R13196-4: resumed daytime post-front speed ({daySpeed:F2} m/s) beats pre-rest night+front speed ({nightStormSpeed:F2} m/s)");
+
+        trip.Press("pause");
+        Vector2 here = trip.Game.SeenParty.At;
+        trip.Ask(game => { game.SummonRainFrontAt(here.X, here.Y); return true; });
+        string raised = trip.Ask(game => game.ForceTravelEvent("weather"));
+        Check.That(raised.StartsWith("weather|", StringComparison.Ordinal), $"R13196-4: weather shelter event raised ({raised})");
+        double preShelterClock = trip.Game.SeenRoads.Clock.Now;
+        double preShelterDist = trip.Game.SeenRoads.Travel.Distance;
+        trip.Press("event", $"\"choice\":\"{TravelEvents.Shelter}\"");
+        Check.That(trip.Wait(60, until: () => trip.Game.SeenRoads.Clock.Now > preShelterClock + 40d, asPlayed: true),
+            $"R13196-4: sheltering from rain front advanced active road clock ({preShelterClock:F1} -> {trip.Game.SeenRoads.Clock.Now:F1})");
+        Check.That(Math.Abs(trip.Game.SeenRoads.Travel.Distance - preShelterDist) < 1e-3,
+            "R13196-4: weather shelter caused zero movement");
+        Check.That(Math.Abs(trip.Game.SeenRoads.Clock.Now - (trip.Game.SeenHours * TravelConditionModel.WorldSecondsPerGameHour)) < 1d,
+            $"R13196-4: road clock matches post-shelter world hours ({trip.Game.SeenRoads.Clock.Now:F1}s vs {trip.Game.SeenHours * 50d:F1}s)");
+    }
+
+    /// <summary>
+    /// R13196-3 + R13196-5: Reloading a paused winding river journey restores <c>boatWithParty</c>, preserves intermediate
+    /// river bend vertices and per-segment costs, tracks progress relative to the rebuilt route origin (never jumping ahead
+    /// on cumulative <see cref="RoadTravel.Distance"/>), follows the boat along bends, and settles afloat seated in the canoe.
+    /// </summary>
+    private static void RunWindingRiverReloadAndMidTripReplan()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-3: player grounded");
+
+        Vector2[] riverPts = trip.Ask(game =>
+        {
+            Vector2 seed = game.FindAnyWater();
+            return game.FindWindingWaterPath(seed);
+        });
+        trip.Ask(game => { game.PutBoatAt(BoatKind.Canoe, riverPts[0]); return true; });
+
+        // 5-point winding river with distinct per-segment speeds.
+        TravelRoute winding = new(
+            "RiverBend",
+            riverPts,
+            [0.35, 0.70, 0.45, 0.85],
+            RefinedLegs: 0,
+            Modes: [LegMode.Paddle, LegMode.Paddle, LegMode.Paddle, LegMode.Paddle]);
+
+        trip.Press("open");
+        trip.Ask(game => { game.BeginWindingRiverTrip(winding); return true; });
+        Check.That(trip.Game.SeenRoads!.IsActive && trip.Game.SeenBoatWithParty && trip.Game.SeenPartyTravel!.Afloat,
+            "R13196-3: winding river trip started afloat with canoe");
+
+        // Advance partway into the first bend so cumulative Distance > 20 m, then pause and reload!
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads.Travel.Distance >= 24d),
+            "R13196-3: advanced along first river bend");
+        trip.Press("pause");
+
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+        trip.Press("open");
+
+        Check.That(trip.Game.SeenRoads is { IsActive: true, BoatWithParty: true },
+            $"R13196-3: ExpeditionRoads restored BoatWithParty on fresh load ({trip.Game.SeenBoatReadout})");
+        Check.That(trip.Game.SeenBoatWithParty, $"R13196-3: CraftSurviveProduct restored boatWithParty ({trip.Game.SeenBoatReadout})");
+        TravelRoute? restoredRoute = trip.Game.SeenPartyTravel?.Route;
+        Check.That(restoredRoute is { Points.Length: >= 5 },
+            $"R13196-3: restored river trace preserved all intermediate bends (points={restoredRoute?.Points.Length ?? 0})");
+        Check.Equal(0, trip.Game.SeenPartyTravel!.Leg, "R13196-5: reloaded river route starts at leg 0 (not skipped by cumulative Distance)");
+        Check.That(trip.Game.SeenPartyTravel.Afloat && trip.Game.SeenPartyTravel.RemainingHours > 1.5d,
+            $"R13196-5: reloaded river route preserves afloat mode and remaining hours ({trip.Game.SeenPartyTravel.RemainingHours:F2}h)");
+
+        // Resume along the winding bends -> FollowBoat moves the canoe with the party!
+        Vector2 boatBefore = trip.Game.SeenBoat.At;
+        trip.Press("go");
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.DistanceAlongBoundPartyRoute() >= 55d),
+            "R13196-3: resumed river trip navigated past first bend");
+        trip.Press("pause");
+        Check.That(Vector2.Distance(trip.Game.SeenBoat.At, boatBefore) > 25f
+            && Vector2.Distance(trip.Game.SeenBoat.At, trip.Game.SeenParty.At) < 12f,
+            $"R13196-3: FollowBoat carried canoe along restored river bends ({boatBefore} -> {trip.Game.SeenBoat.At}, party={trip.Game.SeenParty.At})");
+
+        // Step down afloat -> player settles seated aboard the canoe on the water!
+        trip.Press("close");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
+            "R13196-3: Explore here stepped down from restored river trip");
+        Check.That(trip.Wait(5, until: () => trip.Game.SeenBoat.Seated, asPlayed: true),
+            $"R13196-3: player settled afloat seated aboard the canoe ({trip.Game.SeenBoat})");
+
+        // R13196-5 live mid-trip replan onto a shorter route after travelling > 250 m:
+        // verify cumulative Travel.Distance does NOT skip the shorter replanned route straight to its final segment!
+        using Expedition replan = new();
+        replan.Press("menu-play");
+        Check.That(replan.Wait(20, until: () => replan.Game.SeenGrounded, asPlayed: true), "R13196-5 live: player grounded");
+        replan.Press("open");
+        _ = replan.Ask(game => game.Plan(Field.X, Field.Y));
+        replan.Press("go");
+        Check.That(replan.Wait(25, until: () => replan.Game.SeenRoads!.Travel.Distance >= 260d),
+            "R13196-5 live: walked >= 260 m before mid-trip replan");
+        replan.Press("pause");
+
+        Vector2 midReplan = replan.Game.SeenParty.At;
+        // Replan onto a shorter ~120 m route back toward (-180, -100) while cumulative Travel.Distance >= 260 m!
+        Vector2 shorterGoal = midReplan + new Vector2(120f, 0f);
+        _ = replan.Ask(game => game.Plan(shorterGoal.X, shorterGoal.Y));
+        double fullShorterHours = replan.Game.SeenPartyTravel!.RemainingHours;
+        Check.That(fullShorterHours > 0.15d, $"R13196-5 live: shorter replan has positive remaining hours ({fullShorterHours:F2}h)");
+        replan.Press("go");
+        Check.That(replan.Game.SeenRoads!.Travel.Distance >= 259d, "R13196-5 live: cumulative Distance preserved across mid-trip replan");
+        Check.Equal(0, replan.Game.SeenPartyTravel.Leg, "R13196-5 live: mid-trip replan starts at leg 0 immediately on go");
+        replan.Wait(0.1);
+        int lastLeg = replan.Game.SeenPartyTravel.Route!.LegHours.Length - 1;
+        Check.That(replan.Game.SeenPartyTravel.Leg < lastLeg && !replan.Game.SeenPartyTravel.Afloat
+            && replan.Game.SeenPartyTravel.RemainingHours > fullShorterHours * 0.5d,
+            $"R13196-5 live: mid-trip replan stays well before final leg with accurate remaining hours ({replan.Game.SeenPartyTravel.RemainingHours:F2}h vs {fullShorterHours:F2}h, leg={replan.Game.SeenPartyTravel.Leg}/{lastLeg})");
+    }
+
+    /// <summary>
+    /// R13196-7: When forecast conditions make walking cheaper than a candidate boat route, <see cref="CraftSurviveProduct.Plan"/>
+    /// derives <see cref="PartyTravel.Route"/> and sled retention from the winning walking preview BEFORE confirmation so the
+    /// displayed route, sled hitch, and <see cref="RoadTravel"/> all agree.
+    /// </summary>
+    private static void RunForecastFlipBranchSelection()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-7: player grounded");
+
+        Vector2 start = trip.PlayerAt;
+        trip.Ask(game =>
+        {
+            // Place a canoe right beside the party (and the sled is already beside spawn!).
+            game.PutBoatAt(BoatKind.Canoe, start);
+            // Supply a candidate faster canoe route arcing north (Z > 60) whose base duration (0.45h) beats walking (~1.2h).
+            game.TravelRiverPlanOverride = (dest, name) =>
+            {
+                TravelRoute river = new(
+                    name,
+                    [start, new(start.X, 120f), new(dest.X, 120f), dest],
+                    [0.10, 0.25, 0.10],
+                    RefinedLegs: 0,
+                    Modes: [LegMode.Walk, LegMode.Paddle, LegMode.Walk]);
+                return new RiverPlan(river, WalkingHours: 1.2d, RiverHours: 0.45d, "By canoe: 0 h against 1 h on foot.");
+            };
+            // Forecast a severe storm along the northern river arc (z > 40) so walking becomes cheaper!
+            game.TravelForecastWeatherOverride = (_, z, _) => z > 40f ? 8.0d : 1.0d;
+            return true;
+        });
+
+        trip.Press("open");
+        Check.That(trip.Game.SeenBoatWithParty && trip.Game.SeenSledWithParty,
+            "R13196-7: both canoe and sled start beside the party");
+
+        // Plan under river-storm forecast -> walking MUST win before confirmation, keeping sled hitched!
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        Check.That(trip.Game.SeenPartyTravel!.Route is { ByBoat: false },
+            $"R13196-7: under river storm forecast, party.Route uses walking alternative (ByBoat={trip.Game.SeenPartyTravel.Route?.ByBoat})");
+        Check.That(trip.Game.SeenSledWithParty,
+            "R13196-7: sled was NOT dropped when walking beat canoe under forecast");
+        Check.That(trip.Game.SeenPlannedRoadPreview is not null
+            && !trip.Game.SeenRoads!.Network!.Roads.Where(r => trip.Game.SeenPlannedRoadPreview.Legs.Any(l => l.Leg.Road == r))
+                .Any(r => r.Name.Contains(":boat:", StringComparison.Ordinal)),
+            "R13196-7: RoadTravel preview selected the walking branch");
+
+        // Confirm Go -> RoadTravel walks and party stays ashore!
+        trip.Press("go");
+        Check.That(trip.Game.SeenRoads!.IsActive && trip.Game.SeenRoads.CurrentMode == LegMode.Walk && !trip.Game.SeenPartyTravel.Afloat,
+            "R13196-7: confirmed trip walks on RoadTravel matching displayed walking route");
+        trip.Press("halt");
+        trip.Press("close");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads.IsActive && !trip.Game.SeenMap, asPlayed: true),
+            "R13196-7: stepped back down at start");
+
+        // Now clear the storm forecast and re-plan -> canoe wins and drops the sled only now!
+        trip.Ask(game => { game.TravelForecastWeatherOverride = null; return true; });
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        Check.That(trip.Game.SeenPartyTravel!.Route is { ByBoat: true },
+            "R13196-7: under clear forecast, party.Route selects faster canoe branch");
+        Check.That(!trip.Game.SeenSledWithParty,
+            "R13196-7: canoe drops sled only once boat branch wins preview");
     }
 }

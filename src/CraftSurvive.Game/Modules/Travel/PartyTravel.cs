@@ -89,15 +89,17 @@ internal sealed class PartyTravel
     }
 
     /// <summary>Take a route planned elsewhere (by boat, #9879) from where the token stands.</summary>
-    internal void Take(TravelRoute route)
+    internal void Take(TravelRoute route, TravelState state = TravelState.Planned)
     {
         if (State == TravelState.Travelling) Pause();
         Route = route;
         leg = 0;
         legProgress = 0;
-        State = TravelState.Planned;
+        State = state;
         refineTriedAt = -1;
-        Last = $"Route to {route.Destination}: {TravelCalendar.Describe(route.Metres, route.Hours)}.";
+        Last = state == TravelState.Paused
+            ? "Paused."
+            : $"Route to {route.Destination}: {TravelCalendar.Describe(route.Metres, route.Hours)}.";
     }
 
     /// <summary>
@@ -137,6 +139,42 @@ internal sealed class PartyTravel
 
     /// <summary>The leg the party is on, and how far along it.</summary>
     internal int Leg => leg;
+
+    /// <summary>Fraction [0, 1] covered along the current segment <see cref="Leg"/> (#13196 R13196-6).</summary>
+    internal double LegProgress => legProgress;
+
+    /// <summary>
+    /// Remaining portion of the current route starting from <see cref="Position"/>, charging only the unspent
+    /// fraction of the active segment and preserving remaining refined-leg metadata (#13196 R13196-6).
+    /// </summary>
+    internal TravelRoute? RemainingRoute()
+    {
+        if (Route is not TravelRoute route || leg >= route.LegHours.Length || leg + 1 >= route.Points.Length)
+            return null;
+
+        int startLeg = leg;
+        double fullDist = Vector2.Distance(route.Points[startLeg], route.Points[startLeg + 1]);
+        double remainingDist = Vector2.Distance(Position, route.Points[startLeg + 1]);
+        double unspent;
+
+        if (remainingDist <= 1e-3 && startLeg + 1 < route.LegHours.Length)
+        {
+            startLeg++;
+            unspent = 1d;
+        }
+        else if (fullDist > 1e-4)
+        {
+            unspent = Math.Clamp(remainingDist / fullDist, 0d, 1d);
+        }
+        else
+        {
+            unspent = Math.Clamp(1d - legProgress, 0d, 1d);
+        }
+
+        TravelRoute trimmed = route.From(startLeg, Position, unspent);
+        int remainingRefined = Math.Clamp(route.RefinedLegs - startLeg, 0, trimmed.LegHours.Length);
+        return trimmed with { RefinedLegs = remainingRefined };
+    }
 
     /// <summary>
     /// A copy of the party already on its way, to walk ahead of time (#9739): the forecast along a route

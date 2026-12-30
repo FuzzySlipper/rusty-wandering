@@ -1,4 +1,5 @@
 using System.Numerics;
+using RustyWorlds.Actors;
 using RustyWorlds.Roads;
 using RustyWorlds.Time;
 using WorldsTravelState = RustyWorlds.Roads.TravelState;
@@ -28,7 +29,8 @@ internal sealed record RoadProfile(
     bool RequiresPortageBoat,
     IReadOnlyList<RoadSegmentPace> Segments,
     int RefinedLegs = 0,
-    double LaunchEntryHours = 0d)
+    double LaunchEntryHours = 0d,
+    bool IgnoresSledLoad = false)
 {
     /// <summary>Finds the segment holding <paramref name="along"/> metres when travelling in <paramref name="direction"/>.</summary>
     internal int SegmentIndexAt(double along, RoadDirection direction)
@@ -108,10 +110,27 @@ internal sealed record SavedRoadDefinition(
 }
 
 /// <summary>
+/// Plain serializable watch registration binding a watched road <see cref="Journey"/> to the travelling player so
+/// reloads reconstruct active <see cref="RangeWatch"/>es and resume saved <see cref="RangePairState"/> intervals (#13196 R13196-1).
+/// </summary>
+internal sealed record SavedRangeWatch(
+    string WatchId,
+    string JourneyName,
+    string OtherId,
+    ActorId? OtherActor,
+    double Range,
+    double ExitRange,
+    string? Kind,
+    double CheckEveryMetres,
+    bool Hostile,
+    string DisplayName,
+    bool PatrolLoop);
+
+/// <summary>
 /// Atomic persisted snapshot of Wandering Years' <see cref="RustyWorlds.Roads"/> travel state under
 /// <see cref="World.SaveManifest.TravelRoads"/> (#13196): clock anchor, active <see cref="WorldsTravelState"/>,
 /// <see cref="RangePairState"/> active intervals, open <see cref="MeetingOffer"/>, active road <see cref="JourneyState"/>s,
-/// dynamic road definitions, traveller gate knowledge, and expedition fatigue/boat/sled flags.
+/// dynamic road definitions, traveller gate knowledge, expedition fatigue/boat/sled flags, and registered watches.
 /// </summary>
 internal sealed record RoadTravelSaveSnapshot(
     ClockState Clock,
@@ -125,8 +144,12 @@ internal sealed record RoadTravelSaveSnapshot(
     bool Afloat,
     bool SledWithParty,
     double WalkLoadMultiplier,
-    int RefinedLegs)
+    int RefinedLegs,
+    bool BoatWithParty = false,
+    IReadOnlyList<SavedRangeWatch>? Watches = null)
 {
+    internal IReadOnlyList<SavedRangeWatch> SavedWatches => Watches ?? [];
+
     internal static RoadTravelSaveSnapshot Empty { get; } = new(
         Clock: new ClockState(0d),
         Travel: null,
@@ -139,5 +162,7 @@ internal sealed record RoadTravelSaveSnapshot(
         Afloat: false,
         SledWithParty: false,
         WalkLoadMultiplier: 1d,
-        RefinedLegs: 0);
+        RefinedLegs: 0,
+        BoatWithParty: false,
+        Watches: []);
 }

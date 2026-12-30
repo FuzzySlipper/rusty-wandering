@@ -395,11 +395,8 @@ public sealed partial class CraftSurviveProduct
     private void LoseHours(double hours)
     {
         double seconds = hours / PlayHoursPerSecond;
-        if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown && expeditionRoads.Meetings.WhyNotGo is null && seconds > 0d)
-        {
-            if (expeditionRoads.Travel.Wait(seconds) is null)
-                _ = expeditionRoads.AdvanceTravel(seconds);
-        }
+        if (expeditionRoads is { IsActive: true } && seconds > 0d)
+            expeditionRoads.AdvanceWhileStationary(seconds, suppressCosts: true, suppressContacts: false);
         conditions.Pass(seconds, save: true);
         survival.Journey(seconds, Meal);
         party?.Tire(hours);

@@ -605,14 +605,31 @@ SavedForm[] forms =
                         RequiresPortageBoat: false,
                         Segments: [new RoadSegmentPace(0.0, 850.0, 14.0, LegMode.Paddle)],
                         RefinedLegs: 0,
-                        LaunchEntryHours: 0.25)),
+                        LaunchEntryHours: 0.25,
+                        IgnoresSledLoad: true)),
             ],
             KnownClosedGates: ["bridge-toll"],
             Fatigue: 0.35,
             Afloat: false,
             SledWithParty: true,
             WalkLoadMultiplier: 1.15,
-            RefinedLegs: 2),
+            RefinedLegs: 2,
+            BoatWithParty: true,
+            Watches:
+            [
+                new SavedRangeWatch(
+                    "watch-1",
+                    "caravan-1",
+                    "caravan-1",
+                    new ActorId(42UL),
+                    22.0,
+                    36.0,
+                    "contact",
+                    2.0,
+                    Hostile: false,
+                    DisplayName: "a road trader",
+                    PatrolLoop: true),
+            ]),
         1,
         (left, right) => left.Clock.Now == right.Clock.Now
             && left.Clock.Played == right.Clock.Played
@@ -642,12 +659,15 @@ SavedForm[] forms =
             && left.Roads[0].Points.SequenceEqual(right.Roads[0].Points)
             && left.Roads[0].Gates.SequenceEqual(right.Roads[0].Gates)
             && left.Roads[0].Profile.Segments.SequenceEqual(right.Roads[0].Profile.Segments)
+            && left.Roads[1].Profile.IgnoresSledLoad == right.Roads[1].Profile.IgnoresSledLoad
             && left.KnownClosedGates.SequenceEqual(right.KnownClosedGates)
             && left.Fatigue == right.Fatigue
             && left.Afloat == right.Afloat
             && left.SledWithParty == right.SledWithParty
+            && left.BoatWithParty == right.BoatWithParty
             && left.WalkLoadMultiplier == right.WalkLoadMultiplier
-            && left.RefinedLegs == right.RefinedLegs,
+            && left.RefinedLegs == right.RefinedLegs
+            && left.SavedWatches.SequenceEqual(right.SavedWatches),
         seed => new RoadTravelCodec(identity with { Seed = seed })),
 ];
 
@@ -1203,6 +1223,22 @@ Check.That(Throws(() =>
     RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { WalkLoadMultiplier = 0d };
     roadCodec.Encode(in bad, w);
 }), "RoadTravelCodec refuses non-positive WalkLoadMultiplier");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        Watches = [new SavedRangeWatch("w1", "j1", "j1", null, 20d, 10d, "contact", 2d, false, "trader", true)],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses SavedRangeWatch with ExitRange < Range");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    SavedRangeWatch dup = new("w1", "j1", "j1", null, 20d, 30d, "contact", 2d, false, "trader", true);
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { Watches = [dup, dup] };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses duplicate SavedRangeWatch ids");
 
 return Check.Finish("SaveCore");
 

@@ -92,44 +92,102 @@ public sealed partial class CraftSurviveProduct
         RefreshPlaces();
     }
 
+    /// <summary>Optional test hook supplying a candidate river plan on non-continental test maps (#13196 R13196-7).</summary>
+    internal Func<Vector2, string, RiverPlan?>? TravelRiverPlanOverride { get; set; }
+
     /// <summary>
-    /// Plans the party's route to a destination as it now travels (#9879 review): on foot, and by water too
-    /// when its boat is with it, taking whichever is quicker. Every plan - chosen, resumed, or redone because
-    /// the sled joined or left - comes through here. Returns whether a route was planned, and the boat's verdict.
+    /// Plans the party's route to a destination as it now travels (#9879 review, #13140, #13196 R13196-7):
+    /// evaluates both on-foot and boat candidates together under the current forecast and transport rules in
+    /// <see cref="RustyWorlds.Roads"/> BEFORE mutating <see cref="PartyTravel.Route"/> or dropping the sled,
+    /// then applies route and sled decisions from the winning <see cref="RustyWorlds.Roads.RoutePreview"/>.
     /// </summary>
     private (bool Planned, string? ByBoat) PlanForParty(Vector2 destination, string name)
     {
         if (party is null) return (false, null);
-        bool planned = party.Plan(PartyCost, destination, name);
-        TravelRoute? walkRoute = planned ? party.Route : null;
-        lastRiverPlan = null;
-        string? byBoat = PlanByBoat(destination, name);
-        SyncRoadPlanFromParty(walkRoute, lastRiverPlan?.Route, name);
-        return (planned || party.Route?.ByBoat == true, byBoat);
-    }
+        if (party.State == TravelState.Travelling) party.Pause();
 
-    /// <summary>
-    /// The plan by boat, when the party has one (#9879): taken if the river beats walking. A canoe leaves
-    /// the sled where it is; a raft carries it, so walking is weighed with the sled's load.
-    /// </summary>
-    private string? PlanByBoat(Vector2 destination, string name)
-    {
-        if (!boatWithParty || party is null || boat.Boat is not Boat craft) return null;
-        bool hauling = sledWithParty && craft.Spec.CarriesSled;
-        RiverPlan plan = RiverRouter.Plan(hauling ? PartyCost : TravelCost, Network, craft.Spec, craft.Position, StageOf, party.Position, destination, name,
-            hauling ? party.LoadMultiplier : 1);
-        lastRiverPlan = plan;
-        if (plan.Route is not TravelRoute route) return plan.Reason;
-        if (sledWithParty && !craft.Spec.CarriesSled)
+        // If a previous unconfirmed canoe preview left the sled behind while the party still stands beside it,
+        // evaluate the fresh plan with the sled available again before choosing the winning branch.
+        if ((expeditionRoads is null || !expeditionRoads.IsActive) && !sledWithParty && sled.Sled.Within(party.Position))
         {
-            // The canoe cannot take the sled: it stays where the party set out from.
+            sledWithParty = true;
+            ApplySledLoad();
+            RefreshPlaces();
+        }
+
+        TravelRoute? walkRoute = TravelRouter.Plan(PartyCost, party.Position, destination, name);
+        lastRiverPlan = null;
+        RiverPlan? riverPlan = PlanRiverCandidate(destination, name);
+        TravelRoute? candidateBoatRoute = riverPlan?.Route;
+
+        if (walkRoute is null && candidateBoatRoute is null)
+        {
+            _ = party.Plan(PartyCost, destination, name);
+            ClearPlannedRoadPreview();
+            return (false, riverPlan?.Reason);
+        }
+
+        bool selectedUsesBoat = candidateBoatRoute is not null;
+        string? byBoat = riverPlan?.Reason;
+
+        if (expeditionRoads is not null)
+        {
+            (RustyWorlds.Roads.RouteChoices? choices, ExpeditionRoadGraph? graph) = BuildAndPreviewRoadPlan(
+                walkRoute,
+                candidateBoatRoute,
+                name,
+                boatIgnoresSledLoad: boat.Boat is { Spec.CarriesSled: false });
+
+            if (choices is { HasRoute: true, Best: RustyWorlds.Roads.RoutePreview best } && graph is not null)
+            {
+                selectedUsesBoat = graph.IsBoatPreview(best);
+                if (!selectedUsesBoat && candidateBoatRoute is not null && boat.Boat is Boat craft)
+                {
+                    double walkHours = best.Duration * TravelConditionModel.GameHoursPerWorldSecond;
+                    RustyWorlds.Roads.RoutePreview? boatOption = choices.Options.FirstOrDefault(graph.IsBoatPreview);
+                    byBoat = boatOption is not null
+                        ? FormattableString.Invariant($"Walking is quicker under the forecast ({walkHours:F1} h against {boatOption.Duration * TravelConditionModel.GameHoursPerWorldSecond:F1} h by {craft.Spec.Name}).")
+                        : FormattableString.Invariant($"Walking is quicker under the forecast ({walkHours:F1} h).");
+                    lastRiverPlan = riverPlan! with { Route = null, Reason = byBoat };
+                }
+            }
+        }
+
+        TravelRoute chosen = selectedUsesBoat && candidateBoatRoute is not null
+            ? candidateBoatRoute
+            : walkRoute ?? candidateBoatRoute!;
+
+        if (selectedUsesBoat && boat.Boat is Boat chosenCraft && sledWithParty && !chosenCraft.Spec.CarriesSled)
+        {
+            // The canoe cannot take the sled: leave it behind only once the boat branch actually wins the forecast preview.
             sledWithParty = false;
             ApplySledLoad();
             RefreshPlaces();
         }
 
-        party.Take(route);
-        return plan.Reason;
+        party.Take(chosen);
+        expeditionRoads?.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
+        return (true, byBoat);
+    }
+
+    /// <summary>
+    /// Computes the candidate boat plan without mutating <see cref="sledWithParty"/> or <see cref="PartyTravel.Route"/> (#9879, #13196 R13196-7).
+    /// </summary>
+    private RiverPlan? PlanRiverCandidate(Vector2 destination, string name)
+    {
+        if (!boatWithParty || party is null || boat.Boat is not Boat craft) return null;
+        if (TravelRiverPlanOverride is not null)
+        {
+            RiverPlan? overridden = TravelRiverPlanOverride(destination, name);
+            lastRiverPlan = overridden;
+            return overridden;
+        }
+        if (!worlds.Current.Map.Scale.Continental) return null;
+        bool hauling = sledWithParty && craft.Spec.CarriesSled;
+        RiverPlan plan = RiverRouter.Plan(hauling ? PartyCost : TravelCost, Network, craft.Spec, craft.Position, StageOf, party.Position, destination, name,
+            hauling ? party.LoadMultiplier : 1);
+        lastRiverPlan = plan;
+        return plan;
     }
 
     private RiverPlan? lastRiverPlan;

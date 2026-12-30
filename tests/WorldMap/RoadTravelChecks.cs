@@ -38,6 +38,11 @@ internal static class RoadTravelChecks
         CheckRoadMeetingsOfferPassAmbushAndPersistence();
         CheckCouldComeAndAlsoFitsRoomGuards();
         CheckRefusesToGoGuards();
+        CheckWatchReconstructionAndPostLoadExitReentry();
+        CheckWindingRiverReloadAndGeometryPreservation();
+        CheckCampRestAdvancesRoadClockAndPricing();
+        CheckMidTripRerouteAndReloadProgressTracking();
+        CheckForecastFlipBranchSelection();
         if (continent is not null)
             CheckContinentalTrailsGraph(continent);
     }
@@ -687,6 +692,247 @@ internal static class RoadTravelChecks
         Check.That(roads.GoByPreview(preview) is null && roads.IsActive, "setting out succeeds once threat clears");
     }
 
+    /// <summary>
+    /// R13196-1: <see cref="ExpeditionRoads.LaunchRoadTraveller"/> registers live watches that persist across save/reload
+    /// and automatically resume on <see cref="ExpeditionRoads.RestoreSnapshot"/> without re-registering watches in test code,
+    /// firing post-load Exit and post-load re-Enter cleanly.
+    /// </summary>
+    private static void CheckWatchReconstructionAndPostLoadExitReentry()
+    {
+        int offered = 0;
+        ExpeditionRoadsHooks MakeHooks() => new()
+        {
+            DecideContact = entered =>
+                string.Equals(entered.Kind, "contact", StringComparison.Ordinal)
+                    ? MeetingDecision.Offer($"Meet {entered.Second.Id}?")
+                    : MeetingDecision.Pass,
+            OnMeetingOffered = _ => offered++,
+        };
+
+        Road playerRoad = new("east-road", Land, [new(0, 0, 0), new(1200, 0, 0)]);
+        RoadProfile playerProfile = new(playerRoad.Name, LegMode.Walk, false, false, false, [new(0, playerRoad.Length, 10d, LegMode.Walk)]);
+        Road traderRoad = new("trader-road", Land, [new(400, 0, 0), new(0, 0, 0)]);
+
+        (ExpeditionRoads roads, _, Ledger<object, string> ledger, _, _) = CreateHarness(MakeHooks(), startWorldSeconds: 400d);
+        roads.RegisterRoad(playerRoad, playerProfile);
+        ActorId trader = ledger.Know(ActorOrigin.Named("road:wayfarer:unit"));
+        roads.LaunchRoadTraveller("wayfarer:unit", "a road trader", traderRoad, speed: 4d, trader, hostile: false, patrolLoop: true, contactRange: 20d, contactExitRange: 34d);
+        Check.That(roads.Ranges.Watches.Count >= 1 && roads.Journeys.All.Count == 1, "LaunchRoadTraveller registers journey and live watch");
+
+        roads.Travel.SetOut(playerRoad, RoadDirection.Forward, speed: 10d, startMetres: 0d);
+        roads.AdvanceTravel(40d);
+        Check.Equal(1, offered, "initial contact opens voluntary MeetingOffer");
+        Check.That(roads.Meetings.Offer is { WatchId: "contact:wayfarer:unit", Forced: false }, "contact watch triggered offer");
+        Check.That(roads.Ranges.IsInRange("contact:wayfarer:unit"), "contact watch is in range before save");
+
+        RoadTravelSaveSnapshot saved = RoundTrip(roads.SaveSnapshot());
+        Check.That(saved.SavedWatches.Any(w => w.WatchId == "contact:wayfarer:unit"), "SavedRangeWatch persisted in snapshot");
+
+        // Restore into a brand-new harness WITHOUT calling Ranges.Watch manually!
+        (ExpeditionRoads restored, _, Ledger<object, string> ledger2, _, _) = CreateHarness(MakeHooks(), startWorldSeconds: saved.Clock.Now, savedClock: saved.Clock);
+        _ = ledger2.Know(ActorOrigin.Named("road:wayfarer:unit"));
+        restored.RestoreSnapshot(saved);
+        Check.That(restored.Ranges.Watches.Any(w => w.Id == "contact:wayfarer:unit"), "RestoreSnapshot reconstructs saved RangeWatch automatically");
+        Check.That(restored.Ranges.IsInRange("contact:wayfarer:unit"), "reconstructed watch resumes active InRange interval");
+        Check.That(restored.Meetings.Offer is { WatchId: "contact:wayfarer:unit" }, "restored offer stays open");
+
+        // Pass and move past ExitRange -> NO duplicate Enter, followed by a real post-load Exit!
+        Check.That(restored.Meetings.Pass(), "Pass declines restored offer");
+        Check.That(restored.Travel.Resume(), "Resume continues moving past trader");
+        restored.AdvanceTravel(12d);
+        Check.That(!restored.Ranges.IsInRange("contact:wayfarer:unit"), "post-load Exit clears InRange once beyond ExitRange");
+        Check.That(restored.RangeEvents.Any(e => e.WatchId == "contact:wayfarer:unit" && e.Event == RangeEventKind.Exit),
+            "post-load Exit event emitted on reconstructed watch");
+        Check.Equal(1, offered, "no duplicate Enter or offer emitted while parting");
+
+        // Reverse at 10 m/s to catch the 4 m/s trader -> real post-load re-Enter opens a fresh offer!
+        Check.That(restored.Travel.Reverse(resume: true) is null, "Reverse succeeds after exiting contact");
+        restored.AdvanceTravel(40d);
+        Check.That(restored.RangeEvents.Any(e => e.WatchId == "contact:wayfarer:unit" && e.Event == RangeEventKind.Enter),
+            "post-load re-Enter event emitted on reconstructed watch");
+        Check.Equal(2, offered, "post-load re-entry opens a fresh MeetingOffer");
+    }
+
+    /// <summary>
+    /// R13196-3: Restoring a paused winding river journey preserves <see cref="ExpeditionRoads.BoatWithParty"/>,
+    /// intermediate polyline vertices, and per-segment speeds/modes in <see cref="ExpeditionRoads.RebuildPartyRoute"/>.
+    /// </summary>
+    private static void CheckWindingRiverReloadAndGeometryPreservation()
+    {
+        ExpeditionRoadsHooks hooks = new() { ActualWeatherMultiplier = (_, _, _) => 1d, ForecastWeatherMultiplier = (_, _, _) => 1d };
+        (ExpeditionRoads roads, _, _, _, _) = CreateHarness(hooks, startWorldSeconds: 400d);
+        roads.ConfigureTransport(Boats.Canoe, boatWithParty: true, sledWithParty: false, walkLoadMultiplier: 1d);
+
+        // 5-segment winding river (4 bends, distinct speeds per bend) + shore walk leg.
+        TravelRoute winding = new(
+            "RiverMouth",
+            [new(0, 0), new(300, 0), new(300, 400), new(700, 400), new(700, 800), new(1000, 800)],
+            [0.30, 0.80, 0.40, 1.00, 0.60],
+            RefinedLegs: 0,
+            Modes: [LegMode.Paddle, LegMode.Paddle, LegMode.Paddle, LegMode.Paddle, LegMode.Walk]);
+
+        ExpeditionRoadGraph graph = ExpeditionRoadNetwork.BuildForTrip("RiverMouth", walkRoute: null, boatRoute: winding, place: Land);
+        roads.UseGraph(graph);
+        RoutePreview preview = roads.PreviewRoutes("RiverMouth", from: graph.StartPoint!.Value).Best!;
+        Check.That(roads.GoByPreview(preview, destination: "RiverMouth") is null, "winding river trip sets out");
+        // Advance 150 m (halfway through first 300 m paddle segment: 0.15 h = 7.5 s).
+        roads.AdvanceTravel(7.5d);
+        roads.Travel.Halt("Paused on river");
+        Check.That(roads.BoatWithParty && roads.Afloat, "party is afloat with boat before save");
+
+        RoadTravelSaveSnapshot saved = RoundTrip(roads.SaveSnapshot());
+        Check.That(saved.BoatWithParty, "BoatWithParty persisted in RoadTravelSaveSnapshot");
+
+        (ExpeditionRoads restored, _, _, _, _) = CreateHarness(hooks, startWorldSeconds: saved.Clock.Now, savedClock: saved.Clock);
+        restored.RestoreSnapshot(saved);
+        Check.That(restored.BoatWithParty, "BoatWithParty restored on fresh load");
+        Check.That(restored.Afloat, "Afloat state preserved on reload");
+
+        TravelRoute? rebuilt = restored.RebuildPartyRoute();
+        Check.That(rebuilt is not null, "RebuildPartyRoute returns remaining winding route");
+        // Remaining vertices: (150,0) -> (300,0) -> (300,400) -> (700,400) -> (700,800) -> (1000,800) = 6 points!
+        Check.Equal(6, rebuilt!.Points.Length, $"RebuildPartyRoute preserves all intermediate river bends (got {rebuilt.Points.Length} points)");
+        Check.That(Vector2.Distance(rebuilt.Points[1], new(300, 0)) < 1f && Vector2.Distance(rebuilt.Points[2], new(300, 400)) < 1f
+            && Vector2.Distance(rebuilt.Points[3], new(700, 400)) < 1f && Vector2.Distance(rebuilt.Points[4], new(700, 800)) < 1f,
+            "every intermediate river bend coordinate is preserved");
+        // Remaining base hours: 0.15 + 0.80 + 0.40 + 1.00 + 0.60 = 2.95 h (NOT priced uniformly at segment 0's fast speed!).
+        Check.That(Math.Abs(rebuilt.Hours - 2.95d) < 0.02d, $"per-segment speeds preserved accurately (expected 2.95h, got {rebuilt.Hours:F3}h)");
+        Check.That(rebuilt.Mode(0) == LegMode.Paddle && rebuilt.Mode(3) == LegMode.Paddle && rebuilt.Mode(4) == LegMode.Walk,
+            "per-segment LegModes preserved across paddle and shore legs");
+        Check.That(Math.Abs(restored.DistanceAlongBoundPartyRoute()) < 1e-4, "rebuilt route origin starts at 0 m on reload");
+    }
+
+    /// <summary>
+    /// R13196-4: Resting/camping during an active road trip advances <see cref="ExpeditionRoads.Clock"/> through the actual
+    /// rest interval without moving the player or incurring duplicate charges, so resumed travel uses post-rest daylight &amp; weather.
+    /// </summary>
+    private static void CheckCampRestAdvancesRoadClockAndPricing()
+    {
+        // Start at hour 22 (night: 1100 s) with a storm active until hour 26 (1300 s).
+        const double NightStartSec = 22d * TravelConditionModel.WorldSecondsPerGameHour; // 1100 s
+        const double StormEndHour = 26d;
+        ExpeditionRoadsHooks hooks = new()
+        {
+            ActualWeatherMultiplier = (_, _, hours) => hours < StormEndHour ? 2.0d : 1.0d,
+            ForecastWeatherMultiplier = (_, _, hours) => hours < StormEndHour ? 2.0d : 1.0d,
+            HungerPerWorldSecond = () => 0.02d,
+        };
+        (ExpeditionRoads roads, _, _, _, _) = CreateHarness(hooks, startWorldSeconds: NightStartSec);
+        Road road = new("camp-road", Land, [new(0, 0, 0), new(2000, 0, 0)]);
+        RoadProfile prof = new(road.Name, LegMode.Walk, false, false, false, [new(0, road.Length, 10d, LegMode.Walk)]);
+        roads.UseGraph(MakeGraph([road], [], new Dictionary<string, RoadProfile>(StringComparer.Ordinal) { [road.Name] = prof }));
+        RoutePreview preview = roads.PreviewRoutes(new(road, 0), new(road, road.Length)).Best!;
+        Check.That(roads.GoByPreview(preview, destination: "Outpost") is null, "night trip sets out");
+
+        roads.AdvanceTravel(20d); // moves in night + 2x storm (speed = 10 / (2 * 2) = 2.5 m/s -> 50 m)
+        double nightStormSpeed = roads.Travel.Course!.Value.Speed;
+        Check.That(nightStormSpeed < 3.0d, $"night + storm slows speed ({nightStormSpeed:F2} m/s)");
+        roads.Travel.Halt("Making camp");
+
+        double clockBefore = roads.Clock.Now;
+        double distBefore = roads.Travel.Distance;
+        double satietyBefore = roads.Travel.CostOf(TravelConditionModel.SatietyCostKind);
+        double fatigueCostBefore = roads.Travel.CostOf(TravelConditionModel.FatigueCostKind);
+
+        // Camp 8 hours (until morning hour 6.4 = 1520 s, after both night and storm have ended!).
+        roads.Rest(hours: 8d);
+        double expectedClock = clockBefore + (8d * TravelConditionModel.WorldSecondsPerGameHour);
+        Check.That(Math.Abs(roads.Clock.Now - expectedClock) < 1e-3, $"camp advanced road clock by 8 hours ({clockBefore:F1} -> {roads.Clock.Now:F1})");
+        Check.That(!TravelConditionModel.IsNightAt(roads.Clock.Now), "post-camp road clock is daylight");
+        Check.That(Math.Abs(roads.Travel.Distance - distBefore) < 1e-6, "camping caused zero movement");
+        Check.That(Math.Abs(roads.Travel.CostOf(TravelConditionModel.SatietyCostKind) - satietyBefore) < 1e-6,
+            "camping incurred zero duplicate satiety charges on RoadTravel");
+        Check.That(Math.Abs(roads.Travel.CostOf(TravelConditionModel.FatigueCostKind) - fatigueCostBefore) < 1e-6,
+            "camping incurred zero duplicate fatigue charges on RoadTravel");
+        Check.Equal(0d, roads.Fatigue, "full 8-hour camp recovered fatigue to 0");
+
+        Check.That(roads.Travel.Resume(), "resuming after camp succeeds");
+        double postRestSpeed = roads.Travel.Course!.Value.Speed;
+        Check.That(postRestSpeed > 9.5d, $"resumed travel immediately samples post-rest daylight + clear weather ({postRestSpeed:F2} m/s vs {nightStormSpeed:F2} m/s)");
+    }
+
+    /// <summary>
+    /// R13196-5: Mid-trip reroute/refinement and reload track progress relative to the current route origin rather than
+    /// cumulative <see cref="RoadTravel.Distance"/>, so a shorter remaining route never projects straight to its final segment.
+    /// </summary>
+    private static void CheckMidTripRerouteAndReloadProgressTracking()
+    {
+        ExpeditionRoadsHooks hooks = new() { ActualWeatherMultiplier = (_, _, _) => 1d, ForecastWeatherMultiplier = (_, _, _) => 1d };
+        (ExpeditionRoads roads, _, _, _, _) = CreateHarness(hooks, startWorldSeconds: 400d);
+        roads.ConfigureTransport(Boats.Canoe, boatWithParty: true, sledWithParty: false, walkLoadMultiplier: 1d);
+
+        // Travel 2000 m on first route so Travel.Distance == 2000 m.
+        TravelRoute initial = new("Mid", [new(0, 0), new(2500, 0)], [5.0]);
+        ExpeditionRoadGraph g1 = ExpeditionRoadNetwork.BuildForTrip("Mid", initial, null, place: Land, prefix: "leg1");
+        roads.UseGraph(g1);
+        Check.That(roads.GoByPreview(roads.PreviewRoutes("Mid", g1.StartPoint!.Value).Best!, destination: "Mid") is null, "initial leg sets out");
+        roads.AdvanceTravel(200d); // 2000 m at 10 m/s
+        Check.That(Math.Abs(roads.Travel.Distance - 2000d) < 1d, $"covered 2000 m before reroute ({roads.Travel.Distance:F1}m)");
+
+        // Reroute mid-trip onto a shorter 1000 m mixed walk (400 m) + paddle (600 m) route starting at (2000, 0).
+        TravelRoute nextRoute = new(
+            "End",
+            [new(2000, 0), new(2400, 0), new(3000, 0)],
+            [0.8, 0.6],
+            RefinedLegs: 1,
+            Modes: [LegMode.Walk, LegMode.Paddle]);
+        var built = ExpeditionRoadNetwork.BuildLegsFromRoute(nextRoute, "rerouted", place: Land);
+        foreach (Road r in built.Roads) roads.RegisterRoad(r, built.Profiles[r.Name]);
+        Check.That(roads.Reroute(built.Legs, resume: true, destination: "End", refinedLegs: 1) is null, "mid-trip reroute succeeds");
+
+        // Immediately after reroute: Travel.Distance is still 2000 m, but bound route progress MUST be 0 m on Walk!
+        Check.That(roads.Travel.Distance >= 1999d, "cumulative Travel.Distance is preserved across reroute");
+        Check.That(Math.Abs(roads.DistanceAlongBoundPartyRoute()) < 1e-4, "bound party-route progress resets to 0 m after reroute");
+        Check.Equal(LegMode.Walk, roads.CurrentMode, "remains on Walk leg right after reroute");
+
+        // Advance 200 m (20 s at 10 m/s): still halfway through 400 m Walk leg, NOT skipped to Paddle!
+        roads.AdvanceTravel(20d);
+        Check.That(Math.Abs(roads.DistanceAlongBoundPartyRoute() - 200d) < 1d,
+            $"bound route progress is 200 m ({roads.DistanceAlongBoundPartyRoute():F1}m) while cumulative distance is {roads.Travel.Distance:F1}m");
+        Check.Equal(LegMode.Walk, roads.CurrentMode, "still on Walk leg at 200 m of 400 m");
+
+        // Advance 300 m further (total 500 m on rerouted route): crosses into Paddle leg!
+        roads.AdvanceTravel(25d); // 20 s finishes remaining 200 m Walk, 5 s covers 100 m Paddle (20 m/s)
+        Check.That(roads.DistanceAlongBoundPartyRoute() > 450d && roads.DistanceAlongBoundPartyRoute() < 550d,
+            $"bound progress tracks accurately across junction ({roads.DistanceAlongBoundPartyRoute():F1}m)");
+        Check.Equal(LegMode.Paddle, roads.CurrentMode, "crossed into Paddle leg cleanly");
+    }
+
+    /// <summary>
+    /// R13196-7: Forecast weather can flip <see cref="RouteChoices.Best"/> from boat to walking; canoe walk-legs ignore sled
+    /// load while overland walking carries sled load, and <see cref="ExpeditionRoadGraph.IsBoatPreview"/> identifies the winner.
+    /// </summary>
+    private static void CheckForecastFlipBranchSelection()
+    {
+        bool stormOnRiver = false;
+        ExpeditionRoadsHooks hooks = new()
+        {
+            ActualWeatherMultiplier = (_, z, _) => stormOnRiver && z < -50f ? 4.0d : 1.0d,
+            ForecastWeatherMultiplier = (_, z, _) => stormOnRiver && z < -50f ? 4.0d : 1.0d,
+        };
+        (ExpeditionRoads roads, _, _, _, _) = CreateHarness(hooks, startWorldSeconds: 400d);
+        roads.ConfigureTransport(Boats.Canoe, boatWithParty: true, sledWithParty: true, walkLoadMultiplier: 1.25d);
+
+        // Overland walk runs north (z >= 0) at 2.0h base; canoe river runs south (z = -200) at 1.2h base.
+        TravelRoute walkRoute = new("Port", [new(0, 0), new(500, 100), new(1000, 0)], [1.0, 1.0]);
+        TravelRoute boatRoute = new("Port", [new(0, 0), new(100, -200), new(900, -200), new(1000, 0)], [0.2, 0.8, 0.2], 0,
+            [LegMode.Walk, LegMode.Paddle, LegMode.Walk]);
+
+        ExpeditionRoadGraph graph = ExpeditionRoadNetwork.BuildForTrip(
+            "Port", walkRoute, boatRoute, place: Land, boatIgnoresSledLoad: !Boats.Canoe.CarriesSled);
+        roads.UseGraph(graph);
+
+        // Clear forecast: canoe wins!
+        RouteChoices clear = roads.PreviewRoutes("Port", from: graph.StartPoint!.Value, maxRoutes: 3);
+        Check.That(clear.HasRoute && graph.IsBoatPreview(clear.Best), "under clear forecast, canoe route wins choices.Best");
+
+        // Storm forecast along the river (z < -50): walking now beats the stormy river!
+        stormOnRiver = true;
+        RouteChoices stormy = roads.PreviewRoutes("Port", from: graph.StartPoint!.Value, maxRoutes: 3);
+        Check.That(stormy.HasRoute && !graph.IsBoatPreview(stormy.Best), "under river storm forecast, walking wins choices.Best");
+        Check.Equal(2, stormy.Options.Count, "both walk and boat alternatives remain priced under storm forecast");
+    }
+
     /// <summary>Continental trail network smoke check: converts real generated trails into a <see cref="RoadNetwork"/>.</summary>
     private static void CheckContinentalTrailsGraph(WorldMap continent)
     {
@@ -702,6 +948,41 @@ internal static class RoadTravelChecks
         RouteChoices choices = roads.PreviewRoutes(new OnRoad(first, 0), new OnRoad(first, first.Length));
         Check.That(choices.HasRoute && choices.Best!.Duration > 0d,
             $"real continent trail '{first.Name}' ({first.Length:F0}m) previews cleanly ({choices.Best?.Duration:F1}s)");
+
+        // R13196-7 on real continent: verify a real RiverRouter canoe plan flips to walking when forecast storm hits water legs.
+        Waterways water = MapRegions.For(continent).Drainage.Network;
+        TravelCostModel land = new(continent);
+        IReadOnlyList<Settlement> settlements = Settlements.For(continent);
+        Settlement port = settlements.First(s => s.Kind == SettlementKind.Port);
+        Vector2 harbour = new((float)port.X, (float)port.Z);
+        foreach (Settlement town in settlements.Where(s => s.Kind == SettlementKind.Town))
+        {
+            Vector2 at = new((float)town.X, (float)town.Z);
+            Vector2 boatAt = RiverRouter.NearestOpenWater(land, water, Boats.Canoe, null, at, 3000d) ?? at;
+            RiverPlan river = RiverRouter.Plan(land, water, Boats.Canoe, boatAt, null, at, harbour, port.Name);
+            if (river.Route is not TravelRoute boatRoute) continue;
+            TravelRoute? walkRoute = TravelRouter.Plan(land, at, harbour, port.Name);
+            if (walkRoute is null) continue;
+
+            bool stormNearRiver = false;
+            HashSet<(long, long)> riverCells = [.. boatRoute.Points.Skip(1).SkipLast(1).Select(p => ((long)Math.Floor(p.X / 500f), (long)Math.Floor(p.Y / 500f)))];
+            ExpeditionRoadsHooks contHooks = new()
+            {
+                ForecastWeatherMultiplier = (x, z, _) => stormNearRiver && riverCells.Contains(((long)Math.Floor(x / 500f), (long)Math.Floor(z / 500f))) ? 8.0d : 1.0d,
+            };
+            (ExpeditionRoads contRoads, _, _, _, _) = CreateHarness(contHooks, startWorldSeconds: 400d);
+            contRoads.ConfigureTransport(Boats.Canoe, boatWithParty: true, sledWithParty: false, walkLoadMultiplier: 1d);
+            ExpeditionRoadGraph tripGraph = ExpeditionRoadNetwork.BuildForTrip(port.Name, walkRoute, boatRoute, place: Land, boatIgnoresSledLoad: true);
+            contRoads.UseGraph(tripGraph);
+            RouteChoices clearChoice = contRoads.PreviewRoutes(port.Name, from: tripGraph.StartPoint!.Value, maxRoutes: 3);
+            Check.That(clearChoice.HasRoute && tripGraph.IsBoatPreview(clearChoice.Best),
+                $"real continent river plan from {town.Name} to {port.Name} chooses canoe under clear forecast");
+            stormNearRiver = true;
+            RouteChoices stormChoice = contRoads.PreviewRoutes(port.Name, from: tripGraph.StartPoint!.Value, maxRoutes: 3);
+            Check.That(stormChoice.HasRoute && !tripGraph.IsBoatPreview(stormChoice.Best),
+                $"real continent river plan from {town.Name} to {port.Name} flips to walking under river storm forecast");
+            break;
+        }
     }
 
     private sealed class TestActorMaker : IActorMaker<object, string>

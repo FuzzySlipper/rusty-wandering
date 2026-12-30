@@ -81,6 +81,12 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             w.Write(state.SledWithParty);
             w.Write(state.WalkLoadMultiplier);
             w.Write(state.RefinedLegs);
+            w.Write(state.BoatWithParty);
+
+            IReadOnlyList<SavedRangeWatch> savedWatches = state.SavedWatches;
+            w.Write(savedWatches.Count);
+            foreach (SavedRangeWatch watch in savedWatches)
+                WriteSavedRangeWatch(w, watch);
         }
 
         byte[] raw = payload.ToArray();
@@ -128,13 +134,19 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         bool sledWithParty = ReadBool(body, ref offset, "sledWithParty");
         double walkLoad = ReadFiniteDouble(body, ref offset, "walkLoadMultiplier");
         int refinedLegs = ReadInt32(body, ref offset, "refinedLegs");
+        bool boatWithParty = ReadBool(body, ref offset, "boatWithParty");
+
+        int watchCount = ReadCount(body, ref offset, MaxRanges, "watches");
+        List<SavedRangeWatch> watches = new(watchCount);
+        for (int i = 0; i < watchCount; i++)
+            watches.Add(ReadSavedRangeWatch(body, ref offset));
 
         if (offset != body.Length)
             throw new InvalidOperationException($"{Key.Key} has {body.Length - offset} trailing bytes.");
 
         RoadTravelSaveSnapshot snapshot = new(
             clock, travel, ranges, meeting, journeys, roads, closedGates,
-            fatigue, afloat, sledWithParty, walkLoad, refinedLegs);
+            fatigue, afloat, sledWithParty, walkLoad, refinedLegs, boatWithParty, watches);
         Validate(snapshot);
         return snapshot;
     }
@@ -151,7 +163,8 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             throw new InvalidOperationException($"{Key.Key} holds invalid walk load multiplier {state.WalkLoadMultiplier}.");
         if (state.RefinedLegs < 0)
             throw new InvalidOperationException($"{Key.Key} holds negative refinedLegs {state.RefinedLegs}.");
-        if (state.Ranges.Count > MaxRanges || state.Journeys.Count > MaxJourneys || state.Roads.Count > MaxRoads || state.KnownClosedGates.Count > MaxClosedGates)
+        if (state.Ranges.Count > MaxRanges || state.Journeys.Count > MaxJourneys || state.Roads.Count > MaxRoads
+            || state.KnownClosedGates.Count > MaxClosedGates || state.SavedWatches.Count > MaxRanges)
             throw new InvalidOperationException($"{Key.Key} exceeds collection bounds.");
         if (state.Meeting is not null && state.Travel is null)
             throw new InvalidOperationException($"{Key.Key} cannot save an open MeetingOffer without an active TravelState.");
@@ -224,6 +237,18 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
                 throw new InvalidOperationException($"{Key.Key} holds an invalid JourneyState.Held.");
             if (j.Back is not null && j.Back.Count > MaxBackPoints)
                 throw new InvalidOperationException($"{Key.Key} exceeds JourneyState.Back bounds.");
+        }
+
+        HashSet<string> watchIds = new(StringComparer.Ordinal);
+        foreach (SavedRangeWatch w in state.SavedWatches)
+        {
+            if (string.IsNullOrWhiteSpace(w.WatchId) || string.IsNullOrWhiteSpace(w.JourneyName) || string.IsNullOrWhiteSpace(w.OtherId)
+                || !double.IsFinite(w.Range) || !(w.Range > 0d)
+                || !double.IsFinite(w.ExitRange) || w.ExitRange < w.Range
+                || !double.IsFinite(w.CheckEveryMetres) || !(w.CheckEveryMetres > 0d))
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SavedRangeWatch.");
+            if (!watchIds.Add(w.WatchId))
+                throw new InvalidOperationException($"{Key.Key} duplicates watch '{w.WatchId}'.");
         }
     }
 
@@ -435,6 +460,7 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         w.Write(profile.RequiresPortageBoat);
         w.Write(profile.RefinedLegs);
         w.Write(profile.LaunchEntryHours);
+        w.Write(profile.IgnoresSledLoad);
         w.Write(profile.Segments.Count);
         foreach (RoadSegmentPace seg in profile.Segments)
         {
@@ -443,6 +469,21 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             w.Write(seg.BaseSpeedMetresPerSecond);
             w.Write((byte)seg.Mode);
         }
+    }
+
+    private static void WriteSavedRangeWatch(BinaryWriter w, SavedRangeWatch watch)
+    {
+        WriteString(w, watch.WatchId);
+        WriteString(w, watch.JourneyName);
+        WriteString(w, watch.OtherId);
+        WriteNullableActorId(w, watch.OtherActor);
+        w.Write(watch.Range);
+        w.Write(watch.ExitRange);
+        WriteNullableString(w, watch.Kind);
+        w.Write(watch.CheckEveryMetres);
+        w.Write(watch.Hostile);
+        WriteString(w, watch.DisplayName);
+        w.Write(watch.PatrolLoop);
     }
 
     private static void WriteNullableHeld(BinaryWriter w, Held? held)
@@ -754,6 +795,7 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         bool requiresPortage = ReadBool(body, ref offset, "profile requiresPortage");
         int refinedLegs = ReadInt32(body, ref offset, "profile refinedLegs");
         double launchEntryHours = ReadFiniteDouble(body, ref offset, "profile launchEntryHours");
+        bool ignoresSledLoad = ReadBool(body, ref offset, "profile ignoresSledLoad");
         int segCount = ReadCount(body, ref offset, MaxSegmentsPerProfile, "profile segments");
         List<RoadSegmentPace> segments = new(segCount);
         for (int i = 0; i < segCount; i++)
@@ -765,8 +807,24 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             segments.Add(new RoadSegmentPace(startM, endM, baseSpeed, mode));
         }
 
-        RoadProfile profile = new(profileName, primaryMode, requiresBoat, requiresUpstream, requiresPortage, segments, refinedLegs, launchEntryHours);
+        RoadProfile profile = new(profileName, primaryMode, requiresBoat, requiresUpstream, requiresPortage, segments, refinedLegs, launchEntryHours, ignoresSledLoad);
         return new SavedRoadDefinition(name, place, pts, gates, profile);
+    }
+
+    private static SavedRangeWatch ReadSavedRangeWatch(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string watchId = ReadString(body, ref offset, "watch id");
+        string journeyName = ReadString(body, ref offset, "watch journeyName");
+        string otherId = ReadString(body, ref offset, "watch otherId");
+        ActorId? otherActor = ReadNullableActorId(body, ref offset, "watch otherActor");
+        double range = ReadFiniteDouble(body, ref offset, "watch range");
+        double exitRange = ReadFiniteDouble(body, ref offset, "watch exitRange");
+        string? kind = ReadNullableString(body, ref offset, "watch kind");
+        double checkEvery = ReadFiniteDouble(body, ref offset, "watch checkEvery");
+        bool hostile = ReadBool(body, ref offset, "watch hostile");
+        string displayName = ReadString(body, ref offset, "watch displayName");
+        bool patrolLoop = ReadBool(body, ref offset, "watch patrolLoop");
+        return new SavedRangeWatch(watchId, journeyName, otherId, otherActor, range, exitRange, kind, checkEvery, hostile, displayName, patrolLoop);
     }
 
     private static Held? ReadNullableHeld(ReadOnlySpan<byte> body, ref int offset)

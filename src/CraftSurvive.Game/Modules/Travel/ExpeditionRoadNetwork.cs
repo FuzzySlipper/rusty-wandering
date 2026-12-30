@@ -110,7 +110,7 @@ internal static class TravelConditionModel
         bool night = allowNightMultiplier && IsNightAt(moment);
         double nightMult = night ? TravelCostModel.NightMultiplier : 1d;
         double fatigueMult = isExhausted ? PartyTravel.ExhaustedMultiplier : 1d;
-        double loadMult = segment.Mode == LegMode.Walk ? Math.Max(1d, walkLoadMultiplier) : 1d;
+        double loadMult = segment.Mode == LegMode.Walk && !profile.IgnoresSledLoad ? Math.Max(1d, walkLoadMultiplier) : 1d;
 
         Vector3 spotFeet = road.At(along, direction).Feet;
         double gameHours = moment * GameHoursPerWorldSecond;
@@ -378,7 +378,24 @@ internal sealed record ExpeditionRoadGraph(
     IReadOnlyDictionary<string, RoadProfile> Profiles,
     IReadOnlyDictionary<string, Road> RoadsByName,
     OnRoad? StartPoint = null,
-    OnRoad? DestinationPoint = null);
+    OnRoad? DestinationPoint = null)
+{
+    /// <summary>Whether <paramref name="preview"/> uses any boat-required or water leg in this graph (#13196 R13196-7).</summary>
+    internal bool IsBoatPreview(RoutePreview? preview)
+    {
+        if (preview is null) return false;
+        for (int i = 0; i < preview.Legs.Count; i++)
+        {
+            string roadName = preview.Legs[i].Leg.Road.Name;
+            if (Profiles.TryGetValue(roadName, out RoadProfile? profile)
+                && (profile.RequiresBoat || profile.PrimaryMode != LegMode.Walk))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}
 
 /// <summary>
 /// Converts Wandering Years' overland routes (<see cref="TravelRoute"/>), river/boat plans (<see cref="RiverRouter"/>),
@@ -402,7 +419,8 @@ internal static class ExpeditionRoadNetwork
         string roadPrefix,
         Func<double, double, double>? heightAt = null,
         string place = DefaultPlace,
-        IReadOnlyDictionary<int, IReadOnlyList<Gate>>? gatesByModeRun = null)
+        IReadOnlyDictionary<int, IReadOnlyList<Gate>>? gatesByModeRun = null,
+        bool ignoresSledLoad = false)
     {
         ArgumentNullException.ThrowIfNull(route);
         ArgumentException.ThrowIfNullOrWhiteSpace(roadPrefix);
@@ -498,7 +516,8 @@ internal static class ExpeditionRoadNetwork
                 requiresUpstream,
                 requiresPortage,
                 paces,
-                RefinedLegs: refinedInRun);
+                RefinedLegs: refinedInRun,
+                IgnoresSledLoad: ignoresSledLoad);
 
             roads.Add(road);
             profiles[roadName] = profile;
@@ -532,7 +551,8 @@ internal static class ExpeditionRoadNetwork
         string place = DefaultPlace,
         string prefix = "trip",
         IReadOnlyDictionary<int, IReadOnlyList<Gate>>? walkGates = null,
-        IReadOnlyDictionary<int, IReadOnlyList<Gate>>? boatGates = null)
+        IReadOnlyDictionary<int, IReadOnlyList<Gate>>? boatGates = null,
+        bool boatIgnoresSledLoad = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationName);
 
@@ -543,10 +563,10 @@ internal static class ExpeditionRoadNetwork
         List<OnRoad> startLinks = [];
         List<OnRoad> endLinks = [];
 
-        void AddRouteBranch(TravelRoute? route, string branchPrefix, IReadOnlyDictionary<int, IReadOnlyList<Gate>>? gates)
+        void AddRouteBranch(TravelRoute? route, string branchPrefix, IReadOnlyDictionary<int, IReadOnlyList<Gate>>? gates, bool ignoresSledLoad)
         {
             if (route is null) return;
-            var built = BuildLegsFromRoute(route, branchPrefix, heightAt, place, gates);
+            var built = BuildLegsFromRoute(route, branchPrefix, heightAt, place, gates, ignoresSledLoad);
             if (built.Roads.Count == 0) return;
 
             for (int r = 0; r < built.Roads.Count; r++)
@@ -568,8 +588,8 @@ internal static class ExpeditionRoadNetwork
             endLinks.Add(new OnRoad(built.Roads[^1], built.Roads[^1].Length));
         }
 
-        AddRouteBranch(walkRoute, $"{prefix}:walk", walkGates);
-        AddRouteBranch(boatRoute, $"{prefix}:boat", boatGates);
+        AddRouteBranch(walkRoute, $"{prefix}:walk", walkGates, ignoresSledLoad: false);
+        AddRouteBranch(boatRoute, $"{prefix}:boat", boatGates, ignoresSledLoad: boatIgnoresSledLoad);
 
         if (allRoads.Count == 0)
         {

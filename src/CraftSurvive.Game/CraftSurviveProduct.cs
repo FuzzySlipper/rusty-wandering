@@ -307,7 +307,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         survival.Slept += hours =>
         {
             party?.Rest(hours);
-            expeditionRoads?.Rest(hours);
+            expeditionRoads?.Rest(hours, conditions.Time.Seconds);
         };
         discovery = new DiscoveryModule(context.Engine, terrain, player, store, ui);
         home = new HomeMarkerStore(context.Engine, store, terrain.SaveIdentity, start);

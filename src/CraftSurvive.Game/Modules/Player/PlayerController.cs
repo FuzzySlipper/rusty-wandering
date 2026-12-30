@@ -1257,6 +1257,18 @@ internal sealed partial class PlayerController : IDisposable
     }
 
     /// <summary>
+    /// Non-moving placement check matching <see cref="Teleport"/>: returns whether a standing body fits either at
+    /// the asked world position or standing on that column's ground, without moving the player (#13196 R13196-2).
+    /// </summary>
+    internal bool CanTeleport(double x, double y, double z)
+    {
+        EnsureStarted();
+        PlayerWorldPosition asked = PlayerWorldPosition.FromWorld(x, y, z);
+        PlayerWorldPosition onGround = StandingAt(x, terrain.GroundAt(x, z), z);
+        return Fits(asked) || Fits(onGround);
+    }
+
+    /// <summary>
     /// Moves the live player through the ordinary product state and Engine publication lane. The
     /// player goes where asked if a standing body fits there, else onto the ground of that column
     /// if it fits there; a body placed inside the world would stop the character controller, so

@@ -140,6 +140,14 @@ internal sealed class BoatStore : IPlayerCarrier, IDisposable
         return true;
     }
 
+    /// <summary>Non-moving deck standing point where <see cref="Seat"/> would place the player if the boat lay at <paramref name="at"/> (#13196 R13196-2).</summary>
+    internal Vector3? SeatAt(Vector2 at)
+    {
+        if (Boat is null) return null;
+        FloatWater here = WaterAt(at.X, at.Y);
+        return new Vector3(at.X, (float)(here.Surface + Hull(Boat.Spec.Kind).Max.Y + StandClearance), at.Y);
+    }
+
     /// <summary>Seats the player aboard where the boat lies (the map left the party afloat): the world point to stand them at.</summary>
     internal Vector3? Seat()
     {
