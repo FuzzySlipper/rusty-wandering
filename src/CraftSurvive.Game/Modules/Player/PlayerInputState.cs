@@ -2,37 +2,96 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Actions;
 using Rusty.Engine;
 using Rusty.Engine.Input;
+using RustyWorlds.Moving;
+using RustyWorlds.Pressing;
 
 namespace CraftSurvive.Game.Modules.Player;
 
 /// <summary>
-/// Owns the product interpretation of physical input facts via the Engine's <see cref="PlayerControls"/>
-/// and Wandering's single <see cref="WanderingControls"/> action catalog (#12727).
+/// Owns the product interpretation of physical input facts via Engine <see cref="FpsInput"/>,
+/// <see cref="PlayerControls"/>, shared <see cref="StickControl"/>, and Wandering's single
+/// <see cref="WanderingControls"/> action catalog (#12727, #13264).
 /// <para>
-/// Fixes all five Wandering key faults:
-/// <list type="bullet">
-/// <item><c>KeyX</c> belongs solely to the Command Radial; weapon ready/stow is on <c>KeyV</c>.</item>
-/// <item>Single-step/sub-step jumps are preserved via <see cref="PlayerControls.Happened"/> (<see cref="PlayerInputFrame.JumpPressed"/>).</item>
-/// <item>Dual Shift / Ctrl keys and keyboard/controller buttons are tracked independently by <see cref="PlayerControls"/>.</item>
-/// <item>All hardcoded prototype terrain-edit/build-mode controls are retired.</item>
-/// <item><c>Use</c> (<c>KeyE</c>/<c>Button2</c>), <c>Climb</c> (<c>KeyF</c>/<c>Button14</c>), and <c>HotbarUse</c> (<c>KeyR</c>/<c>Button12</c>) preserve full Pressed/Held/Released edges.</item>
-/// </list>
+/// Routes controller stick movement, look, fine-aim slowdown, optional stick assistance gating,
+/// once-per-update host-interval consumption, and independent two-way post-deadzone focus latches
+/// through <see cref="StickControl"/> while leaving mouse <see cref="FpsInputFrame.PointerDelta"/>
+/// free of stick curves, stick fine-aim slowdown, and stick assistance.
 /// </para>
 /// </summary>
 internal sealed class PlayerInputState : IDisposable
 {
-    private readonly PlayerControls controls;
-    private float controllerMoveX;
-    private float controllerMoveY;
-    private float controllerLookX;
-    private float controllerLookY;
-    private Vector2 pendingLookDelta;
-    private float mouseSpeed = 1f;
-    private bool mouseInverted;
-    private float stickSpeed = 1f;
-    private bool stickInverted;
-    private bool sticksSwapped;
-    private float stickDeadzone = PlayerConstants.ControllerStickDeadzone;
+    /// <summary>
+    /// Physical stick bindings for <see cref="FpsInput"/>: keyboard movement/jump/crouch/sprint/use
+    /// stay owned by <see cref="WanderingControls.All"/> (preserving Wandering's exact action names and
+    /// dual Shift/Ctrl second keys) while <see cref="FpsInput"/> owns Engine look options, stick swap,
+    /// dead zones, quadratic look curve, and <see cref="PlayerControls"/>.
+    /// </summary>
+    private static readonly FpsInputBindings StickBindings = new(
+        ForwardKey: KeyboardControl.None,
+        BackwardKey: KeyboardControl.None,
+        RightKey: KeyboardControl.None,
+        LeftKey: KeyboardControl.None,
+        JumpKey: KeyboardControl.None,
+        CrouchKey: KeyboardControl.None,
+        SprintKey: KeyboardControl.None,
+        UseKey: KeyboardControl.None,
+        JumpButton: ControllerButton.None,
+        CrouchButton: ControllerButton.None,
+        SprintButton: ControllerButton.None,
+        UseButton: ControllerButton.None,
+        MoveHorizontalAxis: ControllerAxis.Axis0,
+        MoveVerticalAxis: ControllerAxis.Axis1,
+        LookHorizontalAxis: ControllerAxis.Axis2,
+        LookVerticalAxis: ControllerAxis.Axis3,
+        InvertMoveVerticalAxis: true);
+
+    internal static readonly LookConfig PointerLookConfig = new(
+        PlayerConstants.LookRadiansPerInputUnit,
+        PlayerConstants.LookRadiansPerInputUnit,
+        PlayerConstants.MinimumPitchRadians,
+        PlayerConstants.MaximumPitchRadians,
+        PlayerConstants.LookMaximumDeltaRadians,
+        false,
+        true,
+        true);
+
+    internal static readonly FpsInputConfig DefaultFpsConfig = new(
+        StickBindings,
+        MoveDeadzone: new RadialDeadzone(
+            PlayerConstants.ControllerStickDeadzone,
+            PlayerConstants.ControllerStickOuterRadius,
+            PlayerConstants.ControllerMoveCurveExponent),
+        LookDeadzone: new RadialDeadzone(
+            PlayerConstants.ControllerStickDeadzone,
+            PlayerConstants.ControllerStickOuterRadius,
+            PlayerConstants.ControllerLookCurveExponent),
+        PointerLookConfig: PointerLookConfig,
+        ControllerHorizontalRadiansPerSecond: PlayerConstants.ControllerLookDegreesPerSecond * MathF.PI / 180f,
+        ControllerVerticalRadiansPerSecond: PlayerConstants.ControllerLookDegreesPerSecond * MathF.PI / 180f,
+        InvertControllerHorizontal: false,
+        InvertControllerVertical: true)
+    {
+        FieldOfViewDegrees = (float)PlayerConstants.CameraFieldOfViewDegrees,
+        MovesCamera = true,
+    };
+
+    /// <summary>Default stick tuning: neutral curves/scales until opted in, with stick assistance synced to AimHelp.</summary>
+    internal static StickTuning DefaultStickTuning { get; } = new()
+    {
+        MoveCurveExponent = PlayerConstants.ControllerMoveCurveExponent,
+        FineAimTurnScale = 1f,
+        FineAimMoveScale = 1f,
+        FineLookScale = 1f,
+        AssistEnabled = PlayerConstants.AimHelpDefaultPercent > 0f,
+        AssistWhileFineAiming = true,
+    };
+
+    private readonly IEngineContext engine;
+    private readonly FpsInput fpsInput;
+    private readonly StickControl stick;
+    private readonly List<ProductInputEvent> filteredScratch = [];
+    private PlayerLookReadout? lookOverride;
+    private StickFrame lastStickFrame;
     private bool crouchSwitchedOn;
     private bool sprintSwitchedOn;
     private bool aimSwitchedOn;
@@ -50,18 +109,38 @@ internal sealed class PlayerInputState : IDisposable
     internal PlayerInputState(IEngineContext engine)
     {
         ArgumentNullException.ThrowIfNull(engine);
-        controls = new PlayerControls(engine, WanderingControls.All);
-        controls.Live(WanderingControls.Afoot);
+        this.engine = engine;
+        fpsInput = new FpsInput(engine, DefaultFpsConfig, WanderingControls.All);
+        fpsInput.Controls.Live(WanderingControls.Afoot);
+        stick = new StickControl(DefaultStickTuning);
     }
 
+    /// <summary>Underlying Engine <see cref="FpsInput"/> owning physical sticks, options, and <see cref="PlayerControls"/>.</summary>
+    internal FpsInput FpsInput => fpsInput;
+
     /// <summary>Underlying Engine controls instance managing context sets, bindings, and ordered edges.</summary>
-    internal PlayerControls Controls => controls;
+    internal PlayerControls Controls => fpsInput.Controls;
+
+    /// <summary>Shared <see cref="StickControl"/> managing focus ownership, per-stick latches, fine aim, and assistance gating.</summary>
+    internal StickControl Stick => stick;
+
+    /// <summary>Current stick/pointer focus owner.</summary>
+    internal ControlFocus Focus => stick.Focus;
+
+    /// <summary>Latest <see cref="StickFrame"/> produced by <see cref="StickControl.Consume"/>.</summary>
+    internal StickFrame LastStickFrame => lastStickFrame;
+
+    /// <summary>Post-deadzone, latch-protected screen navigation stick from the latest input slice.</summary>
+    internal Vector2 ScreenStick => lastStickFrame.ScreenStick;
+
+    /// <summary>Optional developer toggle enabling stick fine-aim slowdown (0.45× stick turn, 1.0× mouse).</summary>
+    internal bool FineAimOverride { get; set; }
 
     /// <summary>Currently active context set name.</summary>
-    internal string LiveSet => controls.LiveSet ?? WanderingControls.Afoot;
+    internal string LiveSet => Controls.LiveSet ?? WanderingControls.Afoot;
 
     /// <summary>Whether the player most recently used a controller.</summary>
-    internal bool OnController => controls.OnController;
+    internal bool OnController => Controls.OnController;
 
     /// <summary>
     /// Last active gameplay input device (true = controller, false = keyboard/mouse) (#12646).
@@ -70,89 +149,100 @@ internal sealed class PlayerInputState : IDisposable
     internal bool LastGameplayOnController => lastGameplayOnController;
 
     /// <summary>Whether the player chose press-to-toggle (Switch) mode for Aim in the Engine Controls tab.</summary>
-    internal bool IsAimSwitched => controls.IsSwitched(WanderingControls.Aim);
+    internal bool IsAimSwitched => Controls.IsSwitched(WanderingControls.Aim);
 
-    /// <summary>Applies Engine look, stick, and deadzone choices from <see cref="Rusty.Engine.Options.PlayerOptions.Look"/> (#12646).</summary>
+    /// <summary>
+    /// Applies Engine look, stick, and deadzone choices from <see cref="Rusty.Engine.Options.PlayerOptions.Look"/> (#12646).
+    /// When <paramref name="look"/> matches live Engine <see cref="IPlayerOptionsService.ReadLook"/>, clears any
+    /// synthetic test override so <see cref="FpsInput"/> reads Engine options directly.
+    /// </summary>
     internal void ApplyLookOptions(PlayerLookReadout look)
     {
-        mouseSpeed = look.MouseSpeed > 0f ? look.MouseSpeed : 1f;
-        mouseInverted = look.MouseInverted;
-        stickSpeed = look.StickSpeed > 0f ? look.StickSpeed : 1f;
-        stickInverted = look.StickInverted;
-        sticksSwapped = look.SticksSwapped;
-        stickDeadzone = look.StickDeadZone >= 0f
-            ? Math.Clamp(look.StickDeadZone, 0f, 0.9f)
-            : PlayerConstants.ControllerStickDeadzone;
+        PlayerLookReadout live = engine.PlayerOptions.ReadLook();
+        lookOverride = look == live ? null : look;
+    }
+
+    /// <summary>Updates <see cref="StickTuning.AssistEnabled"/> without allocating when unchanged.</summary>
+    internal void SetAssistEnabled(bool enabled)
+    {
+        if (stick.Tuning.AssistEnabled != enabled)
+            stick.Tuning = stick.Tuning with { AssistEnabled = enabled };
+    }
+
+    /// <summary>Begins one host update so split event slices consume elapsed stick time at most once.</summary>
+    internal void BeginUpdate(float hostSeconds) => stick.BeginUpdate(hostSeconds);
+
+    /// <summary>
+    /// Transitions input ownership to <paramref name="focus"/> through shared <see cref="StickControl.SetFocus"/>,
+    /// dropping held triggers/guards/buffered early presses via <see cref="Presses.Lose"/> and maintaining independent
+    /// two-way post-deadzone per-stick latches across <c>World &lt;-&gt; Screen</c> transitions.
+    /// </summary>
+    internal void SetFocus(ControlFocus focus, Presses? presses = null, string? ownerName = null)
+    {
+        stick.SetFocus(focus, fpsInput, presses, ownerName);
+        if (focus != ControlFocus.World)
+        {
+            ClearGameplayHoldsPreservingLookAxes();
+        }
     }
 
     /// <summary>Every action edge from the latest <see cref="Consume"/> call, in arrival order.</summary>
-    internal ReadOnlySpan<ActionEvent> Happened => controls.Happened;
+    internal ReadOnlySpan<ActionEvent> Happened => Controls.Happened;
 
     /// <summary>Switches the active context set, keeping shared held actions and dropping inactive ones.</summary>
     internal void SetLiveSet(string set)
     {
-        if (!string.Equals(controls.LiveSet, set, StringComparison.Ordinal))
+        if (!string.Equals(Controls.LiveSet, set, StringComparison.Ordinal))
         {
-            controls.Live(set);
+            Controls.Live(set);
         }
     }
 
     /// <summary>
     /// The latest published player input frame. Atomically reset to <see cref="PlayerInputFrame.Neutral"/>
-    /// whenever <see cref="Reset"/> runs (e.g., while anchored under <c>ObserverCamera</c>, map, or pause)
-    /// so downstream systems never observe stale sprint or one-shot action requests (#11667 R11667-1).
+    /// whenever <see cref="Reset"/> or non-world focus runs so downstream systems never observe stale sprint
+    /// or one-shot action requests (#11667 R11667-1).
     /// </summary>
     internal PlayerInputFrame LastFrame { get; private set; } = PlayerInputFrame.Neutral();
 
     /// <summary>
+    /// Consumes input while focus is non-world (<see cref="ControlFocus.Screen"/>, <see cref="ControlFocus.ExternalView"/>,
+    /// or <see cref="ControlFocus.Suspended"/>) so <see cref="StickControl"/> tracks live post-deadzone stick deflections
+    /// and updates two-way latches cleanly without leaking world movement or look.
+    /// </summary>
+    internal StickFrame ConsumeNonWorld(ReadOnlySpan<ProductInputEvent> events, float hostSeconds, bool worldHeld = false)
+    {
+        stick.BeginUpdate(hostSeconds);
+        lastStickFrame = stick.Consume(fpsInput, events, consumeInterval: true, fineAim: false, worldHeld: worldHeld);
+        if (lastStickFrame.FocusCleared)
+            wheelTravel = 0f;
+        LastFrame = PlayerInputFrame.Neutral();
+        return lastStickFrame;
+    }
+
+    /// <summary>
     /// Consumes look-only mouse pointer and controller right-stick input using real host-frame seconds
-    /// while world simulation time is paused, keeping movement and gameplay actions cleared (#12728).
+    /// while world simulation time is paused, keeping movement and gameplay actions cleared while preserving
+    /// sustained look stick axes (#12728 R12728-1, #13264).
     /// </summary>
     internal (Vector2 MouseLookDelta, Vector2 ControllerLookDelta) ConsumeLookOnly(
         ReadOnlySpan<ProductInputEvent> events,
-        float lookDeltaSeconds)
+        float lookDeltaSeconds,
+        bool fineAim = false)
     {
-        bool cleared = false;
-        foreach (ProductInputEvent input in events)
-        {
-            if (input.Kind == InputEventKind.Clear)
-            {
-                ClearAnalogAndWheel();
-                cleared = true;
-                continue;
-            }
-
-            if (input.Kind == InputEventKind.PointerDelta)
-            {
-                pendingLookDelta += new Vector2(input.X, input.Y);
-                continue;
-            }
-
-            if (input.Kind == InputEventKind.ControllerAxis)
-            {
-                ApplyControllerAxis(input.ControllerAxis, input.X);
-            }
-        }
+        stick.BeginUpdate(MathF.Max(0f, lookDeltaSeconds));
+        StickFrame sf = stick.Consume(fpsInput, events, consumeInterval: true, fineAim: fineAim || FineAimOverride, worldHeld: true);
+        lastStickFrame = sf;
 
         // Always drop held gameplay controls and toggles while world time is paused, preserving sustained look
         // stick axes across paused frames so controller turning never stalls (#12728 R12728-1).
         ClearGameplayHoldsPreservingLookAxes();
-        if (cleared)
+        if (sf.FocusCleared)
         {
             return (Vector2.Zero, Vector2.Zero);
         }
 
-        Vector2 rawLookStick = sticksSwapped
-            ? new Vector2(controllerMoveX, controllerMoveY)
-            : new Vector2(controllerLookX, controllerLookY);
-        Vector2 controllerLook = ApplyLookStickCurve(rawLookStick, stickDeadzone);
-        if (stickInverted)
-            controllerLook.Y = -controllerLook.Y;
-        controllerLook *= stickSpeed;
-
-        Vector2 mouseLook = new(pendingLookDelta.X * mouseSpeed, pendingLookDelta.Y * mouseSpeed * (mouseInverted ? -1f : 1f));
-        Vector2 controllerLookDelta = controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * MathF.Max(0f, lookDeltaSeconds));
-        pendingLookDelta = Vector2.Zero;
+        (Vector2 mouseLook, Vector2 controllerLookDelta) = ProjectLookDeltas(in sf, sf.IntervalConsumed);
         if (controllerLookDelta != Vector2.Zero)
             lastGameplayOnController = true;
         else if (mouseLook != Vector2.Zero)
@@ -160,20 +250,25 @@ internal sealed class PlayerInputState : IDisposable
         return (mouseLook, controllerLookDelta);
     }
 
-    internal PlayerInputFrame Consume(ReadOnlySpan<ProductInputEvent> events, float lookDeltaSeconds)
+    internal PlayerInputFrame Consume(
+        ReadOnlySpan<ProductInputEvent> events,
+        float lookDeltaSeconds,
+        bool fineAim = false,
+        bool worldHeld = false,
+        bool beginUpdate = true)
     {
         bool holdListActive = HoldListActive?.Invoke() == true;
         int hotbarSteps = 0;
         int holdListSteps = 0;
-        List<ProductInputEvent>? filteredForControls = null;
+        bool usingFiltered = false;
 
         for (int i = 0; i < events.Length; i++)
         {
             ProductInputEvent input = events[i];
             if (input.Kind == InputEventKind.Clear)
             {
-                ClearAnalogAndWheel();
-                filteredForControls?.Add(input);
+                wheelTravel = 0f;
+                if (usingFiltered) filteredScratch.Add(input);
                 continue;
             }
 
@@ -190,7 +285,7 @@ internal sealed class PlayerInputState : IDisposable
                     wheelTravel -= step * PlayerConstants.WheelStep;
                 }
 
-                filteredForControls?.Add(input);
+                if (usingFiltered) filteredScratch.Add(input);
                 continue;
             }
 
@@ -198,10 +293,11 @@ internal sealed class PlayerInputState : IDisposable
                 && input.Keyboard is KeyboardControl.ArrowUp or KeyboardControl.ArrowDown)
             {
                 holdListSteps += input.Keyboard == KeyboardControl.ArrowUp ? -1 : 1;
-                if (filteredForControls is null)
+                if (!usingFiltered)
                 {
-                    filteredForControls = new List<ProductInputEvent>(events.Length);
-                    for (int j = 0; j < i; j++) filteredForControls.Add(events[j]);
+                    usingFiltered = true;
+                    filteredScratch.Clear();
+                    for (int j = 0; j < i; j++) filteredScratch.Add(events[j]);
                 }
                 continue;
             }
@@ -210,30 +306,42 @@ internal sealed class PlayerInputState : IDisposable
                 && input.ControllerButton is ControllerButton.Button12 or ControllerButton.Button13 or ControllerButton.Button4 or ControllerButton.Button5)
             {
                 holdListSteps += input.ControllerButton is ControllerButton.Button12 or ControllerButton.Button4 ? -1 : 1;
-                if (filteredForControls is null)
+                if (!usingFiltered)
                 {
-                    filteredForControls = new List<ProductInputEvent>(events.Length);
-                    for (int j = 0; j < i; j++) filteredForControls.Add(events[j]);
+                    usingFiltered = true;
+                    filteredScratch.Clear();
+                    for (int j = 0; j < i; j++) filteredScratch.Add(events[j]);
                 }
                 continue;
             }
 
-            if (input.Kind == InputEventKind.PointerDelta)
-            {
-                pendingLookDelta += new Vector2(input.X, input.Y);
-                filteredForControls?.Add(input);
-                continue;
-            }
-
-            if (input.Kind == InputEventKind.ControllerAxis)
-            {
-                ApplyControllerAxis(input.ControllerAxis, input.X);
-            }
-
-            filteredForControls?.Add(input);
+            if (usingFiltered) filteredScratch.Add(input);
         }
 
-        controls.Consume(filteredForControls is not null ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(filteredForControls) : events);
+        ReadOnlySpan<ProductInputEvent> toConsume = usingFiltered
+            ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(filteredScratch)
+            : events;
+
+        if (beginUpdate)
+            stick.BeginUpdate(MathF.Max(0f, lookDeltaSeconds));
+
+        StickFrame sf = stick.Consume(
+            fpsInput,
+            toConsume,
+            consumeInterval: true,
+            fineAim: fineAim || FineAimOverride,
+            worldHeld: worldHeld);
+        lastStickFrame = sf;
+
+        if (sf.FocusCleared)
+        {
+            wheelTravel = 0f;
+            crouchSwitchedOn = false;
+            sprintSwitchedOn = false;
+            aimSwitchedOn = false;
+        }
+
+        PlayerControls controls = Controls;
         lastGameplayOnController = controls.OnController;
 
         if (controls.IsSwitched(WanderingControls.Crouch))
@@ -304,24 +412,19 @@ internal sealed class PlayerInputState : IDisposable
             }
         }
 
-        Vector2 rawMoveStick = sticksSwapped
-            ? new Vector2(controllerLookX, -controllerLookY)
-            : new Vector2(controllerMoveX, -controllerMoveY);
-        Vector2 rawLookStick = sticksSwapped
-            ? new Vector2(controllerMoveX, controllerMoveY)
-            : new Vector2(controllerLookX, controllerLookY);
-        Vector2 controllerMove = ApplyRadialDeadzone(rawMoveStick, stickDeadzone);
-        Vector2 controllerLook = ApplyLookStickCurve(rawLookStick, stickDeadzone);
-        if (stickInverted)
-            controllerLook.Y = -controllerLook.Y;
-        controllerLook *= stickSpeed;
-
-        Vector2 mouseLook = new(pendingLookDelta.X * mouseSpeed, pendingLookDelta.Y * mouseSpeed * (mouseInverted ? -1f : 1f));
-        Vector2 controllerLookDelta = controllerLook * (PlayerConstants.ControllerLookInputUnitsPerSecond * MathF.Max(0f, lookDeltaSeconds));
-        Vector2 keyboardMove = new(
-            Axis(controls.Held(WanderingControls.MoveRight), controls.Held(WanderingControls.MoveLeft)),
-            Axis(controls.Held(WanderingControls.MoveForward), controls.Held(WanderingControls.MoveBackward)));
+        Vector2 controllerMove = sf.Focus == ControlFocus.World
+            ? ProjectStickMovement(in sf)
+            : Vector2.Zero;
+        Vector2 keyboardMove = sf.Focus == ControlFocus.World
+            ? new Vector2(
+                Axis(controls.Held(WanderingControls.MoveRight), controls.Held(WanderingControls.MoveLeft)),
+                Axis(controls.Held(WanderingControls.MoveForward), controls.Held(WanderingControls.MoveBackward)))
+            : Vector2.Zero;
         Vector2 planarIntent = Vector2.Clamp(keyboardMove + controllerMove, -Vector2.One, Vector2.One);
+
+        (Vector2 mouseLook, Vector2 controllerLookDelta) = sf.Focus == ControlFocus.World
+            ? ProjectLookDeltas(in sf, sf.IntervalConsumed)
+            : (Vector2.Zero, Vector2.Zero);
 
         bool crouchRequested = controls.IsSwitched(WanderingControls.Crouch)
             ? crouchSwitchedOn
@@ -370,7 +473,6 @@ internal sealed class PlayerInputState : IDisposable
             ControllerLookDelta: controllerLookDelta,
             HoldListSteps: holdListSteps);
 
-        pendingLookDelta = Vector2.Zero;
         LastFrame = frame;
         return frame;
     }
@@ -378,7 +480,7 @@ internal sealed class PlayerInputState : IDisposable
     /// <summary>Aligns switched sprint toggle state and <see cref="LastFrame"/> with authoritative controller sprint state (#13193).</summary>
     internal void SyncSwitchedSprint(bool active)
     {
-        if (!controls.IsSwitched(WanderingControls.Sprint))
+        if (!Controls.IsSwitched(WanderingControls.Sprint))
             return;
         sprintSwitchedOn = active;
         if (LastFrame.SprintRequested != active)
@@ -389,12 +491,13 @@ internal sealed class PlayerInputState : IDisposable
     internal void Reset()
     {
         ClearGameplayHoldsPreservingLookAxes();
-        ClearAnalogAndWheel();
+        stick.Reset(fpsInput);
+        lastStickFrame = default;
     }
 
     internal void ClearGameplayHoldsPreservingLookAxes()
     {
-        controls.DropAll();
+        Controls.DropAll();
         wheelTravel = 0f;
         crouchSwitchedOn = false;
         sprintSwitchedOn = false;
@@ -402,35 +505,51 @@ internal sealed class PlayerInputState : IDisposable
         LastFrame = PlayerInputFrame.Neutral();
     }
 
-    public void Dispose() => controls.Dispose();
+    public void Dispose() => fpsInput.Dispose();
 
-    private void ClearAnalogAndWheel()
+    private Vector2 ProjectStickMovement(in StickFrame sf)
     {
-        controllerMoveX = 0f;
-        controllerMoveY = 0f;
-        controllerLookX = 0f;
-        controllerLookY = 0f;
-        pendingLookDelta = Vector2.Zero;
-        wheelTravel = 0f;
+        if (lookOverride is not PlayerLookReadout ov)
+            return sf.WorldMovement;
+
+        if (sf.MoveLatched)
+            return Vector2.Zero;
+
+        float deadzone = ov.StickDeadZone >= 0f
+            ? Math.Clamp(ov.StickDeadZone, 0f, 0.9f)
+            : PlayerConstants.ControllerStickDeadzone;
+        Vector2 rawMove = ov.SticksSwapped
+            ? new Vector2(fpsInput.Physical.Axis(ControllerAxis.Axis2), -fpsInput.Physical.Axis(ControllerAxis.Axis3))
+            : new Vector2(fpsInput.Physical.Axis(ControllerAxis.Axis0), -fpsInput.Physical.Axis(ControllerAxis.Axis1));
+        return ApplyRadialDeadzone(rawMove, deadzone);
     }
 
-    private void ApplyControllerAxis(ControllerAxis axis, float value)
+    private (Vector2 MouseLookDelta, Vector2 ControllerLookDelta) ProjectLookDeltas(in StickFrame sf, float dt)
     {
-        switch (axis)
+        if (lookOverride is PlayerLookReadout ov)
         {
-            case ControllerAxis.Axis0:
-                controllerMoveX = value;
-                break;
-            case ControllerAxis.Axis1:
-                controllerMoveY = value;
-                break;
-            case ControllerAxis.Axis2:
-                controllerLookX = value;
-                break;
-            case ControllerAxis.Axis3:
-                controllerLookY = value;
-                break;
+            float ms = ov.MouseSpeed > 0f ? ov.MouseSpeed : 1f;
+            float ss = ov.StickSpeed > 0f ? ov.StickSpeed : 1f;
+            float dz = ov.StickDeadZone >= 0f
+                ? Math.Clamp(ov.StickDeadZone, 0f, 0.9f)
+                : PlayerConstants.ControllerStickDeadzone;
+            Vector2 rawLook = ov.SticksSwapped
+                ? new Vector2(fpsInput.Physical.Axis(ControllerAxis.Axis0), fpsInput.Physical.Axis(ControllerAxis.Axis1))
+                : new Vector2(fpsInput.Physical.Axis(ControllerAxis.Axis2), fpsInput.Physical.Axis(ControllerAxis.Axis3));
+            Vector2 curved = sf.LookLatched ? Vector2.Zero : ApplyLookStickCurve(rawLook, dz);
+            if (ov.StickInverted) curved.Y = -curved.Y;
+            curved *= ss;
+            Vector2 mouseOv = new(sf.PointerDelta.X * ms, sf.PointerDelta.Y * ms * (ov.MouseInverted ? -1f : 1f));
+            Vector2 stickOv = curved * (PlayerConstants.ControllerLookInputUnitsPerSecond * MathF.Max(0f, dt));
+            return (mouseOv, stickOv);
         }
+
+        PlayerLookReadout live = engine.PlayerOptions.ReadLook();
+        float mouseSpeed = live.MouseSpeed > 0f ? live.MouseSpeed : 1f;
+        Vector2 mouse = new(sf.PointerDelta.X * mouseSpeed, sf.PointerDelta.Y * mouseSpeed * (live.MouseInverted ? -1f : 1f));
+        Vector2 controllerUnits = sf.StickLookRadians / PlayerConstants.LookRadiansPerInputUnit;
+        if (live.StickInverted) controllerUnits.Y = -controllerUnits.Y;
+        return (mouse, controllerUnits);
     }
 
     internal static Vector2 ApplyRadialDeadzone(Vector2 value) =>

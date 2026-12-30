@@ -13,6 +13,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("input-climb-grace", () => InputRuns.ClimbGrace(stage.Value)),
     ("player-onfoot-and-body-recovery", () => OnFootAndRecoveryRuns.PlayerOnFootAndRecovery()),
     ("player-water-and-airway", () => WaterAndAirwayRuns.PlayerWaterAndAirway()),
+    ("first-person-rig-view-stick-motion-recovery", () => FirstPersonRigRuns.ViewStickMotionAndOriginOf()),
     ("combat-strike-and-stance", () => CombatRuns.StrikeAndStance(stage.Value)),
     ("combat-firearm-ads", () => CombatRuns.FirearmAds(stage.Value)),
     ("holding-swaps-support-reload-save-and-hidden-view", () => HoldingRuns.SwapsSupportReloadSaveAndHiddenView(stage.Value)),

@@ -26,6 +26,7 @@ using RustyWorlds.Between;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Holding;
+using RustyWorlds.Moving;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
 using RustyWorlds.Questing;
@@ -260,6 +261,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         typeof(OverlaysDebugModule),
         typeof(SlowDebugModule),
         typeof(BlowsDebugModule),
+        typeof(ViewDebugModule),
         typeof(InspectDebugModule),
         typeof(CraftSurvive.Game.Modules.Trading.TradeDebugModule),
         typeof(CraftSurvive.Game.Modules.Noticing.NoticingDebugModule),
@@ -2413,6 +2415,114 @@ Check.Section("RustyWorlds Inspector, InspectDebugModule, and ChoosingMind expla
     Check.That(inspectDebug.Data("collector#1").Succeeded && inspectDebug.Data("collector#1").Message.Contains("collector#1", StringComparison.Ordinal),
         "people.data emits JSON inspection payload (#13246)");
     Check.That(inspectDebug.Follow("off").Succeeded && minds.Followed is null, "people.follow off stops following cleanly (#13246)");
+});
+
+Check.Section("View & Feel developer page and ViewDebugModule commands (#13264)", () =>
+{
+    using EngineTestHost viewHost = EngineTestHost.Create();
+    viewHost.Call(engine =>
+    {
+        using PlayerInputState inputState = new(engine);
+        using PlayerCamera playerCamera = new(engine);
+        BodyMotion motion = new(amounts: MotionAmounts.Gentle);
+        Vector3 eye = new(0f, 1.62f, 0f);
+        playerCamera.Create(eye, new LookState(0f, 0f), inputState.FpsInput, update: 1UL);
+        playerCamera.Publish(eye, inputState.FpsInput, 0.016d, 2UL);
+
+        ViewDebugModule viewDebug = new(
+            () => playerCamera,
+            () => inputState,
+            () => motion,
+            () => eye);
+
+        // 1. view.read JSON + lens/stick/feel commands + invalid-argument refusals.
+        DebugCommandResult read = viewDebug.Read();
+        Check.That(read.Succeeded, $"view.read succeeds ({read.Message})");
+        using (JsonDocument doc = JsonDocument.Parse(read.Message))
+        {
+            Check.Equal("World", doc.RootElement.GetProperty("focus").GetString(), "view.read reports World focus");
+            Check.Equal(0.25d, doc.RootElement.GetProperty("motion").GetProperty("amounts").GetProperty("eyeBob").GetDouble(),
+                "view.read reports Gentle eyeBob=0.25");
+        }
+
+        Check.That(viewDebug.SetHandLens("55.1").Succeeded && MathF.Abs((playerCamera.DeveloperHandFovOverride ?? 0f) - 55.1f) < 0.01f,
+            "view.hand-lens 55.1 sets fixed held-item FOV");
+        Check.That(viewDebug.SetHandLens("0").Succeeded && playerCamera.DeveloperHandFovOverride == 0f,
+            "view.hand-lens 0 sets follow-world override");
+        Check.That(viewDebug.SetHandLens("default").Succeeded && playerCamera.DeveloperHandFovOverride is null,
+            "view.hand-lens default clears override");
+        Check.That(!viewDebug.SetHandLens("200").Succeeded, "view.hand-lens rejects >= 179");
+
+        Check.That(viewDebug.SetWorldFov("85").Succeeded && playerCamera.DeveloperWorldFovOverride == 85d,
+            "view.world-fov 85 sets temporary world FOV override");
+        Check.That(viewDebug.SetWorldFov("default").Succeeded && playerCamera.DeveloperWorldFovOverride is null,
+            "view.world-fov default clears override");
+
+        Check.That(viewDebug.SetStickHelp("off").Succeeded && !inputState.Stick.Tuning.AssistEnabled,
+            "view.stick-help off disables StickControl assistance");
+        Check.That(viewDebug.SetStickHelp("on").Succeeded && inputState.Stick.Tuning.AssistEnabled,
+            "view.stick-help on enables StickControl assistance");
+
+        Check.That(viewDebug.SetFineAim("on").Succeeded && inputState.FineAimOverride && MathF.Abs(inputState.Stick.Tuning.FineAimTurnScale - 0.45f) < 1e-4f,
+            "view.fine-aim on enables 0.45x stick fine-aim slowdown");
+        Check.That(viewDebug.SetFineAim("off").Succeeded && !inputState.FineAimOverride && inputState.Stick.Tuning.FineAimTurnScale == 1f,
+            "view.fine-aim off restores 1.0x stick turn scale");
+
+        Check.That(viewDebug.SetFeelPreset("off").Succeeded && motion.Amounts.IsZero, "view.feel.preset off zeroes all channels");
+        Check.That(viewDebug.SetFeelPreset("strong").Succeeded && motion.Amounts.HitstopScale > 0f, "view.feel.preset strong sets strong channels");
+        Check.That(viewDebug.SetFeelAmount("eye", "0.5").Succeeded && MathF.Abs(motion.Amounts.EyeBob - 0.5f) < 1e-4f,
+            "view.feel.amount eye 0.5 updates EyeBob independently");
+        Check.That(!viewDebug.SetFeelAmount("eye", "1.5").Succeeded, "view.feel.amount rejects > 1");
+        Check.That(!viewDebug.SetFeelAmount("bogus", "0.5").Succeeded, "view.feel.amount rejects unknown channel");
+
+        // 2. WanderingDeveloperPages.CreatePages includes "view" ("View & Feel") page with controls & live readout.
+        Overlays overlays = new(_ => { }, _ => { });
+        Timings timings = new(() => "overworld");
+        DeveloperObserveSnapshot obsSnap = new(
+            WorldBuilt: true, CameraMode: ObserverCameraMode.Off, Schematic: false, TimeScale: 1d,
+            WeatherPreset: "auto", ClockSummary: "Day 1", ObserverSummary: "off",
+            ActiveTownSummary: "none", ActiveDebugRoom: "", AutosaveSummary: "idle", Residents: []);
+        IReadOnlyList<DeveloperPage> pages = WanderingDeveloperPages.CreatePages(
+            overlays, timings, () => obsSnap,
+            readViewSnapshot: () =>
+            {
+                ViewLens lens = playerCamera.Lens(inputState.FpsInput);
+                return new DeveloperViewSnapshot(
+                    WorldBuilt: true,
+                    WorldFovDegrees: lens.WorldFovDegrees,
+                    HandFovDegrees: lens.HandFovDegrees,
+                    DeveloperHandFovOverride: playerCamera.DeveloperHandFovOverride,
+                    CameraMotion: inputState.FpsInput.CameraMotion,
+                    AimProgress: lens.AimProgress,
+                    Focus: inputState.Focus,
+                    MoveStickLatched: inputState.Stick.MoveStickLatched,
+                    LookStickLatched: inputState.Stick.LookStickLatched,
+                    AssistEnabled: inputState.Stick.Tuning.AssistEnabled,
+                    FineAimOverride: inputState.FineAimOverride,
+                    Amounts: motion.Amounts,
+                    GaitDistance: motion.GaitDistance,
+                    LandingCount: motion.LandingCount,
+                    CueCount: motion.CueCount,
+                    LastOutcome: motion.LastCue?.Outcome.ToString() ?? "none",
+                    HitstopRate: motion.HitstopRate,
+                    ViewOffset: motion.ViewOffset,
+                    RightHand: motion.RightHand,
+                    LeftHand: motion.LeftHand);
+            });
+
+        DeveloperPage? viewPage = pages.FirstOrDefault(p => p.Name == "view");
+        Check.That(viewPage is not null && viewPage.Title == "View & Feel",
+            "WanderingDeveloperPages exposes 'view' ('View & Feel') developer page (#13264)");
+        WorldsMenuDebugModule menuDebug = new(() => pages);
+        DebugCommandResult pageData = menuDebug.Data("view");
+        Check.That(pageData.Succeeded
+            && pageData.Message.Contains("view.hand-lens 55.1", StringComparison.Ordinal)
+            && pageData.Message.Contains("view.stick-help on", StringComparison.Ordinal)
+            && pageData.Message.Contains("view.fine-aim on", StringComparison.Ordinal)
+            && pageData.Message.Contains("view.feel.preset off", StringComparison.Ordinal)
+            && pageData.Message.Contains("view.feel.amount hitstop {value}", StringComparison.Ordinal),
+            $"menu.data view renders lens, stick, preset, and all 7 feel slider commands ({pageData.Message})");
+    });
 });
 
 return Check.Finish("Observation");

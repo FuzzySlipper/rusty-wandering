@@ -3,8 +3,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Building;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Things;
@@ -19,6 +21,9 @@ using RustyWorlds.Actors;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Handling;
+using RustyWorlds.Holding;
+using RustyWorlds.Moving;
+using RustyWorlds.Walking;
 
 // What the expedition owns (#12503): the pack, the gear worn and the goods on the sled are one store and one save, so goods
 // that move are never doubled or lost, whenever the game stops, and moving them does and says what it always did. The game's
@@ -1068,6 +1073,48 @@ try
                 return true;
             });
         }
+    });
+
+    Check.Section("BodyMotion + HeldHands ActionCalm: supporting rifle grip follows right hand while off-hand lantern moves independently (#13264)", () =>
+    {
+        const float Step = 1f / 60f;
+        WanderingFighting fighting = new();
+        BodyMotion motion = new(amounts: MotionAmounts.Gentle);
+        MoveStep walkStep = new()
+        {
+            Grounded = true,
+            Travelled = PlayerConstants.GroundSpeed * Step,
+            Speed = PlayerConstants.GroundSpeed,
+            Body = new BodySize(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight),
+        };
+
+        // 1. Two-handed rifle (Support == OnItem) keeps LeftHand == RightHand via ActionCalm.From!
+        fighting.EquipRightImmediate(WeaponCatalog.MilitaryRifleId);
+        fighting.EquipOffHandImmediate(null);
+        ActionCalm rifleCalm = ActionCalm.From(fighting.Hands, fighting.PlayerDoing, aiming: 0f, usingThing: false, crouched: false);
+        Check.That(rifleCalm.SupportOnItem, "ActionCalm.From detects rifle Support == OnItem");
+        for (int i = 0; i < 20; i++)
+            motion.Step(in walkStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in rifleCalm);
+        Check.That(motion.RightHand != HandOffset.None && motion.LeftHand == motion.RightHand,
+            "supporting rifle left hand follows right hand motion identically");
+
+        // 2. Single-hand blade + off-hand lantern moves LeftHand independently (and Left cues leave RightHand untouched).
+        motion.Cut();
+        motion.Amounts = MotionAmounts.Gentle with { IdleBreath = 0f };
+        fighting.EquipRightImmediate(WeaponCatalog.BladeId);
+        fighting.EquipOffHandImmediate("lantern");
+        ActionCalm lanternCalm = ActionCalm.From(fighting.Hands, fighting.PlayerDoing, aiming: 0f, usingThing: false, crouched: false);
+        Check.That(!lanternCalm.SupportOnItem, "blade + off-hand lantern has independent left hand");
+        motion.Trigger(new BlowCue(BlowOutcome.Fired, Hands.Left, -Vector3.UnitZ, Weight: 1f));
+        MoveStep standStill = new() { Grounded = true, Travelled = 0f, Speed = 0f, Body = walkStep.Body };
+        motion.Step(in standStill, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in lanternCalm);
+        Check.That(motion.LeftHand != HandOffset.None && motion.RightHand == HandOffset.None,
+            "independent off-hand cue moves LeftHand without touching RightHand");
+
+        // 3. MotionAmounts.None produces exact HandOffset.None on both hands.
+        motion.Amounts = MotionAmounts.None;
+        Check.Equal(HandOffset.None, motion.RightHand, "MotionAmounts.None zeroes RightHand");
+        Check.Equal(HandOffset.None, motion.LeftHand, "MotionAmounts.None zeroes LeftHand");
     });
 }
 finally

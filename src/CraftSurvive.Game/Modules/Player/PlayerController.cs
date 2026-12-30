@@ -11,8 +11,11 @@ using Rusty.Engine;
 using Rusty.Engine.Entities;
 using Rusty.Engine.Interaction;
 using RustyWorlds.Actors;
+using RustyWorlds.Holding;
 using RustyWorlds.Moving;
 using RustyWorlds.Places;
+using RustyWorlds.Playing;
+using RustyWorlds.Pressing;
 using RustyWorlds.Walking;
 using BoundSide = CraftSurvive.Game.Modules.WorldGen.BoundSide;
 using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
@@ -45,9 +48,56 @@ internal sealed partial class PlayerController : IDisposable
     private readonly PlayerWaterProbe water;
     private readonly PlayerClimbProbe climb;
     private readonly PlayerCamera camera;
+    private readonly BodyMotion bodyMotion = new(amounts: MotionAmounts.Gentle);
+    private readonly Func<Vector2, float, bool, Vector2> stickHelpDelegate;
+
+    private const int ClosedVolumeCapacity = 128;
+    private const float ClosedVolumeTrackRadiusMetres = 8f;
+    private readonly record struct ClosedWorldBox(Vector3 MinWorld, Vector3 MaxWorld);
+    private readonly ClosedWorldBox[] closedWorldBoxes = new ClosedWorldBox[ClosedVolumeCapacity];
+    private readonly ClosedVolume[] closedSceneBuffer = new ClosedVolume[ClosedVolumeCapacity];
+    private int closedBoxCount;
+    private int closedBoxWriteCursor;
+    private long lastObservedPiecesRevision = -1L;
+    private bool blowHurtTriggeredThisUpdate;
 
     /// <summary>The first-person camera, once created.</summary>
     internal Camera? ViewCamera => camera.Handle;
+
+    /// <summary>First-person camera adapter over shared <see cref="FirstPersonView"/> (#13264).</summary>
+    internal PlayerCamera Camera => camera;
+
+    /// <summary>Shared first-person view policy owning authoritative <see cref="LookState"/>, lenses, visual motion bounds, and explicit cuts (#13264).</summary>
+    internal FirstPersonView View => camera.View;
+
+    /// <summary>Shared first-person gait, landing dip, and per-hand blow motion policy (#13264).</summary>
+    internal BodyMotion Motion => bodyMotion;
+
+    /// <summary>Current stick/pointer focus owner (<see cref="StickControl.Focus"/>, #13264).</summary>
+    internal ControlFocus Focus => input.Focus;
+
+    /// <summary>Post-deadzone, latch-protected screen navigation stick (<see cref="StickFrame.ScreenStick"/>, #13264).</summary>
+    internal Vector2 ScreenStick => input.ScreenStick;
+
+    /// <summary>Authoritative gaze ray in scene-local coordinates, unaffected by purely visual eye motion (#13264).</summary>
+    internal Gaze LocalGaze => camera.GazeAt(EyePosition());
+
+    /// <summary>Authoritative gaze ray in world coordinates, unaffected by purely visual eye motion (#13264).</summary>
+    internal Gaze WorldGaze => camera.GazeAt(WorldEyePosition);
+
+    /// <summary>Optional reader supplying <see cref="ActionCalm"/> for <see cref="BodyMotion"/> (wired by <c>CombatModule</c>, #13264).</summary>
+    internal Func<ActionCalm>? ReadActionCalm { get; set; }
+
+    /// <summary>Triggers one resolved gameplay blow cue on shared <see cref="BodyMotion"/> without altering authoritative <see cref="Gaze"/> (#13264).</summary>
+    internal void TriggerBlowMotion(in BlowCue cue)
+    {
+        bodyMotion.Trigger(in cue);
+        if (cue.Outcome == BlowOutcome.Hurt)
+            blowHurtTriggeredThisUpdate = true;
+    }
+
+    /// <summary>Optional <see cref="IRosterRules"/> supplying connected-place rules for <see cref="RecoveryRules.Places"/> (#13264).</summary>
+    internal IRosterRules? RecoveryPlaces { get; set; }
 
     /// <summary>The first-person field of view in degrees: the player's option (#9759).</summary>
     internal double FieldOfViewDegrees
@@ -91,7 +141,6 @@ internal sealed partial class PlayerController : IDisposable
     private ulong separateSpaceSerial;
     private bool lastSprintSwitched;
     private bool seizedSprintSwitched;
-    private LookState look = StartingLook;
     private PlayerWorldPosition playerGlobal;
     private PlayerWorldPosition spawn;
 
@@ -359,9 +408,6 @@ internal sealed partial class PlayerController : IDisposable
     private Vector3 lastUpdatePositionAfter;
     private TerrainWorldEditResult? lastTerrainEdit;
 
-    /// <summary>Where the view pointed after the latest update's look; zero before the first update.</summary>
-    private Vector3 aimForward;
-
     /// <summary>
     /// Building with pieces (#9729): offered each place or clear before the terrain, steered by the
     /// view each update, and colliding with the player's step. Null builds terrain only.
@@ -400,6 +446,8 @@ internal sealed partial class PlayerController : IDisposable
         waveSampler = this.terrain.WaveState;
         climb = new PlayerClimbProbe(engine);
         camera = new PlayerCamera(engine);
+        stickHelpDelegate = AssistStickLookRadians;
+        this.terrain.Edited += OnTerrainEdited;
         rebaser = new WorldOriginRebaser(engine, frame);
         continuation = new PlayerContinuationStore(engine, store, terrain.SaveIdentity, Vitals.MaximumHealth);
         controllerConfig = PlayerBody.Configure(engine.Spatial.DefaultCharacterControllerConfig());
@@ -418,7 +466,8 @@ internal sealed partial class PlayerController : IDisposable
                 away is null && Bound is { } bound && bound(candidate.Feet.X, candidate.Feet.Z) != BoundSide.Open
                     ? "Candidate lies outside world bounds."
                     : RefusesRecoveryCandidate?.Invoke(current, candidate, source, body),
-            fallback: report => RecoveryFallback?.Invoke(report));
+            fallback: report => RecoveryFallback?.Invoke(report),
+            places: new PlayerRecovery.ConnectedPlaceRules(() => RecoveryPlaces));
         playerGlobal = PlayerWorldPosition.FromWorld(startColumn.X, 0d, startColumn.Y);
         playerEntity = entityWorld.Create();
         PublishRuntimeComponent();
@@ -471,12 +520,13 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>
     /// Consumes input strictly under the <see cref="WanderingControls.MenuOpen"/> context set (where only
     /// <see cref="WanderingControls.Pause"/> is live and play controls such as Radial are inactive).
+    /// Routes through shared <see cref="StickControl"/> so screen-focus latches stay live.
     /// Returns true if <see cref="WanderingControls.Pause"/> was pressed this update.
     /// </summary>
-    internal bool ConsumeMenuControls(ReadOnlySpan<ProductInputEvent> events)
+    internal bool ConsumeMenuControls(ReadOnlySpan<ProductInputEvent> events, float hostSeconds = 0f)
     {
         input.SetLiveSet(WanderingControls.MenuOpen);
-        input.Controls.Consume(events);
+        input.ConsumeNonWorld(events, hostSeconds, worldHeld: true);
         return input.Controls.Pressed(WanderingControls.Pause);
     }
 
@@ -509,7 +559,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>The centre of the player's capsule, in world coordinates.</summary>
     internal Vector3 WorldPosition => playerGlobal.ToWorldVector();
 
-    internal Vector3 WorldEyePosition => WorldPosition + (Vector3.UnitY * PlayerBody.EyeOffset(motion.Stance));
+    private BodySize CurrentBodySize => new(controllerConfig.Shape.Radius, PlayerBody.Height(motion.Stance));
+
+    internal Vector3 WorldEyePosition => camera.EyesFromCentre(WorldPosition, CurrentBodySize, motion.Stance);
 
     /// <summary>Where the player's capsule meets the ground, in world coordinates.</summary>
     /// <summary>Whether the player stands on the ground (not falling, jumping or swimming).</summary>
@@ -538,9 +590,12 @@ internal sealed partial class PlayerController : IDisposable
         OnFootState? restoredFoot = null;
         RecoveryState? restoredRecovery = null;
         WaterSaveState? restoredWater = null;
+        LookState initialLook = StartingLook;
         if (continuation.Restore() is PlayerContinuation saved)
         {
-            (restoredFoot, restoredRecovery, restoredWater) = Continue(saved);
+            (restoredFoot, restoredRecovery, restoredWater, LookState? savedLook) = Continue(saved);
+            if (savedLook is LookState keptLook)
+                initialLook = keptLook;
         }
 
         playerLocal = playerGlobal.ToLocal(origin);
@@ -598,7 +653,11 @@ internal sealed partial class PlayerController : IDisposable
         lastRecoveryResult = null;
         seizedSprintSwitched = false;
         climbHeld = false;
-        camera.Create(EyePosition(), look, updateCount);
+        closedBoxCount = 0;
+        closedBoxWriteCursor = 0;
+        lastObservedPiecesRevision = Pieces?.Set.Revision ?? -1L;
+        bodyMotion.Cut();
+        camera.Create(EyePosition(), initialLook, input.FpsInput, updateCount);
         terrain.SynchronizeAround(playerGlobal.FloorVoxel());
         ui.PublishPlayer(ToUiFacts());
         PublishRuntimeComponent();
@@ -622,7 +681,8 @@ internal sealed partial class PlayerController : IDisposable
                 if (studySpace.Loaded)
                 {
                     EnterSeparateSpace(studySpace.Session, studySpace.Arrival);
-                    look = new LookState(0f, Modules.WorldGen.LandscapeStudies.ArrivalPitch);
+                    camera.Place(new LookState(0f, Modules.WorldGen.LandscapeStudies.ArrivalPitch));
+                    bodyMotion.Cut();
                     landscapeEntered = true;
                 }
             }
@@ -639,8 +699,13 @@ internal sealed partial class PlayerController : IDisposable
         if (Vitals.HitsTaken > hitsHeard)
         {
             cues.Raise(Cue.Hurt);
+            if (!blowHurtTriggeredThisUpdate)
+            {
+                bodyMotion.Trigger(new BlowCue(BlowOutcome.Hurt, RustyWorlds.Actors.Hands.None, -Vector3.UnitZ, Weight: 0.9f));
+            }
         }
 
+        blowHurtTriggeredThisUpdate = false;
         hitsHeard = Vitals.HitsTaken;
         lastSimulationStep = update.Facts.SimulationStep;
         lastAdmittedStepCount = update.Facts.AdmittedStepCount;
@@ -660,22 +725,25 @@ internal sealed partial class PlayerController : IDisposable
             building: buildingHeld,
             firearm: firearmHeld));
         // Real host-frame delta drives right-stick look so controller turning never freezes during zero-step
-        // waiting frames (falls back to simulation step elapsed seconds in deterministic manual-step tests, #12728).
+        // waiting frames (falls back to simulation step elapsed seconds in deterministic manual-step tests, #12728, #13264).
         double hostSeconds = update.Facts.HostElapsedSeconds;
         float lookDeltaSeconds = hostSeconds > 0d
             ? (float)Math.Min(hostSeconds, PlayerConstants.MaximumLookStepSeconds)
             : (float)step.ElapsedSeconds;
-        PlayerInputFrame frame = input.Consume(update.Input, lookDeltaSeconds);
+        bool worldHeld = update.Facts.AdmittedStepCount == 0;
+        PlayerInputFrame frame = input.Consume(update.Input, lookDeltaSeconds, fineAim: AimingThroughSights, worldHeld: worldHeld);
         SyncOnFootInput(update.Input);
-        if (frame.MouseLookDelta != Vector2.Zero)
+        StickFrame stickFrame = input.LastStickFrame;
+        if (stickFrame.PointerDelta != Vector2.Zero)
             AimAssist.Clear();
-        Vector2 assistedControllerLook = frame.ControllerLookDelta != Vector2.Zero && frame.MouseLookDelta == Vector2.Zero
-            ? AssistControllerLook(frame.ControllerLookDelta, lookDeltaSeconds)
-            : frame.ControllerLookDelta * camera.AimScale;
-        Vector2 totalLookDelta = (frame.MouseLookDelta * camera.AimScale) + assistedControllerLook;
-        LookReceipt lookReceipt = Look.IntegrateClamped(new LookRequest(look, totalLookDelta, PlayerBody.Look));
-        look = lookReceipt.After;
-        aimForward = lookReceipt.Forward;
+        camera.View.ApplyLook(
+            input.FpsInput,
+            in stickFrame,
+            stickFrame.IntervalConsumed,
+            stickHelpDelegate,
+            frame.PlanarIntent != Vector2.Zero);
+        Vector3 lookForward = camera.Forward;
+        Vector3 lookRight = new(MathF.Cos(camera.Look.YawRadians), 0f, MathF.Sin(camera.Look.YawRadians));
 
         // Sub-step jump fix (#12727): JumpPressed captures a press+release within the same frame so quick taps are never lost.
         jumpPending |= frame.JumpPressed || (frame.JumpHeld && !jumpHeld);
@@ -723,24 +791,24 @@ internal sealed partial class PlayerController : IDisposable
                 {
                     float edgeDt = frame.UseHeld && !useTimeAdvanced ? stepDt : 0f;
                     useTimeAdvanced |= edgeDt > 0f;
-                    OnUseKeyStep(true, edgeDt, eyePos, lookReceipt.Forward, GatherUseOffers);
+                    OnUseKeyStep(true, edgeDt, eyePos, lookForward, GatherUseOffers);
                 }
                 else if (ev.Edge == Rusty.Engine.Input.ActionEdge.Released)
                 {
                     float edgeDt = !useTimeAdvanced ? stepDt : 0f;
                     useTimeAdvanced = true;
-                    OnUseKeyStep(false, edgeDt, eyePos, lookReceipt.Forward, GatherUseOffers);
+                    OnUseKeyStep(false, edgeDt, eyePos, lookForward, GatherUseOffers);
                 }
                 else if (ev.Edge == Rusty.Engine.Input.ActionEdge.Dropped)
                 {
                     OnUseKeyCancel?.Invoke();
-                    OnUseKeyStep(false, 0f, eyePos, lookReceipt.Forward, GatherUseOffers);
+                    OnUseKeyStep(false, 0f, eyePos, lookForward, GatherUseOffers);
                 }
             }
 
             if (!sawUseEdge)
             {
-                OnUseKeyStep(frame.UseHeld, stepDt, eyePos, lookReceipt.Forward, GatherUseOffers);
+                OnUseKeyStep(frame.UseHeld, stepDt, eyePos, lookForward, GatherUseOffers);
             }
         }
         else if (frame.UseRequested)
@@ -768,7 +836,7 @@ internal sealed partial class PlayerController : IDisposable
         jumpHeld = frame.JumpHeld;
         impulseHeld = frame.ImpulseHeld;
         long stepping = System.Diagnostics.Stopwatch.GetTimestamp();
-        StepCharacter(frame, lookReceipt, step.ElapsedSeconds);
+        StepCharacter(frame, lookForward, lookRight, step.ElapsedSeconds);
         long stepped = System.Diagnostics.Stopwatch.GetTimestamp();
         lastUpdatePositionAfter = playerLocal;
         diagnostics.RecordMovement(updateCount, frame, lastControllerStepCount, lastStepReceipt,
@@ -786,7 +854,8 @@ internal sealed partial class PlayerController : IDisposable
             };
             onFoot.MoveOrigin(shift);
             inWater.MoveOrigin(shift);
-            camera.Cut();
+            camera.MoveOrigin();
+            bodyMotion.MoveOrigin();
         }
 
         long syncing = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -796,10 +865,10 @@ internal sealed partial class PlayerController : IDisposable
         }
 
         // Keep debug-activated build piece preview synced with view; prototype keyboard/mouse build toggles are retired (#12727).
-        Pieces?.Steer(EyePosition(), lookReceipt.Forward, 0, 0, toggleMode: false, active: away is null);
+        Pieces?.Steer(EyePosition(), lookForward, 0, 0, toggleMode: false, active: away is null);
 
         long publishing = System.Diagnostics.Stopwatch.GetTimestamp();
-        camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+        PublishCamera(worldHeld: worldHeld);
         ui.PublishPlayer(ToUiFacts());
         PublishRuntimeComponent();
         if (!AutosaveManaged)
@@ -817,8 +886,8 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>The player's facts for playtest observation: pose, vitals and how much input arrived.</summary>
     internal PlayerObservation Observe() => new(
         WorldFeetPosition,
-        Angles.ToDegrees(look.YawRadians),
-        Angles.ToDegrees(look.PitchRadians),
+        Angles.ToDegrees(camera.Look.YawRadians),
+        Angles.ToDegrees(camera.Look.PitchRadians),
         motion.Grounded,
         motion.Stance == CharacterStance.Crouched,
         Vitals.State.Health,
@@ -828,8 +897,39 @@ internal sealed partial class PlayerController : IDisposable
         updateCount);
 
     /// <summary>
+    /// Transitions stick/pointer focus ownership through shared <see cref="StickControl.SetFocus"/> (#13264),
+    /// releasing held triggers/buffered early presses via <see cref="Presses.Lose"/> and maintaining independent
+    /// two-way post-deadzone latches across <c>World &lt;-&gt; Screen</c> transitions.
+    /// </summary>
+    internal void SetControlFocus(ControlFocus focus, Presses? presses = null, string? ownerName = null)
+    {
+        bool leavingWorld = input.Focus == ControlFocus.World && focus != ControlFocus.World;
+        input.SetFocus(focus, presses, ownerName);
+        if (focus != ControlFocus.World)
+        {
+            jumpPending = false;
+            impulsePending = false;
+            jumpHeld = false;
+            impulseHeld = false;
+            letGoPending = false;
+            onFoot.ReleaseInput();
+            seizedSprintSwitched = false;
+            if (leavingWorld && !string.Equals(ownerName, "use-menu", StringComparison.Ordinal))
+                OnInputCleared?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Consumes input while focus is non-world (<see cref="ControlFocus.Screen"/>, <see cref="ControlFocus.ExternalView"/>,
+    /// or <see cref="ControlFocus.Suspended"/>) so <see cref="StickControl"/> tracks live post-deadzone stick deflections
+    /// and updates two-way latches without leaking world movement or look (#13264).
+    /// </summary>
+    internal StickFrame ConsumeNonWorldInput(ReadOnlySpan<ProductInputEvent> events, float hostSeconds, bool worldHeld = false) =>
+        input.ConsumeNonWorld(events, hostSeconds, worldHeld);
+
+    /// <summary>
     /// Updates camera look from mouse and controller right-stick using real host-frame seconds while world
-    /// simulation time is paused, clearing gameplay holds/buffers while preserving sustained look axes (#12728 R12728-1).
+    /// simulation time is paused, clearing gameplay holds/buffers while preserving sustained look axes (#12728 R12728-1, #13264).
     /// </summary>
     internal void LookWhileWorldPaused(ProductUpdate update)
     {
@@ -843,23 +943,20 @@ internal sealed partial class PlayerController : IDisposable
         seizedSprintSwitched = false;
         OnInputCleared?.Invoke();
 
+        if (input.Focus != ControlFocus.World)
+            input.SetFocus(ControlFocus.World);
         double hostSeconds = update.Facts.HostElapsedSeconds;
         float lookDeltaSeconds = hostSeconds > 0d
             ? (float)Math.Min(hostSeconds, PlayerConstants.MaximumLookStepSeconds)
             : 0f;
-        (Vector2 mouseLook, Vector2 controllerLook) = input.ConsumeLookOnly(update.Input, lookDeltaSeconds);
-        if (mouseLook != Vector2.Zero || controllerLook != Vector2.Zero)
+        _ = input.ConsumeLookOnly(update.Input, lookDeltaSeconds, fineAim: AimingThroughSights);
+        StickFrame sf = input.LastStickFrame;
+        if (sf.PointerDelta != Vector2.Zero || sf.StickLookRadians != Vector2.Zero)
         {
-            if (mouseLook != Vector2.Zero)
+            if (sf.PointerDelta != Vector2.Zero)
                 AimAssist.Clear();
-            Vector2 assistedControllerLook = controllerLook != Vector2.Zero && mouseLook == Vector2.Zero
-                ? AssistControllerLook(controllerLook, lookDeltaSeconds)
-                : controllerLook * camera.AimScale;
-            Vector2 totalLookDelta = (mouseLook * camera.AimScale) + assistedControllerLook;
-            LookReceipt receipt = Look.IntegrateClamped(new LookRequest(look, totalLookDelta, PlayerBody.Look));
-            look = receipt.After;
-            aimForward = receipt.Forward;
-            camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+            camera.View.ApplyLook(input.FpsInput, in sf, sf.IntervalConsumed, stickHelped: null, moving: false);
+            PublishCamera(worldHeld: true);
             PublishRuntimeComponent();
         }
         HoldResidency();
@@ -885,20 +982,21 @@ internal sealed partial class PlayerController : IDisposable
             System.Runtime.InteropServices.CollectionsMarshal.AsSpan(candidates));
     }
 
-    private Vector2 AssistControllerLook(Vector2 controllerLookUnits, float lookDeltaSeconds)
+    private Vector2 AssistStickLookRadians(Vector2 stickByRadians, float hostSeconds, bool moving)
     {
-        if (AimAssist.Strength <= 0f || GatherAimCandidates is null || lookDeltaSeconds <= 0f)
+        if (AimAssist.Strength <= 0f || GatherAimCandidates is null || hostSeconds <= 0f)
         {
-            return controllerLookUnits * camera.AimScale;
+            return stickByRadians;
         }
 
-        List<InteractionCandidate> candidates = GatherAimCandidates(WorldEyePosition, aimForward);
-        return AimAssist.AssistLook(
-            WorldEyePosition,
-            aimForward,
-            controllerLookUnits,
-            camera.AimScale,
-            lookDeltaSeconds,
+        Vector3 eyeWorld = WorldEyePosition;
+        Vector3 forward = camera.Forward;
+        List<InteractionCandidate> candidates = GatherAimCandidates(eyeWorld, forward);
+        return AimAssist.AssistLookRadians(
+            eyeWorld,
+            forward,
+            stickByRadians,
+            hostSeconds,
             AimingThroughSights,
             active: true,
             System.Runtime.InteropServices.CollectionsMarshal.AsSpan(candidates));
@@ -908,13 +1006,8 @@ internal sealed partial class PlayerController : IDisposable
     internal void LookBy(double yawDegrees, double pitchDegrees)
     {
         EnsureStarted();
-        Vector2 units = new(
-            (float)(yawDegrees / PlayerConstants.LookDegreesPerPointerUnit),
-            (float)(-pitchDegrees / PlayerConstants.LookDegreesPerPointerUnit));
-        LookReceipt receipt = Look.IntegrateClamped(new LookRequest(look, units, PlayerBody.Look));
-        look = receipt.After;
-        aimForward = receipt.Forward;
-        camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+        camera.View.LookBy(yawDegrees, pitchDegrees, input.FpsInput.Config.PointerLookConfig);
+        PublishCamera(worldHeld: true);
         PublishRuntimeComponent();
     }
 
@@ -922,9 +1015,8 @@ internal sealed partial class PlayerController : IDisposable
     internal void LookTo(double yawRadians, double pitchRadians)
     {
         EnsureStarted();
-        look = new LookState((float)yawRadians, (float)pitchRadians);
-        aimForward = Look.IntegrateClamped(new LookRequest(look, Vector2.Zero, PlayerBody.Look)).Forward;
-        camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+        camera.SetLook(new LookState((float)yawRadians, (float)pitchRadians));
+        PublishCamera(worldHeld: true);
         PublishRuntimeComponent();
     }
 
@@ -959,14 +1051,14 @@ internal sealed partial class PlayerController : IDisposable
         return taken;
     }
 
-    /// <summary>Where the player last looked, as a view direction in world axes; zero before the first look.</summary>
-    internal Vector3 AimForward => aimForward;
+    /// <summary>Authoritative unit gaze direction in world/scene axes (unaffected by purely visual eye motion, #13264).</summary>
+    internal Vector3 AimForward => camera.Forward;
 
     /// <summary>The player's eyes in the session's local frame.</summary>
     internal Vector3 LocalEyePosition => EyePosition();
 
     /// <summary>A point some metres in front of the player's eyes, along where they look, in the session's local frame.</summary>
-    internal Vector3 LocalAhead(float metres) => EyePosition() + (aimForward * metres);
+    internal Vector3 LocalAhead(float metres) => EyePosition() + (camera.Forward * metres);
 
     /// <summary>What the player is aiming at now, within edit reach. Nothing in a dungeon is aimed at: it is not built on.</summary>
     internal TerrainPick Aim() => Aim(TerrainConstants.EditReach);
@@ -975,7 +1067,7 @@ internal sealed partial class PlayerController : IDisposable
     internal TerrainPick Aim(double reach, Vector3? directionOverride = null)
     {
         EnsureStarted();
-        Vector3 dir = directionOverride ?? aimForward;
+        Vector3 dir = directionOverride ?? camera.Forward;
         if (dir == Vector3.Zero)
             return TerrainPick.Missed(TerrainPickOutcome.CastMiss);
         if (debugRoom is DebugRoomSession room)
@@ -988,9 +1080,7 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Resolves a plain direction word (<c>ahead</c>, <c>down</c>, <c>up</c>, <c>left</c>, <c>right</c>, <c>here</c>) to a unit aim vector.</summary>
     internal Vector3 ResolveDirection(string word)
     {
-        Vector3 forward = aimForward != Vector3.Zero
-            ? Vector3.Normalize(aimForward)
-            : new Vector3(-MathF.Sin(look.YawRadians), 0f, -MathF.Cos(look.YawRadians));
+        Vector3 forward = camera.Forward;
         Vector3 flatForward = new(forward.X, 0f, forward.Z);
         if (flatForward.LengthSquared() < 1e-4f)
             flatForward = -Vector3.UnitZ;
@@ -1012,7 +1102,7 @@ internal sealed partial class PlayerController : IDisposable
     internal bool HasDigTarget(Vector3? directionOverride = null)
     {
         EnsureStarted();
-        Vector3 dir = directionOverride ?? (aimForward != Vector3.Zero ? aimForward : ResolveDirection("ahead"));
+        Vector3 dir = directionOverride ?? camera.Forward;
         if (debugRoom is DebugRoomSession room)
             return room.AllowEditing && room.PickFromView(EyePosition(), dir, TerrainConstants.EditReach).Outcome == TerrainPickOutcome.Picked;
         if (away is not null)
@@ -1024,7 +1114,7 @@ internal sealed partial class PlayerController : IDisposable
     internal TerrainWorldEditResult DigAimed(Vector3? directionOverride = null)
     {
         EnsureStarted();
-        Vector3 dir = directionOverride ?? (aimForward != Vector3.Zero ? aimForward : ResolveDirection("ahead"));
+        Vector3 dir = directionOverride ?? camera.Forward;
         if (dir == Vector3.Zero)
             return TerrainWorldEditResult.CastMiss;
 
@@ -1116,7 +1206,7 @@ internal sealed partial class PlayerController : IDisposable
         {
             // Focused debug-room console button takes first priority when aimed at.
             if (debugRoom is DebugRoomSession room && room.Blueprint.Buttons.Count > 0
-                && room.FocusedButton(WorldFeetPosition, WorldEyePosition, aimForward) is not null)
+                && room.FocusedButton(WorldFeetPosition, WorldEyePosition, camera.Forward) is not null)
             {
                 offers.Add(new UseOffer("button", "Press console button", () =>
                 {
@@ -1195,7 +1285,7 @@ internal sealed partial class PlayerController : IDisposable
     internal bool ClimbsNaturalRock => climbsNaturalRock;
 
     /// <summary>Diagnostics (#11226): whether the player holds a face, the rail last composed, the yaw they look along.</summary>
-    internal (bool Held, ClimbRail? Rail, double YawRadians) ClimbState => (climbHeld, climb.LastRail, look.YawRadians);
+    internal (bool Held, ClimbRail? Rail, double YawRadians) ClimbState => (climbHeld, climb.LastRail, camera.Look.YawRadians);
 
     /// <summary>
     /// A separate space's still water (a cave's lakes and pools, #10094), set by its owner while the player is in it: for a
@@ -1290,9 +1380,9 @@ internal sealed partial class PlayerController : IDisposable
         debugRoom = session;
         terrain.DrawOpenWorld(false);
         EnterSeparateSpace(session.Session, session.SpawnFeet, naturalRock: false);
-        look = new LookState(session.SpawnYawRadians, session.SpawnPitchRadians);
-        camera.Cut();
-        camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+        camera.Place(new LookState(session.SpawnYawRadians, session.SpawnPitchRadians));
+        bodyMotion.Cut();
+        PublishCamera();
         ui.PublishPlayer(ToUiFacts());
         PublishRuntimeComponent();
         DebugRoomChanged?.Invoke(session);
@@ -1330,7 +1420,7 @@ internal sealed partial class PlayerController : IDisposable
             + string.Create(CultureInfo.InvariantCulture,
             $"intent={PlayerInputDiagnostics.Format(input.LastFrame.PlanarIntent)};lookDelta={PlayerInputDiagnostics.Format(input.LastFrame.LookDelta)};jump={input.LastFrame.JumpHeld};crouch={onFoot.WantsCrouch};sprint={onFoot.SprintOn};standWaits={onFoot.StandWaits};steps={onFoot.TotalSteps};")
             + string.Create(CultureInfo.InvariantCulture,
-            $"before={PlayerInputDiagnostics.Format(lastUpdatePositionBefore)};after={PlayerInputDiagnostics.Format(lastUpdatePositionAfter)};yaw={Angles.ToDegrees(look.YawRadians):F2};pitch={Angles.ToDegrees(look.PitchRadians):F2};grounded={motion.Grounded};stance={motion.Stance};")
+            $"before={PlayerInputDiagnostics.Format(lastUpdatePositionBefore)};after={PlayerInputDiagnostics.Format(lastUpdatePositionAfter)};yaw={Angles.ToDegrees(camera.Look.YawRadians):F2};pitch={Angles.ToDegrees(camera.Look.PitchRadians):F2};grounded={motion.Grounded};stance={motion.Stance};")
             + $"{camera.Readout()};cameraPosition={PlayerInputDiagnostics.Format(EyePosition())};step=[{stepReadout}];lastMovement=[{diagnostics.MovementReadout()}];water=[{water.LastCheck}];footing={Footing};speed={new Vector2(motion.ControlledVelocity.X, motion.ControlledVelocity.Z).Length():F2};climb=[{climb.LastRail?.ToString() ?? "none"}];climbHeld={climbHeld};swim=[state={lastSwimStep.State} current={inWater.LastCurrent.X:F2},{inWater.LastCurrent.Z:F2} exposure={inWater.CurrentExposure:F2}s share={lastSwimStep.CurrentShare:F2} push={lastSwimStep.CurrentApplied.X:F2},{lastSwimStep.CurrentApplied.Z:F2} airwaysSubmerged={lastSwimStep.AirwaysSubmerged}];aboard={aboard};seated={Carrier?.Seated == true};platform=[{(lastStepReceipt is CharacterStepReceipt last ? string.Create(CultureInfo.InvariantCulture, $"{last.Platform.Present}:{last.Platform.Entity}:{PlayerInputDiagnostics.Format(last.Platform.CarriedDisplacement)}") : "none")}];stamina={Stamina.Current.ToString("F1", CultureInfo.InvariantCulture)}/{Stamina.Maximum};hazards=[{Hazards.Readout()}];recoveries={recoveries};lastRecovery=[{lastRecovery}];landscape=[{landscapeSpace?.Readout ?? "overworld"}];debugRoom=[{debugRoom?.Spec.Id ?? "none"}];digStrength={DigStrength:0.#};bounds=[{(Bound is null ? "none" : string.Create(CultureInfo.InvariantCulture, $"turnBacks={TurnBacks};last={TurnedBack?.Side.ToString() ?? "none"}@{TurnedBack?.Step ?? -1}"))}]";
     }
 
@@ -1484,8 +1574,13 @@ internal sealed partial class PlayerController : IDisposable
         return true;
     }
 
-    internal void ActivateCamera() => camera.Activate();
-    internal float YawRadians => look.YawRadians;
+    internal void ActivateCamera()
+    {
+        camera.Activate();
+        bodyMotion.Cut();
+    }
+
+    internal float YawRadians => camera.Look.YawRadians;
 
     /// <summary>
     /// Keeps the ground streaming in around where the player stands while another view owns the camera
@@ -1530,13 +1625,17 @@ internal sealed partial class PlayerController : IDisposable
         pendingMoveShove = Vector3.Zero;
         takeHoldSeconds = 0d;
         letGoPending = false;
+        closedBoxCount = 0;
+        closedBoxWriteCursor = 0;
+        lastObservedPiecesRevision = Pieces?.Set.Revision ?? -1L;
         if (away is null)
         {
             terrain.SynchronizeAround(playerGlobal.FloorVoxel());
         }
 
         camera.Cut();
-        camera.Publish(EyePosition(), look, cameraSampleTimeSeconds, updateCount);
+        bodyMotion.Cut();
+        PublishCamera();
         ui.PublishPlayer(ToUiFacts());
         PublishRuntimeComponent();
     }
@@ -1557,7 +1656,8 @@ internal sealed partial class PlayerController : IDisposable
         // Clear pre-restart edit notice before MoveHome() publishes so Restart never replays a stale refusal (#11785 R11785-15).
         LastEditNotice = string.Empty;
         EditNoticeSequence = 0;
-        look = StartingLook;
+        camera.Place(StartingLook, resetAim: true);
+        bodyMotion.Cut();
         MoveHome();
     }
 
@@ -1568,6 +1668,7 @@ internal sealed partial class PlayerController : IDisposable
             continuation.Save(Continuation(), CurrentStep);
         }
 
+        terrain.Edited -= OnTerrainEdited;
         debugRoom?.Dispose();
         debugRoom = null;
         landscapeSpace?.Dispose();
@@ -1660,7 +1761,7 @@ internal sealed partial class PlayerController : IDisposable
     /// Runs the character controller for every fixed step the Engine admitted this update. The
     /// controller steps at its own rate, so the accumulator carries any remainder.
     /// </summary>
-    private void StepCharacter(PlayerInputFrame frame, LookReceipt lookReceipt, double elapsedSeconds)
+    private void StepCharacter(PlayerInputFrame frame, Vector3 lookForward, Vector3 lookRight, double elapsedSeconds)
     {
         controllerStepAccumulator += elapsedSeconds;
         lastControllerStepCount = 0U;
@@ -1708,7 +1809,7 @@ internal sealed partial class PlayerController : IDisposable
                         : SampleLiveWater(wasSwimming: inWater.Swimming, leavesWater: false);
                 if (waterFact.Present && !waterFact.OnIce && !waterFact.UnderBed
                     && waterFact.Depth > PlayerSwimming.WadeDepth
-                    && LeavesWater(body, lookReceipt, climbGrip))
+                    && LeavesWater(body, lookForward, climbGrip))
                 {
                     waterFact = waterFact with { LeavesWater = true };
                 }
@@ -1722,8 +1823,8 @@ internal sealed partial class PlayerController : IDisposable
             CharacterMovementRequest climbMovement = default;
             bool climbing = !swimming && seizedDraw is null && !jumpPending
                 && (climbsNaturalRock
-                    ? climb.TryClimbNatural(Session, playerLocal, motion.Stance, lookReceipt.Forward, body.PlanarIntent.Y, climbGrip, out climbMovement)
-                    : climb.TryClimb(Session, playerGlobal, playerLocal, motion.Stance, lookReceipt.Forward, body.PlanarIntent.Y, climbGrip, out climbMovement));
+                    ? climb.TryClimbNatural(Session, playerLocal, motion.Stance, lookForward, body.PlanarIntent.Y, climbGrip, out climbMovement)
+                    : climb.TryClimb(Session, playerGlobal, playerLocal, motion.Stance, lookForward, body.PlanarIntent.Y, climbGrip, out climbMovement));
             bool aside = swimming || climbing || seated || seizedDraw is not null;
 
             // Surface footing (#11275): read under the feet when grounded on land/ice/wet rock, never while stepping aside, climbing, swimming, or aboard.
@@ -1749,7 +1850,7 @@ internal sealed partial class PlayerController : IDisposable
             if (!consumedUpdateImpulse)
             {
                 impulse = (impulsePending
-                    ? (lookReceipt.Right * PlayerConstants.ImpulseSpeed) + (Vector3.UnitY * PlayerConstants.ImpulseLift)
+                    ? (lookRight * PlayerConstants.ImpulseSpeed) + (Vector3.UnitY * PlayerConstants.ImpulseLift)
                     : Vector3.Zero) + pendingCombatImpulse;
                 consumedUpdateImpulse = true;
             }
@@ -1791,6 +1892,10 @@ internal sealed partial class PlayerController : IDisposable
 
             MoveStep moveStep = onFoot.Settle(plan, before, receipt, stepSeconds);
             lastMoveStep = moveStep;
+            ActionCalm calm = ReadActionCalm?.Invoke() ?? new ActionCalm(
+                Aiming: camera.Aiming,
+                Crouched: moveStep.Stance == CharacterStance.Crouched);
+            bodyMotion.Step(in moveStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, stepSeconds, in calm);
             if (!collidersPending)
             {
                 lastSwimStep = inWater.Settle(swimPlan, receipt, moveStep.Body);
@@ -1838,9 +1943,16 @@ internal sealed partial class PlayerController : IDisposable
 
             // Healthy step tracking in place coordinates: zero allocations and zero Engine queries.
             bool collidersReady = !collidersPending;
-            Spot healthySpot = new(currentPlace, WorldFeetPosition, look.YawRadians);
+            Spot healthySpot = new(currentPlace, WorldFeetPosition, camera.Look.YawRadians);
             BodySize healthyBody = new(controllerConfig.Shape.Radius, PlayerBody.Height(motion.Stance));
             recovery.NoteHealthy(in healthySpot, healthyBody, motion.Stance, motion.Grounded, collidersReady);
+            if (Pieces is { } livePieces)
+                lastObservedPiecesRevision = livePieces.Set.Revision;
+            if (closedBoxCount > 0 && motion.Grounded && !PlayerOverlapsAnyClosedBox())
+            {
+                closedBoxCount = 0;
+                closedBoxWriteCursor = 0;
+            }
 
             controllerStepAccumulator -= PlayerConstants.ControllerStepSeconds;
         }
@@ -1923,12 +2035,14 @@ internal sealed partial class PlayerController : IDisposable
                     (float)(sceneFeet.X + (double)origin.CellX),
                     (float)(sceneFeet.Y + (double)origin.CellY),
                     (float)(sceneFeet.Z + (double)origin.CellZ)),
-                look.YawRadians)
-            : new Spot(currentPlace, sceneFeet, look.YawRadians);
+                camera.Look.YawRadians)
+            : new Spot(currentPlace, sceneFeet, camera.Look.YawRadians);
 
         Spot current = ToSpot(currentFeetScene);
         bool collidersPending = away is null && !terrain.IsResident(playerGlobal.FloorVoxel());
         ulong groundRevision = ComputeRecoveryGroundRevision();
+        NoteRecentlyPlacedPieceVolumes();
+        int sceneClosedCount = ProjectClosedVolumesToScene(origin);
 
         RecoveryResult result = recovery.Recover(
             ground,
@@ -1942,7 +2056,8 @@ internal sealed partial class PlayerController : IDisposable
             collidersPending,
             refusal,
             elapsedSeconds,
-            groundRevision);
+            groundRevision,
+            sceneClosedCount > 0 ? closedSceneBuffer.AsMemory(0, sceneClosedCount) : ReadOnlyMemory<ClosedVolume>.Empty);
 
         lastRecoveryResult = result;
         if (result.Moved && result.Spot is Spot recovered)
@@ -1960,6 +2075,7 @@ internal sealed partial class PlayerController : IDisposable
                 ? PlayerWorldPosition.FromLocal(origin, playerLocal)
                 : PlayerWorldPosition.FromWorld(playerLocal);
             camera.Cut();
+            bodyMotion.Cut();
             lastRecovery = $"moved clear ({result.Report.Source}) from {PlayerInputDiagnostics.Format(currentFeetScene)} to {PlayerInputDiagnostics.Format(recoveredFeetScene)}: {result.Report.Reason}";
             return;
         }
@@ -1969,6 +2085,144 @@ internal sealed partial class PlayerController : IDisposable
         {
             PublishNotice(result.Report.Reason);
         }
+    }
+
+    /// <summary>Records an axis-aligned world-space volume of terrain or built geometry that just closed over the player (#13264).</summary>
+    internal void NoteClosedWorldVolume(Vector3 minWorld, Vector3 maxWorld)
+    {
+        Vector3 lo = Vector3.Min(minWorld, maxWorld);
+        Vector3 hi = Vector3.Max(minWorld, maxWorld);
+        for (int i = 0; i < closedBoxCount; i++)
+        {
+            ClosedWorldBox existing = closedWorldBoxes[i];
+            if (existing.MinWorld == lo && existing.MaxWorld == hi)
+                return;
+        }
+
+        if (closedBoxCount < ClosedVolumeCapacity)
+        {
+            closedWorldBoxes[closedBoxCount++] = new ClosedWorldBox(lo, hi);
+        }
+        else
+        {
+            closedWorldBoxes[closedBoxWriteCursor] = new ClosedWorldBox(lo, hi);
+            closedBoxWriteCursor = (closedBoxWriteCursor + 1) % ClosedVolumeCapacity;
+        }
+    }
+
+    /// <summary>Records an axis-aligned scene-space volume that just closed over the player (e.g. inside a separate space, #13264).</summary>
+    internal void NoteClosedSceneVolume(Vector3 minScene, Vector3 maxScene)
+    {
+        if (away is not null)
+        {
+            NoteClosedWorldVolume(minScene, maxScene);
+            return;
+        }
+
+        WorldOriginReadout origin = engine.WorldOrigin.Read(new WorldOriginReadRequest(Session));
+        Vector3 shift = new(origin.CellX, origin.CellY, origin.CellZ);
+        NoteClosedWorldVolume(minScene + shift, maxScene + shift);
+    }
+
+    private void OnTerrainEdited(IReadOnlyList<TerrainVoxelEdit> committed)
+    {
+        if (away is not null || committed.Count == 0) return;
+        Vector3 playerWorld = WorldPosition;
+        float maxDistSq = ClosedVolumeTrackRadiusMetres * ClosedVolumeTrackRadiusMetres;
+        for (int i = 0; i < committed.Count; i++)
+        {
+            TerrainVoxelEdit edit = committed[i];
+            Vector3 lo = new(edit.Address.X, edit.Address.Y, edit.Address.Z);
+            Vector3 hi = new(edit.Address.X + 1f, edit.Address.Y + 1f, edit.Address.Z + 1f);
+            bool solid = BlockRegistry.TryGetBySlot(edit.Material, out BlockDefinition block) && block.Collidable;
+            if (!solid)
+            {
+                RemoveClosedWorldBox(lo, hi);
+                continue;
+            }
+
+            Vector3 centre = (lo + hi) * 0.5f;
+            if (Vector3.DistanceSquared(centre, playerWorld) <= maxDistSq)
+            {
+                NoteClosedWorldVolume(lo, hi);
+            }
+        }
+    }
+
+    private void RemoveClosedWorldBox(Vector3 lo, Vector3 hi)
+    {
+        for (int i = 0; i < closedBoxCount; i++)
+        {
+            if (closedWorldBoxes[i].MinWorld == lo && closedWorldBoxes[i].MaxWorld == hi)
+            {
+                closedWorldBoxes[i] = closedWorldBoxes[--closedBoxCount];
+                return;
+            }
+        }
+    }
+
+    private void NoteRecentlyPlacedPieceVolumes()
+    {
+        if (away is not null || Pieces is not { } built) return;
+        long rev = built.Set.Revision;
+        if (rev == lastObservedPiecesRevision) return;
+        lastObservedPiecesRevision = rev;
+
+        Vector3 playerWorld = WorldPosition;
+        float halfHeight = PlayerBody.Height(motion.Stance) * 0.5f;
+        float radius = controllerConfig.Shape.Radius;
+        Vector3 bodyMin = new(playerWorld.X - radius - 0.5f, playerWorld.Y - halfHeight - 0.5f, playerWorld.Z - radius - 0.5f);
+        Vector3 bodyMax = new(playerWorld.X + radius + 0.5f, playerWorld.Y + halfHeight + 0.5f, playerWorld.Z + radius + 0.5f);
+
+        IReadOnlyList<Building.PlacedPiece> all = built.Set.Pieces;
+        for (int i = 0; i < all.Count; i++)
+        {
+            Building.PlacedPiece piece = all[i];
+            if (Vector3.DistanceSquared(piece.Anchor, playerWorld) > 36f) continue;
+            foreach ((Vector3 centre, Vector3 half) in Building.PieceGeometry.Bounds(piece))
+            {
+                Vector3 lo = centre - half;
+                Vector3 hi = centre + half;
+                if (hi.X >= bodyMin.X && lo.X <= bodyMax.X
+                    && hi.Y >= bodyMin.Y && lo.Y <= bodyMax.Y
+                    && hi.Z >= bodyMin.Z && lo.Z <= bodyMax.Z)
+                {
+                    NoteClosedWorldVolume(lo, hi);
+                }
+            }
+        }
+    }
+
+    private int ProjectClosedVolumesToScene(in WorldOriginReadout origin)
+    {
+        if (closedBoxCount == 0) return 0;
+        Vector3 shift = away is null ? new Vector3(origin.CellX, origin.CellY, origin.CellZ) : Vector3.Zero;
+        for (int i = 0; i < closedBoxCount; i++)
+        {
+            ClosedWorldBox box = closedWorldBoxes[i];
+            closedSceneBuffer[i] = new ClosedVolume(box.MinWorld - shift, box.MaxWorld - shift);
+        }
+        return closedBoxCount;
+    }
+
+    private bool PlayerOverlapsAnyClosedBox()
+    {
+        Vector3 playerWorld = WorldPosition;
+        float halfHeight = PlayerBody.Height(motion.Stance) * 0.5f;
+        float radius = controllerConfig.Shape.Radius + 0.05f;
+        Vector3 bodyMin = new(playerWorld.X - radius, playerWorld.Y - halfHeight, playerWorld.Z - radius);
+        Vector3 bodyMax = new(playerWorld.X + radius, playerWorld.Y + halfHeight, playerWorld.Z + radius);
+        for (int i = 0; i < closedBoxCount; i++)
+        {
+            ClosedWorldBox box = closedWorldBoxes[i];
+            if (box.MaxWorld.X >= bodyMin.X && box.MinWorld.X <= bodyMax.X
+                && box.MaxWorld.Y >= bodyMin.Y && box.MinWorld.Y <= bodyMax.Y
+                && box.MaxWorld.Z >= bodyMin.Z && box.MinWorld.Z <= bodyMax.Z)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ulong ComputeRecoveryGroundRevision()
@@ -1995,13 +2249,13 @@ internal sealed partial class PlayerController : IDisposable
     /// rule). The swim holds a body at the surface and never steps or takes hold, so a rim level with the water, or a little
     /// above it, held a swimmer in for good.
     /// </summary>
-    private bool LeavesWater(PlayerInputFrame frame, LookReceipt lookReceipt, ClimbGrip grip)
+    private bool LeavesWater(PlayerInputFrame frame, Vector3 lookForward, ClimbGrip grip)
     {
-        if (frame.PlanarIntent.Y > 0f && climb.StepsOut(Session, playerGlobal, motion.Stance, lookReceipt.Forward)) return true;
+        if (frame.PlanarIntent.Y > 0f && climb.StepsOut(Session, playerGlobal, motion.Stance, lookForward)) return true;
         if (jumpPending || grip == ClimbGrip.None) return false;
         return climbsNaturalRock
-            ? climb.TryClimbNatural(Session, playerLocal, motion.Stance, lookReceipt.Forward, frame.PlanarIntent.Y, grip, out _)
-            : climb.TryClimb(Session, playerGlobal, playerLocal, motion.Stance, lookReceipt.Forward, frame.PlanarIntent.Y, grip, out _);
+            ? climb.TryClimbNatural(Session, playerLocal, motion.Stance, lookForward, frame.PlanarIntent.Y, grip, out _)
+            : climb.TryClimb(Session, playerGlobal, playerLocal, motion.Stance, lookForward, frame.PlanarIntent.Y, grip, out _);
     }
 
     /// <summary>
@@ -2020,11 +2274,12 @@ internal sealed partial class PlayerController : IDisposable
         float stepSeconds,
         ulong sequence)
     {
+        float yaw = camera.Look.YawRadians;
         if (swimming)
         {
             return new CharacterControllerCommand(
                 swimPlan.Movement,
-                plan.Wish, look.YawRadians, jumpPending, body.JumpHeld,
+                plan.Wish, yaw, jumpPending, body.JumpHeld,
                 plan.CrouchRequested, swimPlan.Carries,
                 plan.ExternalImpulse, stepSeconds, sequence);
         }
@@ -2033,18 +2288,18 @@ internal sealed partial class PlayerController : IDisposable
         if (seizedDraw is Vector3 drawn)
         {
             return new CharacterControllerCommand(
-                Vector2.Zero, look.YawRadians, false, false, plan.CrouchRequested, drawn, Vector3.Zero, stepSeconds, sequence);
+                Vector2.Zero, yaw, false, false, plan.CrouchRequested, drawn, Vector3.Zero, stepSeconds, sequence);
         }
 
         if (climbing)
         {
             return new CharacterControllerCommand(
-                climbMovement, plan.Wish, look.YawRadians, jumpPending, body.JumpHeld,
+                climbMovement, plan.Wish, yaw, jumpPending, body.JumpHeld,
                 plan.CrouchRequested, Vector3.Zero, plan.ExternalImpulse, stepSeconds, sequence);
         }
 
         return new CharacterControllerCommand(
-            plan.Wish, look.YawRadians, jumpPending, body.JumpHeld, plan.CrouchRequested,
+            plan.Wish, yaw, jumpPending, body.JumpHeld, plan.CrouchRequested,
             plan.ExternalVelocity, plan.ExternalImpulse, stepSeconds, sequence);
     }
 
@@ -2102,7 +2357,7 @@ internal sealed partial class PlayerController : IDisposable
         Spot savedSound = saveSound ? recState.LastSound!.Value : default;
         return new PlayerContinuation(
             at.WorldX, feetY, at.WorldZ,
-            look.YawRadians, look.PitchRadians,
+            camera.Look.YawRadians, camera.Look.PitchRadians,
             vitals.Health, vitals.Defeats, Progress.Experience, Progress.ItemsCollected,
             footState.Stance,
             footState.Stance == CharacterStance.Crouched && footState.StandWaits,
@@ -2124,7 +2379,7 @@ internal sealed partial class PlayerController : IDisposable
     /// at home at full health, as a respawn would have brought them; otherwise they stand where
     /// they were (in their saved stance and water state), if their body still fits there.
     /// </summary>
-    private (OnFootState? Foot, RecoveryState? Recovery, WaterSaveState? Water) Continue(PlayerContinuation saved)
+    private (OnFootState? Foot, RecoveryState? Recovery, WaterSaveState? Water, LookState? Look) Continue(PlayerContinuation saved)
     {
         Progress.Restore(saved.Experience, saved.ItemsCollected);
         if (saved.Health <= 0)
@@ -2132,7 +2387,7 @@ internal sealed partial class PlayerController : IDisposable
             Vitals.Restore(Vitals.MaximumHealth, saved.Defeats);
             relocatedHomeOnContinue = true;
             continuation.Applied = "progress; down, so home at full health";
-            return (null, null, null);
+            return (null, null, null, null);
         }
 
         Vitals.Restore(saved.Health, saved.Defeats);
@@ -2143,11 +2398,11 @@ internal sealed partial class PlayerController : IDisposable
         {
             relocatedHomeOnContinue = true;
             continuation.Applied = "progress and vitals; position blocked, so home";
-            return (null, null, null);
+            return (null, null, null, null);
         }
 
         playerGlobal = placed;
-        look = new LookState((float)saved.YawRadians, (float)saved.PitchRadians);
+        LookState restoredLook = new((float)saved.YawRadians, (float)saved.PitchRadians);
         continuation.Applied = "position, look, stance, water, vitals and progress";
         return (
             saved.ToOnFootState(),
@@ -2156,7 +2411,8 @@ internal sealed partial class PlayerController : IDisposable
                 controllerConfig.Shape.Radius,
                 PlayerConstants.StandingHeight,
                 PlayerConstants.CrouchedHeight),
-            saved.ToWaterSaveState());
+            saved.ToWaterSaveState(),
+            restoredLook);
     }
 
     /// <summary>
@@ -2226,14 +2482,40 @@ internal sealed partial class PlayerController : IDisposable
         return (true, $"steady footing: braced stance (+{Math.Round(gained)} stamina)");
     }
 
-    private Vector3 EyePosition() => playerLocal + (Vector3.UnitY * PlayerBody.EyeOffset(motion.Stance));
+    private Vector3 EyePosition() => camera.EyesFromCentre(playerLocal, CurrentBodySize, motion.Stance);
+
+    private ViewClearance CurrentViewClearance()
+    {
+        float? waterY = null;
+        if (!aboard && float.IsFinite(lastSwimStep.WaterSurfaceY))
+        {
+            waterY = lastSwimStep.WaterSurfaceY;
+        }
+        else if (away is null && !aboard && water.LastSample is Water.WaterSample sample && sample.Wet && !sample.Ice)
+        {
+            waterY = (float)(sample.Top - playerGlobal.WorldY) + playerLocal.Y;
+        }
+        return new ViewClearance(RecoveryBarriers?.Invoke(), waterY);
+    }
+
+    private void PublishCamera(bool worldHeld = false)
+    {
+        camera.Publish(
+            EyePosition(),
+            input.FpsInput,
+            cameraSampleTimeSeconds,
+            updateCount,
+            bodyMotion.ViewOffset,
+            CurrentViewClearance(),
+            worldHeld);
+    }
 
     private PlayerUiFacts ToUiFacts() => new(
         playerGlobal.WorldX,
         playerGlobal.WorldY + PlayerBody.EyeOffset(motion.Stance),
         playerGlobal.WorldZ,
-        Angles.ToDegrees(look.YawRadians),
-        Angles.ToDegrees(look.PitchRadians),
+        Angles.ToDegrees(camera.Look.YawRadians),
+        Angles.ToDegrees(camera.Look.PitchRadians),
         motion.Grounded,
         motion.Stance == CharacterStance.Crouched)
     {
@@ -2326,8 +2608,8 @@ internal sealed partial class PlayerController : IDisposable
             playerGlobal.WorldX,
             playerGlobal.WorldY,
             playerGlobal.WorldZ,
-            Angles.ToDegrees(look.YawRadians),
-            Angles.ToDegrees(look.PitchRadians),
+            Angles.ToDegrees(camera.Look.YawRadians),
+            Angles.ToDegrees(camera.Look.PitchRadians),
             motion.Grounded,
             motion.Stance == CharacterStance.Crouched));
     }

@@ -57,10 +57,7 @@ internal sealed class CombatModule : IProductModule
     private bool isAimingDownSights;
     private WeaponDefinition? activeMeleeOverride;
     private ActiveSwingIntent? activeSwing;
-    private Vector3 lastPlayerFeetWorld;
-    private bool hasLastPlayerFeet;
-    private bool wasPlayerGrounded = true;
-    private float lastVerticalSpeed;
+    private bool cueEmittedThisSwing;
     private double sinceArmorySave;
     private bool aimHeld;
     private bool adsCommandOverride;
@@ -97,11 +94,14 @@ internal sealed class CombatModule : IProductModule
         this.armory = new FirearmArmory(this.fighting.Hands);
         this.fighting.IsStockAttached = this.armory.StockAttachedFor;
         this.fighting.ResolveExtraWeapon = FirearmSpecs.FindMeleeProfile;
+        this.fighting.PlayerGazeEyes = () => this.player.LocalGaze.Eyes;
+        this.fighting.OnBlowCue = cue => this.player.TriggerBlowMotion(in cue);
         this.strike.Fighting = this.fighting;
         this.strike.OnLiveStrikeResult = Struck;
         this.fighting.LiveMelee = this.strike;
         this.creatures.Fighting = this.fighting;
-        heldView = new FirstPersonHeldView(engine, content, this.fighting);
+        heldView = new FirstPersonHeldView(engine, content, this.fighting, this.player.Motion);
+        this.player.ReadActionCalm = ReadActionCalm;
         if (store is not null && saveIdentity is SaveIdentity id)
         {
             armorySaveSlot = new ProductSaveSlot<FirearmArmorySnapshot>(
@@ -269,10 +269,9 @@ internal sealed class CombatModule : IProductModule
             BallisticShot: false,
             DigIntent: false);
         struckThisSwing.Clear();
+        cueEmittedThisSwing = false;
         dugThisSwing = false;
         digDirectionOverride = null;
-        heldView.TriggerRecoil(kind == FirearmMeleeKind.BayonetThrust ? 0.75f : 1.05f);
-        heldView.PushContactImpulse(player.AimForward * 1.4f, player.AimForward, loose: false);
         cues.Raise(Cue.Swing);
         SetNotice(profile.Name);
         return profile.Name;
@@ -594,22 +593,6 @@ internal sealed class CombatModule : IProductModule
         isAimingDownSights = wantsAds && WeaponReady && WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id);
         heldView.SetAimingDownSights(wantsAds && WeaponReady);
 
-        // Feed post-collision player displacement and landing impact into critically damped grip inertia (#12145).
-        Vector3 feetNow = player.WorldFeetPosition;
-        if (hasLastPlayerFeet && dt > 1e-5f)
-        {
-            Vector3 disp = feetNow - lastPlayerFeetWorld;
-            float landingSpeed = !wasPlayerGrounded && player.Grounded ? MathF.Max(0f, -lastVerticalSpeed) : 0f;
-            if (disp.LengthSquared() < 4f) // ignore teleports
-            {
-                heldView.PushMotionImpulse(landingSpeed, disp, player.AimForward);
-            }
-        }
-        lastPlayerFeetWorld = feetNow;
-        hasLastPlayerFeet = true;
-        wasPlayerGrounded = player.Grounded;
-        lastVerticalSpeed = player.Velocity.Y;
-
         // Pickaxe digging repeats swing-by-swing while primary is held (PlayerKey.While, #12724/#12727).
         if (holdDigging && !HasPickaxeInHand)
             holdDigging = false;
@@ -721,6 +704,7 @@ internal sealed class CombatModule : IProductModule
             if (fighting.HitAnyThisSwing || fighting.IsThrowing)
             {
                 dugThisSwing = true;
+                cueEmittedThisSwing = true;
             }
             else if (digIntent && !dugThisSwing)
             {
@@ -730,7 +714,20 @@ internal sealed class CombatModule : IProductModule
                 if (digResult is TerrainWorldEditApplied)
                 {
                     cues.Raise(Cue.Break);
+                    EmitSwingBlowCue(BlowOutcome.HitLoose, swingWeapon, -Vector3.UnitZ, 0.95f);
                 }
+                else if (digResult is TerrainWorldEditRejected { Rejection.Reason: TerrainEditRejectionReason.Unyielding or TerrainEditRejectionReason.TooHard })
+                {
+                    EmitSwingBlowCue(BlowOutcome.HitSolid, swingWeapon, -Vector3.UnitZ, 1.15f);
+                }
+            }
+
+            if (!cueEmittedThisSwing && !ballisticShot && !fighting.IsThrowing && !WeaponCatalog.IsFirearm(swingWeapon.Id))
+            {
+                if (HitsSolidAhead(swingWeapon.ReachMetres))
+                    EmitSwingBlowCue(BlowOutcome.HitSolid, swingWeapon, -Vector3.UnitZ, 1.0f);
+                else
+                    EmitSwingBlowCue(BlowOutcome.SwingAir, swingWeapon, new Vector3(-1f, -0.15f, -0.4f), 0.85f);
             }
         }
 
@@ -740,6 +737,7 @@ internal sealed class CombatModule : IProductModule
                 struckThisSwing.Clear();
             activeSwing = null;
             activeMeleeOverride = null;
+            cueEmittedThisSwing = false;
             dugThisSwing = false;
             digDirectionOverride = null;
         }
@@ -772,6 +770,7 @@ internal sealed class CombatModule : IProductModule
         {
             PowderSmoke?.FirePlayerWeapon(fighting.ShownWeapon.Id, isAimingDownSights);
             NotifyFirearmDischarged(fighting.ShownWeapon.Id);
+            EmitFirearmBlowCue(fighting.ShownWeapon);
         }
         StrikeResult result = strike.Swing(fighting.ShownWeapon, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
         Struck(result);
@@ -806,7 +805,12 @@ internal sealed class CombatModule : IProductModule
             totalHits += result.Hits;
             totalKills += result.Kills;
             fighting.Landed();
-            heldView.TriggerRecoil(result.Kills > 0 ? 1.35f : 0.95f);
+            WeaponDefinition swingWeapon = activeSwing?.Weapon ?? activeMeleeOverride ?? fighting.ActiveSwingWeapon;
+            if (!WeaponCatalog.IsFirearm(swingWeapon.Id) || activeMeleeOverride is not null)
+            {
+                float weight = swingWeapon.KnockbackMetres >= WanderingFighting.HeavyPushThresholdMetres ? 1.25f : 0.95f;
+                EmitSwingBlowCue(BlowOutcome.HitFlesh, swingWeapon, new Vector3(-0.7f, -0.1f, -0.7f), weight, killing: result.Kills > 0);
+            }
         }
         else if (result.Missed == 0 || fighting.HitAnyThisSwing)
         {
@@ -824,7 +828,7 @@ internal sealed class CombatModule : IProductModule
         activeMeleeOverride = null;
         armory.PauseReload();
         struckThisSwing.Clear();
-        hasLastPlayerFeet = false;
+        cueEmittedThisSwing = false;
         aimHeld = false;
         adsCommandOverride = false;
         isAimingDownSights = false;
@@ -1149,6 +1153,7 @@ internal sealed class CombatModule : IProductModule
             heldView.PlayWeaponClip(shotClip, loop: false);
             PowderSmoke?.FirePlayerWeapon(weapon.Id, isAimingDownSights);
             NotifyFirearmDischarged(weapon.Id);
+            EmitFirearmBlowCue(weapon);
             if (Ballistics is not null && FirearmSpecs.TryGet(weapon.Id, out FirearmSpec firearmSpec))
             {
                 Ballistics.QueuePlayerShot(firearmSpec, weapon, isAimingDownSights);
@@ -1162,10 +1167,50 @@ internal sealed class CombatModule : IProductModule
             BallisticShot: ballisticShot,
             DigIntent: digIntent);
         struckThisSwing.Clear();
+        cueEmittedThisSwing = isFirearm;
         dugThisSwing = false;
         digDirectionOverride = digIntent ? digDirection : null;
         cues.Raise(Cue.Swing);
         return true;
+    }
+
+    private ActionCalm ReadActionCalm() => ActionCalm.From(
+        fighting.Hands,
+        fighting.PlayerDoing,
+        aiming: heldView.AimView.Amount,
+        usingThing: IsHandBusy?.Invoke() == true || armory.IsReloading,
+        crouched: player.Crouched);
+
+    private void EmitFirearmBlowCue(WeaponDefinition weapon)
+    {
+        RustyWorlds.Actors.Hands hand = WeaponCatalog.ActionHandsFor(weapon.Id, armory.StockAttachedFor(weapon.Id));
+        float weight = hand == RustyWorlds.Actors.Hands.Both ? 1.15f : 0.85f;
+        player.TriggerBlowMotion(new BlowCue(BlowOutcome.Fired, hand, -Vector3.UnitZ, Weight: weight));
+    }
+
+    private void EmitSwingBlowCue(BlowOutcome outcome, WeaponDefinition weapon, Vector3 localDir, float weight, bool killing = false)
+    {
+        cueEmittedThisSwing = true;
+        RustyWorlds.Actors.Hands hand = WeaponCatalog.ActionHandsFor(weapon.Id, armory.StockAttachedFor(weapon.Id));
+        if (hand == RustyWorlds.Actors.Hands.None) hand = RustyWorlds.Actors.Hands.Right;
+        player.TriggerBlowMotion(new BlowCue(outcome, hand, localDir, Weight: weight, Killing: killing));
+    }
+
+    private bool HitsSolidAhead(float reachMetres)
+    {
+        Vector3 dir = player.AimForward;
+        if (dir.LengthSquared() <= 1e-6f || reachMetres <= 0.1f) return false;
+        ReadOnlyMemory<SpatialEntityCollider> doors = ExtraWallColliders?.Invoke(player.Session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
+        SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            player.Session,
+            player.LocalEyePosition,
+            Vector3.Normalize(dir),
+            reachMetres,
+            new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            doors));
+        return hit.Present;
     }
 
     private void NotifyFirearmDischarged(string weaponId)

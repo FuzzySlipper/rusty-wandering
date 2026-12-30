@@ -370,6 +370,12 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     /// <summary>Optional extra weapon-profile resolver (e.g. firearm bayonet/buttstock/pistol-whip profiles) for <see cref="Strikes.Restore"/> (#13157, #13182).</summary>
     internal Func<string, WeaponDefinition?>? ResolveExtraWeapon { get; set; }
 
+    /// <summary>Optional authoritative first-person player gaze eye origin in scene coordinates for <see cref="IStrikeRules.OriginOf"/> (#13264).</summary>
+    internal Func<Vector3?>? PlayerGazeEyes { get; set; }
+
+    /// <summary>Optional sink for purely visual combat feedback cues forwarded to shared <see cref="BodyMotion.Trigger"/> (#13264).</summary>
+    internal Action<BlowCue>? OnBlowCue { get; set; }
+
     /// <summary>True when the active swing was started via <see cref="Strikes.Begin"/> and is owned/resolved by <see cref="Strikes"/>.</summary>
     internal bool StrikesOwnsActiveSwing => strikesOwnsActiveSwing;
 
@@ -2001,6 +2007,23 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             ? (rolled.Critical ? $"critical {finalDamage}" : $"hit {finalDamage}")
             : (!string.IsNullOrEmpty(guardWhy) ? guardWhy : (string.IsNullOrEmpty(impact.Why) ? "missed" : impact.Why));
 
+        if (OnBlowCue is not null && (parried || guarded || landed))
+        {
+            Vector3 localDir = ToCameraLocalDirection(way, req.PlayerForward);
+            if (parried)
+            {
+                OnBlowCue(new BlowCue(BlowOutcome.Parried, RustyWorlds.Actors.Hands.Right, localDir, Weight: req.Heavy ? 1.3f : 1.0f));
+            }
+            else if (guarded)
+            {
+                OnBlowCue(new BlowCue(BlowOutcome.Blocked, RustyWorlds.Actors.Hands.Right, localDir, Weight: guardBroke ? 1.5f : (req.Heavy ? 1.25f : 0.95f)));
+            }
+            else
+            {
+                OnBlowCue(new BlowCue(BlowOutcome.Hurt, RustyWorlds.Actors.Hands.None, localDir, Weight: req.Heavy || rolled.Critical ? 1.35f : 1.0f));
+            }
+        }
+
         RecordLogEntry(
             by: req.StrikerName,
             with: "bite",
@@ -2461,6 +2484,9 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         || (who == playerId && activeSwingTarget is ActorId forcedTarget && met != forcedTarget)
         || (LiveMelee?.ShouldSpare(who, met, activeSwingWeapon, activeSwingAim, struckActorsThisSwing) ?? false);
 
+    public Vector3? OriginOf(ActorId who, Attack attack, in Standing own) =>
+        who == playerId ? PlayerGazeEyes?.Invoke() : null;
+
     public ReelValues ReelsOf(ActorId who, Actor actor) =>
         who == playerId
             ? PlayerReels
@@ -2475,8 +2501,23 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     public void Struck(ActorId who, Attack attack, Breakable thing)
     {
         hitAnyThisSwing = true;
+        if (who == playerId && OnBlowCue is not null)
+        {
+            Hands cueHand = attack.Hands == RustyWorlds.Actors.Hands.None ? RustyWorlds.Actors.Hands.Right : attack.Hands;
+            OnBlowCue(new BlowCue(BlowOutcome.HitLoose, cueHand, -Vector3.UnitZ, Weight: 0.85f));
+        }
         if (LiveBlastsSink?.TryStrikeBreakable(who, thing) == true) return;
         LiveMelee?.OnBreakableStruck(who, ResolveWeaponForDeed(attack.Name), thing);
+    }
+
+    private static Vector3 ToCameraLocalDirection(Vector3 worldDirection, Vector3 playerForward)
+    {
+        Vector3 dir = worldDirection.LengthSquared() > 1e-6f ? Vector3.Normalize(worldDirection) : Vector3.UnitZ;
+        Vector3 forward = playerForward.LengthSquared() > 1e-6f ? Vector3.Normalize(playerForward) : -Vector3.UnitZ;
+        Vector3 rawRight = Vector3.Cross(forward, Vector3.UnitY);
+        Vector3 right = rawRight.LengthSquared() > 1e-6f ? Vector3.Normalize(rawRight) : Vector3.UnitX;
+        Vector3 up = Vector3.Cross(right, forward);
+        return new Vector3(Vector3.Dot(dir, right), Vector3.Dot(dir, up), -Vector3.Dot(dir, forward));
     }
 
     public PressureValues? PressureOn(ActorId who, Actor actor) => null;

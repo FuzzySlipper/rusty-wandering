@@ -87,8 +87,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const float OffHandYieldDropMetres = 0.42f;
     private const float OffHandYieldPitchDegrees = -36f;
     private const float RegripRollDegrees = 7.5f;
-    private const float RecoilDurationSeconds = 0.16f;
-    private const float LandingDurationSeconds = 0.22f;
     private const string MeleeEquipClipName = "FPS_Melee_Equip";
     private const string FirearmEquipClipName = "FPS_Firearm_Equip";
 
@@ -435,23 +433,18 @@ internal sealed class FirstPersonHeldView : IDisposable
     private bool disposed;
 
     private float pendingLeadSeconds;
-    private float swayPhase;
-    private Vector3 swayMove;
-    private Vector3 swayTurn;
     private float cameraMotionScale = 1f;
 
-    /// <summary>Player's Engine Camera Motion option scale [0..1] damping first-person walk/sprint sway (#12646).</summary>
+    /// <summary>Player's Engine Camera Motion option scale [0..1] damping first-person hand motion (#12646, #13264).</summary>
     internal float CameraMotionScale
     {
         get => cameraMotionScale;
         set => cameraMotionScale = Math.Clamp(value, 0f, 1f);
     }
 
-    private float recoilElapsed = RecoilDurationSeconds;
-    private float recoilStrength;
-    private bool wasGrounded = true;
-    private float landingElapsed = LandingDurationSeconds;
-    private readonly HandResponse handResponse = new();
+    /// <summary>Shared <see cref="BodyMotion"/> supplying gait sway, landing dip, idle breath, and per-hand blow jolts (#13264).</summary>
+    internal BodyMotion? Motion { get; set; }
+
     private bool armoryReloadDriven;
     private float armoryReloadProgress;
     private bool manualWeaponClipOverride;
@@ -490,12 +483,24 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private (Vector3 Grip, Quaternion Look)? ridden;
 
-    internal FirstPersonHeldView(IEngineContext engine, ProductContent content, WanderingFighting fighting)
+    internal FirstPersonHeldView(IEngineContext engine, ProductContent content, WanderingFighting fighting, BodyMotion? motion = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.content = content ?? throw new ArgumentNullException(nameof(content));
         this.fighting = fighting ?? throw new ArgumentNullException(nameof(fighting));
+        Motion = motion;
     }
+
+    /// <summary>Effective right-hand <see cref="HandOffset"/> applied to the main-hand arms and weapon after Engine <see cref="CameraMotionScale"/>.</summary>
+    internal HandOffset AppliedRightOffset => ScaleOffset(Motion?.RightHand ?? HandOffset.None, cameraMotionScale);
+
+    /// <summary>Effective left-hand <see cref="HandOffset"/> applied to an independent off-hand utility after Engine <see cref="CameraMotionScale"/>.</summary>
+    internal HandOffset AppliedLeftOffset => ScaleOffset(Motion?.LeftHand ?? HandOffset.None, cameraMotionScale);
+
+    private static HandOffset ScaleOffset(HandOffset offset, float scale) =>
+        scale <= 0f || offset == HandOffset.None
+            ? HandOffset.None
+            : new HandOffset(offset.Position * scale, offset.Rotation * scale);
 
     internal void Start()
     {
@@ -631,14 +636,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         return true;
     }
 
-    /// <summary>Feeds post-collision player body displacement and landing speed into the critically damped grip inertia spring (#12145).</summary>
-    internal void PushMotionImpulse(float landingSpeed, Vector3 displacement, Vector3 forward) =>
-        handResponse.Impulse(landingSpeed, displacement, forward);
-
-    /// <summary>Feeds a melee/shot contact impulse into the grip inertia spring (#12145).</summary>
-    internal void PushContactImpulse(Vector3 impulse, Vector3 forward, bool loose) =>
-        handResponse.Contact(impulse, forward, loose);
-
     /// <summary>
     /// Synchronizes first-person arm and mechanical firearm clip playback with <see cref="FirearmArmory"/>'s
     /// resumable reload timeline and spent-hammer resting pose (#12145).
@@ -703,12 +700,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
     }
 
-    internal void TriggerRecoil(float strength = 1.0f)
-    {
-        recoilElapsed = 0f;
-        recoilStrength = Math.Clamp(strength, 0.3f, 1.8f);
-    }
-
     internal void MarkUnpublished() => armsPublished = false;
 
     internal void Step(float deltaSeconds, float horizontalSpeed, bool grounded, bool swinging)
@@ -716,27 +707,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (disposed || deltaSeconds <= 0f) return;
 
         pendingLeadSeconds += deltaSeconds;
-
-        // Subtle walk/sprint figure-8 sway + stride pitch, damped down during an active weapon swing or iron-sight ADS;
-        // standing still settles into a dead-calm neutral rest pose with zero idle bob or jitter.
-        float speedShare = grounded && horizontalSpeed > 0.25f ? Math.Clamp(horizontalSpeed / 5.5f, 0f, 1.35f) : 0f;
-        float swayScale = (swinging ? 0.25f : 1f) * (1f - (0.72f * adsBlend)) * cameraMotionScale;
-        swayPhase += deltaSeconds * (speedShare > 0f ? 6.8f + (speedShare * 2.2f) : 0f);
-        float targetX = MathF.Cos(swayPhase) * (0.009f * speedShare) * swayScale;
-        float targetY = MathF.Abs(MathF.Sin(swayPhase)) * (-0.012f * speedShare) * swayScale;
-        float targetZ = (speedShare > 0.85f ? -0.012f * (speedShare - 0.85f) : 0f) * swayScale;
-        float targetPitch = MathF.Sin(swayPhase * 2f) * (1.1f * speedShare) * swayScale;
-        float targetRoll = MathF.Cos(swayPhase) * (1.5f * speedShare) * swayScale;
-        float lerp = Math.Clamp(deltaSeconds * 12f, 0f, 1f);
-        swayMove = Vector3.Lerp(swayMove, new Vector3(targetX, targetY, targetZ), lerp);
-        swayTurn = Vector3.Lerp(swayTurn, new Vector3(targetPitch, 0f, targetRoll), lerp);
-
-        if (!wasGrounded && grounded)
-            landingElapsed = 0f;
-        wasGrounded = grounded;
-        if (landingElapsed < LandingDurationSeconds)
-            landingElapsed = MathF.Min(LandingDurationSeconds, landingElapsed + deltaSeconds);
-        handResponse.Step(deltaSeconds);
 
         HeldSample rightSample = fighting.SampleRight;
         string shownWeaponId = WeaponCatalog.FromHeldRightId(rightSample.Shown);
@@ -775,9 +745,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         adsBlend = adsBlend < adsTarget
             ? MathF.Min(adsTarget, adsBlend + adsStep)
             : MathF.Max(adsTarget, adsBlend - adsStep);
-
-        if (recoilElapsed < RecoilDurationSeconds)
-            recoilElapsed = MathF.Min(RecoilDurationSeconds, recoilElapsed + deltaSeconds);
     }
 
     internal IEnumerable<AppearanceFact> Facts(WanderingFighting fighting, bool visible)
@@ -802,10 +769,11 @@ internal sealed class FirstPersonHeldView : IDisposable
 
             if (leftSample.Visible && leftSample.Shown is string offStowedId && offHandItems.TryGetValue(offStowedId, out var offHandStowed))
             {
+                HandOffset leftMotion = AppliedLeftOffset;
                 Vector3 offDrop = new(0f, -OffHandYieldDropMetres * leftSample.LoweredEased, 0f);
                 Vector3 offPitch = new(OffHandYieldPitchDegrees * leftSample.LoweredEased, 0f, 0f);
-                Vector3 offHandPos = OffHandUtilityGrip + offHandStowed.Offset + offDrop + (swayMove * 0.75f);
-                Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn((swayTurn * 0.6f) + offPitch) * offHandStowed.Turn);
+                Vector3 offHandPos = OffHandUtilityGrip + offHandStowed.Offset + offDrop + leftMotion.Position;
+                Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn(leftMotion.Rotation + offPitch) * offHandStowed.Turn);
                 yield return new AppearanceFact(
                     ProductIds.FirstPersonOffHandObject,
                     false,
@@ -890,11 +858,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (armsPublished)
         {
             arms.Lead(frame with { Clip = FittedClip(arms, shownWeaponId, frame.Clip) }, leadDt);
-            (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
-            (Vector3 landMove, Vector3 landTurn) = SampleLanding();
-            Vector3 inertiaMove = handResponse.CarryOffset(adsSmooth, cameraMotionScale);
-            arms.Carry = ClipCarry + profileCarry + swayMove + inertiaMove + recoilMove + transitionMove + landMove + guardMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + transitionTurn + landTurn + guardTurn);
+            HandOffset rightMotion = AppliedRightOffset;
+            arms.Carry = ClipCarry + profileCarry + rightMotion.Position + transitionMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + rightMotion.Rotation + transitionTurn + guardTurn);
             ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim(shownWeaponId)) : null;
         }
         else
@@ -981,10 +947,11 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         if (leftSample.Visible && leftSample.Shown is string offId && offHandItems.TryGetValue(offId, out var offHand))
         {
+            HandOffset leftMotion = AppliedLeftOffset;
             Vector3 offDrop = new(0f, -OffHandYieldDropMetres * leftSample.LoweredEased, 0f);
             Vector3 offPitch = new(OffHandYieldPitchDegrees * leftSample.LoweredEased, 0f, 0f);
-            Vector3 offHandPos = OffHandUtilityGrip + offHand.Offset + offDrop + (swayMove * 0.75f);
-            Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn((swayTurn * 0.6f) + offPitch) * offHand.Turn);
+            Vector3 offHandPos = OffHandUtilityGrip + offHand.Offset + offDrop + leftMotion.Position;
+            Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn(leftMotion.Rotation + offPitch) * offHand.Turn);
             yield return new AppearanceFact(
                 ProductIds.FirstPersonOffHandObject,
                 false,
@@ -1213,9 +1180,10 @@ internal sealed class FirstPersonHeldView : IDisposable
         Vector3 leftPole = HeldFrames.Mirror(ElbowPole);
         if (leftSample.Visible && leftSample.Shown is string offId && offHandItems.ContainsKey(offId))
         {
+            HandOffset leftMotion = AppliedLeftOffset;
             Vector3 offDrop = new(0f, -OffHandYieldDropMetres * leftSample.LoweredEased, 0f);
             return new HandAim(
-                OffHandUtilityGrip + offDrop + (swayMove * 0.75f),
+                OffHandUtilityGrip + offDrop + leftMotion.Position,
                 Quaternion.Identity,
                 OffHandUtilityHold,
                 0f,
@@ -1240,26 +1208,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         // via asset-studio weaponIk + lockOffHand directly into the baked FPS_* clips in parahuman-traveler.glb,
         // so Reach: 0f + ShapeClip: false lets the baked left arm & finger curl drive cleanly with zero runtime IK drift.
         return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 0f, ShapeClip: false);
-    }
-
-    private (Vector3 Move, Vector3 Turn) SampleLanding()
-    {
-        if (landingElapsed >= LandingDurationSeconds)
-            return (Vector3.Zero, Vector3.Zero);
-        float u = landingElapsed / LandingDurationSeconds;
-        float dip = MathF.Sin(u * MathF.PI) * MathF.Pow(1f - u, 1.4f);
-        return (new Vector3(0f, -0.022f * dip, 0.008f * dip), new Vector3(-3.2f * dip, 0f, 0f));
-    }
-
-    private (Vector3 Move, Vector3 Turn) SampleRecoil()
-    {
-        if (recoilElapsed >= RecoilDurationSeconds)
-            return (Vector3.Zero, Vector3.Zero);
-        float u = recoilElapsed / RecoilDurationSeconds;
-        float wave = MathF.Sin(u * MathF.PI) * MathF.Pow(1f - u, 1.5f) * recoilStrength;
-        // An aimed gun is right in front of the eye and its clip already kicks: a second kick puts its lock in the camera.
-        wave *= 1f - adsBlend;
-        return (new Vector3(0f, 0.015f * wave, 0.045f * wave), new Vector3(9f * wave, -4f * wave, 5f * wave));
     }
 
     private (Vector3 Move, Vector3 Turn) SampleHeldTransition(in HeldSample sample)

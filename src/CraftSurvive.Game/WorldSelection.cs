@@ -12,6 +12,7 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Dungeons;
 using Rusty.Engine;
+using RustyWorlds.Moving;
 
 namespace CraftSurvive.Game;
 
@@ -246,6 +247,7 @@ public sealed partial class CraftSurviveProduct
     private void OpenMap()
     {
         awaitingWeatherReveal = false;
+        player.SetControlFocus(ControlFocus.ExternalView, actions.Unified.Presses, "map");
         player.ClearInput();
         observerCamera.ClearInput();
         sky.Submerged(false);
@@ -282,7 +284,11 @@ public sealed partial class CraftSurviveProduct
             awaitingWeatherReveal = false;
         }
         if (observerCamera.Active) observerCamera.ActivateIfRunning();
-        else player.ActivateCamera();
+        else
+        {
+            player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
+            player.ActivateCamera();
+        }
         PublishAppearanceSnapshot();
         PublishWorld();
     }

@@ -9,13 +9,18 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
+using Rusty.Engine.FirstPerson;
+using Rusty.Engine.Input;
 using Rusty.Engine.Mechanics;
+using Rusty.Engine.Options;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Holding;
 using RustyWorlds.Living;
 using RustyWorlds.Moving;
 using RustyWorlds.Places;
+using RustyWorlds.Playing;
 using RustyWorlds.Time;
 using RustyWorlds.Walking;
 
@@ -1651,6 +1656,340 @@ host.Call(engine =>
 
         reloadedRec.Invalidate();
         Check.That(reloadedRec.LastSound is null && !reloadedRec.Held, "Invalidate clears stale remembered spot and hold on crossings/teleports");
+
+        // 6. ClosedVolume (#13264): wide voxel terrain refill merged seamlessly against a pre-existing voxel wall
+        //    recovers safely out the open side without crossing the pre-existing wall, while holding without ClosedVolume.
+        using (SpatialSession closedSession = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes)))
+        {
+            engine.Voxel.ConfigureMaterialCollision(new VoxelMaterialCollisionRequest(
+                closedSession, new[] { new VoxelMaterialCollision(StoneSlot, true) }));
+            uint[] closedVoxels = new uint[Edge * Edge * Edge];
+            void FillVoxels(int x0, int y0, int z0, int x1, int y1, int z1)
+            {
+                for (int z = z0; z < z1; z++)
+                    for (int y = y0; y < y1; y++)
+                        for (int x = x0; x < x1; x++)
+                            closedVoxels[(z * Edge * Edge) + (y * Edge) + x] = StoneSlot;
+            }
+            // Floor (y < 4), solid ceiling (y in [7, 9]) so upward exit is blocked, pre-existing wall at x in [5, 6),
+            // and a wide 2 m voxel refill at x in [6, 8), y in [4, 7), z in [6, 10) flush with the wall.
+            FillVoxels(0, 0, 0, Edge, 4, Edge);
+            FillVoxels(0, 7, 0, Edge, 9, Edge);
+            FillVoxels(5, 4, 2, 6, 7, 14);
+            FillVoxels(6, 4, 6, 8, 7, 10);
+            engine.Voxel.ApplyResidency(new VoxelResidencyTransaction(closedSession,
+                new[] { new VoxelResidencyOperation(VoxelResidencyOperationKind.Admit, new VoxelChunkIdentity(0, 0, 0), 0U, (uint)closedVoxels.Length) },
+                closedVoxels));
+
+            WalkGround closedGround = new(new Barriers(engine.Spatial, closedSession));
+            Vector3 mergedStuckFeet = new(6.6f, 4f, 8f);
+            Vector3 mergedCentre = PlayerRecovery.ToCapsuleCentre(mergedStuckFeet, height, body.Shape.ContactSkin);
+            CharacterMotion mergedMotion = PlayerBody.AtRest(mergedCentre);
+            EngineCallException? mergedFailure = null;
+            try
+            {
+                engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    closedSession, mergedCentre, mergedMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty,
+                    ReadOnlyMemory<CharacterMeshInstance>.Empty, body,
+                    new CharacterControllerCommand(Vector2.Zero, 0f, false, false, false, Vector3.Zero, Vector3.Zero,
+                        (float)PlayerConstants.ControllerStepSeconds, ++recSeq)));
+            }
+            catch (EngineCallException ex) when (PlayerRecovery.IsPenetration(ex))
+            {
+                mergedFailure = ex;
+            }
+            Check.That(mergedFailure is not null, "stationary body engulfed in wide merged voxel refill triggers unresolved penetration (#13264)");
+
+            Spot mergedSpot = new(PlayerRecovery.OverworldPlace, mergedStuckFeet, 0f);
+            BodyRecovery withoutClosed = PlayerRecovery.Create();
+            RecoveryResult heldMerged = withoutClosed.Recover(
+                closedGround, in mergedSpot, in mergedMotion, standingBody, body.Shape.ContactSkin,
+                static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+                failure: mergedFailure);
+            Check.Equal(RecoveryOutcome.HeldNoCandidate, heldMerged.Outcome,
+                "without ClosedVolume, wide merged voxel refill holds safely instead of crossing a merged wall (#13264)");
+
+            BodyRecovery withClosed = PlayerRecovery.Create();
+            ClosedVolume[] refillVolume = [new ClosedVolume(new(6f, 4f, 6f), new(8f, 7f, 10f))];
+            RecoveryResult freedMerged = withClosed.Recover(
+                closedGround, in mergedSpot, in mergedMotion, standingBody, body.Shape.ContactSkin,
+                static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+                failure: mergedFailure,
+                closedVolumes: refillVolume);
+            Check.Equal(RecoveryOutcome.Recovered, freedMerged.Outcome,
+                $"with ClosedVolume covering only the refill, wide merged refill recovers safely ({freedMerged.Report.Reason})");
+            Check.That(freedMerged.Spot is Spot fms && fms.Feet.X >= 6f,
+                $"ClosedVolume recovery never crosses the pre-existing wall at x < 6 (got {freedMerged.Spot?.Feet})");
+        }
+
+        // 7. RecoveryRules.Places (#13264): ConnectedPlaceRules keeps remembered sound spot valid across connected
+        //    overworld places (land <-> town:* <-> cave:*) while rejecting disconnected separate spaces (room:* / apart:*).
+        LayBoxes([
+            (new(-6f, -1f, -6f), new(6f, 0f, 6f)),
+            Engulfing(Vector3.Zero, 2f),
+        ]);
+        EngineCallException placeFailure = ExpectPenetration(Vector3.Zero, CharacterStance.Standing);
+        CharacterMotion placeMotion = PlayerBody.AtRest(PlayerRecovery.ToCapsuleCentre(Vector3.Zero, height, body.Shape.ContactSkin));
+
+        BodyRecovery connectedRec = PlayerRecovery.Create(places: new PlayerRecovery.ConnectedPlaceRules());
+        Spot rememberedLand = new(PlayerRecovery.OverworldPlace, new(0f, 0f, 0.625f), 0f);
+        connectedRec.NoteHealthy(in rememberedLand, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+        Spot stuckInTown = new("town:port-lee", Vector3.Zero, 0f);
+        RecoveryResult townResult = connectedRec.Recover(
+            recGround, in stuckInTown, in placeMotion, standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot("town:port-lee", v, 0f),
+            failure: placeFailure);
+        Check.Equal(RecoveryOutcome.Recovered, townResult.Outcome, "connected overworld town recovers cleanly");
+        Check.Equal(RecoverySource.Remembered, townResult.Report.Source,
+            "RecoveryRules.Places keeps remembered 'land' spot valid across connected 'town:port-lee' (#13264)");
+
+        BodyRecovery disconnectedRec = PlayerRecovery.Create(places: new PlayerRecovery.ConnectedPlaceRules());
+        disconnectedRec.NoteHealthy(in rememberedLand, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+        Spot stuckInRoom = new("room:combat-lab", Vector3.Zero, 0f);
+        RecoveryResult roomResult = disconnectedRec.Recover(
+            recGround, in stuckInRoom, in placeMotion, standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot("room:combat-lab", v, 0f),
+            failure: placeFailure);
+        Check.Equal(RecoveryOutcome.Recovered, roomResult.Outcome, "separate room recovers locally");
+        Check.That(roomResult.Report.Source != RecoverySource.Remembered,
+            $"RecoveryRules.Places rejects remembered 'land' spot from disconnected separate space (got {roomResult.Report.Source})");
+    });
+
+    Check.Section("FirstPersonView via PlayerCamera: gaze alignment, ADS lenses, ViewClearance, CameraMotion=0, worldHeld, explicit cuts, and zero allocations (#13264)", () =>
+    {
+        using PlayerOptions options = new(engine);
+        options.Use(PlayerOptionPart.FieldOfView, PlayerConstants.CameraFieldOfViewDegrees);
+        options.Use(PlayerOptionPart.CameraMotion);
+        using PlayerInputState inputState = new(engine);
+        using PlayerCamera playerCamera = new(engine);
+        LookState startLook = new(0f, 0f);
+        Vector3 standCentre = new(8.5f, StoneTop + (PlayerConstants.StandingHeight * 0.5f), 8.5f);
+        Vector3 crouchCentre = new(8.5f, StoneTop + (PlayerConstants.CrouchedHeight * 0.5f), 8.5f);
+        BodySize standSize = new(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight);
+        BodySize crouchSize = new(PlayerConstants.CapsuleRadius, PlayerConstants.CrouchedHeight);
+
+        Vector3 standEye = playerCamera.EyesFromCentre(standCentre, standSize, CharacterStance.Standing);
+        Vector3 crouchEye = playerCamera.EyesFromCentre(crouchCentre, crouchSize, CharacterStance.Crouched);
+        Check.That(MathF.Abs(standEye.Y - (StoneTop + PlayerConstants.StandingEyeHeight)) < 1e-4f,
+            $"standing eye height matches {PlayerConstants.StandingEyeHeight} m (got {standEye.Y - StoneTop:F4})");
+        Check.That(MathF.Abs(crouchEye.Y - (StoneTop + PlayerConstants.CrouchedEyeHeight)) < 1e-4f,
+            $"crouched eye height matches {PlayerConstants.CrouchedEyeHeight} m (got {crouchEye.Y - StoneTop:F4})");
+
+        playerCamera.Create(standEye, startLook, inputState.FpsInput, update: 1UL);
+        Check.That(playerCamera.CutPending, "initial camera state starts with CutPending = true");
+
+        // 1. Wandering ADS framing: hip (70/0), rifle ADS (narrowed world, unzoomed hand=70), pistol ADS (narrowed world, hand=45), far plane override.
+        ViewLens hipLens = playerCamera.Lens(inputState.FpsInput);
+        Check.That(Math.Abs(hipLens.WorldFovDegrees - 70d) < 0.05d && hipLens.HandFovDegrees == 0d && hipLens.TurnScale == 1f,
+            $"hip lens is 70 deg world / 0 hand / 1x turn (got {hipLens})");
+
+        playerCamera.AimedViewmodelFovDegrees = 0d;
+        playerCamera.Aiming = 1f;
+        ViewLens rifleAds = playerCamera.Lens(inputState.FpsInput);
+        double expectedAdsWorld = FirstPersonView.Narrowed(70d, PlayerConstants.AimedViewScale);
+        Check.That(Math.Abs(rifleAds.WorldFovDegrees - expectedAdsWorld) < 0.05d,
+            $"rifle ADS narrows world FOV to {expectedAdsWorld:F2} deg (got {rifleAds.WorldFovDegrees:F2})");
+        Check.That(Math.Abs(rifleAds.EffectiveHandFovDegrees - 70d) < 0.05d && MathF.Abs(rifleAds.TurnScale - PlayerConstants.AimedViewScale) < 1e-4f,
+            $"rifle ADS keeps unzoomed 70 deg hand FOV and {PlayerConstants.AimedViewScale} turn scale (got {rifleAds})");
+
+        playerCamera.AimedViewmodelFovDegrees = 45d;
+        ViewLens pistolAds = playerCamera.Lens(inputState.FpsInput);
+        Check.That(Math.Abs(pistolAds.EffectiveHandFovDegrees - 45d) < 0.05d,
+            $"pistol ADS narrows held-item lens to 45 deg (got {pistolAds.EffectiveHandFovDegrees:F2})");
+        ViewFraming pistolFraming = playerCamera.Framing(inputState.FpsInput, 0.55f);
+        Check.That(pistolFraming.HalfHeight < hipLens.Framing(0.55f).HalfHeight,
+            "pistol ADS framing at 0.55 m is strictly narrower than hip framing");
+
+        playerCamera.Aiming = 0f;
+        playerCamera.AimedViewmodelFovDegrees = 0d;
+        playerCamera.FarDistance = 2048d;
+
+        // 2. Explicit cuts vs smooth normal steps (even across large position moves) and Gaze invariance under ViewOffset.
+        ViewOffset bigSway = new(new Vector3(0.03f, -0.025f, 0f), PitchDegrees: 0.2f, YawDegrees: -0.15f, RollDegrees: 1.5f);
+        playerCamera.Publish(standEye, inputState.FpsInput, 0.1d, 2UL, in bigSway);
+        Check.Equal((byte)1, playerCamera.LastSample.Cut, "first Publish consumes initial Cut = 1");
+        Check.Equal(2048d, playerCamera.LastSample.Descriptor.Projection.Far, "FarDistance override reaches CameraSampleRequest");
+        Check.That(Vector3.Distance(playerCamera.GazeAt(standEye).Eyes, standEye) == 0f
+            && playerCamera.GazeAt(standEye).Forward == -Vector3.UnitZ,
+            "authoritative Gaze stays strictly unaffected by visual ViewOffset");
+        Check.That(playerCamera.LastDrawnPose.Position != standEye && Math.Abs(playerCamera.LastRollDegrees) > 0.1d,
+            "drawn pose applies bounded visual offset and roll when CameraMotion > 0");
+
+        playerCamera.Publish(standEye + new Vector3(10f, 0f, 0f), inputState.FpsInput, 0.116d, 3UL, in bigSway);
+        Check.Equal((byte)0, playerCamera.LastSample.Cut, "ordinary Publish emits Cut = 0 without guessing from position jumps");
+
+        // worldHeld: true freezes the previous offset even when a different offset is passed.
+        CameraPose heldBefore = playerCamera.LastDrawnPose;
+        playerCamera.Publish(standEye + new Vector3(10f, 0f, 0f), inputState.FpsInput, 0.132d, 4UL, ViewOffset.None, worldHeld: true);
+        Check.Equal(heldBefore.Position, playerCamera.LastDrawnPose.Position, "worldHeld=true freezes previous visual offset");
+
+        playerCamera.MoveOrigin();
+        playerCamera.Publish(standEye, inputState.FpsInput, 0.148d, 5UL, in bigSway);
+        Check.Equal((byte)1, playerCamera.LastSample.Cut, "MoveOrigin emits explicit Cut = 1");
+        playerCamera.Publish(standEye, inputState.FpsInput, 0.164d, 6UL, in bigSway);
+        Check.Equal((byte)0, playerCamera.LastSample.Cut, "subsequent step returns to Cut = 0");
+
+        // 3. ViewClearance clamps eye offsets against solid walls and water surface!
+        Vector3 nearWallEye = new(8.5f, StoneTop + 0.04f, 8.5f); // 4 cm above stone floor
+        Barriers stoneBarriers = new(engine.Spatial, session);
+        ViewOffset downIntoFloor = new(new Vector3(0f, -0.05f, 0f));
+        playerCamera.Publish(nearWallEye, inputState.FpsInput, 0.180d, 7UL, in downIntoFloor, new ViewClearance(stoneBarriers));
+        Check.That(playerCamera.LastDrawnPose.Position.Y >= nearWallEye.Y - 0.001f,
+            $"ViewClearance prevents eye offset from pushing into solid floor (eye={nearWallEye.Y:F3}, drawn={playerCamera.LastDrawnPose.Position.Y:F3})");
+
+        Vector3 aboveWaterEye = new(8.5f, 12.02f, 8.5f);
+        playerCamera.Publish(aboveWaterEye, inputState.FpsInput, 0.196d, 8UL, in downIntoFloor, new ViewClearance(WaterSurfaceY: 12.00f));
+        Check.That(playerCamera.LastDrawnPose.Position.Y >= 12.00f,
+            $"ViewClearance keeps above-water eye from dipping across water surface (drawnY={playerCamera.LastDrawnPose.Position.Y:F4})");
+
+        Vector3 belowWaterEye = new(8.5f, 11.98f, 8.5f);
+        ViewOffset upThroughWater = new(new Vector3(0f, 0.05f, 0f));
+        playerCamera.Publish(belowWaterEye, inputState.FpsInput, 0.212d, 9UL, in upThroughWater, new ViewClearance(WaterSurfaceY: 12.00f));
+        Check.That(playerCamera.LastDrawnPose.Position.Y <= 12.00f,
+            $"ViewClearance keeps submerged eye from poking above water surface (drawnY={playerCamera.LastDrawnPose.Position.Y:F4})");
+
+        // 4. CameraMotion = 0 is bit-exact with Gaze!
+        Check.That(options.TryChange("cameraMotion", "0", out _), "Engine cameraMotion sets to 0");
+        inputState.Consume([], 1f / 60f); // refresh FpsInput cached options readout
+        playerCamera.Publish(standEye, inputState.FpsInput, 0.228d, 10UL, in bigSway);
+        Check.Equal(standEye, playerCamera.LastDrawnPose.Position, "CameraMotion=0 keeps drawn eye bit-exact with Gaze.Eyes");
+        Check.Equal(0d, playerCamera.LastDrawnPose.PitchDegrees, "CameraMotion=0 keeps drawn pitch bit-exact with Gaze");
+        Check.Equal(0d, playerCamera.LastDrawnPose.YawDegrees, "CameraMotion=0 keeps drawn yaw bit-exact with Gaze");
+        Check.Equal(0d, playerCamera.LastRollDegrees, "CameraMotion=0 produces exact zero roll");
+        Check.Equal(CameraBasisMode.Derived, playerCamera.LastSample.Descriptor.BasisMode, "CameraMotion=0 uses Derived basis");
+        Check.That(options.TryChange("cameraMotion", "100", out _), "restore cameraMotion to 100");
+        inputState.Consume([], 1f / 60f);
+
+        // 5. Steady-state Publish performs zero heap allocations.
+        playerCamera.Publish(standEye, inputState.FpsInput, 0.244d, 11UL, in bigSway);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 60; i++)
+            playerCamera.Publish(standEye, inputState.FpsInput, 0.260d + (i * 0.016d), (ulong)(12 + i), in bigSway);
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        Check.Equal(0L, allocAfter - allocBefore, $"steady-state PlayerCamera.Publish allocates 0 bytes (allocated {allocAfter - allocBefore})");
+    });
+
+    Check.Section("BodyMotion + OnFoot.Settle: deliberate gait, single landing dip, calming, all 8 BlowOutcomes, zero-channel parity, and zero allocations (#13264)", () =>
+    {
+        const float Step = (float)PlayerConstants.ControllerStepSeconds;
+        BodyMotion motion = new(amounts: MotionAmounts.Gentle);
+
+        // 1. Non-deliberate movement (wall block, shove, aside/swim, origin move) contributes 0 gait!
+        MoveStep blocked = new() { Grounded = true, Travelled = 0f, Speed = 0f, Blocked = true, Body = standingBody };
+        MoveStep asideSwim = new() { Grounded = false, SteppedAside = true, Travelled = 0.2f, Speed = 3f, Body = standingBody };
+        for (int i = 0; i < 20; i++)
+        {
+            motion.Step(in blocked, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+            motion.Step(in asideSwim, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        }
+        motion.MoveOrigin();
+        Check.Equal(0f, motion.GaitDistance, "blocked push, stepped-aside swim, and MoveOrigin advance 0 gait distance");
+        Check.Equal(ViewOffset.None, motion.ViewOffset, "zero gait and zero blows produce exact ViewOffset.None");
+
+        // 2. Deliberate grounded travel advances gait and produces bounded eye & hand offsets.
+        MoveStep walkStep = new() { Grounded = true, Travelled = PlayerConstants.GroundSpeed * Step, Speed = PlayerConstants.GroundSpeed, Body = standingBody };
+        for (int i = 0; i < 30; i++)
+            motion.Step(in walkStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        Check.That(motion.GaitDistance > 1.5f, $"deliberate grounded walk advances gaitDistance ({motion.GaitDistance:F2} m)");
+        Check.That(motion.ViewOffset != ViewOffset.None && motion.RightHand != HandOffset.None,
+            "deliberate grounded walk produces non-zero ViewOffset and RightHand sway");
+
+        // 3. ActionCalm calms aiming & crouching; SupportOnItem makes LeftHand == RightHand!
+        float uncalmedRightMag = motion.RightHand.Position.Length();
+        BodyMotion aimedMotion = new(amounts: MotionAmounts.Gentle);
+        ActionCalm aimedCalm = new(Aiming: 1f, SupportOnItem: true, Crouched: true);
+        for (int i = 0; i < 30; i++)
+            aimedMotion.Step(in walkStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in aimedCalm);
+        Check.That(aimedMotion.RightHand.Position.Length() < uncalmedRightMag,
+            $"ActionCalm aiming+crouch calms hand sway ({aimedMotion.RightHand.Position.Length():F5} < {uncalmedRightMag:F5})");
+        Check.Equal(aimedMotion.RightHand, aimedMotion.LeftHand,
+            "SupportOnItem makes supporting LeftHand match RightHand exactly");
+
+        // 4. Real OnFoot.Settle landing produces MoveStep.Landed + LandingSpeed and fires BodyMotion landing dip once!
+        OnFoot landFoot = PlayerMovement.Create(canSprint: static () => true);
+        Vector3 fallStart = new(8.5f, StoneTop + 2.6f, 8.5f);
+        CharacterMotion fallMotion = PlayerBody.AtRest(fallStart);
+        BodyMotion landBodyMotion = new(amounts: MotionAmounts.Gentle);
+        bool sawOnFootLand = false;
+        float observedLandingSpeed = 0f;
+        ulong landSeq = 5000UL;
+        for (int i = 0; i < 90; i++)
+        {
+            MovePlan plan = landFoot.Prepare(body, fallMotion, Vector2.Zero, SurfaceGrip.Normal, Step);
+            CharacterControllerCommand cmd = new(plan.Wish, 0f, false, false, false, plan.ExternalVelocity, plan.ExternalImpulse, Step, ++landSeq);
+            CharacterStepReceipt receipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                session, fallStart, fallMotion, default, ReadOnlyMemory<CharacterObstacle>.Empty,
+                ReadOnlyMemory<CharacterMeshInstance>.Empty, plan.Config, cmd));
+            MoveStep settled = landFoot.Settle(plan, fallMotion, receipt, Step);
+            landBodyMotion.Step(in settled, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+            fallStart = receipt.Transform.Translation;
+            fallMotion = settled.Motion;
+            if (settled.Landed)
+            {
+                sawOnFootLand = true;
+                observedLandingSpeed = settled.LandingSpeed;
+            }
+        }
+        Check.That(sawOnFootLand && observedLandingSpeed > 3f,
+            $"real Engine drop emits MoveStep.Landed with LandingSpeed > 3 m/s (landed={sawOnFootLand}, speed={observedLandingSpeed:F2})");
+        Check.Equal(1L, landBodyMotion.LandingCount, "single drop triggers BodyMotion landing dip exactly once");
+
+        // 5. Independent per-hand cues & all 8 BlowOutcomes (with HitstopScale=0 -> exact 1.0, HitstopScale>0 -> < 1.0).
+        BodyMotion cueMotion = new(amounts: MotionAmounts.Gentle with { IdleBreath = 0f });
+        cueMotion.Trigger(new BlowCue(BlowOutcome.Fired, Hands.Left, -Vector3.UnitZ, Weight: 1f));
+        cueMotion.Step(in blocked, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        Check.That(cueMotion.LeftHand != HandOffset.None && cueMotion.RightHand == HandOffset.None,
+            "independent Left blow moves LeftHand while leaving RightHand untouched");
+
+        BodyMotion solidM = new(amounts: MotionAmounts.Gentle);
+        BodyMotion looseM = new(amounts: MotionAmounts.Gentle);
+        solidM.Trigger(new BlowCue(BlowOutcome.HitSolid, Hands.Right, -Vector3.UnitZ, Weight: 1f));
+        looseM.Trigger(new BlowCue(BlowOutcome.HitLoose, Hands.Right, -Vector3.UnitZ, Weight: 1f));
+        solidM.Step(in blocked, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        looseM.Step(in blocked, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        Check.That(solidM.RightHand.Position.Length() > looseM.RightHand.Position.Length(),
+            "HitSolid rebounds strictly stronger than HitLoose");
+
+        foreach (BlowOutcome outcome in Enum.GetValues<BlowOutcome>())
+        {
+            cueMotion.Trigger(new BlowCue(outcome, Hands.Right, new Vector3(-0.6f, 0f, -0.8f), Weight: 1f, Killing: outcome == BlowOutcome.HitFlesh));
+            cueMotion.Step(in blocked, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        }
+        Check.Equal(1d, cueMotion.HitstopRate, "HitstopScale=0 keeps HitstopRate exact 1.0 even after HitFlesh");
+
+        cueMotion.Amounts = cueMotion.Amounts with { HitstopScale = 0.65f };
+        cueMotion.Trigger(new BlowCue(BlowOutcome.HitFlesh, Hands.Right, -Vector3.UnitZ, Weight: 1.2f, Killing: true));
+        Check.That(cueMotion.HitstopRate < 1d, $"HitstopScale>0 briefly slows HitstopRate ({cueMotion.HitstopRate:F2})");
+        cueMotion.Cut();
+        Check.Equal(1d, cueMotion.HitstopRate, "Cut clears active hitstop cleanly");
+        Check.Equal(ViewOffset.None, cueMotion.ViewOffset, "Cut clears active blow offsets cleanly");
+
+        // 6. MotionAmounts.None is bit-exact zero across walk, land, and blow cues.
+        BodyMotion zeroMotion = new(amounts: MotionAmounts.None);
+        MoveStep landingWalk = walkStep with { Landed = true, LandingSpeed = 8f };
+        zeroMotion.Trigger(new BlowCue(BlowOutcome.HitFlesh, Hands.Both, -Vector3.UnitZ, Weight: 1.5f, Killing: true));
+        for (int i = 0; i < 20; i++)
+            zeroMotion.Step(in landingWalk, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step);
+        Check.Equal(ViewOffset.None, zeroMotion.ViewOffset, "MotionAmounts.None returns exact ViewOffset.None");
+        Check.Equal(HandOffset.None, zeroMotion.RightHand, "MotionAmounts.None returns exact RightHand == HandOffset.None");
+        Check.Equal(HandOffset.None, zeroMotion.LeftHand, "MotionAmounts.None returns exact LeftHand == HandOffset.None");
+        Check.Equal(HeldPose.Rest, zeroMotion.RightHand.ToHeldPose(), "MotionAmounts.None converts to exact HeldPose.Rest");
+        Check.Equal(1d, zeroMotion.HitstopRate, "MotionAmounts.None keeps exact HitstopRate == 1.0");
+
+        // 7. Steady-state BodyMotion.Step allocates zero bytes (matching RustyWorlds BodyMotionTests).
+        ActionCalm calmSample = new(Aiming: 0.25f, RightActing: false, Crouched: false);
+        for (int i = 0; i < 20; i++)
+            motion.Step(in walkStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in calmSample);
+        long mAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            motion.Step(in walkStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in calmSample);
+            _ = motion.ViewOffset;
+        }
+        long mAllocAfter = GC.GetAllocatedBytesForCurrentThread();
+        Check.Equal(0L, mAllocAfter - mAllocBefore,
+            $"steady-state BodyMotion.Step allocates 0 bytes (allocated {mAllocAfter - mAllocBefore})");
     });
 });
 

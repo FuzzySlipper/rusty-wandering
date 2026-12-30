@@ -27,6 +27,8 @@ using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.Towns;
 using RustyWorlds.Developing;
+using RustyWorlds.Holding;
+using RustyWorlds.Moving;
 using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
 
 namespace CraftSurvive.Game;
@@ -53,6 +55,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     /// <summary>True after closing the map while the destination camera drives the Engine weather worker to draw the new map (#12358 R12358-1).</summary>
     private bool awaitingWeatherReveal;
     private double weatherRevealWaitSeconds;
+    /// <summary>Optional UI-owned screen focus owner (e.g. radial or journal overlay) held while that overlay is open (#13264).</summary>
+    private string? explicitScreenFocusOwner;
 
     /// <summary>
     /// Whether the world's owners exist. A fresh store boots before its first world has been
@@ -289,6 +293,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         Modules.Creatures.WalkingCreatureSpace walking = new(terrain, frame, () => !player.InSeparateSpace);
         // Everyone who can be hurt or lost (#12607): who is here, what has happened to them, and what a kill pays.
         actors = new Modules.Actors.GameActors(context.Engine, store, terrain.SaveIdentity, player, walking, () => conditions.Time);
+        player.RecoveryPlaces = actors;
         creatures = new CreatureModule(context.Engine, actors, terrain, player, walking, () => conditions.IsNight, cues);
         wildlife = new Modules.Wildlife.WildlifeModule(context.Engine, context.Content, actors, terrain, player, frame, walking, () => conditions.Time, cues);
         birds = new Modules.Birds.BirdModule(context.Engine, context.Content, terrain, player, frame, () => conditions.Time);
@@ -867,7 +872,60 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             readGoodsSummary: () => worldBuilt ? trade.DeveloperGoodsSummary(townPresence?.Site) : "no world",
             readNoticingSummary: () => worldBuilt && noticing is not null ? noticing.DeveloperNoticingSummary() : "no world",
             readDaysSummary: PeopleDaysReadout,
-            readMindsSummary: () => worldBuilt ? creatures.DeveloperMindsSummary() : "no world");
+            readMindsSummary: () => worldBuilt ? creatures.DeveloperMindsSummary() : "no world",
+            readViewSnapshot: ReadDeveloperViewSnapshot);
+
+    private DeveloperViewSnapshot ReadDeveloperViewSnapshot()
+    {
+        if (!worldBuilt)
+        {
+            return new DeveloperViewSnapshot(
+                WorldBuilt: false,
+                WorldFovDegrees: options.FieldOfViewDegrees,
+                HandFovDegrees: 0d,
+                DeveloperHandFovOverride: null,
+                CameraMotion: options.CameraMotion,
+                AimProgress: 0f,
+                Focus: playerInput.Focus,
+                MoveStickLatched: playerInput.Stick.MoveStickLatched,
+                LookStickLatched: playerInput.Stick.LookStickLatched,
+                AssistEnabled: playerInput.Stick.Tuning.AssistEnabled,
+                FineAimOverride: playerInput.FineAimOverride,
+                Amounts: MotionAmounts.None,
+                GaitDistance: 0f,
+                LandingCount: 0L,
+                CueCount: 0L,
+                LastOutcome: "none",
+                HitstopRate: 1d,
+                ViewOffset: ViewOffset.None,
+                RightHand: HandOffset.None,
+                LeftHand: HandOffset.None);
+        }
+
+        ViewLens lens = player.Camera.Lens(player.InputState.FpsInput);
+        BodyMotion m = player.Motion;
+        return new DeveloperViewSnapshot(
+            WorldBuilt: true,
+            WorldFovDegrees: lens.WorldFovDegrees,
+            HandFovDegrees: lens.HandFovDegrees,
+            DeveloperHandFovOverride: player.Camera.DeveloperHandFovOverride,
+            CameraMotion: player.InputState.FpsInput.CameraMotion,
+            AimProgress: lens.AimProgress,
+            Focus: player.Focus,
+            MoveStickLatched: player.InputState.Stick.MoveStickLatched,
+            LookStickLatched: player.InputState.Stick.LookStickLatched,
+            AssistEnabled: player.InputState.Stick.Tuning.AssistEnabled,
+            FineAimOverride: player.InputState.FineAimOverride,
+            Amounts: m.Amounts,
+            GaitDistance: m.GaitDistance,
+            LandingCount: m.LandingCount,
+            CueCount: m.CueCount,
+            LastOutcome: m.LastCue?.Outcome.ToString() ?? "none",
+            HitstopRate: m.HitstopRate,
+            ViewOffset: m.ViewOffset,
+            RightHand: m.RightHand,
+            LeftHand: m.LeftHand);
+    }
 
     private string UseMenuKeysHelp() =>
         playerInput.OnController
@@ -1050,6 +1108,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.FieldOfViewDegrees = options.FieldOfViewDegrees;
         player.ApplyLookOptions(look);
         player.AimAssist.Strength = options.AimHelpStrength;
+        player.InputState.SetAssistEnabled(options.AimHelpStrength > 0f);
         actions.HotbarMode = options.HotbarUse;
         combat.SetCameraMotion(options.CameraMotion);
         terrain.ViewDistanceChunks = viewDistance;
@@ -1529,6 +1588,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         RequireRegistration(registrar.Register(new OverlaysDebugModule(debugOverlays)));
         RequireRegistration(registrar.Register(new SlowDebugModule(updateTimings)));
         RequireRegistration(registrar.Register(new BlowsDebugModule(() => worldBuilt ? combat.Fighting.Log : null)));
+        RequireRegistration(registrar.Register(new ViewDebugModule(
+            () => worldBuilt ? player.Camera : null,
+            () => worldBuilt ? player.InputState : null,
+            () => worldBuilt ? player.Motion : null,
+            () => worldBuilt ? player.LocalEyePosition : System.Numerics.Vector3.Zero)));
         RequireRegistration(registrar.Register(new HistoryDebugModule(() => worldBuilt ? holdings.Histories : null, QuestsModule.FormatWorldTime)));
         RequireRegistration(registrar.Register(new QuestsDebugModule(() => worldBuilt ? quests.Quests : null, () => Owner(quests).Clock, QuestsModule.FormatWorldTime, meddling)));
         RequireRegistration(registrar.Register(new InspectDebugModule(CurrentInspector, () => worldBuilt ? creatures.Minds : null)));
@@ -1539,7 +1603,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             ActiveTownBounds,
             () => (player.WorldPosition, player.YawRadians),
             ResolveObserverFollowTarget,
-            () => { if (worldBuilt) { creatures.FollowForExplain(null); player.ActivateCamera(); } },
+            () => { if (worldBuilt) { creatures.FollowForExplain(null); player.SetControlFocus(ControlFocus.World, actions.Unified.Presses); player.ActivateCamera(); } },
             hidden => { if (worldBuilt) { terrain.SetSchematicClutterHidden(hidden); PublishAppearanceSnapshot(); } })));
         RequireRegistration(registrar.Register(new TimeDebugModule(
             simulationTime,
@@ -1655,7 +1719,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             engine.GameplayTime.SetRate(running ? 1 : 0);
         if (!watching)
         {
-            if (worldBuilt) player.ClearInput();
+            if (worldBuilt)
+            {
+                player.SetControlFocus(ControlFocus.Suspended, actions.Unified.Presses, "unwatched");
+                player.ClearInput();
+            }
             observerCamera.ClearInput();
             town.ClearInput();
             // The hold takes effect on the next observation. Finish any steps the Engine
@@ -1681,7 +1749,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             if (packScreen.IsOpen) packScreen.Close();
             if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
+            explicitScreenFocusOwner = null;
             player.SetMenuContext(true);
+            player.SetControlFocus(ControlFocus.Suspended, actions.Unified.Presses, "title");
             player.ClearInput();
             observerCamera.ClearInput();
             mapView?.ClearInput();
@@ -1694,9 +1764,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (paused)
         {
             if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
+            bool screenOpenInPause = packScreen.IsOpen || explicitScreenFocusOwner is not null;
+            player.SetControlFocus(
+                screenOpenInPause ? ControlFocus.Screen : ControlFocus.Suspended,
+                actions.Unified.Presses,
+                packScreen.IsOpen ? "pack" : explicitScreenFocusOwner ?? "pause");
             // Keep PlayerControls strictly in MenuOpen so only Pause (Start/Esc) is live and play/radial inputs stay inactive (#12727 R12727-1).
-            bool unpauseRequested = player.ConsumeMenuControls(update.Input);
-            player.ClearInput();
+            bool unpauseRequested = player.ConsumeMenuControls(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds));
+            if (!screenOpenInPause)
+                player.ClearInput();
             mapView?.ClearInput();
             if (unpauseRequested)
             {
@@ -1761,7 +1837,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             // where they talked. The town's presentation moves on, and the ground around them stays resident.
             ProductStep talk = ProductStep.From(update.Facts);
             player.SetMenuContext(true);
-            player.ClearInput();
+            player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "town");
+            player.ConsumeNonWorldInput(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds), worldHeld: true);
             town.Advance(update.Facts.HostElapsedSeconds);
             SyncTownTalkTarget();
             SyncTownPeoplePresence();
@@ -1778,6 +1855,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (packScreen.IsOpen) packScreen.Close();
             if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
             player.SetMenuContext(true);
+            player.SetControlFocus(ControlFocus.ExternalView, actions.Unified.Presses, "map");
             mapView?.Profile.Begin();
             ApplyRequestedMapStyle();
             if (worlds.Preparing)
@@ -1825,6 +1903,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             else
             {
                 player.SetMenuContext(true);
+                player.SetControlFocus(ControlFocus.Suspended, actions.Unified.Presses, "weather-reveal");
                 player.ClearInput();
                 observerCamera.ClearInput();
                 player.HoldResidency();
@@ -1858,16 +1937,31 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             if (observerCamera.Active)
             {
+                player.SetControlFocus(ControlFocus.ExternalView, actions.Unified.Presses, "observer");
                 player.ClearInput();
                 player.HoldResidency();
                 observerCamera.Update(update.Input, update.Facts.HostElapsedSeconds, ResolveObserverFollowTarget);
             }
+            else if (explicitScreenFocusOwner is not null)
+            {
+                player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, explicitScreenFocusOwner);
+                player.ConsumeNonWorldInput(
+                    update.Input,
+                    (float)Math.Max(0d, update.Facts.HostElapsedSeconds),
+                    worldHeld: simulationTime.Paused || update.Facts.AdmittedStepCount == 0);
+                player.HoldResidency();
+            }
             else if (simulationTime.Paused)
             {
+                player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
                 player.LookWhileWorldPaused(update);
             }
             else
             {
+                if (worldThings.IsUseMenuOpen)
+                    player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "use-menu");
+                else
+                    player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
                 player.Update(update);
             }
         }

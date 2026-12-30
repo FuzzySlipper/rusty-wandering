@@ -85,6 +85,28 @@ internal sealed class PlayerAimAssist
     }
 
     /// <summary>
+    /// Applies Engine <see cref="AimAssist.Update"/> directly to a controller stick turn in radians
+    /// (<c>X = +yaw right</c>, <c>Y = +pitch up</c>, matching <see cref="RustyWorlds.Moving.FirstPersonView.ApplyLook"/>).
+    /// Returns the assisted turn in radians without unit round-trips or allocations.
+    /// </summary>
+    internal Vector2 AssistLookRadians(
+        Vector3 eyeWorld,
+        Vector3 forwardBefore,
+        Vector2 lookDeltaRadians,
+        float lookDeltaSeconds,
+        bool aiming,
+        bool active,
+        ReadOnlySpan<InteractionCandidate> candidates)
+    {
+        bool runAssist = active && strength > 0f && candidates.Length > 0 && lookDeltaSeconds > 0f;
+        InteractionQuery query = BuildQuery(eyeWorld, forwardBefore, aiming);
+        AimAssistConfig config = BuildConfig(strength, aiming);
+        AimAssistReadout readout = assist.Update(candidates, query, lookDeltaRadians, lookDeltaSeconds, config, runAssist);
+        LastLookReadout = readout;
+        return runAssist ? readout.LookDeltaRadians : lookDeltaRadians;
+    }
+
+    /// <summary>
     /// Applies Engine <see cref="AimAssist.CorrectShot"/> to a controller strike/shot direction when
     /// <paramref name="onController"/> is true and <see cref="Strength"/> &gt; 0. Always returns a normalized direction.
     /// </summary>

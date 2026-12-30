@@ -5,6 +5,7 @@ using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
+using RustyWorlds.Moving;
 
 namespace CraftSurvive.Game;
 
@@ -48,7 +49,24 @@ public sealed partial class CraftSurviveProduct
         if (worldBuilt)
         {
             player.SetMenuContext(hold);
-            player.ClearInput();
+            if (hold)
+            {
+                bool screenOpen = packScreen.IsOpen || explicitScreenFocusOwner is not null;
+                player.SetControlFocus(
+                    screenOpen ? ControlFocus.Screen : ControlFocus.Suspended,
+                    actions.Unified.Presses,
+                    packScreen.IsOpen ? "pack" : explicitScreenFocusOwner ?? "pause");
+                if (!screenOpen) player.ClearInput();
+            }
+            else
+            {
+                bool screenOpen = packScreen.IsOpen || explicitScreenFocusOwner is not null;
+                player.SetControlFocus(
+                    screenOpen ? ControlFocus.Screen : ControlFocus.World,
+                    actions.Unified.Presses,
+                    screenOpen ? (packScreen.IsOpen ? "pack" : explicitScreenFocusOwner) : null);
+                if (!screenOpen) player.ClearInput();
+            }
         }
         town.ClearInput();
         PublishMenu();
@@ -101,6 +119,7 @@ public sealed partial class CraftSurviveProduct
         if (worldBuilt)
         {
             player.SetMenuContext(false);
+            player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
             player.ClearInput();
         }
         town.ClearInput();
@@ -121,6 +140,7 @@ public sealed partial class CraftSurviveProduct
         if (!changed) return;
         bool wasWaitingWeather = awaitingWeatherReveal;
         awaitingWeatherReveal = false;
+        explicitScreenFocusOwner = null;
         observerCamera.ClearInput();
         town.Back();
         town.ClearInput();
@@ -133,6 +153,7 @@ public sealed partial class CraftSurviveProduct
                     autosave?.SaveNow(ExpeditionAutosave.Title, evenSoSoon: true);
             }
             player.SetMenuContext(true);
+            player.SetControlFocus(ControlFocus.Suspended, actions.Unified.Presses, "title");
             player.ClearInput();
         }
         PublishMenu();
@@ -156,15 +177,15 @@ public sealed partial class CraftSurviveProduct
             PassingInPause: lastPublishedMenuPassing));
     }
 
-    /// <summary>Requests the UI Command Radial when the player presses Y or Select in locked gameplay (#11783).</summary>
+    /// <summary>Requests the UI Command Radial when the player presses Y or Select in locked gameplay (#11783, #13264).</summary>
     private void RequestRadialOpen()
     {
         radialOpenSequence++;
-        if (worldBuilt) player.ClearInput();
+        if (worldBuilt) player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, "radial");
         PublishMenu();
     }
 
-    /// <summary>Requests a Player Menu screen (pack/character/fieldcraft/journal/sled) from locked gameplay (#12646 R12646-7, #13110).</summary>
+    /// <summary>Requests a Player Menu screen (pack/character/fieldcraft/journal/sled) from locked gameplay (#12646 R12646-7, #13110, #13264).</summary>
     private void RequestScreenOpen(string tab)
     {
         if (worldBuilt)
@@ -176,7 +197,7 @@ public sealed partial class CraftSurviveProduct
         }
         screenOpenSequence++;
         screenOpenTarget = tab;
-        if (worldBuilt) player.ClearInput();
+        if (worldBuilt) player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, string.IsNullOrEmpty(tab) ? "screen" : tab);
         PublishMenu();
     }
 
@@ -309,7 +330,11 @@ public sealed partial class CraftSurviveProduct
                 },
                 SetSchematicClutterHidden: hidden => terrain.SetSchematicClutterHidden(hidden),
                 ClearPlayerInput: () => player.ClearInput(),
-                RestorePlayerCamera: () => player.ActivateCamera(),
+                RestorePlayerCamera: () =>
+                {
+                    player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
+                    player.ActivateCamera();
+                },
                 FocusWorldPos: CurrentFocusWorldPos,
                 OnLaunched: label =>
                 {

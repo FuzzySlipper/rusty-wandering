@@ -333,6 +333,7 @@ internal sealed class PlayerActionModule : IDisposable
             created.PlayTime.Takes("changing hands", () => combat.IsChangingHands, canAct: true);
             created.PlayTime.Takes("reloading firearm", () => combat.Hands.IsWorking, canAct: true);
         }
+        created.PlayTime.Changes("impact catch", () => player.Motion.HitstopRate);
 
         created.OnUsed += OnPackItemUsed;
         created.OnOwedCleared += () => SavePackUseHoldNow();

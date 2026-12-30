@@ -7,6 +7,8 @@ using Rusty.Engine;
 using Rusty.Engine.Input;
 using RustyWorlds.Actors;
 using RustyWorlds.Developing;
+using RustyWorlds.Holding;
+using RustyWorlds.Moving;
 
 namespace CraftSurvive.Game.Modules.Debugging;
 
@@ -33,6 +35,29 @@ internal readonly record struct DeveloperObserveSnapshot(
     IReadOnlyList<string>? PlayHelpLines = null,
     IReadOnlyList<DeveloperCreatureRow>? Creatures = null,
     string FollowedExplain = "");
+
+/// <summary>Live first-person view, stick, and <see cref="BodyMotion"/> facts shown on the View &amp; Feel developer page (#13264).</summary>
+internal readonly record struct DeveloperViewSnapshot(
+    bool WorldBuilt,
+    double WorldFovDegrees,
+    double HandFovDegrees,
+    float? DeveloperHandFovOverride,
+    float CameraMotion,
+    float AimProgress,
+    ControlFocus Focus,
+    bool MoveStickLatched,
+    bool LookStickLatched,
+    bool AssistEnabled,
+    bool FineAimOverride,
+    MotionAmounts Amounts,
+    float GaitDistance,
+    long LandingCount,
+    long CueCount,
+    string LastOutcome,
+    double HitstopRate,
+    ViewOffset ViewOffset,
+    HandOffset RightHand,
+    HandOffset LeftHand);
 
 /// <summary>
 /// C#-declared <see cref="DeveloperPage"/>s served through <see cref="RustyWorlds.Developing.MenuDebugModule"/>
@@ -82,7 +107,8 @@ internal static class WanderingDeveloperPages
         Func<string>? readGoodsSummary = null,
         Func<string>? readNoticingSummary = null,
         Func<string>? readDaysSummary = null,
-        Func<string>? readMindsSummary = null)
+        Func<string>? readMindsSummary = null,
+        Func<DeveloperViewSnapshot>? readViewSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(overlays);
         ArgumentNullException.ThrowIfNull(timings);
@@ -96,6 +122,8 @@ internal static class WanderingDeveloperPages
             SavingPage(readSnapshot),
             EveryGamesPages.Slow(timings),
         ];
+        if (readViewSnapshot is not null)
+            pages.Add(ViewAndFeelPage(readViewSnapshot));
         if (readStrikeLog is not null)
             pages.Add(EveryGamesPages.Blows(readStrikeLog));
         if (readGoodsSummary is not null)
@@ -360,6 +388,66 @@ internal static class WanderingDeveloperPages
         {
             page.Panel("People's Days", readDaysSummary().Split('\n'));
             page.Button("Read People's Days summary", "craft.people.days", "Reports shared RustyWorlds.Days governing Reasons counts, inn seat occupancy, and active SetOut errands.");
+        });
+
+    private static DeveloperPage ViewAndFeelPage(Func<DeveloperViewSnapshot> readView) =>
+        new("view", "View & Feel", page =>
+        {
+            DeveloperViewSnapshot snap = readView();
+            if (!snap.WorldBuilt)
+            {
+                page.Says("No world is active yet.");
+                return;
+            }
+
+            MotionAmounts a = snap.Amounts;
+            page.Says("Tune first-person lenses, stick controls, and independent BodyMotion channels down to 0. Authoritative gaze and contact geometry never change.");
+            page.Under("Lenses & stick");
+            string currentHandLens = snap.DeveloperHandFovOverride switch
+            {
+                null => "Default",
+                <= 0f => "Follow world (0°)",
+                float fixedDeg => string.Create(CultureInfo.InvariantCulture, $"Fixed {fixedDeg:0.#}°"),
+            };
+            page.Choice("Held-item lens", currentHandLens,
+            [
+                ("Default", "view.hand-lens default"),
+                ("Follow world (0°)", "view.hand-lens 0"),
+                ("Fixed 55.1°", "view.hand-lens 55.1"),
+            ]);
+            page.Switch("Stick aiming help", snap.AssistEnabled, "view.stick-help on", "view.stick-help off",
+                "Enables controller stick aiming assistance via StickControl (never alters mouse look).");
+            page.Switch("Stick fine aim (45% turn)", snap.FineAimOverride, "view.fine-aim on", "view.fine-aim off",
+                "Slows controller right-stick turn speed to 45% without altering mouse pointer deltas.");
+
+            page.Under("Feel presets");
+            page.Button("All zero (off)", "view.feel.preset off", "Sets every BodyMotion channel to 0 (bit-exact gaze, zero hand offset, hitstop 1.0x).");
+            page.Button("Gentle (default)", "view.feel.preset gentle", "Gentle starting feel with impact hitstop at 0.");
+            page.Button("Stronger trial", "view.feel.preset strong", "Higher amplitudes including brief impact catch.");
+
+            page.Under("Gait & landing");
+            page.Slider("Eye bob", "view.feel.amount eye {value}", a.EyeBob, 0, 1, 0.05);
+            page.Slider("Hand walk sway", "view.feel.amount hand {value}", a.HandSway, 0, 1, 0.05);
+            page.Slider("Landing dip", "view.feel.amount land {value}", a.LandingDip, 0, 1, 0.05);
+            page.Slider("Idle breath", "view.feel.amount breath {value}", a.IdleBreath, 0, 1, 0.05);
+
+            page.Under("Blows & shots");
+            page.Slider("View blow jolt", "view.feel.amount view-blow {value}", a.ViewBlow, 0, 1, 0.05);
+            page.Slider("Hand blow jolt", "view.feel.amount hand-blow {value}", a.HandBlow, 0, 1, 0.05);
+            page.Slider("Impact hitstop catch", "view.feel.amount hitstop {value}", a.HitstopScale, 0, 1, 0.05);
+
+            page.Under("Live readout");
+            page.Says(string.Create(CultureInfo.InvariantCulture,
+                $"Lens: world {snap.WorldFovDegrees:0.#}° · hand {(snap.HandFovDegrees > 0d ? $"{snap.HandFovDegrees:0.#}°" : "world")} · aim {snap.AimProgress * 100:0}% · CameraMotion {snap.CameraMotion * 100:0}%"));
+            page.Says(string.Create(CultureInfo.InvariantCulture,
+                $"Focus: {snap.Focus} · latches: move={snap.MoveStickLatched} look={snap.LookStickLatched}"));
+            page.Says(string.Create(CultureInfo.InvariantCulture,
+                $"Gait: {snap.GaitDistance:0.00} m · Landings: {snap.LandingCount} · Cues: {snap.CueCount} ({snap.LastOutcome}) · Rate: {snap.HitstopRate:0.00}x"));
+            ViewOffset v = snap.ViewOffset;
+            HandOffset r = snap.RightHand;
+            HandOffset l = snap.LeftHand;
+            page.Says(string.Create(CultureInfo.InvariantCulture,
+                $"Eye: ({v.LocalPosition.X:+0.000;-0.000;0.000}, {v.LocalPosition.Y:+0.000;-0.000;0.000}) roll {v.RollDegrees:+0.00;-0.00;0.00}° · Right: ({r.Position.X:+0.000;-0.000;0.000}, {r.Position.Y:+0.000;-0.000;0.000}) · Left: ({l.Position.X:+0.000;-0.000;0.000}, {l.Position.Y:+0.000;-0.000;0.000})"));
         });
 
     private static DeveloperPage MindsPage(Func<string> readMindsSummary) =>

@@ -14,6 +14,9 @@
     <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
     <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Player/PlayerRecovery.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Player/PlayerCamera.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Player/PlayerInputState.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Actions/WanderingControls.cs" LinkBase="Product/Actions" />
     <Compile Include="$(ProductModules)Player/PlayerMovement.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerFootfalls.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Creatures/WaterAvoidance.cs" LinkBase="Product/Creatures" />

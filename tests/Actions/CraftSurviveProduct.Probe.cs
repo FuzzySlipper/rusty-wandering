@@ -10,8 +10,10 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using RustyWorlds.Moving;
 
 namespace CraftSurvive.Game;
 
@@ -67,6 +69,10 @@ public sealed partial class CraftSurviveProduct
 
     internal ObserverCamera ProbeObserverCamera => observerCamera;
 
+    internal WanderingPackScreen ProbePackScreen => packScreen;
+
+    internal TownModule ProbeTown => town;
+
     internal bool ProbePaused => paused;
 
     internal bool ProbeOnTitle => OnTitle;
@@ -82,9 +88,29 @@ public sealed partial class CraftSurviveProduct
     internal void ProbeEnterObserverOverhead(Vector3 focusWorld, float altitudeMetres) =>
         observerCamera.EnterOverheadTown(focusWorld, altitudeMetres);
 
-    internal void ProbeExitObserver() => observerCamera.Reset(() => player.ActivateCamera());
+    internal void ProbeExitObserver() => observerCamera.Reset(() =>
+    {
+        player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
+        player.ActivateCamera();
+    });
 
     internal void ProbeSetWorldTimePaused(bool pausedState) => simulationTime.TrySetScale(pausedState ? 0d : 1d);
 
     internal void ProbeSetMapOpen(bool open) => mapOpen = open;
+
+    internal void ProbeSetScreenFocus(string? owner)
+    {
+        explicitScreenFocusOwner = owner;
+        if (!worldBuilt) return;
+        if (owner is not null)
+            player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, owner);
+        else if (!paused && !OnTitle && !town.Open && !mapOpen && !observerCamera.Active && !packScreen.IsOpen && !worldThings.IsUseMenuOpen)
+            player.SetControlFocus(ControlFocus.World, actions.Unified.Presses);
+    }
+
+    internal ViewDebugModule ProbeCreateViewDebug() => new(
+        () => worldBuilt ? player.Camera : null,
+        () => worldBuilt ? player.InputState : null,
+        () => worldBuilt ? player.Motion : null,
+        () => worldBuilt ? player.LocalEyePosition : Vector3.Zero);
 }
