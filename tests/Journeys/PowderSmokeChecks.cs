@@ -68,7 +68,7 @@ internal static class PowderSmokeChecks
                 host.Call(_ =>
                 {
                     game.SeenPowderSmoke.ClearCommand();
-                    game.SeenCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockMusketId);
+                    game.SeenCombat.EquipWeaponImmediate(WeaponCatalog.FlintlockMusketId);
                     game.SeenCombat.SwingFromCommand();
                     Check.Equal(1, game.SeenPowderSmoke.PendingFlintlockCount, "flintlock musket schedules delayed barrel discharge");
                     Check.Equal(1L, game.SeenPowderSmoke.OutdoorShotCount, "flintlock pan puffs immediately outdoors");

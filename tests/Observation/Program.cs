@@ -14,10 +14,12 @@ using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
+using Rusty.Engine.FirstPerson;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
 using RustyWorlds.Developing;
+using RustyWorlds.Holding;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
 using RustyWorlds.Walking;
@@ -1392,26 +1394,55 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     WanderingFighting machine = new();
     machine.Log.Switch(true);
     Check.Equal(WeaponCatalog.BladeId, machine.Equipped.Id, "WanderingFighting defaults to Frontier Blade");
-    Check.That(machine.Select(WeaponCatalog.SpearId) && machine.Equipped.Id == WeaponCatalog.SpearId, "Select switches equipped weapon when idle");
+    machine.EquipRightImmediate(WeaponCatalog.SpearId);
+    Check.Equal(WeaponCatalog.SpearId, machine.Equipped.Id, "EquipRightImmediate puts Spear ready in hand");
     Check.That(machine.BeginSwing() && machine.Busy && machine.Phase == MeleeSwingPhase.Windup, "BeginSwing enters Windup phase via shared Doing");
-    Check.That(!machine.Select(WeaponCatalog.HatchetId), "Cannot switch weapons mid-swing");
+    Check.That(HeldTimeline.TryPhaseTiming(machine.PlayerDoing, Hands.Right, out PhaseTiming spearTiming, out float spearElapsed, out MotionPhase spearPhase)
+        && spearPhase == MotionPhase.Windup && spearElapsed <= 0.001f && spearTiming.Windup > 0f,
+        "HeldTimeline.TryPhaseTiming reports live Windup timing on real Doing (#13194)");
 
-    bool sawActive = false, sawRecovery = false;
+    // Mid-swing switch via HeldHands (#13194): requesting Hatchet during wind-up keeps Spear shown through contact,
+    // completes the spear swing, and swaps to Hatchet while lowered during recovery!
+    Check.That(machine.Select(WeaponCatalog.HatchetId), "mid-swing Select queues Hatchet through HeldHands (#13194)");
+    Check.Equal(WeaponCatalog.HatchetId, machine.Equipped.Id, "Requested item updates to Hatchet immediately");
+    Check.Equal(WeaponCatalog.SpearId, machine.ShownWeapon.Id, "Shown item stays Spear while wind-up/contact completes (#13194)");
+
+    bool sawActive = false, sawRecovery = false, sawSwapped = false;
     int activeFrames = 0;
-    for (int i = 0; i < 120 && machine.Busy; i++)
+    for (int i = 0; i < 120 && (machine.Busy || machine.IsChangingHands); i++)
     {
         FightingStepOutcome stepOut = machine.Step(1f / 60f);
         if (stepOut.ActiveWindow) { sawActive = true; activeFrames++; }
         if (machine.Phase == MeleeSwingPhase.Recovery) sawRecovery = true;
+        if (stepOut.Held.Right.Swapped)
+        {
+            sawSwapped = true;
+            Check.Equal(WeaponCatalog.SpearId, stepOut.Held.Right.From, "swap departs from Spear");
+            Check.Equal(WeaponCatalog.HatchetId, stepOut.Held.Right.To, "swap lands on Hatchet");
+        }
     }
     Check.That(sawActive && activeFrames >= 3 && sawRecovery && !machine.Busy && machine.Phase == MeleeSwingPhase.Idle,
         $"shared Doing swing completes Windup -> Active ({activeFrames} frames) -> Recovery -> Idle cleanly (#13109)");
+    Check.That(sawSwapped && machine.ShownWeapon.Id == WeaponCatalog.HatchetId && !machine.IsChangingHands,
+        "queued mid-swing switch completes swap while lowered and raises Hatchet ready (#13194)");
     Check.Equal(1, machine.SwingCount, "SwingCount increments once per completed swing");
 
-    // 2b. Shared Guard (weapon frontal block, rear bypass, and Patch's unarmed kung-fu parry window, #13109).
-    Check.That(machine.Select(WeaponCatalog.BladeId), "select Frontier Blade for guard checks");
+    // 2b. Shared Guard (weapon frontal block, rear bypass, guard holds right switch while left switches freely, and Patch's unarmed kung-fu parry window, #13109/#13194).
+    machine.EquipRightImmediate(WeaponCatalog.BladeId);
+    machine.EquipOffHandImmediate("lantern");
     for (int i = 0; i < 15; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 2);
     Check.That(machine.IsGuarding && machine.GuardHeight >= WanderingFighting.GuardCountsFrom, "holding guard raises Blade guard");
+    Check.Equal(DoingIs.Guard, machine.PlayerDoing.Of(Hands.Right).Is, "active right-hand guard is visible on Doing.Of(Right) (#13194)");
+
+    // While guarding right hand: requesting Hatchet in Right waits, while putting away Left lantern completes immediately!
+    Check.That(machine.Select(WeaponCatalog.HatchetId), "request Hatchet while guarding");
+    machine.SelectOffHand(null);
+    for (int i = 0; i < 15; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 2);
+    Check.Equal(WeaponCatalog.BladeId, machine.ShownWeapon.Id, "right-hand guard holds Blade up without lowering (#13194)");
+    Check.Equal(HeldPhase.Waiting, machine.SampleRight.Phase, "right hand stays in HeldPhase.Waiting while guarding (#13194)");
+    Check.That(machine.SampleLeft.IsEmpty && machine.SampleLeft.IsReady, "left off-hand switch completes independently during right-hand guard (#13194)");
+    machine.EquipRightImmediate(WeaponCatalog.BladeId);
+    for (int i = 0; i < 15; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 2);
 
     int playerHp = 50;
     IncomingStrikeResolution frontGuarded = machine.ResolveCreatureStrike(new IncomingStrikeRequest(
@@ -1456,7 +1487,7 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
 
     // Unarmed kung-fu parry: fresh guard (<= 0.25s) parries claws and staggers attacker; held past 0.25s lets claws through!
     machine.Reset();
-    Check.That(machine.Select(WeaponCatalog.FistsId), "select Fists for unarmed parry check");
+    machine.EquipRightImmediate(WeaponCatalog.FistsId);
     for (int i = 0; i < 8; i++) machine.Step(0.02f, wantsGuard: true, guardForbidden: false, equippedGuardBonus: 0); // 0.16s up (fresh <= 0.25s)
     int hpBeforeParry = 50;
     IncomingStrikeResolution parryRes = machine.ResolveCreatureStrike(new IncomingStrikeRequest(
@@ -1583,10 +1614,12 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     Check.That(closeInReach.Kind is MeleeTurnKind.Slot or MeleeTurnKind.OnItsWay,
         $"attacker already in reach takes a melee slot from a distant unarrived holder on the same step ({closeInReach.Kind}, #12954)");
 
-    // #13157 / #13182 standalone WanderingFighting save/restore round-trip through FightingStateCodec (stable ActorId threats):
+    // #13157 / #13182 / #13194 standalone WanderingFighting save/restore round-trip through FightingStateCodec (stable ActorId threats + HeldHandsState):
     WanderingFighting savedFight = new();
-    savedFight.Select(WeaponCatalog.CutlassId);
+    savedFight.EquipRightImmediate(WeaponCatalog.CutlassId);
+    savedFight.EquipOffHandImmediate("lantern");
     Check.That(savedFight.BeginSwing(useStrikes: false), "standalone Cutlass swing starts for save check (#13157)");
+    savedFight.Select(WeaponCatalog.HatchetId); // mid-swing swap queued
     savedFight.Step(0.08f);
     ActorId attackerA = new(1001UL);
     ActorId attackerB = new(1002UL);
@@ -1598,9 +1631,20 @@ Check.Section("combat-lab blueprint, buttons, passive wanderer defaults, melee s
     FightingSaveSnapshot decodedSnap = fightCodec.Decode(fightCodec.Encode(rawSnap));
     WanderingFighting restoredFight = new();
     FightingRestoreReceipt standaloneReceipt = restoredFight.RestoreSnapshot(decodedSnap, playerKeysReleased: true);
-    Check.That(standaloneReceipt.Restored && standaloneReceipt.DroppedAttacks.Count == 0 && standaloneReceipt.DroppedCharges.Count == 0,
-        "standalone FightingStateCodec + WanderingFighting.RestoreSnapshot succeeds cleanly (#13157)");
+    Check.That(standaloneReceipt.Restored && standaloneReceipt.DroppedAttacks.Count == 0 && standaloneReceipt.DroppedCharges.Count == 0 && standaloneReceipt.DroppedHeld.Count == 0,
+        "standalone FightingStateCodec + WanderingFighting.RestoreSnapshot succeeds cleanly (#13157, #13194)");
     Check.Equal(savedFight.Phase, restoredFight.Phase, "standalone mid-swing phase survives save/restore (#13157)");
+    Check.Equal(WeaponCatalog.CutlassId, restoredFight.ShownWeapon.Id, "mid-swing Shown weapon survives save/restore (#13194)");
+    Check.Equal(WeaponCatalog.HatchetId, restoredFight.Equipped.Id, "mid-swing Requested weapon survives save/restore (#13194)");
+    Check.Equal("lantern", restoredFight.Hands.ShownOf(Hands.Left), "off-hand item survives save/restore (#13194)");
+
+    // Missing-item fallback on restore: when saved Hatchet is no longer carried, Restore drops it cleanly and lowers Cutlass toward empty hand!
+    WanderingFighting missingItemFight = new();
+    FightingRestoreReceipt droppedReceipt = missingItemFight.RestoreSnapshot(decodedSnap, playerKeysReleased: true, hasItem: item => item != WeaponCatalog.HatchetId);
+    Check.That(droppedReceipt.DroppedHeld.Contains(WeaponCatalog.HatchetId),
+        "HeldHands.Restore reports missing requested item in DroppedHeld (#13194)");
+    Check.Equal(WeaponCatalog.CutlassId, missingItemFight.ShownWeapon.Id, "still-carried Shown weapon remains shown before lowering");
+    Check.Equal(WeaponCatalog.FistsId, missingItemFight.Equipped.Id, "missing requested item falls back to empty hand / fists (#13194)");
     Check.That(restoredFight.ThreatStateOf(attackerA) is { SinceKnown: < 0.5f },
         "attackerA threat survives save/restore keyed by stable ActorId (#13182 R13182-2)");
     Check.That(restoredFight.ThreatStateOf(attackerB) is { SinceKnown: > 100f },

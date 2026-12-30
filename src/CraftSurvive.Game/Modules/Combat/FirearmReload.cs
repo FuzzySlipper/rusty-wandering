@@ -1,3 +1,6 @@
+using RustyWorlds.Actors;
+using RustyWorlds.Holding;
+
 namespace CraftSurvive.Game.Modules.Combat;
 
 /// <summary>Named mechanical work stage during a resumable firearm reload (#12145, adapted from worlds-chaos GunReload).</summary>
@@ -190,44 +193,56 @@ internal readonly record struct FirearmReloadWork(
 
 /// <summary>
 /// Draw, post-shot recoil recovery, and post-pause regrip gates for first-person firearm handling
-/// (#12145, adapted from worlds-chaos WeaponHandling). Steps purely on simulation time with no renderer dependency.
+/// (#12145, backed directly by <see cref="RustyWorlds.Holding.HeldHands"/> in #13194).
+/// Steps purely on simulation time with no renderer dependency.
 /// </summary>
 internal sealed class FirearmHandling
 {
-    internal const float LowerSeconds = 0.14f;
-    internal const float RaiseSeconds = 0.22f;
-    internal const float RegripSeconds = 0.14f;
+    internal const float LowerSeconds = WeaponCatalog.DefaultLowerSeconds;
+    internal const float RaiseSeconds = WeaponCatalog.DefaultRaiseSeconds;
+    internal const float RegripSeconds = WeaponCatalog.FirearmRegripSeconds;
 
+    private readonly HeldHands hands;
+    private readonly bool ownsHands;
     private float recoveryRemaining;
-    private float regripRemaining;
-    private float lowered;
-    private string? pendingWeaponId;
 
-    internal string ShowingWeaponId { get; private set; } = WeaponCatalog.BladeId;
-    internal float Lowered => lowered;
-    internal bool Drawn => pendingWeaponId is null && lowered <= 0.0001f;
+    internal FirearmHandling(HeldHands? sharedHands = null)
+    {
+        if (sharedHands is not null)
+        {
+            hands = sharedHands;
+            ownsHands = false;
+        }
+        else
+        {
+            hands = new HeldHands(static item => WeaponCatalog.HeldSpecFor(item));
+            hands.Equip(RustyWorlds.Actors.Hands.Right, WeaponCatalog.BladeId);
+            ownsHands = true;
+        }
+    }
+
+    internal HeldHands Hands => hands;
+    internal bool OwnsHands => ownsHands;
+    internal string ShowingWeaponId => WeaponCatalog.FromHeldRightId(hands.ShownOf(RustyWorlds.Actors.Hands.Right));
+    internal float Lowered => hands.Sample(RustyWorlds.Actors.Hands.Right).Lowered;
+    internal bool Drawn => hands.Sample(RustyWorlds.Actors.Hands.Right).IsDrawn;
     internal bool CanReload => Drawn && recoveryRemaining <= 0.0001f;
-    internal float Grip => RegripSeconds > 0f ? 1f - Math.Clamp(regripRemaining / RegripSeconds, 0f, 1f) : 1f;
+    internal float Grip => hands.Sample(RustyWorlds.Actors.Hands.Right).Regrip;
     internal float RecoveryRemaining => recoveryRemaining;
 
     internal void EquipImmediate(string weaponId)
     {
-        ShowingWeaponId = weaponId;
-        pendingWeaponId = null;
-        lowered = 0f;
+        hands.Equip(RustyWorlds.Actors.Hands.Right, WeaponCatalog.ToHeldRightId(weaponId));
         recoveryRemaining = 0f;
-        regripRemaining = 0f;
     }
 
     internal void Switch(string weaponId)
     {
-        if (string.Equals(weaponId, ShowingWeaponId, StringComparison.OrdinalIgnoreCase))
+        if (ownsHands)
         {
-            pendingWeaponId = null;
-            return;
+            hands.Select(RustyWorlds.Actors.Hands.Right, WeaponCatalog.ToHeldRightId(weaponId));
         }
-
-        pendingWeaponId = weaponId;
+        recoveryRemaining = 0f;
     }
 
     internal void OnShotFired(FirearmSpec spec)
@@ -237,58 +252,41 @@ internal sealed class FirearmHandling
 
     internal void StartReload(bool resuming)
     {
-        regripRemaining = resuming ? RegripSeconds : 0f;
+        hands.BeginWork(
+            RustyWorlds.Actors.Hands.Right,
+            needsHands: RustyWorlds.Actors.Hands.Both,
+            regripSeconds: resuming ? RegripSeconds : 0f,
+            delaySeconds: recoveryRemaining);
+    }
+
+    internal void EndReload()
+    {
+        hands.EndWork(RustyWorlds.Actors.Hands.Right);
+    }
+
+    internal void AdvanceRecoveryClock(float deltaSeconds)
+    {
+        if (deltaSeconds <= 0f)
+            return;
+        recoveryRemaining = MathF.Max(0f, recoveryRemaining - deltaSeconds);
     }
 
     /// <summary>
-    /// Advances draw/recovery/regrip gates by <paramref name="deltaSeconds"/> and returns the portion of the step
-    /// during which the hands are free to progress active reload work.
+    /// Advances owned <see cref="HeldHands"/> (for standalone <see cref="FirearmArmory"/> usage) and post-shot recoil delay
+    /// by <paramref name="deltaSeconds"/>, returning the <see cref="HandStep"/> for the right hand.
     /// </summary>
-    internal float Step(float deltaSeconds)
+    internal HandStep StepOwned(float deltaSeconds, Doing? doing = null)
     {
         if (deltaSeconds <= 0f)
-            return 0f;
-
-        float wait = MathF.Min(recoveryRemaining, deltaSeconds);
+            return default;
         recoveryRemaining = MathF.Max(0f, recoveryRemaining - deltaSeconds);
-        float left = deltaSeconds - wait;
-
-        if (pendingWeaponId is not null)
-        {
-            float toLower = (1f - lowered) * LowerSeconds;
-            if (left < toLower)
-            {
-                lowered = MathF.Min(1f, lowered + (left / LowerSeconds));
-                return 0f;
-            }
-
-            left -= toLower;
-            ShowingWeaponId = pendingWeaponId;
-            pendingWeaponId = null;
-            recoveryRemaining = 0f;
-            lowered = 1f;
-        }
-
-        if (lowered > 0f)
-        {
-            float toRaise = lowered * RaiseSeconds;
-            if (left < toRaise)
-            {
-                lowered = MathF.Max(0f, lowered - (left / RaiseSeconds));
-                return 0f;
-            }
-
-            left -= toRaise;
-            lowered = 0f;
-        }
-
-        if (regripRemaining > 0f)
-        {
-            float consume = MathF.Min(regripRemaining, left);
-            regripRemaining -= consume;
-            left -= consume;
-        }
-
-        return MathF.Max(0f, left);
+        return hands.Step(deltaSeconds, doing).Right;
     }
+
+    /// <summary>
+    /// Advances handling gates by <paramref name="deltaSeconds"/> and returns the portion of the step
+    /// during which the hands are free to progress active reload work.
+    /// </summary>
+    internal float Step(float deltaSeconds, Doing? doing = null) =>
+        StepOwned(deltaSeconds, doing).WorkAvailable;
 }

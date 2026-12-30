@@ -1,4 +1,6 @@
 using System.Globalization;
+using RustyWorlds.Actors;
+using RustyWorlds.Holding;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -51,15 +53,17 @@ internal sealed class FirearmArmory
     private readonly Dictionary<string, GunState> guns = new(StringComparer.OrdinalIgnoreCase);
     private readonly int[] reserves = new int[4];
 
+    private readonly FirearmHandling handling;
     private string? activeReloadWeaponId;
     private bool dirty;
 
-    internal FirearmArmory()
+    internal FirearmArmory(HeldHands? sharedHands = null)
     {
+        handling = new FirearmHandling(sharedHands);
         ResetToDefaults();
     }
 
-    internal FirearmHandling Handling { get; } = new();
+    internal FirearmHandling Handling => handling;
 
     internal string? ReloadingWeaponId => activeReloadWeaponId;
 
@@ -75,7 +79,11 @@ internal sealed class FirearmArmory
     internal void ResetToDefaults()
     {
         guns.Clear();
-        activeReloadWeaponId = null;
+        if (activeReloadWeaponId is not null)
+        {
+            handling.EndReload();
+            activeReloadWeaponId = null;
+        }
         reserves[(int)FirearmAmmoPool.FlintlockBall] = FirearmSpecs.StartingFlintlockBall;
         reserves[(int)FirearmAmmoPool.PercussionBall] = FirearmSpecs.StartingPercussionBall;
         reserves[(int)FirearmAmmoPool.RevolverBall] = FirearmSpecs.StartingRevolverBall;
@@ -304,7 +312,15 @@ internal sealed class FirearmArmory
     }
 
     /// <summary>Pauses the active reload while preserving its exact elapsed progress and any charged barrels/chambers.</summary>
-    internal void PauseReload()
+    internal void PauseReload() => PauseReloadInternal(endHandsWork: true);
+
+    /// <summary>
+    /// Pauses the active reload in response to a <see cref="HeldHands"/> interruption (swap, stow, strike, guard, flinch, stagger, down)
+    /// without clearing <see cref="HeldSample.WorkInterrupted"/> or discarding already-charged barrels/chambers (#13194).
+    /// </summary>
+    internal void PauseReloadFromInterruption() => PauseReloadInternal(endHandsWork: false);
+
+    private void PauseReloadInternal(bool endHandsWork)
     {
         if (activeReloadWeaponId is null)
             return;
@@ -325,18 +341,48 @@ internal sealed class FirearmArmory
         }
 
         activeReloadWeaponId = null;
+        if (endHandsWork)
+            handling.EndReload();
     }
 
     /// <summary>
-    /// Advances handling gates and any active reload by <paramref name="deltaSeconds"/>.
+    /// Advances standalone owned <see cref="HeldHands"/> handling gates and any active reload by <paramref name="deltaSeconds"/>.
+    /// When wired into <see cref="CombatModule"/>, call <see cref="StepWithHeld(float, in HandStep)"/> instead so
+    /// <see cref="WanderingFighting"/> steps <see cref="HeldHands"/> strictly once before <see cref="Strikes.Step"/> (#13194).
     /// Returns true if a reload completed on this step.
     /// </summary>
-    internal bool Step(float deltaSeconds)
+    internal bool Step(float deltaSeconds, Doing? doing = null)
     {
         if (deltaSeconds <= 0f)
             return false;
 
-        float available = Handling.Step(deltaSeconds);
+        HandStep rightStep = handling.StepOwned(deltaSeconds, doing);
+        return ApplyWorkStep(rightStep);
+    }
+
+    /// <summary>
+    /// Consumes the right-hand <see cref="HandStep"/> produced by <see cref="WanderingFighting.Step"/> so active reload
+    /// progress advances strictly by <see cref="HandStep.WorkAvailable"/> and never leaks leftover seconds after an
+    /// interruption (#13194). Returns true if a reload completed on this step.
+    /// </summary>
+    internal bool StepWithHeld(float deltaSeconds, in HandStep rightStep)
+    {
+        if (deltaSeconds <= 0f)
+            return false;
+
+        handling.AdvanceRecoveryClock(deltaSeconds);
+        return ApplyWorkStep(rightStep);
+    }
+
+    private bool ApplyWorkStep(in HandStep rightStep)
+    {
+        if (rightStep.Interrupted)
+        {
+            PauseReloadFromInterruption();
+            return false;
+        }
+
+        float available = rightStep.WorkAvailable;
         if (available <= 0f || activeReloadWeaponId is null)
             return false;
 
@@ -345,6 +391,15 @@ internal sealed class FirearmArmory
             || !FirearmSpecs.TryGet(before.WeaponId, out FirearmSpec spec))
         {
             activeReloadWeaponId = null;
+            handling.EndReload();
+            return false;
+        }
+
+        // In live play (shared HeldHands), ensure the actively shown item matches the weapon being reloaded.
+        if (!handling.OwnsHands
+            && !string.Equals(handling.ShowingWeaponId, before.WeaponId, StringComparison.OrdinalIgnoreCase))
+        {
+            PauseReload();
             return false;
         }
 
@@ -407,6 +462,7 @@ internal sealed class FirearmArmory
 
         state.Reload = null;
         activeReloadWeaponId = null;
+        handling.EndReload();
         dirty = true;
         return true;
     }
@@ -425,7 +481,10 @@ internal sealed class FirearmArmory
             return;
 
         if (string.Equals(activeReloadWeaponId, spec.WeaponId, StringComparison.OrdinalIgnoreCase))
+        {
             activeReloadWeaponId = null;
+            handling.EndReload();
+        }
 
         state.Reload = null;
         state.Loaded = Math.Clamp(loaded, 0, spec.Capacity);
@@ -563,6 +622,8 @@ internal sealed class FirearmArmory
             && guns[activeSpec.WeaponId].Reload is not null)
         {
             activeReloadWeaponId = activeSpec.WeaponId;
+            if (handling.OwnsHands)
+                handling.StartReload(guns[activeSpec.WeaponId].Reload!.Value.ElapsedSeconds > 0d);
         }
 
         dirty = false;

@@ -4,6 +4,8 @@ using System.Text.Json.Serialization;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.FirstPerson;
+using RustyWorlds.Actors;
+using RustyWorlds.Holding;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -78,13 +80,13 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string TinCoffeePotGlbPath = "held/tin_coffee_pot.glb";
     private const string RationPackGlbPath = "held/ration_pack.glb";
     private const string StraightRazorGlbPath = "held/straight_razor.glb";
-    private const float SwapDownSeconds = 0.09f;
-    private const float SwapUpSeconds = 0.24f;
     private const float SwapDropMetres = 0.16f;
     private const float SwapPitchDegrees = -14f;
-    private const float HolsterTransitionSeconds = 0.24f;
     private const float HolsterDropMetres = 0.58f;
     private const float HolsterPitchDegrees = -42f;
+    private const float OffHandYieldDropMetres = 0.42f;
+    private const float OffHandYieldPitchDegrees = -36f;
+    private const float RegripRollDegrees = 7.5f;
     private const float RecoilDurationSeconds = 0.16f;
     private const float LandingDurationSeconds = 0.22f;
     private const string MeleeEquipClipName = "FPS_Melee_Equip";
@@ -417,6 +419,7 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private readonly IEngineContext engine;
     private readonly ProductContent content;
+    private readonly WanderingFighting fighting;
     private readonly Dictionary<string, (MeshResource? Mesh, Appearance Look, Vector3 GripOffset, Quaternion LocalTurn, HeldSocket? Socket)> weapons = [];
     private readonly Dictionary<string, (Appearance Look, Vector3 Offset, Quaternion Turn)> offHandItems = [];
     private readonly List<RenderResource> glbSources = [];
@@ -429,7 +432,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     private bool initialized;
     private bool armsPublished;
     private bool weaponPublished;
-    private string? activeOffHandId;
     private bool disposed;
 
     private float pendingLeadSeconds;
@@ -455,14 +457,11 @@ internal sealed class FirstPersonHeldView : IDisposable
     private bool manualWeaponClipOverride;
     private float weaponClipDurationFallback = 2.0f;
 
-    private string shownWeaponId = WeaponCatalog.BladeId;
-    private string wantedWeaponId = WeaponCatalog.BladeId;
-    private bool swapActive;
-    private float swapElapsed;
-    private bool weaponReady = true;
-    private float holsterBlend;
     private bool aimingDownSights;
     private float adsBlend;
+    private bool raisingFromStow;
+    private bool lastWasStowed;
+    private string lastObservedShownId = WeaponCatalog.BladeId;
     private AnimationInstance? weaponAnimInstance;
     private string? weaponAnimForId;
     private string? activeWeaponClip;
@@ -491,10 +490,11 @@ internal sealed class FirstPersonHeldView : IDisposable
 
     private (Vector3 Grip, Quaternion Look)? ridden;
 
-    internal FirstPersonHeldView(IEngineContext engine, ProductContent content)
+    internal FirstPersonHeldView(IEngineContext engine, ProductContent content, WanderingFighting fighting)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.content = content ?? throw new ArgumentNullException(nameof(content));
+        this.fighting = fighting ?? throw new ArgumentNullException(nameof(fighting));
     }
 
     internal void Start()
@@ -505,41 +505,49 @@ internal sealed class FirstPersonHeldView : IDisposable
         BuildWeaponMeshes();
     }
 
+    private string CurrentShownWeaponId =>
+        WeaponCatalog.FromHeldRightId(fighting.Hands.ShownOf(Hands.Right));
+
+    private string CurrentRequestedWeaponId =>
+        WeaponCatalog.FromHeldRightId(fighting.Hands.RequestedOf(Hands.Right));
+
     internal bool ArmsLoaded => arms is not null;
     internal bool UsesAuthoredGlb(string weaponId) => weapons.TryGetValue(weaponId, out var w) && w.Mesh is null;
     internal bool LanternLoaded => offHandItems.ContainsKey("lantern");
     internal bool OffHandItemLoaded(string itemId) => offHandItems.ContainsKey(itemId);
     internal string? GlbProblem => glbProblem;
-    internal string StatusSummary => arms is not null
-        ? $"parahuman-traveler (weapon={shownWeaponId}, ready={weaponReady}, ads={IsAimingDownSights}, clip={arms.Clip.Playing?.Clip} blend={arms.Clip.Blend:F2} wristTurnedBack={arms.WristClamp.Main.Clamped:F1}{(glbProblem is not null ? $", glbErr={glbProblem}" : "")})"
-        : $"unavailable ({loadProblem ?? "not loaded"})";
+    internal string StatusSummary
+    {
+        get
+        {
+            if (arms is null)
+                return $"unavailable ({loadProblem ?? "not loaded"})";
+            HeldSample right = fighting.SampleRight;
+            string shown = WeaponCatalog.FromHeldRightId(right.Shown);
+            return $"parahuman-traveler (weapon={shown}, phase={right.Phase}, lowered={right.Lowered:F2}, support={right.Support}, ready={!right.IsStowed}, ads={IsAimingDownSights}, clip={arms.Clip.Playing?.Clip} blend={arms.Clip.Blend:F2} wristTurnedBack={arms.WristClamp.Main.Clamped:F1}{(glbProblem is not null ? $", glbErr={glbProblem}" : "")})";
+        }
+    }
 
-    internal bool WeaponReady => weaponReady;
-    internal bool IsAimingDownSights => aimingDownSights && weaponReady && WeaponCatalog.IsFirearm(shownWeaponId);
+    /// <summary>Read-only projection of whether the right hand is drawn rather than stowed (<see cref="HeldHands"/>, #13194).</summary>
+    internal bool WeaponReady => !fighting.SampleRight.IsStowed;
+
+    internal bool IsAimingDownSights => aimingDownSights && WeaponReady && WeaponCatalog.IsFirearm(CurrentShownWeaponId);
     /// <summary>How far the gun has come up to the eye, eased as its carry is, and the field of view it is aimed through.</summary>
     internal (float Amount, float FieldOfViewDegrees) AimView =>
-        (adsBlend * adsBlend * (3f - (2f * adsBlend)), ProfileForWeapon(shownWeaponId).AdsFieldOfViewDegrees);
+        (adsBlend * adsBlend * (3f - (2f * adsBlend)), ProfileForWeapon(CurrentShownWeaponId).AdsFieldOfViewDegrees);
     internal bool BayonetFixed => bayonetFixed;
     internal bool ShoulderStockAttached => shoulderStockAttached;
 
-    internal void SetWeaponReady(bool ready)
-    {
-        if (weaponReady == ready)
-            return;
-        weaponReady = ready;
-        if (!ready)
-            aimingDownSights = false;
-    }
-
     internal void SetAimingDownSights(bool aiming)
     {
-        aimingDownSights = aiming && weaponReady && WeaponCatalog.IsFirearm(wantedWeaponId);
+        aimingDownSights = aiming && WeaponReady && WeaponCatalog.IsFirearm(CurrentRequestedWeaponId);
     }
 
     /// <summary>Attaches or detaches a period walnut/brass shoulder stock on compatible horse-pistol revolvers (e.g. 1848 Dragoon).</summary>
     internal bool SetShoulderStockAttached(bool attached)
     {
-        if (!WeaponCatalog.SupportsDetachableStock(wantedWeaponId))
+        string targetId = CurrentShownWeaponId;
+        if (!WeaponCatalog.SupportsDetachableStock(targetId) && !WeaponCatalog.SupportsDetachableStock(CurrentRequestedWeaponId))
             return false;
         shoulderStockAttached = attached;
         stockHung = false;
@@ -549,7 +557,9 @@ internal sealed class FirstPersonHeldView : IDisposable
     /// <summary>Fixes or unfixes a compatible bayonet on the active military long arm (socket, side-bar sword, or blunderbuss spring bayonet).</summary>
     internal bool SetBayonetFixed(bool fixedState)
     {
-        string targetId = wantedWeaponId;
+        string targetId = WeaponCatalog.BayonetMountFor(CurrentShownWeaponId) != BayonetMountKind.None
+            ? CurrentShownWeaponId
+            : CurrentRequestedWeaponId;
         BayonetMountKind mount = WeaponCatalog.BayonetMountFor(targetId);
         if (mount == BayonetMountKind.None)
             return false;
@@ -565,11 +575,9 @@ internal sealed class FirstPersonHeldView : IDisposable
         return true;
     }
 
-    internal void SetWeapon(string weaponId)
+    /// <summary>Resets presentation-only weapon clip/attachment flags when the shown firearm changes (#13194).</summary>
+    internal void OnWeaponChanged(string weaponId)
     {
-        if (string.Equals(wantedWeaponId, weaponId, StringComparison.Ordinal))
-            return;
-        wantedWeaponId = weaponId;
         bayonetFixed = false;
         bayonetHung = false;
         bayonetHungForId = null;
@@ -594,17 +602,12 @@ internal sealed class FirstPersonHeldView : IDisposable
             pendingWeaponSampleTime = null;
             activeWeaponClip = null;
         }
-        if (!swapActive)
-        {
-            swapActive = true;
-            swapElapsed = 0f;
-        }
     }
 
     /// <summary>Plays or samples a named lock/ramrod animation clip (`idle`, `cock`, `fire`, `fire_left`, `reload_ram`) on the active rigged firearm.</summary>
     internal bool PlayWeaponClip(string clipName, float? sampleTimeSeconds = null, bool loop = false, bool fromCommand = false)
     {
-        if (!WeaponCatalog.IsFirearm(wantedWeaponId) && !WeaponCatalog.IsFirearm(shownWeaponId))
+        if (!WeaponCatalog.IsFirearm(CurrentRequestedWeaponId) && !WeaponCatalog.IsFirearm(CurrentShownWeaponId))
             return false;
         manualWeaponClipOverride = fromCommand;
         pendingWeaponClip = clipName;
@@ -674,6 +677,7 @@ internal sealed class FirstPersonHeldView : IDisposable
             return;
         }
 
+        string shownWeaponId = CurrentShownWeaponId;
         if (armoryReloadDriven)
         {
             armoryReloadDriven = false;
@@ -698,8 +702,6 @@ internal sealed class FirstPersonHeldView : IDisposable
             activeWeaponClip = "fire";
         }
     }
-
-    internal void SetOffHandItem(string? itemId) => activeOffHandId = string.IsNullOrWhiteSpace(itemId) ? null : itemId;
 
     internal void TriggerRecoil(float strength = 1.0f)
     {
@@ -736,6 +738,19 @@ internal sealed class FirstPersonHeldView : IDisposable
             landingElapsed = MathF.Min(LandingDurationSeconds, landingElapsed + deltaSeconds);
         handResponse.Step(deltaSeconds);
 
+        HeldSample rightSample = fighting.SampleRight;
+        string shownWeaponId = WeaponCatalog.FromHeldRightId(rightSample.Shown);
+        if (!string.Equals(lastObservedShownId, shownWeaponId, StringComparison.OrdinalIgnoreCase))
+        {
+            lastObservedShownId = shownWeaponId;
+            raisingFromStow = false;
+        }
+        if (lastWasStowed && !rightSample.IsStowed && rightSample.Lowered > 1e-4f)
+            raisingFromStow = true;
+        else if (rightSample.Lowered <= 1e-4f || rightSample.IsStowed)
+            raisingFromStow = false;
+        lastWasStowed = rightSample.IsStowed;
+
         if (weaponReloadActive && !armoryReloadDriven && weaponReloadFrozenSample is null)
         {
             MeleeAnimProfile relProfile = ProfileForWeapon(shownWeaponId);
@@ -748,16 +763,10 @@ internal sealed class FirstPersonHeldView : IDisposable
             }
         }
 
-        float holsterTarget = weaponReady ? 0f : 1f;
-        float holsterStep = deltaSeconds / HolsterTransitionSeconds;
-        holsterBlend = holsterBlend < holsterTarget
-            ? MathF.Min(holsterTarget, holsterBlend + holsterStep)
-            : MathF.Max(holsterTarget, holsterBlend - holsterStep);
-
         MeleeAnimProfile activeProfile = ProfileForWeapon(shownWeaponId);
         bool wantsAds = aimingDownSights
-            && weaponReady
-            && !swapActive
+            && !rightSample.IsStowed
+            && rightSample.IsDrawn
             && !weaponReloadActive
             && WeaponCatalog.IsFirearm(shownWeaponId)
             && activeProfile.AdsIdleClip is not null;
@@ -769,19 +778,6 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         if (recoilElapsed < RecoilDurationSeconds)
             recoilElapsed = MathF.Min(RecoilDurationSeconds, recoilElapsed + deltaSeconds);
-
-        if (swapActive)
-        {
-            float prev = swapElapsed;
-            swapElapsed += deltaSeconds;
-            if (prev < SwapDownSeconds && swapElapsed >= SwapDownSeconds)
-                shownWeaponId = wantedWeaponId;
-            if (swapElapsed >= SwapDownSeconds + SwapUpSeconds)
-            {
-                shownWeaponId = wantedWeaponId;
-                swapActive = false;
-            }
-        }
     }
 
     internal IEnumerable<AppearanceFact> Facts(WanderingFighting fighting, bool visible)
@@ -789,7 +785,11 @@ internal sealed class FirstPersonHeldView : IDisposable
         if (disposed || arms is null || !visible)
             yield break;
 
-        if (holsterBlend >= 0.995f)
+        HeldSample rightSample = fighting.Hands.Sample(Hands.Right, fighting.PlayerDoing);
+        HeldSample leftSample = fighting.Hands.Sample(Hands.Left, fighting.PlayerDoing);
+        string shownWeaponId = WeaponCatalog.FromHeldRightId(rightSample.Shown);
+
+        if (rightSample.IsStowed && !rightSample.Visible)
         {
             pendingLeadSeconds = 0f;
             armsPublished = false;
@@ -800,10 +800,12 @@ internal sealed class FirstPersonHeldView : IDisposable
             lastBayonetFact = null;
             lastStockFact = null;
 
-            if (activeOffHandId is not null && offHandItems.TryGetValue(activeOffHandId, out var offHandStowed))
+            if (leftSample.Visible && leftSample.Shown is string offStowedId && offHandItems.TryGetValue(offStowedId, out var offHandStowed))
             {
-                Vector3 offHandPos = OffHandUtilityGrip + offHandStowed.Offset + (swayMove * 0.75f);
-                Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn(swayTurn * 0.6f) * offHandStowed.Turn);
+                Vector3 offDrop = new(0f, -OffHandYieldDropMetres * leftSample.LoweredEased, 0f);
+                Vector3 offPitch = new(OffHandYieldPitchDegrees * leftSample.LoweredEased, 0f, 0f);
+                Vector3 offHandPos = OffHandUtilityGrip + offHandStowed.Offset + offDrop + (swayMove * 0.75f);
+                Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn((swayTurn * 0.6f) + offPitch) * offHandStowed.Turn);
                 yield return new AppearanceFact(
                     ProductIds.FirstPersonOffHandObject,
                     false,
@@ -821,12 +823,12 @@ internal sealed class FirstPersonHeldView : IDisposable
 
         MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
         bool inAds = (aimingDownSights || adsBlend > 0.20f)
-            && weaponReady
-            && !swapActive
+            && !rightSample.IsStowed
+            && rightSample.IsDrawn
             && !weaponReloadActive
             && profile.AdsIdleClip is not null;
-        bool raisingEquip = swapActive
-            && swapElapsed >= SwapDownSeconds
+        bool raisingEquip = rightSample.Phase == HeldPhase.Raising
+            && !raisingFromStow
             && !fighting.Busy
             && !profile.UsesClipLeftHand;
         bool playingReload = !fighting.Busy
@@ -834,22 +836,20 @@ internal sealed class FirstPersonHeldView : IDisposable
             && weaponReloadActive
             && profile.ReloadClip is not null
             && profile.ReloadSeconds > 0f;
+        ArmClip attackClip = inAds && profile.AdsAttackClip is ArmClip adsAtk
+            ? adsAtk
+            : profile.AttackClip;
         ArmClipFrame frame;
-        if (fighting.Busy && !fighting.IsReeling)
+        if (!fighting.IsReeling
+            && HeldTimeline.ClipAt(fighting.PlayerDoing, Hands.Right, attackClip) is ArmClipFrame liveAttackFrame)
         {
-            ArmClip attackClip = inAds && profile.AdsAttackClip is ArmClip adsAtk
-                ? adsAtk
-                : profile.AttackClip;
-            WeaponDefinition swingProfile = fighting.ActiveSwingWeapon;
-            frame = attackClip.At(
-                new PhaseTiming(swingProfile.WindupSeconds, swingProfile.ActiveSeconds, swingProfile.RecoverySeconds),
-                fighting.Elapsed);
+            frame = liveAttackFrame;
         }
         else if (raisingEquip)
         {
             frame = new ArmClipFrame(
                 profile.EquipClip,
-                Math.Clamp((swapElapsed - SwapDownSeconds) / SwapUpSeconds, 0f, 1f),
+                Math.Clamp(1f - rightSample.Lowered, 0f, 1f),
                 Fade: 0.06f);
         }
         else if (playingReload && profile.ReloadClip is string relClip)
@@ -885,23 +885,22 @@ internal sealed class FirstPersonHeldView : IDisposable
         Vector3 guardMove = GuardRaiseCarry * guardSmooth;
         Vector3 guardTurn = GuardRaiseTurn * guardSmooth;
 
+        (Vector3 transitionMove, Vector3 transitionTurn) = SampleHeldTransition(in rightSample);
+
         if (armsPublished)
         {
-            arms.Lead(frame with { Clip = FittedClip(arms, frame.Clip) }, leadDt);
+            arms.Lead(frame with { Clip = FittedClip(arms, shownWeaponId, frame.Clip) }, leadDt);
             (Vector3 recoilMove, Vector3 recoilTurn) = SampleRecoil();
-            (Vector3 swapMove, Vector3 swapTurn) = SampleSwap();
-            (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
             (Vector3 landMove, Vector3 landTurn) = SampleLanding();
             Vector3 inertiaMove = handResponse.CarryOffset(adsSmooth, cameraMotionScale);
-            arms.Carry = ClipCarry + profileCarry + swayMove + inertiaMove + recoilMove + swapMove + holsterMove + landMove + guardMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + swapTurn + holsterTurn + landTurn + guardTurn);
-            ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim()) : null;
+            arms.Carry = ClipCarry + profileCarry + swayMove + inertiaMove + recoilMove + transitionMove + landMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + swayTurn + recoilTurn + transitionTurn + landTurn + guardTurn);
+            ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim(shownWeaponId)) : null;
         }
         else
         {
-            (Vector3 holsterMove, Vector3 holsterTurn) = SampleHolster();
-            arms.Carry = ClipCarry + profileCarry + holsterMove + guardMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + holsterTurn + guardTurn);
+            arms.Carry = ClipCarry + profileCarry + transitionMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(hipTurn + transitionTurn + guardTurn);
             ridden = null;
         }
 
@@ -916,7 +915,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         lastArmsFact = armsFact;
         yield return armsFact;
 
-        if (weapons.TryGetValue(shownWeaponId, out var meshInfo))
+        if (rightSample.Visible && weapons.TryGetValue(shownWeaponId, out var meshInfo))
         {
             if (meshInfo.Socket is var (handBone, socketTransform, _))
             {
@@ -980,10 +979,12 @@ internal sealed class FirstPersonHeldView : IDisposable
             }
         }
 
-        if (activeOffHandId is not null && offHandItems.TryGetValue(activeOffHandId, out var offHand))
+        if (leftSample.Visible && leftSample.Shown is string offId && offHandItems.TryGetValue(offId, out var offHand))
         {
-            Vector3 offHandPos = OffHandUtilityGrip + offHand.Offset + (swayMove * 0.75f);
-            Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn(swayTurn * 0.6f) * offHand.Turn);
+            Vector3 offDrop = new(0f, -OffHandYieldDropMetres * leftSample.LoweredEased, 0f);
+            Vector3 offPitch = new(OffHandYieldPitchDegrees * leftSample.LoweredEased, 0f, 0f);
+            Vector3 offHandPos = OffHandUtilityGrip + offHand.Offset + offDrop + (swayMove * 0.75f);
+            Quaternion offHandTurn = Quaternion.Normalize(HeldFrames.Turn((swayTurn * 0.6f) + offPitch) * offHand.Turn);
             yield return new AppearanceFact(
                 ProductIds.FirstPersonOffHandObject,
                 false,
@@ -998,7 +999,8 @@ internal sealed class FirstPersonHeldView : IDisposable
     internal void AfterAppearanceSnapshot(bool drawn)
     {
         if (disposed || arms is null) return;
-        if (!drawn || holsterBlend >= 0.995f)
+        HeldSample rightSample = fighting.SampleRight;
+        if (!drawn || (rightSample.IsStowed && !rightSample.Visible))
         {
             armsPublished = false;
             weaponHung = false;
@@ -1007,13 +1009,15 @@ internal sealed class FirstPersonHeldView : IDisposable
             return;
         }
 
+        HeldSample leftSample = fighting.SampleLeft;
+        string shownWeaponId = WeaponCatalog.FromHeldRightId(rightSample.Shown);
         armsPublished = true;
-        arms.Reach(MainAim(), OffAim());
-        SyncJointAttachments();
-        SyncWeaponAnimationInstance();
+        arms.Reach(MainAim(shownWeaponId), OffAim(in rightSample, in leftSample));
+        SyncJointAttachments(shownWeaponId);
+        SyncWeaponAnimationInstance(shownWeaponId);
     }
 
-    private void SyncJointAttachments()
+    private void SyncJointAttachments(string shownWeaponId)
     {
         if (!weaponPublished || lastWeaponFact is not AppearanceFact wf)
         {
@@ -1092,7 +1096,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         _ => null,
     };
 
-    private void SyncWeaponAnimationInstance()
+    private void SyncWeaponAnimationInstance(string shownWeaponId)
     {
         if (!weaponPublished || !WeaponCatalog.IsFirearm(shownWeaponId) || !weapons.TryGetValue(shownWeaponId, out var meshInfo))
         {
@@ -1184,7 +1188,7 @@ internal sealed class FirstPersonHeldView : IDisposable
     /// The shown weapon's own copy of a clip (`FPS_Pistol_Idle@dueling_pistol`), whose fingers, support hand and sights
     /// were solved on that weapon, or the plain clip for the weapon its family's clips were baked on.
     /// </summary>
-    private string FittedClip(FirstPersonArms arms, string clip)
+    private string FittedClip(FirstPersonArms arms, string shownWeaponId, string clip)
     {
         if (!weapons.TryGetValue(shownWeaponId, out var held) || held.Socket is not { } socket) return clip;
         if (!fittedClips.TryGetValue((socket.Weapon, clip), out string? fitted))
@@ -1195,7 +1199,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         return fitted;
     }
 
-    private HandAim MainAim()
+    private HandAim MainAim(string shownWeaponId)
     {
         MeleeAnimProfile profile = ProfileForWeapon(shownWeaponId);
         Vector3 grip = ridden?.Grip ?? new Vector3(0.24f, -0.24f, -0.45f);
@@ -1204,18 +1208,32 @@ internal sealed class FirstPersonHeldView : IDisposable
         return new HandAim(grip, look, profile.HandHold, 0f, ElbowPole, ShapeClip: false);
     }
 
-    private HandAim OffAim()
+    private HandAim OffAim(in HeldSample rightSample, in HeldSample leftSample)
     {
         Vector3 leftPole = HeldFrames.Mirror(ElbowPole);
-        if (activeOffHandId is not null && offHandItems.ContainsKey(activeOffHandId))
+        if (leftSample.Visible && leftSample.Shown is string offId && offHandItems.ContainsKey(offId))
         {
+            Vector3 offDrop = new(0f, -OffHandYieldDropMetres * leftSample.LoweredEased, 0f);
             return new HandAim(
-                OffHandUtilityGrip + (swayMove * 0.75f),
+                OffHandUtilityGrip + offDrop + (swayMove * 0.75f),
                 Quaternion.Identity,
                 OffHandUtilityHold,
                 0f,
                 leftPole,
                 Reach: 1f);
+        }
+
+        // For rifles/longarms using a support hand, blend smoothly back along Doing's recovery when Support == Returning (#13194).
+        if (rightSample.Support == SupportState.Returning)
+        {
+            float share = Math.Clamp(rightSample.SupportShare, 0f, 1f);
+            Vector3 target = Vector3.Lerp(OffHandRestGrip, OffHandUtilityGrip, share);
+            return new HandAim(target, Quaternion.Identity, null, 0f, leftPole, Reach: 1f - share, ShapeClip: false);
+        }
+
+        if (rightSample.Support == SupportState.Away)
+        {
+            return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 1f, ShapeClip: false);
         }
 
         // All 1H/2H melee, tools, polearms, fists, pistols, and shouldered longarms are solved offline
@@ -1244,21 +1262,28 @@ internal sealed class FirstPersonHeldView : IDisposable
         return (new Vector3(0f, 0.015f * wave, 0.045f * wave), new Vector3(9f * wave, -4f * wave, 5f * wave));
     }
 
-    private (Vector3 Move, Vector3 Turn) SampleSwap()
+    private (Vector3 Move, Vector3 Turn) SampleHeldTransition(in HeldSample sample)
     {
-        if (!swapActive) return (Vector3.Zero, Vector3.Zero);
-        float t = swapElapsed < SwapDownSeconds
-            ? swapElapsed / SwapDownSeconds
-            : 1f - Math.Clamp((swapElapsed - SwapDownSeconds) / SwapUpSeconds, 0f, 1f);
-        float smooth = t * t * (3f - (2f * t));
-        return (new Vector3(0f, -SwapDropMetres * smooth, 0f), new Vector3(SwapPitchDegrees * smooth, 0f, 0f));
-    }
+        Vector3 move = Vector3.Zero;
+        Vector3 turn = Vector3.Zero;
 
-    private (Vector3 Move, Vector3 Turn) SampleHolster()
-    {
-        if (holsterBlend <= 0.0001f) return (Vector3.Zero, Vector3.Zero);
-        float smooth = holsterBlend * holsterBlend * (3f - (2f * holsterBlend));
-        return (new Vector3(0f, -HolsterDropMetres * smooth, 0f), new Vector3(HolsterPitchDegrees * smooth, 0f, 0f));
+        float eased = sample.LoweredEased;
+        if (eased > 0.0001f)
+        {
+            bool stowCurve = sample.IsStowed || raisingFromStow;
+            float drop = stowCurve ? HolsterDropMetres : SwapDropMetres;
+            float pitch = stowCurve ? HolsterPitchDegrees : SwapPitchDegrees;
+            move.Y -= drop * eased;
+            turn.X += pitch * eased;
+        }
+
+        if (sample.Phase == HeldPhase.Regripping && sample.Regrip < 0.9999f)
+        {
+            float settle = MathF.Sin((1f - sample.Regrip) * MathF.PI);
+            turn.Z += RegripRollDegrees * settle;
+        }
+
+        return (move, turn);
     }
 
     private void TryLoadParahumanArms()

@@ -358,10 +358,11 @@ internal static class Step2Runs
         Check.Equal($"refused: {WanderingActions.NeedPickaxeRefusal}", noPickaxe,
             "typing 'dig' without a pickaxe in hand refuses with settled message (#12727)");
 
-        // 3. Equip Pickaxe from pack -> single press starts swing and digs at the strike window (NOT on windup frame 0).
+        // 3. Equip Pickaxe from pack -> allow draw transition to finish, then single press starts swing and digs at the strike window (NOT on windup frame 0).
         int pickaxeSlot = session.Inventory.Held().First(s => s.Item == ItemCatalog.Pickaxe).Slot;
         stage.Call(_ => session.Inventory.Equip(pickaxeSlot));
         Check.That(session.Combat.HasPickaxeInHand, "equipping Miner's Pickaxe puts pickaxe in hand");
+        for (int i = 0; i < 24; i++) session.StepPlay(); // finish HeldHands lower/raise draw (#13194)
 
         TerrainVoxelAddress firstTarget = stage.Call(_ => session.Player.Aim().Target);
         Check.Equal((ushort)BlockId.Dirt, stage.Call(_ => session.Player.ActiveDebugRoom!.MaterialAt(firstTarget)),
@@ -445,6 +446,7 @@ internal static class Step2Runs
 
         // 6b. Early-strike buffer via Presses for blade as well: pressing KeyJ slightly before swing ends buffers & fires once idle.
         stage.Call(_ => session.Combat.SelectWeaponFromCommand(WeaponCatalog.BladeId));
+        for (int i = 0; i < 24; i++) session.StepPlay(); // finish HeldHands lower/raise draw (#13194)
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed));
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Released));
         int swingStartCount = session.Combat.Swing.SwingCount;

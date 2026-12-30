@@ -67,7 +67,7 @@ internal static class CombatRuns
         Record("lmb-held-released");
         Check.Equal(3, session.Combat.Swing.SwingCount, "holding Primary click does not auto-repeat");
 
-        // 3. Ready / put-away weapon toggle (KeyV), and attacking while stowed readies + swings.
+        // 3. Ready / put-away weapon toggle (KeyV), and attacking while stowed draws + buffers strike cleanly via HeldHands + Presses (#13194).
         session.StepPlay(InputEvents.Key(ReadyWeaponKey, InputEdge.Pressed), InputEvents.Key(ReadyWeaponKey, InputEdge.Released));
         Record("stowed");
         Check.That(!session.Combat.HeldView.WeaponReady, "ready toggle stows weapon");
@@ -78,19 +78,21 @@ internal static class CombatRuns
 
         session.StepPlay(InputEvents.Key(ReadyWeaponKey, InputEdge.Pressed), InputEvents.Key(ReadyWeaponKey, InputEdge.Released));
         session.StepPlay(InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Pressed), InputEvents.Key(KeyboardControl.KeyJ, InputEdge.Released));
+        for (int i = 0; i < 6 && session.Combat.Swing.SwingCount < 4; i++) session.StepPlay();
         Record("attack-while-stowed");
         Check.That(session.Combat.HeldView.WeaponReady && session.Combat.Swing.SwingCount == 4,
-            "striking while stowed automatically readies the weapon and swings");
+            "striking while stowed draws the weapon and executes the buffered swing once raised (#13194)");
 
-        // 4. combat-lab Digit1..Digit4 weapon switching: ignored mid-swing, switches cleanly once idle.
+        // 4. combat-lab Digit1..Digit4 weapon switching via HeldHands (#13194): requesting Digit2 mid-swing
+        //    keeps Blade shown through contact and swaps cleanly to Cutlass once contact finishes.
         session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
         Record("digit2-while-busy");
-        Check.Equal(WeaponCatalog.All[0].Id, session.Combat.Swing.Equipped.Id, "cannot switch weapons mid-swing");
+        Check.Equal(WeaponCatalog.All[0].Id, session.Combat.Swing.ShownWeapon.Id, "Shown weapon stays Blade during active wind-up/contact (#13194)");
+        Check.Equal(WeaponCatalog.All[1].Id, session.Combat.Swing.Equipped.Id, "Digit2 queues Cutlass as Requested mid-swing (#13194)");
 
-        for (int i = 0; i < 45; i++) session.StepPlay();
-        session.StepPlay(InputEvents.Key(KeyboardControl.Digit2, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit2, InputEdge.Released));
+        for (int i = 0; i < 55; i++) session.StepPlay();
         Record("digit2-idle");
-        Check.Equal(WeaponCatalog.All[1].Id, session.Combat.Swing.Equipped.Id, "Digit2 switches to weapon #2 in combat-lab");
+        Check.Equal(WeaponCatalog.All[1].Id, session.Combat.Swing.ShownWeapon.Id, "queued Digit2 swaps to Cutlass once contact ends (#13194)");
 
         session.StepPlay(InputEvents.Key(KeyboardControl.Digit3, InputEdge.Pressed), InputEvents.Key(KeyboardControl.Digit3, InputEdge.Released));
         Record("digit3-idle");
@@ -104,7 +106,7 @@ internal static class CombatRuns
         Record("digit1-idle");
         Check.Equal(WeaponCatalog.All[0].Id, session.Combat.Swing.Equipped.Id, "Digit1 returns to Frontier Blade in combat-lab");
 
-        rec.End("C04D96D030C7A01F");
+        rec.End("466B6FA2C80469ED");
     }
 
     internal static void FirearmAds(Stage stage)

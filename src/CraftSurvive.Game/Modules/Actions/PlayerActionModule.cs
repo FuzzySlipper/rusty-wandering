@@ -327,6 +327,13 @@ internal sealed class PlayerActionModule : IDisposable
             created.RestoreOwed(savedOwed);
         }
 
+        if (combat is not null)
+        {
+            // Keep waiting worlds advancing while hands swap, draw, regrip, or reload (#13194, docs/holding.md).
+            created.PlayTime.Takes("changing hands", () => combat.IsChangingHands, canAct: true);
+            created.PlayTime.Takes("reloading firearm", () => combat.Hands.IsWorking, canAct: true);
+        }
+
         created.OnUsed += OnPackItemUsed;
         created.OnOwedCleared += () => SavePackUseHoldNow();
         return created;
@@ -400,6 +407,9 @@ internal sealed class PlayerActionModule : IDisposable
         HasFirearmInHand = () => combat?.HasFirearmInHand == true,
         HasLitChargeInHand = () => blast.HasLitChargeInHand,
         IsSwingBusy = () => combat?.Swing.Busy == true,
+        IsRightHandChanging = () => combat is not null && !combat.IsRightStowed && !combat.CanRightHandAct,
+        IsWeaponStowed = () => combat?.IsRightStowed == true,
+        DrawWeapon = () => combat?.DrawRightIfStowed(),
         IsPackUseBusy = () => PackUses.IsBusy,
         PackUseBusyReason = () => PackUses.BusyReason,
         HasDigTarget = dir => player.HasDigTarget(dir),

@@ -1,4 +1,6 @@
 using CraftSurvive.Game.Modules.Rpg;
+using RustyWorlds.Actors;
+using RustyWorlds.Holding;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -114,6 +116,170 @@ internal static class WeaponCatalog
         || string.Equals(id, BreechCarbineId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, DuelingPistolId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, RevolvingRifleId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True for shouldered two-handed longarms (rifles, muskets, carbines, shotguns, blunderbuss, revolving rifle).</summary>
+    internal static bool IsLongarm(string? id) =>
+        string.Equals(id, PercussionRifleId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, KentuckyRifleId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, FlintlockMusketId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, RifledMusketId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, MilitaryRifleId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, BrassBlunderbussId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, CavalryCarbineId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, DoubleBarrelFowlerId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, CoachGunId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, BreechCarbineId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, RevolvingRifleId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True for two-handed melee polearms and heavy long-hafted tools that occupy both hands while carried (#13194).</summary>
+    internal static bool IsTwoHandedCarry(string? id) =>
+        string.Equals(id, SpearId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, AlpenstockId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, HarbourGaffId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, FellingAxeId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, PickaxeId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, MattockId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, SpadeId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, WoodMaulId, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when <paramref name="id"/> uses the left hand as a support hand while carried in the right hand (#13194).</summary>
+    internal static bool UsesSupportHand(string? id, bool stockAttached = false) =>
+        IsLongarm(id) || (SupportsDetachableStock(id) && stockAttached);
+
+    /// <summary>Normalizes a Wandering weapon id into the canonical <see cref="HeldHands"/> right-hand item id (<c>null</c> for unarmed/fists).</summary>
+    internal static string? ToHeldRightId(string? weaponId)
+    {
+        if (string.IsNullOrWhiteSpace(weaponId) || string.Equals(weaponId, FistsId, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return Find(weaponId)?.Id ?? weaponId.Trim().ToLowerInvariant();
+    }
+
+    /// <summary>Converts a <see cref="HeldHands"/> right-hand item id back into a <see cref="WeaponCatalog"/> id (<see cref="FistsId"/> when empty).</summary>
+    internal static string FromHeldRightId(string? heldItemId) =>
+        string.IsNullOrWhiteSpace(heldItemId) ? FistsId : heldItemId;
+
+    /// <summary>Normalizes an off-hand item id for <see cref="HeldHands"/> (<c>null</c> when empty).</summary>
+    internal static string? NormalizeOffHandId(string? itemId) =>
+        string.IsNullOrWhiteSpace(itemId) ? null : itemId.Trim().ToLowerInvariant();
+
+    /// <summary>Which <see cref="Hands"/> a strike, shot, or close-quarters firearm melee deed occupies in <see cref="Doing"/> (#13194).</summary>
+    internal static Hands ActionHandsFor(string? deedOrWeaponId, bool stockAttached = false)
+    {
+        if (string.IsNullOrWhiteSpace(deedOrWeaponId))
+            return Hands.Right;
+        if (string.Equals(deedOrWeaponId, "firearm_bayonet_thrust", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(deedOrWeaponId, "firearm_buttstock_bash", StringComparison.OrdinalIgnoreCase))
+        {
+            return Hands.Both;
+        }
+        if (string.Equals(deedOrWeaponId, "firearm_pistol_whip", StringComparison.OrdinalIgnoreCase))
+            return Hands.Right;
+        return IsTwoHandedCarry(deedOrWeaponId) || UsesSupportHand(deedOrWeaponId, stockAttached)
+            ? Hands.Both
+            : Hands.Right;
+    }
+
+    // --- Shared RustyWorlds.Holding.HeldItemSpec transition timings (#13194) ---
+    internal const float DefaultLowerSeconds = 0.14f;
+    internal const float DefaultRaiseSeconds = 0.22f;
+    internal const float DefaultRegripSeconds = 0.10f;
+    internal const float FirearmRegripSeconds = 0.14f;
+    internal const float PistolLowerSeconds = 0.12f;
+    internal const float PistolRaiseSeconds = 0.18f;
+    internal const float LightBladeLowerSeconds = 0.10f;
+    internal const float LightBladeRaiseSeconds = 0.16f;
+    internal const float LightBladeRegripSeconds = 0.08f;
+    internal const float TwoHandLowerSeconds = 0.16f;
+    internal const float TwoHandRaiseSeconds = 0.24f;
+    internal const float TwoHandRegripSeconds = 0.14f;
+    internal const float OffHandLowerSeconds = 0.10f;
+    internal const float OffHandRaiseSeconds = 0.16f;
+    internal const float OffHandRegripSeconds = 0.08f;
+
+    /// <summary>Returns the <see cref="HeldItemSpec"/> governing lower, raise, regrip, support-hand, and carry occupancy for any Wandering item (#13194).</summary>
+    internal static HeldItemSpec HeldSpecFor(string? item, bool stockAttached = false)
+    {
+        if (string.IsNullOrWhiteSpace(item) || string.Equals(item, FistsId, StringComparison.OrdinalIgnoreCase))
+            return HeldItemSpec.Empty;
+
+        if (UsesSupportHand(item, stockAttached))
+        {
+            return new HeldItemSpec
+            {
+                Occupies = Hands.Right,
+                UsesSupport = true,
+                LowerSeconds = DefaultLowerSeconds,
+                RaiseSeconds = DefaultRaiseSeconds,
+                RegripSeconds = FirearmRegripSeconds,
+                SwitchWhen = SwitchWhen.AfterContact,
+            };
+        }
+
+        if (IsFirearm(item))
+        {
+            return new HeldItemSpec
+            {
+                Occupies = Hands.Right,
+                UsesSupport = false,
+                LowerSeconds = PistolLowerSeconds,
+                RaiseSeconds = PistolRaiseSeconds,
+                RegripSeconds = FirearmRegripSeconds,
+                SwitchWhen = SwitchWhen.AfterContact,
+            };
+        }
+
+        if (IsTwoHandedCarry(item))
+        {
+            return new HeldItemSpec
+            {
+                Occupies = Hands.Both,
+                UsesSupport = false,
+                LowerSeconds = TwoHandLowerSeconds,
+                RaiseSeconds = TwoHandRaiseSeconds,
+                RegripSeconds = TwoHandRegripSeconds,
+                SwitchWhen = SwitchWhen.AfterContact,
+            };
+        }
+
+        if (string.Equals(item, BowieId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item, DirkId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item, SwordBayonetId, StringComparison.OrdinalIgnoreCase))
+        {
+            return new HeldItemSpec
+            {
+                Occupies = Hands.Right,
+                UsesSupport = false,
+                LowerSeconds = LightBladeLowerSeconds,
+                RaiseSeconds = LightBladeRaiseSeconds,
+                RegripSeconds = LightBladeRegripSeconds,
+                SwitchWhen = SwitchWhen.AfterContact,
+            };
+        }
+
+        if (Find(item) is not null)
+        {
+            return new HeldItemSpec
+            {
+                Occupies = Hands.Right,
+                UsesSupport = false,
+                LowerSeconds = DefaultLowerSeconds,
+                RaiseSeconds = DefaultRaiseSeconds,
+                RegripSeconds = DefaultRegripSeconds,
+                SwitchWhen = SwitchWhen.AfterContact,
+            };
+        }
+
+        // Off-hand utility props (lantern, buckler, pitch_torch, spyglass, compass, etc.).
+        return new HeldItemSpec
+        {
+            Occupies = Hands.Left,
+            UsesSupport = false,
+            LowerSeconds = OffHandLowerSeconds,
+            RaiseSeconds = OffHandRaiseSeconds,
+            RegripSeconds = OffHandRegripSeconds,
+            SwitchWhen = SwitchWhen.AfterContact,
+        };
+    }
 
     internal static bool SupportsDetachableStock(string? id) =>
         string.Equals(id, DragoonRevolverId, StringComparison.OrdinalIgnoreCase);

@@ -854,8 +854,8 @@ internal static class BlastRuns
                     p.ProbeCombat.SetReadyFromCommand("on");
                     p.ProbePlayer.LookTo(0d, 0d);
                 });
-                // Step a few ticks so overworld ground under player is resident.
-                for (int i = 0; i < 6; i++) session1.Update();
+                // Step past HeldHands lower/raise draw so Felling Axe is ready and overworld ground is resident (#13194).
+                for (int i = 0; i < 24; i++) session1.Update();
 
                 (spotA, spotB, spotC) = session1.Call(p =>
                 {

@@ -28,6 +28,7 @@ using CharacterStance = Rusty.Engine.CharacterStance;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
+using RustyWorlds.Holding;
 using RustyWorlds.Hotbars;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
@@ -431,7 +432,30 @@ SavedForm[] forms =
             [
                 new SavedActorOrigin(new ActorId(1UL), ActorOrigin.Named("player")),
                 new SavedActorOrigin(new ActorId(77UL), ActorOrigin.Born("gaunt@save-core", 0)),
-            ]),
+            ],
+            PlayerHands: new HeldHandsState(
+                Right: new HeldHandState(
+                    Requested: WeaponCatalog.PercussionRifleId,
+                    Shown: WeaponCatalog.CutlassId,
+                    Phase: HeldPhase.Regripping,
+                    Lowered: 0.45f,
+                    RegripLeft: 0.08f,
+                    RegripTotal: 0.14f,
+                    Stowed: false,
+                    WorkNeeds: Hands.Both,
+                    WorkDelay: 0.25f,
+                    WorkRegrip: 0.14f),
+                Left: new HeldHandState(
+                    Requested: "lantern",
+                    Shown: "lantern",
+                    Phase: HeldPhase.Stowed,
+                    Lowered: 1f,
+                    RegripLeft: 0f,
+                    RegripTotal: 0f,
+                    Stowed: false,
+                    WorkNeeds: Hands.None,
+                    WorkDelay: 0f,
+                    WorkRegrip: 0f))),
         1,
         (left, right) => left.Strikes.NextDeed == right.Strikes.NextDeed
             && left.Strikes.UnderWay.Count == right.Strikes.UnderWay.Count
@@ -460,7 +484,8 @@ SavedForm[] forms =
             && left.StrikesPlayerPressure.Threats.SequenceEqual(right.StrikesPlayerPressure.Threats)
             && left.PlayerPressureLeft == right.PlayerPressureLeft
             && left.ActorThreats.SequenceEqual(right.ActorThreats)
-            && left.ActorOrigins.SequenceEqual(right.ActorOrigins),
+            && left.ActorOrigins.SequenceEqual(right.ActorOrigins)
+            && left.PlayerHands == right.PlayerHands,
         seed => new FightingStateCodec(identity with { Seed = seed })),
 ];
 
@@ -970,6 +995,27 @@ Check.That(harmTracker.Sequence == firstExposureSeq + 1, "taking shelter ends th
 
 harmTracker.Reset();
 Check.That(harmTracker.Sequence == 0 && harmTracker.LastHarm == SurvivalHarm.None, "Reset clears harm sequence and cause");
+
+Check.Section("FightingStateCodec rejects invalid HeldHandsState bounds (#13194)", () =>
+{
+    FightingStateCodec fightCodec = new(identity);
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerHands = new HeldHandsState(new HeldHandState("blade", "blade", Lowered: 1.5f), default),
+    })), "FightingStateCodec refuses Lowered > 1");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerHands = new HeldHandsState(new HeldHandState("blade", "blade", Phase: (HeldPhase)99), default),
+    })), "FightingStateCodec refuses unknown HeldPhase");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerHands = new HeldHandsState(new HeldHandState("blade", "blade", WorkNeeds: (Hands)0x80), default),
+    })), "FightingStateCodec refuses invalid WorkNeeds bits");
+    Check.That(Throws(() => fightCodec.Encode(FightingSaveSnapshot.Empty with
+    {
+        PlayerHands = new HeldHandsState(new HeldHandState("blade", "blade", RegripLeft: -0.05f), default),
+    })), "FightingStateCodec refuses negative RegripLeft");
+});
 
 return Check.Finish("SaveCore");
 

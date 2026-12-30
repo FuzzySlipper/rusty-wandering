@@ -750,6 +750,7 @@ internal static class Step4Runs
             Check.Equal((ushort)BlockId.Dirt, p.ProbePlayer.ActiveDebugRoom!.MaterialAt(firstBlock), "first dirt block intact before RT hold");
             Check.Equal((ushort)BlockId.Dirt, p.ProbePlayer.ActiveDebugRoom!.MaterialAt(secondBlock), "second dirt block intact before RT hold");
         });
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
         harness.Update(InputEvents.ControllerButton(ControllerButton.Button7, InputEdge.Pressed));
         for (int i = 0; i < 120; i++)
             harness.Update(InputEvents.ControllerButton(ControllerButton.Button7, InputEdge.Held));

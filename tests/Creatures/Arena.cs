@@ -160,7 +160,7 @@ internal sealed class Arena : IDisposable
 
     internal void Weapon(string id)
     {
-        grounds.Call(_ => Combat.SelectWeaponFromCommand(id));
+        grounds.Call(_ => Combat.EquipWeaponImmediate(id));
         Check.Equal(id, Combat.Swing.Equipped.Id, "the weapon is in hand");
     }
 

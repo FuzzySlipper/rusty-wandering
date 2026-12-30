@@ -32,6 +32,9 @@ internal sealed class WanderingActionBindings
     internal Func<bool>? HasFirearmInHand { get; init; }
     internal Func<bool>? HasLitChargeInHand { get; init; }
     internal Func<bool>? IsSwingBusy { get; init; }
+    internal Func<bool>? IsRightHandChanging { get; init; }
+    internal Func<bool>? IsWeaponStowed { get; init; }
+    internal Action? DrawWeapon { get; init; }
     internal Func<bool>? IsPackUseBusy { get; init; }
     internal Func<string>? PackUseBusyReason { get; init; }
     internal Func<bool>? CanStrikeNow { get; init; }
@@ -119,6 +122,7 @@ internal sealed class WanderingActions : IDisposable
     internal const string NothingForTorchRefusal = "Nothing within reach to place the torch on.";
     internal const string NothingToUndoRefusal = "Nothing to undo.";
     internal const string StillSwingingRefusal = "Still swinging.";
+    internal const string HandChangingRefusal = "Hand is still changing.";
     internal const string PackUseBusyRefusal = "Hands busy.";
     internal const string SizedHotbarBindRefusal = "Sized placement requests cannot be bound to the hotbar.";
     internal const string NonBindableHotbarActionRefusal = "Hotbar controls cannot be bound to a hotbar slot.";
@@ -192,11 +196,13 @@ internal sealed class WanderingActions : IDisposable
 
         presses = new Presses(catalog.Ask, catalog.WouldRefuse)
         {
-            // Keep early strike/dig presses for 0.30 s when mid-swing; never buffer pack-use hold-ups or weapon switches.
+            // Keep early strike/dig/gun-melee presses for 0.30 s while mid-swing or finishing a hand draw/swap;
+            // never buffer pack-use hold-ups or weapon switches (#12727, #13194).
             KeepsFor = static (asked, why) =>
                 why.Kind == RefusalKind.NotReady
-                && asked.Do is "strike" or "dig" or "dig-swing"
-                && string.Equals(why.Why, StillSwingingRefusal, StringComparison.Ordinal)
+                && asked.Do is "strike" or "dig" or "dig-swing" or "gun-melee"
+                && (string.Equals(why.Why, StillSwingingRefusal, StringComparison.Ordinal)
+                    || string.Equals(why.Why, HandChangingRefusal, StringComparison.Ordinal))
                     ? EarlyStrikeBufferSeconds
                     : 0d,
         };
@@ -235,6 +241,8 @@ internal sealed class WanderingActions : IDisposable
                     return busy;
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
+                if (bindings.IsRightHandChanging?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, HandChangingRefusal);
                 if (bindings.CanStrikeNow is { } canStrike && !canStrike())
                     return new Refusal(RefusalKind.AgainstTheRules, "Cannot strike right now.");
                 return null;
@@ -257,6 +265,8 @@ internal sealed class WanderingActions : IDisposable
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
+                if (bindings.IsRightHandChanging?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, HandChangingRefusal);
                 Vector3? dir = ResolveOptionalDirection(asked.To);
                 if (bindings.HasDigTarget is { } hasTarget && !hasTarget(dir))
                     return new Refusal(RefusalKind.TooFar, NothingToDigRefusal);
@@ -278,6 +288,8 @@ internal sealed class WanderingActions : IDisposable
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
+                if (bindings.IsRightHandChanging?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, HandChangingRefusal);
                 return null;
             },
         });
@@ -386,6 +398,8 @@ internal sealed class WanderingActions : IDisposable
                     return new Refusal(RefusalKind.AgainstTheRules, NeedFirearmRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
+                if (bindings.IsRightHandChanging?.Invoke() == true)
+                    return new Refusal(RefusalKind.NotReady, HandChangingRefusal);
                 return null;
             },
         });
@@ -664,9 +678,7 @@ internal sealed class WanderingActions : IDisposable
         {
             Much = new Amount("slot", 1, WanderingControls.CombatLabWeaponSlots),
             NeedsMuch = true,
-            Refuses = _ => bindings.IsSwingBusy?.Invoke() == true
-                ? new Refusal(RefusalKind.NotReady, StillSwingingRefusal)
-                : null,
+            Takes = "changing hands",
         });
 
         catalog.Add(new WorldPlayerAction("rest", "Rest until dawn", _ =>
@@ -775,11 +787,15 @@ internal sealed class WanderingActions : IDisposable
                 }
                 else if (primaryBeganAsDig)
                 {
+                    if (bindings.IsWeaponStowed?.Invoke() == true)
+                        bindings.DrawWeapon?.Invoke();
                     presses.Take(digHoldKey, ActionEdge.Pressed);
                     presses.Take(digSwingKey, ActionEdge.Pressed);
                 }
                 else
                 {
+                    if (bindings.IsWeaponStowed?.Invoke() == true)
+                        bindings.DrawWeapon?.Invoke();
                     presses.Take(strikeKey, ActionEdge.Pressed);
                 }
             }
@@ -887,6 +903,8 @@ internal sealed class WanderingActions : IDisposable
 
         if (ev.Action == WanderingControls.FirearmMelee)
         {
+            if (ev.Edge == ActionEdge.Pressed && bindings.IsWeaponStowed?.Invoke() == true)
+                bindings.DrawWeapon?.Invoke();
             presses.Take(firearmMeleeKey, ev.Edge);
             return;
         }

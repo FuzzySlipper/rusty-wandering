@@ -5,6 +5,7 @@ using System.Text;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
+using RustyWorlds.Holding;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -24,21 +25,24 @@ internal readonly record struct SavedActorDoing(ActorId Who, DoingState Doing);
 internal readonly record struct SavedActorOrigin(ActorId Who, ActorOrigin Origin);
 
 /// <summary>
-/// Result of restoring <see cref="FightingSaveSnapshot"/> through <see cref="Strikes.Restore(StrikesState, Func{ActorId, string, Attack?})"/>
-/// and <see cref="Blasts.Restore(IEnumerable{LitState}, Func{string, Charge?})"/> (#13157, #13182).
+/// Result of restoring <see cref="FightingSaveSnapshot"/> through <see cref="Strikes.Restore(StrikesState, Func{ActorId, string, Attack?})"/>,
+/// <see cref="Blasts.Restore(IEnumerable{LitState}, Func{string, Charge?})"/>, and <see cref="HeldHands.Restore(in HeldHandsState, Func{string, bool}?)"/>
+/// (#13157, #13182, #13194).
 /// </summary>
 internal readonly record struct FightingRestoreReceipt(
     bool Restored,
     IReadOnlyList<string> DroppedAttacks,
-    IReadOnlyList<string> DroppedCharges)
+    IReadOnlyList<string> DroppedCharges,
+    IReadOnlyList<string>? DroppedHeldItems = null)
 {
-    internal static FightingRestoreReceipt None { get; } = new(false, [], []);
+    internal IReadOnlyList<string> DroppedHeld => DroppedHeldItems ?? [];
+    internal static FightingRestoreReceipt None { get; } = new(false, [], [], []);
 }
 
 /// <summary>
-/// Complete persisted combat snapshot under <see cref="SaveManifest.CombatFighting"/> (#13157, #13181, #13182):
+/// Complete persisted combat snapshot under <see cref="SaveManifest.CombatFighting"/> (#13157, #13181, #13182, #13194):
 /// keeps blows, throws, recoveries, lunges, shots in flight, burning fuses, placed powder kegs, player &amp; actor
-/// <see cref="DoingState"/>, player <see cref="GuardState"/>, and <see cref="Pressure"/> across saves.
+/// <see cref="DoingState"/>, player <see cref="GuardState"/>, <see cref="Pressure"/>, and two-hand <see cref="HeldHandsState"/> across saves.
 /// </summary>
 internal sealed record FightingSaveSnapshot(
     StrikesState Strikes,
@@ -61,7 +65,8 @@ internal sealed record FightingSaveSnapshot(
     PressureState? StrikesPlayerPressure,
     float PlayerPressureLeft,
     IReadOnlyList<ThreatOf> ActorThreats,
-    IReadOnlyList<SavedActorOrigin> ActorOrigins)
+    IReadOnlyList<SavedActorOrigin> ActorOrigins,
+    HeldHandsState? PlayerHands = null)
 {
     internal static FightingSaveSnapshot Empty { get; } = new(
         Strikes: new StrikesState(1UL, [], []),
@@ -84,7 +89,8 @@ internal sealed record FightingSaveSnapshot(
         StrikesPlayerPressure: null,
         PlayerPressureLeft: 0f,
         ActorThreats: [],
-        ActorOrigins: []);
+        ActorOrigins: [],
+        PlayerHands: null);
 }
 
 /// <summary>
@@ -201,6 +207,14 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
                 WriteNullableString(w, entry.Origin.Place);
                 w.Write(entry.Origin.Seed);
             }
+
+            // 8. Two-hand HeldHandsState (omits derived support/yielding fields, #13194).
+            w.Write(state.PlayerHands.HasValue);
+            if (state.PlayerHands is HeldHandsState playerHands)
+            {
+                WriteHeldHandState(w, playerHands.Right);
+                WriteHeldHandState(w, playerHands.Left);
+            }
         }
 
         byte[] raw = payload.ToArray();
@@ -316,6 +330,15 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
             actorOrigins.Add(new SavedActorOrigin(who, new ActorOrigin(kind, name, place, seed)));
         }
 
+        // 8. Two-hand HeldHandsState (#13194)
+        HeldHandsState? playerHands = null;
+        if (ReadBool(body, ref offset, "has player hands"))
+        {
+            HeldHandState rightHand = ReadHeldHandState(body, ref offset);
+            HeldHandState leftHand = ReadHeldHandState(body, ref offset);
+            playerHands = new HeldHandsState(rightHand, leftHand);
+        }
+
         if (offset != body.Length)
             throw new InvalidOperationException($"{Key.Key} has {body.Length - offset} trailing bytes.");
 
@@ -340,7 +363,8 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
             StrikesPlayerPressure: strikesPressure,
             PlayerPressureLeft: playerPressureLeft,
             ActorThreats: actorThreats,
-            ActorOrigins: actorOrigins);
+            ActorOrigins: actorOrigins,
+            PlayerHands: playerHands);
 
         Validate(snapshot);
         return snapshot;
@@ -391,6 +415,28 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         ValidateDoing(state.PlayerDoing);
         ValidateGuard(state.PlayerGuard);
         foreach (SavedActorDoing entry in state.ActorDoings) ValidateDoing(entry.Doing);
+        if (state.PlayerHands is HeldHandsState playerHands)
+        {
+            ValidateHeldHand(playerHands.Right);
+            ValidateHeldHand(playerHands.Left);
+        }
+    }
+
+    private static void ValidateHeldHand(in HeldHandState hand)
+    {
+        if (!Enum.IsDefined(hand.Phase))
+            throw new InvalidOperationException($"{Key.Key} holds an unknown HeldPhase value.");
+        if ((hand.WorkNeeds & ~Hands.Both) != 0)
+            throw new InvalidOperationException($"{Key.Key} holds an invalid HeldHandState.WorkNeeds value.");
+        if (!float.IsFinite(hand.Lowered) || hand.Lowered < 0f || hand.Lowered > 1f)
+            throw new InvalidOperationException($"{Key.Key} holds an out-of-range HeldHandState.Lowered value.");
+        if (!float.IsFinite(hand.RegripLeft) || hand.RegripLeft < 0f
+            || !float.IsFinite(hand.RegripTotal) || hand.RegripTotal < 0f
+            || !float.IsFinite(hand.WorkDelay) || hand.WorkDelay < 0f
+            || !float.IsFinite(hand.WorkRegrip) || hand.WorkRegrip < 0f)
+        {
+            throw new InvalidOperationException($"{Key.Key} holds an invalid HeldHandState timer value.");
+        }
     }
 
     private static void ValidateHandName(string? hand)
@@ -554,6 +600,20 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         w.Write(guard.Held);
         w.Write(guard.Asked);
         w.Write(guard.Anew);
+    }
+
+    private static void WriteHeldHandState(BinaryWriter w, in HeldHandState hand)
+    {
+        WriteNullableString(w, hand.Requested);
+        WriteNullableString(w, hand.Shown);
+        w.Write((byte)hand.Phase);
+        w.Write(hand.Lowered);
+        w.Write(hand.RegripLeft);
+        w.Write(hand.RegripTotal);
+        w.Write(hand.Stowed);
+        w.Write((byte)hand.WorkNeeds);
+        w.Write(hand.WorkDelay);
+        w.Write(hand.WorkRegrip);
     }
 
     private static void WriteBlowTimes(BinaryWriter w, in BlowTimes times)
@@ -875,6 +935,31 @@ internal sealed class FightingStateCodec(SaveIdentity identity) : IProductStateC
         bool asked = ReadBool(body, ref offset, "guard asked");
         bool anew = ReadBool(body, ref offset, "guard anew");
         return new GuardState(does, into, height, since, up, counted, wasDown, tires, isOut, held, asked, anew);
+    }
+
+    private static HeldHandState ReadHeldHandState(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string? requested = ReadNullableString(body, ref offset, "held requested");
+        string? shown = ReadNullableString(body, ref offset, "held shown");
+        HeldPhase phase = (HeldPhase)ReadByte(body, ref offset, "held phase");
+        float lowered = ReadFiniteFloat(body, ref offset, "held lowered");
+        float regripLeft = ReadFiniteFloat(body, ref offset, "held regripLeft");
+        float regripTotal = ReadFiniteFloat(body, ref offset, "held regripTotal");
+        bool stowed = ReadBool(body, ref offset, "held stowed");
+        Hands workNeeds = (Hands)ReadByte(body, ref offset, "held workNeeds");
+        float workDelay = ReadFiniteFloat(body, ref offset, "held workDelay");
+        float workRegrip = ReadFiniteFloat(body, ref offset, "held workRegrip");
+        return new HeldHandState(
+            requested,
+            shown,
+            phase,
+            lowered,
+            regripLeft,
+            regripTotal,
+            stowed,
+            workNeeds,
+            workDelay,
+            workRegrip);
     }
 
     private static BlowTimes ReadBlowTimes(ReadOnlySpan<byte> body, ref int offset)

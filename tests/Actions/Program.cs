@@ -14,6 +14,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("player-onfoot-and-body-recovery", () => OnFootAndRecoveryRuns.PlayerOnFootAndRecovery()),
     ("combat-strike-and-stance", () => CombatRuns.StrikeAndStance(stage.Value)),
     ("combat-firearm-ads", () => CombatRuns.FirearmAds(stage.Value)),
+    ("holding-swaps-support-reload-save-and-hidden-view", () => HoldingRuns.SwapsSupportReloadSaveAndHiddenView(stage.Value)),
     ("firearm-armory-reloads-and-handling", () => FirearmRuns.ArmoryReloadsAndHandling(stage.Value)),
     ("firearm-ballistics-and-penetration", () => FirearmRuns.BallisticsPenetrationAndEffects()),
     ("firearm-holds-and-bystanders", () => FirearmRuns.HoldsAndBystanderProtection()),

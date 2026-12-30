@@ -364,7 +364,7 @@ internal static class FirearmRuns
             p.ProbePlayer.LookTo(0d, 0d);
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockMusketId);
         });
-        for (int i = 0; i < 10; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
 
         BallisticsModule ballistics = harness.Product.ProbeCombat.Ballistics
             ?? throw new InvalidOperationException("BallisticsModule must be wired on CombatModule (#12145)");
@@ -398,7 +398,7 @@ internal static class FirearmRuns
             p.ProbePlayer.MoveWithinSeparateSpace(p.ProbePlayer.ActiveDebugRoom!.ToSession(new Vector3(20.5f, 2f, 21.5f)));
             p.ProbePlayer.LookTo(0d, 0d);
         });
-        for (int i = 0; i < 6; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
         Check.Equal(WeaponCatalog.PercussionRifleId, harness.Product.ProbeCombat.Swing.Equipped.Id, "equipped Percussion Rifle");
         Check.Equal((ushort)BlockId.Glass, harness.Call(p => p.ProbePlayer.ActiveDebugRoom!.MaterialAt(glassCell)),
             "glass pane is intact before percussion rifle shot");
@@ -419,7 +419,7 @@ internal static class FirearmRuns
             p.ProbePlayer.MoveWithinSeparateSpace(p.ProbePlayer.ActiveDebugRoom!.ToSession(new Vector3(12.5f, 2f, 21.5f)));
             p.ProbePlayer.LookTo(0d, 0d);
         });
-        for (int i = 0; i < 6; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
         Check.Equal(WeaponCatalog.RifledMusketId, harness.Product.ProbeCombat.Swing.Equipped.Id, "equipped Rifled Musket");
         long chippedBeforeStone = ballistics.VoxelsChipped;
         long pensBeforeStone = ballistics.Penetrations;
@@ -434,7 +434,7 @@ internal static class FirearmRuns
 
         // 4. Double-barrel Coach Gun scatter pattern: launches 9 pellets on right barrel + 9 pellets on left barrel!
         harness.Call(p => p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.CoachGunId));
-        for (int i = 0; i < 6; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
         Check.Equal(WeaponCatalog.CoachGunId, harness.Product.ProbeCombat.Swing.Equipped.Id, "equipped Coach Gun");
         long ballsBeforeCoach = ballistics.ProjectilesLaunched;
         harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
@@ -609,7 +609,7 @@ internal static class FirearmRuns
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockMusketId);
             p.ProbeCombat.Armory.RestockAll();
         });
-        for (int i = 0; i < 10; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
 
         long hitsBeforeOverpen = ballistics.ActorHits;
         townHeard.Clear();
@@ -634,7 +634,7 @@ internal static class FirearmRuns
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.CoachGunId);
             p.ProbeCombat.Armory.RestockAll();
         });
-        for (int i = 0; i < 10; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
 
         townHeard.Clear();
         harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
@@ -657,7 +657,7 @@ internal static class FirearmRuns
             p.ProbePlayer.LookTo(0d, -0.02d); // Straight at keeperBehind's torso at (16.5, 2..3.7, 14.0)
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.CoachGunId);
         });
-        for (int i = 0; i < 10; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
 
         townHeard.Clear();
         for (int attempt = 0; attempt < 6 && (int)keeperBehind.Health!.Current == TownFolk.MostHealth; attempt++)
@@ -800,6 +800,7 @@ internal static class FirearmRuns
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.FlintlockPistolId);
             p.ProbeCombat.Armory.RestockAll();
         });
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
         harness.Update(InputEvents.PointerButton(PointerButton.Primary, InputEdge.Pressed), InputEvents.PointerButton(PointerButton.Primary, InputEdge.Released));
         Check.That(!harness.Product.ProbeCombat.Swing.StrikesOwnsActiveSwing, "firearm shot uses BallisticsModule rather than melee Strikes (R13109-1)");
         // Step past the flintlock ignition lock delay (~0.10 s) and firearm recovery before switching to Hatchet.
@@ -818,7 +819,7 @@ internal static class FirearmRuns
             p.ProbePlayer.LookTo(0d, 0d);
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.HatchetId);
         });
-        for (int i = 0; i < 3; i++) harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
 
         // Find the live hostile axe-beak and prime a bite windup directly, then stagger it with a heavy Hatchet blow!
         Creature hostileGaunt = harness.Call(p =>
@@ -1013,7 +1014,7 @@ internal static class FirearmRuns
             p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
             p.ProbeCombat.SelectWeaponFromCommand(WeaponCatalog.BowieId); // MaxTargetsPerSwing == 1!
         });
-        harness.Update();
+        for (int i = 0; i < 24; i++) harness.Update(); // finish HeldHands draw (#13194)
 
         (RustyWorlds.Actors.ActorId subId, WildlifeMember subMember, RustyWorlds.Actors.ActorId surfId, WildlifeMember surfMember) = harness.Call(p =>
         {

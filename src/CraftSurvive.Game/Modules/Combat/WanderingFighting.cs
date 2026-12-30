@@ -6,17 +6,19 @@ using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
 using RustyWorlds.Developing;
+using RustyWorlds.Holding;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
-/// <summary>Outcome of advancing <see cref="WanderingFighting"/> by one simulation step (#13109).</summary>
+/// <summary>Outcome of advancing <see cref="WanderingFighting"/> by one simulation step (#13109, #13194).</summary>
 internal readonly record struct FightingStepOutcome(
     bool ActiveWindow,
     bool HitPeak,
     Vector3 PlayerPush,
     bool GuardRose,
-    bool GuardBroke);
+    bool GuardBroke,
+    HeldStep Held = default);
 
 /// <summary>Inputs for resolving a player melee swing or <c>#12145</c> physical ballistic impact on the shared 9-step road.</summary>
 internal readonly record struct PlayerHitRequest(
@@ -209,6 +211,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private const float DegreesToRadians = MathF.PI / 180f;
     private const float MinimumHalfArcRadians = 0.05f;
     private static readonly float DefaultSinceFlinch = new DoingState().SinceFlinch;
+    private static readonly Doing DownDoing = new() { State = new DoingState { Is = DoingIs.Down } };
 
     // --- Shared Pressure & MeleeCircle tuning ---
     private static readonly PressureValues PlayerPressureValues = new()
@@ -256,6 +259,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private readonly StrikeLog log;
     private readonly HitSteps<CombatExchange> steps;
     private readonly HitSteps<BlowAt> strikeSteps;
+    private readonly HeldHands hands;
     private Doing standaloneDoing = new();
     private Guard playerGuard = new();
     private readonly Pressure playerPressure = new(PlayerPressureValues);
@@ -282,7 +286,6 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private Blasts? blastsOverlayOwner;
     private BlastsOverlay? blastsOverlay;
 
-    private WeaponDefinition equipped = WeaponCatalog.Blade;
     private WeaponDefinition activeSwingWeapon = WeaponCatalog.Blade;
     private Vector3 activeSwingAim = -Vector3.UnitZ;
     private ActorId? activeSwingTarget;
@@ -326,7 +329,32 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             (target, point, radius) => CircleReachable?.Invoke(target, point, radius) ?? true);
         steps = BuildHitSteps();
         strikeSteps = BuildStrikeSteps();
+        hands = new HeldHands(item => WeaponCatalog.HeldSpecFor(item, IsStockAttached?.Invoke(item ?? string.Empty) == true));
+        hands.Equip(RustyWorlds.Actors.Hands.Right, WeaponCatalog.BladeId);
+        standaloneDoing.Guard = playerGuard;
+        standaloneDoing.GuardTakes = RustyWorlds.Actors.Hands.Right;
     }
+
+    /// <summary>Optional predicate indicating whether a detachable shoulder stock is attached to a firearm (affects support-hand spec, #13194).</summary>
+    internal Func<string, bool>? IsStockAttached { get; set; }
+
+    /// <summary>Shared Rusty Worlds two-hand held-item transition owner (<see cref="RustyWorlds.Holding.HeldHands"/>, #13194).</summary>
+    internal HeldHands Hands => hands;
+
+    /// <summary>Side-effect-free read of the right hand's current draw/swap/regrip/support state (#13194).</summary>
+    internal HeldSample SampleRight => hands.Sample(RustyWorlds.Actors.Hands.Right, ActivePlayerDoing);
+
+    /// <summary>Side-effect-free read of the left hand's current draw/swap/yield state (#13194).</summary>
+    internal HeldSample SampleLeft => hands.Sample(RustyWorlds.Actors.Hands.Left, ActivePlayerDoing);
+
+    /// <summary>Whether either hand is actively lowering, raising, or regripping (for waiting-world <see cref="RustyWorlds.Time.PlayTime"/>, #13194).</summary>
+    internal bool IsChangingHands => hands.IsChanging;
+
+    /// <summary>Whether the right-hand weapon is currently stowed (<see cref="HeldSample.IsStowed"/>, #13194).</summary>
+    internal bool IsRightStowed => SampleRight.IsStowed;
+
+    /// <summary>Whether the right-hand weapon stance is drawn/ready rather than stowed (#13194).</summary>
+    internal bool WeaponReady => !SampleRight.IsStowed;
 
     /// <summary>Optional live spatial reachability predicate for <see cref="MeleeCircle"/> slots (wall &amp; floor check).</summary>
     internal Func<MeleeBody, Vector3, float, bool>? CircleReachable { get; set; }
@@ -346,11 +374,46 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     /// <summary>True while the active <see cref="Strikes"/> action is throwing a powder charge (#13111).</summary>
     internal bool IsThrowing => activeSwingIsThrow && Busy;
 
-    /// <summary>Equipped player weapon definition (replaces <c>MeleeSwingMachine.Equipped</c>).</summary>
-    internal WeaponDefinition Equipped => equipped;
+    /// <summary>Requested/equipped player weapon definition (driven by <see cref="HeldHands.RequestedOf"/>, #13194).</summary>
+    internal WeaponDefinition Equipped =>
+        ResolveWeaponOrNull(WeaponCatalog.FromHeldRightId(hands.RequestedOf(RustyWorlds.Actors.Hands.Right)))
+        ?? WeaponCatalog.Fists;
+
+    /// <summary>Weapon currently shown in the right hand (<see cref="HeldHands.ShownOf"/>; swaps strictly while lowered, #13194).</summary>
+    internal WeaponDefinition ShownWeapon =>
+        ResolveWeaponOrNull(WeaponCatalog.FromHeldRightId(hands.ShownOf(RustyWorlds.Actors.Hands.Right)))
+        ?? WeaponCatalog.Fists;
+
+    /// <summary>Weapon currently ready to act in the right hand, or null while transitioning, stowed, or regripping (#13194).</summary>
+    internal WeaponDefinition? ReadyWeapon => SampleRight.IsReady ? ShownWeapon : null;
 
     /// <summary>Weapon driving the active swing cadence (supports firearm bayonet/buttstock overrides).</summary>
-    internal WeaponDefinition ActiveSwingWeapon => Busy ? activeSwingWeapon : equipped;
+    internal WeaponDefinition ActiveSwingWeapon => Busy ? activeSwingWeapon : ShownWeapon;
+
+    /// <summary>
+    /// Whether the right hand is ready to begin a deed requiring <paramref name="overrideNeeds"/> (or the shown weapon's
+    /// default <see cref="WeaponCatalog.ActionHandsFor"/>) on the real <see cref="HeldHands"/> and <see cref="Doing"/> timeline (#13194).
+    /// </summary>
+    internal bool CanActRight(Hands? overrideNeeds = null)
+    {
+        EnsurePlayerGuardAttached();
+        Doing doing = ActivePlayerDoing;
+        string? shownId = hands.ShownOf(RustyWorlds.Actors.Hands.Right);
+        bool stock = shownId is not null && IsStockAttached?.Invoke(shownId) == true;
+        Hands needs = overrideNeeds ?? WeaponCatalog.ActionHandsFor(WeaponCatalog.FromHeldRightId(shownId), stock);
+
+        // Carrying a UsesSupport rifle (Hands.Right) while wearing a cave lantern in OffHand must not soft-lock firing,
+        // while still requiring both hands to be free in Doing (so left-hand casts block two-handed shots cleanly).
+        if ((needs & RustyWorlds.Actors.Hands.Left) != 0
+            && hands.ShownOf(RustyWorlds.Actors.Hands.Left) is not null
+            && !hands.Sample(RustyWorlds.Actors.Hands.Left, doing).IsYielded)
+        {
+            return hands.CanAct(RustyWorlds.Actors.Hands.Right, doing, RustyWorlds.Actors.Hands.Right)
+                && doing.IsFree(needs);
+        }
+
+        return hands.CanAct(RustyWorlds.Actors.Hands.Right, doing, needs);
+    }
 
     /// <summary>Shared Rusty Worlds <see cref="Doing"/> state for the player (roster actor's <see cref="Doing"/> when bound to <see cref="Strikes"/>).</summary>
     internal Doing PlayerDoing => ActivePlayerDoing;
@@ -501,28 +564,63 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         return (planar / len) * speed;
     }
 
-    /// <summary>Selects a weapon when idle (returns false if busy or unknown).</summary>
-    internal bool Select(string weaponId)
+    /// <summary>Immediately puts <paramref name="weaponId"/> ready in the right hand with no draw transition (spawn, room enter, or setup, #13194).</summary>
+    internal void EquipRightImmediate(string? weaponId)
     {
-        if (Busy) return false;
+        string? held = WeaponCatalog.ToHeldRightId(weaponId);
+        hands.Equip(RustyWorlds.Actors.Hands.Right, held);
+        if (!Busy)
+            activeSwingWeapon = ShownWeapon;
+    }
+
+    /// <summary>Immediately puts <paramref name="itemId"/> ready in the left hand with no draw transition (spawn or setup, #13194).</summary>
+    internal void EquipOffHandImmediate(string? itemId)
+    {
+        hands.Equip(RustyWorlds.Actors.Hands.Left, WeaponCatalog.NormalizeOffHandId(itemId));
+    }
+
+    /// <summary>Requests <paramref name="weaponId"/> in the right hand via <see cref="HeldHands.Select"/> (waits through active contact, swaps while lowered, #13194).</summary>
+    internal bool Select(string weaponId) => SelectRight(weaponId, out _);
+
+    /// <summary>Requests <paramref name="weaponId"/> in the right hand and reports whether switching interrupted active work (#13194).</summary>
+    internal bool SelectRight(string weaponId, out bool interruptedWork)
+    {
         WeaponDefinition? next = WeaponCatalog.Find(weaponId);
-        if (next is null) return false;
-        equipped = next;
+        if (next is null)
+        {
+            interruptedWork = false;
+            return false;
+        }
+        interruptedWork = hands.Select(RustyWorlds.Actors.Hands.Right, WeaponCatalog.ToHeldRightId(next.Id));
         return true;
     }
 
-    /// <summary>Cycles to the next weapon in <see cref="WeaponCatalog"/> when idle.</summary>
+    /// <summary>Requests an off-hand utility item (or null for empty) in the left hand via <see cref="HeldHands.Select"/> (#13194).</summary>
+    internal bool SelectOffHand(string? itemId) =>
+        hands.Select(RustyWorlds.Actors.Hands.Left, WeaponCatalog.NormalizeOffHandId(itemId));
+
+    /// <summary>Cycles to the next weapon in <see cref="WeaponCatalog"/> via <see cref="HeldHands.Select"/> (#13194).</summary>
     internal WeaponDefinition CycleWeapon()
     {
-        if (Busy) return equipped;
-        equipped = WeaponCatalog.NextAfter(equipped);
-        return equipped;
+        WeaponDefinition next = WeaponCatalog.NextAfter(Equipped);
+        SelectRight(next.Id, out _);
+        return next;
     }
 
+    /// <summary>Lowers the right hand out of view while remembering its selection; returns true if active work was interrupted (#13194).</summary>
+    internal bool StowRight() => hands.Stow(RustyWorlds.Actors.Hands.Right);
+
+    /// <summary>Raises a previously stowed right hand back into view (#13194).</summary>
+    internal void DrawRight() => hands.Draw(RustyWorlds.Actors.Hands.Right);
+
+    /// <summary>Requests a grip change on <paramref name="hand"/> without lowering the item (#13194).</summary>
+    internal void ChangeGrip(Hands hand, float? seconds = null) => hands.ChangeGrip(hand, seconds);
+
     /// <summary>
-    /// Begins a melee, firearm, or bayonet/buttstock swing. When bound to a live <see cref="Roster"/>/<see cref="Strikes"/>
-    /// and <paramref name="useStrikes"/> is true, drives the swing through <see cref="Strikes.Begin"/> so <see cref="Strikes"/>
-    /// owns the player actor's <see cref="Doing"/> clock, interruption, and hit resolution (#13109 R13109-1).
+    /// Begins a melee, firearm, or bayonet/buttstock swing once <see cref="HeldHands"/> and <see cref="Doing"/> report
+    /// the required hands ready. When bound to a live <see cref="Roster"/>/<see cref="Strikes"/> and
+    /// <paramref name="useStrikes"/> is true, drives the swing through <see cref="Strikes.Begin"/> so <see cref="Strikes"/>
+    /// owns the player actor's <see cref="Doing"/> clock, interruption, and hit resolution (#13109 R13109-1, #13194).
     /// </summary>
     internal bool BeginSwing(
         WeaponDefinition? overrideWeapon = null,
@@ -532,8 +630,13 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         float? reachOverride = null)
     {
         EnsureStrikesBound();
+        EnsurePlayerGuardAttached();
         if (Busy) return false;
-        WeaponDefinition profile = overrideWeapon ?? equipped;
+        WeaponDefinition profile = overrideWeapon ?? ShownWeapon;
+        bool stock = IsStockAttached?.Invoke(profile.Id) == true;
+        Hands actionHands = WeaponCatalog.ActionHandsFor(profile.Id, stock);
+        if (!CanActRight(actionHands)) return false;
+
         activeSwingWeapon = profile;
         activeSwingAim = aim is Vector3 dir && dir.LengthSquared() > 1e-6f ? Vector3.Normalize(dir) : -Vector3.UnitZ;
         activeSwingTarget = targetActor;
@@ -564,7 +667,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             Strike: MathF.Max(0.01f, profile.ActiveSeconds),
             Recovery: MathF.Max(0.01f, profile.RecoverySeconds));
         playerGuard.Swings();
-        standaloneDoing.Begin(in times);
+        standaloneDoing.Begin(in times, actionHands);
         strikesOwnsActiveSwing = false;
         swingCount++;
         return true;
@@ -592,6 +695,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         }
         standaloneDoing = new Doing();
         playerGuard = new Guard();
+        EnsurePlayerGuardAttached();
         guardPressed = false;
         guardBreath = MaxGuardBreath;
         strikesOwnsActiveSwing = false;
@@ -602,7 +706,9 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         pendingStrikePlans.Clear();
         pendingBlastPlans.Clear();
         hitAnyThisSwing = false;
-        activeSwingWeapon = equipped;
+        hands.EndWork(RustyWorlds.Actors.Hands.Right);
+        hands.EndWork(RustyWorlds.Actors.Hands.Left);
+        activeSwingWeapon = ShownWeapon;
         pendingPlayerKnockbackImpulse = Vector3.Zero;
         if (clearTrackedActors)
         {
@@ -935,7 +1041,8 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             StrikesPlayerPressure: strikesPressure,
             PlayerPressureLeft: MathF.Max(0f, playerPressure.Left),
             ActorThreats: savedThreats,
-            ActorOrigins: actorOrigins);
+            ActorOrigins: actorOrigins,
+            PlayerHands: hands.State);
     }
 
     private List<SavedActorOrigin> CollectActorOrigins(
@@ -1008,10 +1115,14 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     /// <see cref="Strikes.LetsGo"/>, <see cref="Strikes.PutsAway"/>, <see cref="Strikes.Drops"/>, and <see cref="Guard.Release"/>
     /// without cancelling ordinary swings or recovery.
     /// </summary>
-    internal FightingRestoreReceipt RestoreSnapshot(FightingSaveSnapshot saved, bool playerKeysReleased = true)
+    internal FightingRestoreReceipt RestoreSnapshot(
+        FightingSaveSnapshot saved,
+        bool playerKeysReleased = true,
+        Func<string, bool>? hasItem = null)
     {
         ArgumentNullException.ThrowIfNull(saved);
         EnsureStrikesBound();
+        EnsurePlayerGuardAttached();
 
         pendingStrikePlans.Clear();
         pendingBlastPlans.Clear();
@@ -1045,7 +1156,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             return ledger is not null && (!ledger.Knows(rawId) || ledger.FateOf(rawId) != Fate.Alive);
         }
 
-        activeSwingWeapon = ResolveWeaponOrNull(saved.ActiveSwingWeaponId) ?? equipped;
+        activeSwingWeapon = ResolveWeaponOrNull(saved.ActiveSwingWeaponId) ?? ShownWeapon;
         activeSwingAim = saved.ActiveSwingAim.LengthSquared() > 1e-6f
             ? Vector3.Normalize(saved.ActiveSwingAim)
             : -Vector3.UnitZ;
@@ -1060,13 +1171,16 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         guardPressed = !playerKeysReleased && saved.PlayerGuard.Held;
 
         // 1. Restore actor Doing states BEFORE Strikes.Restore (v0.1.107-dev contract).
-        // Living actors not yet awake on the Roster (fresh world load) defer by durable ActorOrigin until wake (#13182 R13182-1).
+        // Attach playerGuard onto the live player Doing BEFORE setting Doing.State so guard state synchronizes cleanly.
         bool playerHasStandaloneBlow = !saved.StrikesOwnsActiveSwing
             && (saved.PlayerDoing.Blow.HasValue || saved.PlayerDoing.Left.HasValue || saved.PlayerDoing.None.HasValue);
         if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor))
         {
             if (!playerActor.TryGet(out Doing? rosterDoing))
                 playerActor.Add(rosterDoing = new Doing());
+            rosterDoing.Guard = playerGuard;
+            rosterDoing.GuardTakes = RustyWorlds.Actors.Hands.Right;
+            standaloneDoing.Guard = null;
             if (playerHasStandaloneBlow)
             {
                 standaloneDoing.State = saved.PlayerDoing;
@@ -1080,6 +1194,8 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         }
         else
         {
+            standaloneDoing.Guard = playerGuard;
+            standaloneDoing.GuardTakes = RustyWorlds.Actors.Hands.Right;
             standaloneDoing.State = saved.PlayerDoing;
         }
 
@@ -1217,6 +1333,13 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             ? blasts.Restore(remappedLit, sink.ResolveCharge)
             : [];
 
+        // 4b. Restore HeldHands strictly AFTER Ledger -> Roster -> Doing/Guard -> Strikes.Restore (docs/holding.md, #13194).
+        IReadOnlyList<string> droppedHeld = [];
+        if (saved.PlayerHands is HeldHandsState savedHands)
+        {
+            droppedHeld = hands.Restore(savedHands, hasItem);
+        }
+
         // 5. Post-restore key-release safety (v0.1.107-dev / v0.1.108-dev): when the player is no longer holding
         // input keys on load, end any kept-up cast, put away any held/making-ready cast, drop any held-back drawn
         // blow (leaving ordinary committed/tap swings and recovery untouched), and release guard.
@@ -1226,9 +1349,9 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
                 && TryGetRosterActor(releasePid, out Actor? releasePlayer)
                 && releasePlayer.TryGet(out Doing? releaseDoing))
             {
-                ReleaseHeldLane(strikes, releasePid, releaseDoing, Hands.Right);
-                ReleaseHeldLane(strikes, releasePid, releaseDoing, Hands.Left);
-                ReleaseHeldLane(strikes, releasePid, releaseDoing, Hands.None);
+                ReleaseHeldLane(strikes, releasePid, releaseDoing, RustyWorlds.Actors.Hands.Right);
+                ReleaseHeldLane(strikes, releasePid, releaseDoing, RustyWorlds.Actors.Hands.Left);
+                ReleaseHeldLane(strikes, releasePid, releaseDoing, RustyWorlds.Actors.Hands.None);
             }
             guardPressed = false;
             playerGuard.Release();
@@ -1248,7 +1371,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             activeSwingReachOverride = null;
         }
 
-        return new FightingRestoreReceipt(true, droppedAttacks, droppedCharges);
+        return new FightingRestoreReceipt(true, droppedAttacks, droppedCharges, droppedHeld);
     }
 
     private Dictionary<ActorId, ActorId> BuildExistingActorIdMap(IReadOnlyList<SavedActorOrigin> savedOrigins)
@@ -1365,21 +1488,31 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         bool wantsGuard = false,
         bool guardForbidden = false,
         int equippedGuardBonus = 0,
-        Vector3? aim = null)
+        Vector3? aim = null,
+        bool playerDown = false)
     {
         lastEquippedGuardBonus = equippedGuardBonus;
         if (deltaSeconds <= 0f)
-            return new FightingStepOutcome(false, false, Vector3.Zero, false, false);
+            return new FightingStepOutcome(false, false, Vector3.Zero, false, false, default);
 
         EnsureStrikesBound();
         BindPendingActors();
+        EnsurePlayerGuardAttached();
         if (!activeSwingTarget.HasValue && aim is Vector3 liveAim && liveAim.LengthSquared() > 1e-6f)
             activeSwingAim = Vector3.Normalize(liveAim);
 
         playerPressure.Step(deltaSeconds);
 
-        // 1. Update player Guard edges & step Guard state.
-        bool want = wantsGuard && !guardForbidden;
+        // 0. Step HeldHands BEFORE Guard and Strikes.Step so active Doing phases bound lowering
+        //    and work availability identically in short and long steps (docs/holding.md, #13194).
+        Doing doingBefore = ActivePlayerDoing;
+        Doing handsDoing = playerDown && doingBefore.Of(RustyWorlds.Actors.Hands.Right).Is != DoingIs.Down
+            ? DownDoing
+            : doingBefore;
+        HeldStep heldStep = hands.Step(deltaSeconds, handsDoing);
+
+        // 1. Update player Guard edges & step Guard via Doing.Guards so Doing.Of(Right).Is reflects DoingIs.Guard.
+        bool want = wantsGuard && !guardForbidden && !playerDown;
         if (want && !guardPressed)
         {
             guardPressed = true;
@@ -1391,18 +1524,22 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             playerGuard.Release();
         }
 
-        GuardNow guardNow = BuildPlayerGuardNow(guardForbidden, equippedGuardBonus);
-        GuardStep guardStep = playerGuard.Step(deltaSeconds, in guardNow);
+        GuardNow guardNow = BuildPlayerGuardNow(guardForbidden || playerDown, equippedGuardBonus);
+        Doing guardOwner = ActivePlayerDoing;
+        bool wasUnderWayBeforeGuard = guardOwner.IsUnderWay && guardOwner.Is != DoingIs.Strike;
+        GuardStep guardStep = guardOwner.Guard is not null
+            ? guardOwner.Guards(deltaSeconds, in guardNow)
+            : playerGuard.Step(deltaSeconds, in guardNow);
         if (guardStep.Spends > 0f)
             guardBreath = MathF.Max(0f, guardBreath - guardStep.Spends);
         else
             guardBreath = MathF.Min(MaxGuardBreath, guardBreath + (GuardBreathRegenPerSecond * deltaSeconds));
 
-        Doing activeDoingBefore = ActivePlayerDoing;
-        if (guardStep.Rose && activeDoingBefore.IsUnderWay && activeDoingBefore.Is != DoingIs.Strike)
+        if (guardStep.Rose && wasUnderWayBeforeGuard)
         {
             // Guarding during early windup or recovery cleanly breaks off the swing.
-            activeDoingBefore.Stops();
+            if (guardOwner.IsUnderWay && guardOwner.Is != DoingIs.Strike)
+                guardOwner.Stops();
             strikesOwnsActiveSwing = false;
             activeSwingTarget = null;
             activeSwingReachOverride = null;
@@ -1496,7 +1633,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
                 StepStandaloneDoing(creatureDoing, deltaSeconds);
         }
 
-        return new FightingStepOutcome(activeWindow, hitPeak, playerPush, guardStep.Rose, guardStep.Broke);
+        return new FightingStepOutcome(activeWindow, hitPeak, playerPush, guardStep.Rose, guardStep.Broke, heldStep);
     }
 
     private static void StepStandaloneDoing(Doing doing, float deltaSeconds)
@@ -1774,14 +1911,15 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             // Evaluate Guard only if the incoming roll would hit (misses don't tire the player's guard).
             if (rolled.Hit)
             {
-                bool guardForbidden = WeaponCatalog.IsFirearm(equipped.Id);
+                string shownWeaponId = ShownWeapon.Id;
+                bool guardForbidden = WeaponCatalog.IsFirearm(shownWeaponId);
                 GuardNow now = BuildPlayerGuardNow(guardForbidden, req.EquippedGuardBonus);
                 float offDegrees = Guard.Off(req.PlayerFeetWorld, req.PlayerForward, req.StrikerWorld);
                 GuardedBlow blow = playerGuard.Meets(in now, offDegrees, req.GuardCost);
 
                 // Patch's unarmed kung-fu parry rule (docs/fighting-in-code.md):
                 // Empty hands parry weapons/claws only inside the fresh parry window; held unarmed guard fails against claws/weapons.
-                if (string.Equals(equipped.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase)
+                if (string.Equals(shownWeaponId, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase)
                     && !req.StrikerUnarmed
                     && blow.Stops > 0f)
                 {
@@ -1955,7 +2093,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     {
         get
         {
-            if (!strikesOwnsActiveSwing && standaloneDoing.Is != DoingIs.Free)
+            if (!strikesOwnsActiveSwing && standaloneDoing.IsActing)
                 return standaloneDoing;
             if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
                 && playerActor.TryGet(out Doing? rosterDoing))
@@ -1964,6 +2102,24 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             }
             return standaloneDoing;
         }
+    }
+
+    private void EnsurePlayerGuardAttached()
+    {
+        if (playerId is ActorId pid && TryGetRosterActor(pid, out Actor? playerActor)
+            && playerActor.TryGet(out Doing? rosterDoing))
+        {
+            if (!ReferenceEquals(rosterDoing.Guard, playerGuard))
+                rosterDoing.Guard = playerGuard;
+            rosterDoing.GuardTakes = RustyWorlds.Actors.Hands.Right;
+            if (standaloneDoing.Guard is not null)
+                standaloneDoing.Guard = null;
+            return;
+        }
+
+        if (!ReferenceEquals(standaloneDoing.Guard, playerGuard))
+            standaloneDoing.Guard = playerGuard;
+        standaloneDoing.GuardTakes = RustyWorlds.Actors.Hands.Right;
     }
 
     private bool TryGetRosterActor(ActorId who, out Actor actor)
@@ -2207,12 +2363,14 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             ? MathF.PI
             : MathF.Max(MinimumHalfArcRadians, def.ArcHalfAngleDegrees * DegreesToRadians);
         int most = forcedBreakFree ? 1 : def.MaxTargetsPerSwing;
+        Hands actionHands = WeaponCatalog.ActionHandsFor(def.Id, IsStockAttached?.Invoke(def.Id) == true);
         return new Attack(
             def.Id,
             reach,
             MathF.Max(0.01f, def.WindupSeconds),
             MathF.Max(0.01f, def.RecoverySeconds))
         {
+            Hands = actionHands,
             Starts = DefaultAttackStartHeightShare,
             Lasts = MathF.Max(0.01f, def.ActiveSeconds),
             HalfArc = halfArc,

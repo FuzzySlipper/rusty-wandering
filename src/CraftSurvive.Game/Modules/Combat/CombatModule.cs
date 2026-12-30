@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Interaction;
 using RustyWorlds.Actors;
+using RustyWorlds.Holding;
 
 namespace CraftSurvive.Game.Modules.Combat;
 
@@ -36,7 +37,7 @@ internal sealed class CombatModule : IProductModule
     private readonly WorldFrame frame;
     private readonly Cues cues;
     private readonly WanderingFighting fighting;
-    private readonly FirearmArmory armory = new();
+    private readonly FirearmArmory armory;
     private readonly FirstPersonHeldView heldView;
     private readonly PlayerStrike strike;
     private readonly ProductSaveSlot<FirearmArmorySnapshot>? armorySaveSlot;
@@ -44,6 +45,9 @@ internal sealed class CombatModule : IProductModule
     private readonly HashSet<object> struckThisSwing = new(ReferenceEqualityComparer.Instance);
 
     private string equippedMainHandWeaponId = WeaponCatalog.BladeId;
+    private string? equippedOffHandItemId;
+    private bool hasStepped;
+    private bool isAimingDownSights;
     private WeaponDefinition? activeMeleeOverride;
     private Vector3 lastPlayerFeetWorld;
     private bool hasLastPlayerFeet;
@@ -83,12 +87,14 @@ internal sealed class CombatModule : IProductModule
         this.frame = frame ?? throw new ArgumentNullException(nameof(frame));
         this.cues = cues ?? throw new ArgumentNullException(nameof(cues));
         this.fighting = fighting ?? new WanderingFighting();
+        this.armory = new FirearmArmory(this.fighting.Hands);
+        this.fighting.IsStockAttached = this.armory.StockAttachedFor;
         this.fighting.ResolveExtraWeapon = FirearmSpecs.FindMeleeProfile;
         this.strike.Fighting = this.fighting;
         this.strike.OnLiveStrikeResult = Struck;
         this.fighting.LiveMelee = this.strike;
         this.creatures.Fighting = this.fighting;
-        heldView = new FirstPersonHeldView(engine, content);
+        heldView = new FirstPersonHeldView(engine, content, this.fighting);
         if (store is not null && saveIdentity is SaveIdentity id)
         {
             armorySaveSlot = new ProductSaveSlot<FirearmArmorySnapshot>(
@@ -98,14 +104,32 @@ internal sealed class CombatModule : IProductModule
         }
     }
 
-    /// <summary>Whether the equipped weapon is currently drawn/ready (<see cref="FirstPersonHeldView.WeaponReady"/>, #12728).</summary>
-    internal bool WeaponReady => heldView.WeaponReady;
+    /// <summary>Shared Rusty Worlds two-hand held-item transition owner (<see cref="RustyWorlds.Holding.HeldHands"/>, #13194).</summary>
+    internal HeldHands Hands => fighting.Hands;
+
+    /// <summary>Whether either hand is actively lowering, raising, or regripping (for waiting-world <see cref="RustyWorlds.Time.PlayTime"/>, #13194).</summary>
+    internal bool IsChangingHands => fighting.IsChangingHands;
+
+    /// <summary>Whether the equipped weapon is currently drawn rather than stowed (<see cref="WanderingFighting.WeaponReady"/>, #12728, #13194).</summary>
+    internal bool WeaponReady => fighting.WeaponReady;
+
+    /// <summary>Whether the right hand is currently stowed (<see cref="HeldSample.IsStowed"/>, #13194).</summary>
+    internal bool IsRightStowed => fighting.IsRightStowed;
+
+    /// <summary>Whether the right hand is ready to begin a strike or shot on the <see cref="HeldHands"/> + <see cref="Doing"/> timeline (#13194).</summary>
+    internal bool CanRightHandAct => fighting.CanActRight();
+
+    /// <summary>Gameplay-authoritative Aim Down Sights state (independent of viewmodel visibility, #13194).</summary>
+    internal bool IsAimingDownSights => isAimingDownSights;
+
+    /// <summary>Optional inventory ownership predicate passed to <see cref="HeldHands.Restore"/> so missing saved items fall back cleanly to empty hand (#13194).</summary>
+    internal Func<string, bool>? HasCarriedItem { get; set; }
 
     /// <summary>Authoritative per-firearm chamber, barrel, reserve, and resumable reload state (#12145).</summary>
     internal FirearmArmory Armory => armory;
 
     /// <summary>Whether the player currently holds a readied firearm (#12145).</summary>
-    internal bool HasFirearmInHand => WeaponCatalog.IsFirearm(fighting.Equipped.Id) && heldView.WeaponReady;
+    internal bool HasFirearmInHand => WeaponCatalog.IsFirearm(fighting.Equipped.Id) && WeaponReady;
 
     /// <summary>Collects awake combat foes as fresh <see cref="InteractionCandidate"/>s for controller aim assist (#12728).</summary>
     internal void CollectFoeAimCandidates(Vector3 eye, Vector3 forward, List<InteractionCandidate> into) =>
@@ -117,7 +141,7 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Whether the player currently holds a build tool in hand (<see cref="WeaponCatalog.BlacksmithHammerId"/> readied, #12729).</summary>
     internal bool HasBuildToolInHand =>
         string.Equals(fighting.Equipped.Id, WeaponCatalog.BlacksmithHammerId, StringComparison.OrdinalIgnoreCase)
-        && heldView.WeaponReady;
+        && WeaponReady;
 
     /// <summary>Whether holding primary is actively continuing pickaxe dig swings (<see cref="RustyWorlds.Pressing.PlayerKey.While"/>).</summary>
     internal bool IsHoldingDig => holdDigging;
@@ -143,52 +167,73 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Whether the player's shared Rusty Worlds <see cref="RustyWorlds.Actors.Guard"/> is actively raised (#13109).</summary>
     internal bool IsGuarding => fighting.IsGuarding;
 
-    /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308).</summary>
+    /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308, #13194).</summary>
     internal void ToggleWeaponReady()
     {
-        bool nextReady = !heldView.WeaponReady;
+        bool nextReady = !WeaponReady;
         if (!nextReady)
         {
             adsCommandOverride = false;
+            isAimingDownSights = false;
             holdDigging = false;
-            armory.PauseReload();
+            if (fighting.StowRight() || armory.IsReloading)
+                armory.PauseReloadFromInterruption();
+            heldView.SetAimingDownSights(false);
         }
-        heldView.SetWeaponReady(nextReady);
+        else
+        {
+            fighting.DrawRight();
+        }
         SetNotice(nextReady ? $"Readied {fighting.Equipped.Name}" : "Weapon put away");
     }
 
-    /// <summary>Starts, pauses, or resumes staged reloading on the currently equipped firearm (<c>KeyQ</c> / D-pad Down, #12145).</summary>
+    /// <summary>Draws a stowed right hand without toggling off when already drawn (used before buffered strike/melee presses, #13194).</summary>
+    internal void DrawRightIfStowed()
+    {
+        if (fighting.IsRightStowed)
+            fighting.DrawRight();
+    }
+
+    /// <summary>Starts, pauses, or resumes staged reloading on the currently equipped firearm (<c>KeyQ</c> / D-pad Down, #12145, #13194).</summary>
     internal string ToggleReloadFromAction()
     {
         if (!WeaponCatalog.IsFirearm(fighting.Equipped.Id))
             return "not a firearm";
-        if (!heldView.WeaponReady)
-            heldView.SetWeaponReady(true);
+        if (fighting.IsRightStowed)
+            fighting.DrawRight();
         (bool nowReloading, string message) = armory.ToggleReload(fighting.Equipped.Id);
         if (nowReloading)
+        {
             adsCommandOverride = false;
+            isAimingDownSights = false;
+            heldView.SetAimingDownSights(false);
+        }
         SetNotice(message);
         return message;
     }
 
     /// <summary>
     /// Delivers a close-quarters bayonet thrust, buttstock bash, or pistol whip with the equipped firearm
-    /// (<c>KeyZ</c> / D-pad Right, #12145). Pauses any active reload without discarding saved progress.
+    /// (<c>KeyZ</c> / D-pad Right, #12145, #13194). Pauses any active reload without discarding saved progress.
     /// </summary>
     internal string BeginFirearmMelee()
     {
-        if (!WeaponCatalog.IsFirearm(fighting.Equipped.Id))
-            return "not a firearm";
+        string weaponId = fighting.ShownWeapon.Id;
+        if (!WeaponCatalog.IsFirearm(weaponId))
+            return WeaponCatalog.IsFirearm(fighting.Equipped.Id) ? "busy" : "not a firearm";
         if (fighting.Busy || IsHandBusy?.Invoke() == true || player.Vitals.IsDown)
             return "busy";
-        if (!heldView.WeaponReady)
-            heldView.SetWeaponReady(true);
-        armory.PauseReload();
+        if (fighting.IsRightStowed)
+            fighting.DrawRight();
 
         (FirearmMeleeKind kind, WeaponDefinition profile) = FirearmSpecs.MeleeProfileFor(
-            fighting.Equipped.Id,
-            heldView.BayonetFixed,
-            heldView.ShoulderStockAttached);
+            weaponId,
+            armory.BayonetFixedFor(weaponId),
+            armory.StockAttachedFor(weaponId));
+        if (!fighting.CanActRight(WeaponCatalog.ActionHandsFor(profile.Id, armory.StockAttachedFor(weaponId))))
+            return "busy";
+        armory.PauseReload();
+
         Vector3 meleeAim = player.ResolveShotAim(player.AimForward);
         ActorId? holderTarget = null;
         float? holderReach = null;
@@ -252,20 +297,34 @@ internal sealed class CombatModule : IProductModule
 
     /// <summary>
     /// Restores active combat &amp; blast state from <see cref="SaveManifest.CombatFighting"/> in the documented
-    /// <c>v0.1.107-dev</c>/<c>v0.1.108-dev</c> order (#13157, #13182). Call after ledger, roster, barriers, and blast sink are live.
+    /// <c>v0.1.107-dev</c>/<c>v0.1.110-dev</c> order: ledger -&gt; roster -&gt; Doing/Guard -&gt; Strikes -&gt; HeldHands (#13157, #13182, #13194).
+    /// Call after ledger, roster, barriers, inventory, and blast sink are live.
     /// </summary>
-    internal FightingRestoreReceipt RestoreFightingNow(bool playerKeysReleased = true)
+    internal FightingRestoreReceipt RestoreFightingNow(bool playerKeysReleased = true, Func<string, bool>? hasItem = null)
     {
         if (fightingSaveSlot?.Restore() is not { Outcome: SaveRestoreOutcome.Restored, State: FightingSaveSnapshot saved })
             return FightingRestoreReceipt.None;
 
-        FightingRestoreReceipt receipt = fighting.RestoreSnapshot(saved, playerKeysReleased);
+        Func<string, bool>? effectiveHasItem = hasItem
+            ?? (player.ActiveDebugRoom?.Spec.Id == DebugRoomCatalog.CombatLabId ? null : HasCarriedItem);
+        FightingRestoreReceipt receipt = fighting.RestoreSnapshot(saved, playerKeysReleased, effectiveHasItem);
         struckThisSwing.Clear();
         activeMeleeOverride = fighting.Busy
             ? FirearmSpecs.FindMeleeProfile(fighting.ActiveSwingWeapon.Id)
             : null;
+        if (receipt.DroppedHeld.Count > 0 && armory.ReloadingWeaponId is string relId
+            && receipt.DroppedHeld.Any(d => string.Equals(d, relId, StringComparison.OrdinalIgnoreCase)))
+        {
+            armory.PauseReloadFromInterruption();
+        }
+        heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
+        SyncAttachmentsForActiveWeapon();
         if (playerKeysReleased)
+        {
             aimHeld = false;
+            isAimingDownSights = false;
+            heldView.SetAimingDownSights(false);
+        }
         return receipt;
     }
 
@@ -275,7 +334,23 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Enables or disables continuous pickaxe digging while primary is held (<c>PlayerKey.While</c>).</summary>
     internal void SetHoldDig(bool held) => holdDigging = held && HasPickaxeInHand;
 
-    /// <summary>Selects a Combat Lab weapon slot (<c>0..3</c>) when idle.</summary>
+    /// <summary>Immediately equips a weapon in hand without a draw transition (spawn, room setup, or arena setup, #13194).</summary>
+    internal bool EquipWeaponImmediate(string weaponId)
+    {
+        WeaponDefinition? picked = WeaponCatalog.Find(weaponId);
+        if (picked is null)
+            return false;
+        if (armory.IsReloading)
+            armory.PauseReload();
+        activeMeleeOverride = null;
+        fighting.EquipRightImmediate(picked.Id);
+        armory.Handling.EquipImmediate(picked.Id);
+        heldView.OnWeaponChanged(picked.Id);
+        SyncAttachmentsForActiveWeapon();
+        return true;
+    }
+
+    /// <summary>Selects a Combat Lab weapon slot (<c>0..3</c>) through <see cref="HeldHands"/> (waits through active contact, swaps while lowered, #13194).</summary>
     internal bool SelectCombatLabWeapon(int index)
     {
         if (player.ActiveDebugRoom?.Spec.Id != DebugRoomCatalog.CombatLabId)
@@ -283,11 +358,13 @@ internal sealed class CombatModule : IProductModule
         if (index < 0 || index >= WeaponCatalog.All.Count)
             return false;
         WeaponDefinition picked = WeaponCatalog.All[index];
-        if (!fighting.Select(picked.Id))
+        if (!fighting.SelectRight(picked.Id, out bool interruptedWork))
             return false;
-        activeMeleeOverride = null;
-        armory.OnWeaponSelected(picked.Id);
-        heldView.SetWeapon(picked.Id);
+        if (interruptedWork || (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, picked.Id, StringComparison.OrdinalIgnoreCase)))
+            armory.PauseReloadFromInterruption();
+        if (fighting.IsRightStowed && !string.Equals(picked.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+            fighting.DrawRight();
+        heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
         SyncAttachmentsForActiveWeapon();
         SetNotice($"Equipped {picked.Name}");
         return true;
@@ -298,8 +375,10 @@ internal sealed class CombatModule : IProductModule
     {
         if (fighting.Busy || IsHandBusy?.Invoke() == true)
             return false;
-        if (!heldView.WeaponReady)
-            heldView.SetWeaponReady(true);
+        if (fighting.IsRightStowed)
+            fighting.DrawRight();
+        if (!fighting.CanActRight())
+            return false;
         digPendingThisSwing = HasPickaxeInHand;
         digDirectionOverride = null;
         dugThisSwing = false;
@@ -311,8 +390,10 @@ internal sealed class CombatModule : IProductModule
     {
         if (!HasPickaxeInHand || fighting.Busy || IsHandBusy?.Invoke() == true)
             return false;
-        if (!heldView.WeaponReady)
-            heldView.SetWeaponReady(true);
+        if (fighting.IsRightStowed)
+            fighting.DrawRight();
+        if (!fighting.CanActRight())
+            return false;
         digPendingThisSwing = true;
         digDirectionOverride = directionOverride;
         dugThisSwing = false;
@@ -332,34 +413,49 @@ internal sealed class CombatModule : IProductModule
 
     internal void MarkViewUnpublished() => heldView.MarkUnpublished();
 
-    /// <summary>Synchronizes the active melee weapon and first-person held mesh with the Main Hand equipment slot (#11804).</summary>
+    /// <summary>Synchronizes the active melee weapon and first-person held mesh with the Main Hand equipment slot (#11804, #13194).</summary>
     internal void SyncEquippedWeapon(string? weaponId)
     {
         string targetId = string.IsNullOrWhiteSpace(weaponId) ? WeaponCatalog.FistsId : weaponId;
         equippedMainHandWeaponId = targetId;
-        ApplyWeapon(targetId);
+        ApplyWeapon(targetId, immediate: !hasStepped);
     }
 
-    /// <summary>Shows or hides the equipped off-hand utility item (lantern, pitch torch) in first-person view.</summary>
-    internal void SyncOffHandItem(string? itemId) => heldView.SetOffHandItem(itemId);
+    /// <summary>Shows or hides the equipped off-hand utility item (lantern, pitch torch) in first-person view through <see cref="HeldHands"/> (#13194).</summary>
+    internal void SyncOffHandItem(string? itemId)
+    {
+        equippedOffHandItemId = WeaponCatalog.NormalizeOffHandId(itemId);
+        if (!hasStepped)
+        {
+            fighting.EquipOffHandImmediate(equippedOffHandItemId);
+            return;
+        }
+        if (fighting.SelectOffHand(equippedOffHandItemId))
+            armory.PauseReloadFromInterruption();
+    }
 
     /// <summary>Applies the Engine's Camera Motion option [0..1] to first-person viewmodel sway (#12646).</summary>
     internal void SetCameraMotion(float scale) => heldView.CameraMotionScale = scale;
 
-    private void ApplyWeapon(string targetId)
+    private void ApplyWeapon(string targetId, bool immediate = false)
     {
-        if (string.Equals(fighting.Equipped.Id, targetId, StringComparison.OrdinalIgnoreCase))
-            return;
-        if (fighting.Busy)
-            fighting.Reset();
-        activeMeleeOverride = null;
-        if (fighting.Select(targetId))
+        if (immediate)
         {
-            armory.OnWeaponSelected(targetId);
-            heldView.SetWeapon(targetId);
+            EquipWeaponImmediate(targetId);
+            return;
+        }
+
+        if (string.Equals(fighting.Equipped.Id, targetId, StringComparison.OrdinalIgnoreCase) && !fighting.IsRightStowed)
+            return;
+
+        if (fighting.SelectRight(targetId, out bool interruptedWork))
+        {
+            if (interruptedWork || (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, targetId, StringComparison.OrdinalIgnoreCase)))
+                armory.PauseReloadFromInterruption();
+            if (!string.Equals(targetId, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase) && fighting.IsRightStowed)
+                fighting.DrawRight();
+            heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
             SyncAttachmentsForActiveWeapon();
-            if (!string.Equals(targetId, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
-                heldView.SetWeaponReady(true);
         }
     }
 
@@ -370,7 +466,7 @@ internal sealed class CombatModule : IProductModule
         {
             DebugRoomSession? room = player.ActiveDebugRoom;
             bool inCombatLab = room?.Spec.Id == DebugRoomCatalog.CombatLabId;
-            bool isFirearm = WeaponCatalog.IsFirearm(fighting.Equipped.Id) && heldView.WeaponReady;
+            bool isFirearm = WeaponCatalog.IsFirearm(fighting.Equipped.Id) && WeaponReady;
             if (!inCombatLab && !isFirearm && !fighting.Busy && !fighting.IsGuarding && noticeLeft <= 0f)
                 return string.Empty;
 
@@ -422,13 +518,15 @@ internal sealed class CombatModule : IProductModule
         heldView.Start();
         if (armorySaveSlot?.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: FirearmArmorySnapshot saved })
             armory.Restore(saved);
-        armory.Handling.EquipImmediate(fighting.Equipped.Id);
-        heldView.SetWeapon(fighting.Equipped.Id);
+        fighting.EquipRightImmediate(fighting.Equipped.Id);
+        fighting.EquipOffHandImmediate(equippedOffHandItemId);
+        heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
         SyncAttachmentsForActiveWeapon();
     }
 
     public void Update(ProductStep step)
     {
+        hasStepped = true;
         float dt = (float)Math.Min(step.ElapsedSeconds, 0.1d);
         if (noticeLeft > 0f)
             noticeLeft = MathF.Max(0f, noticeLeft - dt);
@@ -448,53 +546,13 @@ internal sealed class CombatModule : IProductModule
         }
 
         // Right-click hold aims down sights on 19th-century firearms, and raises shared Rusty Worlds Guard on melee weapons/fists (#12727, #13109).
-        bool isFirearm = WeaponCatalog.IsFirearm(fighting.Equipped.Id);
-        bool wantsAds = isFirearm && (aimHeld || adsCommandOverride) && !armory.IsReloading;
-        bool wantsGuard = !isFirearm && aimHeld && !player.Vitals.IsDown && IsHandBusy?.Invoke() != true;
-        if ((wantsAds || wantsGuard) && !heldView.WeaponReady)
-            heldView.SetWeaponReady(true);
-        heldView.SetAimingDownSights(wantsAds && heldView.WeaponReady);
-
-        // Advance resumable staged firearm reload & draw/regrip handling (#12145).
-        if (isFirearm && heldView.WeaponReady)
-        {
-            if (armory.Step(dt))
-            {
-                string loadedLabel = FirearmSpecs.TryGet(fighting.Equipped.Id, out FirearmSpec doneSpec)
-                    ? doneSpec.Label
-                    : fighting.Equipped.Name;
-                SetNotice($"Reloaded {loadedLabel}");
-                cues.Raise(Cue.Pickup);
-            }
-
-            if (armory.CurrentReload is FirearmReloadWork activeReload
-                && string.Equals(activeReload.WeaponId, fighting.Equipped.Id, StringComparison.OrdinalIgnoreCase)
-                && FirearmSpecs.TryGet(fighting.Equipped.Id, out FirearmSpec relSpec))
-            {
-                (string mechClip, float mechNorm) = activeReload.MechanicalClipFor(relSpec.ReloadFamily);
-                heldView.SyncArmoryReload(
-                    reloading: true,
-                    progressNormalized: activeReload.Progress,
-                    mechanicalClip: mechClip,
-                    mechanicalNormalized: mechNorm,
-                    emptySpentHammer: false,
-                    swinging: fighting.Busy);
-            }
-            else
-            {
-                heldView.SyncArmoryReload(
-                    reloading: false,
-                    progressNormalized: 0f,
-                    mechanicalClip: null,
-                    mechanicalNormalized: 0f,
-                    emptySpentHammer: armory.LoadedFor(fighting.Equipped.Id) <= 0,
-                    swinging: fighting.Busy);
-            }
-        }
-        else if (armory.IsReloading)
-        {
-            armory.PauseReload();
-        }
+        bool requestedFirearm = WeaponCatalog.IsFirearm(fighting.Equipped.Id);
+        bool wantsAds = requestedFirearm && (aimHeld || adsCommandOverride) && !armory.IsReloading;
+        bool wantsGuard = !requestedFirearm && aimHeld && !player.Vitals.IsDown && IsHandBusy?.Invoke() != true;
+        if ((wantsAds || wantsGuard) && fighting.IsRightStowed)
+            fighting.DrawRight();
+        isAimingDownSights = wantsAds && WeaponReady && WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id);
+        heldView.SetAimingDownSights(wantsAds && WeaponReady);
 
         // Feed post-collision player displacement and landing impact into critically damped grip inertia (#12145).
         Vector3 feetNow = player.WorldFeetPosition;
@@ -515,19 +573,73 @@ internal sealed class CombatModule : IProductModule
         // Pickaxe digging repeats swing-by-swing while primary is held (PlayerKey.While, #12724/#12727).
         if (holdDigging && !HasPickaxeInHand)
             holdDigging = false;
-        if (holdDigging && !fighting.Busy && IsHandBusy?.Invoke() != true)
+        if (holdDigging && !fighting.Busy && fighting.CanActRight() && IsHandBusy?.Invoke() != true)
             BeginPickaxeDig(null);
 
-        // Advance shared Rusty Worlds Doing/Guard/Pressure/Strikes cadence and resolve spatial hits (and pickaxe dig at the strike window).
+        // Advance shared Rusty Worlds HeldHands (strictly BEFORE Guard & Strikes), Doing, Guard, Pressure, and Strikes (#13109, #13194).
         // Live melee runs through Strikes.Begin/Step (#13109 R13109-1); firearms with Ballistics attached resolve hits
         // through physical musket-ball / pellet flight (#12145); headless/unbound harnesses fall back to strike.Swing.
         Vector3 liveAim = player.ResolveShotAim(player.AimForward);
+        bool shownFirearmBeforeStep = WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id);
         FightingStepOutcome stepOutcome = fighting.Step(
             dt,
-            wantsGuard: wantsGuard && heldView.WeaponReady,
-            guardForbidden: isFirearm || IsHandBusy?.Invoke() == true,
+            wantsGuard: wantsGuard && WeaponReady,
+            guardForbidden: requestedFirearm || shownFirearmBeforeStep || IsHandBusy?.Invoke() == true,
             equippedGuardBonus: player.EquippedGuardBonus,
-            aim: liveAim);
+            aim: liveAim,
+            playerDown: player.Vitals.IsDown);
+
+        if (stepOutcome.Held.Right.Swapped)
+        {
+            heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
+            SyncAttachmentsForActiveWeapon();
+        }
+
+        // Advance resumable staged firearm reload strictly from HeldHands WorkAvailable (single spend, zero leak on interruption, #12145, #13194).
+        string shownId = fighting.ShownWeapon.Id;
+        bool isFirearmShown = WeaponCatalog.IsFirearm(shownId);
+        if (armory.StepWithHeld(dt, stepOutcome.Held.Right))
+        {
+            string loadedLabel = FirearmSpecs.TryGet(shownId, out FirearmSpec doneSpec)
+                ? doneSpec.Label
+                : fighting.ShownWeapon.Name;
+            SetNotice($"Reloaded {loadedLabel}");
+            cues.Raise(Cue.Pickup);
+        }
+
+        if (isFirearmShown && WeaponReady)
+        {
+            if (armory.CurrentReload is FirearmReloadWork activeReload
+                && string.Equals(activeReload.WeaponId, shownId, StringComparison.OrdinalIgnoreCase)
+                && FirearmSpecs.TryGet(shownId, out FirearmSpec relSpec))
+            {
+                (string mechClip, float mechNorm) = activeReload.MechanicalClipFor(relSpec.ReloadFamily);
+                heldView.SyncArmoryReload(
+                    reloading: true,
+                    progressNormalized: activeReload.Progress,
+                    mechanicalClip: mechClip,
+                    mechanicalNormalized: mechNorm,
+                    emptySpentHammer: false,
+                    swinging: fighting.Busy);
+            }
+            else
+            {
+                heldView.SyncArmoryReload(
+                    reloading: false,
+                    progressNormalized: 0f,
+                    mechanicalClip: null,
+                    mechanicalNormalized: 0f,
+                    emptySpentHammer: armory.LoadedFor(shownId) <= 0,
+                    swinging: fighting.Busy);
+            }
+        }
+        else if (armory.IsReloading && (!WeaponCatalog.IsFirearm(fighting.Equipped.Id) || !WeaponReady))
+        {
+            armory.PauseReload();
+        }
+
+        isAimingDownSights = wantsAds && WeaponReady && isFirearmShown;
+        heldView.SetAimingDownSights(wantsAds && WeaponReady);
 
         if (stepOutcome.GuardBroke)
         {
@@ -588,9 +700,9 @@ internal sealed class CombatModule : IProductModule
             SaveArmoryNow();
         }
 
-        // Advance buffered early presses (such as an early strike) after swing cadence updates.
+        // Advance buffered early presses (such as an early strike or mid-draw strike) after swing & hand cadence updates.
         OnStepped?.Invoke(dt);
-        if (holdDigging && !fighting.Busy && HasPickaxeInHand && IsHandBusy?.Invoke() != true)
+        if (holdDigging && !fighting.Busy && fighting.CanActRight() && HasPickaxeInHand && IsHandBusy?.Invoke() != true)
             BeginPickaxeDig(null);
 
         float horizSpeed = new Vector2(player.Velocity.X, player.Velocity.Z).Length();
@@ -605,12 +717,12 @@ internal sealed class CombatModule : IProductModule
     /// </summary>
     internal string StrikeNearest()
     {
-        if (WeaponCatalog.IsFirearm(fighting.Equipped.Id))
+        if (WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id))
         {
-            PowderSmoke?.FirePlayerWeapon(fighting.Equipped.Id, heldView.IsAimingDownSights);
-            NotifyFirearmDischarged(fighting.Equipped.Id);
+            PowderSmoke?.FirePlayerWeapon(fighting.ShownWeapon.Id, isAimingDownSights);
+            NotifyFirearmDischarged(fighting.ShownWeapon.Id);
         }
-        StrikeResult result = strike.Swing(fighting.Equipped, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
+        StrikeResult result = strike.Swing(fighting.ShownWeapon, new HashSet<object>(ReferenceEqualityComparer.Instance), IsWallBlocked, aimed: false);
         Struck(result);
         return result.Summary.Length > 0 ? result.Summary : "nobody in reach";
     }
@@ -663,6 +775,7 @@ internal sealed class CombatModule : IProductModule
         hasLastPlayerFeet = false;
         aimHeld = false;
         adsCommandOverride = false;
+        isAimingDownSights = false;
         holdDigging = false;
         digPendingThisSwing = false;
         dugThisSwing = false;
@@ -670,7 +783,9 @@ internal sealed class CombatModule : IProductModule
         lastOutcome = "ready";
         notice = string.Empty;
         noticeLeft = 0f;
-        heldView.SetWeapon(fighting.Equipped.Id);
+        fighting.EquipRightImmediate(equippedMainHandWeaponId);
+        fighting.EquipOffHandImmediate(equippedOffHandItemId);
+        heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
         SyncAttachmentsForActiveWeapon();
         heldView.MarkUnpublished();
     }
@@ -715,7 +830,8 @@ internal sealed class CombatModule : IProductModule
 
         if (room is null)
         {
-            ApplyWeapon(equippedMainHandWeaponId);
+            EquipWeaponImmediate(equippedMainHandWeaponId);
+            fighting.EquipOffHandImmediate(equippedOffHandItemId);
             return;
         }
 
@@ -726,15 +842,15 @@ internal sealed class CombatModule : IProductModule
 
         if (room.Spec.Id == DebugRoomCatalog.CombatLabId)
         {
-            fighting.Select(WeaponCatalog.BladeId);
-            heldView.SetWeapon(WeaponCatalog.BladeId);
+            EquipWeaponImmediate(WeaponCatalog.BladeId);
             string useLabel = ResolveActionLabel(Modules.Actions.WanderingControls.Use);
             string strikeLabel = ResolveActionLabel(Modules.Actions.WanderingControls.Primary);
             SetNotice($"Combat Arena ready · targets PASSIVE ({useLabel} on buttons, {strikeLabel} to swing, 1-4 weapons)");
         }
         else
         {
-            ApplyWeapon(equippedMainHandWeaponId);
+            EquipWeaponImmediate(equippedMainHandWeaponId);
+            fighting.EquipOffHandImmediate(equippedOffHandItemId);
         }
     }
 
@@ -743,18 +859,22 @@ internal sealed class CombatModule : IProductModule
         if (string.Equals(idOrNext, "next", StringComparison.OrdinalIgnoreCase))
         {
             WeaponDefinition next = fighting.CycleWeapon();
-            activeMeleeOverride = null;
-            armory.OnWeaponSelected(next.Id);
-            heldView.SetWeapon(next.Id);
+            if (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, next.Id, StringComparison.OrdinalIgnoreCase))
+                armory.PauseReloadFromInterruption();
+            if (fighting.IsRightStowed && !string.Equals(next.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+                fighting.DrawRight();
+            heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
             SyncAttachmentsForActiveWeapon();
             SetNotice($"Equipped {next.Name}");
             return Readout();
         }
-        if (!fighting.Select(idOrNext))
-            return $"unknown or busy weapon '{idOrNext}'; available: {string.Join(", ", WeaponCatalog.All.Select(w => w.Id))}";
-        activeMeleeOverride = null;
-        armory.OnWeaponSelected(fighting.Equipped.Id);
-        heldView.SetWeapon(fighting.Equipped.Id);
+        if (!fighting.SelectRight(idOrNext, out bool interruptedWork))
+            return $"unknown weapon '{idOrNext}'; available: {string.Join(", ", WeaponCatalog.All.Select(w => w.Id))}";
+        if (interruptedWork || (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, fighting.Equipped.Id, StringComparison.OrdinalIgnoreCase)))
+            armory.PauseReloadFromInterruption();
+        if (fighting.IsRightStowed && !string.Equals(fighting.Equipped.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+            fighting.DrawRight();
+        heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
         SyncAttachmentsForActiveWeapon();
         SetNotice($"Equipped {fighting.Equipped.Name}");
         return Readout();
@@ -801,7 +921,7 @@ internal sealed class CombatModule : IProductModule
         {
             "on" or "fix" or "true" or "1" => true,
             "off" or "unfix" or "false" or "0" => false,
-            _ => !heldView.BayonetFixed,
+            _ => !armory.BayonetFixedFor(fighting.Equipped.Id),
         };
         armory.SetBayonetFixed(fighting.Equipped.Id, next);
         heldView.SetBayonetFixed(next);
@@ -817,7 +937,7 @@ internal sealed class CombatModule : IProductModule
         {
             "on" or "attach" or "true" or "1" => true,
             "off" or "detach" or "false" or "0" => false,
-            _ => !heldView.ShoulderStockAttached,
+            _ => !armory.StockAttachedFor(fighting.Equipped.Id),
         };
         armory.SetStockAttached(fighting.Equipped.Id, next);
         heldView.SetShoulderStockAttached(next);
@@ -831,13 +951,22 @@ internal sealed class CombatModule : IProductModule
         {
             "on" or "ready" or "draw" or "true" or "1" => true,
             "off" or "stow" or "holster" or "away" or "false" or "0" => false,
-            _ => !heldView.WeaponReady,
+            _ => !WeaponReady,
         };
         if (!next)
+        {
             adsCommandOverride = false;
-        heldView.SetWeaponReady(next);
+            isAimingDownSights = false;
+            if (fighting.StowRight() || armory.IsReloading)
+                armory.PauseReloadFromInterruption();
+            heldView.SetAimingDownSights(false);
+        }
+        else
+        {
+            fighting.DrawRight();
+        }
         SetNotice(next ? $"Readied {fighting.Equipped.Name}" : "Weapon put away");
-        return $"ready={heldView.WeaponReady} {Readout()}";
+        return $"ready={WeaponReady} {Readout()}";
     }
 
     internal string SetAdsFromCommand(string mode)
@@ -851,10 +980,11 @@ internal sealed class CombatModule : IProductModule
             _ => !adsCommandOverride,
         };
         adsCommandOverride = next;
-        if (next && !heldView.WeaponReady)
-            heldView.SetWeaponReady(true);
+        if (next && fighting.IsRightStowed)
+            fighting.DrawRight();
+        isAimingDownSights = next && WeaponReady && WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id);
         heldView.SetAimingDownSights(next);
-        return $"ads={heldView.IsAimingDownSights} {Readout()}";
+        return $"ads={isAimingDownSights} {Readout()}";
     }
 
     internal string SetAggroFromCommand(string mode)
@@ -916,8 +1046,9 @@ internal sealed class CombatModule : IProductModule
             ? "arena=none"
             : string.Create(CultureInfo.InvariantCulture,
                 $"arena={room.Spec.Id} passive={creatures.IsSpacePassive(room.CreatureSpace)} targets={creatures.CountInSpace(room.CreatureSpace)}");
+        HeldSample right = fighting.SampleRight;
         return string.Create(CultureInfo.InvariantCulture,
-            $"weapon={fighting.Equipped.Id} phase={fighting.Phase} doing={fighting.PlayerDoing.Is} guard={fighting.GuardHeight:F2} swings={fighting.SwingCount} hits={totalHits} kills={totalKills} arms=[{heldView.StatusSummary}] {arena} last=[{lastOutcome}]");
+            $"weapon={fighting.Equipped.Id} shown={fighting.ShownWeapon.Id} held={right.Phase} support={right.Support} phase={fighting.Phase} doing={fighting.PlayerDoing.Is} guard={fighting.GuardHeight:F2} swings={fighting.SwingCount} hits={totalHits} kills={totalKills} arms=[{heldView.StatusSummary}] {arena} last=[{lastOutcome}]");
     }
 
     private bool TryBeginSwing()
@@ -925,10 +1056,14 @@ internal sealed class CombatModule : IProductModule
         if (player.Vitals.IsDown)
             return false;
 
-        bool isFirearm = WeaponCatalog.IsFirearm(fighting.Equipped.Id);
+        if (!fighting.CanActRight())
+            return false;
+
+        WeaponDefinition weapon = fighting.ShownWeapon;
+        bool isFirearm = WeaponCatalog.IsFirearm(weapon.Id);
         if (isFirearm)
         {
-            if (!armory.CanFire(fighting.Equipped.Id, out string? refusal))
+            if (!armory.CanFire(weapon.Id, out string? refusal))
             {
                 if (!string.IsNullOrEmpty(refusal))
                 {
@@ -954,14 +1089,14 @@ internal sealed class CombatModule : IProductModule
         struckThisSwing.Clear();
         if (isFirearm)
         {
-            FirearmShotReceipt receipt = armory.ConsumeShot(fighting.Equipped.Id);
+            FirearmShotReceipt receipt = armory.ConsumeShot(weapon.Id);
             string shotClip = receipt.UsedLeftBarrel ? "fire_left" : "fire";
             heldView.PlayWeaponClip(shotClip, loop: false);
-            PowderSmoke?.FirePlayerWeapon(fighting.Equipped.Id, heldView.IsAimingDownSights);
-            NotifyFirearmDischarged(fighting.Equipped.Id);
-            if (Ballistics is not null && FirearmSpecs.TryGet(fighting.Equipped.Id, out FirearmSpec firearmSpec))
+            PowderSmoke?.FirePlayerWeapon(weapon.Id, isAimingDownSights);
+            NotifyFirearmDischarged(weapon.Id);
+            if (Ballistics is not null && FirearmSpecs.TryGet(weapon.Id, out FirearmSpec firearmSpec))
             {
-                Ballistics.QueuePlayerShot(firearmSpec, fighting.Equipped, heldView.IsAimingDownSights);
+                Ballistics.QueuePlayerShot(firearmSpec, weapon, isAimingDownSights);
             }
         }
         cues.Raise(Cue.Swing);
@@ -979,12 +1114,13 @@ internal sealed class CombatModule : IProductModule
 
     private void SyncAttachmentsForActiveWeapon()
     {
-        if (!WeaponCatalog.IsFirearm(fighting.Equipped.Id))
+        string weaponId = fighting.ShownWeapon.Id;
+        if (!WeaponCatalog.IsFirearm(weaponId))
             return;
-        if (WeaponCatalog.BayonetMountFor(fighting.Equipped.Id) != BayonetMountKind.None)
-            heldView.SetBayonetFixed(armory.BayonetFixedFor(fighting.Equipped.Id));
-        if (WeaponCatalog.SupportsDetachableStock(fighting.Equipped.Id))
-            heldView.SetShoulderStockAttached(armory.StockAttachedFor(fighting.Equipped.Id));
+        if (WeaponCatalog.BayonetMountFor(weaponId) != BayonetMountKind.None)
+            heldView.SetBayonetFixed(armory.BayonetFixedFor(weaponId));
+        if (WeaponCatalog.SupportsDetachableStock(weaponId))
+            heldView.SetShoulderStockAttached(armory.StockAttachedFor(weaponId));
     }
 
     private string ExecuteButtonAction(DebugRoomSession room, DebugRoomButton btn)
@@ -1011,7 +1147,12 @@ internal sealed class CombatModule : IProductModule
             case "cycle-weapon":
             {
                 WeaponDefinition next = fighting.CycleWeapon();
-                heldView.SetWeapon(next.Id);
+                if (armory.IsReloading)
+                    armory.PauseReloadFromInterruption();
+                if (fighting.IsRightStowed && !string.Equals(next.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+                    fighting.DrawRight();
+                heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
+                SyncAttachmentsForActiveWeapon();
                 player.Vitals.Restore(player.Vitals.MaximumHealth, player.Vitals.State.Defeats);
                 string msg = $"Equipped {next.Name} & refilled health";
                 SetNotice(msg);

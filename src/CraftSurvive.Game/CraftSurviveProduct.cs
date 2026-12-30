@@ -421,6 +421,14 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             fighting)
         {
             ExtraWallColliders = worldBarriers.ShutCollidersFor,
+            HasCarriedItem = id =>
+                inventory.Equipped().Any(e =>
+                    string.Equals(e.Item.Id, id, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(e.Item.Gear?.WeaponId, id, StringComparison.OrdinalIgnoreCase))
+                || inventory.Held().Any(s =>
+                    s.Count > 0
+                    && (string.Equals(s.Item.Id, id, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(s.Item.Gear?.WeaponId, id, StringComparison.OrdinalIgnoreCase))),
         };
         ballistics = new BallisticsModule(context.Engine, player, terrain, playerStrike, frame)
         {
