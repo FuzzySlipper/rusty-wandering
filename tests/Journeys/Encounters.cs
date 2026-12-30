@@ -134,8 +134,30 @@ internal static class Encounters
         Check.That(looked < AtOnceHours, $"looking at the map costs nothing: {looked:F2} h");
         SetOutAgain(trip, TravelEvents.EvadeHours);
         Check.That(trip.Game.SeenMessage.StartsWith("Slipped away, losing 2 hours.", StringComparison.Ordinal), $"and the map says so: {trip.Game.SeenMessage}");
+        // R13196-9: slipping away must resume RoadTravel so both RoadTravel and the map party advance together with no snap-back.
+        Check.That(trip.Game.SeenRoads is { IsActive: true, IsTravelMoving: true },
+            $"RoadTravel resumed moving after slipping away ({trip.Game.SeenRoads?.Readout()})");
+        Vector2 escapedAt = trip.Game.SeenParty.At;
+        double roadDistAfterEscape = trip.Game.SeenRoads!.Travel.Distance;
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenRoads!.Travel.Distance >= roadDistAfterEscape + 80d),
+            $"RoadTravel advances after slipping away ({trip.Game.SeenRoads!.Readout()})");
+        Vector2 advancedAt = trip.Game.SeenParty.At;
+        Check.That(Vector2.Distance(advancedAt, escapedAt) > 60f,
+            $"party moved forward with RoadTravel ({escapedAt} -> {advancedAt})");
+        Check.That(Vector2.Distance(advancedAt, trip.Game.SeenRoads!.CurrentPosition2D) < 1.5f,
+            $"party stayed in lockstep with RoadTravel ({advancedAt} vs {trip.Game.SeenRoads!.CurrentPosition2D})");
         trip.Press("pause");
+        Check.That(Vector2.Distance(trip.Game.SeenParty.At, advancedAt) < 1.5f
+            && Vector2.Distance(trip.Game.SeenParty.At, trip.Game.SeenRoads!.CurrentPosition2D) < 1.5f,
+            $"pausing after escaped travel does not snap back ({trip.Game.SeenParty.At} vs {advancedAt}, road={trip.Game.SeenRoads!.CurrentPosition2D})");
         SetOutAgain(trip, 0);
+        Check.That(trip.Game.SeenRoads is { IsActive: true, IsTravelMoving: true },
+            $"RoadTravel stays moving on subsequent resume ({trip.Game.SeenRoads?.Readout()})");
+        double roadDistAfterResume = trip.Game.SeenRoads!.Travel.Distance;
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Travel.Distance >= roadDistAfterResume + 40d),
+            $"RoadTravel advances after subsequent resume ({trip.Game.SeenRoads!.Readout()})");
+        Check.That(Vector2.Distance(trip.Game.SeenParty.At, trip.Game.SeenRoads!.CurrentPosition2D) < 1.5f,
+            $"party remains in lockstep after resume ({trip.Game.SeenParty.At} vs {trip.Game.SeenRoads!.CurrentPosition2D})");
         trip.Press("pause");
         NobodyComes(trip);
     }

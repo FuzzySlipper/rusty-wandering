@@ -70,7 +70,7 @@ public sealed partial class CraftSurviveProduct
     }
 
     /// <summary>Clears the 3x3 stone column placed by <see cref="PlaceSolidColumn"/> (#13196 R13196-2).</summary>
-    internal void ClearSolidColumn(double x, double z, int heightAboveSurface = 24)
+    internal string ClearSolidColumn(double x, double z, int heightAboveSurface = 24)
     {
         long cx = (long)Math.Floor(x);
         long cz = (long)Math.Floor(z);
@@ -80,7 +80,7 @@ public sealed partial class CraftSurviveProduct
             for (long dz = -1; dz <= 1; dz++)
                 for (long y = baseY; y <= baseY + heightAboveSurface; y++)
                     cells.Add(new VoxelAddress(cx + dx, y, cz + dz));
-        _ = terrain.TryEditCells(cells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial);
+        return TerrainWorldEditResult.Format(terrain.TryEditCells(cells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial));
     }
 
     /// <summary>Finds a 5-point winding path lying on real floating water for live river reload checks (#13196 R13196-3).</summary>
@@ -191,6 +191,13 @@ public sealed partial class CraftSurviveProduct
 
     /// <summary>Summons a rain front at a world point at the current clock hour (#12358 R12358-1).</summary>
     internal void SummonRainFrontAt(double x, double z) => weather.Field.Summon(WeatherKinds.RainFront, x, z, weather.Hours);
+
+    /// <summary>Marks live pursuit from an ambush at the current location for <see cref="RoadTravelLiveChecks"/> (#13196 R13196-9).</summary>
+    internal void StartPursuit()
+    {
+        creatures.Ambush(TravelEvents.AmbushSize);
+        encounter.Set(TravelEncounter.None with { Hunters = TravelEvents.AmbushSize });
+    }
 
     /// <summary>The player kills whoever is about.</summary>
     internal void KillAll()

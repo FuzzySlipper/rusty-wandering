@@ -315,8 +315,12 @@ public sealed partial class CraftSurviveProduct
 
         // Changing mind before an in-flight landing finished cancels the pending crossing cleanly so travel resumes.
         if (expeditionRoads is { Travel.IsSteppingDown: true })
+        {
+            pendingHaltOnStepDown = false;
             expeditionRoads.CancelLanding(choice);
+        }
 
+        bool roadsWereActive = expeditionRoads is { IsActive: true };
         pendingEvent = null;
         // Taken up again after a reload, the party has no route to tell by whether it is on the water.
         bool afloat = party.Afloat || encounter.Now.Water != TravelWater.Ashore;
@@ -360,12 +364,34 @@ public sealed partial class CraftSurviveProduct
                 SaveJourney();
                 break;
         }
-        // Answered events let the journey carry on. Without a route the party waits where it stopped.
-        if (party.Route is not null && party.Begin())
+        // Answered events let the journey carry on unless a road meeting, landing, or refusal intervened during the delay.
+        if (party.Route is not null)
         {
-            if (expeditionRoads is { IsActive: true } && !expeditionRoads.Travel.IsSteppingDown)
-                _ = expeditionRoads.Travel.Resume(out _);
-            encounter.Settled();
+            if (expeditionRoads is { IsActive: true })
+            {
+                if (IsRoadTravelInterrupted())
+                {
+                    party.Pause();
+                }
+                else if (expeditionRoads.Travel.Resume(out string? resumeRefusal))
+                {
+                    if (party.Begin())
+                        encounter.Settled();
+                }
+                else
+                {
+                    party.Pause();
+                    if (resumeRefusal is not null) worldMessage = resumeRefusal;
+                }
+            }
+            else if (!roadsWereActive && expeditionRoads is null && party.Begin())
+            {
+                encounter.Settled();
+            }
+            else if (roadsWereActive)
+            {
+                party.Pause();
+            }
         }
     }
 
@@ -395,11 +421,13 @@ public sealed partial class CraftSurviveProduct
     private void LoseHours(double hours)
     {
         double seconds = hours / PlayHoursPerSecond;
+        double actualSeconds = seconds;
         if (expeditionRoads is { IsActive: true } && seconds > 0d)
-            expeditionRoads.AdvanceWhileStationary(seconds, suppressCosts: true, suppressContacts: false);
-        conditions.Pass(seconds, save: true);
-        survival.Journey(seconds, Meal);
-        party?.Tire(hours);
+            actualSeconds = expeditionRoads.AdvanceWhileStationary(seconds, suppressCosts: true, suppressContacts: false);
+        double actualHours = actualSeconds * PlayHoursPerSecond;
+        conditions.Pass(actualSeconds, save: true);
+        survival.Journey(actualSeconds, Meal);
+        party?.Tire(actualHours);
         if (party is not null) expeditionRoads?.SetFatigue(party.Fatigue);
         SaveJourney();
     }

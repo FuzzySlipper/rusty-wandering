@@ -73,8 +73,8 @@ internal sealed class ExpeditionRoadsHooks
     /// <summary>Called when the player sets out from live play onto the road.</summary>
     internal Action<RoadCourse>? OnLeftScene { get; init; }
 
-    /// <summary>Called when stepping down places the player onto live ground.</summary>
-    internal Action<Spot>? OnSteppedDown { get; init; }
+    /// <summary>Called when stepping down places the player onto live ground, with the crossing reason (<c>why</c>).</summary>
+    internal Action<Spot, string?>? OnSteppedDown { get; init; }
 
     /// <summary>Called when a step-down landing fails (e.g., <see cref="TripOutcome.NoRoom"/>).</summary>
     internal Action<TripEnd>? OnLandingFailed { get; init; }
@@ -151,6 +151,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     private readonly List<string> legTransitions = [];
 
     private LandingPreparation? activeLanding;
+    private string? activeLandingWhy;
     private Spot? pendingPlayerLandingSpot;
     private Action<Spot>? onNextSteppedDown;
     private double committedFatigue;
@@ -446,7 +447,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         if (!(restSeconds > 1e-9) || !double.IsFinite(restSeconds)) return;
 
         if (Travel.IsActive)
-            AdvanceWhileStationary(restSeconds, suppressCosts: true, suppressContacts: true);
+            _ = AdvanceWhileStationary(restSeconds, suppressCosts: true, suppressContacts: true);
         else
             SyncClockTo(Clock.Now + restSeconds);
     }
@@ -454,23 +455,25 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     /// <summary>
     /// Advances an active road trip's clock in place by <paramref name="seconds"/> through <see cref="RoadTravel.Wait"/>
     /// without moving the player, optionally suppressing duplicate travel cost rates and passing contacts during camp (#13196 R13196-4).
+    /// Returns the actual world seconds elapsed on <see cref="Clock"/> (less than <paramref name="seconds"/> if a contact interrupted the wait).
     /// </summary>
-    internal void AdvanceWhileStationary(double seconds, bool suppressCosts, bool suppressContacts)
+    internal double AdvanceWhileStationary(double seconds, bool suppressCosts, bool suppressContacts)
     {
-        if (!(seconds > 1e-9) || !double.IsFinite(seconds)) return;
-        if (!Travel.IsActive || Travel.IsSteppingDown || Meetings.WhyNotGo is not null) return;
+        if (!(seconds > 1e-9) || !double.IsFinite(seconds)) return 0d;
+        if (!Travel.IsActive || Travel.IsSteppingDown || Meetings.WhyNotGo is not null) return 0d;
 
         if (Travel.Phase == TravelPhase.Moving)
             Travel.Halt("Camp");
 
-        double targetNow = Clock.Now + seconds;
+        double startNow = Clock.Now;
+        double targetNow = startNow + seconds;
         bool prevResting = restingWhileWaiting;
         bool prevSuppress = suppressContactsWhileWaiting;
         restingWhileWaiting = suppressCosts;
         suppressContactsWhileWaiting = suppressContacts;
         try
         {
-            if (Travel.Wait(seconds) is not null) return;
+            if (Travel.Wait(seconds) is not null) return Math.Max(0d, Clock.Now - startNow);
             for (int guard = 0; guard < 256 && Travel.Phase == TravelPhase.Waiting && Clock.Now < targetNow - 1e-6; guard++)
             {
                 double remaining = targetNow - Clock.Now;
@@ -484,6 +487,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             restingWhileWaiting = prevResting;
             suppressContactsWhileWaiting = prevSuppress;
         }
+        return Math.Max(0d, Clock.Now - startNow);
     }
 
     /// <summary>Sets the map playback speed multiplier (1, 2, or 4) without touching <see cref="Clock.Pace"/>.</summary>
@@ -699,10 +703,16 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     /// </summary>
     internal string? StepDown(Spot? to = null, string? why = null, Action<Spot>? afterLanded = null)
     {
-        onNextSteppedDown = afterLanded;
+        bool alreadySteppingDown = Travel.IsSteppingDown;
+        Action<Spot>? previous = onNextSteppedDown;
+        if (afterLanded is not null)
+            onNextSteppedDown = afterLanded;
+        else if (!alreadySteppingDown)
+            onNextSteppedDown = null;
+
         string? refused = Travel.StepDown(to, why);
         if (refused is not null)
-            onNextSteppedDown = null;
+            onNextSteppedDown = alreadySteppingDown ? previous : null;
         return refused;
     }
 
@@ -726,6 +736,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     /// <summary>Cancels an in-flight step-down crossing cleanly and clears any pending step-down callback.</summary>
     internal void CancelLanding(string? why = null)
     {
+        activeLandingWhy = null;
         onNextSteppedDown = null;
         if (Travel.IsSteppingDown)
             Travel.CancelLanding(why ?? "cancelled");
@@ -1154,10 +1165,12 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
 
     void ITravelRules.SteppedDown(in Spot landed)
     {
+        string? landingWhy = activeLandingWhy;
         activeLanding = null;
+        activeLandingWhy = null;
         Journeys.Step(0);
         roster.Step(Clock.Now);
-        hooks.OnSteppedDown?.Invoke(landed);
+        hooks.OnSteppedDown?.Invoke(landed, landingWhy);
         Action<Spot>? callback = onNextSteppedDown;
         onNextSteppedDown = null;
         callback?.Invoke(landed);
@@ -1166,6 +1179,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     void ITravelRules.LandingFailed(in TripEnd end)
     {
         activeLanding = null;
+        activeLandingWhy = null;
         onNextSteppedDown = null;
         hooks.OnLandingFailed?.Invoke(end);
     }
@@ -1227,6 +1241,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         bool readyNow = hooks.ArrivalReady is null || hooks.ArrivalReady(target.Feet.X, target.Feet.Z);
         LandingPreparation prep = new() { Target = target, Ready = readyNow };
         activeLanding = prep;
+        activeLandingWhy = trip.Why;
         return new GroundLandingReady(this, prep);
     }
 

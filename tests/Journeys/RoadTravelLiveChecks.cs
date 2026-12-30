@@ -16,6 +16,8 @@ namespace CraftSurvive.Game.Tests;
 /// <item>R13196-5: mid-trip replanning and reload track leg, mode, and remaining hours relative to current route origin</item>
 /// <item>R13196-6: Explore here invalidates the consumed preview so reopening the map and pressing Go continues from the landing with only the unspent fraction of the first segment</item>
 /// <item>R13196-7: forecast conditions flipping the winning branch from boat to walk derive party route and sled retention from <see cref="RouteChoices.Best"/> before confirmation</item>
+/// <item>R13196-8: Halt steps down through <see cref="Crossings"/> so reloading directly without Explore here has no resumable trip, while an obstructed <see cref="TripOutcome.NoRoom"/> landing keeps the active paused trip intact</item>
+/// <item>R13196-9: setting out while pursued keeps <see cref="RoadTravel"/> and <see cref="PartyTravel"/> in lockstep even when a production contact interrupts the 2 h escape wait</item>
 /// </list>
 /// </summary>
 internal static class RoadTravelLiveChecks
@@ -30,6 +32,8 @@ internal static class RoadTravelLiveChecks
         RunCampOvernightAdvancesRoadClock();
         RunWindingRiverReloadAndMidTripReplan();
         RunForecastFlipBranchSelection();
+        RunHaltEndsRoadTripAndGuardsLanding();
+        RunSlipAwayInterruptedDuringEscapeWait();
     }
 
     /// <summary>
@@ -537,5 +541,174 @@ internal static class RoadTravelLiveChecks
             "R13196-7: under clear forecast, party.Route selects faster canoe branch");
         Check.That(!trip.Game.SeenSledWithParty,
             "R13196-7: canoe drops sled only once boat branch wins preview");
+    }
+
+    /// <summary>
+    /// R13196-8: Pressing Halt during an active road trip steps down through <see cref="Crossings"/> and persists
+    /// <c>Travel == null</c> so reloading directly without Explore here does NOT resurrect the abandoned route;
+    /// when landing fails with real voxel <see cref="TripOutcome.NoRoom"/>, Halt keeps the active paused road trip intact.
+    /// </summary>
+    private static void RunHaltEndsRoadTripAndGuardsLanding()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-8: player grounded");
+
+        // 1. Halt on clear ground midway -> steps down, ends RoadTravel, and direct reload (without close) has NO resumable trip.
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        trip.Press("go");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenRoads!.Travel.Distance >= 60d),
+            "R13196-8: walked >= 60 m before halting");
+
+        Vector2 haltSpot = trip.Game.SeenParty.At;
+        trip.Press("halt");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive, asPlayed: true),
+            $"R13196-8: Halt completed step-down and ended RoadTravel ({trip.Game.SeenRoads!.Readout()}, msg={trip.Game.SeenMessage})");
+        Check.That(trip.Game.SeenMap, "R13196-8: Halt keeps the map open");
+        Check.That(trip.Game.SeenPartyTravel!.Route is null && trip.Game.SeenParty.Does == "Idle",
+            $"R13196-8: Halt abandoned PartyTravel route (state={trip.Game.SeenParty.Does}, route={trip.Game.SeenPartyTravel.Route is not null})");
+        Check.That(Vector2.Distance(trip.PlayerAt, haltSpot) < 4f,
+            $"R13196-8: player settled at halt position ({trip.PlayerAt} vs {haltSpot})");
+
+        // Direct reload WITHOUT pressing close / Explore here -> must NOT resurrect the abandoned road trip!
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+        trip.Press("open");
+        Check.That(trip.Game.SeenRoads is { IsActive: false },
+            $"R13196-8: direct reload after Halt has no active RoadTravel ({trip.Game.SeenRoads?.Readout()})");
+        Check.That(trip.Game.SeenPartyTravel!.Route is null && trip.Game.SeenParty.Does == "Idle",
+            $"R13196-8: direct reload after Halt has no resumable route (state={trip.Game.SeenParty.Does})");
+        Check.That(Vector2.Distance(trip.PlayerAt, haltSpot) < 4f,
+            $"R13196-8: player stayed at halt spot across reload ({trip.PlayerAt} vs {haltSpot})");
+
+        // 2. Halt onto real voxel-obstructed ground (NoRoom) -> keeps active paused RoadTravel and route intact, then succeeds once cleared!
+        using Expedition blocked = new();
+        blocked.Press("menu-play");
+        Check.That(blocked.Wait(20, until: () => blocked.Game.SeenGrounded, asPlayed: true), "R13196-8: blocked-halt player grounded");
+        Vector3 feetBefore = blocked.Game.SeenFeet;
+        blocked.Press("open");
+        _ = blocked.Ask(game => game.Plan(Field.X, Field.Y));
+        blocked.Press("go");
+        Check.That(blocked.Wait(20, until: () => blocked.Game.SeenRoads!.Travel.Distance >= 48d),
+            "R13196-8: walked past relocate threshold before obstructed halt");
+        blocked.Press("pause");
+
+        Vector2 blockedSpot = blocked.Game.SeenParty.At;
+        float straightDist = Vector2.Distance(blockedSpot, new(feetBefore.X, feetBefore.Z));
+        Check.That(straightDist > 20f,
+            $"R13196-8: obstructed halt spot requires relocation (straight={straightDist:F1}m, road={blocked.Game.SeenRoads!.Travel.Distance:F1}m)");
+        Check.That(blocked.Wait(30, until: () => blocked.Ask(g => g.SeenPlayer.ArrivalReady(blockedSpot.X, blockedSpot.Y)), asPlayed: true),
+            "R13196-8: obstructed halt ground is ready");
+        Check.That(blocked.Ask(game => game.PlaceSolidColumn(blockedSpot.X, blockedSpot.Y)),
+            "R13196-8: placed solid stone column at halt spot");
+
+        blocked.Press("halt");
+        Check.That(blocked.Wait(30, until: () => blocked.Game.SeenRoads!.Travel.LastLanding is { How: TripOutcome.NoRoom }, asPlayed: true),
+            $"R13196-8: obstructed Halt failed with TripOutcome.NoRoom ({blocked.Game.SeenRoads!.Travel.LastLanding})");
+        Check.That(blocked.Game.SeenRoads.IsActive, "R13196-8: failed Halt kept RoadTravel active");
+        Check.That(blocked.Game.SeenPartyTravel!.Route is not null && blocked.Game.SeenParty.Does == "Paused",
+            $"R13196-8: failed Halt retained paused party route (state={blocked.Game.SeenParty.Does}, route={blocked.Game.SeenPartyTravel.Route is not null})");
+        Check.That(Vector3.Distance(blocked.Game.SeenFeet, feetBefore) < 0.5f,
+            "R13196-8: failed Halt kept player at previous physical spot");
+
+        // Clear the obstruction and retry Halt -> now steps down cleanly and direct reload confirms no resumable trip!
+        _ = blocked.Ask(game => game.ClearSolidColumn(blockedSpot.X, blockedSpot.Y));
+        blocked.Press("halt");
+        Check.That(blocked.Wait(60, until: () => !blocked.Game.SeenRoads!.IsActive, asPlayed: true),
+            $"R13196-8: retried Halt succeeded once stone column cleared ({blocked.Game.SeenRoads!.Readout()}, msg={blocked.Game.SeenMessage})");
+        Check.That(blocked.Game.SeenPartyTravel!.Route is null && blocked.Game.SeenParty.Does == "Idle",
+            "R13196-8: retried Halt cleared route and stopped party");
+        blocked.CloseAndBegin();
+        blocked.Press("menu-play");
+        blocked.Press("open");
+        Check.That(blocked.Game.SeenRoads is { IsActive: false } && blocked.Game.SeenPartyTravel!.Route is null,
+            "R13196-8: reload after retried Halt has no resumable road trip");
+
+        // 3. Reloading immediately after a failed NoRoom Halt preserves the active paused road trip on disk!
+        using Expedition blockedReload = new();
+        blockedReload.Press("menu-play");
+        Check.That(blockedReload.Wait(20, until: () => blockedReload.Game.SeenGrounded, asPlayed: true), "R13196-8: reload-after-NoRoom player grounded");
+        blockedReload.Press("open");
+        _ = blockedReload.Ask(game => game.Plan(Field.X, Field.Y));
+        blockedReload.Press("go");
+        Check.That(blockedReload.Wait(20, until: () => blockedReload.Game.SeenRoads!.Travel.Distance >= 48d),
+            "R13196-8: reload-after-NoRoom walked past relocate threshold");
+        blockedReload.Press("pause");
+        Vector2 reloadBlockedSpot = blockedReload.Game.SeenParty.At;
+        Check.That(blockedReload.Wait(30, until: () => blockedReload.Ask(g => g.SeenPlayer.ArrivalReady(reloadBlockedSpot.X, reloadBlockedSpot.Y)), asPlayed: true),
+            "R13196-8: reload-after-NoRoom ground ready");
+        Check.That(blockedReload.Ask(game => game.PlaceSolidColumn(reloadBlockedSpot.X, reloadBlockedSpot.Y)),
+            "R13196-8: reload-after-NoRoom placed solid stone column");
+        blockedReload.Press("halt");
+        Check.That(blockedReload.Wait(30, until: () => blockedReload.Game.SeenRoads!.Travel.LastLanding is { How: TripOutcome.NoRoom }, asPlayed: true),
+            "R13196-8: reload-after-NoRoom Halt failed with NoRoom");
+        blockedReload.CloseAndBegin();
+        blockedReload.Press("menu-play");
+        blockedReload.Press("open");
+        Check.That(blockedReload.Game.SeenRoads is { IsActive: true } && blockedReload.Game.SeenPartyTravel!.Route is not null && blockedReload.Game.SeenParty.Does == "Paused",
+            $"R13196-8: reload immediately after failed NoRoom Halt preserved active paused trip ({blockedReload.Game.SeenRoads?.Readout()}, state={blockedReload.Game.SeenParty.Does})");
+    }
+
+    /// <summary>
+    /// R13196-9: When setting out while pursued (<see cref="CraftSurviveProduct.StartPursuit"/>) and a production road
+    /// traveller enters contact during the 2 h escape wait, <see cref="RoadMeetings"/> opens the offer, both
+    /// <see cref="RoadTravel"/> and <see cref="PartyTravel"/> stay paused in lockstep (the party never advances past
+    /// <see cref="RoadTravel"/>), clocks stay matched, and answering Pass resumes both together.
+    /// </summary>
+    private static void RunSlipAwayInterruptedDuringEscapeWait()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-9: player grounded");
+
+        // Stand 100 m ahead of production wayfarer:0 (speed 4 m/s -> reaches 22 m contact in ~19.5 s, well inside the 100 s escape wait).
+        (Vector2 waitSpot, Vector2 goalSpot, string traderName) = trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey wayfarer = roads.Journeys.All.First(j => j.Name.StartsWith("wayfarer:", StringComparison.Ordinal));
+            double nowM = wayfarer.At(roads.Clock.Now);
+            double aheadM = nowM + 100d <= wayfarer.Road.Length ? nowM + 100d : Math.Max(0d, nowM - 100d);
+            double destM = aheadM >= nowM ? wayfarer.Road.Length : 0d;
+            Vector3 startPos = wayfarer.Road.At(aheadM).Feet;
+            Vector3 endPos = wayfarer.Road.At(destM).Feet;
+            return (new Vector2(startPos.X, startPos.Z), new Vector2(endPos.X, endPos.Z), wayfarer.Name);
+        });
+        Check.That(trip.Ask(game => game.TeleportTo(waitSpot.X, waitSpot.Y)), "R13196-9: player moved onto wayfarer road");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "R13196-9: player grounded on wayfarer road");
+
+        // Put pursuit active so pressing Go executes SlipAway() -> AdvanceWhileStationary(100 s).
+        trip.Ask(game => { game.StartPursuit(); return true; });
+        trip.Press("open");
+        Check.That(trip.Game.SeenWarning.Contains("still after you", StringComparison.Ordinal),
+            $"R13196-9: pursuit warning shown ({trip.Game.SeenWarning})");
+        _ = trip.Ask(game => game.Plan(goalSpot.X, goalSpot.Y));
+        trip.Press("go");
+
+        // Production wayfarer:0 entered contact during the 2 h escape wait -> RoadTravel paused with MeetingOffer AND party stayed paused!
+        Check.That(trip.Game.SeenRoads is { IsActive: true, IsTravelMoving: false, Meetings.Offer: { OtherId: var who } } && who == traderName,
+            $"R13196-9: escape wait interrupted by production {traderName} contact ({trip.Game.SeenRoads?.Readout()}, msg={trip.Game.SeenMessage})");
+        Check.Equal("Paused", trip.Game.SeenParty.Does,
+            $"R13196-9: party stayed Paused instead of advancing ahead of RoadTravel (state={trip.Game.SeenParty.Does})");
+        Check.Equal("encounter", trip.Game.SeenEvent, "R13196-9: interrupted escape surfaced road meeting choices");
+        Check.That(Math.Abs(trip.Game.SeenRoads!.Clock.Now - (trip.Game.SeenHours * TravelConditionModel.WorldSecondsPerGameHour)) < 1d,
+            $"R13196-9: RoadTravel clock and world clock stayed matched on interrupted escape ({trip.Game.SeenRoads.Clock.Now:F1}s vs {trip.Game.SeenHours * 50d:F1}s)");
+
+        // Waiting while interrupted must NOT move PartyTravel ahead of RoadTravel!
+        Vector2 pausedAt = trip.Game.SeenParty.At;
+        trip.Wait(1.5);
+        Check.That(Vector2.Distance(trip.Game.SeenParty.At, pausedAt) < 0.1f
+            && Vector2.Distance(trip.Game.SeenParty.At, trip.Game.SeenRoads.CurrentPosition2D) < 1f,
+            $"R13196-9: party remained stationary while RoadTravel waited on offer ({trip.Game.SeenParty.At} vs {pausedAt})");
+
+        // Answering Pass clears the offer and resumes BOTH RoadTravel and PartyTravel together!
+        trip.Press("event", $"\"choice\":\"{TravelEvents.Pass}\"");
+        Check.That(trip.Game.SeenRoads.IsTravelMoving && trip.Game.SeenParty.Does == "Travelling",
+            $"R13196-9: Pass resumed both RoadTravel and PartyTravel ({trip.Game.SeenRoads.Readout()}, party={trip.Game.SeenParty.Does})");
+        double distStart = trip.Game.SeenRoads.Travel.Distance;
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Travel.Distance >= distStart + 40d),
+            "R13196-9: both advanced along road after Pass");
+        Check.That(Vector2.Distance(trip.Game.SeenParty.At, trip.Game.SeenRoads.CurrentPosition2D) < 1.5f,
+            $"R13196-9: party and RoadTravel stayed in lockstep after Pass ({trip.Game.SeenParty.At} vs {trip.Game.SeenRoads.CurrentPosition2D})");
     }
 }
