@@ -2,6 +2,7 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Travel;
 using Rusty.Engine;
+using RustyWorlds.Actors;
 using RustyWorlds.Moving;
 using RustyWorlds.Places;
 using RustyWorlds.Roads;
@@ -39,6 +40,7 @@ internal static class RoadTravelLiveChecks
         RunHaltEndsRoadTripAndGuardsLanding();
         RunSlipAwayInterruptedDuringEscapeWait();
         RunSubmergedDepartureRefusalAndZeroAllocProbe();
+        RunSightingsTracesDispatchesAndFieldTravel();
     }
 
     /// <summary>
@@ -477,9 +479,11 @@ internal static class RoadTravelLiveChecks
         Check.Equal(0, replan.Game.SeenPartyTravel.Leg, "R13196-5 live: mid-trip replan starts at leg 0 immediately on go");
         replan.Wait(0.1);
         int lastLeg = replan.Game.SeenPartyTravel.Route!.LegHours.Length - 1;
-        Check.That(replan.Game.SeenPartyTravel.Leg < lastLeg && !replan.Game.SeenPartyTravel.Afloat
+        Check.That((lastLeg == 0 || replan.Game.SeenPartyTravel.Leg < lastLeg)
+            && replan.Game.SeenRoads.DistanceAlongBoundPartyRoute() < 40d
+            && !replan.Game.SeenPartyTravel.Afloat
             && replan.Game.SeenPartyTravel.RemainingHours > fullShorterHours * 0.5d,
-            $"R13196-5 live: mid-trip replan stays well before final leg with accurate remaining hours ({replan.Game.SeenPartyTravel.RemainingHours:F2}h vs {fullShorterHours:F2}h, leg={replan.Game.SeenPartyTravel.Leg}/{lastLeg})");
+            $"R13196-5 live: mid-trip replan stays well before end with accurate remaining hours ({replan.Game.SeenPartyTravel.RemainingHours:F2}h vs {fullShorterHours:F2}h, leg={replan.Game.SeenPartyTravel.Leg}/{lastLeg}, along={replan.Game.SeenRoads.DistanceAlongBoundPartyRoute():F1}m)");
     }
 
     /// <summary>
@@ -831,5 +835,132 @@ internal static class RoadTravelLiveChecks
             $"R13244-1: production road Go succeeds after surfacing ({trip.Game.SeenMessage})");
         Check.That(trip.Wait(2.0, until: () => trip.Game.SeenHours > roadStartHours + 0.05 && Vector2.Distance(trip.Game.SeenParty.At, roadStartAt) > 1f),
             "R13244-1: surfaced road travel advances clock and moves party");
+    }
+
+    /// <summary>
+    /// #13245 live headless integration proof over <see cref="CraftSurviveProduct"/>:
+    /// <list type="bullet">
+    /// <item>Production road traffic wires directed <see cref="RoadSightings"/> watches over shared <c>WanderingNoticingModule</c> <c>Knowledge</c> &amp; <c>Traces</c></item>
+    /// <item>Regional <see cref="FieldNetwork"/> routes open ground with real <see cref="FieldRoad"/> legs and persists <see cref="FieldRoadState"/> cleanly across <c>CloseAndBegin</c></item>
+    /// <item>Terrain-gated spotting, loss-of-sight freeze (<c>Live -> LastSeen</c>), hidden-party non-leakage, track discovery, and dated dispatches persist across reload without leaking live hidden positions in <c>craft.travel.sightings</c></item>
+    /// </list>
+    /// </summary>
+    private static void RunSightingsTracesDispatchesAndFieldTravel()
+    {
+        using Expedition trip = new();
+        trip.Press("menu-play");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "#13245: player grounded");
+
+        // 1. Fresh world initializes both FieldNetwork and directed RoadSightings watches over production road traffic.
+        Check.That(trip.Game.SeenRoads is { HasFieldNetwork: true }, "#13245: regional FieldNetwork is attached on live world start");
+        Check.That(trip.Game.SeenRoads!.Sightings.Watches.Count >= 4,
+            $"#13245: production road traffic registers directed SightingWatches ({trip.Game.SeenRoads.Sightings.Watches.Count})");
+        Check.Equal("No road sightings.", trip.Game.SeenRoadSightings,
+            "#13245: unseen production traffic leaks nothing into craft.travel.sightings");
+
+        // 2. Plan across open ground on regional map -> FieldNetwork generates real FieldRoad leg; save mid-field & reload!
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(Field.X, Field.Y));
+        Check.That(trip.Game.SeenPlannedRoadPreview is { Legs.Count: > 0 } preview
+            && preview.Legs.Any(l => FieldRoad.IsFieldRoad(l.Leg.Road)),
+            "#13245: regional open-ground plan uses FieldNetwork FieldRoad leg");
+
+        trip.Press("go");
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Travel.Distance >= 140d),
+            "#13245: advanced midway across FieldRoad leg");
+        trip.Press("pause");
+
+        Vector2 midFieldAt = trip.Game.SeenParty.At;
+        double midFieldDist = trip.Game.SeenRoads!.Travel.Distance;
+        double midFieldFatigue = trip.Game.SeenRoads.Travel.CostOf(TravelConditionModel.FatigueCostKind);
+
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+        trip.Press("open");
+        Check.That(trip.Game.SeenRoads is { IsActive: true, HasFieldNetwork: true }
+            && trip.Game.SeenRoads.Travel.Legs.Any(l => FieldRoad.IsFieldRoad(l.Road)),
+            "#13245: mid-field FieldRoadState restored cleanly across CloseAndBegin");
+        Check.That(Vector2.Distance(trip.Game.SeenParty.At, midFieldAt) < 1.5f
+            && Math.Abs(trip.Game.SeenRoads!.Travel.Distance - midFieldDist) < 1e-2
+            && Math.Abs(trip.Game.SeenRoads.Travel.CostOf(TravelConditionModel.FatigueCostKind) - midFieldFatigue) < 1e-3,
+            $"#13245: mid-field position/distance/fatigue survived reload ({trip.Game.SeenParty.At} vs {midFieldAt})");
+
+        trip.Press("go");
+        Check.That(trip.Wait(30, until: () => trip.Game.SeenParty.Does == "Arrived"),
+            "#13245: reloaded mid-field FieldRoad trip completed to Field");
+        trip.Press("close");
+        Check.That(trip.Wait(60, until: () => !trip.Game.SeenRoads!.IsActive && !trip.Game.SeenMap, asPlayed: true),
+            "#13245: stepped down after FieldRoad arrival");
+
+        // 3. Live spotting -> loss of sight behind cover -> reload -> frozen LastSeen & dated dispatch & road tracks persist without leaking live position!
+        (Vector2 approachFrom, Vector2 approachTo, string traderName, Spot bendTrackSpot) = trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            Journey wayfarer = roads.Journeys.All.First(j => j.Name.StartsWith("wayfarer:", StringComparison.Ordinal));
+            double nowM = wayfarer.At(roads.Clock.Now);
+            double aheadM = Math.Min(wayfarer.Road.Length, nowM + 110d);
+            Spot start = wayfarer.Road.At(aheadM);
+            Spot goal = wayfarer.Road.At(0d);
+            Spot trackSpot = wayfarer.Road.At(Math.Min(wayfarer.Road.Length, nowM + 75d));
+            return (new Vector2(start.Feet.X, start.Feet.Z), new Vector2(goal.Feet.X, goal.Feet.Z), wayfarer.Name, trackSpot);
+        });
+        Check.That(trip.Ask(game => game.TeleportTo(approachFrom.X, approachFrom.Y)), "#13245: player moved onto wayfarer road for sightings check");
+        Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "#13245: player grounded on wayfarer road");
+
+        // Drop road tracks ahead on the road AND deliver a dated scout dispatch about raiders:0!
+        trip.Ask(game =>
+        {
+            ExpeditionRoads roads = game.SeenRoads!;
+            roads.LeaveRoadTrack("lost-caravan", bendTrackSpot, at: Math.Max(0d, roads.Clock.Now - 20d));
+            roads.WatchRoadTracks("live-bend-tracks", bendTrackSpot, withinMetres: 24d);
+            Spot pastRaider = new("land", new Vector3(300f, 0f, -200f), MathF.PI * 0.5f);
+            roads.DeliverDatedDispatch("player", "raiders:0", pastRaider, observedAt: Math.Max(0d, roads.Clock.Now - 40d));
+            // Allow clear sighting initially, then flip to hidden after first spot to prove loss-of-sight freeze!
+            game.TravelSightingCheckOverride = (watch, _, _, tgt) =>
+                string.Equals(watch.ObserverHolder, "player", StringComparison.Ordinal)
+                    ? SightingCheck.Clear(tgt, RustyWorlds.Noticing.How.Saw, RustyWorlds.Noticing.Sure.Certain, RoadSightingRules.SpottedWhat)
+                    : SightingCheck.None;
+            return true;
+        });
+
+        trip.Press("open");
+        _ = trip.Ask(game => game.Plan(approachTo.X, approachTo.Y));
+        trip.Press("go");
+        Check.That(trip.Wait(15, until: () => trip.Game.SeenRoads!.Sightings.IsInSight($"player->{traderName}")),
+            $"#13245: player spotted {traderName} live on approach ({trip.Game.SeenRoadSightings})");
+        Check.That(trip.Game.SeenRoadSightings.Contains("You see a road trader", StringComparison.Ordinal),
+            $"#13245: craft.travel.sightings reports live sighting ({trip.Game.SeenRoadSightings})");
+
+        // Lose sight (cover/ridge) while continuing past bendTrackSpot (~35 m ahead) ->
+        // SightingKind freezes at LastSeen AND TraceWatch discovers lost-caravan tracks on arrival!
+        double spotEventAt = trip.Game.SeenRoads!.Sightings.Best("player", traderName).Goes!.EventAt;
+        trip.Ask(game =>
+        {
+            game.TravelSightingCheckOverride = (_, _, _, _) => SightingCheck.None;
+            return true;
+        });
+        Check.That(trip.Wait(20, until: () =>
+            !trip.Game.SeenRoads!.Sightings.IsInSight($"player->{traderName}")
+            && trip.Game.SeenRoads.Sightings.Best("player", "lost-caravan").Goes is { Kind: SightingKind.Trail }),
+            $"#13245: cover drops live sight and TraceWatch discovers bend tracks ({trip.Game.SeenRoadSightings})");
+        trip.Press("pause");
+
+        // Reload right now -> LastSeen, discovered tracks, dated dispatch, and reconstructed SightingWatch + TraceWatch all survive via WorldNoticing + TravelRoads!
+        trip.CloseAndBegin();
+        trip.Press("menu-play");
+        trip.Press("open");
+        string afterReload = trip.Game.SeenRoadSightings;
+        Check.That(afterReload.Contains("Last saw a road trader", StringComparison.Ordinal),
+            $"#13245: frozen LastSeen persisted in shared Knowledge across reload ({afterReload})");
+        Check.That(afterReload.Contains("Found tracks of lost-caravan", StringComparison.Ordinal),
+            $"#13245: discovered road tracks persisted in shared Knowledge across reload ({afterReload})");
+        Check.That(afterReload.Contains("Old report from scout", StringComparison.Ordinal) && afterReload.Contains("Road raiders", StringComparison.Ordinal),
+            $"#13245: dated dispatch persisted in shared Knowledge across reload ({afterReload})");
+        Check.That(trip.Game.SeenRoads!.Sightings.Best("player", traderName).Goes!.EventAt <= spotEventAt + 2.5d,
+            "#13245: frozen LastSeen EventAt never advanced after losing sight");
+        Check.That(trip.Game.SeenRoads.Sightings.Watches.Any(w => w.Id == $"player->{traderName}"),
+            "#13245: directed SightingWatch reconstructed automatically on reload");
+        Check.That(trip.Game.SeenRoads.Sightings.TraceWatches.Any(w => w.Id == "live-bend-tracks"),
+            "#13245: TraceWatch reconstructed automatically on reload");
     }
 }

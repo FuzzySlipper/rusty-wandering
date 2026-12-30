@@ -37,6 +37,7 @@ public sealed partial class CraftSurviveProduct
     internal string SeenRoadRefusal => RoadRefusalReadout();
     internal string SeenRoadRoutes => RoadRoutesReadout();
     internal string SeenRoadMeeting(string action = "status") => RoadMeetingCommand(action);
+    internal string SeenRoadSightings => RoadSightingsReadout();
 
     internal Vector2 FindAnyWater() => AnyWater();
 

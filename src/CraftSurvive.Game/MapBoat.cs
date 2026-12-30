@@ -115,10 +115,21 @@ public sealed partial class CraftSurviveProduct
             RefreshPlaces();
         }
 
-        TravelRoute? walkRoute = TravelRouter.Plan(PartyCost, party.Position, destination, name);
         lastRiverPlan = null;
         RiverPlan? riverPlan = PlanRiverCandidate(destination, name);
         TravelRoute? candidateBoatRoute = riverPlan?.Route;
+
+        // On regional maps without a boat candidate, route directly through FieldNetwork (Engine weighted open-ground + road joins, #13148, #13245),
+        // preserving TravelRouter as fallback for continental marches, boat comparisons, and extreme corners.
+        if (candidateBoatRoute is null && !worlds.Current.Map.Scale.Continental
+            && TryPlanRegionalFieldRoute(party.Position, destination, name) is TravelRoute fieldRoute)
+        {
+            party.Take(fieldRoute);
+            expeditionRoads?.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
+            return (true, riverPlan?.Reason);
+        }
+
+        TravelRoute? walkRoute = TravelRouter.Plan(PartyCost, party.Position, destination, name);
 
         if (walkRoute is null && candidateBoatRoute is null)
         {

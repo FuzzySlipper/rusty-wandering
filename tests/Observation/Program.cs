@@ -2145,11 +2145,24 @@ Check.Section("ExpeditionRoads Inspector.Where / IExplains and TravelDebugModule
     Check.That(caravanLines.Contains("trader-wagon", StringComparison.Ordinal),
         $"Inspector.Of(trader) explains road journey ({caravanLines})");
 
-    // Advance into contact -> Inspector explains open RoadMeetings offer.
+    // Advance into sighting range -> Inspector explains live RoadSightings; TravelDebugModule exposes craft.travel.sightings (#13245).
+    roads.Ranges.Watch(new RangeWatch("sight-trader",
+        RoadSubject.Of("player", roads.Travel, player),
+        RoadSubject.Of(caravan.Name, roads.Journeys, caravan.Name, trader),
+        range: 140d, kind: "sighting", exitRange: 160d));
+    roads.RegisterSightingWatch(new SavedSightingWatch(
+        "player->trader-wagon", "sight-trader", "player", caravan.Name, CheckEvery: 2d,
+        Matter: caravan.Name, ObserverHolder: "player", TargetJourneyName: caravan.Name));
+
+    // Advance into contact -> Inspector explains open RoadMeetings offer and active sighting.
     roads.AdvanceTravel(10d);
     string meetingLines = string.Join(" | ", inspector.Of(player).Lines.Select(l => l.Line));
     Check.That(roads.Meetings.Offer is not null && meetingLines.Contains("trader-wagon", StringComparison.Ordinal),
         $"Inspector.Of(player) explains open RoadMeetings offer ({meetingLines})");
+    Check.That(roads.Sightings.IsInSight("player->trader-wagon"),
+        "RoadSightings tracks active sighting in sight range");
+    Check.That(roads.PlayerSightingsSummary().Contains("You see trader-wagon", StringComparison.Ordinal),
+        $"PlayerSightingsSummary reports live sighting from Knowledge ({roads.PlayerSightingsSummary()})");
 
     // Step down -> Inspector.Where returns null again (live ground).
     Check.That(roads.AcceptMeeting() is null, "accepting meeting starts landing");
@@ -2157,7 +2170,7 @@ Check.Section("ExpeditionRoads Inspector.Where / IExplains and TravelDebugModule
     Check.That(!roads.IsActive && inspector.Where!(player) is null,
         "after stepping down Inspector.Where switches back to live ground");
 
-    // TravelDebugModule registers craft.travel.routes, craft.travel.refusal, craft.travel.meeting.
+    // TravelDebugModule registers craft.travel.routes, craft.travel.refusal, craft.travel.meeting, craft.travel.sightings.
     string lastMeetingArg = "";
     TravelDebugModule travelDebug = new(
         readout: () => roads.Readout(),
@@ -2167,11 +2180,15 @@ Check.Section("ExpeditionRoads Inspector.Where / IExplains and TravelDebugModule
         planTo: _ => "place",
         routes: () => "routes=2",
         refusal: () => "refusal=none",
-        meeting: action => { lastMeetingArg = action; return $"meeting:{action}"; });
+        meeting: action => { lastMeetingArg = action; return $"meeting:{action}"; },
+        sightings: () => roads.PlayerSightingsSummary());
     Check.Equal("routes=2", travelDebug.Routes(), "craft.travel.routes returns wired route preview summary");
     Check.Equal("refusal=none", travelDebug.Refusal(), "craft.travel.refusal returns wired refusal status");
     Check.Equal("meeting:pass", travelDebug.Meeting("pass"), "craft.travel.meeting passes action through");
     Check.Equal("pass", lastMeetingArg, "craft.travel.meeting invokes callback with chosen action");
+    Check.That(travelDebug.Sightings().Contains("trader-wagon", StringComparison.Ordinal),
+        $"craft.travel.sightings returns player-known Knowledge summary ({travelDebug.Sightings()})");
+    roads.Dispose();
 });
 
 Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebugModule, deadline expiry, dispatch loss, save/reload, and Journal notes projection (#13247)", () =>

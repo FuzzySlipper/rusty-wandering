@@ -107,6 +107,13 @@ internal static class WanderingNoticingIds
     internal const string AccountPackCall = "pack-call";
     internal const string AccountFootsteps = "footsteps";
     internal const string AccountSpores = "spores";
+    internal const string AccountRoadSpotted = "road-spotted";
+    internal const string AccountRoadTracks = "road-tracks";
+    internal const string AccountRoadDispatch = "road-dispatch";
+    internal const string DispatchHolder = "dispatch";
+    internal const double RoadSightingMatterSeconds = WorldClock.DaySeconds;
+    internal const double RoadDispatchMatterSeconds = 2d * WorldClock.DaySeconds;
+    internal const float RoadTravellerDriftSpeedMetresPerSecond = 4.0f;
 
     /// <summary>Named influence labels reported in <see cref="Reason.Each"/>.</summary>
     internal const string InfluenceSmoke = "smoke";

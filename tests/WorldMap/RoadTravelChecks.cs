@@ -2,14 +2,17 @@ using System.Buffers;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 using Rusty.Engine.Entities;
 using Rusty.Engine.Persistence;
+using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Land;
+using RustyWorlds.Noticing;
 using RustyWorlds.Places;
 using RustyWorlds.Roads;
 using RustyWorlds.Time;
@@ -43,6 +46,11 @@ internal static class RoadTravelChecks
         CheckCampRestAdvancesRoadClockAndPricing();
         CheckMidTripRerouteAndReloadProgressTracking();
         CheckForecastFlipBranchSelection();
+        CheckRoadSightingsTerrainVisibilityGapGlimpseAndLossFreeze();
+        CheckRoadSightingsHiddenPartyNonLeakage();
+        CheckRoadSightingsTracesAndWashedOutTrail();
+        CheckRoadSightingsDatedDispatchAndSupersession();
+        CheckFieldNetworkOpenGroundRoadJoinsCrossingsAndSave();
         if (continent is not null)
             CheckContinentalTrailsGraph(continent);
     }
@@ -982,6 +990,666 @@ internal static class RoadTravelChecks
             Check.That(stormChoice.HasRoute && !tripGraph.IsBoatPreview(stormChoice.Best),
                 $"real continent river plan from {town.Name} to {port.Name} flips to walking under river storm forecast");
             break;
+        }
+
+        // #13245: Continental open-ground join onto generated TrailPaths via bounded WanderingOpenGround window + FieldNetwork.
+        using EngineTestHost contHost = EngineTestHost.Create();
+        contHost.Call(engine =>
+        {
+            Road sampleTrail = graph.Network.Roads[0];
+            Spot midTrail = sampleTrail.At(sampleTrail.Length * 0.5d);
+            Vector2 mid2 = new(midTrail.Feet.X, midTrail.Feet.Z);
+            TravelCostModel contCost = new(continent);
+            WanderingOpenGround window = WanderingOpenGround.ForWindow(continent, contCost, mid2, mid2 + new Vector2(800f, 0f), marginMetres: 2000d, maxCellsPerSide: 48, place: Land);
+            (ExpeditionRoads contFieldRoads, _, _, _, _) = CreateHarness(new ExpeditionRoadsHooks(), startWorldSeconds: 400d);
+            using (contFieldRoads)
+            {
+                contFieldRoads.AttachFieldNetwork(engine.Spatial, window, graph.Network, graph.Profiles);
+                contFieldRoads.PrepareField();
+                RouteChoices localChoices = contFieldRoads.PreviewFieldRoutes(
+                    TravelPoint.Road(new OnRoad(sampleTrail, 0)),
+                    TravelPoint.Road(new OnRoad(sampleTrail, Math.Min(sampleTrail.Length, 1200d))));
+                Check.That(localChoices.HasRoute && localChoices.Best!.Duration > 0d,
+                    $"continental FieldNetwork over TrailPaths previews cleanly ({localChoices.Best?.Duration:F1}s)");
+            }
+        });
+    }
+
+    /// <summary>
+    /// #13149 / #13245: Terrain ridge occlusion, biome/weather visibility, anchored CheckEvery gap vs shorter glimpse,
+    /// loss-of-sight freezing Knowledge &amp; player words (never leaking live positions), asymmetric spotting before contact,
+    /// and playback/save-reload invariance.
+    /// </summary>
+    private static void CheckRoadSightingsTerrainVisibilityGapGlimpseAndLossFreeze()
+    {
+        // 1. Direct terrain ridge occlusion + biome cover + weather sight factor + loss of sight behind ridge.
+        //    Observer stands on road at (0, 0, 0) while caravan rides east (0..400m) then turns north at x=200 behind a 18m ridge at x=120..160, z=-50..-10!
+        double weatherSight = 1.0d;
+        MapBiome biome = MapBiome.Grassland;
+        double RidgeHeight(double x, double z) => x >= 110d && x <= 165d && z <= -15d ? 18d : 0d;
+
+        ExpeditionRoadsHooks terrainHooks = new()
+        {
+            HeightAt = RidgeHeight,
+            BiomeAt = (_, _) => biome,
+            ActualWeatherSight = (_, _, _) => weatherSight,
+        };
+        (ExpeditionRoads roads, _, Ledger<object, string> ledger, _, _) = CreateHarness(terrainHooks, startWorldSeconds: 400d);
+        using (roads)
+        {
+            roads.AllowNightMultiplier = false;
+            ActorId driver = ledger.Know(ActorOrigin.Named("road:caravan:terrain"));
+            Road caravanRoad = new("caravan-bend", Land, [new(20, 0, 0), new(180, 0, 0), new(180, 0, -240)]);
+            roads.RegisterRoad(caravanRoad, new RoadProfile(caravanRoad.Name, LegMode.Walk, false, false, false, [new(0, caravanRoad.Length, 4d, LegMode.Walk)]));
+            roads.LaunchRoadTraveller("caravan", "a merchant caravan", caravanRoad, speed: 4d, driver, hostile: false, patrolLoop: false,
+                contactRange: 8d, sightingRange: 220d, sightingExitRange: 240d, sightingCheckEvery: 5d);
+
+            // Stand on a road at (0, 0, 0) and wait while the caravan moves east in clear view (t=400..440) then rounds the bend behind the ridge (t=440..490).
+            Road watchRoad = new("watch-post", Land, [new(0, 0, 0), new(10, 0, 0)]);
+            roads.RegisterRoad(watchRoad, new RoadProfile(watchRoad.Name, LegMode.Walk, false, false, false, [new(0, watchRoad.Length, 5d, LegMode.Walk)]));
+            Check.That(roads.Travel.SetOut(watchRoad, RoadDirection.Forward, 5d, startMetres: 0d, paused: true) is null, "watcher sets out paused");
+            Check.That(roads.Travel.Wait(90d) is null, "watcher waits 90 s");
+
+            // Advance 20 s (t=420): caravan is at x=100, z=0 heading east in clear view -> spotted live!
+            roads.AdvanceTravel(20d);
+            Check.That(roads.Sightings.IsInSight("player->caravan"), "caravan is in live direct sight on open east leg");
+            SightingRecord live = roads.Sightings.Best("player", "caravan").Goes!;
+            Check.Equal(SightingKind.Live, live.Kind, "live sighting has SightingKind.Live");
+            Check.That(roads.PlayerSightingLine("caravan").Contains("You see a merchant caravan heading east", StringComparison.Ordinal),
+                $"live wording states live eastbound sight ({roads.PlayerSightingLine("caravan")})");
+
+            // Advance another 55 s (t=475): caravan turned north at t=440 and is now far north behind the 18m ridge at (180, 0, -140)!
+            roads.AdvanceTravel(55d);
+            Check.That(!roads.Sightings.IsInSight("player->caravan"), "ridge occlusion immediately drops live sight");
+            SightingRecord frozen = roads.Sightings.Best("player", "caravan").Goes!;
+            Check.Equal(SightingKind.LastSeen, frozen.Kind, "loss of sight flips SightingKind from Live to LastSeen");
+            Check.That(frozen.EventAt < 455d, $"frozen EventAt stopped updating after ridge cover ({frozen.EventAt:F1})");
+            Check.That(frozen.Within > 40f, $"spatial uncertainty Within widened naturally after loss of sight ({frozen.Within:F1}m)");
+            string staleLine = roads.PlayerSightingLine("caravan");
+            Check.That(staleLine.Contains("Last saw a merchant caravan", StringComparison.Ordinal)
+                && !staleLine.Contains("140", StringComparison.Ordinal),
+                $"player wording stays frozen at last-seen spot without leaking live hidden metres ({staleLine})");
+
+            // Verify biome & weather visibility gating directly via RoadSightingRules.EvaluateVisibility.
+            Spot obs = new(Land, new Vector3(0, 0, 0));
+            Spot tgt80 = new(Land, new Vector3(80, 0, 0));
+            SightingCheck clearGrass = RoadSightingRules.EvaluateVisibility(obs, tgt80, 400d, 140d, (_, _) => 0d, (_, _) => MapBiome.Grassland, (_, _, _) => 1.0d, allowNightPenalty: false);
+            SightingCheck denseJungle = RoadSightingRules.EvaluateVisibility(obs, tgt80, 400d, 140d, (_, _) => 0d, (_, _) => MapBiome.Rainforest, (_, _, _) => 1.0d, allowNightPenalty: false);
+            SightingCheck thickStorm = RoadSightingRules.EvaluateVisibility(obs, tgt80, 400d, 140d, (_, _) => 0d, (_, _) => MapBiome.Grassland, (_, _, _) => 0.30d, allowNightPenalty: false);
+            SightingCheck behindHill = RoadSightingRules.EvaluateVisibility(obs, tgt80, 400d, 140d, (x, _) => x > 30 && x < 50 ? 12d : 0d, (_, _) => MapBiome.Grassland, (_, _, _) => 1.0d, allowNightPenalty: false);
+            Check.That(clearGrass.Brings > 0f, "clear grassland sees 80m within 140m range");
+            Check.Equal(0f, denseJungle.Brings, "rainforest canopy blocks 80m sight (140 * 0.4 = 56m)");
+            Check.Equal(0f, thickStorm.Brings, "heavy storm weather blocks 80m sight (140 * 0.3 = 42m)");
+            Check.Equal(0f, behindHill.Brings, "terrain hill blocks 80m line of sight");
+        }
+
+        // 2. Anchored CheckEvery gap (> 10s) spots identically across long jump, short steps, playback speeds, and mid-sighting save/reload;
+        //    shorter glimpse (6s strictly between ticks 420 and 430) misses identically!
+        string baselineGap = RunGapCase(424d, 436d, "long");
+        Check.Equal(baselineGap, RunGapCase(424d, 436d, "short"), "gap sighting matches across long jump and short steps");
+        Check.Equal(baselineGap, RunGapCase(424d, 436d, "playback-1"), "gap sighting matches at Playback=1");
+        Check.Equal(baselineGap, RunGapCase(424d, 436d, "playback-8"), "gap sighting matches at Playback=8");
+        Check.Equal(baselineGap, RunGapCase(424d, 436d, "save-mid"), "gap sighting matches across mid-sighting save/reload");
+        Check.That(baselineGap.Contains("Spotted@430", StringComparison.Ordinal) && baselineGap.Contains("LostSight@440", StringComparison.Ordinal),
+            $"12s gap across anchored tick 430 spots at 430 and loses sight at 440 ({baselineGap})");
+
+        string glimpseLong = RunGapCase(422d, 428d, "long");
+        Check.Equal("KNOWN:none", glimpseLong, "6s glimpse strictly between 420 and 430 misses cleanly");
+        Check.Equal(glimpseLong, RunGapCase(422d, 428d, "playback-8"), "glimpse miss is playback-invariant");
+
+        // 3. Asymmetric spotting (player spots caravan at 90m, caravan driver spots player at 45m, physical contact at 12m).
+        (ExpeditionRoads asym, _, Ledger<object, string> asymLedger, _, _) = CreateHarness(new ExpeditionRoadsHooks
+        {
+            CheckSighting = (watch, _, obs, tgt) =>
+            {
+                double d = double.Hypot((double)obs.Feet.X - tgt.Feet.X, (double)obs.Feet.Z - tgt.Feet.Z);
+                if (watch.Id == "player->patrol" && d <= 90d) return SightingCheck.Clear(tgt, How.Saw, Sure.Certain, RoadSightingRules.SpottedWhat);
+                if (watch.Id == "patrol->player" && d <= 45d) return SightingCheck.Clear(tgt, How.Saw, Sure.Certain, RoadSightingRules.SpottedWhat);
+                return SightingCheck.None;
+            },
+            DecideContact = _ => MeetingDecision.Pass,
+        }, startWorldSeconds: 400d);
+        using (asym)
+        {
+            asym.AllowNightMultiplier = false;
+            ActorId patrolActor = asymLedger.Know(ActorOrigin.Named("road:patrol:asym"));
+            Road pRoad = new("asym-road", Land, [new(0, 0, 0), new(300, 0, 0)]);
+            Road revRoad = new("asym-road-rev", Land, [new(300, 0, 0), new(0, 0, 0)]);
+            asym.RegisterRoad(pRoad, new RoadProfile(pRoad.Name, LegMode.Walk, false, false, false, [new(0, pRoad.Length, 5d, LegMode.Walk)]));
+            asym.RegisterRoad(revRoad, new RoadProfile(revRoad.Name, LegMode.Walk, false, false, false, [new(0, revRoad.Length, 5d, LegMode.Walk)]));
+            asym.LaunchRoadTraveller("patrol", "a road patrol", revRoad, speed: 5d, patrolActor, hostile: false, patrolLoop: false,
+                contactRange: 12d, sightingRange: 100d, sightingExitRange: 110d, sightingCheckEvery: 2d, watchReverseSighting: true);
+            Check.That(asym.Travel.SetOut(pRoad, RoadDirection.Forward, 5d) is null, "asymmetric player sets out");
+            asym.AdvanceTravel(40d);
+
+            SightingEvent playerSpot = asym.SightingEvents.First(e => e.Kind == SightingEventKind.Spotted && e.Observer == "player");
+            SightingEvent patrolSpot = asym.SightingEvents.First(e => e.Kind == SightingEventKind.Spotted && e.Observer == "patrol");
+            RangeEvent contactEnter = asym.RangeEvents.First(e => e.WatchId == "contact:patrol" && e.Event == RangeEventKind.Enter);
+            Check.That(playerSpot.At < patrolSpot.At && patrolSpot.At < contactEnter.At,
+                $"asymmetric spotting order holds: player({playerSpot.At:F1}) < patrol({patrolSpot.At:F1}) < contact({contactEnter.At:F1})");
+        }
+
+        static string RunGapCase(double openAt, double closeAt, string mode)
+        {
+            List<string> events = [];
+            ExpeditionRoadsHooks MakeHooks() => new()
+            {
+                CheckSighting = (_, at, _, tgt) => at >= openAt && at <= closeAt
+                    ? SightingCheck.Clear(tgt, How.Saw, Sure.Certain, RoadSightingRules.SpottedWhat)
+                    : SightingCheck.None,
+                OnSightingEvent = ev =>
+                {
+                    if (ev.Kind is SightingEventKind.Spotted or SightingEventKind.LostSight)
+                        events.Add($"{ev.Kind}@{ev.At:0.###}");
+                },
+            };
+
+            (ExpeditionRoads r, _, Ledger<object, string> led, _, _) = CreateHarness(MakeHooks(), startWorldSeconds: 400d);
+            r.AllowNightMultiplier = false;
+            ActorId drv = led.Know(ActorOrigin.Named("road:gap:wagon"));
+            Road pRoad = new("gap-p", Land, [new(0, 0, 0), new(20, 0, 0)]);
+            Road wRoad = new("gap-w", Land, [new(60, 0, 0), new(40, 0, 0)]);
+            r.RegisterRoad(pRoad, new RoadProfile(pRoad.Name, LegMode.Walk, false, false, false, [new(0, pRoad.Length, 1d, LegMode.Walk)]));
+            r.RegisterRoad(wRoad, new RoadProfile(wRoad.Name, LegMode.Walk, false, false, false, [new(0, wRoad.Length, 0.25d, LegMode.Walk)]));
+            r.LaunchRoadTraveller("gap-wagon", "a wagon", wRoad, speed: 0.25d, drv, hostile: false, patrolLoop: false,
+                contactRange: 4d, sightingRange: 100d, sightingExitRange: 110d, sightingCheckEvery: 10d, watchReverseSighting: false);
+            Check.That(r.Travel.SetOut(pRoad, RoadDirection.Forward, 1d, paused: true) is null, "gap watcher sets out");
+            Check.That(r.Travel.Wait(60d) is null, "gap watcher waits 60s");
+            if (mode == "playback-1") r.Travel.Playback = 1d;
+            if (mode == "playback-8") r.Travel.Playback = 8d;
+
+            bool saved = false;
+            int guard = 0;
+            while (r.Clock.Now < 460d - 1e-6 && ++guard < 20_000)
+            {
+                switch (mode)
+                {
+                    case "long": r.AdvanceTravel(60d); break;
+                    case "short": r.AdvanceTravel(3d); break;
+                    case "playback-1" or "playback-8": r.StepTravel(1d / 60d); break;
+                    case "save-mid":
+                        r.AdvanceTravel(3d);
+                        if (!saved && r.Clock.Now >= 433d && r.Sightings.IsInSight("player->gap-wagon"))
+                        {
+                            saved = true;
+                            RoadTravelSaveSnapshot snap = RoundTrip(r.SaveSnapshot());
+                            KnowledgeState ks = r.SightingKnowledge.Read(r.Clock.Now);
+                            TracesState ts = r.RoadTraces.Read();
+                            r.Dispose();
+
+                            Knowledge restoredKnow = new(new DefaultRoadKnowingRules());
+                            restoredKnow.Restore(ks);
+                            Traces restoredTraces = new((_, _) => 1f);
+                            restoredTraces.Restore(ts);
+                            EntityStore e2 = new();
+                            e2.Register(EngineComponentTypes.Transform);
+                            Ledger<object, string> l2 = new(new TestActorMaker());
+                            ActorId p2 = l2.Know(ActorOrigin.Named("player"));
+                            _ = l2.Know(ActorOrigin.Named("road:gap:wagon"));
+                            TestRosterRules rr2 = new();
+                            Roster ros2 = new(e2, l2, rr2);
+                            ros2.Lived(snap.Clock.Now);
+                            ros2.Send(p2, Whereabouts.At(new Spot(Land, Vector3.Zero)));
+                            ros2.Place();
+                            r = new ExpeditionRoads(p2, l2, ros2, snap.Clock.Now, MakeHooks(), snap.Clock, Land, restoredKnow, restoredTraces);
+                            r.AllowNightMultiplier = false;
+                            r.RestoreSnapshot(snap);
+                            Check.That(r.Sightings.IsInSight("player->gap-wagon"), "mid-sighting reload preserves IsInSight=true");
+                        }
+                        break;
+                }
+            }
+
+            SightingRecord? best = r.Sightings.Best("player", "gap-wagon").Goes;
+            r.Dispose();
+            string known = best is null ? "KNOWN:none" : $"KNOWN:{best.Kind}@{best.EventAt:0.###}/{best.LearnedAt:0.###}";
+            return events.Count == 0 ? known : $"{string.Join(',', events)}|{known}";
+        }
+    }
+
+    /// <summary>
+    /// #13149 / #13245: A hidden party right inside geometric sighting range gives nothing away — stops, clock,
+    /// metres, warnings, sighting events, and <see cref="ExpeditionRoads.PlayerSightingsSummary"/> stay identical.
+    /// </summary>
+    private static void CheckRoadSightingsHiddenPartyNonLeakage()
+    {
+        string alone = RunTrip(withHidden: false);
+        string hidden = RunTrip(withHidden: true);
+        Check.Equal(alone, hidden, $"hidden party in sighting range leaks nothing ({hidden})");
+
+        static string RunTrip(bool withHidden)
+        {
+            ExpeditionRoadsHooks hooks = new()
+            {
+                CheckSighting = (_, _, _, _) => SightingCheck.None,
+                ReactSighting = ev => SightingReaction.Interrupt($"interrupted:{ev.Kind}"),
+            };
+            (ExpeditionRoads roads, _, Ledger<object, string> ledger, _, _) = CreateHarness(hooks, startWorldSeconds: 400d);
+            using (roads)
+            {
+                roads.AllowNightMultiplier = false;
+                Road road = new("quiet-road", Land, [new(0, 0, 0), new(400, 0, 0)]);
+                roads.RegisterRoad(road, new RoadProfile(road.Name, LegMode.Walk, false, false, false, [new(0, road.Length, 10d, LegMode.Walk)]));
+                if (withHidden)
+                {
+                    ActorId scout = ledger.Know(ActorOrigin.Named("road:hidden:scout"));
+                    Road hRoad = new("hidden-road", Land, [new(200, 0, 15), new(210, 0, 15)]);
+                    roads.RegisterRoad(hRoad, new RoadProfile(hRoad.Name, LegMode.Walk, false, false, false, [new(0, hRoad.Length, 0.1d, LegMode.Walk)]));
+                    roads.LaunchRoadTraveller("hidden-scout", "Hidden scout", hRoad, speed: 0.1d, scout, hostile: true, patrolLoop: false,
+                        contactRange: 5d, sightingRange: 100d, sightingExitRange: 120d, sightingCheckEvery: 2d, watchReverseSighting: false);
+                }
+                Check.That(roads.Travel.SetOut(road, RoadDirection.Forward, 10d) is null, "hidden test sets out");
+                TravelStep step = roads.AdvanceTravel(60d);
+                return $"{step.Outcome}|{step.Phase}|{roads.Clock.Now:F3}|{roads.Travel.Distance:F2}|{roads.SightingEvents.Count}|{roads.SightingWarnings.Count}|{roads.PlayerSightingsSummary()}";
+            }
+        }
+    }
+
+    /// <summary>
+    /// #13149 / #13245: Empty road with tracks records when and which way from the trace itself (never where the party
+    /// went later), persists <see cref="SavedTraceWatch"/> across reload, and washed-out tracks leave a lost trail.
+    /// </summary>
+    private static void CheckRoadSightingsTracesAndWashedOutTrail()
+    {
+        // 1. Fresh tracks on empty road found via TraceWatch (including after save/reload of SavedTraceWatch!).
+        (ExpeditionRoads roads, _, _, _, _) = CreateHarness(new ExpeditionRoadsHooks(), startWorldSeconds: 400d);
+        using (roads)
+        {
+            roads.AllowNightMultiplier = false;
+            Road road = new("bend-road", Land, [new(0, 0, 0), new(200, 0, 0)]);
+            roads.RegisterRoad(road, new RoadProfile(road.Name, LegMode.Walk, false, false, false, [new(0, road.Length, 10d, LegMode.Walk)]));
+
+            // Wagon passed bend (120, 0, 0) heading north (Yaw = 0) at t=410 and is now long gone!
+            Spot bendSpot = new(Land, new Vector3(120f, 0f, 0f), 0f);
+            roads.LeaveRoadTrack("wagon-1", bendSpot, at: 410d);
+            roads.WatchRoadTracks("bend-tracks", bendSpot, withinMetres: 15d);
+
+            // Round-trip save/reload BEFORE reaching the bend to prove SavedTraceWatch persists cleanly.
+            Check.That(roads.Travel.SetOut(road, RoadDirection.Forward, 10d) is null, "trace test sets out");
+            roads.AdvanceTravel(5d); // at 50m (well before 120m bend)
+            RoadTravelSaveSnapshot snap = RoundTrip(roads.SaveSnapshot());
+            KnowledgeState ks = roads.SightingKnowledge.Read(roads.Clock.Now);
+            TracesState ts = roads.RoadTraces.Read();
+
+            Knowledge k2 = new(new DefaultRoadKnowingRules());
+            k2.Restore(ks);
+            Traces t2 = new((_, _) => 0.8f);
+            t2.Restore(ts);
+            EntityStore e2 = new();
+            e2.Register(EngineComponentTypes.Transform);
+            Ledger<object, string> l2 = new(new TestActorMaker());
+            ActorId p2 = l2.Know(ActorOrigin.Named("player"));
+            TestRosterRules rr2 = new();
+            Roster r2 = new(e2, l2, rr2);
+            r2.Lived(snap.Clock.Now);
+            r2.Send(p2, Whereabouts.At(new Spot(Land, Vector3.Zero)));
+            r2.Place();
+
+            using ExpeditionRoads reloaded = new(p2, l2, r2, snap.Clock.Now, new ExpeditionRoadsHooks(), snap.Clock, Land, k2, t2);
+            reloaded.AllowNightMultiplier = false;
+            reloaded.RestoreSnapshot(snap);
+            Check.Equal(1, reloaded.Sightings.TraceWatches.Count, "SavedTraceWatch reconstructed on reload");
+
+            // Continue past 120m bend -> TraceWatch discovers tracks at geometric arrival without polling!
+            reloaded.AdvanceTravel(20d);
+            SightingRecord? trail = reloaded.Sightings.Best("player", "wagon-1").Goes;
+            Check.That(trail is not null, "TraceWatch discovered tracks on empty road after reload");
+            if (trail is null) return;
+            Check.Equal(SightingKind.Trail, trail!.Kind, "found tracks carry SightingKind.Trail");
+            Check.Equal(How.Found, trail.How, "found tracks carry How.Found");
+            Check.Equal(410d, trail.EventAt, "track EventAt preserves when wagon passed");
+            Check.That(trail.LearnedAt >= 410.5d, $"track LearnedAt is later arrival time ({trail.LearnedAt:F2})");
+            Check.Equal("north", RoadSightingRules.HeadingName(trail.Where!.Value.Yaw), "track heading comes from trace Yaw (north)");
+            string line = reloaded.PlayerSightingLine("wagon-1");
+            Check.That(line.Contains("Found tracks of wagon-1", StringComparison.Ordinal) && line.Contains("north", StringComparison.Ordinal),
+                $"player wording describes found tracks heading north ({line})");
+        }
+
+        // 2. Washed-out trail leaves nothing found.
+        (ExpeditionRoads washed, _, _, _, _) = CreateHarness(new ExpeditionRoadsHooks { TraceRemaining = (_, _) => 0f }, startWorldSeconds: 400d);
+        using (washed)
+        {
+            washed.AllowNightMultiplier = false;
+            Road road = new("wet-road", Land, [new(0, 0, 0), new(200, 0, 0)]);
+            washed.RegisterRoad(road, new RoadProfile(road.Name, LegMode.Walk, false, false, false, [new(0, road.Length, 10d, LegMode.Walk)]));
+            Spot bendSpot = new(Land, new Vector3(100f, 0f, 0f), 0f);
+            washed.LeaveRoadTrack("wagon-wet", bendSpot, at: 400d);
+            washed.WatchRoadTracks("wet-tracks", bendSpot, withinMetres: 15d);
+            Check.That(washed.Travel.SetOut(road, RoadDirection.Forward, 10d) is null, "washed-trail test sets out");
+            washed.AdvanceTravel(25d);
+            Check.That(washed.Sightings.Best("player", "wagon-wet").Goes is null, "washed-out tracks are never found");
+            Check.Equal("No road sightings.", washed.PlayerSightingsSummary(), "washed-out trail produces no sightings");
+        }
+    }
+
+    /// <summary>
+    /// #13149 / #13245: Dated dispatch records past event time, later learning time, source, confidence, and frozen spot
+    /// without leaking where the moving party went next; a newer direct sighting supersedes the old report.
+    /// </summary>
+    private static void CheckRoadSightingsDatedDispatchAndSupersession()
+    {
+        (ExpeditionRoads roads, _, Ledger<object, string> ledger, _, _) = CreateHarness(new ExpeditionRoadsHooks(), startWorldSeconds: 400d);
+        using (roads)
+        {
+            roads.AllowNightMultiplier = false;
+            ActorId drv = ledger.Know(ActorOrigin.Named("road:caravan:disp"));
+            Road caravanRoad = new("disp-road", Land, [new(0, 0, 0), new(100, 0, 0), new(100, 0, -200)]);
+            roads.RegisterRoad(caravanRoad, new RoadProfile(caravanRoad.Name, LegMode.Walk, false, false, false, [new(0, caravanRoad.Length, 5d, LegMode.Walk)]));
+            Journey caravan = roads.LaunchRoadTraveller("caravan-d", "the salt caravan", caravanRoad, speed: 5d, drv, hostile: false, patrolLoop: false,
+                contactRange: 5d, sightingRange: null);
+
+            // Scout sees caravan at t=410 heading east at x=50; caravan rounds bend at t=420 and is at (100, -150) heading north by t=450!
+            Spot pastEastSpot = caravan.Road.At(50d);
+            roads.SyncClockTo(450d);
+            Check.That(Math.Abs(caravan.At(450d) - 250d) < 0.5d, "caravan moved to 250m northbound by t=450");
+
+            SightingEvent? reportEv = roads.DeliverDatedDispatch("player", "caravan-d", pastEastSpot, observedAt: 410d, deliveredAt: 450d);
+            Check.That(reportEv is not null && reportEv.Kind == SightingEventKind.ReceivedReport, "DeliverDatedDispatch emits ReceivedReport");
+
+            SightingRecord report = roads.Sightings.Best("player", "caravan-d", 450d).Goes!;
+            Check.Equal(SightingKind.Report, report.Kind, "dispatch has SightingKind.Report");
+            Check.Equal(410d, report.EventAt, "dispatch EventAt is past observation time 410");
+            Check.Equal(450d, report.LearnedAt, "dispatch LearnedAt is later reading time 450");
+            Check.Equal(How.Read, report.How, "dispatch How is Read");
+            Check.Equal(RoadSightingRules.ScoutSource, report.Began, "dispatch Began names scout");
+            Check.Equal(RoadSightingRules.DispatchHolder, report.From, "dispatch From names dispatch post");
+            Check.Equal("east", RoadSightingRules.HeadingName(report.Where!.Value.Yaw), "dispatch keeps past eastbound heading");
+            Check.That(report.Within >= 4.0f * 40f - 1f, $"dispatch uncertainty widened over 40s elapsed ({report.Within:F1}m)");
+            string reportLine = roads.PlayerSightingLine("caravan-d", 450d);
+            Check.That(reportLine.Contains("Old report from scout", StringComparison.Ordinal)
+                && reportLine.Contains("east", StringComparison.Ordinal)
+                && !reportLine.Contains("north", StringComparison.Ordinal)
+                && !reportLine.Contains("250", StringComparison.Ordinal),
+                $"dispatch wording stays frozen on past eastbound spot ({reportLine})");
+
+            // A newer direct sighting at t=455 supersedes the older report in GoesBy while keeping the report in Others!
+            Spot freshSpot = new(Land, new Vector3(100f, 0f, -175f), 0f);
+            roads.SightingKnowledge.Learns("player", new Account("caravan-d", RoadSightingRules.SpottedWhat)
+            {
+                At = 455d,
+                Where = freshSpot,
+                Within = 0f,
+                Sure = Sure.Certain,
+            }, How.Saw, 455d);
+            SightingSummary afterDirect = roads.Sightings.Best("player", "caravan-d", 455d);
+            Check.Equal(SightingKind.LastSeen, afterDirect.Goes!.Kind, "newer direct sighting supersedes older dispatch");
+            Check.Equal(455d, afterDirect.Goes.EventAt, "direct sighting carries newer EventAt");
+            Check.That(afterDirect.Others.Any(o => o.Kind == SightingKind.Report && o.EventAt == 410d),
+                "older dated dispatch remains remembered in Others");
+        }
+    }
+
+    /// <summary>
+    /// #13148 / #13245: <see cref="FieldNetwork"/> open-ground routing, road joins, narrow crossing width gating
+    /// (walker vs sled), river bisecting coarse cell (no false shortcut), bridge-over-underpass elevation isolation,
+    /// steep bluff drop refusal (<c>rusty-engine #13209</c> symmetric drops), hidden footbridge washout &amp;
+    /// <see cref="FieldArea"/> closure replanning, <c>v0.1.114-dev</c> <c>R13148-12</c> scheduled-crossing rescan,
+    /// incremental <c>PrepareStep</c> / <c>InvalidateRegion</c>, mid-field <see cref="FieldRoadState"/> save/reload parity,
+    /// and real <see cref="WanderingOpenGround"/> over generated <see cref="WorldMap"/>.
+    /// </summary>
+    private static void CheckFieldNetworkOpenGroundRoadJoinsCrossingsAndSave()
+    {
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            // 1. Valley proof over real Engine ISpatialService: road fork, 2m river inside coarse column cx=10 [40..44],
+            //    walker-only 1.0m footbridge at z=4, stone road bridge at y=3.5m over y=0m underpass, east branch,
+            //    steep 2.6m bluff, and unreachable moat island.
+            Road westRoad = new("west-road", Land,
+                [new(4, 0, 8), new(28, 0, 8), new(28, 0, -20), new(36, 3.5f, -20), new(56, 3.5f, -20), new(64, 0, -20), new(76, 0, -20)],
+                [new Gate("bridge-gate", 52)]);
+            Road eastBranch = new("east-branch", Land, [new(64, 0, 12), new(64, 0, -20), new(64, 0, -40)]);
+            RoadNetwork valleyRoads = new(
+                [westRoad, eastBranch],
+                [new RoadJunction("east-junc", [new OnRoad(westRoad, 88), new OnRoad(eastBranch, 32)])],
+                [
+                    new RoadPlace("fork", new OnRoad(westRoad, 24)),
+                    new RoadPlace("store", new OnRoad(westRoad, westRoad.Length)),
+                    new RoadPlace("south-branch", new OnRoad(eastBranch, 0)),
+                ]);
+            Dictionary<string, RoadProfile> valleyProfiles = new(StringComparer.Ordinal)
+            {
+                [westRoad.Name] = new(westRoad.Name, LegMode.Walk, false, false, false, [new(0, westRoad.Length, 10d, LegMode.Walk)]),
+                [eastBranch.Name] = new(eastBranch.Name, LegMode.Walk, false, false, false, [new(0, eastBranch.Length, 10d, LegMode.Walk)]),
+            };
+            TestValleyOpenGround valley = new();
+
+            (ExpeditionRoads roads, _, _, _, _) = CreateHarness(new ExpeditionRoadsHooks(), startWorldSeconds: 400d);
+            using (roads)
+            {
+                roads.AllowNightMultiplier = false;
+                roads.AttachFieldNetwork(engine.Spatial, valley, valleyRoads, valleyProfiles);
+
+                // Incremental PrepareStep completes cleanly across bounded steps.
+                int prepSteps = 0;
+                while (!roads.PrepareFieldStep(maxCells: 128) && ++prepSteps < 128) { }
+                Check.That(roads.IsFieldPrepared(), $"incremental PrepareFieldStep completed in {prepSteps} step(s)");
+
+                // (a) Walker (no sled) leaves west road at fork, crosses open meadow + 1.0m footbridge to join east branch when bridge-gate is shut.
+                roads.SetGateOpen("bridge-gate", open: false, alsoUpdateKnowledge: true);
+                roads.ConfigureTransport(null, boatWithParty: false, sledWithParty: false, walkLoadMultiplier: 1d);
+                RouteChoices walkerChoices = roads.PreviewFieldRoutes(TravelPoint.Place("fork"), "south-branch");
+                Check.That(walkerChoices.HasRoute && walkerChoices.Best is not null,
+                    $"walker leaves road via field & footbridge ({walkerChoices.WhyNot})");
+                Check.That(walkerChoices.Best!.Legs.Any(l => FieldRoad.IsFieldRoad(l.Leg.Road)), "walker route uses FieldRoad leg");
+                Check.That(walkerChoices.Best.Legs.Any(l => l.Leg.Road.Gates.Any(g => g.Name == "footbridge")), "walker route uses footbridge crossing");
+
+                // (b) Sled (BodyWidth 1.6m > 1.0m footbridge) is refused at footbridge when bridge-gate is shut!
+                roads.ConfigureTransport(null, boatWithParty: false, sledWithParty: true, walkLoadMultiplier: 1.2d);
+                RouteChoices sledChoices = roads.PreviewFieldRoutes(TravelPoint.Place("fork"), "store");
+                Check.That(!sledChoices.HasRoute, "sled cannot cross 1.0m footbridge when bridge-gate is shut");
+                Check.That(sledChoices.WhyNot is not null && sledChoices.WhyNot.Contains("footbridge", StringComparison.OrdinalIgnoreCase)
+                    && sledChoices.WhyNot.Contains("narrow", StringComparison.OrdinalIgnoreCase),
+                    $"sled refusal names narrow footbridge ({sledChoices.WhyNot})");
+
+                // (c) River bisecting coarse cell cx=10 [40..44]: shutting both crossings blocks false shortcuts across water!
+                roads.ConfigureTransport(null, boatWithParty: false, sledWithParty: false, walkLoadMultiplier: 1d);
+                roads.SetCrossingOpen("footbridge", open: false, alsoUpdateKnowledge: true);
+                valley.SetFootbridgeAreaClosed(true);
+                roads.InvalidateFieldRegion(new Vector2(39f, 3f), new Vector2(45f, 5f));
+                Spot westBank = new(Land, new Vector3(40.3f, 0f, -6f), Quaternion.Identity);
+                Spot eastBank = new(Land, new Vector3(43.7f, 0f, -6f), Quaternion.Identity);
+                RouteChoices blockedRiver = roads.PreviewFieldRoutes(TravelPoint.Field(westBank, 0), TravelPoint.Field(eastBank, 0));
+                Check.That(!blockedRiver.HasRoute, "no false shortcut across river bisecting one coarse cell");
+
+                // Re-open footbridge with InvalidateRegion -> detours south around river via z=4 footbridge (> 20m)!
+                roads.SetCrossingOpen("footbridge", open: true, alsoUpdateKnowledge: true);
+                valley.SetFootbridgeAreaClosed(false);
+                roads.InvalidateFieldRegion(new Vector2(39f, 3f), new Vector2(45f, 5f));
+                RouteChoices viaFootbridge = roads.PreviewFieldRoutes(TravelPoint.Field(westBank, 0), TravelPoint.Field(eastBank, 0));
+                Check.That(viaFootbridge.HasRoute && viaFootbridge.Best!.Distance > 20d,
+                    $"re-opened footbridge detours across river cleanly ({viaFootbridge.Best?.Distance:F1}m)");
+
+                // (d) Underpass at y=0 beneath y=3.5m stone bridge preserves elevation and never jumps onto bridge deck.
+                Spot startMeadow = new(Land, new Vector3(18f, 0f, 12f), Quaternion.Identity);
+                Spot underpass = new(Land, new Vector3(52f, 0f, -20f), Quaternion.Identity);
+                RouteChoices viaUnderpass = roads.PreviewFieldRoutesVia(
+                    TravelPoint.Field(startMeadow, 0),
+                    TravelPoint.Field(underpass, 0),
+                    TravelPoint.Place("store"));
+                Check.That(viaUnderpass.HasRoute && viaUnderpass.Best is not null,
+                    $"waypoint route via y=0 underpass succeeds ({viaUnderpass.WhyNot})");
+                foreach (RouteLegPreview leg in viaUnderpass.Best!.Legs)
+                {
+                    if (!FieldRoad.IsFieldRoad(leg.Leg.Road))
+                    {
+                        Spot joinSpot = leg.Leg.Road.At(leg.Leg.FromMetres, leg.Leg.Direction);
+                        Check.That(joinSpot.Feet.Y <= 0.75f, $"underpass route never joined elevated y=3.5 bridge deck (y={joinSpot.Feet.Y:F2})");
+                    }
+                }
+
+                // (e) Steep 2.6m bluff refuses symmetrically with "too steep to come down" (rusty-engine #13209).
+                Spot bluffTop = new(Land, new Vector3(76f, 2.6f, 1f), Quaternion.Identity);
+                RouteChoices toBluff = roads.PreviewFieldRoutes(TravelPoint.Field(startMeadow, 0), TravelPoint.Field(bluffTop, 0));
+                Check.That(!toBluff.HasRoute && toBluff.WhyNot is not null
+                    && toBluff.WhyNot.Contains("too steep to come down", StringComparison.OrdinalIgnoreCase),
+                    $"steep bluff respects #13209 symmetric drop refusal ({toBluff.WhyNot})");
+
+                // (f) v0.1.114-dev R13148-12 scheduled-crossing rescan: open bridge-gate, close footbridge at arrival time t >= 401 ->
+                //     FieldNetwork rescans road joins/exits and routes cleanly over the stone road bridge!
+                roads.SetGateOpen("bridge-gate", open: true, alsoUpdateKnowledge: true);
+                WanderingFieldRoutePolicy scheduledPolicy = roads.BuildFieldRoutePolicy(
+                    knownCrossingRefusal: (c, moment) => c.Name == "footbridge" && moment >= 401d ? "footbridge closes at high tide" : null);
+                RouteChoices scheduled = roads.PreviewFieldRoutes(TravelPoint.Field(startMeadow, 0), "south-branch", startTime: 400d, policy: scheduledPolicy);
+                Check.That(scheduled.HasRoute && scheduled.Best!.Legs.Any(l => l.Leg.Road.Name == westRoad.Name),
+                    $"R13148-12 scheduled crossing closure rescans joins and discovers stone bridge ({scheduled.WhyNot})");
+
+                // (g) Hidden footbridge washout (unknown closed FieldArea + crossing) does not leak into preview, stops on dry west bank,
+                //     learns closure, replans remaining trip via stone bridge, AND mid-field save/reload matches continuous travel!
+                roads.SetCrossingOpen("footbridge", open: false, alsoUpdateKnowledge: false);
+                valley.SetFootbridgeAreaClosed(true);
+                RouteChoices unaware = roads.PreviewFieldRoutes(TravelPoint.Field(startMeadow, 0), "south-branch");
+                Check.That(unaware.HasRoute && unaware.Best!.Legs.Any(l => l.Leg.Road.Gates.Any(g => g.Name == "footbridge")),
+                    "hidden footbridge washout does not leak into unaware preview");
+                Check.That(roads.GoByPreview(unaware.Best!, destination: "south-branch") is null, "setting out on unaware field route succeeds");
+                TravelStep hitWashout = roads.AdvanceTravel(60d);
+                Check.Equal(TravelPhase.Blocked, hitWashout.Phase, "actual travel stops at hidden washed-out footbridge");
+                Check.That(roads.Travel.Where().Feet.X < 40.5f, $"stopped on dry west approach bank (x={roads.Travel.Where().Feet.X:F2})");
+                Check.That(roads.Knowledge.KnowsCrossingClosed("footbridge", out _), "hitting washout teaches TravelKnowledge");
+
+                double elapsedBefore = roads.Travel.Elapsed;
+                double distBefore = roads.Travel.Distance;
+                double fatigueBefore = roads.Travel.CostOf(TravelConditionModel.FatigueCostKind);
+
+                RouteChoices detour = roads.PreviewFieldRoutes(roads.CurrentTravelPoint(0), "south-branch");
+                Check.That(detour.HasRoute && detour.Best!.Legs.Any(l => l.Leg.Road.Name == westRoad.Name),
+                    "after discovering washout, FieldNetwork replans via stone road bridge");
+                Check.That(roads.GoByPreview(detour.Best!, destination: "south-branch") is null, "reroute onto stone bridge succeeds");
+                Check.That(Math.Abs(roads.Travel.Elapsed - elapsedBefore) < 1e-6
+                    && Math.Abs(roads.Travel.Distance - distBefore) < 1e-6
+                    && Math.Abs(roads.Travel.CostOf(TravelConditionModel.FatigueCostKind) - fatigueBefore) < 1e-6,
+                    "field reroute preserves prior elapsed time, distance, and fatigue");
+
+                // Save mid-trip across a FieldRoad leg through RoadTravelCodec and verify exact parity on arrival!
+                roads.AdvanceTravel(2d);
+                RoadTravelSaveSnapshot midSnap = RoundTrip(roads.SaveSnapshot());
+                Check.That(midSnap.SavedFieldRoads.Count > 0, $"mid-field save persisted {midSnap.SavedFieldRoads.Count} FieldRoadState(s)");
+
+                // Finish continuous baseline.
+                roads.AdvanceTravel(120d);
+                Check.Equal(TravelPhase.Arrived, roads.Travel.Phase, "continuous rerouted trip arrived");
+                double expectedClock = roads.Clock.Now;
+                double expectedDist = roads.Travel.Distance;
+                double expectedFatigue = roads.Travel.CostOf(TravelConditionModel.FatigueCostKind);
+                Vector3 expectedPos = roads.Travel.Where().Feet;
+
+                // Restore mid-field snapshot into a fresh ExpeditionRoads + same OpenGround and finish!
+                EntityStore e2 = new();
+                e2.Register(EngineComponentTypes.Transform);
+                Ledger<object, string> l2 = new(new TestActorMaker());
+                ActorId p2 = l2.Know(ActorOrigin.Named("player"));
+                TestRosterRules rr2 = new();
+                Roster ros2 = new(e2, l2, rr2);
+                ros2.Lived(midSnap.Clock.Now);
+                ros2.Send(p2, Whereabouts.At(new Spot(Land, Vector3.Zero)));
+                ros2.Place();
+                using ExpeditionRoads restored = new(p2, l2, ros2, midSnap.Clock.Now, new ExpeditionRoadsHooks(), midSnap.Clock, Land);
+                restored.AllowNightMultiplier = false;
+                restored.AttachFieldNetwork(engine.Spatial, valley, valleyRoads, valleyProfiles);
+                restored.RestoreSnapshot(midSnap);
+                restored.AdvanceTravel(120d);
+                Check.Equal(TravelPhase.Arrived, restored.Travel.Phase, "reloaded mid-field trip arrived");
+                Check.That(Math.Abs(restored.Clock.Now - expectedClock) < 1e-3
+                    && Math.Abs(restored.Travel.Distance - expectedDist) < 1e-3
+                    && Math.Abs(restored.Travel.CostOf(TravelConditionModel.FatigueCostKind) - expectedFatigue) < 1e-4
+                    && Vector3.Distance(restored.Travel.Where().Feet, expectedPos) < 0.05f,
+                    $"mid-field save/reload parity matches continuous travel (clock {restored.Clock.Now:F3} vs {expectedClock:F3}, dist {restored.Travel.Distance:F2} vs {expectedDist:F2})");
+            }
+
+            // 2. Real generated regional WorldMap wrapped in WanderingOpenGround.ForMap:
+            //    verify preview and live FieldRoad movement match exact arrival time & fatigue!
+            WorldMap regional = WorldMapGenerator.Generate(new TerrainConfiguration(95UL, 2048));
+            TravelCostModel regCost = new(regional);
+            WanderingOpenGround regGround = WanderingOpenGround.ForMap(regional, regCost, place: Land);
+            (ExpeditionRoads regRoads, _, _, _, _) = CreateHarness(new ExpeditionRoadsHooks(), startWorldSeconds: 400d);
+            using (regRoads)
+            {
+                regRoads.AllowNightMultiplier = false;
+                regRoads.AttachFieldNetwork(engine.Spatial, regGround);
+                int nStart = TravelRouter.Nearest(regCost, Vector2.Zero);
+                int nGoal = TravelRouter.Nearest(regCost, new Vector2(-449.5f, -249.5f));
+                Vector2 s2 = new((float)regional.Grid.X(nStart), (float)regional.Grid.Z(nStart));
+                Vector2 g2 = new((float)regional.Grid.X(nGoal), (float)regional.Grid.Z(nGoal));
+                Spot sSpot = new(Land, new Vector3(s2.X, (float)regional.Sample(s2.X, s2.Y).Elevation, s2.Y));
+                Spot gSpot = new(Land, new Vector3(g2.X, (float)regional.Sample(g2.X, g2.Y).Elevation, g2.Y));
+
+                RouteChoices regChoices = regRoads.PreviewFieldRoutes(TravelPoint.Field(sSpot, 0), TravelPoint.Field(gSpot, 0));
+                Check.That(regChoices.HasRoute && regChoices.Best is not null, $"regional WanderingOpenGround routes cleanly ({regChoices.WhyNot})");
+                RoutePreview best = regChoices.Best!;
+                Check.That(best.Legs.Any(l => FieldRoad.IsFieldRoad(l.Leg.Road)), "regional WanderingOpenGround emits FieldRoad leg");
+                Check.That(regRoads.GoByPreview(best, destination: "Tundra") is null, "regional FieldRoad trip starts");
+                regRoads.AdvanceTravel(best.Duration + 10d);
+                Check.Equal(TravelPhase.Arrived, regRoads.Travel.Phase, "regional FieldRoad trip arrives");
+                Check.That(Math.Abs(regRoads.Clock.Now - best.ArrivalTime) < 1e-2,
+                    $"regional FieldRoad live arrival ({regRoads.Clock.Now:F3}) matches preview ({best.ArrivalTime:F3})");
+                Check.That(Math.Abs(regRoads.Travel.CostOf(TravelConditionModel.FatigueCostKind) - best.CostOf(TravelConditionModel.FatigueCostKind)) < 1e-3,
+                    "regional FieldRoad live fatigue matches preview");
+            }
+        });
+    }
+
+    private sealed class TestValleyOpenGround : IOpenGround
+    {
+        private readonly FieldCrossing[] crossings =
+        [
+            new FieldCrossing("footbridge", new(39.5f, 0f, 4f), new(44.5f, 0f, 4f), width: 1.0, layerA: 0, layerB: 0,
+                midpoint: new(42f, 0.15f, 4f), crossingLayer: 0, kind: "narrow-path", costFactor: 1.05, areaId: 101),
+        ];
+        private readonly FieldArea[] areas = [new FieldArea(101, new(40.2f, -0.5f, 3.4f), new(43.8f, 1.5f, 4.6f), closed: false, reason: "footbridge washed out")];
+        private ulong revision;
+
+        public string Place => Land;
+        public Vector2 Min => new(0, -48);
+        public Vector2 Max => new(84, 24);
+        public double CellSize => 4.0;
+        public double LocalCheckStep => 0.5;
+        public ulong Revision => revision;
+        public IReadOnlyList<FieldCrossing> Crossings => crossings;
+        public IReadOnlyList<FieldArea> Areas => areas;
+
+        internal void SetFootbridgeAreaClosed(bool closed)
+        {
+            if (areas[0].Closed == closed) return;
+            areas[0] = new FieldArea(101, new(40.2f, -0.5f, 3.4f), new(43.8f, 1.5f, 4.6f), closed: closed, reason: "footbridge washed out");
+            revision++;
+        }
+
+        public int SurfacesAt(double x, double z, Span<GroundSurface> buffer)
+        {
+            bool inBridgeZ = z >= -21.6 && z <= -18.4;
+            bool inPier = inBridgeZ && ((x >= 36.0 && x <= 38.5) || (x >= 45.5 && x <= 48.0) || (x >= 56.0 && x <= 58.0));
+            bool onBridgeDeck = inBridgeZ && x >= 36.0 && x <= 56.0;
+            bool inUnderpass = inBridgeZ && x > 48.0 && x < 56.0;
+            bool inWestRamp = inBridgeZ && x >= 28.0 && x < 36.0;
+            bool inEastRamp = inBridgeZ && x > 58.0 && x <= 64.0;
+            bool inRiver = x >= 41.0 && x <= 43.0;
+            bool inMoatOuter = x >= 64.0 && x <= 80.0 && z >= -46.0 && z <= -30.0;
+            bool onIsland = x >= 68.0 && x <= 76.0 && z >= -42.0 && z <= -34.0;
+            bool inMoat = inMoatOuter && !onIsland;
+
+            int written = 0;
+            if (inPier) buffer[written++] = new GroundSurface(0, 0f, "pier", Passable: false, WhyNot: "bridge pier");
+            else if (inRiver || inMoat) buffer[written++] = new GroundSurface(0, -0.5f, "water", Passable: false, WhyNot: "deep water");
+            else if (inUnderpass) buffer[written++] = new GroundSurface(0, 0f, "underpass", Passable: true, CostFactor: 1.0);
+            else if (inWestRamp) buffer[written++] = new GroundSurface(0, (float)(3.5 * (x - 28.0) / 8.0), "ramp", Passable: true, CostFactor: 1.2);
+            else if (inEastRamp) buffer[written++] = new GroundSurface(0, (float)(3.5 * (64.0 - x) / 6.0), "ramp", Passable: true, CostFactor: 1.2);
+            else if (x >= 72.0 && x <= 80.0 && z >= -4.0 && z <= 6.0) buffer[written++] = new GroundSurface(0, 2.6f, "bluff", Passable: true, CostFactor: 1.2);
+            else if (x >= 49.0 && x <= 57.0 && z >= 4.0 && z <= 10.0) buffer[written++] = new GroundSurface(0, 0f, "mud", Passable: true, CostFactor: 3.0);
+            else buffer[written++] = new GroundSurface(0, 0f, "field", Passable: true, CostFactor: 1.0);
+
+            if (onBridgeDeck) buffer[written++] = new GroundSurface(1, 3.5f, "bridge", Passable: true, CostFactor: 1.0);
+            return written;
+        }
+
+        public bool AllowsLocalStep(in GroundPoint from, in GroundPoint to, out string? whyNot)
+        {
+            if ((from.Layer == 1 || to.Layer == 1) && from.Layer != to.Layer && MathF.Abs(from.Feet.Y - to.Feet.Y) > 0.75f)
+            {
+                whyNot = "bridge parapet blocks stepping off the deck";
+                return false;
+            }
+            whyNot = null;
+            return true;
         }
     }
 

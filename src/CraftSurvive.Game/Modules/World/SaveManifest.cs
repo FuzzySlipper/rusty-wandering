@@ -122,9 +122,9 @@ internal static class SaveManifest
     internal static SaveKey CombatFighting { get; } =
         new("combat/fighting", "combat/fighting.backup", "CombatModule", 0x4847_4946, 3);
 
-    /// <summary>Active RustyWorlds.Roads travel state (#13196): RoadTravel trip record, RoadRanges pair intervals &amp; watches, open RoadMeetings offer, and active route roads/knowledge.</summary>
+    /// <summary>Active RustyWorlds.Roads travel state (#13196, #13245): RoadTravel trip record, RoadRanges pair intervals &amp; watches, RoadSightings watch states &amp; trace watches, open RoadMeetings offer, open-ground FieldRoadState legs, and active route roads/knowledge.</summary>
     internal static SaveKey TravelRoads { get; } =
-        new("travel/roads", "travel/roads.backup", "RoadTravelStore", 0x4441_4F52, 2);
+        new("travel/roads", "travel/roads.backup", "RoadTravelStore", 0x4441_4F52, 3);
 
     /// <summary>Player airway submersion, active drowning entries, and oxygen/drowning condition state (<see cref="RustyWorlds.Moving.AirwayState"/>, #13244).</summary>
     internal static SaveKey PlayerAirway { get; } =

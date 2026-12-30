@@ -137,6 +137,9 @@
     <Compile Include="$(ProductModules)Travel/BoatKind.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Travel/RiverRouter.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Travel/RoadTravelSave.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/RoadSightingsSupport.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/Sled.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/WanderingOpenGround.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Travel/ExpeditionRoadNetwork.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Travel/ExpeditionRoads.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Places/RoadTravelCodec.cs" LinkBase="Product/Places" />

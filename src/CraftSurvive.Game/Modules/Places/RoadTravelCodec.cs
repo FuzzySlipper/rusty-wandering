@@ -2,10 +2,13 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
+using RustyWorlds.Noticing;
 using RustyWorlds.Places;
 using RustyWorlds.Roads;
 using RustyWorlds.Time;
@@ -34,8 +37,18 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
     private const int MaxBackPoints = 256;
     private const int MaxPassages = 32;
     private const int MaxClosedGates = 512;
+    private const int MaxSightingWatches = 512;
+    private const int MaxTraceWatches = 512;
+    private const int MaxFieldRoads = 256;
+    private const int MaxInfluences = 64;
     private const int MaxStringBytes = 512;
     private const double MaximumFatigue = 1.5;
+
+    private static readonly JsonSerializerOptions AwareJsonOptions = new()
+    {
+        IncludeFields = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+    };
 
     internal static SaveBounds Bounds { get; } = new(MaximumRecords: MaxPayloadBytes, RecordBytes: 1);
 
@@ -87,6 +100,36 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
             w.Write(savedWatches.Count);
             foreach (SavedRangeWatch watch in savedWatches)
                 WriteSavedRangeWatch(w, watch);
+
+            IReadOnlyList<SightingWatchState> sightingStates = state.SavedSightingStates;
+            w.Write(sightingStates.Count);
+            foreach (SightingWatchState s in sightingStates)
+                WriteSightingWatchState(w, s);
+
+            IReadOnlyList<SavedSightingWatch> sightingWatches = state.SavedSightingWatches;
+            w.Write(sightingWatches.Count);
+            foreach (SavedSightingWatch sw in sightingWatches)
+                WriteSavedSightingWatch(w, sw);
+
+            IReadOnlyList<SavedTraceWatch> traceWatches = state.SavedTraceWatches;
+            w.Write(traceWatches.Count);
+            foreach (SavedTraceWatch tw in traceWatches)
+                WriteSavedTraceWatch(w, tw);
+
+            IReadOnlyList<FieldRoadState> fieldRoads = state.SavedFieldRoads;
+            w.Write(fieldRoads.Count);
+            foreach (FieldRoadState fr in fieldRoads)
+                WriteFieldRoadState(w, fr);
+
+            IReadOnlyList<string> closedCrossings = state.SavedKnownClosedCrossings;
+            w.Write(closedCrossings.Count);
+            foreach (string crossing in closedCrossings)
+                WriteString(w, crossing);
+
+            IReadOnlyList<ulong> closedAreas = state.SavedKnownClosedAreas;
+            w.Write(closedAreas.Count);
+            foreach (ulong areaId in closedAreas)
+                w.Write(areaId);
         }
 
         byte[] raw = payload.ToArray();
@@ -141,12 +184,43 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         for (int i = 0; i < watchCount; i++)
             watches.Add(ReadSavedRangeWatch(body, ref offset));
 
+        int sightingStateCount = ReadCount(body, ref offset, MaxSightingWatches, "sightingStates");
+        List<SightingWatchState> sightingStates = new(sightingStateCount);
+        for (int i = 0; i < sightingStateCount; i++)
+            sightingStates.Add(ReadSightingWatchState(body, ref offset));
+
+        int sightingWatchCount = ReadCount(body, ref offset, MaxSightingWatches, "sightingWatches");
+        List<SavedSightingWatch> sightingWatches = new(sightingWatchCount);
+        for (int i = 0; i < sightingWatchCount; i++)
+            sightingWatches.Add(ReadSavedSightingWatch(body, ref offset));
+
+        int traceWatchCount = ReadCount(body, ref offset, MaxTraceWatches, "traceWatches");
+        List<SavedTraceWatch> traceWatches = new(traceWatchCount);
+        for (int i = 0; i < traceWatchCount; i++)
+            traceWatches.Add(ReadSavedTraceWatch(body, ref offset));
+
+        int fieldRoadCount = ReadCount(body, ref offset, MaxFieldRoads, "fieldRoads");
+        List<FieldRoadState> fieldRoads = new(fieldRoadCount);
+        for (int i = 0; i < fieldRoadCount; i++)
+            fieldRoads.Add(ReadFieldRoadState(body, ref offset));
+
+        int closedCrossingCount = ReadCount(body, ref offset, MaxClosedGates, "known closed crossings");
+        List<string> closedCrossings = new(closedCrossingCount);
+        for (int i = 0; i < closedCrossingCount; i++)
+            closedCrossings.Add(ReadString(body, ref offset, "closed crossing"));
+
+        int closedAreaCount = ReadCount(body, ref offset, MaxClosedGates, "known closed areas");
+        List<ulong> closedAreas = new(closedAreaCount);
+        for (int i = 0; i < closedAreaCount; i++)
+            closedAreas.Add(ReadUInt64(body, ref offset, "closed area"));
+
         if (offset != body.Length)
             throw new InvalidOperationException($"{Key.Key} has {body.Length - offset} trailing bytes.");
 
         RoadTravelSaveSnapshot snapshot = new(
             clock, travel, ranges, meeting, journeys, roads, closedGates,
-            fatigue, afloat, sledWithParty, walkLoad, refinedLegs, boatWithParty, watches);
+            fatigue, afloat, sledWithParty, walkLoad, refinedLegs, boatWithParty, watches,
+            sightingStates, sightingWatches, traceWatches, fieldRoads, closedCrossings, closedAreas);
         Validate(snapshot);
         return snapshot;
     }
@@ -164,7 +238,10 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         if (state.RefinedLegs < 0)
             throw new InvalidOperationException($"{Key.Key} holds negative refinedLegs {state.RefinedLegs}.");
         if (state.Ranges.Count > MaxRanges || state.Journeys.Count > MaxJourneys || state.Roads.Count > MaxRoads
-            || state.KnownClosedGates.Count > MaxClosedGates || state.SavedWatches.Count > MaxRanges)
+            || state.KnownClosedGates.Count > MaxClosedGates || state.SavedWatches.Count > MaxRanges
+            || state.SavedSightingStates.Count > MaxSightingWatches || state.SavedSightingWatches.Count > MaxSightingWatches
+            || state.SavedTraceWatches.Count > MaxTraceWatches || state.SavedFieldRoads.Count > MaxFieldRoads
+            || state.SavedKnownClosedCrossings.Count > MaxClosedGates || state.SavedKnownClosedAreas.Count > MaxClosedGates)
             throw new InvalidOperationException($"{Key.Key} exceeds collection bounds.");
         if (state.Meeting is not null && state.Travel is null)
             throw new InvalidOperationException($"{Key.Key} cannot save an open MeetingOffer without an active TravelState.");
@@ -249,6 +326,110 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
                 throw new InvalidOperationException($"{Key.Key} holds an invalid SavedRangeWatch.");
             if (!watchIds.Add(w.WatchId))
                 throw new InvalidOperationException($"{Key.Key} duplicates watch '{w.WatchId}'.");
+        }
+
+        HashSet<string> sightingStateIds = new(StringComparer.Ordinal);
+        foreach (SightingWatchState s in state.SavedSightingStates)
+        {
+            if (s is null || string.IsNullOrWhiteSpace(s.Id)
+                || (s.LastCheckedAt is double lc && !double.IsFinite(lc))
+                || (s.PendingEntryAt is double pe && !double.IsFinite(pe))
+                || (s.LiveHow is How lh && !Enum.IsDefined(lh))
+                || (s.LiveSure is Sure ls && !Enum.IsDefined(ls))
+                || !float.IsFinite(s.LiveWithin) || s.LiveWithin < 0f
+                || !double.IsFinite(s.LiveGiveOrTake) || s.LiveGiveOrTake < 0d)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SightingWatchState.");
+            if (!sightingStateIds.Add(s.Id))
+                throw new InvalidOperationException($"{Key.Key} duplicates SightingWatchState '{s.Id}'.");
+            if (s.Aware is Aware aware)
+                ValidateAware(aware);
+        }
+
+        HashSet<string> sightingWatchIds = new(StringComparer.Ordinal);
+        foreach (SavedSightingWatch sw in state.SavedSightingWatches)
+        {
+            if (sw is null || string.IsNullOrWhiteSpace(sw.WatchId) || string.IsNullOrWhiteSpace(sw.RangeWatchId)
+                || string.IsNullOrWhiteSpace(sw.ObserverId) || string.IsNullOrWhiteSpace(sw.TargetId)
+                || string.IsNullOrWhiteSpace(sw.Matter) || string.IsNullOrWhiteSpace(sw.ObserverHolder)
+                || !double.IsFinite(sw.CheckEvery) || !(sw.CheckEvery > 0d))
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SavedSightingWatch.");
+            if (!sightingWatchIds.Add(sw.WatchId))
+                throw new InvalidOperationException($"{Key.Key} duplicates SavedSightingWatch '{sw.WatchId}'.");
+        }
+
+        HashSet<string> traceWatchIds = new(StringComparer.Ordinal);
+        foreach (SavedTraceWatch tw in state.SavedTraceWatches)
+        {
+            if (tw is null || string.IsNullOrWhiteSpace(tw.WatchId) || string.IsNullOrWhiteSpace(tw.RangeWatchId)
+                || string.IsNullOrWhiteSpace(tw.ObserverId) || string.IsNullOrWhiteSpace(tw.ObserverHolder)
+                || string.IsNullOrWhiteSpace(tw.TraceSpot.Place)
+                || !double.IsFinite(tw.WithinMetres) || !(tw.WithinMetres > 0d)
+                || !double.IsFinite(tw.Range) || !(tw.Range > 0d)
+                || !double.IsFinite(tw.ExitRange) || tw.ExitRange < tw.Range)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SavedTraceWatch.");
+            if (!traceWatchIds.Add(tw.WatchId))
+                throw new InvalidOperationException($"{Key.Key} duplicates SavedTraceWatch '{tw.WatchId}'.");
+        }
+
+        HashSet<string> fieldRoadNames = new(StringComparer.Ordinal);
+        foreach (FieldRoadState fr in state.SavedFieldRoads)
+        {
+            if (fr is null || string.IsNullOrWhiteSpace(fr.Name) || string.IsNullOrWhiteSpace(fr.Place)
+                || fr.Points is null || fr.Points.Length < 2 || fr.Points.Length > MaxPointsPerRoad
+                || fr.Gates is null || fr.Gates.Length > MaxGatesPerRoad)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid FieldRoadState.");
+            if (!fieldRoadNames.Add(fr.Name))
+                throw new InvalidOperationException($"{Key.Key} duplicates FieldRoadState '{fr.Name}'.");
+            for (int p = 0; p < fr.Points.Length; p++)
+            {
+                FieldPoint pt = fr.Points[p];
+                if (!float.IsFinite(pt.X) || !float.IsFinite(pt.Y) || !float.IsFinite(pt.Z))
+                    throw new InvalidOperationException($"{Key.Key} holds non-finite FieldRoadState point on '{fr.Name}'.");
+            }
+            for (int g = 0; g < fr.Gates.Length; g++)
+            {
+                Gate gate = fr.Gates[g];
+                if (string.IsNullOrWhiteSpace(gate.Name) || !double.IsFinite(gate.Metres) || gate.Metres < 0d)
+                    throw new InvalidOperationException($"{Key.Key} holds invalid FieldRoadState gate on '{fr.Name}'.");
+            }
+        }
+
+        foreach (string crossing in state.SavedKnownClosedCrossings)
+        {
+            if (string.IsNullOrWhiteSpace(crossing))
+                throw new InvalidOperationException($"{Key.Key} holds an empty closed crossing name.");
+        }
+        foreach (ulong areaId in state.SavedKnownClosedAreas)
+        {
+            if (areaId == 0)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid zero closed area id.");
+        }
+    }
+
+    private static void ValidateAware(Aware aware)
+    {
+        if (!Enum.IsDefined(aware.How)
+            || !double.IsFinite(aware.Sum) || aware.Sum < 0d
+            || !double.IsFinite(aware.Enough) || !(aware.Enough > 0d)
+            || !double.IsFinite(aware.Since) || !double.IsFinite(aware.Looked) || !double.IsFinite(aware.Seen)
+            || !float.IsFinite(aware.Brought) || aware.Brought < 0f
+            || !float.IsFinite(aware.Where.X) || !float.IsFinite(aware.Where.Y) || !float.IsFinite(aware.Where.Z)
+            || aware.Number < 0)
+            throw new InvalidOperationException($"{Key.Key} holds an invalid SightingWatchState.Aware.");
+        if (aware.Why is Reason why)
+        {
+            if (!Enum.IsDefined(why.How)
+                || !float.IsFinite(why.Metres) || why.Metres < 0f
+                || !float.IsFinite(why.Comes) || why.Comes < 0f
+                || !float.IsFinite(why.Enough) || !(why.Enough > 0f)
+                || why.Each is null || why.Each.Count > MaxInfluences)
+                throw new InvalidOperationException($"{Key.Key} holds an invalid SightingWatchState.Aware.Why.");
+            for (int i = 0; i < why.Each.Count; i++)
+            {
+                Influence inf = why.Each[i];
+                if (string.IsNullOrWhiteSpace(inf.Name) || !float.IsFinite(inf.Factor) || inf.Factor < 0f)
+                    throw new InvalidOperationException($"{Key.Key} holds an invalid SightingWatchState.Aware.Why.Each entry.");
+            }
         }
     }
 
@@ -484,6 +665,100 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         w.Write(watch.Hostile);
         WriteString(w, watch.DisplayName);
         w.Write(watch.PatrolLoop);
+    }
+
+    private static void WriteSightingWatchState(BinaryWriter w, SightingWatchState state)
+    {
+        WriteString(w, state.Id);
+        w.Write(state.InRange);
+        w.Write(state.InSight);
+        WriteNullableDouble(w, state.LastCheckedAt);
+        WriteNullableDouble(w, state.PendingEntryAt);
+        w.Write(state.Aware is not null);
+        if (state.Aware is Aware aware)
+            WriteAware(w, aware);
+        w.Write(state.LiveHow.HasValue);
+        if (state.LiveHow is How liveHow) w.Write((byte)liveHow);
+        WriteNullableString(w, state.LiveWhat);
+        w.Write(state.EverSpotted);
+        w.Write(state.LiveSure.HasValue);
+        if (state.LiveSure is Sure liveSure) w.Write((byte)liveSure);
+        w.Write(state.LiveWithin);
+        w.Write(state.LiveGiveOrTake);
+        w.Write(state.LiveHasSpot);
+    }
+
+    private static void WriteAware(BinaryWriter w, Aware aware)
+    {
+        WriteString(w, aware.Of);
+        w.Write((byte)aware.How);
+        w.Write(aware.Sum);
+        w.Write(aware.Enough);
+        w.Write(aware.Since);
+        WriteVector3(w, aware.Where);
+        w.Write(aware.Looked);
+        w.Write(aware.Brought);
+        w.Write(aware.Seen);
+        w.Write(aware.Number);
+        w.Write(aware.Why is not null);
+        if (aware.Why is Reason why)
+        {
+            w.Write((byte)why.How);
+            w.Write(why.Metres);
+            w.Write(why.Comes);
+            w.Write(why.Enough);
+            w.Write(why.Each.Count);
+            foreach (Influence inf in why.Each)
+            {
+                WriteString(w, inf.Name);
+                w.Write(inf.Factor);
+            }
+        }
+    }
+
+    private static void WriteSavedSightingWatch(BinaryWriter w, SavedSightingWatch watch)
+    {
+        WriteString(w, watch.WatchId);
+        WriteString(w, watch.RangeWatchId);
+        WriteString(w, watch.ObserverId);
+        WriteString(w, watch.TargetId);
+        w.Write(watch.CheckEvery);
+        WriteString(w, watch.Matter);
+        WriteString(w, watch.ObserverHolder);
+        WriteNullableString(w, watch.ObserverJourneyName);
+        WriteNullableString(w, watch.TargetJourneyName);
+        WriteNullableSpot(w, watch.StandingTarget);
+    }
+
+    private static void WriteSavedTraceWatch(BinaryWriter w, SavedTraceWatch watch)
+    {
+        WriteString(w, watch.WatchId);
+        WriteString(w, watch.RangeWatchId);
+        WriteString(w, watch.ObserverId);
+        w.Write(watch.WithinMetres);
+        WriteString(w, watch.ObserverHolder);
+        WriteSpot(w, watch.TraceSpot);
+        w.Write(watch.Range);
+        w.Write(watch.ExitRange);
+    }
+
+    private static void WriteFieldRoadState(BinaryWriter w, FieldRoadState road)
+    {
+        WriteString(w, road.Name);
+        WriteString(w, road.Place);
+        w.Write(road.Points.Length);
+        for (int i = 0; i < road.Points.Length; i++)
+        {
+            w.Write(road.Points[i].X);
+            w.Write(road.Points[i].Y);
+            w.Write(road.Points[i].Z);
+        }
+        w.Write(road.Gates.Length);
+        for (int i = 0; i < road.Gates.Length; i++)
+        {
+            WriteString(w, road.Gates[i].Name);
+            w.Write(road.Gates[i].Metres);
+        }
     }
 
     private static void WriteNullableHeld(BinaryWriter w, Held? held)
@@ -825,6 +1100,164 @@ internal sealed class RoadTravelCodec(SaveIdentity identity) : IProductStateCode
         string displayName = ReadString(body, ref offset, "watch displayName");
         bool patrolLoop = ReadBool(body, ref offset, "watch patrolLoop");
         return new SavedRangeWatch(watchId, journeyName, otherId, otherActor, range, exitRange, kind, checkEvery, hostile, displayName, patrolLoop);
+    }
+
+    private static SightingWatchState ReadSightingWatchState(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string id = ReadString(body, ref offset, "sighting id");
+        bool inRange = ReadBool(body, ref offset, "sighting inRange");
+        bool inSight = ReadBool(body, ref offset, "sighting inSight");
+        double? lastChecked = ReadNullableFiniteDouble(body, ref offset, "sighting lastCheckedAt");
+        double? pendingEntry = ReadNullableFiniteDouble(body, ref offset, "sighting pendingEntryAt");
+        Aware? aware = ReadBool(body, ref offset, "sighting hasAware") ? ReadAware(body, ref offset) : null;
+        How? liveHow = ReadBool(body, ref offset, "sighting hasLiveHow") ? (How)ReadByte(body, ref offset, "sighting liveHow") : null;
+        string? liveWhat = ReadNullableString(body, ref offset, "sighting liveWhat");
+        bool everSpotted = ReadBool(body, ref offset, "sighting everSpotted");
+        Sure? liveSure = ReadBool(body, ref offset, "sighting hasLiveSure") ? (Sure)ReadByte(body, ref offset, "sighting liveSure") : null;
+        float liveWithin = ReadFiniteFloat(body, ref offset, "sighting liveWithin");
+        double liveGiveOrTake = ReadFiniteDouble(body, ref offset, "sighting liveGiveOrTake");
+        bool liveHasSpot = ReadBool(body, ref offset, "sighting liveHasSpot");
+        return new SightingWatchState(id, inRange, inSight, lastChecked, pendingEntry, aware, liveHow, liveWhat, everSpotted, liveSure, liveWithin, liveGiveOrTake, liveHasSpot);
+    }
+
+    private static Aware ReadAware(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string of = ReadString(body, ref offset, "aware of");
+        Awareness how = (Awareness)ReadByte(body, ref offset, "aware how");
+        if (!Enum.IsDefined(how))
+            throw new InvalidOperationException($"{Key.Key} holds an unknown Awareness value.");
+        double sum = ReadFiniteDouble(body, ref offset, "aware sum");
+        double enough = ReadFiniteDouble(body, ref offset, "aware enough");
+        double since = ReadFiniteDouble(body, ref offset, "aware since");
+        Vector3 where = ReadVector3(body, ref offset, "aware where");
+        double looked = ReadFiniteDouble(body, ref offset, "aware looked");
+        float brought = ReadFiniteFloat(body, ref offset, "aware brought");
+        double seen = ReadFiniteDouble(body, ref offset, "aware seen");
+        long number = ReadInt64(body, ref offset, "aware number");
+
+        Reason? why = null;
+        if (ReadBool(body, ref offset, "aware hasWhy"))
+        {
+            How whyHow = (How)ReadByte(body, ref offset, "aware why how");
+            if (!Enum.IsDefined(whyHow))
+                throw new InvalidOperationException($"{Key.Key} holds an unknown Reason.How value.");
+            float metres = ReadFiniteFloat(body, ref offset, "aware why metres");
+            float comes = ReadFiniteFloat(body, ref offset, "aware why comes");
+            float whyEnough = ReadFiniteFloat(body, ref offset, "aware why enough");
+            int infCount = ReadCount(body, ref offset, MaxInfluences, "aware why influences");
+            List<Influence> each = new(infCount);
+            for (int i = 0; i < infCount; i++)
+                each.Add(new Influence(ReadString(body, ref offset, "influence name"), ReadFiniteFloat(body, ref offset, "influence factor")));
+            why = new Reason(whyHow, metres, comes, whyEnough, each);
+        }
+
+        // Reconstruct Aware cleanly through its [JsonInclude] properties so internal setters stay respected without reflection hacks.
+        ArrayBufferWriter<byte> jsonBuf = new();
+        using (Utf8JsonWriter jw = new(jsonBuf))
+        {
+            jw.WriteStartObject();
+            jw.WriteString("Of", of);
+            jw.WriteNumber("How", (int)how);
+            jw.WriteNumber("Sum", sum);
+            jw.WriteNumber("Enough", enough);
+            jw.WriteNumber("Since", since);
+            jw.WriteStartObject("Where");
+            jw.WriteNumber("X", where.X);
+            jw.WriteNumber("Y", where.Y);
+            jw.WriteNumber("Z", where.Z);
+            jw.WriteEndObject();
+            jw.WriteNumber("Looked", looked);
+            jw.WriteNumber("Brought", brought);
+            jw.WriteNumber("Seen", seen);
+            jw.WriteNumber("Number", number);
+            if (why is not null)
+            {
+                jw.WriteStartObject("Why");
+                jw.WriteNumber("How", (int)why.How);
+                jw.WriteNumber("Metres", why.Metres);
+                jw.WriteNumber("Comes", why.Comes);
+                jw.WriteNumber("Enough", why.Enough);
+                jw.WriteStartArray("Each");
+                for (int i = 0; i < why.Each.Count; i++)
+                {
+                    jw.WriteStartObject();
+                    jw.WriteString("Name", why.Each[i].Name);
+                    jw.WriteNumber("Factor", why.Each[i].Factor);
+                    jw.WriteEndObject();
+                }
+                jw.WriteEndArray();
+                jw.WriteEndObject();
+            }
+            else
+            {
+                jw.WriteNull("Why");
+            }
+            jw.WriteEndObject();
+        }
+
+        return JsonSerializer.Deserialize<Aware>(jsonBuf.WrittenSpan, AwareJsonOptions)
+            ?? throw new InvalidOperationException($"{Key.Key} failed to reconstruct SightingWatchState.Aware.");
+    }
+
+    private static SavedSightingWatch ReadSavedSightingWatch(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string watchId = ReadString(body, ref offset, "sightingWatch id");
+        string rangeWatchId = ReadString(body, ref offset, "sightingWatch rangeWatchId");
+        string observerId = ReadString(body, ref offset, "sightingWatch observerId");
+        string targetId = ReadString(body, ref offset, "sightingWatch targetId");
+        double checkEvery = ReadFiniteDouble(body, ref offset, "sightingWatch checkEvery");
+        string matter = ReadString(body, ref offset, "sightingWatch matter");
+        string observerHolder = ReadString(body, ref offset, "sightingWatch observerHolder");
+        string? observerJourney = ReadNullableString(body, ref offset, "sightingWatch observerJourney");
+        string? targetJourney = ReadNullableString(body, ref offset, "sightingWatch targetJourney");
+        Spot? standingTarget = ReadNullableSpot(body, ref offset);
+        return new SavedSightingWatch(watchId, rangeWatchId, observerId, targetId, checkEvery, matter, observerHolder, observerJourney, targetJourney, standingTarget);
+    }
+
+    private static SavedTraceWatch ReadSavedTraceWatch(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string watchId = ReadString(body, ref offset, "traceWatch id");
+        string rangeWatchId = ReadString(body, ref offset, "traceWatch rangeWatchId");
+        string observerId = ReadString(body, ref offset, "traceWatch observerId");
+        double withinMetres = ReadFiniteDouble(body, ref offset, "traceWatch withinMetres");
+        string observerHolder = ReadString(body, ref offset, "traceWatch observerHolder");
+        Spot traceSpot = ReadSpot(body, ref offset);
+        double range = ReadFiniteDouble(body, ref offset, "traceWatch range");
+        double exitRange = ReadFiniteDouble(body, ref offset, "traceWatch exitRange");
+        return new SavedTraceWatch(watchId, rangeWatchId, observerId, withinMetres, observerHolder, traceSpot, range, exitRange);
+    }
+
+    private static FieldRoadState ReadFieldRoadState(ReadOnlySpan<byte> body, ref int offset)
+    {
+        string name = ReadString(body, ref offset, "fieldRoad name");
+        string place = ReadString(body, ref offset, "fieldRoad place");
+        int ptCount = ReadCount(body, ref offset, MaxPointsPerRoad, "fieldRoad points");
+        FieldPoint[] pts = new FieldPoint[ptCount];
+        for (int i = 0; i < ptCount; i++)
+        {
+            pts[i] = new FieldPoint(
+                ReadFiniteFloat(body, ref offset, "fieldRoad point.x"),
+                ReadFiniteFloat(body, ref offset, "fieldRoad point.y"),
+                ReadFiniteFloat(body, ref offset, "fieldRoad point.z"));
+        }
+        int gateCount = ReadCount(body, ref offset, MaxGatesPerRoad, "fieldRoad gates");
+        Gate[] gates = new Gate[gateCount];
+        for (int i = 0; i < gateCount; i++)
+        {
+            gates[i] = new Gate(
+                ReadString(body, ref offset, "fieldRoad gate name"),
+                ReadFiniteDouble(body, ref offset, "fieldRoad gate metres"));
+        }
+        return new FieldRoadState(name, place, pts, gates);
+    }
+
+    private static long ReadInt64(ReadOnlySpan<byte> body, ref int offset, string label)
+    {
+        if (offset + 8 > body.Length)
+            throw new InvalidOperationException($"{Key.Key} is truncated at {label}.");
+        long value = BinaryPrimitives.ReadInt64LittleEndian(body.Slice(offset, 8));
+        offset += 8;
+        return value;
     }
 
     private static Held? ReadNullableHeld(ReadOnlySpan<byte> body, ref int offset)

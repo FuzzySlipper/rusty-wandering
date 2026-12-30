@@ -13,9 +13,10 @@ public sealed class TravelDebugModule : IDebugCommandModule
     private readonly Func<string>? routes;
     private readonly Func<string>? refusal;
     private readonly Func<string, string>? meeting;
+    private readonly Func<string>? sightings;
 
     internal TravelDebugModule(Func<string> readout, Func<string, string> forceEvent, Func<double, double, string> bound, Func<double, double, string> plan,
-        Func<string, string> planTo, Func<string>? routes = null, Func<string>? refusal = null, Func<string, string>? meeting = null)
+        Func<string, string> planTo, Func<string>? routes = null, Func<string>? refusal = null, Func<string, string>? meeting = null, Func<string>? sightings = null)
     {
         this.planTo = planTo;
         this.readout = readout;
@@ -25,6 +26,7 @@ public sealed class TravelDebugModule : IDebugCommandModule
         this.routes = routes;
         this.refusal = refusal;
         this.meeting = meeting;
+        this.sightings = sightings;
     }
 
     [DebugCommand("craft.travel.bound", Description = "Reads which side of the world's bounds a world point (x, z) lies on, and how far it is from the continent's land.")]
@@ -50,4 +52,7 @@ public sealed class TravelDebugModule : IDebugCommandModule
 
     [DebugCommand("craft.travel.meeting", Description = "Inspects or acts on an open RoadMeetings offer (status, meet, or pass, #13196).")]
     public string Meeting(string action = "status") => meeting?.Invoke(action) ?? "no meeting";
+
+    [DebugCommand("craft.travel.sightings", Description = "Reads player-known road sightings, tracks, and dated dispatches strictly from Knowledge (never leaks hidden live positions, #13149, #13245).")]
+    public string Sightings() => sightings?.Invoke() ?? "no sightings";
 }

@@ -639,7 +639,73 @@ SavedForm[] forms =
                     Hostile: false,
                     DisplayName: "a road trader",
                     PatrolLoop: true),
-            ]),
+                new SavedRangeWatch(
+                    "sight:caravan-1",
+                    "caravan-1",
+                    "caravan-1",
+                    new ActorId(42UL),
+                    140.0,
+                    160.0,
+                    "sighting",
+                    2.0,
+                    Hostile: false,
+                    DisplayName: "a road trader",
+                    PatrolLoop: true),
+            ],
+            SightingStates:
+            [
+                new SightingWatchState(
+                    Id: "player->caravan-1",
+                    InRange: true,
+                    InSight: true,
+                    LastCheckedAt: 1248.0,
+                    PendingEntryAt: null,
+                    Aware: System.Text.Json.JsonSerializer.Deserialize<Aware>(
+                        """{"Of":"caravan-1","How":2,"Sum":1.0,"Enough":1.0,"Since":1244.0,"Where":{"X":430.0,"Y":14.0,"Z":0.0},"Looked":1248.0,"Brought":1000000000.0,"Seen":1248.0,"Number":7,"Why":{"How":0,"Metres":42.5,"Comes":2.5,"Enough":1.0,"Each":[{"Name":"open","Factor":1.2}]}}""",
+                        new System.Text.Json.JsonSerializerOptions { IncludeFields = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() }),
+                    LiveHow: How.Saw,
+                    LiveWhat: "road-spotted",
+                    EverSpotted: true,
+                    LiveSure: Sure.Certain,
+                    LiveWithin: 0f,
+                    LiveGiveOrTake: 0.5,
+                    LiveHasSpot: true),
+            ],
+            SightingWatches:
+            [
+                new SavedSightingWatch(
+                    WatchId: "player->caravan-1",
+                    RangeWatchId: "sight:caravan-1",
+                    ObserverId: "player",
+                    TargetId: "caravan-1",
+                    CheckEvery: 2.0,
+                    Matter: "caravan-1",
+                    ObserverHolder: "player",
+                    ObserverJourneyName: null,
+                    TargetJourneyName: "caravan-1"),
+            ],
+            TraceWatches:
+            [
+                new SavedTraceWatch(
+                    WatchId: "bend-tracks",
+                    RangeWatchId: "trace-range:bend-tracks",
+                    ObserverId: "player",
+                    WithinMetres: 18.0,
+                    ObserverHolder: "player",
+                    TraceSpot: new Spot("land", new Vector3(400f, 14f, 0f)),
+                    Range: 18.0,
+                    ExitRange: 24.0),
+            ],
+            FieldRoads:
+            [
+                new FieldRoadState(
+                    "field:cut-1234abcd",
+                    "land",
+                    [new FieldPoint(420.25f, 14f, 0f), new FieldPoint(460f, 13.5f, 22f), new FieldPoint(510f, 14f, 40f)],
+                    [new Gate("footbridge", 44.5)]),
+            ],
+            KnownClosedCrossings: ["footbridge"],
+            KnownClosedAreas: [101UL]),
         1,
         (left, right) => left.Clock.Now == right.Clock.Now
             && left.Clock.Played == right.Clock.Played
@@ -677,7 +743,31 @@ SavedForm[] forms =
             && left.BoatWithParty == right.BoatWithParty
             && left.WalkLoadMultiplier == right.WalkLoadMultiplier
             && left.RefinedLegs == right.RefinedLegs
-            && left.SavedWatches.SequenceEqual(right.SavedWatches),
+            && left.SavedWatches.SequenceEqual(right.SavedWatches)
+            && left.SavedSightingStates.Count == right.SavedSightingStates.Count
+            && left.SavedSightingStates[0].Id == right.SavedSightingStates[0].Id
+            && left.SavedSightingStates[0].InRange == right.SavedSightingStates[0].InRange
+            && left.SavedSightingStates[0].InSight == right.SavedSightingStates[0].InSight
+            && left.SavedSightingStates[0].LastCheckedAt == right.SavedSightingStates[0].LastCheckedAt
+            && left.SavedSightingStates[0].LiveHow == right.SavedSightingStates[0].LiveHow
+            && left.SavedSightingStates[0].LiveWhat == right.SavedSightingStates[0].LiveWhat
+            && left.SavedSightingStates[0].LiveSure == right.SavedSightingStates[0].LiveSure
+            && left.SavedSightingStates[0].LiveGiveOrTake == right.SavedSightingStates[0].LiveGiveOrTake
+            && left.SavedSightingStates[0].LiveHasSpot == right.SavedSightingStates[0].LiveHasSpot
+            && left.SavedSightingStates[0].EverSpotted == right.SavedSightingStates[0].EverSpotted
+            && left.SavedSightingStates[0].Aware is Aware la && right.SavedSightingStates[0].Aware is Aware ra
+            && la.Of == ra.Of && la.How == ra.How && la.Sum == ra.Sum && la.Enough == ra.Enough
+            && la.Where == ra.Where && la.Looked == ra.Looked && la.Brought == ra.Brought && la.Number == ra.Number
+            && la.Why is not null && ra.Why is not null && la.Why.How == ra.Why.How && la.Why.Each.SequenceEqual(ra.Why.Each)
+            && left.SavedSightingWatches.SequenceEqual(right.SavedSightingWatches)
+            && left.SavedTraceWatches.SequenceEqual(right.SavedTraceWatches)
+            && left.SavedFieldRoads.Count == right.SavedFieldRoads.Count
+            && left.SavedFieldRoads[0].Name == right.SavedFieldRoads[0].Name
+            && left.SavedFieldRoads[0].Place == right.SavedFieldRoads[0].Place
+            && left.SavedFieldRoads[0].Points.SequenceEqual(right.SavedFieldRoads[0].Points)
+            && left.SavedFieldRoads[0].Gates.SequenceEqual(right.SavedFieldRoads[0].Gates)
+            && left.SavedKnownClosedCrossings.SequenceEqual(right.SavedKnownClosedCrossings)
+            && left.SavedKnownClosedAreas.SequenceEqual(right.SavedKnownClosedAreas),
         seed => new RoadTravelCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.PlayerAirway, new PlayerAirwayCodec(identity),
         new PlayerAirwaySnapshot(
@@ -1522,6 +1612,66 @@ Check.That(Throws(() => questsCodec.Encode(new QuestsSaveSnapshot(
     new ClockState(10d), new QuestsState(0, []), [],
     [new FrontierAskNote("n1", "q, 1", "H", "S", 1d, "B", false), new FrontierAskNote("n1", "q, 1", "H", "S", 2d, "B", true)]))),
     "QuestsCodec refuses duplicate note ids");
+
+// RoadTravelCodec fail-closed semantic validation for RoadSightings & FieldRoadState (#13245)
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    SightingWatchState dup = new("player->w1", true, false, 10.0);
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { SightingStates = [dup, dup] };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses duplicate SightingWatchState ids (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        SightingStates = [new SightingWatchState("player->w1", true, false, LastCheckedAt: double.NaN)],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses non-finite SightingWatchState.LastCheckedAt (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        SightingWatches = [new SavedSightingWatch("sw1", "r1", "player", "w1", CheckEvery: 0d, "w1", "player")],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses non-positive SavedSightingWatch.CheckEvery (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        TraceWatches = [new SavedTraceWatch("tw1", "tr1", "player", 10d, "player", new Spot("land", Vector3.Zero), Range: 20d, ExitRange: 10d)],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses SavedTraceWatch with ExitRange < Range (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        FieldRoads = [new FieldRoadState("field:bad", "land", [new FieldPoint(0f, 0f, 0f)], [])],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses FieldRoadState with fewer than 2 points (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with
+    {
+        FieldRoads = [new FieldRoadState("field:bad", "land", [new FieldPoint(float.NaN, 0f, 0f), new FieldPoint(10f, 0f, 0f)], [])],
+    };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses FieldRoadState with non-finite coordinates (#13245)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { KnownClosedAreas = [0UL] };
+    roadCodec.Encode(in bad, w);
+}), "RoadTravelCodec refuses zero KnownClosedAreas id (#13245)");
 
 return Check.Finish("SaveCore");
 

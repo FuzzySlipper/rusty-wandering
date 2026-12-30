@@ -154,6 +154,70 @@ internal static class TravelConditionModel
         return new TravelCondition(speed, rates, until, untilMetres, note);
     }
 
+    /// <summary>
+    /// Evaluates one constant-condition <see cref="TravelCondition"/> slice over open ground (<see cref="FieldRoad"/>)
+    /// using the exact same night, exhaustion, sled walk-load, weather, and cost-rate arithmetic shared between
+    /// <see cref="WanderingFieldRoutePolicy.ExpectedFieldConditionAt"/> and live <see cref="ExpeditionRoads"/> (#13148, #13245).
+    /// </summary>
+    internal static TravelCondition EvaluateFieldPoint(
+        in GroundPoint point,
+        double surfaceCostFactor,
+        double moment,
+        double? nextBoundaryMetres,
+        double walkLoadMultiplier,
+        bool isExhausted,
+        double? fatigueNow,
+        Func<float, float, double, double>? weatherMultiplierAt,
+        Func<float, float, double, double>? weatherSupplyUseAt = null,
+        double hungerPerWorldSecond = 0d,
+        double weatherHorizonSeconds = DefaultWeatherHorizonSeconds,
+        bool allowNightMultiplier = true)
+    {
+        double baseSpeed = Math.Max(MinimumSpeedMetresPerSecond, OpenGroundSpeedMetresPerSecond / Math.Max(1.0d, surfaceCostFactor));
+        bool night = allowNightMultiplier && IsNightAt(moment);
+        double nightMult = night ? TravelCostModel.NightMultiplier : 1d;
+        double fatigueMult = isExhausted ? PartyTravel.ExhaustedMultiplier : 1d;
+        double loadMult = Math.Max(1d, walkLoadMultiplier);
+
+        double gameHours = moment * GameHoursPerWorldSecond;
+        double weatherMult = weatherMultiplierAt is null ? 1d : Math.Max(1d, weatherMultiplierAt(point.Feet.X, point.Feet.Z, gameHours));
+        double supplyUse = weatherSupplyUseAt is null ? 1d : Math.Max(1d, weatherSupplyUseAt(point.Feet.X, point.Feet.Z, gameHours));
+
+        double totalMult = nightMult * fatigueMult * loadMult * weatherMult;
+        double speed = Math.Max(MinimumSpeedMetresPerSecond, baseSpeed / totalMult);
+
+        double fatigueRatePerSecond = PartyTravel.FatiguePerHour * GameHoursPerWorldSecond * PartyTravel.Exertion(LegMode.Walk);
+        List<TravelCostRate> rates = [new TravelCostRate(FatigueCostKind, perMetre: 0d, perTime: fatigueRatePerSecond)];
+        if (hungerPerWorldSecond > 0d)
+            rates.Add(new TravelCostRate(SatietyCostKind, perMetre: 0d, perTime: hungerPerWorldSecond * supplyUse));
+
+        double? until = null;
+        if (allowNightMultiplier)
+            until = NextNightBoundaryAfter(moment);
+
+        if (weatherMultiplierAt is not null && weatherHorizonSeconds > 0d && double.IsFinite(weatherHorizonSeconds))
+        {
+            double weatherUntil = Math.Round(moment + weatherHorizonSeconds, RoadCourse.TimeDigits);
+            if (weatherUntil <= moment) weatherUntil = moment + MinimumConditionStepSeconds;
+            until = until is double u ? Math.Min(u, weatherUntil) : weatherUntil;
+        }
+
+        if (!isExhausted && fatigueNow is double currentFatigue && currentFatigue < PartyTravel.ExhaustedAt && fatigueRatePerSecond > 0d)
+        {
+            double secondsToExhausted = (PartyTravel.ExhaustedAt - currentFatigue) / fatigueRatePerSecond;
+            double exhaustedAt = Math.Round(moment + secondsToExhausted, RoadCourse.TimeDigits);
+            if (exhaustedAt <= moment) exhaustedAt = moment + MinimumConditionStepSeconds;
+            until = until is double u ? Math.Min(u, exhaustedAt) : exhaustedAt;
+        }
+
+        string weatherLabel = weatherMult > 1.05d ? ", weather" : "";
+        string nightLabel = night ? ", night" : "";
+        string tiredLabel = isExhausted ? ", exhausted" : "";
+        string note = string.Concat(point.Kind, nightLabel, weatherLabel, tiredLabel);
+
+        return new TravelCondition(speed, rates, until, nextBoundaryMetres, note);
+    }
+
     private static double FindNightBoundary(double low, double high, bool enteringNight)
     {
         for (int i = 0; i < 48; i++)
@@ -176,43 +240,108 @@ internal sealed class TravelKnowledge
 {
     private readonly HashSet<string> closedGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> gateReasons = new(StringComparer.Ordinal);
+    private readonly HashSet<string> closedCrossings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> crossingReasons = new(StringComparer.Ordinal);
+    private readonly HashSet<ulong> closedAreas = [];
+    private ulong revision = 1;
+
+    /// <summary>Monotonically bumps whenever any remembered gate, crossing, or area closure changes (drives <see cref="IFieldRoutePolicy.PolicyRevision"/>).</summary>
+    internal ulong Revision => revision;
 
     /// <summary>Gates/crossings the traveller knows to be closed or impassable right now.</summary>
     internal IReadOnlyCollection<string> KnownClosedGates => closedGates;
+
+    /// <summary>Open-ground <see cref="FieldCrossing"/> names the traveller knows to be out/closed right now.</summary>
+    internal IReadOnlyCollection<string> KnownClosedCrossings => closedCrossings;
+
+    /// <summary>Numbered <see cref="FieldArea"/> IDs the traveller knows to be closed right now.</summary>
+    internal IReadOnlyCollection<ulong> KnownClosedAreas => closedAreas;
 
     /// <summary>Records that the traveller now knows <paramref name="gateName"/> is closed or impassable.</summary>
     internal void MarkGateClosed(string gateName, string? reason = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gateName);
-        closedGates.Add(gateName);
+        bool added = closedGates.Add(gateName);
         if (!string.IsNullOrWhiteSpace(reason))
             gateReasons[gateName] = reason;
+        if (added) revision++;
     }
 
     /// <summary>Records that the traveller now knows <paramref name="gateName"/> is open.</summary>
     internal void MarkGateOpen(string gateName)
     {
-        closedGates.Remove(gateName);
+        bool removed = closedGates.Remove(gateName);
         gateReasons.Remove(gateName);
+        if (removed) revision++;
     }
 
-    /// <summary>Clears all remembered gate closures.</summary>
+    /// <summary>Records that the traveller now knows open-ground crossing <paramref name="crossingName"/> is closed or washed out.</summary>
+    internal void MarkCrossingClosed(string crossingName, string? reason = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(crossingName);
+        bool added = closedCrossings.Add(crossingName);
+        if (!string.IsNullOrWhiteSpace(reason))
+            crossingReasons[crossingName] = reason;
+        if (added) revision++;
+    }
+
+    /// <summary>Records that the traveller now knows open-ground crossing <paramref name="crossingName"/> is passable.</summary>
+    internal void MarkCrossingOpen(string crossingName)
+    {
+        bool removed = closedCrossings.Remove(crossingName);
+        crossingReasons.Remove(crossingName);
+        if (removed) revision++;
+    }
+
+    /// <summary>Records that the traveller now knows hazard/closure area <paramref name="areaId"/> is closed.</summary>
+    internal void MarkAreaClosed(ulong areaId)
+    {
+        if (areaId == 0) throw new ArgumentOutOfRangeException(nameof(areaId), "FieldArea ID must be non-zero.");
+        if (closedAreas.Add(areaId)) revision++;
+    }
+
+    /// <summary>Records that the traveller now knows hazard/closure area <paramref name="areaId"/> is open.</summary>
+    internal void MarkAreaOpen(ulong areaId)
+    {
+        if (closedAreas.Remove(areaId)) revision++;
+    }
+
+    /// <summary>Clears all remembered gate, crossing, and area closures.</summary>
     internal void Clear()
+    {
+        bool any = closedGates.Count > 0 || closedCrossings.Count > 0 || closedAreas.Count > 0;
+        closedGates.Clear();
+        gateReasons.Clear();
+        closedCrossings.Clear();
+        crossingReasons.Clear();
+        closedAreas.Clear();
+        if (any) revision++;
+    }
+
+    /// <summary>Restores saved known closed gates, crossings, and areas.</summary>
+    internal void Restore(IEnumerable<string>? gates, IEnumerable<string>? crossings = null, IEnumerable<ulong>? areas = null)
     {
         closedGates.Clear();
         gateReasons.Clear();
-    }
-
-    /// <summary>Restores saved known closed gates.</summary>
-    internal void Restore(IEnumerable<string>? gates)
-    {
-        Clear();
-        if (gates is null) return;
-        foreach (string gate in gates)
+        closedCrossings.Clear();
+        crossingReasons.Clear();
+        closedAreas.Clear();
+        if (gates is not null)
         {
-            if (!string.IsNullOrWhiteSpace(gate))
-                closedGates.Add(gate);
+            foreach (string gate in gates)
+                if (!string.IsNullOrWhiteSpace(gate)) closedGates.Add(gate);
         }
+        if (crossings is not null)
+        {
+            foreach (string crossing in crossings)
+                if (!string.IsNullOrWhiteSpace(crossing)) closedCrossings.Add(crossing);
+        }
+        if (areas is not null)
+        {
+            foreach (ulong areaId in areas)
+                if (areaId != 0) closedAreas.Add(areaId);
+        }
+        revision++;
     }
 
     /// <summary>Whether the traveller believes <paramref name="gateName"/> is closed.</summary>
@@ -226,6 +355,21 @@ internal sealed class TravelKnowledge
         whyNot = null;
         return false;
     }
+
+    /// <summary>Whether the traveller believes open-ground crossing <paramref name="crossingName"/> is closed.</summary>
+    internal bool KnowsCrossingClosed(string crossingName, out string? whyNot)
+    {
+        if (closedCrossings.Contains(crossingName))
+        {
+            whyNot = crossingReasons.TryGetValue(crossingName, out string? reason) ? reason : $"{crossingName} is known to be out.";
+            return true;
+        }
+        whyNot = null;
+        return false;
+    }
+
+    /// <summary>Whether the traveller knows closed area <paramref name="areaId"/>.</summary>
+    internal bool KnowsAreaClosed(ulong areaId) => closedAreas.Contains(areaId);
 }
 
 /// <summary>
@@ -746,6 +890,132 @@ internal static class ExpeditionRoadNetwork
 
         RoadNetwork full = new(roads, junctions, roadPlaces);
         return new ExpeditionRoadGraph(full, profiles, roadsByName);
+    }
+
+    /// <summary>
+    /// Projects any <see cref="RoutePreview"/> (including mixed <see cref="FieldRoad"/> open-ground legs and permanent
+    /// <see cref="RoadNetwork"/> legs) into a <see cref="TravelRoute"/> for <see cref="PartyTravel"/> and map drawing (#13148, #13245).
+    /// </summary>
+    internal static TravelRoute? ToTravelRoute(
+        RoutePreview preview,
+        string destination,
+        IReadOnlyDictionary<string, RoadProfile>? profiles = null,
+        IOpenGround? openGround = null,
+        int refinedLegs = 0,
+        bool haulingSled = false)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+        if (preview.Legs.Count == 0) return null;
+
+        List<Vector2> pts = [];
+        List<double> hours = [];
+        List<LegMode> modes = [];
+
+        for (int i = 0; i < preview.Legs.Count; i++)
+        {
+            RouteLeg leg = preview.Legs[i].Leg;
+            Road road = leg.Road;
+            double startM = leg.FromMetres;
+            double endM = leg.ToMetres;
+            if (Math.Abs(endM - startM) <= 1e-4) continue;
+
+            RoadProfile? profile = profiles is not null && profiles.TryGetValue(road.Name, out RoadProfile? p) ? p : null;
+            double lowM = Math.Min(startM, endM);
+            double highM = Math.Max(startM, endM);
+            List<double> marks = [startM, endM];
+
+            IReadOnlyList<Vector3> roadPts = road.Points;
+            double cumulative = 0d;
+            for (int k = 1; k < roadPts.Count; k++)
+            {
+                cumulative += RoadFlat(roadPts[k - 1], roadPts[k]);
+                if (cumulative > lowM + 1e-4 && cumulative < highM - 1e-4)
+                    marks.Add(cumulative);
+            }
+            if (profile is { Segments.Count: > 0 })
+            {
+                for (int s = 0; s < profile.Segments.Count; s++)
+                {
+                    if (profile.Segments[s].StartMetres > lowM + 1e-4 && profile.Segments[s].StartMetres < highM - 1e-4)
+                        marks.Add(profile.Segments[s].StartMetres);
+                    if (profile.Segments[s].EndMetres > lowM + 1e-4 && profile.Segments[s].EndMetres < highM - 1e-4)
+                        marks.Add(profile.Segments[s].EndMetres);
+                }
+            }
+
+            if (leg.Direction == RoadDirection.Forward) marks.Sort();
+            else marks.Sort((a, b) => b.CompareTo(a));
+
+            double prevM = marks[0];
+            for (int m = 1; m < marks.Count; m++)
+            {
+                double nextM = marks[m];
+                double dist = Math.Abs(nextM - prevM);
+                if (dist <= 1e-4) continue;
+
+                Spot aSpot = road.At(prevM, leg.Direction);
+                Spot bSpot = road.At(nextM, leg.Direction);
+                Vector2 a = new(aSpot.Feet.X, aSpot.Feet.Z);
+                Vector2 b = new(bSpot.Feet.X, bSpot.Feet.Z);
+
+                double midM = (prevM + nextM) * 0.5d;
+                LegMode segMode = LegMode.Walk;
+                double baseSpeed;
+                if (profile is { Segments.Count: > 0 })
+                {
+                    RoadSegmentPace pace = profile.Segments[profile.SegmentIndexAt(midM, leg.Direction)];
+                    segMode = pace.Mode;
+                    baseSpeed = pace.BaseSpeedMetresPerSecond;
+                }
+                else if (FieldRoad.IsFieldRoad(road) && openGround is not null)
+                {
+                    Spot midSpot = road.At(midM, leg.Direction);
+                    double costFactor = SampleFieldCostFactor(openGround, midSpot.Feet, haulingSled);
+                    baseSpeed = Math.Max(TravelConditionModel.MinimumSpeedMetresPerSecond,
+                        TravelConditionModel.OpenGroundSpeedMetresPerSecond / costFactor);
+                }
+                else
+                {
+                    baseSpeed = TravelConditionModel.OpenGroundSpeedMetresPerSecond;
+                }
+
+                if (pts.Count == 0)
+                {
+                    pts.Add(a);
+                }
+                else if (Vector2.Distance(pts[^1], a) > 0.1f)
+                {
+                    double gap = Vector2.Distance(pts[^1], a);
+                    pts.Add(a);
+                    hours.Add((gap / Math.Max(baseSpeed, TravelConditionModel.MinimumSpeedMetresPerSecond)) * TravelConditionModel.GameHoursPerWorldSecond);
+                    modes.Add(segMode);
+                }
+
+                pts.Add(b);
+                hours.Add((dist / Math.Max(baseSpeed, TravelConditionModel.MinimumSpeedMetresPerSecond)) * TravelConditionModel.GameHoursPerWorldSecond);
+                modes.Add(segMode);
+                prevM = nextM;
+            }
+        }
+
+        if (pts.Count < 2 || hours.Count == 0) return null;
+        return new TravelRoute(destination, [.. pts], [.. hours], refinedLegs, [.. modes]);
+    }
+
+    internal static double SampleFieldCostFactor(IOpenGround ground, Vector3 feet, bool haulingSled = false)
+    {
+        WanderingOpenGround.SurfaceSampleBuffer buf = default;
+        int count = ground.SurfacesAt(feet.X, feet.Z, buf);
+        if (count == 0) return 1.0;
+        int best = 0;
+        float bestDiff = MathF.Abs(buf[0].Elevation - feet.Y);
+        for (int i = 1; i < count; i++)
+        {
+            float diff = MathF.Abs(buf[i].Elevation - feet.Y);
+            if (diff < bestDiff) { bestDiff = diff; best = i; }
+        }
+        return WanderingOpenGround.CostFactorForKind(buf[best].Kind, ground, feet, haulingSled);
     }
 
     private static Vector3 Lift(Vector2 p, Func<double, double, double>? heightAt) =>

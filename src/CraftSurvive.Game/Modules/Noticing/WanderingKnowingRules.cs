@@ -22,15 +22,23 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
     private const float NotableWeight = 2f;
     private const float RoutineWeight = 1f;
 
-    public double Lasts(string holder, Learned learned) => learned.Account.What switch
+    public double Lasts(string holder, Learned learned)
     {
-        WanderingNoticingIds.AccountStolen
-            or WanderingNoticingIds.AccountMissingGoods
-            or WanderingNoticingIds.AccountStruck
-            or WanderingNoticingIds.AccountBlast => SeriousMatterSeconds,
-        WanderingNoticingIds.AccountShot => ShotMatterSeconds,
-        _ => RoutineMatterSeconds,
-    };
+        if (string.Equals(holder, WanderingNoticingIds.DispatchHolder, StringComparison.Ordinal))
+            return double.PositiveInfinity;
+        return learned.Account.What switch
+        {
+            WanderingNoticingIds.AccountStolen
+                or WanderingNoticingIds.AccountMissingGoods
+                or WanderingNoticingIds.AccountStruck
+                or WanderingNoticingIds.AccountBlast => SeriousMatterSeconds,
+            WanderingNoticingIds.AccountRoadDispatch => WanderingNoticingIds.RoadDispatchMatterSeconds,
+            WanderingNoticingIds.AccountRoadSpotted
+                or WanderingNoticingIds.AccountRoadTracks => WanderingNoticingIds.RoadSightingMatterSeconds,
+            WanderingNoticingIds.AccountShot => ShotMatterSeconds,
+            _ => RoutineMatterSeconds,
+        };
+    }
 
     public Sure Trusts(string holder, string from, Account account, How how) => how switch
     {
@@ -47,12 +55,18 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
             or WanderingNoticingIds.AccountStruck
             or WanderingNoticingIds.AccountBlast => SeriousWeight,
         WanderingNoticingIds.AccountShot
-            or WanderingNoticingIds.AccountMissingGoods => NotableWeight,
+            or WanderingNoticingIds.AccountMissingGoods
+            or WanderingNoticingIds.AccountRoadSpotted
+            or WanderingNoticingIds.AccountRoadTracks
+            or WanderingNoticingIds.AccountRoadDispatch => NotableWeight,
         _ => RoutineWeight,
     };
 
     public float Moves(Account account) => account.What switch
     {
+        WanderingNoticingIds.AccountRoadSpotted
+            or WanderingNoticingIds.AccountRoadTracks
+            or WanderingNoticingIds.AccountRoadDispatch => WanderingNoticingIds.RoadTravellerDriftSpeedMetresPerSecond,
         WanderingNoticingIds.AccountSeen
             or WanderingNoticingIds.AccountFootsteps
             or WanderingNoticingIds.AccountPackCall => MovingActorSpeedMetresPerSecond,
@@ -100,6 +114,9 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
             WanderingNoticingIds.AccountSpores => "spores drifted through the air",
             WanderingNoticingIds.AccountSeen => string.IsNullOrEmpty(who) ? "someone was spotted" : $"{who} was spotted",
             WanderingNoticingIds.AccountHeard => string.IsNullOrEmpty(by) ? "something stirred nearby" : $"{by} was heard nearby",
+            WanderingNoticingIds.AccountRoadSpotted => $"{Name(account.Matter)} was spotted on the road",
+            WanderingNoticingIds.AccountRoadTracks => $"tracks of {Name(account.Matter)} on the road",
+            WanderingNoticingIds.AccountRoadDispatch => $"dispatch about {Name(account.Matter)}",
             _ => string.IsNullOrEmpty(account.What) ? account.Matter : $"{account.What} ({account.Matter})",
         };
     }

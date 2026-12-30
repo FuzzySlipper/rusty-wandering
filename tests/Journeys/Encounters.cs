@@ -14,10 +14,10 @@ internal static class Encounters
     private static readonly Vector2 Field = new(-449.5f, -249.5f);
 
     /// <summary>
-    /// A journey's end so far beyond the field that the ground about it, which is made ready while the party is on its way, does
-    /// not reach the field.
+    /// A journey's end so far beyond the field (along the same heading from home through <see cref="Field"/>) that the
+    /// ground about it, which is made ready while the party is on its way, does not reach the field.
     /// </summary>
-    private static readonly Vector2 Beyond = new(-900, -250);
+    private static readonly Vector2 Beyond = new(-900, -500);
 
     /// <summary>Longer than an ambush looks for its places.</summary>
     private const double LongOnTheMap = 12;

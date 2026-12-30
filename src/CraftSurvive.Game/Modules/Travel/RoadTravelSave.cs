@@ -127,10 +127,43 @@ internal sealed record SavedRangeWatch(
     bool PatrolLoop);
 
 /// <summary>
+/// Plain serializable registration for a directed <see cref="SightingWatch"/> so reloads reconstruct
+/// terrain-gated sighting watches and resume saved <see cref="SightingWatchState"/>s without resetting
+/// anchored ticks (#13149, #13245).
+/// </summary>
+internal sealed record SavedSightingWatch(
+    string WatchId,
+    string RangeWatchId,
+    string ObserverId,
+    string TargetId,
+    double CheckEvery,
+    string Matter,
+    string ObserverHolder,
+    string? ObserverJourneyName = null,
+    string? TargetJourneyName = null,
+    Spot? StandingTarget = null);
+
+/// <summary>
+/// Plain serializable registration for a <see cref="TraceWatch"/> and its underlying standing <see cref="RangeWatch"/>
+/// so reloads keep road track inspection live without polling (#13149, #13245).
+/// </summary>
+internal sealed record SavedTraceWatch(
+    string WatchId,
+    string RangeWatchId,
+    string ObserverId,
+    double WithinMetres,
+    string ObserverHolder,
+    Spot TraceSpot,
+    double Range,
+    double ExitRange);
+
+/// <summary>
 /// Atomic persisted snapshot of Wandering Years' <see cref="RustyWorlds.Roads"/> travel state under
-/// <see cref="World.SaveManifest.TravelRoads"/> (#13196): clock anchor, active <see cref="WorldsTravelState"/>,
+/// <see cref="World.SaveManifest.TravelRoads"/> (#13196, #13245): clock anchor, active <see cref="WorldsTravelState"/>,
 /// <see cref="RangePairState"/> active intervals, open <see cref="MeetingOffer"/>, active road <see cref="JourneyState"/>s,
-/// dynamic road definitions, traveller gate knowledge, expedition fatigue/boat/sled flags, and registered watches.
+/// dynamic road definitions, saved open-ground <see cref="FieldRoadState"/>s (world points and gates only, zero grid cells),
+/// traveller gate/crossing/area knowledge, expedition fatigue/boat/sled flags, registered watches, and
+/// <see cref="SightingWatchState"/> records.
 /// </summary>
 internal sealed record RoadTravelSaveSnapshot(
     ClockState Clock,
@@ -146,9 +179,21 @@ internal sealed record RoadTravelSaveSnapshot(
     double WalkLoadMultiplier,
     int RefinedLegs,
     bool BoatWithParty = false,
-    IReadOnlyList<SavedRangeWatch>? Watches = null)
+    IReadOnlyList<SavedRangeWatch>? Watches = null,
+    IReadOnlyList<SightingWatchState>? SightingStates = null,
+    IReadOnlyList<SavedSightingWatch>? SightingWatches = null,
+    IReadOnlyList<SavedTraceWatch>? TraceWatches = null,
+    IReadOnlyList<FieldRoadState>? FieldRoads = null,
+    IReadOnlyList<string>? KnownClosedCrossings = null,
+    IReadOnlyList<ulong>? KnownClosedAreas = null)
 {
     internal IReadOnlyList<SavedRangeWatch> SavedWatches => Watches ?? [];
+    internal IReadOnlyList<SightingWatchState> SavedSightingStates => SightingStates ?? [];
+    internal IReadOnlyList<SavedSightingWatch> SavedSightingWatches => SightingWatches ?? [];
+    internal IReadOnlyList<SavedTraceWatch> SavedTraceWatches => TraceWatches ?? [];
+    internal IReadOnlyList<FieldRoadState> SavedFieldRoads => FieldRoads ?? [];
+    internal IReadOnlyList<string> SavedKnownClosedCrossings => KnownClosedCrossings ?? [];
+    internal IReadOnlyList<ulong> SavedKnownClosedAreas => KnownClosedAreas ?? [];
 
     internal static RoadTravelSaveSnapshot Empty { get; } = new(
         Clock: new ClockState(0d),
@@ -164,5 +209,11 @@ internal sealed record RoadTravelSaveSnapshot(
         WalkLoadMultiplier: 1d,
         RefinedLegs: 0,
         BoatWithParty: false,
-        Watches: []);
+        Watches: [],
+        SightingStates: [],
+        SightingWatches: [],
+        TraceWatches: [],
+        FieldRoads: [],
+        KnownClosedCrossings: [],
+        KnownClosedAreas: []);
 }

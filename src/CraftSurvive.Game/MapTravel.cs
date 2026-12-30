@@ -52,12 +52,16 @@ public sealed partial class CraftSurviveProduct
     private bool pendingHaltOnStepDown;
     private MeetingOffer? pendingMeetingOffer;
 
-    /// <summary>Optional test/diagnostic hooks for overriding forecast weather, landing room, or driver room (#13196).</summary>
+    /// <summary>Optional test/diagnostic hooks for overriding forecast weather, landing room, driver room, or road sightings (#13196, #13245).</summary>
     internal Func<float, float, double, double>? TravelForecastWeatherOverride { get; set; }
     internal Func<Traveller, Spot, IReadOnlyList<Arrival>, Spot?>? TravelLandingRoomOverride { get; set; }
     internal Func<ActorId, Spot, RustyWorlds.Walking.BodySize, Spot?>? TravelJourneyRoomOverride { get; set; }
     internal Func<RangeEvent, MeetingDecision>? TravelMeetingPolicyOverride { get; set; }
     internal Action<MeetingOffer, Spot>? OnRoadMeetingLanded { get; set; }
+    internal Func<SightingWatch, double, Spot, Spot, SightingCheck>? TravelSightingCheckOverride { get; set; }
+    internal Func<SightingWatch, RustyWorlds.Noticing.Taking>? TravelSightingTakingOverride { get; set; }
+    internal Func<SightingEvent, SightingReaction>? TravelSightingReactOverride { get; set; }
+    internal Action<SightingEvent, string>? OnRoadSightingWarned { get; set; }
 
     /// <summary>Live <see cref="ExpeditionRoads"/> owner wiring <see cref="RustyWorlds.Roads"/> over Wandering's map travel (#13196).</summary>
     internal ExpeditionRoads? Roads => expeditionRoads;
@@ -76,11 +80,13 @@ public sealed partial class CraftSurviveProduct
         {
             ActualWeatherMultiplier = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.TravelCost,
             ActualWeatherSupplyUse = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.SupplyUse,
+            ActualWeatherSight = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.Sight,
             ForecastWeatherMultiplier = (x, z, hours) =>
                 TravelForecastWeatherOverride?.Invoke(x, z, hours) ?? weather.Field.Sample(x, z, hours).Effects.TravelCost,
             ForecastWeatherSupplyUse = (x, z, hours) => weather.Field.Sample(x, z, hours).Effects.SupplyUse,
             HungerPerWorldSecond = () => SurvivalRules.Tuning(conditions.Difficulty).HungerPerSecond,
             HeightAt = (x, z) => worlds.Current.Map.Sample(x, z).Elevation,
+            BiomeAt = (x, z) => WorldMap.Biome(worlds.Current.Map.Sample(x, z)),
             BoundRefusal = at => BoundRefusal(at.X, at.Y),
             RefusesSettingOut = TravelRefusalWhenSettingOut,
             ArrivalReady = (x, z) => player.ArrivalReady(x, z),
@@ -89,6 +95,15 @@ public sealed partial class CraftSurviveProduct
             DecideContact = entered => TravelMeetingPolicyOverride is not null
                 ? TravelMeetingPolicyOverride(entered)
                 : DefaultRoadContactDecision(entered),
+            CheckSighting = (watch, moment, obs, tgt) => TravelSightingCheckOverride is not null
+                ? TravelSightingCheckOverride(watch, moment, obs, tgt)
+                : expeditionRoads!.EvaluateDefaultSighting(watch, moment, obs, tgt),
+            SightingTaking = watch => TravelSightingTakingOverride is not null
+                ? TravelSightingTakingOverride(watch)
+                : new RustyWorlds.Noticing.Taking { Warns = 0, Follows = 0, Chance = 0 },
+            ReactSighting = happened => TravelSightingReactOverride?.Invoke(happened),
+            OnSightingWarned = HandleRoadSightingWarned,
+            OnKnowledgeOrTraceMutated = () => noticing?.MarkUnsaved(),
             OnSteppedDown = HandleRoadSteppedDown,
             OnLandingFailed = end =>
             {
@@ -110,15 +125,36 @@ public sealed partial class CraftSurviveProduct
             conditions.Time.Seconds,
             hooks,
             savedClock: hasSavedClock ? saved!.Clock : null,
-            place: GameActors.Land);
+            place: GameActors.Land,
+            sightingKnowledge: noticing?.Knowledge,
+            roadTraces: noticing?.Traces);
 
         actors.GroundOverride = spot => expeditionRoads?.ResolveGroundOverride(spot);
         actors.DirectedLookup = (who, director, moment) => expeditionRoads?.Journeys.Where(who, moment);
         actors.RoomLookup = (who, near, body) => expeditionRoads?.ResolveJourneyRoom(who, near, body);
         actors.SuppressPlayerFollow = () => expeditionRoads?.IsActive == true;
 
+        if (!worlds.Current.Map.Scale.Continental)
+            AttachRegionalFieldNetwork(permanentRoads: null, permanentProfiles: null);
+
         if (saved is not null)
         {
+            if (!worlds.Current.Map.Scale.Continental && saved.Roads.Count > 0)
+            {
+                List<Road> restoredPermanent = [];
+                Dictionary<string, RoadProfile> restoredProfiles = new(StringComparer.Ordinal);
+                foreach (SavedRoadDefinition def in saved.Roads)
+                {
+                    if (!def.Name.StartsWith("wayfarer-road:", StringComparison.Ordinal)
+                        && !def.Name.StartsWith("raider-road:", StringComparison.Ordinal))
+                        continue;
+                    Road road = def.ToRoad();
+                    restoredPermanent.Add(road);
+                    restoredProfiles[road.Name] = def.Profile;
+                }
+                if (restoredPermanent.Count > 0)
+                    AttachRegionalFieldNetwork(restoredPermanent, restoredProfiles);
+            }
             expeditionRoads.RestoreSnapshot(saved);
             if (saved.Travel is not null)
             {
@@ -147,6 +183,28 @@ public sealed partial class CraftSurviveProduct
 
         if (saved is null || (saved.Journeys.Count == 0 && saved.Travel is null))
             SeedGameplayRoadTraffic();
+    }
+
+    private void AttachRegionalFieldNetwork(IReadOnlyList<Road>? permanentRoads, IReadOnlyDictionary<string, RoadProfile>? permanentProfiles)
+    {
+        if (expeditionRoads is null || worlds.Current.Map.Scale.Continental) return;
+        WanderingOpenGround ground = WanderingOpenGround.ForMap(
+            worlds.Current.Map,
+            TravelCost,
+            flooded: riverStage.Flooded,
+            place: GameActors.Land);
+        RoadNetwork? roadNetwork = permanentRoads is { Count: > 0 } ? new RoadNetwork(permanentRoads) : null;
+        expeditionRoads.AttachFieldNetwork(engine.Spatial, ground, roadNetwork, permanentProfiles);
+    }
+
+    private void HandleRoadSightingWarned(SightingEvent happened, string why)
+    {
+        OnRoadSightingWarned?.Invoke(happened, why);
+        if (!string.Equals(happened.Observer, RoadSightingRules.PlayerHolder, StringComparison.Ordinal))
+            return;
+        // Player-facing warnings are built strictly from SightingEvent/Knowledge, never live hidden journey positions (#13149, #13245).
+        if (pendingEvent is null && expeditionRoads?.Meetings.Offer is null)
+            worldMessage = why;
     }
 
     /// <summary>
@@ -306,12 +364,30 @@ public sealed partial class CraftSurviveProduct
                 }
             }
 
+            List<Road> regionalPermanentRoads = [];
+            Dictionary<string, RoadProfile> regionalPermanentProfiles = new(StringComparer.Ordinal);
+
+            // Permanent regional roads are cleared beaten tracks: give them clear-road walking speed so FieldNetwork
+            // prefers joining and following established roads over bushwhacking across surrounding terrain (#13148, #13245).
+            static RoadProfile BuildClearedRoadProfile(string roadName, double roadLength) => new(
+                roadName,
+                LegMode.Walk,
+                RequiresBoat: false,
+                RequiresUpstreamBoat: false,
+                RequiresPortageBoat: false,
+                Segments: [new RoadSegmentPace(0d, roadLength, TravelConditionModel.OpenGroundSpeedMetresPerSecond, LegMode.Walk)]);
+
             if (chosenRoutes.Count >= 1)
             {
                 List<Vector3> pts = LiftPoints(chosenRoutes[0].Points);
                 if (pts.Count >= 2)
                 {
                     Road traderRoad = new("wayfarer-road:0", GameActors.Land, pts);
+                    RoadProfile traderProfile = BuildClearedRoadProfile(traderRoad.Name, traderRoad.Length);
+                    expeditionRoads.RegisterRoad(traderRoad, traderProfile);
+                    regionalPermanentRoads.Add(traderRoad);
+                    regionalPermanentProfiles[traderRoad.Name] = traderProfile;
+
                     ActorId trader = actors.Ledger.Know(ActorOrigin.Named("road:wayfarer:0"));
                     expeditionRoads.LaunchRoadTraveller(
                         name: "wayfarer:0",
@@ -331,6 +407,11 @@ public sealed partial class CraftSurviveProduct
                 if (pts.Count >= 2)
                 {
                     Road raiderRoad = new("raider-road:0", GameActors.Land, pts);
+                    RoadProfile raiderProfile = BuildClearedRoadProfile(raiderRoad.Name, raiderRoad.Length);
+                    expeditionRoads.RegisterRoad(raiderRoad, raiderProfile);
+                    regionalPermanentRoads.Add(raiderRoad);
+                    regionalPermanentProfiles[raiderRoad.Name] = raiderProfile;
+
                     ActorId raider = actors.Ledger.Know(ActorOrigin.Named("road:raiders:0"));
                     expeditionRoads.LaunchRoadTraveller(
                         name: "raiders:0",
@@ -343,6 +424,9 @@ public sealed partial class CraftSurviveProduct
                     spawnedAny = true;
                 }
             }
+
+            if (regionalPermanentRoads.Count > 0)
+                AttachRegionalFieldNetwork(regionalPermanentRoads, regionalPermanentProfiles);
         }
 
         if (spawnedAny)
@@ -357,6 +441,8 @@ public sealed partial class CraftSurviveProduct
         if (expeditionRoads is null) return;
         if (!expeditionRoads.IsActive)
             expeditionRoads.SyncClockTo(conditions.Time.Seconds);
+        // Note: incremental PrepareFieldStep while mapOpen is deferred until rusty-worlds #13260 fixes
+        // CoarseEngineGrid.PrepareStep int32 overflow when FieldNetwork.Routes runs after a partial PrepareStep.
         expeditionRoads.StepLanding();
     }
 
@@ -383,6 +469,7 @@ public sealed partial class CraftSurviveProduct
             actors.RoomLookup = null;
             actors.SuppressPlayerFollow = null;
         }
+        expeditionRoads?.Dispose();
         expeditionRoads = null;
         if (clearSave)
             roadTravelStore?.Clear();
@@ -635,6 +722,64 @@ public sealed partial class CraftSurviveProduct
             remaining.Destination,
             boatIgnoresSledLoad: boat.Boat is { Spec.CarriesSled: false });
     }
+
+    /// <summary>
+    /// Plans a mixed open-ground + road-join overland route on regional maps using <see cref="FieldNetwork"/> (#13148, #13245),
+    /// returning the projected <see cref="TravelRoute"/> and staging the real <see cref="FieldRoad"/> + permanent road
+    /// <see cref="RoutePreview"/> in <see cref="plannedRoadPreview"/>; returns null to fall back cleanly to <see cref="TravelRouter"/>.
+    /// </summary>
+    private TravelRoute? TryPlanRegionalFieldRoute(Vector2 origin, Vector2 destination, string destinationName)
+    {
+        if (expeditionRoads is not { HasFieldNetwork: true, OpenGround: WanderingOpenGround ground } || party is null)
+            return null;
+        if (worlds.Current.Map.Scale.Continental) return null;
+
+        // Preserve Wandering's existing map-click snapping for points clicked offshore or beyond bounds.
+        Vector2 start2 = origin;
+        Vector2 goal2 = destination;
+        MapGrid grid = worlds.Current.Map.Grid;
+        if (TravelRouter.Nearest(PartyCost, start2) is int sn and >= 0)
+        {
+            Vector2 nearestStart = new((float)grid.X(sn), (float)grid.Z(sn));
+            if (Vector2.Distance(start2, nearestStart) > grid.Spacing || !PartyCost.Allows(start2))
+                start2 = nearestStart;
+        }
+        if (TravelRouter.Nearest(PartyCost, goal2) is int gn and >= 0)
+        {
+            Vector2 nearestGoal = new((float)grid.X(gn), (float)grid.Z(gn));
+            if (Vector2.Distance(goal2, nearestGoal) > grid.Spacing || !PartyCost.Allows(goal2))
+                goal2 = nearestGoal;
+        }
+        if (!ground.Contains(start2) || !ground.Contains(goal2))
+            return null;
+
+        expeditionRoads.ConfigureTransport(boat.Boat?.Spec, boatWithParty, sledWithParty, party.LoadMultiplier);
+        expeditionRoads.SetFatigue(party.Fatigue);
+
+        Spot fromSpot = new(GameActors.Land, new Vector3(start2.X, (float)worlds.Current.Map.Sample(start2.X, start2.Y).Elevation, start2.Y));
+        Spot toSpot = new(GameActors.Land, new Vector3(goal2.X, (float)worlds.Current.Map.Sample(goal2.X, goal2.Y).Elevation, goal2.Y));
+        TravelPoint fromPoint = expeditionRoads.IsActive
+            ? expeditionRoads.CurrentTravelPoint(layer: 0)
+            : TravelPoint.Field(fromSpot, layer: 0);
+        TravelPoint toPoint = TravelPoint.Field(toSpot, layer: 0);
+
+        RouteChoices choices = expeditionRoads.PreviewFieldRoutes(fromPoint, toPoint, conditions.Time.Seconds);
+        if (!choices.HasRoute || choices.Best is not RoutePreview best || best.Legs.Count == 0)
+            return null;
+
+        TravelRoute? projected = ExpeditionRoadNetwork.ToTravelRoute(best, destinationName, expeditionRoads.Profiles, ground, haulingSled: sledWithParty);
+        if (projected is null || projected.Points.Length < 2)
+            return null;
+
+        plannedRoadChoices = choices;
+        plannedRoadPreview = best;
+        plannedRoadDestination = destinationName;
+        plannedRoadIsNew = true;
+        return projected;
+    }
+
+    /// <summary>Player-facing road sightings readout strictly from <see cref="RoadSightings"/> / <see cref="Knowledge"/> (never leaks hidden live positions, #13149, #13245).</summary>
+    internal string RoadSightingsReadout() => expeditionRoads?.PlayerSightingsSummary(conditions.Time.Seconds) ?? "no road travel";
 
     /// <summary>Read-only preview summary for <c>craft.travel.routes</c> (#13196).</summary>
     internal string RoadRoutesReadout()
@@ -1382,6 +1527,7 @@ public sealed partial class CraftSurviveProduct
     {
         holdings.SaveIfUnsaved();
         worldThings.SaveIfUnsaved();
+        noticing?.SaveIfUnsaved();
         actors.Save();
         if (sledWithParty) sled.Save();
         if (boatWithParty) boat.Save();

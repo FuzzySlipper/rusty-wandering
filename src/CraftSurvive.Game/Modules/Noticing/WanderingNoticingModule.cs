@@ -282,6 +282,7 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
     internal Knowledge Knowledge => knowledge;
     internal Traces Traces => traces;
+    internal void MarkUnsaved() => unsaved = true;
     internal RustyWorlds.Noticing.Noticing Live => EnsureBound();
     internal bool Unsaved => unsaved;
     internal bool AutosaveManaged { get; set; }

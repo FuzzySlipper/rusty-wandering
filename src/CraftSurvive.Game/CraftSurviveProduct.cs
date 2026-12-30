@@ -1425,7 +1425,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             place => worldBuilt ? PlanToPlaceReadout(place) : "no world",
             routes: () => worldBuilt ? RoadRoutesReadout() : "no world",
             refusal: () => worldBuilt ? RoadRefusalReadout() : "no world",
-            meeting: action => worldBuilt ? RoadMeetingCommand(action) : "no world")));
+            meeting: action => worldBuilt ? RoadMeetingCommand(action) : "no world",
+            sightings: () => worldBuilt ? RoadSightingsReadout() : "no world")));
         RequireRegistration(registrar.Register(new WorldMapDebugModule(() => worlds, () => Owner(terrain), () => mapView, style => requestedMapStyle = MapSurfaceStyle.Named(style),
             view => worldBuilt ? MapViewReadout(view) : "no world")));
         RequireRegistration(registrar.Register(new WorldExportDebugModule(() => worlds, EveryTown,
