@@ -146,6 +146,8 @@ internal sealed partial class CreatureModule : IProductModule
             {
                 Fighting?.ReleaseCreature(creature.Id, creature.Who, clearPending: true);
                 Noticing?.ForgetHolder(WanderingNoticingIds.CreatureId(creature.Id));
+                feelings.Forget(ActorNameForInspector(creature.Who), actors.Started ? actors.Roster.Now : 0d);
+                herdDefenseCooldowns.Remove(creature.Id);
                 Fell(creature);
             }
         };
@@ -155,6 +157,8 @@ internal sealed partial class CreatureModule : IProductModule
             {
                 Fighting?.ReleaseCreature(creature.Id, creature.Who, clearPending: true);
                 Noticing?.ForgetHolder(WanderingNoticingIds.CreatureId(creature.Id));
+                feelings.Forget(ActorNameForInspector(creature.Who), actors.Started ? actors.Roster.Now : 0d);
+                herdDefenseCooldowns.Remove(creature.Id);
                 LoseFoe(creature);
             }
         };
@@ -519,6 +523,8 @@ internal sealed partial class CreatureModule : IProductModule
         }
 
         // With no steps admitted nothing has moved, and a pursuer standing still is not stuck.
+        // Overworld grazing herd defenders intercept encroaching living predators with near-miss defense strikes (#13266).
+        TendOverworldNearMisses(here, time.ElapsedSeconds);
         // A test aid sending a creature somewhere (#10926) has it search its way there.
         SteerOverrides();
         // A tender's errand (#10961) has it search its way somewhere of its own.
@@ -920,7 +926,16 @@ internal sealed partial class CreatureModule : IProductModule
         if (!started || !TryGet(creatureId, out Creature? creature)) return;
         if (!creature.Awake || creature.HealthLeft <= 0 || Rooted(creature) || Frozen(creature) || HeldToRest(creature)) return;
         if (IsSpacePassive(SpaceOf(creature))) return;
-        if (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking) return;
+        if (creature.Mind is { HasCourage: true } startledMind
+            && (what.Contains("gunshot", StringComparison.OrdinalIgnoreCase)
+                || what.Contains("blast", StringComparison.OrdinalIgnoreCase)
+                || what.Contains("explosion", StringComparison.OrdinalIgnoreCase)))
+        {
+            double now = actors.Started ? actors.Roster.Now : 0d;
+            feelings.RecordFear(ActorNameForInspector(creature.Who), CreatureFeelings.AnyThreat, $"startled by {what}", GunshotStartleFear, GunshotStartleFearSeconds, now);
+            startledMind.ForceHeartLook();
+        }
+        if (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking or CreatureState.Fleeing) return;
 
         long searchTicks = Math.Max(creature.Kind.Tuning.SearchTicks, (long)(10d * HunterRules.StepsPerSecond));
         creature.LastSeen = heardWorldPos;
@@ -1171,6 +1186,7 @@ internal sealed partial class CreatureModule : IProductModule
     private void Fell(Creature creature)
     {
         if (!about.Remove(creature)) return;
+        NotifyPackLoss(creature, Loss.Fell);
         LoseFoe(creature);
         // It falls away from who killed it: another creature that is about, or else the player.
         Vector3 from = about.Find(other => other.Who == creature.HurtBy) is Creature killer ? Feet(killer) : player.WorldFeetPosition;
@@ -1213,6 +1229,9 @@ internal sealed partial class CreatureModule : IProductModule
         spawnRefusals = 0;
         LastStrike = "none";
         homeRouting.Clear();
+        packLosses.Clear();
+        herdDefenseCooldowns.Clear();
+        feelings.Clear(actors.Started ? actors.Roster.Now : 0d);
         unroutableHomes = 0;
         resitedHomes = 0;
         started = false;
@@ -1406,7 +1425,7 @@ internal sealed partial class CreatureModule : IProductModule
         Vector3 playerWorld = player.WorldPosition;
         PlayerDefeatState vitals = player.Vitals.State;
         string rows = string.Join(" | ", about.Select(creature => string.Create(CultureInfo.InvariantCulture,
-            $"id={creature.Id} kind={creature.Kind.Name} at={creature.Position.X:F2},{creature.Position.Y:F2} feet={StandingAt(creature):F2} awake={creature.Awake} route={creature.RouteOutcome} state={creature.Behavior.State} hp={creature.HealthLeft}/{creature.MostHealth} d={CreatureSimulation.PlanarDistance(creature.Position, playerWorld):F2} shows={creature.Hunter.Member.Clip} display={creature.Hunter.ThreatSeconds:F2}{HangReadout(creature.Hunter)}{DraftReadout(creature.Hunter, creature, playerWorld)}{FoeReadout(creature)}")));
+            $"id={creature.Id} kind={creature.Kind.Name} at={creature.Position.X:F2},{creature.Position.Y:F2} feet={StandingAt(creature):F2} awake={creature.Awake} route={creature.RouteOutcome} state={creature.Behavior.State} heart={(creature.Mind?.HasCourage == true ? creature.Mind.Heart.ToString() : "Steadfast")} hp={creature.HealthLeft}/{creature.MostHealth} d={CreatureSimulation.PlanarDistance(creature.Position, playerWorld):F2} shows={creature.Hunter.Member.Clip} display={creature.Hunter.ThreatSeconds:F2}{HangReadout(creature.Hunter)}{DraftReadout(creature.Hunter, creature, playerWorld)}{FoeReadout(creature)}")));
         return string.Create(CultureInfo.InvariantCulture,
             $"step={step}; active={about.Count}; roster={about.Count}; awake={about.Count(creature => creature.Awake)}; shown={about.Count(creature => creature.Awake)}; released={released}; spawnRefusals={spawnRefusals}; unroutableHomes={unroutableHomes}; resitedHomes={resitedHomes}; settled={settled}; walkedToSupport={walkedToSupport}; goalsBeside={goalsMoved}; space={PlayerSpace?.Name ?? "none"} navigation=[{string.Join(" / ", NavigationsIn(PlayerSpace ?? walking).Select(navigation => navigation.Readout()))}]; ")
             + string.Create(CultureInfo.InvariantCulture,
@@ -1471,7 +1490,7 @@ internal sealed partial class CreatureModule : IProductModule
             bool wasPursuer = creature.Awake
                 && creature.Space == here
                 && !Crawls(creature)
-                && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking
+                && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking or CreatureState.Fleeing
                     || (creature.Behavior.State == CreatureState.Searching && creature.LastSeen is not null));
             if (wasPursuer)
                 routableBeforeDecide.Add(creature.Id);
@@ -1487,6 +1506,8 @@ internal sealed partial class CreatureModule : IProductModule
                 && creature.Space == here
                 && creature.Foe is null
                 && !passiveHere
+                && creature.Mind?.Heart != Heart.Broken
+                && creature.Behavior.State != CreatureState.Fleeing
                 && ErrandState(creature) is null
                 && (forcedAttack
                     || (ForcedState(creature) is null
@@ -1535,11 +1556,11 @@ internal sealed partial class CreatureModule : IProductModule
         // A searcher (#10876) is routed as a pursuer is, to where it last saw the player; routes are the player's space's.
         // A wall runner (#10975) runs its own surface paths.
         Creature[] pursuers = [.. about.Where(creature => creature.Awake && here is not null && creature.Space == here && !Crawls(creature)
-            && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking
+            && (creature.Behavior.State is CreatureState.Pursuing or CreatureState.Attacking or CreatureState.Fleeing
                 || (creature.Behavior.State == CreatureState.Searching && creature.LastSeen is not null))
             && (routableBeforeDecide.Contains(creature.Id)
                 || meleeWaiting.Contains(creature.Id)
-                || creature.ChosenAct is CreatureAct.StepBack or CreatureAct.Flank or CreatureAct.HoldRing))];
+                || creature.ChosenAct is CreatureAct.StepBack or CreatureAct.Flank or CreatureAct.HoldRing or CreatureAct.Flee))];
         foreach (Creature idle in about.Where(creature => !pursuers.Contains(creature)))
         {
             idle.Waypoint = null;
@@ -1561,7 +1582,7 @@ internal sealed partial class CreatureModule : IProductModule
             int playerPursuerCount = 0;
             for (int p = 0; p < pursuers.Length; p++)
             {
-                if (pursuers[p].Behavior.State != CreatureState.Searching
+                if (pursuers[p].Behavior.State is not (CreatureState.Searching or CreatureState.Fleeing)
                     && pursuers[p].Foe is null
                     && (pursuers[p].ChosenAct != CreatureAct.Display || ForcedState(pursuers[p]) is not null))
                 {
@@ -1570,6 +1591,19 @@ internal sealed partial class CreatureModule : IProductModule
             }
             foreach (Creature creature in pursuers)
             {
+                if (creature.ChosenAct == CreatureAct.Flee || creature.Behavior.State == CreatureState.Fleeing)
+                {
+                    meleeWaiting.Remove(creature.Id);
+                    stepMeleeTurns.Remove(creature.Id);
+                    Fighting?.ReleaseMeleeSlot(creature.Id);
+                    Vector2 threatPos = creature.Mind?.FleeFrom
+                        ?? (creature.Foe is Creature fleeFoe ? fleeFoe.Position : hunted);
+                    creature.Path = null;
+                    creature.RoutedFrom = creature.Position;
+                    creature.Waypoint = SteerFleeWaypoint(creature, threatPos);
+                    continue;
+                }
+
                 CreatureNavigation navigation = NavigationOf(creature);
                 if (published.Add(navigation)) Publish(navigation, playerFeet);
                 bool searching = creature.Behavior.State == CreatureState.Searching;

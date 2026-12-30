@@ -461,7 +461,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             getHarm: () => worldBuilt && actors.Started ? actors.Harm : null,
             getBarriers: () => worldBuilt && actors.Started ? worldBarriers.Current : null,
             nameOfActor: id => id == actors.Player ? "player" : actors.Ledger.OriginOf(id).Name,
-            playerId: actors.Player);
+            playerId: actors.Player,
+            yields: actors.Yields);
         PlayerStrike playerStrike = new(player, terrain.Recipe.Contract.Seed, actors, creatures)
         {
             GatherExtraTargets = blast.GatherPlacedChargeTargets,

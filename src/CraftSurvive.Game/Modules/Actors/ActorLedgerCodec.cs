@@ -96,6 +96,7 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
                 if (Off(mind.LooksInSeconds)) Refuse("a mind look timer off the clock");
                 if (Off(mind.QuarryLooksInSeconds)) Refuse("a quarry look timer off the clock");
                 if (mind.SeesSeconds.Length > MindSave.MaxSeesCount || mind.SeesSeconds.Any(t => !(double.IsFinite(t) && t >= 0))) Refuse("an invalid mind reaction queue");
+                if (mind.Courage is CourageSave courage) ValidateCourage(courage, Refuse, Off);
             }
         }
 
@@ -106,6 +107,46 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
             if (herd.Began < 0 || herd.Born < (ulong)herd.Began || Off(herd.Since) || Off(herd.LastBorn)) Refuse("a herd that never was");
             if (herd.Members.Any(number => number >= herd.Born) || herd.Members.Distinct().Count() != herd.Members.Count) Refuse("a herd of animals that were never born");
         }
+    }
+
+    private static void ValidateCourage(CourageSave courage, Action<string> refuse, Func<double?, bool> off)
+    {
+        if (courage.Heart > CourageSave.MaxHeartValue) refuse("an unknown courage heart state");
+        if (off(courage.ForSeconds) || off(courage.SafeSeconds) || off(courage.LookInSeconds)) refuse("a courage timer off the clock");
+        if (courage.Sum is float sum && !float.IsFinite(sum)) refuse("a non-finite courage sum");
+        if (courage.Broke < 0) refuse("a negative courage break count");
+        if (courage.FightsOn && courage.Heart != CourageSave.HeartSteady) refuse("a cornered fighter whose heart is not steady");
+        if (courage.Seen is null || courage.Seen.Length != CourageSave.LossKindCount || courage.Seen.Any(static count => count < 0))
+            refuse("an invalid courage loss count array");
+        if (courage.Coming is null || courage.Coming.Length > CourageSave.MaxComingCount
+            || courage.Coming.Any(static item => item.Loss > CourageSave.MaxLossValue || !(double.IsFinite(item.InSeconds) && item.InSeconds >= 0)))
+            refuse("an invalid courage pending loss queue");
+        if (courage.KnownLostActors is ulong[] knownLost)
+        {
+            if (knownLost.Length > CourageSave.MaxKnownLostCount || knownLost.Any(static id => id == 0UL) || knownLost.Distinct().Count() != knownLost.Length)
+                refuse("an invalid courage known-lost packmate list");
+        }
+        if (courage.PendingLostActors is SavedPendingPackLoss[] pendingLost)
+        {
+            if (pendingLost.Length > CourageSave.MaxPendingLostCount
+                || pendingLost.Any(static p => p.ActorId == 0UL || !(double.IsFinite(p.InSeconds) && p.InSeconds >= 0))
+                || pendingLost.Select(static p => p.ActorId).Distinct().Count() != pendingLost.Length)
+                refuse("an invalid courage pending-lost packmate list");
+        }
+        if (courage.FearCauses is SavedFearCause[] fears)
+        {
+            if (fears.Length > CourageSave.MaxFearCauseCount) refuse("too many saved courage fear causes");
+            foreach (SavedFearCause fear in fears)
+            {
+                if (string.IsNullOrWhiteSpace(fear.Toward) || string.IsNullOrWhiteSpace(fear.What)) refuse("a blank courage fear cause");
+                if (off(fear.SinceSeconds)) refuse("a courage fear timestamp off the clock");
+                if (!(double.IsFinite(fear.Fear) && fear.Fear > 0d)) refuse("a non-positive courage fear value");
+                if (!(double.IsFinite(fear.FadesSeconds) && fear.FadesSeconds > 0d)) refuse("a non-positive courage fear fade duration");
+            }
+        }
+        if (courage.FleeFromX.HasValue != courage.FleeFromZ.HasValue) refuse("a half-populated courage flee origin");
+        if ((courage.FleeFromX is float fx && !float.IsFinite(fx)) || (courage.FleeFromZ is float fz && !float.IsFinite(fz)))
+            refuse("a non-finite courage flee origin");
     }
 
     private static void Write(IBufferWriter<byte> into, LedgerState<ActorChanges, string> state)
@@ -282,6 +323,8 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         if (mind.QuarryChosen is string quarryChosen) WriteText(into, quarryChosen);
         WriteDouble(into, mind.QuarryForSeconds);
         WriteTime(into, mind.QuarryLooksInSeconds);
+        WriteByte(into, mind.Courage is null ? (byte)0 : (byte)1);
+        if (mind.Courage is CourageSave courage) WriteCourage(into, courage);
     }
 
     private static MindSave ReadMind(ref PayloadReader reader)
@@ -297,7 +340,97 @@ internal sealed class ActorLedgerCodec(SaveIdentity identity) : IProductStateCod
         string? quarryChosen = reader.Bool() ? reader.Text() : null;
         double quarryForSeconds = reader.Double();
         double? quarryLooksIn = reader.Time();
-        return new MindSave(dice, chosen, forSeconds, looksIn, sees, quarryChosen, quarryForSeconds, quarryLooksIn);
+        CourageSave? courage = reader.Bool() ? ReadCourage(ref reader) : null;
+        return new MindSave(dice, chosen, forSeconds, looksIn, sees, quarryChosen, quarryForSeconds, quarryLooksIn, courage);
+    }
+
+    private static void WriteCourage(IBufferWriter<byte> into, CourageSave courage)
+    {
+        WriteByte(into, courage.Heart);
+        WriteDouble(into, courage.ForSeconds);
+        WriteByte(into, courage.Sum.HasValue ? (byte)1 : (byte)0);
+        if (courage.Sum is float sum) WriteSingle(into, sum);
+        WriteInt32(into, courage.Broke);
+        WriteByte(into, courage.FightsOn ? (byte)1 : (byte)0);
+        WriteDouble(into, courage.SafeSeconds);
+        WriteInt32(into, courage.Seen.Length);
+        for (int i = 0; i < courage.Seen.Length; i++) WriteInt32(into, courage.Seen[i]);
+        WriteInt32(into, courage.Coming.Length);
+        for (int i = 0; i < courage.Coming.Length; i++)
+        {
+            WriteByte(into, courage.Coming[i].Loss);
+            WriteDouble(into, courage.Coming[i].InSeconds);
+        }
+        WriteDouble(into, courage.LookInSeconds);
+        ulong[] known = courage.KnownLostActors ?? [];
+        WriteInt32(into, known.Length);
+        for (int i = 0; i < known.Length; i++) WriteUInt64(into, known[i]);
+        SavedPendingPackLoss[] pending = courage.PendingLostActors ?? [];
+        WriteInt32(into, pending.Length);
+        for (int i = 0; i < pending.Length; i++)
+        {
+            WriteUInt64(into, pending[i].ActorId);
+            WriteDouble(into, pending[i].InSeconds);
+        }
+        SavedFearCause[] fears = courage.FearCauses ?? [];
+        WriteInt32(into, fears.Length);
+        for (int i = 0; i < fears.Length; i++)
+        {
+            WriteText(into, fears[i].Toward);
+            WriteText(into, fears[i].What);
+            WriteDouble(into, fears[i].SinceSeconds);
+            WriteDouble(into, fears[i].Fear);
+            WriteDouble(into, fears[i].FadesSeconds);
+        }
+        WriteByte(into, courage.FleeFromX.HasValue && courage.FleeFromZ.HasValue ? (byte)1 : (byte)0);
+        if (courage.FleeFromX is float fx && courage.FleeFromZ is float fz)
+        {
+            WriteSingle(into, fx);
+            WriteSingle(into, fz);
+        }
+    }
+
+    private static CourageSave ReadCourage(ref PayloadReader reader)
+    {
+        byte heart = reader.Byte();
+        if (heart > CourageSave.MaxHeartValue) throw new InvalidOperationException($"{Key.Key} holds an unknown courage heart ({heart}).");
+        double forSeconds = reader.Double();
+        float? sum = reader.Bool() ? reader.Single() : null;
+        int broke = reader.Int32();
+        bool fightsOn = reader.Bool();
+        double safeSeconds = reader.Double();
+        int seenCount = reader.Count();
+        if (seenCount != CourageSave.LossKindCount) throw new InvalidOperationException($"{Key.Key} holds unexpected courage loss count ({seenCount}).");
+        int[] seen = new int[seenCount];
+        for (int i = 0; i < seenCount; i++) seen[i] = reader.Int32();
+        int comingCount = reader.Count();
+        if (comingCount > CourageSave.MaxComingCount) throw new InvalidOperationException($"{Key.Key} holds too many pending courage losses ({comingCount}).");
+        SavedLossToCome[] coming = comingCount == 0 ? [] : new SavedLossToCome[comingCount];
+        for (int i = 0; i < comingCount; i++) coming[i] = new SavedLossToCome(reader.Byte(), reader.Double());
+        double lookInSeconds = reader.Double();
+        int knownCount = reader.Count();
+        if (knownCount > CourageSave.MaxKnownLostCount) throw new InvalidOperationException($"{Key.Key} holds too many known-lost packmates ({knownCount}).");
+        ulong[]? known = knownCount == 0 ? null : new ulong[knownCount];
+        if (known is not null)
+            for (int i = 0; i < knownCount; i++) known[i] = reader.UInt64();
+        int pendingCount = reader.Count();
+        if (pendingCount > CourageSave.MaxPendingLostCount) throw new InvalidOperationException($"{Key.Key} holds too many pending-lost packmates ({pendingCount}).");
+        SavedPendingPackLoss[]? pending = pendingCount == 0 ? null : new SavedPendingPackLoss[pendingCount];
+        if (pending is not null)
+            for (int i = 0; i < pendingCount; i++) pending[i] = new SavedPendingPackLoss(reader.UInt64(), reader.Double());
+        int fearCount = reader.Count();
+        if (fearCount > CourageSave.MaxFearCauseCount) throw new InvalidOperationException($"{Key.Key} holds too many courage fear causes ({fearCount}).");
+        SavedFearCause[]? fears = fearCount == 0 ? null : new SavedFearCause[fearCount];
+        if (fears is not null)
+            for (int i = 0; i < fearCount; i++)
+                fears[i] = new SavedFearCause(reader.Text(), reader.Text(), reader.Double(), reader.Double(), reader.Double());
+        float? fleeX = null, fleeZ = null;
+        if (reader.Bool())
+        {
+            fleeX = reader.Single();
+            fleeZ = reader.Single();
+        }
+        return new CourageSave(heart, forSeconds, sum, broke, fightsOn, safeSeconds, seen, coming, lookInSeconds, known, pending, fears, fleeX, fleeZ);
     }
 
     private static void WriteInt32(IBufferWriter<byte> into, int value)

@@ -104,7 +104,31 @@ ActorOrigin guide = ActorOrigin.Named("port-lee-reckoner-chief");
 LedgerEntry<ActorChanges, string> Entry(ulong id, ActorOrigin origin) => new(new ActorId(id), origin);
 LedgerState<ActorChanges, string> actors = new(3,
 [
-    Entry(4, ActorOrigin.Born("mammoth@3,-7#1", 9)) with { Kept = new ActorChanges(21, Mind: new MindSave(0xA1B2C3D4u, "flee", 1.25d, 0.15d, [0.08d])), WorkedOut = 5400.25 },
+    Entry(4, ActorOrigin.Born("mammoth@3,-7#1", 9)) with
+    {
+        Kept = new ActorChanges(21, Mind: new MindSave(
+            0xA1B2C3D4u,
+            "flee",
+            1.25d,
+            0.15d,
+            [0.08d],
+            Courage: new CourageSave(
+                Heart: 2,
+                ForSeconds: 1.75d,
+                Sum: 36.5f,
+                Broke: 1,
+                FightsOn: false,
+                SafeSeconds: 3.25d,
+                Seen: [2, 1, 0],
+                Coming: [new SavedLossToCome(0, 0.22d), new SavedLossToCome(1, 0.41d)],
+                LookInSeconds: 0.35d,
+                KnownLostActors: [101UL, 102UL],
+                PendingLostActors: [new SavedPendingPackLoss(103UL, 0.22d), new SavedPendingPackLoss(104UL, 0.41d)],
+                FearCauses: [new SavedFearCause("any", "struck by defending mammoth", 5400.25d, 18.0d, 22.0d)],
+                FleeFromX: -810.5f,
+                FleeFromZ: 4092.25f))),
+        WorkedOut = 5400.25,
+    },
     Entry(5, ActorOrigin.Born("mammoth@3,-7#1", 2)) with { Fate = Fate.Dead, FateSince = 5400.5, Kept = new ActorChanges(0),
         Where = Whereabouts.At(new Spot("land", new Vector3(-812.5f, 63.75f, 4096), new Quaternion(0, 0.6f, 0, 0.8f))) },
     Entry(6, ActorOrigin.Born("brood-vessel@cave:12,0/ruin#3", 0)) with { Kept = new ActorChanges(null, new UsedUp(3, 5399.75)) },
@@ -1023,6 +1047,28 @@ NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(nul
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", 0.5d, -0.1d, [])) }] }, "a mind's next-look timer cannot be negative (#13246)");
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", 0.5d, 0.2d, [0.1d, 0.2d, 0.3d, 0.4d, 0.5d])) }] }, "a mind cannot store more pending sees timers than allowed (#13246)");
 NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "pursue", 0.5d, 0.2d, [], "hunt player", -1d, null)) }] }, "a quarry commitment duration cannot be negative (#13246)");
+CourageSave validCourage = new(1, 0.8d, 52f, 0, false, 0d, [1, 0, 0], [], 0.25d, [11UL], [], [new SavedFearCause("any", "startled", 100d, 10d, 20d)], 1f, 2f);
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Heart = 3 })) }] }, "a courage heart enum past Broken is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { ForSeconds = -0.1d })) }] }, "a courage negative ForSeconds is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { SafeSeconds = double.NaN })) }] }, "a courage non-finite SafeSeconds is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Sum = float.PositiveInfinity })) }] }, "a courage non-finite Sum is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Broke = -1 })) }] }, "a courage negative Broke count is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Heart = 2, FightsOn = true })) }] }, "a courage FightsOn with non-Steady heart is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Seen = [1, 0] })) }] }, "a courage Seen array of wrong length is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Seen = [-1, 0, 0] })) }] }, "a courage negative Seen count is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Coming = [new SavedLossToCome(3, 0.2d)] })) }] }, "a courage Coming loss past Leader is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { Coming = [new SavedLossToCome(0, -0.1d)] })) }] }, "a courage negative Coming delay is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { LookInSeconds = -0.2d })) }] }, "a courage negative LookInSeconds is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { KnownLostActors = [0UL] })) }] }, "a courage zero KnownLostActors id is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { KnownLostActors = [11UL, 11UL] })) }] }, "a courage duplicate KnownLostActors id is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { PendingLostActors = [new SavedPendingPackLoss(12UL, -0.1d)] })) }] }, "a courage negative PendingLostActors delay is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { PendingLostActors = [new SavedPendingPackLoss(12UL, 0.1d), new SavedPendingPackLoss(12UL, 0.2d)] })) }] }, "a courage duplicate PendingLostActors id is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { FearCauses = [new SavedFearCause("   ", "hurt", 50d, 10d, 20d)] })) }] }, "a courage blank FearCause Toward is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { FearCauses = [new SavedFearCause("any", "hurt", 50d, 0d, 20d)] })) }] }, "a courage non-positive FearCause Fear is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { FearCauses = [new SavedFearCause("any", "hurt", double.NaN, 10d, 20d)] })) }] }, "a courage non-finite FearCause SinceSeconds is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { FearCauses = [new SavedFearCause("any", "hurt", 50d, 10d, 0d)] })) }] }, "a courage non-positive FearCause FadesSeconds is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { FleeFromX = 5f, FleeFromZ = null })) }] }, "a courage half-populated FleeFrom is refused (#13266)");
+NoLedger(actors with { Entries = [everyone[0] with { Kept = new ActorChanges(null, Mind: new MindSave(1u, "flee", 0.5d, 0.2d, [], Courage: validCourage with { FleeFromX = float.NaN, FleeFromZ = 1f })) }] }, "a courage non-finite FleeFrom is refused (#13266)");
 NoLedger(actors with { Herds = [mammoths, mammoths] }, "a herd is saved once");
 NoLedger(actors with { Herds = [mammoths with { Since = double.NaN }] }, "a herd's loss counts from a time on the clock");
 NoLedger(actors with { Herds = [mammoths with { LastBorn = -1 }] }, "a herd's last birth has a time on the clock");

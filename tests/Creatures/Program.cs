@@ -63,6 +63,12 @@ Lazy<Grounds> hall = new(() => new Grounds()), pasture = new(() => new Grounds(P
         using Grounds saved = new(saves: true);
         MindRuns.CreatureMindDirtySaves(saved);
     }),
+    .. CourageRuns.All.Select(run => (run.Name, (Action)(() => run.Play(hall.Value)))),
+    ("C-live-save-reload", () =>
+    {
+        using Grounds saved = new(saves: true);
+        CourageRuns.LiveSaveReloadParity(saved);
+    }),
 ];
 if (args is ["cost"])
 {

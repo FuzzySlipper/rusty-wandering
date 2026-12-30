@@ -5,13 +5,13 @@ internal static class SoloRuns
 {
     /// <summary>
     /// Every hunting kind, with what its run always came to.
-    /// Updated for #13246 R13246-1 (Route resolves the current ChosenAct/state waypoint after DecideMinds,
-    /// eliminating the 1-tick stale waypoint step toward a teleported unseen player on Attacking->Searching and
-    /// gating Flanks/Rings to ChosenAct.Flank).
+    /// Updated for #13246 R13246-1 (post-DecideMinds waypoint resolution and Flank/Ring gating) and #13266
+    /// (living wildlife &amp; cave predators adopt RustyWorlds Courage; axe-beak and stalk-bill waver under heavy wounds
+    /// during the closing fight, while all 20 steadfast ruin/fixture/tender/fog kinds remain unchanged).
     /// </summary>
     internal static readonly (string Kind, string Always)[] All =
     [
-        ("axe-beak", "7037E785559922AA"),
+        ("axe-beak", "C54502DB6B390CE7"),
         ("drift-runner", "A6C55958FA3FBC05"),
         ("gaunt", "8396C6434884974B"),
         ("root-adder", "2C99967F638E933B"),
@@ -22,7 +22,7 @@ internal static class SoloRuns
         ("drowner", "C7D27C0C20921EB2"),
         ("hummock", "8C8D3C3929C66191"),
         ("ribbon-stalker", "82BE077E4A05FC4B"),
-        ("stalk-bill", "1818288C4B0F51CF"),
+        ("stalk-bill", "7738809EFB60BA83"),
         ("drop-sloth", "B9040A95696EDFF9"),
         ("draft-hound", "1E8447222819D8C3"),
         ("salt-monitor", "7C9FCF0BE096BD17"),

@@ -533,6 +533,96 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
     /// <summary>The kinds that hunt.</summary>
     internal IEnumerable<WildlifeKind> HunterKinds => Catalog.Kinds.Where(kind => kind.Pressed == PressedResponse.Hunt);
 
+    /// <summary>
+    /// Overworld near-miss wildlife defense (<c>wiki/wandering-years/combat-and-delving.md</c>, #13266):
+    /// when a living overworld predator closes on an awake grazing herd, raises herd alarm so prey scatters
+    /// safely and returns an adult defender within strike range to shake the predator's <see cref="Courage"/>
+    /// and drive it off without any grazer being killed.
+    /// </summary>
+    internal bool TryInterceptPredatorNearMiss(
+        Vector2 predatorPos,
+        float alarmMetres,
+        float strikeMetres,
+        out Vector3 defenderFeet,
+        out string defenderKindId,
+        out ActorId defenderWho)
+    {
+        defenderFeet = default;
+        defenderKindId = string.Empty;
+        defenderWho = default;
+        if (!started || !walking.Live || awake.Count == 0) return false;
+
+        const float DefenderReachFromPreyMetres = 10.0f;
+        const float PreyCloseStrikeMetres = 3.5f;
+
+        WildlifeHerd? bestHerd = null;
+        WildlifeMember? bestDefender = null;
+        float bestScore = float.PositiveInfinity;
+
+        foreach (WildlifeHerd herd in awake)
+        {
+            if (herd.Members.Count == 0) continue;
+            float nearestMemberDist = float.PositiveInfinity;
+            WildlifeMember? nearestAdult = null;
+            float nearestAdultDist = float.PositiveInfinity;
+            foreach (WildlifeMember member in herd.Members)
+            {
+                if (member.Under) continue;
+                float d = Vector2.Distance(member.Position, predatorPos);
+                if (d < nearestMemberDist) nearestMemberDist = d;
+                if (!member.Young && d < nearestAdultDist)
+                {
+                    nearestAdultDist = d;
+                    nearestAdult = member;
+                }
+            }
+
+            if (nearestMemberDist > alarmMetres) continue;
+
+            // Scare the herd away from the encroaching predator so cute grazers scatter cleanly.
+            Vector2 away = herd.Centre - predatorPos;
+            if (away.LengthSquared() > 1e-4f) herd.FleeHeading = Vector2.Normalize(away);
+            herd.AlarmOrigin = predatorPos;
+            if (herd.Alarm < Wariness.Warn) herd.Alarm = Wariness.Warn;
+            foreach (WildlifeMember member in herd.Members)
+            {
+                if (member.Hold is { Frozen: true } or { Stage: not null } || member.Under) continue;
+                if (member.Stage < Wariness.Warn) member.Enter(Wariness.Warn);
+            }
+
+            if (nearestAdult is null || !bodies.TryGetValue(nearestAdult, out _)) continue;
+            bool inStrikeRange = nearestAdultDist <= strikeMetres
+                || (nearestMemberDist <= PreyCloseStrikeMetres && nearestAdultDist <= DefenderReachFromPreyMetres);
+            if (!inStrikeRange) continue;
+
+            // Prefer standing / display-charging defenders (mammoth, ground-sloth, entelodont, etc.) over flighty grazers.
+            bool strongDefender = herd.Kind.Pressed is PressedResponse.Stand or PressedResponse.DisplayCharge;
+            float score = nearestAdultDist - (strongDefender ? 4.0f : 0f);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestHerd = herd;
+                bestDefender = nearestAdult;
+            }
+        }
+
+        if (bestHerd is null || bestDefender is null || !bodies.TryGetValue(bestDefender, out MemberBody? body))
+            return false;
+
+        // Turn the defender toward the predator as it strikes and drives it off.
+        Vector2 toPredator = predatorPos - bestDefender.Position;
+        if (toPredator.LengthSquared() > 1e-4f)
+            bestDefender.Yaw = WildlifeRules.Yaw(toPredator);
+        if (bestDefender.Hold is not ({ Frozen: true } or { Stage: not null }))
+            bestDefender.Enter(Wariness.Respond);
+
+        defenderFeet = new Vector3(bestDefender.Position.X, body.Feet, bestDefender.Position.Y);
+        defenderKindId = bestHerd.Kind.Id;
+        defenderWho = body.Who;
+        lastEvent = $"{bestHerd.Kind.Id} defended {bestHerd.Key} against predator";
+        return true;
+    }
+
     /// <summary>Whether <paramref name="kind"/> is an Ancient ruin remnant/construct or ruin fixture (#13246).</summary>
     internal bool IsRuinConstruct(WildlifeKind kind) =>
         started && (kind.Hunt is { Fixture: not null } or { Tends: true } || WildlifeSides.Of(Catalog, kind) == WildlifeSides.Ruin);

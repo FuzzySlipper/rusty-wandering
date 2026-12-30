@@ -16,6 +16,7 @@ internal enum CreatureAct
     HoldRing,
     StepBack,
     Pursue,
+    Flee,
 }
 
 /// <summary>One scored tactical choice on a creature's list (<c>docs/minds-in-code.md</c>, #13246).</summary>
@@ -62,7 +63,9 @@ internal readonly record struct CreatureMoment(
     int BackOffCount,
     QuarryBody Seen,
     string? ErrandReason = null,
-    string? DisplayReason = null)
+    string? DisplayReason = null,
+    Heart Heart = Heart.Steady,
+    bool SafeToRest = false)
 {
     /// <summary>Whether the creature has an active quarry it is awake enough to engage.</summary>
     internal bool Engaged => !Passive && QuarrySensed && (!Resting || InWakeRange);
@@ -76,14 +79,16 @@ internal readonly record struct CreatureMoment(
 }
 
 /// <summary>
-/// Per-kind tactical profile feeding <see cref="ChooserValues"/> and archetype traits for <see cref="CreatureMind"/> (#13246).
+/// Per-kind tactical profile feeding <see cref="ChooserValues"/>, archetype traits, and optional
+/// <see cref="CreatureCourageProfile"/> for <see cref="CreatureMind"/> (#13246, #13266).
 /// Derived purely from <see cref="WildlifeKind"/> content and settled ecology rules (<c>docs/minds.md</c>).
 /// </summary>
 internal sealed record CreatureMindProfile(
     ChooserValues Values,
     ChooserValues QuarryValues,
     bool Agile,
-    bool IsConstruct)
+    bool IsConstruct,
+    CreatureCourageProfile? Courage = null)
 {
     private const float PeriodicLookSeconds = 0.33f;
     private const float CommitmentClearly = 1.25f;
@@ -153,11 +158,13 @@ internal sealed record CreatureMindProfile(
             : HeavyAnswersSeconds;
         float nearly = hunt.Pack is not null ? PackNearly : CombatNearly;
 
+        CreatureCourageProfile? courage = CreatureCourageProfile.For(kind, isRuinConstruct);
         return new CreatureMindProfile(
             new ChooserValues { Nearly = nearly, Clearly = CommitmentClearly, Every = PeriodicLookSeconds, Answers = answers },
             SharedQuarryValues,
             Agile: agile,
-            IsConstruct: isRuinConstruct);
+            IsConstruct: isRuinConstruct,
+            Courage: courage);
     }
 }
 
@@ -174,17 +181,20 @@ internal static class CreatureChoices
     internal const string HoldRingName = "hold ring";
     internal const string StepBackName = "step back";
     internal const string PursueName = "pursue";
+    internal const string FleeName = "flee";
 
     private const float RestWorth = 50f;
     private const float IdleWorth = 50f;
     private const float SearchWorth = 55f;
     private const float TendWorth = 90f;
     private const float DisplayWorth = 95f;
+    private const float FleeWorth = 110f;
     private const float StrikeBaseWorth = 75f;
     private const float StrikeOpenBonus = 25f;
     private const float StrikeAwayBonus = 20f;
     private const float StrikeGuardedPenalty = -12f;
     private const float StrikeWindupPenalty = -10f;
+    private const float StrikeWaveringPenalty = -18f;
     private const float PackFlankWorth = 68f;
     private const float RingFlankWorth = 64f;
     private const float GuardRoundWorth = 62f;
@@ -194,20 +204,27 @@ internal static class CreatureChoices
     private const float StepBackCooldownBonus = 16f;
     private const float StepBackRepeatPenalty = -14f;
     private const float StepBackRangeFactor = 1.6f;
+    private const float WaveringStepBackBaseWorth = 48f;
+    private const float WaveringStepBackCooldownBonus = 18f;
+    private const float WaveringStepBackWindupBonus = 14f;
+    private const float WaveringKeepOffFactor = 1.05f;
     private const int MaxBackOffsBeforeCommit = 2;
     private const float PursueBaseWorth = 52f;
     private const float PursueInReachAdjust = -10f;
     private const float PursueOutOfReachBonus = 8f;
     private const float PursueRetreatingBonus = 5f;
+    private const float PursueWaveringPenalty = -10f;
 
     private const float FlankAtLeastSeconds = 0.55f;
     private const float HoldRingAtLeastSeconds = 0.30f;
     private const float StepBackAtLeastSeconds = 0.45f;
+    private const float FleeAtLeastSeconds = 0.45f;
 
     private static readonly Worth PassiveRoom = Worth.Cannot("passive room");
     private static readonly Worth OnErrand = Worth.Cannot("on an errand");
     private static readonly Worth RootedFixture = Worth.Cannot("rooted fixture");
     private static readonly Worth BusyAct = Worth.Cannot("busy");
+    private static readonly Worth HeartBroken = Worth.Cannot("heart is broken");
 
     /// <summary>Shared immutable choice list evaluated by every hunting creature's <see cref="Chooser{T}"/>.</summary>
     internal static readonly IReadOnlyList<CreatureChoice> All =
@@ -216,6 +233,8 @@ internal static class CreatureChoices
             !m.Rests ? Worth.Cannot("its kind does not rest")
             : m.Passive ? PassiveRoom
             : m.HasErrand ? OnErrand
+            : m.Heart == Heart.Broken
+                ? m.SafeToRest ? Worth.Of(RestWorth, "heart is broken; catching breath in safety") : Worth.Cannot("still fleeing danger")
             : m.Engaged ? Worth.Cannot("senses a quarry")
             : m.SearchingActive ? Worth.Cannot("still searching")
             : Worth.Of(RestWorth, "nothing to hunt; lies at rest"),
@@ -225,6 +244,8 @@ internal static class CreatureChoices
             m.Rests && !m.Passive && !m.IsRooted ? Worth.Cannot("its kind lies at rest")
             : !m.Passive && m.HasErrand ? OnErrand
             : !m.Passive && m.IsRooted && m.FixtureActive ? Worth.Cannot("fixture hazard active")
+            : !m.Passive && !m.IsRooted && m.Heart == Heart.Broken
+                ? m.SafeToRest ? Worth.Of(IdleWorth, "heart is broken; keeping clear in safety") : Worth.Cannot("still fleeing danger")
             : !m.Passive && !m.IsRooted && m.Engaged ? Worth.Cannot("senses a quarry")
             : !m.Passive && !m.IsRooted && m.SearchingActive ? Worth.Cannot("still searching")
             : Worth.Of(IdleWorth, m.Passive ? "passive room" : m.IsRooted ? "fixture at rest" : "nothing to hunt"),
@@ -234,6 +255,7 @@ internal static class CreatureChoices
             m.Passive ? PassiveRoom
             : m.IsRooted ? RootedFixture
             : m.HasErrand ? OnErrand
+            : m.Heart == Heart.Broken ? HeartBroken
             : m.QuarrySensed ? Worth.Cannot("knows where the quarry is")
             : m.Resting ? Worth.Cannot("resting undisturbed")
             : !m.SearchingActive ? Worth.Cannot("no search trail")
@@ -246,10 +268,19 @@ internal static class CreatureChoices
                 : Worth.Of(TendWorth, m.ErrandReason ?? "fixture hazard active"),
             CreatureAct.Tend),
 
+        new(FleeName, static (in CreatureMoment m) =>
+            m.Passive ? PassiveRoom
+            : m.IsRooted ? RootedFixture
+            : m.Heart != Heart.Broken ? Worth.Cannot("heart is not broken")
+            : m.SafeToRest ? Worth.Cannot("reached safety")
+            : Worth.Of(FleeWorth, "heart is broken; flees"),
+            CreatureAct.Flee) { AtLeast = FleeAtLeastSeconds },
+
         new(DisplayName, static (in CreatureMoment m) =>
             m.WhyNotEngaged is string notEngaged ? Worth.Cannot(notEngaged)
             : m.IsRooted ? RootedFixture
             : m.HasErrand ? OnErrand
+            : m.Heart == Heart.Broken ? HeartBroken
             : m.Staggered ? Worth.Cannot("staggered")
             : m.Biting ? Worth.Cannot("mid-bite")
             : m.OffFloor ? Worth.Cannot("hanging or falling")
@@ -264,6 +295,7 @@ internal static class CreatureChoices
             : m.IsRooted ? RootedFixture
             : m.IsTender ? Worth.Cannot("tenders do not strike")
             : m.HasErrand ? OnErrand
+            : m.Heart == Heart.Broken ? HeartBroken
             : m.Staggered ? Worth.Cannot("staggered")
             : m.DisplayActive ? Worth.Cannot("showing its display")
             : m.OffFloor ? Worth.Cannot("hanging or falling")
@@ -277,13 +309,15 @@ internal static class CreatureChoices
                 .And(m.Seen.Arm == QuarryArm.Open ? StrikeOpenBonus : 0f, "quarry is open")
                 .And(m.Seen.TurnedAway ? StrikeAwayBonus : 0f, "quarry is turned away")
                 .And(m.Seen.Guarding ? StrikeGuardedPenalty : 0f, "quarry holds a guard")
-                .And(m.Seen.Arm == QuarryArm.WindingUp ? StrikeWindupPenalty : 0f, "quarry is winding up"),
+                .And(m.Seen.Arm == QuarryArm.WindingUp ? StrikeWindupPenalty : 0f, "quarry is winding up")
+                .And(m.Heart == Heart.Wavering ? StrikeWaveringPenalty : 0f, "heart is wavering"),
             CreatureAct.Strike),
 
         new(FlankName, static (in CreatureMoment m) =>
             m.WhyNotEngaged is string notEngaged ? Worth.Cannot(notEngaged)
             : m.IsRooted || m.IsTender || m.IsFogFoe ? Worth.Cannot("does not flank")
             : m.HasErrand ? OnErrand
+            : m.Heart == Heart.Broken ? HeartBroken
             : m.DisplayActive || m.Biting || m.Staggered || m.OffFloor ? BusyAct
             : m.MeleeWaiting ? Worth.Cannot("waiting outside the melee circle")
             : m.HasPackFlank
@@ -300,6 +334,7 @@ internal static class CreatureChoices
         new(HoldRingName, static (in CreatureMoment m) =>
             m.WhyNotEngaged is string notEngaged ? Worth.Cannot(notEngaged)
             : m.IsRooted || m.IsTender || m.HasErrand ? Worth.Cannot("not in melee circle")
+            : m.Heart == Heart.Broken ? HeartBroken
             : !m.MeleeWaiting && m.HasPressureTurn ? Worth.Cannot("has the turn")
             : Worth.Of(HoldRingWorth, m.MeleeWaiting ? "waits outside the melee circle" : "waits for its turn to strike"),
             CreatureAct.HoldRing) { AtLeast = HoldRingAtLeastSeconds },
@@ -307,9 +342,15 @@ internal static class CreatureChoices
         new(StepBackName, static (in CreatureMoment m) =>
             m.WhyNotEngaged is string notEngaged ? Worth.Cannot(notEngaged)
             : m.IsRooted || m.IsTender || m.IsFogFoe || m.HasErrand ? Worth.Cannot("does not dart back")
-            : !m.Agile ? Worth.Cannot("too heavy to dart back")
+            : m.Heart == Heart.Broken ? HeartBroken
             : m.IsConstruct ? Worth.Cannot("ruin remnant never yields ground")
             : m.DisplayActive || m.Biting || m.Staggered || m.OffFloor ? BusyAct
+            : m.Heart == Heart.Wavering && m.CanBeHit && m.Distance <= m.Reach * WaveringKeepOffFactor
+                && (!m.CooledDown || m.Seen.Arm == QuarryArm.WindingUp)
+                ? Worth.Of(WaveringStepBackBaseWorth, "heart is wavering; keeps distance")
+                    .And(!m.CooledDown ? WaveringStepBackCooldownBonus : 0f, "own bite is cooling down")
+                    .And(m.Seen.Arm == QuarryArm.WindingUp ? WaveringStepBackWindupBonus : 0f, "quarry winds up a blow")
+            : !m.Agile ? Worth.Cannot("too heavy to dart back")
             : m.Seen.Arm != QuarryArm.WindingUp ? Worth.Cannot("quarry is not winding up")
             : m.Distance > m.Reach * StepBackRangeFactor ? Worth.Cannot("already out of harm's way")
             : m.BackOffCount >= MaxBackOffsBeforeCommit ? Worth.Cannot("was already baited back; presses in")
@@ -322,9 +363,11 @@ internal static class CreatureChoices
             m.WhyNotEngaged is string notEngaged ? Worth.Cannot(notEngaged)
             : m.IsRooted ? RootedFixture
             : m.HasErrand ? OnErrand
+            : m.Heart == Heart.Broken ? HeartBroken
             : Worth.Of(PursueBaseWorth, "closes on the quarry")
                 .And(m.InReach ? PursueInReachAdjust : PursueOutOfReachBonus, m.InReach ? "already within reach" : "out of reach")
-                .And(m.Seen.Feet == QuarryFeet.Retreating ? PursueRetreatingBonus : 0f, "quarry is retreating"),
+                .And(m.Seen.Feet == QuarryFeet.Retreating ? PursueRetreatingBonus : 0f, "quarry is retreating")
+                .And(m.Heart == Heart.Wavering ? PursueWaveringPenalty : 0f, "heart is wavering"),
             CreatureAct.Pursue),
     ];
 }

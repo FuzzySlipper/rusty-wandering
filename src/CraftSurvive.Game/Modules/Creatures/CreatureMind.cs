@@ -15,15 +15,17 @@ internal readonly record struct CreatureWishContext(
     string? ErrandWhy);
 
 /// <summary>
-/// Reactive mind for one hunting creature (#13246): owns its saved per-actor <see cref="Dice"/>, its tactical
+/// Reactive mind for one hunting creature (#13246, #13266): owns its saved per-actor <see cref="Dice"/>, its tactical
 /// <see cref="Chooser{T}"/> wrapped in <see cref="ChoosingMind{T}"/> (attached to the actor as <see cref="IMind"/>),
-/// its reaction-delayed <see cref="CreatureSight"/>, and (for cave-vs-ruin combatants) its quarry <see cref="Chooser{T}"/>.
+/// its reaction-delayed <see cref="CreatureSight"/>, its optional living <see cref="Courage"/> heart, and
+/// (for cave-vs-ruin combatants) its quarry <see cref="Chooser{T}"/>.
 /// </summary>
 internal sealed class CreatureMind : IMindPersistence
 {
     private const uint DefaultNonZeroSeed = 1u;
     private const ulong FnvOffsetBasis = 14695981039346656037UL;
     private const ulong FnvPrime = 1099511628211UL;
+    private const double NowEpsilonSeconds = 1e-6d;
 
     private readonly uint initialDiceSeed;
     private readonly Dice dice;
@@ -31,19 +33,45 @@ internal sealed class CreatureMind : IMindPersistence
     private readonly Chooser<CreatureMoment> chooser;
     private readonly ChoosingMind<CreatureMoment> choosingMind;
     private readonly Chooser<QuarryMoment>? quarryChooser;
+    private readonly Courage? courage;
     private readonly CreatureSight sight = new();
+    private readonly HashSet<ulong> knownLost = [];
+    private readonly List<SavedPendingPackLoss> pendingLost = [];
 
     private readonly record struct MindPersistenceMark(
         bool HasSavedState,
         uint DiceState,
         string? ChosenName,
         int SeesCount,
-        string? QuarryChosenName);
+        string? QuarryChosenName,
+        Heart Heart,
+        int Broke,
+        bool FightsOn,
+        int SeenFell,
+        int SeenRan,
+        int SeenLeader,
+        int ComingCount,
+        int KnownLostCount,
+        int PendingLostCount,
+        int FearCount,
+        int ForQuarterSeconds,
+        int SafeHalfSeconds);
 
+    private CreatureFeelings? feelings;
+    private Func<string>? getHolderName;
+    private Func<double>? getClockSeconds;
+    private SavedFearCause[]? pendingRestoredFears;
+    private double heartLookInSeconds;
+    private double fleeBlockedSeconds;
+    private Vector2? lastFleeCheckPos;
+    private float lastFleeCheckThreatDist;
+    private Vector2? fleeFrom;
+    private bool recordedFinalFlightFear;
     private CreatureMoment currentMoment;
     private CreatureWishContext currentWishContext;
     private bool hasPrevFlags;
-    private bool prevEngaged, prevInReach, prevCanStrike, prevDisplayActive, prevThreatened, prevBiting, prevSearching, prevHasErrand, prevMeleeWaiting, prevHasPressureTurn, prevStaggered, prevFixtureActive, prevResting;
+    private bool prevEngaged, prevInReach, prevCanStrike, prevDisplayActive, prevThreatened, prevBiting, prevSearching, prevHasErrand, prevMeleeWaiting, prevHasPressureTurn, prevStaggered, prevFixtureActive, prevResting, prevSafeToRest;
+    private Heart prevHeart;
     private int backOffCount;
     private MindPersistenceMark lastRecordedMark;
 
@@ -55,6 +83,7 @@ internal sealed class CreatureMind : IMindPersistence
         chooser = new Chooser<CreatureMoment>(CreatureChoices.All, profile.Values, dice);
         choosingMind = new ChoosingMind<CreatureMoment>(chooser, _ => currentMoment, BuildWish);
         quarryChooser = takesSides ? new Chooser<QuarryMoment>(QuarryChoices.All, profile.QuarryValues, dice) : null;
+        courage = profile.Courage is CreatureCourageProfile cp ? new Courage(cp.Values) : null;
         lastRecordedMark = CurrentPersistenceMark();
     }
 
@@ -90,9 +119,164 @@ internal sealed class CreatureMind : IMindPersistence
 
     internal Chooser<QuarryMoment>? QuarryChooser => quarryChooser;
 
+    /// <summary>Optional <see cref="RustyWorlds.Actors.Courage"/> heart; <see langword="null"/> for steadfast constructs, fixtures, tenders, and fog horrors (#13266).</summary>
+    internal Courage? Courage => courage;
+
+    /// <summary>Whether this creature has a living <see cref="RustyWorlds.Actors.Courage"/> heart that can waver and break (#13266).</summary>
+    internal bool HasCourage => courage is not null;
+
+    /// <summary>Current heart standing; steadfast kinds always report <see cref="Heart.Steady"/>.</summary>
+    internal Heart Heart => courage?.Is ?? Heart.Steady;
+
+    /// <summary>Whether this creature was cornered and called <see cref="Courage.Stands"/>.</summary>
+    internal bool FightsOn => courage?.FightsOn ?? false;
+
+    /// <summary>Optional world-planar origin this creature is fleeing away from (quarry or herd defender, #13266).</summary>
+    internal Vector2? FleeFrom
+    {
+        get => fleeFrom;
+        set => fleeFrom = value;
+    }
+
+    internal bool RecordedFinalFlightFear
+    {
+        get => recordedFinalFlightFear;
+        set => recordedFinalFlightFear = value;
+    }
+
     internal CreatureSight Sight => sight;
 
     internal int BackOffCount => backOffCount;
+
+    /// <summary>Binds live <see cref="CreatureFeelings"/> lookup for persistence and fear evaluation (#13266).</summary>
+    internal void BindFeelings(CreatureFeelings liveFeelings, Func<string> holderName, Func<double> clockSeconds)
+    {
+        feelings = liveFeelings ?? throw new ArgumentNullException(nameof(liveFeelings));
+        getHolderName = holderName ?? throw new ArgumentNullException(nameof(holderName));
+        getClockSeconds = clockSeconds ?? throw new ArgumentNullException(nameof(clockSeconds));
+        if (pendingRestoredFears is { Length: > 0 } restored)
+        {
+            feelings.RestoreCauses(getHolderName(), restored, getClockSeconds());
+            pendingRestoredFears = null;
+        }
+    }
+
+    /// <summary>Whether this creature already knows packmate <paramref name="mate"/> is lost.</summary>
+    internal bool KnowsLost(ActorId mate) => knownLost.Contains(mate.Value);
+
+    /// <summary>Whether this creature already knows or is currently reacting to packmate <paramref name="mate"/>'s loss.</summary>
+    internal bool KnowsOrSeesLost(ActorId mate)
+    {
+        if (knownLost.Contains(mate.Value)) return true;
+        for (int i = 0; i < pendingLost.Count; i++)
+            if (pendingLost[i].ActorId == mate.Value) return true;
+        return false;
+    }
+
+    /// <summary>Records a sight-gated packmate fall/flight on <see cref="Courage"/> with individual reaction delay (#13266).</summary>
+    internal bool SeePackLoss(ActorId mate, Loss loss, bool wasLeader, float delaySeconds)
+    {
+        if (courage is null || KnowsOrSeesLost(mate)) return false;
+        float clampedDelay = MathF.Max(0f, delaySeconds);
+        courage.Sees(loss, clampedDelay);
+        if (wasLeader) courage.Sees(Loss.Leader, clampedDelay);
+        if (clampedDelay <= NowEpsilonSeconds)
+        {
+            if (knownLost.Count < CourageSave.MaxKnownLostCount) knownLost.Add(mate.Value);
+            heartLookInSeconds = 0d;
+        }
+        else if (pendingLost.Count < CourageSave.MaxPendingLostCount)
+        {
+            pendingLost.Add(new SavedPendingPackLoss(mate.Value, clampedDelay));
+        }
+
+        return true;
+    }
+
+    /// <summary>Clears a packmate that fled and rallied back into sight so it counts as a friend again (#13266).</summary>
+    internal void ClearLostKnown(ActorId mate)
+    {
+        knownLost.Remove(mate.Value);
+        for (int i = pendingLost.Count - 1; i >= 0; i--)
+        {
+            if (pendingLost[i].ActorId == mate.Value) pendingLost.RemoveAt(i);
+        }
+    }
+
+    /// <summary>Forces an immediate <see cref="Courage.Look"/> on the next mind step (e.g. when wounded or shaken).</summary>
+    internal void ForceHeartLook() => heartLookInSeconds = 0d;
+
+    /// <summary>
+    /// Advances <see cref="Courage"/> and pending pack-loss timers by <paramref name="seconds"/>.
+    /// Returns <see langword="true"/> when a heart look is due now.
+    /// </summary>
+    internal bool StepCourage(float seconds, bool isSafe)
+    {
+        if (courage is null) return false;
+        float dt = MathF.Max(0f, seconds);
+        heartLookInSeconds = Math.Max(0d, heartLookInSeconds - dt);
+        for (int i = pendingLost.Count - 1; i >= 0; i--)
+        {
+            double left = pendingLost[i].InSeconds - dt;
+            if (left > NowEpsilonSeconds)
+            {
+                pendingLost[i] = pendingLost[i] with { InSeconds = left };
+                continue;
+            }
+
+            if (knownLost.Count < CourageSave.MaxKnownLostCount) knownLost.Add(pendingLost[i].ActorId);
+            pendingLost.RemoveAt(i);
+        }
+
+        bool news = courage.Step(dt, isSafe);
+        return news || heartLookInSeconds <= NowEpsilonSeconds;
+    }
+
+    /// <summary>Evaluates <see cref="Courage.Look"/> with <paramref name="sum"/> and schedules the next periodic look.</summary>
+    internal bool LookHeart(in Worth sum)
+    {
+        if (courage is null || profile.Courage is null) return false;
+        heartLookInSeconds = profile.Courage.LookEverySeconds;
+        bool changed = courage.Look(in sum);
+        if (changed) chooser.Happens();
+        return changed;
+    }
+
+    /// <summary>Cornered broken beast has nowhere to flee: calls <see cref="Courage.Stands"/> and fights on without wavering again (#13266).</summary>
+    internal bool StandCornered()
+    {
+        if (courage is null || courage.FightsOn) return false;
+        courage.Stands();
+        fleeFrom = null;
+        ResetFleeProgress();
+        chooser.Ends();
+        return true;
+    }
+
+    /// <summary>Tracks blocked flee progress so a broken beast pinned against an obstacle stands and fights instead of freezing (#13266).</summary>
+    internal double TrackFleeProgress(Vector2 pos, float threatDistance, float seconds, float progressMetres)
+    {
+        if (lastFleeCheckPos is Vector2 prev)
+        {
+            float moved = Vector2.Distance(pos, prev);
+            float opened = threatDistance - lastFleeCheckThreatDist;
+            if (moved < progressMetres && opened < progressMetres)
+                fleeBlockedSeconds += Math.Max(0f, seconds);
+            else
+                fleeBlockedSeconds = Math.Max(0d, fleeBlockedSeconds - (seconds * 0.5d));
+        }
+
+        lastFleeCheckPos = pos;
+        lastFleeCheckThreatDist = threatDistance;
+        return fleeBlockedSeconds;
+    }
+
+    internal void ResetFleeProgress()
+    {
+        fleeBlockedSeconds = 0d;
+        lastFleeCheckPos = null;
+        lastFleeCheckThreatDist = 0f;
+    }
 
     /// <summary>Currently chosen tactical act (falls back to <see cref="CreatureAct.Idle"/> before first look).</summary>
     internal CreatureAct ChosenAct => chooser.Chosen is CreatureChoice choice ? choice.Act : CreatureAct.Idle;
@@ -121,12 +305,47 @@ internal sealed class CreatureMind : IMindPersistence
         int seesCount = chooser.State.Sees.Count;
         string? chosenName = chooser.Chosen?.Name;
         string? quarryName = quarryChooser?.Chosen?.Name;
+        Heart heart = courage?.Is ?? Heart.Steady;
+        int broke = courage?.Broke ?? 0;
+        bool fightsOn = courage?.FightsOn ?? false;
+        int seenFell = courage?.Of(Loss.Fell) ?? 0;
+        int seenRan = courage?.Of(Loss.Ran) ?? 0;
+        int seenLeader = courage?.Of(Loss.Leader) ?? 0;
+        int comingCount = courage is not null ? courage.State.Coming.Count : 0;
+        int fearCount = CaptureActiveFears().Length;
+        bool hasCourageState = HasNonDefaultCourageState(fearCount);
+        int forQuarter = courage is not null && heart != Heart.Steady ? (int)Math.Floor(courage.For * 4d) : 0;
+        int safeHalf = courage is not null && heart == Heart.Broken ? (int)Math.Floor(courage.Safe * 2d) : 0;
+
         bool hasSaved = dice.State != initialDiceSeed
             || (chooser.Chosen is CreatureChoice c && c.Act is not (CreatureAct.Rest or CreatureAct.Idle))
             || seesCount > 0
-            || (quarryChooser?.Chosen is QuarryChoiceOption q && q.Target != QuarryAct.None);
-        return new MindPersistenceMark(hasSaved, dice.State, chosenName, seesCount, quarryName);
+            || (quarryChooser?.Chosen is QuarryChoiceOption q && q.Target != QuarryAct.None)
+            || hasCourageState;
+        return new MindPersistenceMark(
+            hasSaved, dice.State, chosenName, seesCount, quarryName,
+            heart, broke, fightsOn, seenFell, seenRan, seenLeader, comingCount,
+            knownLost.Count, pendingLost.Count, fearCount, forQuarter, safeHalf);
     }
+
+    private bool HasNonDefaultCourageState(int activeFearCount) =>
+        courage is not null
+        && (courage.Is != Heart.Steady
+            || courage.Broke > 0
+            || courage.FightsOn
+            || courage.Of(Loss.Fell) > 0
+            || courage.Of(Loss.Ran) > 0
+            || courage.Of(Loss.Leader) > 0
+            || courage.State.Coming.Count > 0
+            || knownLost.Count > 0
+            || pendingLost.Count > 0
+            || activeFearCount > 0
+            || fleeFrom.HasValue);
+
+    private SavedFearCause[] CaptureActiveFears() =>
+        feelings is not null && getHolderName is not null && getClockSeconds is not null
+            ? feelings.CaptureCauses(getHolderName(), getClockSeconds())
+            : pendingRestoredFears ?? [];
 
     /// <summary>Updates reaction-delayed observation of the quarry's body and triggers an immediate look when a change finishes its delay.</summary>
     internal bool ObserveQuarry(in QuarryBody body, bool hasClearLine, float seconds)
@@ -155,7 +374,7 @@ internal sealed class CreatureMind : IMindPersistence
         currentMoment = moment;
         currentWishContext = wishContext;
 
-        bool canStrike = moment.Engaged && !moment.IsTender && !moment.IsRooted && !moment.HasErrand
+        bool canStrike = moment.Engaged && moment.Heart != Heart.Broken && !moment.IsTender && !moment.IsRooted && !moment.HasErrand
             && !moment.Staggered && !moment.DisplayActive && !moment.OffFloor
             && moment.ClearLine && moment.CanBeHit && !moment.MeleeWaiting && moment.HasPressureTurn
             && moment.CooledDown && ((moment.InReach && moment.CrawlerCanBite) || moment.CrawlerCanDrop);
@@ -181,7 +400,9 @@ internal sealed class CreatureMind : IMindPersistence
                 || prevHasErrand != moment.HasErrand
                 || prevMeleeWaiting != moment.MeleeWaiting
                 || prevHasPressureTurn != moment.HasPressureTurn
-                || prevFixtureActive != moment.FixtureActive;
+                || prevFixtureActive != moment.FixtureActive
+                || prevHeart != moment.Heart
+                || prevSafeToRest != moment.SafeToRest;
 
             if (deedEnded) chooser.Ends();
             else if (stateFlipped) chooser.Happens();
@@ -200,6 +421,8 @@ internal sealed class CreatureMind : IMindPersistence
         prevHasPressureTurn = moment.HasPressureTurn;
         prevStaggered = moment.Staggered;
         prevFixtureActive = moment.FixtureActive;
+        prevHeart = moment.Heart;
+        prevSafeToRest = moment.SafeToRest;
     }
 
     /// <summary>Advances the quarry <see cref="Chooser{T}"/> by <paramref name="seconds"/> for cave-vs-ruin target selection.</summary>
@@ -221,11 +444,19 @@ internal sealed class CreatureMind : IMindPersistence
     internal void NotifyNews(in News news)
     {
         choosingMind.Told(in news);
-        if (news.Kind == NewsKind.Hurt) quarryChooser?.Happens();
+        if (news.Kind == NewsKind.Hurt)
+        {
+            quarryChooser?.Happens();
+            ForceHeartLook();
+        }
+        else if (news.Kind is NewsKind.BrokeOff or NewsKind.AboutToGoOff)
+        {
+            ForceHeartLook();
+        }
     }
 
     /// <summary>
-    /// Exports saved <see cref="Dice"/> + <see cref="ChoosingState"/> for <see cref="ActorLedgerCodec"/>.
+    /// Exports saved <see cref="Dice"/> + <see cref="ChoosingState"/> + optional <see cref="CourageSave"/> for <see cref="ActorLedgerCodec"/>.
     /// Returns <see langword="null"/> when untouched so unengaged actors keep the ledger sparse.
     /// </summary>
     public MindSave? CaptureMindSave()
@@ -233,6 +464,7 @@ internal sealed class CreatureMind : IMindPersistence
         if (!HasNonDefaultState) return null;
         ChoosingState tactical = chooser.State;
         ChoosingState? quarry = quarryChooser?.State;
+        CourageSave? courageSave = CaptureCourageSave();
         return new MindSave(
             DiceState: dice.State,
             Chosen: tactical.Chosen,
@@ -241,10 +473,43 @@ internal sealed class CreatureMind : IMindPersistence
             SeesSeconds: tactical.Sees.Count == 0 ? [] : [.. tactical.Sees.Select(static t => Math.Max(0d, t))],
             QuarryChosen: quarry?.Chosen,
             QuarryForSeconds: quarry is null ? 0d : Math.Max(0d, quarry.For),
-            QuarryLooksInSeconds: quarry?.LooksIn is double qLooksIn ? Math.Max(0d, qLooksIn) : null);
+            QuarryLooksInSeconds: quarry?.LooksIn is double qLooksIn ? Math.Max(0d, qLooksIn) : null,
+            Courage: courageSave);
     }
 
-    /// <summary>Restores saved per-actor <see cref="Dice"/> and <see cref="ChoosingState"/> after reload.</summary>
+    private CourageSave? CaptureCourageSave()
+    {
+        if (courage is null) return null;
+        SavedFearCause[] activeFears = CaptureActiveFears();
+        if (!HasNonDefaultCourageState(activeFears.Length)) return null;
+        CourageState st = courage.State;
+        int[] seen = new int[CourageSave.LossKindCount];
+        for (int i = 0; i < Math.Min(seen.Length, st.Seen.Count); i++) seen[i] = Math.Max(0, st.Seen[i]);
+        SavedLossToCome[] coming = st.Coming.Count == 0
+            ? []
+            : [.. st.Coming.Take(CourageSave.MaxComingCount).Select(static item => new SavedLossToCome((byte)item.Loss, Math.Max(0d, item.In)))];
+        ulong[]? knownArr = knownLost.Count == 0 ? null : [.. knownLost.Order().Take(CourageSave.MaxKnownLostCount)];
+        SavedPendingPackLoss[]? pendingArr = pendingLost.Count == 0
+            ? null
+            : [.. pendingLost.Take(CourageSave.MaxPendingLostCount).Select(static p => new SavedPendingPackLoss(p.ActorId, Math.Max(0d, p.InSeconds)))];
+        return new CourageSave(
+            Heart: (byte)st.Is,
+            ForSeconds: Math.Max(0d, st.For),
+            Sum: st.Sum,
+            Broke: Math.Max(0, st.Broke),
+            FightsOn: st.FightsOn,
+            SafeSeconds: Math.Max(0d, st.Safe),
+            Seen: seen,
+            Coming: coming,
+            LookInSeconds: Math.Max(0d, heartLookInSeconds),
+            KnownLostActors: knownArr,
+            PendingLostActors: pendingArr,
+            FearCauses: activeFears.Length == 0 ? null : activeFears,
+            FleeFromX: fleeFrom?.X,
+            FleeFromZ: fleeFrom?.Y);
+    }
+
+    /// <summary>Restores saved per-actor <see cref="Dice"/>, <see cref="ChoosingState"/>, and <see cref="CourageState"/> after reload.</summary>
     internal void RestoreMindSave(MindSave saved)
     {
         ArgumentNullException.ThrowIfNull(saved);
@@ -252,7 +517,39 @@ internal sealed class CreatureMind : IMindPersistence
         chooser.State = new ChoosingState(saved.Chosen, saved.ForSeconds, saved.LooksInSeconds, saved.SeesSeconds);
         if (quarryChooser is not null && (saved.QuarryChosen is not null || saved.QuarryLooksInSeconds is not null))
             quarryChooser.State = new ChoosingState(saved.QuarryChosen, saved.QuarryForSeconds, saved.QuarryLooksInSeconds, []);
+        if (courage is not null && saved.Courage is CourageSave cs)
+        {
+            LossToCome[] coming = cs.Coming.Length == 0
+                ? []
+                : [.. cs.Coming.Select(static c => new LossToCome((Loss)c.Loss, c.InSeconds))];
+            courage.State = new CourageState(
+                (Heart)cs.Heart,
+                cs.ForSeconds,
+                cs.Sum,
+                cs.Broke,
+                cs.FightsOn,
+                cs.SafeSeconds,
+                cs.Seen,
+                coming);
+            heartLookInSeconds = cs.LookInSeconds;
+            knownLost.Clear();
+            if (cs.KnownLostActors is not null)
+                foreach (ulong id in cs.KnownLostActors) knownLost.Add(id);
+            pendingLost.Clear();
+            if (cs.PendingLostActors is not null)
+                pendingLost.AddRange(cs.PendingLostActors);
+            fleeFrom = cs.FleeFromX is float fx && cs.FleeFromZ is float fz ? new Vector2(fx, fz) : null;
+            recordedFinalFlightFear = courage.Broke > courage.Values.Returns;
+            if (cs.FearCauses is { Length: > 0 } fears)
+            {
+                if (feelings is not null && getHolderName is not null && getClockSeconds is not null)
+                    feelings.RestoreCauses(getHolderName(), fears, getClockSeconds());
+                else
+                    pendingRestoredFears = fears;
+            }
+        }
         hasPrevFlags = true;
+        prevHeart = Heart;
         lastRecordedMark = CurrentPersistenceMark() with { HasSavedState = true };
     }
 
@@ -270,10 +567,14 @@ internal sealed class CreatureMind : IMindPersistence
 
         string ownStr = own >= 0 ? chooser.WorthOf(own).ToString() : act.Name;
         string runnerUp = second >= 0 ? string.Create(CultureInfo.InvariantCulture, $" (or {list[second].Name} {chooser.WorthOf(second).Number:0})") : "";
-        return string.Create(CultureInfo.InvariantCulture, $"{act.Name} [{ownStr}]{runnerUp}");
+        string heartTag = courage is null ? ""
+            : courage.FightsOn ? " · cornered"
+            : courage.Is != Heart.Steady ? $" · {courage.Is.ToString().ToLowerInvariant()}"
+            : "";
+        return string.Create(CultureInfo.InvariantCulture, $"{act.Name} [{ownStr}]{runnerUp}{heartTag}");
     }
 
-    /// <summary>Adds structured quarry, sight, reaction-delay, and dice diagnostics to an <see cref="Inspected"/> report.</summary>
+    /// <summary>Adds structured quarry, courage, sight, reaction-delay, and dice diagnostics to an <see cref="Inspected"/> report.</summary>
     internal void ExplainDetails(Inspected of, Creature creature, bool seesPlayer, bool alerted)
     {
         ArgumentNullException.ThrowIfNull(of);
@@ -284,6 +585,20 @@ internal sealed class CreatureMind : IMindPersistence
             of.Add(About.After, $"{foe.Kind.Name}#{foe.Id} ({(creature.FoeClear ? "clear sight" : "called by pack")})");
         else if (alerted)
             of.Add(About.After, "player");
+
+        if (courage is not null)
+        {
+            if (courage.Why() is not null)
+                courage.Explain(of);
+            else
+                of.Add(About.Why, "their heart: steady (not yet tested)");
+            of.Add(About.Why, string.Create(CultureInfo.InvariantCulture,
+                $"heart status: {courage.Is} for={courage.For:0.00}s broke={courage.Broke}/{courage.Values.Returns} fightsOn={courage.FightsOn} safe={courage.Safe:0.0}s losses=fell:{courage.Of(Loss.Fell)},ran:{courage.Of(Loss.Ran)},leader:{courage.Of(Loss.Leader)}"));
+        }
+        else
+        {
+            of.Add(About.Why, "their heart: steadfast (never wavers)");
+        }
 
         if (quarryChooser?.Why() is string quarryWhy)
             of.Add(About.Why, $"quarry [{quarryChooser.Chosen?.Name ?? "none"}]: {quarryWhy}");
@@ -297,6 +612,7 @@ internal sealed class CreatureMind : IMindPersistence
         CreatureAct act = chosen is CreatureChoice c ? c.Act : CreatureAct.Idle;
         return act switch
         {
+            CreatureAct.Flee => new Wish(Way.From, Toward: currentWishContext.QuarryFeet, Pace: 1f, Do: "flee", At: currentWishContext.QuarryActor),
             CreatureAct.Strike => new Wish(Way.After, Pace: 1f, Do: "strike", At: currentWishContext.QuarryActor),
             CreatureAct.Display => new Wish(Way.Stay, Pace: 0f, Do: "display", At: currentWishContext.QuarryActor),
             CreatureAct.Pursue => new Wish(Way.After, Pace: 1f, At: currentWishContext.QuarryActor),

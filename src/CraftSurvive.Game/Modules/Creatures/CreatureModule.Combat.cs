@@ -51,6 +51,11 @@ internal sealed partial class CreatureModule : IStrikable, IRosterBreakables
             creature.Mind?.ResetQuarry();
             creature.Mind?.ClearSight();
             creature.Mind?.ResetBackOff();
+            if (creature.Mind is not null)
+            {
+                creature.Mind.FleeFrom = null;
+                creature.Mind.ResetFleeProgress();
+            }
             if (passive)
             {
                 creature.Behavior = creature.Behavior with { State = CreatureState.Idle, SearchUntilTick = -1 };

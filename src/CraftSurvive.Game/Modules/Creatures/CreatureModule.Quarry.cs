@@ -60,7 +60,7 @@ internal sealed partial class CreatureModule
             if (step >= creature.LooksAt && creature.Hunter.Blow is null)
             {
                 creature.LooksAt = step + LookEverySteps;
-                bool looks = fighting && creature.Space == here && InReachOfWays(creature) && ForcedState(creature) is null && !Frozen(creature) && creature.Errand is null or { Why: GuardErrand };
+                bool looks = fighting && creature.Space == here && creature.Mind?.Heart != Heart.Broken && InReachOfWays(creature) && ForcedState(creature) is null && !Frozen(creature) && creature.Errand is null or { Why: GuardErrand };
                 (Creature? foe, bool clear) = looks ? Prefer(creature, alerted.Contains(creature.Id)) : default;
                 if (!looks) creature.Mind?.ResetQuarry();
                 TurnTo(creature, foe);

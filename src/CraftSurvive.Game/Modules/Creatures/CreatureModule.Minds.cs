@@ -4,8 +4,10 @@ using System.Text;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
+using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
@@ -26,11 +28,47 @@ internal sealed partial class CreatureModule : IExplains
     private const float GuardRoundDistanceMetres = 2.2f;
     private const float FlankRingHaltToleranceMetres = 0.05f;
     private const double GuardRoundRangeMultiplier = 2.5d;
+    private const double WaveringCooldownFactor = 1.5d;
+    private const double WaveringStepBackPaceShare = 0.45d;
+    private const float SmallSwarmerThreatWeight = 0.5f;
+    private const float PackBesideMetres = 12.0f;
+    private const float PackLossSpreadSeconds = 0.35f;
+    private const float OutnumberedRangeMetres = 16.0f;
+    private const float SafeFleeDistanceMetres = 20.0f;
+    private const float SafeCoverDistanceMetres = 8.0f;
+    private const float HerdSafeDistanceMetres = 16.0f;
+    private const float CorneredThreatDistanceMetres = 5.0f;
+    private const float CorneredStuckThreatMetres = 7.0f;
+    private const float CorneredRoomMetres = 1.6f;
+    private const float CorneredProgressMetres = 0.02f;
+    private const double CorneredStuckSeconds = 1.2d;
+    private const int CorneredFanHalfSteps = 3;
+    private const int FleeSteerBearings = 16;
+    private const float FleeProbeHeightMetres = 0.85f;
+    private const float FleeProbeMetres = 3.5f;
+    private const float FleeFloorCheckMetres = 1.8f;
+    private const float FleeDropCheckMetres = 2.0f;
+    private const float FleeWaypointLeadMetres = 4.0f;
+    private const float NearMissAlarmMetres = 14.0f;
+    private const float NearMissStrikeMetres = 5.0f;
+    private const float HerdDefenseKnockbackMetres = 2.4f;
+    private const double HerdDefenseCooldownSeconds = 3.5d;
+    private const double HerdDefenseFearSeconds = 22.0d;
+    private const float BlastStartleFear = 14.0f;
+    private const double BlastStartleFearSeconds = 25.0d;
+    private const float GunshotStartleFear = 10.0f;
+    private const double GunshotStartleFearSeconds = 20.0d;
+    private const float FinalEscapeFear = 10.0f;
+    private const double FinalEscapeFearSeconds = 300.0d;
+    private const double PackLossRetentionSeconds = 180.0d;
     private const int MaxDeveloperCreatureRows = 24;
     private const int MaxMindsSummaryRows = 8;
 
     private readonly Dictionary<string, CreatureMindProfile> mindProfiles = [];
     private readonly Dictionary<int, Quarry> stepQuarries = [];
+    private readonly List<PackLossEvent> packLosses = [];
+    private readonly Dictionary<int, double> herdDefenseCooldowns = [];
+    private readonly CreatureFeelings feelings = new();
     private Minds? minds;
     private int? followedCreatureId;
     private Vector3 lastPlayerWorldFeet;
@@ -40,17 +78,113 @@ internal sealed partial class CreatureModule : IExplains
     /// <summary>Shared RustyWorlds <see cref="Minds"/> runner driving all creature <see cref="ChoosingMind{T}"/>s (#13246).</summary>
     internal Minds? Minds => started && actors.Started ? EnsureMinds() : null;
 
-    /// <summary>Notifies awake creatures within <paramref name="radiusMetres"/> of a burning fuse or impending blast via <see cref="NewsKind.AboutToGoOff"/> (#13246).</summary>
+    /// <summary>Notifies awake creatures within <paramref name="radiusMetres"/> of a burning fuse or impending blast via <see cref="NewsKind.AboutToGoOff"/> (#13246, #13266).</summary>
     internal void NotifyBlastThreat(Vector3 worldPos, float radiusMetres)
     {
         if (!started || radiusMetres <= 0f) return;
         float radiusSq = radiusMetres * radiusMetres;
+        double now = actors.Started ? actors.Roster.Now : 0d;
         foreach (Creature creature in about)
         {
             if (!creature.Awake || creature.HealthLeft <= 0 || creature.Mind is null) continue;
             Vector3 feet = Feet(creature);
             if (Vector3.DistanceSquared(feet, worldPos) > radiusSq) continue;
+            if (creature.Mind.HasCourage)
+                feelings.RecordFear(ActorNameForInspector(creature.Who), CreatureFeelings.AnyThreat, "startled by a blast", BlastStartleFear, BlastStartleFearSeconds, now);
             TellMind(creature, new News(NewsKind.AboutToGoOff) { Where = worldPos });
+        }
+    }
+
+    /// <summary>Records a fading <see cref="Feelings"/> fear reason on a living creature and triggers an immediate heart look (#13266).</summary>
+    internal bool RecordCreatureFear(int creatureId, string toward, string what, float fear, double fadesSeconds)
+    {
+        if (!started || !actors.Started || !TryGet(creatureId, out Creature? creature) || creature.Mind is not { HasCourage: true } mind)
+            return false;
+        feelings.RecordFear(ActorNameForInspector(creature.Who), toward, what, fear, fadesSeconds, actors.Roster.Now);
+        mind.ForceHeartLook();
+        if (!creature.Hunter.Record.Passing && mind.ConsumePersistenceChange())
+            actors.Changed();
+        return true;
+    }
+
+    /// <summary>
+    /// Applies an overworld grazing herd's near-miss defensive strike against an encroaching living predator
+    /// (<c>wiki/wandering-years/combat-and-delving.md</c>, #13266): cancels any bite windup, pushes the predator back,
+    /// records fading <see cref="Feelings"/> fear, and shakes its <see cref="Courage"/> so it wavers, breaks off, and flees.
+    /// Steadfast kinds (Prime ruin constructs, fixtures, tenders, fog horrors) are unaffected.
+    /// </summary>
+    internal bool ApplyHerdDefenseStrike(
+        int predatorId,
+        Vector3 defenderFeet,
+        string defenderKindId,
+        ActorId? defenderWho = null,
+        float knockbackMetres = HerdDefenseKnockbackMetres)
+    {
+        if (!started || !actors.Started || !TryGet(predatorId, out Creature? predator))
+            return false;
+        if (!predator.Awake || predator.HealthLeft <= 0 || Frozen(predator))
+            return false;
+        if (predator.Mind is not { HasCourage: true, Profile.Courage: CreatureCourageProfile courageProfile } mind)
+            return false;
+
+        Hunter hunter = predator.Hunter;
+        HunterRules.CancelBite(hunter);
+        hunter.ThreatSeconds = 0d;
+        hunter.HurtSeconds = Math.Max(ClipSeconds(hunter, WildlifeClipRole.Hurt), LeastHurtSeconds);
+        (Vector3 chest, _) = ChestOf(predator);
+        cues.RaiseAt(Cue.Strike, SpaceOf(predator).ToLocal(chest));
+
+        Vector2 defenderGround = new(defenderFeet.X, defenderFeet.Z);
+        Vector2 away = predator.Position - defenderGround;
+        if (knockbackMetres > LeastPushMetres && !Rooted(predator) && !OffFloor(predator))
+        {
+            Vector2 dir = away.LengthSquared() > 1e-6f ? Vector2.Normalize(away) : WildlifeRules.Facing(hunter.Member.Yaw + MathF.PI);
+            predator.Position = MoveBody(predator, predator.Position + (dir * knockbackMetres), knockbackMetres, PushSeconds, forcedPush: true);
+        }
+
+        string defenderLabel = string.IsNullOrWhiteSpace(defenderKindId) ? "herd defender" : defenderKindId;
+        feelings.RecordFear(
+            ActorNameForInspector(predator.Who),
+            CreatureFeelings.AnyThreat,
+            $"struck by defending {defenderLabel}",
+            courageProfile.HerdDefensePenalty,
+            HerdDefenseFearSeconds,
+            actors.Roster.Now);
+        mind.FleeFrom = defenderGround;
+        mind.ResetFleeProgress();
+        TellMind(predator, new News(NewsKind.Hurt, defenderWho));
+        lastEvent = $"{defenderLabel} struck {predator.Kind.Name} {predator.Id} and shook its courage";
+        return true;
+    }
+
+    private void TendOverworldNearMisses(CreatureSpace? here, double elapsedSeconds)
+    {
+        if (here != walking || Wildlife is null || IsSpacePassive(walking)) return;
+        foreach (int id in herdDefenseCooldowns.Keys.ToArray())
+        {
+            double left = herdDefenseCooldowns[id] - elapsedSeconds;
+            if (left > 0d) herdDefenseCooldowns[id] = left;
+            else herdDefenseCooldowns.Remove(id);
+        }
+
+        foreach (Creature predator in about)
+        {
+            if (!predator.Awake || predator.HealthLeft <= 0 || Frozen(predator)) continue;
+            if (predator.Space != walking || predator.Hunter.Kind.Cave is not null) continue;
+            if (predator.Mind is not { HasCourage: true } mind || mind.Heart == Heart.Broken) continue;
+            if (herdDefenseCooldowns.ContainsKey(predator.Id)) continue;
+
+            if (Wildlife.TryInterceptPredatorNearMiss(
+                predator.Position,
+                NearMissAlarmMetres,
+                NearMissStrikeMetres,
+                out Vector3 defenderFeet,
+                out string defenderKindId,
+                out ActorId defenderWho))
+            {
+                if (ApplyHerdDefenseStrike(predator.Id, defenderFeet, defenderKindId, defenderWho))
+                    herdDefenseCooldowns[predator.Id] = HerdDefenseCooldownSeconds;
+            }
         }
     }
 
@@ -76,6 +210,8 @@ internal sealed partial class CreatureModule : IExplains
         CreatureMindProfile profile = MindProfileFor(creature.Hunter.Kind);
         uint seed = CreatureMind.DiceSeedFor(Seed, origin);
         CreatureMind mind = new(seed, profile, creature.TakesSides);
+        string holderName = $"{creature.Kind.Name}#{creature.Id}";
+        mind.BindFeelings(feelings, () => holderName, () => actors.Started ? actors.Roster.Now : 0d);
         if (actor.TryGet(out MindSave? saved))
             mind.RestoreMindSave(saved);
         creature.Mind = mind;
@@ -83,6 +219,337 @@ internal sealed partial class CreatureModule : IExplains
         creature.LastQuarryLookStep = step;
         actor.Add<IMind>(mind.ChoosingMind);
         actor.Add<IMindPersistence>(mind);
+    }
+
+    private void PrunePackLosses(double nowSeconds)
+    {
+        for (int i = packLosses.Count - 1; i >= 0; i--)
+        {
+            PackLossEvent ev = packLosses[i];
+            if (nowSeconds - ev.AtSeconds > PackLossRetentionSeconds
+                || !about.Exists(c => c.Hunter.Record.Key == ev.PackKey))
+            {
+                packLosses.RemoveAt(i);
+            }
+        }
+    }
+
+    private bool HasClearLineToPoint(Creature observer, Vector3 targetWorldFeet, Vector3 targetWorldChest, double? maxRangeOverride = null)
+    {
+        if (!observer.Awake || observer.HealthLeft <= 0 || Frozen(observer)) return false;
+        double planar = CreatureSimulation.PlanarDistance(observer.Position, targetWorldFeet);
+        double sightRange = maxRangeOverride ?? (observer.Kind.Tuning.SightRange * SightScale(observer));
+        if (planar > sightRange) return false;
+        if (observer.Behavior.State == CreatureState.Resting
+            && planar > observer.Kind.Tuning.WakeRange * SightScale(observer))
+            return false;
+
+        CreatureSpace space = SpaceOf(observer);
+        Vector3 eye = CrawlerEye(observer) ?? space.ToLocal(observer.Position.X, StandingAt(observer) + EyeHeightMetres, observer.Position.Y);
+        Vector3 target = space.ToLocal(targetWorldChest);
+        if (!IsOpen(space, eye, target)) return false;
+        if (seals.Count > 0 && SealedOff(observer, targetWorldFeet)) return false;
+        if (!observer.Hunter.Floats && !Rooted(observer) && SmokeBlocksSight is not null && SmokeBlocksSight(space.Session, space == walking, eye, target))
+            return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Records a packmate fall or flight and notifies ONLY awake packmates with an unobstructed line of sight
+    /// (never omniscient behind walls, doors, seals, or opaque smoke, #13266).
+    /// </summary>
+    private void NotifyPackLoss(Creature lost, Loss kind)
+    {
+        if (lost.Mind is not { HasCourage: true }) return;
+        string packKey = lost.Hunter.Record.Key;
+        bool wasLeader = lost.Hunter.Side == 0
+            && (lost.Hunter.Record.Founding > 1 || about.Exists(other => other != lost && other.Hunter.Record.Key == packKey));
+        double now = actors.Started ? actors.Roster.Now : 0d;
+        Vector3 lostFeet = Feet(lost);
+        Vector3 lostChest = ChestOf(lost).Chest;
+
+        // Replace any prior Ran record for the same actor when it subsequently falls, preserving wall-safe tracking.
+        for (int i = packLosses.Count - 1; i >= 0; i--)
+        {
+            if (packLosses[i].Who == lost.Who)
+                packLosses.RemoveAt(i);
+        }
+
+        PackLossEvent ev = new(lost.Who, packKey, lost.Space, lostFeet, lostChest, kind, wasLeader, now);
+        packLosses.Add(ev);
+
+        foreach (Creature observer in about)
+        {
+            if (observer == lost || observer.Space != lost.Space || observer.Hunter.Record.Key != packKey) continue;
+            if (observer.Mind is not { HasCourage: true } mind || mind.KnowsOrSeesLost(lost.Who)) continue;
+            if (!HasClearLineToPoint(observer, lostFeet, lostChest)) continue;
+
+            float delay = mind.Profile.Values.Answers + (PackLossSpreadSeconds * mind.Dice.Next());
+            if (mind.SeePackLoss(lost.Who, kind, wasLeader, delay) && !observer.Hunter.Record.Passing && mind.ConsumePersistenceChange())
+                actors.Changed();
+        }
+    }
+
+    /// <summary>
+    /// Periodic sight-gated scan for packmates that fell or fled out of sight earlier (now visible) or rallied back into view
+    /// (mirrors <c>Crossroads.Ring.Fighter.LooksRound</c>, #13266).
+    /// </summary>
+    private void LooksRoundForPackLosses(Creature observer)
+    {
+        if (observer.Mind is not { HasCourage: true } mind) return;
+        string packKey = observer.Hunter.Record.Key;
+
+        // Check packmates currently back in the fight: if one previously fled and rallied into view, count on it again.
+        foreach (Creature mate in about)
+        {
+            if (mate == observer || !mate.Awake || mate.Space != observer.Space || mate.Hunter.Record.Key != packKey) continue;
+            if (mate.Mind is { Heart: Heart.Broken }) continue;
+            if (mind.KnowsLost(mate.Who) && HasClearLineToPoint(observer, Feet(mate), ChestOf(mate).Chest))
+                mind.ClearLostKnown(mate.Who);
+        }
+
+        // Check recorded losses in this pack that observer hasn't noticed yet.
+        foreach (PackLossEvent ev in packLosses)
+        {
+            if (ev.PackKey != packKey || ev.Who == observer.Who || ev.Space != observer.Space) continue;
+            if (mind.KnowsOrSeesLost(ev.Who)) continue;
+            Vector3 checkFeet = ev.WorldFeet;
+            Vector3 checkChest = ev.WorldChest;
+            if (ev.Kind == Loss.Ran && about.Find(c => c.Who == ev.Who) is Creature runningMate)
+            {
+                checkFeet = Feet(runningMate);
+                checkChest = ChestOf(runningMate).Chest;
+            }
+            if (!HasClearLineToPoint(observer, checkFeet, checkChest)) continue;
+
+            float delay = mind.Profile.Values.Answers + (PackLossSpreadSeconds * mind.Dice.Next());
+            mind.SeePackLoss(ev.Who, ev.Kind, ev.WasLeader, delay);
+        }
+    }
+
+    private Worth ComputeHeartWorth(
+        Creature creature,
+        CreatureMind mind,
+        in Quarry quarry,
+        CreatureSpace? here,
+        bool passive,
+        bool playerCanBeHit,
+        HashSet<int> seeing,
+        double nowSeconds)
+    {
+        CreatureCourageProfile cp = mind.Profile.Courage!;
+        Courage courage = mind.Courage!;
+        string packKey = creature.Hunter.Record.Key;
+
+        // Wall-safe ally count: counts nearby living packmates AND packmates lost behind walls not yet known lost.
+        int friends = 0;
+        foreach (Creature mate in about)
+        {
+            if (mate == creature || !mate.Awake || mate.Space != creature.Space || mate.Hunter.Record.Key != packKey) continue;
+            if (mind.KnowsLost(mate.Who)) continue;
+            if (Vector2.Distance(creature.Position, mate.Position) <= PackBesideMetres) friends++;
+        }
+        foreach (PackLossEvent ev in packLosses)
+        {
+            if (ev.PackKey != packKey || ev.Who == creature.Who || ev.Space != creature.Space) continue;
+            if (ev.Kind == Loss.Ran && about.Exists(c => c.Who == ev.Who)) continue;
+            if (mind.KnowsLost(ev.Who)) continue;
+            if (CreatureSimulation.PlanarDistance(creature.Position, ev.WorldFeet) <= PackBesideMetres) friends++;
+        }
+
+        // Sight-gated hostile threat count near this creature for outnumbering penalty.
+        // Tiny swarmers count half-weight against larger predators so a healthy beast does not waver on sight of insects/drones.
+        float threatWeight = 0f;
+        if (!passive && creature.Space == here && !IsPlayerUnseen && !player.Vitals.IsDown
+            && (seeing.Contains(creature.Id) || (quarry.Sensed && creature.Foe is null && CreatureSimulation.PlanarDistance(creature.Position, player.WorldPosition) <= OutnumberedRangeMetres)))
+        {
+            threatWeight += 1f;
+        }
+        if (creature.TakesSides)
+        {
+            bool largerThanSmall = creature.Hunter.Kind.Body.SizeClass != WildlifeSizeClass.Small;
+            foreach (Creature other in about)
+            {
+                if (other == creature || !other.Awake || other.Space != creature.Space || other.Behavior.State == CreatureState.Resting) continue;
+                if (actors.Sides.Of(creature.Who, other.Who) != Attitude.Hostile) continue;
+                if (Vector2.Distance(creature.Position, other.Position) <= OutnumberedRangeMetres && HasClearLine(creature, other))
+                    threatWeight += largerThanSmall && other.Hunter.Kind.Body.SizeClass == WildlifeSizeClass.Small ? SmallSwarmerThreatWeight : 1f;
+            }
+        }
+        float extraThreats = MathF.Max(0f, MathF.Floor(threatWeight) - (1f + friends));
+        float outnumberedPenalty = extraThreats > 0f ? MathF.Min(cp.MaxOutnumberedPenalty, extraThreats * cp.OutnumberedPenalty) : 0f;
+
+        float missingShare = creature.MostHealth > 0
+            ? Math.Clamp((creature.MostHealth - creature.HealthLeft) / (float)creature.MostHealth, 0f, 1f)
+            : 0f;
+        float woundsPenalty = MathF.Round(cp.WoundsPenalty * missingShare);
+
+        int fell = courage.Of(Loss.Fell);
+        int ran = courage.Of(Loss.Ran);
+        int leaderLost = courage.Of(Loss.Leader);
+        float packLossPenalty = (cp.LossFellPenalty * fell) + (cp.LossRanPenalty * ran);
+        float leaderPenalty = cp.LossLeaderPenalty * leaderLost;
+
+        string quarryKey = creature.Foe is Creature foe ? foe.Kind.Name : CreatureFeelings.PlayerThreat;
+        float rawFear = feelings.FearToward(ActorNameForInspector(creature.Who), quarryKey, nowSeconds);
+        float fearCap = MathF.Max(cp.MaxFearPenalty, cp.HerdDefensePenalty);
+        float fearPenalty = rawFear > 0f ? MathF.Round(MathF.Min(fearCap, rawFear)) : 0f;
+
+        float friendBonus = friends > 0 ? MathF.Min(cp.MaxFriendBonus, cp.FriendBonus * friends) : 0f;
+
+        return Worth.Of(cp.Starts, creature.Kind.Name)
+            .And(woundsPenalty > 0f ? -woundsPenalty : 0f, "its wounds")
+            .And(packLossPenalty > 0f ? -packLossPenalty : 0f, "packmates it saw fall or flee")
+            .And(leaderPenalty > 0f ? -leaderPenalty : 0f, "its pack leader is lost")
+            .And(outnumberedPenalty > 0f ? -outnumberedPenalty : 0f, "outnumbered")
+            .And(fearPenalty > 0f ? -fearPenalty : 0f, "fear from before")
+            .And(friendBonus > 0f ? friendBonus : 0f, "packmates beside it");
+    }
+
+    private (bool IsSafe, Vector2 ThreatPos, float ThreatDist) AssessSafetyAndThreat(
+        Creature creature,
+        CreatureMind mind,
+        in Quarry quarry,
+        CreatureSpace? here,
+        bool passive,
+        HashSet<int> seeing)
+    {
+        float nearestDist = float.PositiveInfinity;
+        Vector2 nearestPos = mind.FleeFrom ?? new Vector2(quarry.At.X, quarry.At.Z);
+        bool inDanger = false;
+
+        // 1. Player threat check
+        if (!passive && creature.Space == here && !IsPlayerUnseen && !player.Vitals.IsDown)
+        {
+            Vector2 playerPos = new(player.WorldPosition.X, player.WorldPosition.Z);
+            float dist = Vector2.Distance(creature.Position, playerPos);
+            bool seesPlayer = seeing.Contains(creature.Id) || (creature.Foe is null && quarry.Clear);
+            if ((seesPlayer && dist < SafeFleeDistanceMetres) || dist < SafeCoverDistanceMetres)
+            {
+                inDanger = true;
+                if (dist < nearestDist) (nearestDist, nearestPos) = (dist, playerPos);
+            }
+        }
+
+        // 2. Hostile rival creatures (cave vs ruin)
+        if (creature.TakesSides)
+        {
+            foreach (Creature other in about)
+            {
+                if (other == creature || !other.Awake || other.Space != creature.Space || other.Behavior.State == CreatureState.Resting) continue;
+                if (actors.Sides.Of(creature.Who, other.Who) != Attitude.Hostile) continue;
+                float dist = Vector2.Distance(creature.Position, other.Position);
+                if (dist < SafeCoverDistanceMetres || (dist < SafeFleeDistanceMetres && HasClearLine(creature, other)))
+                {
+                    inDanger = true;
+                    if (dist < nearestDist) (nearestDist, nearestPos) = (dist, other.Position);
+                }
+            }
+        }
+
+        // 3. Explicit flee origin (e.g. grazing herd defender in an overworld near-miss)
+        if (mind.FleeFrom is Vector2 origin)
+        {
+            float dist = Vector2.Distance(creature.Position, origin);
+            if (dist < HerdSafeDistanceMetres)
+            {
+                inDanger = true;
+                if (dist < nearestDist) (nearestDist, nearestPos) = (dist, origin);
+            }
+        }
+
+        if (!float.IsFinite(nearestDist))
+            nearestDist = Vector2.Distance(creature.Position, nearestPos);
+
+        return (!inDanger, nearestPos, nearestDist);
+    }
+
+    private float MeasureFleeClearance(Creature creature, CreatureSpace space, Vector3 probeOriginLocal, float feetY, Vector2 dir, float radius, float maxDist)
+    {
+        Vector3 rayDir = new(dir.X, 0f, dir.Y);
+        ReadOnlyMemory<SpatialEntityCollider> doors = ExtraSightColliders?.Invoke(space.Session) ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
+        SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            space.Session,
+            probeOriginLocal,
+            rayDir,
+            maxDist + radius,
+            new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            ReadOnlyMemory<ulong>.Empty,
+            doors));
+        float wallRoom = hit.Present ? MathF.Max(0f, (float)hit.Distance - radius) : maxDist;
+        if (wallRoom < 0.35f) return wallRoom;
+
+        float checkDist = MathF.Min(wallRoom, FleeFloorCheckMetres);
+        Vector2 probeGround = creature.Position + (dir * checkDist);
+        if (seals.Count > 0 && SealedOff(creature, new Vector3(probeGround.X, feetY, probeGround.Y)))
+            return 0f;
+        if (space.FloorBelow(probeGround.X, probeGround.Y, feetY + CreatureNavigation.ClimbMetres, FleeDropCheckMetres) is not float floor
+            || MathF.Abs(floor - feetY) > FleeDropCheckMetres)
+            return 0f;
+        return wallRoom;
+    }
+
+    private bool IsCornered(Creature creature, CreatureMind mind, Vector2 threatPos, float threatDist, float dt)
+    {
+        double blockedFor = mind.TrackFleeProgress(creature.Position, threatDist, dt, CorneredProgressMetres);
+        if (threatDist > CorneredStuckThreatMetres) return false;
+        if (blockedFor >= CorneredStuckSeconds) return true;
+        if (threatDist > CorneredThreatDistanceMetres) return false;
+
+        CreatureSpace space = SpaceOf(creature);
+        float radius = CapsuleOf(creature).Shape.Radius;
+        float feetY = StandingAt(creature);
+        Vector3 probeOrigin = space.ToLocal(creature.Position.X, feetY + FleeProbeHeightMetres, creature.Position.Y);
+        Vector2 away = creature.Position - threatPos;
+        Vector2 awayDir = away.LengthSquared() > 1e-6f ? Vector2.Normalize(away) : WildlifeRules.Facing(creature.Hunter.Member.Yaw);
+        float baseYaw = MathF.Atan2(awayDir.X, -awayDir.Y);
+
+        for (int i = -CorneredFanHalfSteps; i <= CorneredFanHalfSteps; i++)
+        {
+            float yaw = baseYaw + (i * MathF.PI / 8f);
+            Vector2 dir = new(MathF.Sin(yaw), -MathF.Cos(yaw));
+            if (MeasureFleeClearance(creature, space, probeOrigin, feetY, dir, radius, CorneredRoomMetres + 0.25f) >= CorneredRoomMetres)
+                return false;
+        }
+
+        return true;
+    }
+
+    private Vector2 SteerFleeWaypoint(Creature creature, Vector2 threatPos)
+    {
+        CreatureSpace space = SpaceOf(creature);
+        float radius = CapsuleOf(creature).Shape.Radius;
+        float feetY = StandingAt(creature);
+        Vector3 probeOrigin = space.ToLocal(creature.Position.X, feetY + FleeProbeHeightMetres, creature.Position.Y);
+        Vector2 away = creature.Position - threatPos;
+        float threatDist = away.Length();
+        Vector2 awayDir = threatDist > 1e-4f ? away / threatDist : WildlifeRules.Facing(creature.Hunter.Member.Yaw);
+        float baseYaw = MathF.Atan2(awayDir.X, -awayDir.Y);
+
+        float bestScore = float.NegativeInfinity;
+        Vector2 bestDir = awayDir;
+        for (int i = 0; i < FleeSteerBearings; i++)
+        {
+            int stepIndex = (i + 1) / 2;
+            float sign = (i % 2 == 0) ? 1f : -1f;
+            float yaw = baseYaw + (sign * stepIndex * MathF.Tau / FleeSteerBearings);
+            Vector2 dir = new(MathF.Sin(yaw), -MathF.Cos(yaw));
+            float room = MeasureFleeClearance(creature, space, probeOrigin, feetY, dir, radius, FleeProbeMetres);
+            Vector2 nextPos = creature.Position + (dir * MathF.Min(room, FleeProbeMetres));
+            float opening = Vector2.Distance(nextPos, threatPos) - threatDist;
+            float score = (Vector2.Dot(dir, awayDir) * 1.2f)
+                + (room / FleeProbeMetres * 1.4f)
+                + (opening * 0.45f)
+                - (room < radius + 0.4f ? 3.0f : 0f);
+            if (score > bestScore + 1e-4f)
+            {
+                bestScore = score;
+                bestDir = dir;
+            }
+        }
+
+        return creature.Position + (bestDir * FleeWaypointLeadMetres);
     }
 
     /// <summary>
@@ -104,6 +571,8 @@ internal sealed partial class CreatureModule : IExplains
 
         float dt = (float)Math.Max(0d, elapsedSeconds);
         bool passiveHere = IsSpacePassive(here);
+        double nowSeconds = actors.Started ? actors.Roster.Now : 0d;
+        PrunePackLosses(nowSeconds);
 
         foreach (Creature creature in about)
         {
@@ -143,6 +612,83 @@ internal sealed partial class CreatureModule : IExplains
 
             if (creature.Mind is not CreatureMind mind) continue;
 
+            // Step and evaluate living creature's Courage heart (#13266). Steadfast kinds skip this completely.
+            bool safeToRest = false;
+            Vector2 fleeThreatPos = new(quarry.At.X, quarry.At.Z);
+            if (mind.HasCourage && !passive && !rooted)
+            {
+                (bool isSafe, Vector2 threatPos, float threatDist) = AssessSafetyAndThreat(creature, mind, in quarry, here, passive, seeing);
+                safeToRest = isSafe;
+                fleeThreatPos = threatPos;
+                bool lookDue = mind.StepCourage(dt, isSafe);
+                if (lookDue)
+                {
+                    LooksRoundForPackLosses(creature);
+                    Heart wasHeart = mind.Heart;
+                    Worth heartWorth = ComputeHeartWorth(creature, mind, in quarry, here, passive, playerCanBeHit, seeing, nowSeconds);
+                    if (mind.LookHeart(in heartWorth))
+                    {
+                        if (mind.Heart == Heart.Broken)
+                        {
+                            HunterRules.CancelBite(hunter);
+                            hunter.ThreatSeconds = 0d;
+                            meleeWaiting.Remove(creature.Id);
+                            stepMeleeTurns.Remove(creature.Id);
+                            Fighting?.ReleaseMeleeSlot(creature.Id);
+                            mind.FleeFrom = threatPos;
+                            mind.ResetFleeProgress();
+                            NotifyPackLoss(creature, Loss.Ran);
+                            lastEvent = $"{creature.Kind.Name} {creature.Id} lost heart and flees";
+                        }
+                        else if (wasHeart == Heart.Broken && mind.Heart == Heart.Steady)
+                        {
+                            mind.FleeFrom = null;
+                            mind.ResetFleeProgress();
+                            packLosses.RemoveAll(ev => ev.Who == creature.Who && ev.Kind == Loss.Ran);
+                            lastEvent = $"{creature.Kind.Name} {creature.Id} found its heart again";
+                        }
+                        else if (mind.Heart == Heart.Wavering)
+                        {
+                            lastEvent = $"{creature.Kind.Name} {creature.Id} wavers";
+                        }
+                    }
+                }
+
+                if (mind.Heart == Heart.Broken)
+                {
+                    if (!isSafe)
+                    {
+                        mind.FleeFrom = threatPos;
+                        if (IsCornered(creature, mind, threatPos, threatDist, dt))
+                        {
+                            mind.StandCornered();
+                            packLosses.RemoveAll(ev => ev.Who == creature.Who && ev.Kind == Loss.Ran);
+                            lastEvent = $"{creature.Kind.Name} {creature.Id} is cornered and fights on";
+                        }
+                    }
+                    else
+                    {
+                        mind.ResetFleeProgress();
+                        string? formerFoeName = creature.Foe?.Kind.Name;
+                        if (creature.Foe is not null)
+                        {
+                            TurnTo(creature, null);
+                            mind.ResetQuarry();
+                        }
+                        if (mind.Courage!.Broke > mind.Courage.Values.Returns && !mind.RecordedFinalFlightFear)
+                        {
+                            mind.RecordedFinalFlightFear = true;
+                            string fearTarget = formerFoeName ?? CreatureFeelings.PlayerThreat;
+                            feelings.RecordFear(ActorNameForInspector(creature.Who), fearTarget, "barely escaped", FinalEscapeFear, FinalEscapeFearSeconds, nowSeconds);
+                        }
+                    }
+                }
+                else
+                {
+                    mind.ResetFleeProgress();
+                }
+            }
+
             double distance = CreatureSimulation.PlanarDistance(creature.Position, quarry.At);
             double sightRange = creature.Kind.Tuning.SightRange * quarry.SightScale;
             double wakeRange = creature.Kind.Tuning.WakeRange * WakeShare(hunter, creature, quarry.At);
@@ -150,13 +696,13 @@ internal sealed partial class CreatureModule : IExplains
             bool resting = creature.Behavior.State == CreatureState.Resting;
             bool inWakeRange = !resting || (inSightRange && distance <= Math.Min(wakeRange, sightRange));
             bool wasCalm = creature.Behavior.State is CreatureState.Idle or CreatureState.Resting;
-            bool searchingActive = !passive && !rooted && (
+            bool searchingActive = !passive && !rooted && mind.Heart != Heart.Broken && (
                 (creature.Behavior.State is CreatureState.Alert or CreatureState.Pursuing or CreatureState.Attacking
                     && !inSightRange && creature.Kind.Tuning.SearchTicks > 0)
                 || (creature.Behavior.State == CreatureState.Searching && step < creature.Behavior.SearchUntilTick));
 
             // Reaction-delayed body observation: only updates while the creature has a clear line to its quarry.
-            if (!rooted && inSightRange && inWakeRange)
+            if (!rooted && inSightRange && inWakeRange && mind.Heart != Heart.Broken)
             {
                 QuarryBody body = ObserveQuarryBody(creature, quarry);
                 mind.ObserveQuarry(in body, quarry.Clear, dt);
@@ -168,7 +714,7 @@ internal sealed partial class CreatureModule : IExplains
             }
 
             bool hasDedicatedDisplay = hunter.Kind.Hunt!.Display is not null;
-            bool displayActive = hunter.ThreatSeconds > 0 && (hasDedicatedDisplay || distance > creature.Kind.ReachMetres);
+            bool displayActive = mind.Heart != Heart.Broken && hunter.ThreatSeconds > 0 && (hasDedicatedDisplay || distance > creature.Kind.ReachMetres);
             bool passiveStroll = passive && creature.Stroll?.Goal is not null;
             bool offFloor = hunter.Member.Lift > 0 && !hunter.Floats;
             bool crawlerCanBite = !crawls || CrawlerBites(creature);
@@ -185,6 +731,11 @@ internal sealed partial class CreatureModule : IExplains
             bool guardRoundAvailable = !rooted && !crawls && !hunter.Kind.Hunt.Tends && !hunter.Floats
                 && (mind.Profile.Agile || mind.Profile.IsConstruct)
                 && distance <= creature.Kind.ReachMetres * GuardRoundRangeMultiplier;
+
+            // Wavering beasts hesitate longer between strikes (mirrors Crossroads.Ring.Fighter.ShiesFor).
+            BehaviorTuning effectiveTuning = mind.Heart == Heart.Wavering
+                ? creature.Kind.Tuning with { AttackCooldownTicks = (long)Math.Ceiling(creature.Kind.Tuning.AttackCooldownTicks * WaveringCooldownFactor) }
+                : creature.Kind.Tuning;
 
             string? displayReason = creature.Ring is not null ? "ringing its crest to call ruin hunters"
                 : creature.Puff is not null ? "puffing spore cloud"
@@ -205,7 +756,7 @@ internal sealed partial class CreatureModule : IExplains
                 ClearLine: quarry.Clear,
                 CanBeHit: quarry.CanBeHit,
                 InReach: distance <= creature.Kind.ReachMetres,
-                CooledDown: creature.Behavior.CooledDown(step, creature.Kind.Tuning),
+                CooledDown: creature.Behavior.CooledDown(step, effectiveTuning),
                 HasPressureTurn: hasPressureTurn,
                 MeleeWaiting: meleeWaiting.Contains(creature.Id),
                 Staggered: staggered,
@@ -232,20 +783,24 @@ internal sealed partial class CreatureModule : IExplains
                 BackOffCount: mind.BackOffCount,
                 Seen: mind.Sight.Seen,
                 ErrandReason: errandReason,
-                DisplayReason: displayReason);
+                DisplayReason: displayReason,
+                Heart: mind.Heart,
+                SafeToRest: safeToRest);
 
-            Vector2? plannedWaypoint = stepMeleeTurns.TryGetValue(creature.Id, out RustyWorlds.Walking.MeleeTurn plannedTurn)
-                && plannedTurn.Kind == RustyWorlds.Walking.MeleeTurnKind.Wait
-                ? new Vector2(plannedTurn.Point.X, plannedTurn.Point.Z)
-                : packFlankTarget
-                    ?? ringTarget
-                    ?? (guardRoundAvailable && mind.Sight.Seen.Guarding ? GuardRoundWaypoint(creature, quarryGround) : creature.Waypoint);
+            Vector2? plannedWaypoint = mind.Heart == Heart.Broken && !safeToRest
+                ? SteerFleeWaypoint(creature, fleeThreatPos)
+                : stepMeleeTurns.TryGetValue(creature.Id, out RustyWorlds.Walking.MeleeTurn plannedTurn)
+                    && plannedTurn.Kind == RustyWorlds.Walking.MeleeTurnKind.Wait
+                    ? new Vector2(plannedTurn.Point.X, plannedTurn.Point.Z)
+                    : packFlankTarget
+                        ?? ringTarget
+                        ?? (guardRoundAvailable && mind.Sight.Seen.Guarding ? GuardRoundWaypoint(creature, quarryGround) : creature.Waypoint);
             Vector3? waypointFeet = plannedWaypoint is Vector2 wp
                 ? new Vector3(wp.X, StandingAt(creature), wp.Y)
                 : null;
             CreatureWishContext wishCtx = new(
                 QuarryActor: creature.Foe?.Who ?? actors.Player,
-                QuarryFeet: quarry.At,
+                QuarryFeet: mind.Heart == Heart.Broken ? new Vector3(fleeThreatPos.X, StandingAt(creature), fleeThreatPos.Y) : quarry.At,
                 WaypointFeet: waypointFeet,
                 LastSeenFeet: creature.LastSeen,
                 ErrandWhy: creature.Errand?.Why);
@@ -381,7 +936,7 @@ internal sealed partial class CreatureModule : IExplains
         CreatureAct previousAct = creature.ChosenAct;
         CreatureAct chosen = mind.ChosenAct;
 
-        if (chosen == CreatureAct.StepBack && previousAct != CreatureAct.StepBack)
+        if (chosen == CreatureAct.StepBack && previousAct != CreatureAct.StepBack && mind.Heart == Heart.Steady)
             mind.NoteBackedOff();
 
         creature.ChosenAct = chosen;
@@ -404,6 +959,7 @@ internal sealed partial class CreatureModule : IExplains
 
         creature.Behavior = chosen switch
         {
+            CreatureAct.Flee => creature.Behavior with { State = CreatureState.Fleeing, SearchUntilTick = -1 },
             CreatureAct.Rest => creature.Behavior with { State = CreatureState.Resting, SearchUntilTick = -1 },
             CreatureAct.Idle => creature.Behavior with { State = CreatureState.Idle, SearchUntilTick = -1 },
             CreatureAct.Search => creature.Behavior.State == CreatureState.Searching
@@ -463,7 +1019,12 @@ internal sealed partial class CreatureModule : IExplains
                 {
                     Vector2 offset = waypoint - creature.Position;
                     double leg = offset.Length();
-                    travel = Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, leg);
+                    double pace = creature.ChosenAct == CreatureAct.StepBack
+                        && creature.Mind?.Heart == Heart.Wavering
+                        && creature.Mind.Sight.Seen.Arm != QuarryArm.WindingUp
+                        ? kind.PursueSpeedMetresPerSecond * WaveringStepBackPaceShare
+                        : kind.PursueSpeedMetresPerSecond;
+                    travel = Math.Min(pace * time.ElapsedSeconds, leg);
                 }
                 else if (distance > kind.HaltDistanceMetres)
                 {
@@ -472,6 +1033,12 @@ internal sealed partial class CreatureModule : IExplains
                     travel = Math.Min(Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, distance - kind.HaltDistanceMetres), leg);
                 }
             }
+        }
+        else if (creature.Behavior.State == CreatureState.Fleeing)
+        {
+            Vector2 offset = waypoint - creature.Position;
+            double leg = offset.Length();
+            travel = Math.Min(kind.PursueSpeedMetresPerSecond * time.ElapsedSeconds, leg);
         }
         else if (creature.Behavior.State == CreatureState.Searching)
         {
@@ -483,12 +1050,18 @@ internal sealed partial class CreatureModule : IExplains
         if (time.ElapsedSeconds > 0d)
             creature.Position = move(creature, waypoint, travel, time.ElapsedSeconds);
 
+        if (creature.Behavior.State == CreatureState.Fleeing || creature.ChosenAct == CreatureAct.Flee)
+            return null;
+
         distance = CreatureSimulation.PlanarDistance(creature.Position, quarry.At);
         bool wantsStrike = creature.ChosenAct == CreatureAct.Strike || ForcedState(creature) == CreatureState.Attacking;
+        BehaviorTuning strikeTuning = creature.Mind?.Heart == Heart.Wavering
+            ? kind.Tuning with { AttackCooldownTicks = (long)Math.Ceiling(kind.Tuning.AttackCooldownTicks * WaveringCooldownFactor) }
+            : kind.Tuning;
         if (!wantsStrike
             || !canStrikeQuarry
             || !quarry.Sensed
-            || !creature.Behavior.CanAttack(time.Step, kind.Tuning)
+            || !creature.Behavior.CanAttack(time.Step, strikeTuning)
             || distance > kind.ReachMetres)
         {
             return null;
@@ -521,7 +1094,7 @@ internal sealed partial class CreatureModule : IExplains
         Func<double, string>? formatTime = null,
         IReadOnlyList<IExplains>? extraExplainers = null)
     {
-        List<IExplains> explainers = [this];
+        List<IExplains> explainers = [this, feelings];
         if (Wildlife is IExplains wildlifeExplains) explainers.Add(wildlifeExplains);
         if (Minds is Minds liveMinds) explainers.Add(liveMinds);
         if (extraExplainers is not null) explainers.AddRange(extraExplainers);
@@ -689,10 +1262,71 @@ internal sealed partial class CreatureModule : IExplains
         foreach (Creature creature in about.Where(c => c.Awake).Take(MaxMindsSummaryRows))
         {
             string why = creature.Mind?.Chooser.Why() ?? "not yet evaluated";
+            string heartWhy = creature.Mind?.Courage is Courage c
+                ? $" | heart={c.Is}{(c.FightsOn ? " (cornered)" : "")} [{c.Why() ?? "untested"}]"
+                : " | heart=steadfast";
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-                $"#{creature.Id} {creature.Kind.Name} [{creature.Mind?.Chooser.Chosen?.Name ?? "none"}] — {why}"));
+                $"#{creature.Id} {creature.Kind.Name} [{creature.Mind?.Chooser.Chosen?.Name ?? "none"}] — {why}{heartWhy}"));
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>Live courage diagnostics for <c>craft.creature.courage &lt;which&gt;</c> (#13266).</summary>
+    internal string CourageReadout(string which)
+    {
+        if (!started || !actors.Started) return "creatures: not started";
+        string token = string.IsNullOrWhiteSpace(which) || which == "-" ? "selected" : which.Trim();
+        if (token.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            Creature[] awake = [.. about.Where(c => c.Awake)];
+            if (awake.Length == 0) return "no awake creatures";
+            return string.Join(" | ", awake.Select(FormatCourageLine));
+        }
+
+        Creature? target = null;
+        if (token.Equals("selected", StringComparison.OrdinalIgnoreCase))
+        {
+            var chosen = Selected();
+            if (chosen.Creature is Creature sel) target = sel;
+            else return chosen.Why;
+        }
+        else if (token.Equals("followed", StringComparison.OrdinalIgnoreCase) && followedCreatureId is int fid && TryGet(fid, out Creature? followed))
+        {
+            target = followed;
+        }
+        else if (token.Equals("nearest", StringComparison.OrdinalIgnoreCase))
+        {
+            Vector3 at = player.WorldPosition;
+            target = about.Where(c => c.Awake).MinBy(c => CreatureSimulation.PlanarDistance(c.Position, at));
+        }
+        else if (token.StartsWith("creature:", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(token[9..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cid)
+            && TryGet(cid, out Creature? byPrefix))
+        {
+            target = byPrefix;
+        }
+        else if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) && TryGet(id, out Creature? byId))
+        {
+            target = byId;
+        }
+
+        return target is null
+            ? $"no creature matching '{which}' (all, selected, followed, nearest, <id>, or creature:<id>)"
+            : FormatCourageLine(target);
+    }
+
+    private string FormatCourageLine(Creature creature)
+    {
+        if (creature.Mind is not { Courage: Courage c } mind)
+            return $"{creature.Kind.Name}#{creature.Id}: steadfast (never wavers)";
+        double now = actors.Started ? actors.Roster.Now : 0d;
+        string quarryKey = creature.Foe is Creature foe ? foe.Kind.Name : CreatureFeelings.PlayerThreat;
+        string holder = ActorNameForInspector(creature.Who);
+        float fear = feelings.FearToward(holder, quarryKey, now);
+        SavedFearCause[] causes = feelings.CaptureCauses(holder, now);
+        string fearNotes = causes.Length == 0 ? "" : $" ({string.Join(", ", causes.Select(static f => f.What))})";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{creature.Kind.Name}#{creature.Id}: heart={c.Is} for={c.For:0.00}s broke={c.Broke}/{c.Values.Returns} fightsOn={c.FightsOn} safe={c.Safe:0.0}s fell={c.Of(Loss.Fell)} ran={c.Of(Loss.Ran)} leader={c.Of(Loss.Leader)} pending={c.State.Coming.Count} fear={fear:0.0}{fearNotes} why=[{c.Why() ?? "untested"}]");
     }
 }

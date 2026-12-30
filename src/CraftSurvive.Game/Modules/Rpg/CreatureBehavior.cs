@@ -20,6 +20,9 @@ internal enum CreatureState
 
     /// <summary>It has lost the player and looks for them where they were last seen (#10876), for its search's while.</summary>
     Searching = 6,
+
+    /// <summary>Its heart has broken and it runs from danger (#13266).</summary>
+    Fleeing = 7,
 }
 
 /// <summary>What the creature's senses reported this step.</summary>

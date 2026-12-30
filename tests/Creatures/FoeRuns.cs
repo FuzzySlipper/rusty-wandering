@@ -22,20 +22,20 @@ internal static class FoeRuns
     /// <summary>Every kind that fights, in one of these: who of the ruin against whom of the caves, how many of each, and what it always came to.</summary>
     internal static readonly (string Ruin, int Ruined, string Cave, int Caved, string Always)[] Fights =
     [
-        // #13246 R13246-1: current ChosenAct tactical waypoint resolution after DecideMinds
-        // (immediate StepBack displacement on windup and Flanks/Rings gated to ChosenAct.Flank).
+        // #13246 R13246-1 & #13266: living cave predators adopt RustyWorlds Courage (waver on wounds & visible pack
+        // losses while steadfast Prime ruin constructs fight on without wavering); all 12 fights finish cleanly.
         (Collector, 1, Rats, 5, "38EFE36D7C8FF065"),
-        ("reaper", 1, "draft-hound", 3, "8FCA6A56868563A4"),
-        ("stilt-pack", 5, "mouldback", 1, "F110CEC3F6C0F305"),
-        ("skitterer", 1, "root-adder", 1, "499D5E019B822F89"),
-        ("wall-runner", 1, "stalk-bill", 1, "1E91863FF8875D41"),
-        ("carrier", 1, "hummock", 2, "30ABF452193744C6"),
-        ("threshold-lurker", 1, "drop-sloth", 1, "7E95A769ED8CB494"),
-        ("shard-dweller", 1, "salt-monitor", 1, "C24FEE3C785BAC45"),
-        ("brood-skitterer", 6, "plume-neck", 1, "762EEA399B31A6D4"),
+        ("reaper", 1, "draft-hound", 3, "03167E2E7816E9CD"),
+        ("stilt-pack", 5, "mouldback", 1, "5702A20ED2E56B56"),
+        ("skitterer", 1, "root-adder", 1, "0362967E3379364C"),
+        ("wall-runner", 1, "stalk-bill", 1, "F3715B09D5BE76FB"),
+        ("carrier", 1, "hummock", 2, "9509C892BF9E58BF"),
+        ("threshold-lurker", 1, "drop-sloth", 1, "FCA1E215EED6EF77"),
+        ("shard-dweller", 1, "salt-monitor", 1, "D94CC402AD311312"),
+        ("brood-skitterer", 6, "plume-neck", 1, "33FE425CCB6A797E"),
         (Collector, 1, "glass-courser", 2, "9CA4CA892AAA922F"),
-        ("skitterer", 1, "drowner", 1, "7F5C2C81BC6462AA"),
-        ("stilt-pack", 5, "ribbon-stalker", 1, "57F1CACE9F96FF66"),
+        ("skitterer", 1, "drowner", 1, "0D3145DD2A75100F"),
+        ("stilt-pack", 5, "ribbon-stalker", 1, "863E7C88884D3693"),
     ];
 
     internal static readonly (string Name, Action<Arena> Play)[] Rules =

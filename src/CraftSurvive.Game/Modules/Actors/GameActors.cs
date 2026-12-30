@@ -104,6 +104,9 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>What one thinks of another (#12610): which animals fight each other.</summary>
     internal Sides Sides => sides ?? throw new InvalidOperationException("the actors have not started");
 
+    /// <summary>Who has yielded beside the ledger (<see cref="RustyWorlds.Actors.Yields"/>, #13266): wildlife never yields; plumbed cleanly for Strikes.</summary>
+    internal Yields Yields { get; } = new();
+
     internal ActorId Player { get; private set; }
 
     /// <summary>The space of its own that the player is in, a loaded dungeon's or a debug room's, where creatures can live in it.</summary>

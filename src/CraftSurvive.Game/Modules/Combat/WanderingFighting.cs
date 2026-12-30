@@ -259,6 +259,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
     private readonly Func<Harm?>? getHarm;
     private readonly Func<Barriers?>? getBarriers;
     private readonly ActorId? playerId;
+    private readonly Yields? yields;
     private readonly StrikeLog log;
     private readonly HitSteps<CombatExchange> steps;
     private readonly HitSteps<BlowAt> strikeSteps;
@@ -317,13 +318,15 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
         Func<Barriers?>? getBarriers = null,
         Func<ActorId, string>? nameOfActor = null,
         Func<MeleeBody, Vector3, float, bool>? circleReachable = null,
-        ActorId? playerId = null)
+        ActorId? playerId = null,
+        Yields? yields = null)
     {
         this.ledger = ledger;
         this.getRoster = getRoster;
         this.getHarm = getHarm;
         this.getBarriers = getBarriers;
         this.playerId = playerId;
+        this.yields = yields;
         log = new StrikeLog(nameOfActor ?? (id => id.ToString()));
         CircleReachable = circleReachable;
         meleeCircle = new MeleeCircle(
@@ -342,6 +345,9 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
 
     /// <summary>Shared Rusty Worlds two-hand held-item transition owner (<see cref="RustyWorlds.Holding.HeldHands"/>, #13194).</summary>
     internal HeldHands Hands => hands;
+
+    /// <summary>Optional shared <see cref="RustyWorlds.Actors.Yields"/> plumbed to <see cref="RustyWorlds.Actors.Strikes"/> (#13266).</summary>
+    internal Yields? Yields => yields;
 
     /// <summary>Side-effect-free read of the right hand's current draw/swap/regrip/support state (#13194).</summary>
     internal HeldSample SampleRight => hands.Sample(RustyWorlds.Actors.Hands.Right, ActivePlayerDoing);
@@ -2254,7 +2260,7 @@ internal sealed class WanderingFighting : IStrikeRules, IBlastRules
             ? previousBlasts.Save()
             : null;
         boundBarriers = live;
-        strikes = new Strikes(ledger, liveRoster, liveHarm, live, this) { Log = log };
+        strikes = new Strikes(ledger, liveRoster, liveHarm, live, this) { Log = log, Yields = yields };
         blasts = new Blasts(strikes, this);
         blastsOverlayOwner = null;
         blastsOverlay = null;

@@ -11,11 +11,11 @@ internal static class PackRuns
     /// <summary>The kinds that hunt in packs, with what their run always came to.</summary>
     internal static readonly (string Kind, int Count, string Always)[] All =
     [
-        // #13246 R13246-1: current ChosenAct tactical waypoint resolution after DecideMinds,
-        // pre-choice MeleeCircle turn recording (never skipped by StepBack), and Flank/Ring choice gating.
-        ("drift-runner", 4, "C3FE5D2DB97728F9"),
-        ("draft-hound", 3, "C536048B531CD1F6"),
-        ("seep-rat", 5, "8BDAAD7625A637FF"),
+        // #13246 R13246-1 & #13266: living packs (drift-runner, draft-hound, seep-rat) now react via Courage when a
+        // packmate falls in sight at the end of the run; steadfast Prime construct stilt-pack stays unchanged.
+        ("drift-runner", 4, "38C69E8FEC3B9FEA"),
+        ("draft-hound", 3, "F1FE92F554F4CAFE"),
+        ("seep-rat", 5, "356B4A56969FDAAE"),
         ("stilt-pack", 4, "9692BF0587D5A727"),
     ];
 

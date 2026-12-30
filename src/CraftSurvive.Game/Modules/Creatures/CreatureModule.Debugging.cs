@@ -295,6 +295,18 @@ internal sealed partial class CreatureModule
         {
             Part("mind", string.Create(CultureInfo.InvariantCulture,
                 $"choice={mind.Chooser.Chosen?.Name ?? "none"} for={mind.Chooser.For:0.00}s until={mind.Chooser.Until:0.00}s answers={mind.Profile.Values.Answers:0.00}s dice=0x{mind.Dice.State:X8} why=[{mind.Chooser.Why() ?? "none"}]"));
+            if (mind.Courage is RustyWorlds.Actors.Courage heart)
+            {
+                double now = actors.Started ? actors.Roster.Now : 0d;
+                string quarryKey = creature.Foe is Creature foe ? foe.Kind.Name : CreatureFeelings.PlayerThreat;
+                float fear = feelings.FearToward(ActorNameForInspector(creature.Who), quarryKey, now);
+                Part("heart", string.Create(CultureInfo.InvariantCulture,
+                    $"{heart.Is} for={heart.For:0.00}s broke={heart.Broke}/{heart.Values.Returns} fightsOn={heart.FightsOn} safe={heart.Safe:0.0}s fell={heart.Of(RustyWorlds.Actors.Loss.Fell)} ran={heart.Of(RustyWorlds.Actors.Loss.Ran)} leader={heart.Of(RustyWorlds.Actors.Loss.Leader)} pending={heart.State.Coming.Count} fear={fear:0.0} why=[{heart.Why() ?? "untested"}]"));
+            }
+            else
+            {
+                Part("heart", "steadfast (never wavers)");
+            }
             if (mind.QuarryChooser?.Why() is string quarryWhy)
                 Part("quarry", $"choice={mind.QuarryChooser.Chosen?.Name ?? "none"} why=[{quarryWhy}]");
             Part("sight", mind.Sight.Describe());
@@ -423,7 +435,7 @@ internal sealed partial class CreatureModule
                 if (creature.Behavior.SearchUntilTick == long.MaxValue) creature.Behavior = creature.Behavior with { SearchUntilTick = step };
                 return $"released {Describe(creature)}";
             default:
-                return $"force {what} {value}: for a hunter, state <rest|idle|alert|pursue|search|attack> (hunters do not flee: a herd animal does), clip <role>, goto <x>,<z>, freeze, health <n> or release";
+                return $"force {what} {value}: for a hunter, state <rest|idle|alert|pursue|search|attack|flee>, clip <role>, goto <x>,<z>, freeze, health <n> or release";
         }
 
         if (held.Empty) creature.Override = null;
@@ -438,6 +450,7 @@ internal sealed partial class CreatureModule
         "pursue" => CreatureState.Pursuing,
         "search" => CreatureState.Searching,
         "attack" => CreatureState.Attacking,
+        "flee" => CreatureState.Fleeing,
         _ => null,
     };
 

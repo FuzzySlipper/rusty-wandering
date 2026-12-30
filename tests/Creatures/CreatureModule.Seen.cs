@@ -97,6 +97,49 @@ internal sealed partial class CreatureModule
 
     internal CreatureMind? LiveMindOf(int creatureId) => about.Single(one => one.Id == creatureId).Mind;
 
+    /// <summary>Live <see cref="Courage"/> and <see cref="CreatureFeelings"/> diagnostics for a creature in tests (#13266).</summary>
+    internal readonly record struct SeenCourageState(
+        bool HasCourage,
+        Heart Heart,
+        bool FightsOn,
+        int Broke,
+        float? Sum,
+        double ForSeconds,
+        double SafeSeconds,
+        int SeenFell,
+        int SeenRan,
+        int SeenLeader,
+        int ComingCount,
+        Vector2? FleeFrom,
+        float FearTowardPlayer,
+        string? LastWorthSummary);
+
+    internal SeenCourageState SeenCourage(int creatureId)
+    {
+        Creature creature = about.Single(one => one.Id == creatureId);
+        CreatureMind? mind = creature.Mind;
+        Courage? courage = mind?.Courage;
+        double now = actors.Started ? actors.Roster.Now : 0d;
+        float fear = mind is { HasCourage: true }
+            ? feelings.FearToward(ActorNameForInspector(creature.Who), CreatureFeelings.PlayerThreat, now)
+            : 0f;
+        return new SeenCourageState(
+            HasCourage: mind?.HasCourage ?? false,
+            Heart: mind?.Heart ?? Heart.Steady,
+            FightsOn: mind?.FightsOn ?? false,
+            Broke: courage?.Broke ?? 0,
+            Sum: courage?.Sum.Number,
+            ForSeconds: courage?.For ?? 0d,
+            SafeSeconds: courage?.Safe ?? 0d,
+            SeenFell: courage?.Of(Loss.Fell) ?? 0,
+            SeenRan: courage?.Of(Loss.Ran) ?? 0,
+            SeenLeader: courage?.Of(Loss.Leader) ?? 0,
+            ComingCount: courage?.State.Coming.Count ?? 0,
+            FleeFrom: mind?.FleeFrom,
+            FearTowardPlayer: fear,
+            LastWorthSummary: courage?.Sum.ToString());
+    }
+
     internal Vector2? ExpectedRingWaypoint(int creatureId, Vector2 quarryGround) =>
         RingTarget(about.Single(one => one.Id == creatureId), quarryGround);
 
