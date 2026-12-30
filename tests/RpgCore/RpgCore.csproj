@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <!-- The RPG rules and the creature's step are pure product policy: this lane links them directly, so they are checked without a host. -->
     <Compile Include="$(ProductModules)Rpg/CharacterRules.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Rpg/CharacterSheet.cs" LinkBase="Product/Rpg" />

@@ -187,11 +187,14 @@ internal static class PlayerBody
     }
 
     /// <summary>A body standing still where it was placed.</summary>
-    internal static CharacterMotion AtRest(Vector3 localPosition) => new(
+    internal static CharacterMotion AtRest(Vector3 localPosition) => AtRest(localPosition, CharacterStance.Standing);
+
+    /// <summary>A body at rest in <paramref name="stance"/> where it was placed.</summary>
+    internal static CharacterMotion AtRest(Vector3 localPosition, CharacterStance stance) => new(
         Vector3.Zero,
         Vector3.Zero,
         false,
-        CharacterStance.Standing,
+        stance,
         0f,
         0f,
         0f,

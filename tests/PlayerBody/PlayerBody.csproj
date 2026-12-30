@@ -11,7 +11,11 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="RustyWorlds" Version="[$(WorldsVersion)]" Condition="'$(WorldsSource)' == ''" />
+    <ProjectReference Include="$(WorldsSource)/src/RustyWorlds.Presentation/RustyWorlds.Presentation.csproj" Condition="'$(WorldsSource)' != ''" />
     <Compile Include="$(ProductModules)Player/PlayerRecovery.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Player/PlayerMovement.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Player/PlayerFootfalls.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Creatures/WaterAvoidance.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Creatures/CreatureBody.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Player/SwimCurrent.cs" LinkBase="Product/Player" />

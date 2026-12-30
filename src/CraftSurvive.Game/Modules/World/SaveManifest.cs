@@ -42,9 +42,9 @@ internal static class SaveManifest
     internal static SaveKey BuildRemnants { get; } =
         new("build/remnants", "build/remnants.backup", "BuildPieceModule", 0x4D4E_4552, 1);
 
-    /// <summary>Where the player stands, which way they look, and what they have earned.</summary>
+    /// <summary>Where the player stands, which way they look, stance, recovery state, and what they have earned (#13193).</summary>
     internal static SaveKey PlayerContinuation { get; } =
-        new("player/continuation", "player/continuation.backup", "PlayerContinuationStore", 0x5952_4C50, 1);
+        new("player/continuation", "player/continuation.backup", "PlayerContinuationStore", 0x5952_4C50, 2);
 
     /// <summary>The time of day and the difficulty: the world's conditions.</summary>
     internal static SaveKey WorldConditions { get; } =

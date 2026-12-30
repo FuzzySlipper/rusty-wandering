@@ -1,78 +1,52 @@
 using System.Numerics;
-using CraftSurvive.Game.Modules.Terrain;
 using Rusty.Engine;
+using RustyWorlds.Actors;
+using RustyWorlds.Places;
+using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Player;
 
 /// <summary>
-/// What happens when the player's body is found deep inside collision - put there by a teleport, a
-/// block placed into them, or a space changing around them. The character controller pushes a body
-/// out of shallow overlaps a little each step; deeper than it allows, the Engine refuses the step
-/// with <see cref="PenetrationCode"/>. The game does not stop for that: the player is stood at the
-/// first nearby place their body fits - where they last stood clear, or straight above - and play
-/// carries on.
+/// Wandering's thin adapter over shared <see cref="BodyRecovery"/> (#13193, rusty-worlds #13168).
+/// Replaces ad-hoc capsule search with bounded place-coordinate recovery sharing floor/room and
+/// barrier rules with <see cref="ClearSpots"/>, zero-allocation healthy tracking, throttled retries,
+/// and velocity-preserving <see cref="BodyRecovery.AdjustMotion"/>.
 /// </summary>
 internal static class PlayerRecovery
 {
-    /// <summary>The Engine's diagnostic for a step refused because the body is too deep in collision.</summary>
-    internal const string PenetrationCode = "unresolved-character-controller-penetration";
+    /// <summary>Canonical place name for the walking overworld (matches <c>GameActors.Land</c>).</summary>
+    internal const string OverworldPlace = "land";
 
-    /// <summary>How far apart the places tried straight above are.</summary>
-    internal const float SearchStepMetres = 0.25f;
+    /// <summary>The Engine's diagnostic code for a step refused because the body is too deep in collision.</summary>
+    internal const string PenetrationCode = BodyRecovery.PenetrationCode;
 
-    /// <summary>How far above the player, or above where they last stood clear, places are tried.</summary>
-    internal const float SearchHeightMetres = 3f;
+    /// <summary>Whether an Engine refusal is specifically unresolved character-controller penetration.</summary>
+    internal static bool IsPenetration(EngineCallException refusal) => BodyRecovery.IsUnresolvedPenetration(refusal);
 
-    /// <summary>Whether a refusal is the controller giving up on a body too deep in collision.</summary>
-    internal static bool IsPenetration(EngineCallException refusal)
+    /// <summary>Wandering's <see cref="RecoveryRules"/> matching its walkable slope limit and optional game gates.</summary>
+    internal static RecoveryRules CreateRules(
+        Func<Spot, string?>? refusesRecovery = null,
+        Func<Spot, Spot, RecoverySource, BodySize, string?>? refusesCandidate = null,
+        Func<RecoveryReport, Spot?>? fallback = null) => new()
     {
-        foreach (EngineDiagnostic diagnostic in refusal.Diagnostics.Span)
-        {
-            if (diagnostic.Code == PenetrationCode)
-            {
-                return true;
-            }
-        }
+        SteepestSlopeRadians = Angles.ToRadians(PlayerConstants.MaximumSlopeDegrees),
+        RefusesRecovery = refusesRecovery,
+        RefusesCandidate = refusesCandidate,
+        Fallback = fallback,
+    };
 
-        return false;
-    }
+    /// <summary>Creates a <see cref="BodyRecovery"/> configured with Wandering's rules.</summary>
+    internal static BodyRecovery Create(
+        Func<Spot, string?>? refusesRecovery = null,
+        Func<Spot, Spot, RecoverySource, BodySize, string?>? refusesCandidate = null,
+        Func<RecoveryReport, Spot?>? fallback = null) =>
+        new(CreateRules(refusesRecovery, refusesCandidate, fallback));
 
-    /// <summary>
-    /// The places tried, in order, as capsule centres: where the player last stood clear, then
-    /// straight above where they are, then straight above where they last stood clear.
-    /// </summary>
-    internal static IEnumerable<Vector3> Candidates(Vector3 current, Vector3 lastClear)
-    {
-        yield return lastClear;
-        int steps = (int)MathF.Round(SearchHeightMetres / SearchStepMetres);
-        for (int step = 1; step <= steps; step++)
-        {
-            yield return current + (Vector3.UnitY * (step * SearchStepMetres));
-        }
+    /// <summary>Converts recovered feet in scene coordinates to the character controller's capsule centre.</summary>
+    internal static Vector3 ToCapsuleCentre(Vector3 feetScene, float height, float contactSkin) =>
+        feetScene + (Vector3.UnitY * ((height / 2f) + contactSkin));
 
-        for (int step = 1; step <= steps; step++)
-        {
-            yield return lastClear + (Vector3.UnitY * (step * SearchStepMetres));
-        }
-    }
-
-    /// <summary>The first candidate where a capsule of the body's size overlaps nothing, if any.</summary>
-    internal static Vector3? FirstClear(ISpatialService spatial, SpatialSession session, IEnumerable<Vector3> candidates,
-        float height, float radius, float contactSkin)
-    {
-        double halfSegment = Math.Max(0d, (height / 2d) - radius);
-        foreach (Vector3 centre in candidates)
-        {
-            SpatialHit hit = spatial.OverlapCapsule(new SpatialCapsuleQueryRequest(
-                session, centre, halfSegment, radius, Vector3.Zero, contactSkin,
-                new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
-                ReadOnlyMemory<SpatialEntityCollider>.Empty, ReadOnlyMemory<ulong>.Empty));
-            if (!hit.Present)
-            {
-                return centre;
-            }
-        }
-
-        return null;
-    }
+    /// <summary>Converts a character controller's capsule centre in scene coordinates to feet.</summary>
+    internal static Vector3 ToFeet(Vector3 centreScene, float height) =>
+        centreScene - (Vector3.UnitY * (height / 2f));
 }

@@ -248,6 +248,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         pieces = new BuildPieceModule(context.Engine, context.Content, store, terrain, frame, cues);
         player.Pieces = pieces;
         worldBarriers = new WorldBarriers(context.Engine.Spatial, () => player.Session, () => terrain.Session, context.Engine.Audio);
+        player.RecoveryBarriers = () => worldBarriers.Current;
         BindBounds();
         sky = new DayNightSky(context.Engine, () => frame.ToLocal(player.WorldEyePosition), () => terrain.ActiveSession);
         conditions = new WorldConditionsModule(context.Engine, store, terrain.SaveIdentity, sky, () => player.HeadSubmerged, ui, () => player.HeadInNativeOcean);

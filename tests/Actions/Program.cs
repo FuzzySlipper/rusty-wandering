@@ -11,6 +11,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("input-movement-edges", () => InputRuns.MovementAndEdges(stage.Value)),
     ("input-clear-and-handoff", () => InputRuns.ClearAndHandoff(stage.Value)),
     ("input-climb-grace", () => InputRuns.ClimbGrace(stage.Value)),
+    ("player-onfoot-and-body-recovery", () => OnFootAndRecoveryRuns.PlayerOnFootAndRecovery()),
     ("combat-strike-and-stance", () => CombatRuns.StrikeAndStance(stage.Value)),
     ("combat-firearm-ads", () => CombatRuns.FirearmAds(stage.Value)),
     ("firearm-armory-reloads-and-handling", () => FirearmRuns.ArmoryReloadsAndHandling(stage.Value)),

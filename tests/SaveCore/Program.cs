@@ -24,6 +24,7 @@ using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
+using CharacterStance = Rusty.Engine.CharacterStance;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
@@ -51,7 +52,10 @@ index.Place(BlockEntityKind.Light, new VoxelAddress(9, 9, 9), 1);
 index.Place(BlockEntityKind.Door, new VoxelAddress(-4, 12, 7), 1);
 index.Place(BlockEntityKind.Container, new VoxelAddress(-4, 12, 8), 5);
 BlockEntityRecord[] entities = index.Snapshot();
-PlayerContinuation player = new(812.5, 14.0, -96.25, 1.25, -0.3, 17, 2, 350, 6);
+PlayerContinuation player = new(812.5, 14.0, -96.25, 1.25, -0.3, 17, 2, 350, 6,
+    CharacterStance.Crouched, StandWaits: true,
+    HasLastSound: true, LastSoundX: 810.25, LastSoundY: 14.0, LastSoundZ: -95.5,
+    LastSoundYaw: 0.75f, LastSoundStance: CharacterStance.Standing, RecoveryHeld: true);
 WorldConditionsState conditions = new(12, 0.8125, Difficulty.Harsh);
 SurvivalState tracks = SurvivalState.Fresh with { Satiety = 61.25, Breath = 7.5, Wetness = 0.4, Chill = 0.15 };
 EquippedItem[] wornGear =
@@ -590,6 +594,17 @@ Check.That(Refuses(entityCodec, badEntityKind), "a block entity of an unknown ki
 PlayerContinuationCodec playerCodec = new(identity, MaximumHealth);
 Check.That(Throws(() => playerCodec.Encode(player with { Health = MaximumHealth + 1 })), "a continuation past maximum health cannot be saved");
 Check.That(Throws(() => playerCodec.Encode(player with { FeetX = double.NaN })), "a continuation that is not a position cannot be saved");
+Check.That(Throws(() => playerCodec.Encode(player with { Stance = CharacterStance.Standing, StandWaits = true })), "a standing continuation cannot wait to stand (#13193)");
+Check.That(Throws(() => playerCodec.Encode(player with { HasLastSound = false, LastSoundX = 1.0 })), "recovery coordinates without HasLastSound cannot be saved (#13193)");
+Check.That(Throws(() => playerCodec.Encode(player with { HasLastSound = true, LastSoundX = double.NaN })), "non-finite recovery spot cannot be saved (#13193)");
+byte[] badStance = playerCodec.Encode(player);
+badStance[SaveEnvelope.HeaderBytes + (sizeof(double) * 5) + (sizeof(int) * 4)] = 9;
+Check.That(Refuses(playerCodec, badStance), "a continuation with an unknown stance code must be refused (#13193)");
+byte[] badWaitFlag = playerCodec.Encode(player);
+badWaitFlag[SaveEnvelope.HeaderBytes + (sizeof(double) * 5) + (sizeof(int) * 4) + 1] = 2;
+Check.That(Refuses(playerCodec, badWaitFlag), "a continuation with an invalid boolean flag must be refused (#13193)");
+PlayerContinuation standingClean = new(12.5, 4.0, -8.5, 0.2, -0.1, 15, 0, 50, 1);
+Check.Equal(standingClean, playerCodec.Decode(playerCodec.Encode(standingClean)), "default standing continuation without last-sound spot round-trips cleanly (#13193)");
 PackUseHoldCodec packHoldCodec = new(identity);
 Check.That(Throws(() => packHoldCodec.Encode(-0.1f)), "negative pack-use hold time cannot be saved (#12730)");
 Check.That(Throws(() => packHoldCodec.Encode(float.NaN)), "NaN pack-use hold time cannot be saved (#12730)");

@@ -24,13 +24,15 @@ internal readonly record struct BodyStep(
     float Immersion,
     bool HeldBefore,
     bool Held,
-    bool WedgedBefore = false);
+    bool WedgedBefore = false,
+    int? DeliberateSteps = null);
 
 /// <summary>
 /// Hears the player's body: a footfall every stride walked on the ground, a jump when the body
 /// starts rising from the ground, a landing (hard after a long fall) when it comes back down, a
-/// splash on going into water, and a grip on taking hold of a face. It keeps only the distance
-/// walked since the last footfall.
+/// splash on going into water, and a grip on taking hold of a face. When <see cref="BodyStep.DeliberateSteps"/>
+/// is supplied (from <c>RustyWorlds.Moving.OnFoot</c>), those authoritative deliberate strides drive
+/// footsteps directly so wall pushing, shoves, platform carry, and origin rebases earn zero steps.
 /// </summary>
 internal sealed class PlayerFootfalls
 {
@@ -54,11 +56,21 @@ internal sealed class PlayerFootfalls
         BodySound heard = BodySound.None;
         if (step.Grounded && step.GroundedBefore && step.Immersion < SplashImmersion)
         {
-            walked += step.PlanarMetres;
-            if (walked >= StrideMetres)
+            if (step.DeliberateSteps is int earned)
             {
-                walked -= StrideMetres;
-                heard |= BodySound.Footstep;
+                if (earned > 0)
+                {
+                    heard |= BodySound.Footstep;
+                }
+            }
+            else
+            {
+                walked += step.PlanarMetres;
+                if (walked >= StrideMetres)
+                {
+                    walked -= StrideMetres;
+                    heard |= BodySound.Footstep;
+                }
             }
         }
 

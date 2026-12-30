@@ -8,6 +8,11 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyWorlds.Actors;
+using RustyWorlds.Between;
+using RustyWorlds.Moving;
+using RustyWorlds.Places;
+using RustyWorlds.Walking;
 
 // The player's body against the Engine's own collision, headless: a body sunk deep in stone is
 // refused a step by the Engine, and the product's recovery stands it at the first clear place
@@ -43,12 +48,17 @@ host.Call(engine =>
 
     CharacterControllerConfig body = PlayerBody.Configure(engine.Spatial.DefaultCharacterControllerConfig());
     float height = PlayerBody.Height(CharacterStance.Standing);
-    Vector3 sunk = new(8.5f, StoneTop - 1f, 8.5f);
-    Vector3 standing = new(8.5f, StoneTop + (height / 2f) + PlayerConstants.SpawnClearance, 8.5f);
+    BodySize standingBody = new(body.Shape.Radius, height);
+    // Engulfed 1 m into the stone top (feet at StoneTop - 1, top above StoneTop): deep enough for Engine refusal,
+    // without being sealed completely beneath a separate overhead floor slab.
+    Vector3 sunkFeet = new(8.5f, StoneTop - 1f, 8.5f);
+    Vector3 sunk = PlayerRecovery.ToCapsuleCentre(sunkFeet, height, body.Shape.ContactSkin);
+    Vector3 standingFeet = new(8.5f, StoneTop, 8.5f);
+    WalkGround voxelGround = new(new Barriers(engine.Spatial, session));
+    EngineCallException? sunkRefusal = null;
 
     Check.Section("the Engine refuses a step deep in collision with the code recovery listens for", () =>
     {
-        EngineCallException? refusal = null;
         try
         {
             engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
@@ -58,23 +68,39 @@ host.Call(engine =>
         }
         catch (EngineCallException caught)
         {
-            refusal = caught;
+            sunkRefusal = caught;
         }
 
-        Check.That(refusal is not null && PlayerRecovery.IsPenetration(refusal),
-            $"a body {StoneTop - sunk.Y:F0} m into stone must be refused with {PlayerRecovery.PenetrationCode}, was {refusal?.Message ?? "accepted"}");
+        Check.That(sunkRefusal is not null && PlayerRecovery.IsPenetration(sunkRefusal),
+            $"a body {StoneTop - sunk.Y:F0} m into stone must be refused with {PlayerRecovery.PenetrationCode}, was {sunkRefusal?.Message ?? "accepted"}");
     });
 
-    Check.Section("recovery stands a sunk body at the first clear place above", () =>
+    Check.Section("BodyRecovery stands a sunk body at the first clear place above and adjusts velocity", () =>
     {
-        Vector3? clear = PlayerRecovery.FirstClear(engine.Spatial, session, PlayerRecovery.Candidates(sunk, sunk),
-            height, body.Shape.Radius, body.Shape.ContactSkin);
-        Check.That(clear is Vector3 found && found.Y >= StoneTop + (height / 2f) && found.Y < StoneTop + (height / 2f) + PlayerRecovery.SearchStepMetres + 0.1f,
-            $"the body must be stood just clear of the stone's top, was {clear}");
-        if (clear is Vector3 place)
+        BodyRecovery recovery = PlayerRecovery.Create();
+        CharacterMotion movingIntoStone = PlayerBody.AtRest(sunk) with
         {
+            ControlledVelocity = new Vector3(1.5f, -4f, 0f),
+        };
+        Spot stuckSpot = new(PlayerRecovery.OverworldPlace, sunkFeet, 0f);
+        RecoveryResult result = recovery.Recover(
+            voxelGround, in stuckSpot, in movingIntoStone, standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: sunkRefusal);
+
+        Check.Equal(RecoveryOutcome.Recovered, result.Outcome, $"sunk body must recover above stone ({result.Report.Reason})");
+        Check.Equal(RecoverySource.Above, result.Report.Source, "with no remembered spot, recovery searches straight above");
+        Check.That(result.Spot is Spot found && found.Feet.Y >= StoneTop - 0.02f && found.Feet.Y <= StoneTop + 0.3f,
+            $"recovered feet must stand on stone top {StoneTop}, was {result.Spot?.Feet}");
+        // AdjustMotion strips only downward velocity pointing back into stone, keeping tangential X speed.
+        Check.That(result.Motion.ControlledVelocity.Y >= -1e-4f && MathF.Abs(result.Motion.ControlledVelocity.X - 1.5f) < 0.05f,
+            $"AdjustMotion must remove only obstacle-directed velocity (got {result.Motion.ControlledVelocity})");
+
+        if (result.Spot is Spot placed)
+        {
+            Vector3 centre = PlayerRecovery.ToCapsuleCentre(placed.Feet, height, body.Shape.ContactSkin);
             CharacterStepReceipt receipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
-                session, place, PlayerBody.AtRest(place), default,
+                session, centre, result.Motion, default,
                 ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty,
                 body, default(CharacterControllerCommand) with { StepSeconds = (float)PlayerConstants.ControllerStepSeconds, Sequence = 2UL }));
             Check.That(receipt.Transform.Translation.Y >= StoneTop + (height / 2f) - body.Recovery.NormalNudge,
@@ -82,20 +108,73 @@ host.Call(engine =>
         }
     });
 
-    Check.Section("where the player last stood clear is tried first", () =>
+    Check.Section("BodyRecovery remembers last sound spot in place coordinates and recovers back to it", () =>
     {
-        Vector3? clear = PlayerRecovery.FirstClear(engine.Spatial, session, PlayerRecovery.Candidates(sunk, standing),
-            height, body.Shape.Radius, body.Shape.ContactSkin);
-        Check.Equal<Vector3?>(standing, clear, "a body sunk after standing clear must go back to where it stood");
+        BodyRecovery recovery = PlayerRecovery.Create();
+        Spot remembered = new(PlayerRecovery.OverworldPlace, standingFeet, 0.5f);
+        recovery.NoteHealthy(in remembered, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+
+        Spot stuckSpot = new(PlayerRecovery.OverworldPlace, sunkFeet, 0f);
+        RecoveryResult result = recovery.Recover(
+            voxelGround, in stuckSpot, PlayerBody.AtRest(sunk), standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: sunkRefusal);
+
+        Check.Equal(RecoveryOutcome.Recovered, result.Outcome, $"should recover to remembered spot ({result.Report.Reason})");
+        Check.Equal(RecoverySource.Remembered, result.Report.Source, "remembered sound spot wins on tie/nearest");
+        Check.That(result.Spot is Spot chosen && Vector3.Distance(chosen.Feet, standingFeet) < 0.05f,
+            $"recovered spot must match remembered standing feet {standingFeet}, was {result.Spot?.Feet}");
     });
 
-    Check.Section("a body buried deeper than the search reaches stays put rather than being placed in stone", () =>
+    Check.Section("BodyRecovery holds stable when buried deeper than reach, throttles retries, and ignores missing/pending cases", () =>
     {
-        // Low enough in the stone that the whole search, straight up, stays inside it.
         Vector3 buried = sunk with { Y = (height / 2f) + PlayerConstants.SpawnClearance };
-        Vector3? clear = PlayerRecovery.FirstClear(engine.Spatial, session, PlayerRecovery.Candidates(buried, buried),
-            height, body.Shape.Radius, body.Shape.ContactSkin);
-        Check.Equal<Vector3?>(null, clear, "no place inside the stone may be called clear");
+        Vector3 buriedFeet = PlayerRecovery.ToFeet(buried, height);
+        EngineCallException? buriedRefusal = null;
+        try
+        {
+            engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                session, buried, PlayerBody.AtRest(buried), default,
+                ReadOnlyMemory<CharacterObstacle>.Empty, ReadOnlyMemory<CharacterMeshInstance>.Empty,
+                body, default(CharacterControllerCommand) with { StepSeconds = (float)PlayerConstants.ControllerStepSeconds, Sequence = 3UL }));
+        }
+        catch (EngineCallException caught)
+        {
+            buriedRefusal = caught;
+        }
+        Check.That(buriedRefusal is not null && PlayerRecovery.IsPenetration(buriedRefusal), "deeply buried capsule must be refused");
+
+        BodyRecovery recovery = PlayerRecovery.Create();
+        Spot buriedSpot = new(PlayerRecovery.OverworldPlace, buriedFeet, 0f);
+
+        // Missing failure -> Ignored (never moves).
+        RecoveryResult ignored = recovery.Recover(
+            voxelGround, in buriedSpot, PlayerBody.AtRest(buried), standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: null);
+        Check.Equal(RecoveryOutcome.Ignored, ignored.Outcome, "null failure must return Ignored");
+
+        // Pending colliders -> WaitingForColliders (never moves).
+        RecoveryResult waiting = recovery.Recover(
+            voxelGround, in buriedSpot, PlayerBody.AtRest(buried), standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            collidersPending: true, failure: buriedRefusal);
+        Check.Equal(RecoveryOutcome.WaitingForColliders, waiting.Outcome, "pending colliders must never teleport the body");
+
+        // Colliders ready, buried deeper than reach -> HeldNoCandidate, FirstNotice once, then throttled until RetrySeconds.
+        RecoveryResult firstHold = recovery.Recover(
+            voxelGround, in buriedSpot, PlayerBody.AtRest(buried), standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: buriedRefusal, elapsedSeconds: 1f / 60f, groundRevision: 1);
+        Check.Equal(RecoveryOutcome.HeldNoCandidate, firstHold.Outcome, "deeply buried body must stay put");
+        Check.That(firstHold.FirstNotice && firstHold.Searched && recovery.Held, "first hold notifies once and searches");
+
+        RecoveryResult throttled = recovery.Recover(
+            voxelGround, in buriedSpot, PlayerBody.AtRest(buried), standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: buriedRefusal, elapsedSeconds: 0.25f, groundRevision: 1);
+        Check.Equal(RecoveryOutcome.HeldNoCandidate, throttled.Outcome, "throttled retry stays HeldNoCandidate");
+        Check.That(!throttled.FirstNotice && !throttled.Searched, "throttled retry within RetrySeconds skips redundant search and notice");
     });
 
     // A river's current on a swimmer (#9879): it builds after a grace, carries the swimmer, and weakens
@@ -979,6 +1058,361 @@ host.Call(engine =>
             CharacterRules.Derive(CharacterAttributes.Starting, CharacterRules.MinimumLevel).MaximumStamina);
         Check.Equal(derived, PlayerConstants.StartingClimbReachMetres,
             "PlayerConstants.StartingClimbReachMetres must stay aligned with starting stamina and climb speed");
+    });
+
+    // --- Shared RustyWorlds.Moving.OnFoot parity (#13193) ---
+    Check.Section("OnFoot parity: Wandering speeds, SurfaceGrip, crouch hold-vs-switch, shoves vs knockback, wall-stop, carry, step-aside, and save/restore (#13193)", () =>
+    {
+        // 1. SurfaceGrip shares reproduce PlayerBody.WithFooting for Normal, Wet, and Ice.
+        foreach (FootingKind kind in new[] { FootingKind.Normal, FootingKind.Wet, FootingKind.Ice })
+        {
+            CharacterGroundConfig expected = PlayerBody.WithFooting(body, kind).Ground;
+            CharacterGroundConfig actual = PlayerMovement.GripFor(kind).Apply(body.Ground);
+            Check.That(MathF.Abs(actual.Acceleration - expected.Acceleration) < 1e-4f
+                && MathF.Abs(actual.Braking - expected.Braking) < 1e-4f
+                && MathF.Abs(actual.Friction - expected.Friction) < 1e-4f
+                && MathF.Abs(actual.ForwardSpeed - expected.ForwardSpeed) < 1e-4f,
+                $"SurfaceGrip for {kind} must match PlayerBody.WithFooting (got accel={actual.Acceleration}, brake={actual.Braking}, fric={actual.Friction})");
+        }
+
+        // 2. WanderingMoveRules enforces stamina/hazard sprint gates and load/status speed scaling.
+        bool canSprint = true;
+        float speedScale = 1f;
+        OnFoot rulesFoot = PlayerMovement.Create(() => canSprint, () => speedScale);
+        CharacterMotion groundedStanding = PlayerBody.AtRest(Vector3.Zero) with { Grounded = true };
+
+        rulesFoot.Sprint(true);
+        MovePlan sprintPlan = rulesFoot.Prepare(body, groundedStanding, new(0f, 1f), SurfaceGrip.Normal, 1f / 60f);
+        Check.Equal(PlayerConstants.SprintSpeed, sprintPlan.Config.Ground.ForwardSpeed, "standing sprint uses Wandering SprintSpeed (8 m/s)");
+
+        canSprint = false;
+        MovePlan exhaustedPlan = rulesFoot.Prepare(body, groundedStanding, new(0f, 1f), SurfaceGrip.Normal, 1f / 60f);
+        Check.Equal(PlayerConstants.GroundSpeed, exhaustedPlan.Config.Ground.ForwardSpeed, "exhausted/numbed/seized body falls back to GroundSpeed (7 m/s)");
+
+        canSprint = true;
+        speedScale = 0.6f;
+        MovePlan encumberedPlan = rulesFoot.Prepare(body, groundedStanding, new(0f, 1f), SurfaceGrip.Normal, 1f / 60f);
+        Check.That(MathF.Abs(encumberedPlan.Config.Ground.ForwardSpeed - (PlayerConstants.SprintSpeed * 0.6f)) < 1e-4f,
+            $"MoveSpeedScale must scale speeds cleanly (got {encumberedPlan.Config.Ground.ForwardSpeed})");
+
+        // 3. Real Engine low-lintel & wall test chamber:
+        //    Floor y = 0, low lintel y = [1.35 .. 3.0] from z = -4 to z = -1, solid north wall at z = -6.5..-6.
+        using SpatialSession onFootSession = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes));
+        List<Vector3> roomVerts = [];
+        List<Triangle> roomTris = [];
+        static void Box(List<Vector3> v, List<Triangle> t, Vector3 min, Vector3 max)
+        {
+            uint b = (uint)v.Count;
+            v.AddRange([
+                new(min.X, min.Y, min.Z), new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
+                new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), new(max.X, max.Y, max.Z), new(min.X, max.Y, max.Z),
+            ]);
+            int[][] faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
+            foreach (int[] f in faces) t.Add(new(b + (uint)f[0], b + (uint)f[1], b + (uint)f[2]));
+        }
+        Box(roomVerts, roomTris, new(-10f, -1f, -10f), new(10f, 0f, 10f));      // floor
+        Box(roomVerts, roomTris, new(-4f, 1.35f, -4f), new(4f, 3f, -1f));       // low lintel (fits crouched 1.0 m, blocks standing 1.75 m)
+        Box(roomVerts, roomTris, new(-10f, 0f, -6.5f), new(10f, 4f, -6f));      // solid wall
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(
+            onFootSession,
+            new[] { new StaticMeshAsset(101UL, 0u, (uint)roomVerts.Count, 0u, (uint)roomTris.Count) },
+            roomVerts.ToArray(), roomTris.ToArray(),
+            new[] { new StaticMeshInstance(101UL, 101UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)) }));
+
+        const float Dt = (float)PlayerConstants.ControllerStepSeconds;
+        ulong seq = 0;
+
+        MoveStep RunStep(OnFoot foot, ref Vector3 pos, ref CharacterMotion mot, Vector2 wish, SurfaceGrip grip = default,
+            Vector3 shove = default, Vector3 impulse = default, bool aside = false,
+            CharacterSupport support = default, ReadOnlyMemory<CharacterObstacle> obstacles = default)
+        {
+            CharacterMotion before = mot;
+            MovePlan plan = foot.Prepare(body, before, wish, grip, Dt, shove, impulse, aside);
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                onFootSession, pos, before, support, obstacles, ReadOnlyMemory<CharacterMeshInstance>.Empty, plan.Config,
+                new CharacterControllerCommand(plan.Wish, 0f, false, false, plan.CrouchRequested, plan.ExternalVelocity, plan.ExternalImpulse, Dt, ++seq)));
+            MoveStep s = foot.Settle(plan, before, r, Dt);
+            pos = r.Transform.Translation;
+            mot = s.Motion;
+            return s;
+        }
+
+        // 3a. Hold-mode crouch under low lintel -> StandWaits -> save/restore OnFootState -> walk out -> stands up.
+        OnFoot holdFoot = PlayerMovement.Create(() => true);
+        Vector3 pos = PlayerRecovery.ToCapsuleCentre(new(0f, 0f, 1.5f), height, body.Shape.ContactSkin);
+        CharacterMotion mot = PlayerBody.AtRest(pos);
+        holdFoot.Crouch(true, fromHold: true);
+        MoveStep last = default;
+        for (int i = 0; i < 65; i++) last = RunStep(holdFoot, ref pos, ref mot, new(0f, 1f));
+        Check.Equal(CharacterStance.Crouched, last.Stance, "held crouch enters low lintel");
+        Check.That(last.Feet.Z < -1.3f && last.Feet.Z > -3.8f, $"player walked under low lintel (z={last.Feet.Z:F2})");
+
+        holdFoot.Crouch(false, fromHold: true);
+        last = RunStep(holdFoot, ref pos, ref mot, Vector2.Zero);
+        Check.That(last.StandBlocked && holdFoot.StandWaits && !holdFoot.AboutTo && last.Stance == CharacterStance.Crouched,
+            "releasing held crouch under low roof sets StandWaits and clears AboutTo while staying crouched");
+
+        // Save OnFootState while sprint is on: sprint is never saved, Stance + StandWaits survive restore.
+        holdFoot.Sprint(true);
+        OnFootState savedFoot = holdFoot.Read();
+        Check.Equal(new OnFootState(CharacterStance.Crouched, true), savedFoot, "OnFootState keeps Crouched + StandWaits");
+        OnFoot restoredFoot = PlayerMovement.Create(() => true);
+        restoredFoot.Restore(savedFoot);
+        Check.That(restoredFoot.Stance == CharacterStance.Crouched && restoredFoot.StandWaits && !restoredFoot.SprintOn,
+            "restored OnFoot keeps Crouched + StandWaits and clears SprintOn");
+
+        for (int i = 0; i < 160; i++) last = RunStep(restoredFoot, ref pos, ref mot, new(0f, 1f));
+        Check.That(last.Stance == CharacterStance.Standing && !restoredFoot.StandWaits && last.Feet.Z < -4.2f,
+            $"restored player stands automatically once clear of low roof (stance={last.Stance}, waits={restoredFoot.StandWaits}, z={last.Feet.Z:F2})");
+
+        // 3b. Switch-mode crouch drops refused stand under low roof and stays crouched after exiting until toggled again.
+        OnFoot switchFoot = PlayerMovement.Create(() => true);
+        pos = PlayerRecovery.ToCapsuleCentre(new(0f, 0f, -2.5f), PlayerConstants.CrouchedHeight, body.Shape.ContactSkin);
+        mot = PlayerBody.AtRest(pos, CharacterStance.Crouched);
+        switchFoot.Place(CharacterStance.Crouched);
+        RunStep(switchFoot, ref pos, ref mot, Vector2.Zero);
+        switchFoot.ToggleCrouch();
+        last = RunStep(switchFoot, ref pos, ref mot, Vector2.Zero);
+        Check.That(last.StandBlocked && !switchFoot.StandWaits && switchFoot.WantsCrouch,
+            "switched crouch drops refused stand under low roof");
+        for (int i = 0; i < 160; i++) last = RunStep(switchFoot, ref pos, ref mot, new(0f, 1f));
+        Check.Equal(CharacterStance.Crouched, last.Stance, "switched crouch stays crouched after leaving low roof");
+        switchFoot.ToggleCrouch();
+        last = RunStep(switchFoot, ref pos, ref mot, Vector2.Zero);
+        Check.Equal(CharacterStance.Standing, last.Stance, "second switched crouch toggle stands up in open room");
+
+        // 3c. Pushing into solid wall earns zero deliberate steps and reports Blocked + !Sprinting.
+        PlayerFootfalls footfalls = new();
+        for (int i = 0; i < 180; i++) last = RunStep(switchFoot, ref pos, ref mot, new(0f, 1f)); // walk up to z = -6 wall
+        long stepsAtWall = switchFoot.TotalSteps;
+        switchFoot.Sprint(true);
+        int wallFootsteps = 0;
+        for (int i = 0; i < 120; i++)
+        {
+            bool groundedBefore = mot.Grounded;
+            last = RunStep(switchFoot, ref pos, ref mot, new(0f, 1f));
+            Check.That(last.Travelled == 0f && last.StepsEarned == 0 && !last.Sprinting && last.Blocked,
+                $"pushing into solid wall earns no steps and reports Blocked (travel={last.Travelled}, blocked={last.Blocked})");
+            BodySound heard = footfalls.Hear(new BodyStep(groundedBefore, last.Grounded, 0f, 0f, last.Travelled, 0f, 0f, false, false, false, last.StepsEarned));
+            if (heard.HasFlag(BodySound.Footstep)) wallFootsteps++;
+        }
+        Check.Equal(stepsAtWall, switchFoot.TotalSteps, "TotalSteps does not advance while pushing into a wall");
+        Check.Equal(0, wallFootsteps, "PlayerFootfalls emits zero footsteps while pushing into a wall");
+
+        // 3d. One-step shove (Doing.Goes style) vs decaying knockback impulse + simultaneous shove+knockback.
+        OnFoot shoveFoot = PlayerMovement.Create(() => true);
+        pos = PlayerRecovery.ToCapsuleCentre(new(0f, 0f, 4f), height, body.Shape.ContactSkin);
+        mot = PlayerBody.AtRest(pos);
+        for (int i = 0; i < 20; i++) RunStep(shoveFoot, ref pos, ref mot, Vector2.Zero);
+
+        float xBeforeShove = pos.X;
+        last = RunStep(shoveFoot, ref pos, ref mot, Vector2.Zero, shove: new(0.08f, 0f, 0f));
+        Check.That(last.Shoved > 0.05f && last.Travelled == 0f && last.StepsEarned == 0 && mot.ExternalVelocity == Vector3.Zero,
+            $"one-step shove sweeps once and strips ExternalVelocity (shoved={last.Shoved:F3}, ext={mot.ExternalVelocity})");
+        float xAfterShove = pos.X;
+        Check.That(xAfterShove - xBeforeShove > 0.05f, "one-step shove moved body sideways");
+        RunStep(shoveFoot, ref pos, ref mot, Vector2.Zero);
+        Check.That(MathF.Abs(pos.X - xAfterShove) < 0.002f, "one-step shove never coasts into the next step");
+
+        last = RunStep(shoveFoot, ref pos, ref mot, Vector2.Zero, impulse: new(6f, 0f, 0f));
+        Check.That(mot.ExternalVelocity.X > 1f && last.StepsEarned == 0, "knockback impulse stays in ExternalVelocity and earns zero steps");
+        float knockX = mot.ExternalVelocity.X;
+        // Simultaneous orthogonal shove preserves decaying X knockback while stripping Z shove.
+        RunStep(shoveFoot, ref pos, ref mot, Vector2.Zero, shove: new(0f, 0f, 0.05f));
+        Check.That(mot.ExternalVelocity.X > knockX * 0.7f && MathF.Abs(mot.ExternalVelocity.Z) < 0.001f,
+            $"simultaneous shove keeps knockback X and strips shove Z (ext={mot.ExternalVelocity})");
+        Check.Equal(0L, shoveFoot.TotalSteps, "shoves and knockback never earn deliberate footsteps");
+
+        // 3e. Moving platform carry and MoveOrigin earn zero steps; stepping aside resets switched sprint and stride.
+        OnFoot carryFoot = PlayerMovement.Create(() => true);
+        Vector3 platPos = new(0f, 0.5f, 7f);
+        Vector3 platVel = new(3f, 0f, 0f);
+        pos = PlayerRecovery.ToCapsuleCentre(new(0f, 1.0f, 7f), height, body.Shape.ContactSkin);
+        mot = PlayerBody.AtRest(pos);
+        bool onPlat = false;
+        float carriedTotal = 0f;
+        for (int i = 0; i < 60; i++)
+        {
+            platPos += platVel * Dt;
+            CharacterObstacle deck = new(999, new Transform(platPos, Quaternion.Identity, Vector3.One),
+                new(-2f, -0.5f, -2f), new(2f, 0.5f, 2f), true, platVel, Vector3.Zero);
+            CharacterSupport sup = onPlat ? new CharacterSupport(true, CharacterSupportLifecycle.Active, 999, deck.Transform) : default;
+            CharacterControllerConfig carryCfg = body with { Platform = body.Platform with { CarryTranslation = true } };
+            CharacterMotion before = mot;
+            MovePlan plan = carryFoot.Prepare(carryCfg, before, Vector2.Zero, SurfaceGrip.Normal, Dt);
+            CharacterStepReceipt r = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                onFootSession, pos, before, sup, new[] { deck }, ReadOnlyMemory<CharacterMeshInstance>.Empty, plan.Config,
+                new CharacterControllerCommand(plan.Wish, 0f, false, false, plan.CrouchRequested, plan.ExternalVelocity, plan.ExternalImpulse, Dt, ++seq)));
+            MoveStep s = carryFoot.Settle(plan, before, r, Dt);
+            pos = r.Transform.Translation;
+            mot = s.Motion;
+            onPlat = (r.Platform.Present && r.Platform.Entity == 999) || (r.Ground.Present && r.Ground.SourceEntity == 999);
+            carriedTotal += s.Carried;
+            Check.Equal(0, s.StepsEarned, "standing on a moving platform earns zero deliberate steps");
+        }
+        Check.That(carriedTotal > 0.5f && carryFoot.TotalSteps == 0, $"platform carried body ({carriedTotal:F2} m) with zero deliberate steps");
+        carryFoot.MoveOrigin(new(1024f, 0f, -1024f));
+        Check.Equal(0L, carryFoot.TotalSteps, "MoveOrigin earns zero steps");
+
+        // Stepping aside cancels switched sprint and clears partial stride progress.
+        carryFoot.Place(CharacterStance.Standing);
+        pos = PlayerRecovery.ToCapsuleCentre(new(0f, 0f, 4f), height, body.Shape.ContactSkin);
+        mot = PlayerBody.AtRest(pos);
+        for (int i = 0; i < 15; i++) RunStep(carryFoot, ref pos, ref mot, new(0f, 1f));
+        carryFoot.ToggleSprint();
+        Check.That(carryFoot.SprintOn && carryFoot.StrideProgress > 0f, "switched sprint and partial stride active before step-aside");
+        last = RunStep(carryFoot, ref pos, ref mot, new(0f, 1f), aside: true);
+        Check.That(last.SteppedAside && !carryFoot.SprintOn && carryFoot.StrideProgress == 0f && last.StepsEarned == 0,
+            "stepping aside cancels switched sprint, resets stride progress, and earns zero steps");
+    });
+
+    // --- Shared RustyWorlds.Places.BodyRecovery parity (#13193) ---
+    Check.Section("BodyRecovery parity: 0-alloc healthy steps, origin-rebase survival, shut-door & crouched recovery, hole rejection, invalidation, and reload revalidation (#13193)", () =>
+    {
+        // 1. Healthy steps (NoteHealthy) allocate zero bytes.
+        BodyRecovery zeroAllocRecovery = PlayerRecovery.Create();
+        Spot warmSpot = new(PlayerRecovery.OverworldPlace, new(1f, 0f, 2f), 0f);
+        zeroAllocRecovery.NoteHealthy(in warmSpot, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+        long bytesBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            Spot s = new(PlayerRecovery.OverworldPlace, new(1f + (i * 0.01f), 0f, 2f), 0f);
+            zeroAllocRecovery.NoteHealthy(in s, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+        }
+        long bytesAfter = GC.GetAllocatedBytesForCurrentThread();
+        Check.Equal(0L, bytesAfter - bytesBefore, "NoteHealthy must perform zero allocations on healthy steps");
+
+        // Helper to replace static mesh collision in a fresh session.
+        using SpatialSession recSession = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes));
+        WalkGround recGround = new(new Barriers(engine.Spatial, recSession));
+        ulong recSeq = 0;
+        void LayBoxes((Vector3 Min, Vector3 Max)[] boxes)
+        {
+            List<Vector3> verts = [];
+            List<Triangle> tris = [];
+            int[][] faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
+            foreach ((Vector3 min, Vector3 max) in boxes)
+            {
+                uint b = (uint)verts.Count;
+                verts.AddRange([
+                    new(min.X, min.Y, min.Z), new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
+                    new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), new(max.X, max.Y, max.Z), new(min.X, max.Y, max.Z),
+                ]);
+                foreach (int[] f in faces) tris.Add(new(b + (uint)f[0], b + (uint)f[1], b + (uint)f[2]));
+            }
+            engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(recSession,
+                new[] { new StaticMeshAsset(201UL, 0u, (uint)verts.Count, 0u, (uint)tris.Count) },
+                verts.ToArray(), tris.ToArray(),
+                new[] { new StaticMeshInstance(201UL, 201UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)) }));
+        }
+        static (Vector3 Min, Vector3 Max) Engulfing(Vector3 feet, float h) =>
+            (new(feet.X - 0.2f, feet.Y, feet.Z - 0.2f), new(feet.X + 0.2f, feet.Y + h, feet.Z + 0.2f));
+        EngineCallException ExpectPenetration(Vector3 feetScene, CharacterStance stance, ReadOnlyMemory<CharacterObstacle> obs = default)
+        {
+            float h = PlayerBody.Height(stance);
+            Vector3 centre = PlayerRecovery.ToCapsuleCentre(feetScene, h, body.Shape.ContactSkin);
+            try
+            {
+                engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    recSession, centre, PlayerBody.AtRest(centre, stance), default, obs, ReadOnlyMemory<CharacterMeshInstance>.Empty,
+                    body, new CharacterControllerCommand(Vector2.Zero, 0f, false, false, stance == CharacterStance.Crouched, Vector3.Zero, Vector3.Zero, (float)PlayerConstants.ControllerStepSeconds, ++recSeq)));
+            }
+            catch (EngineCallException ex) when (PlayerRecovery.IsPenetration(ex))
+            {
+                return ex;
+            }
+            throw new InvalidOperationException($"Expected unresolved penetration at {feetScene}");
+        }
+
+        // 2. Origin-rebase survival: place-coordinate remembered spot survives a 128,-256 scene origin shift.
+        Vector3 originShift = new(128f, 0f, -256f);
+        BodyRecovery rebaseRecovery = PlayerRecovery.Create();
+        Spot rememberedPlace = new(PlayerRecovery.OverworldPlace, new(0f, 0f, 0.625f), 0.25f);
+        rebaseRecovery.NoteHealthy(in rememberedPlace, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+        LayBoxes([
+            (new Vector3(-6f, -1f, -6f) + originShift, new Vector3(6f, 0f, 6f) + originShift),
+            Engulfing(originShift, 2f),
+        ]);
+        EngineCallException rebaseFailure = ExpectPenetration(originShift, CharacterStance.Standing);
+        Spot stuckAfterRebase = new(PlayerRecovery.OverworldPlace, Vector3.Zero, 0f);
+        RecoveryResult rebaseResult = rebaseRecovery.Recover(
+            recGround, in stuckAfterRebase, PlayerBody.AtRest(PlayerRecovery.ToCapsuleCentre(originShift, height, body.Shape.ContactSkin)),
+            standingBody, body.Shape.ContactSkin,
+            s => s.Feet + originShift, v => new Spot(PlayerRecovery.OverworldPlace, v - originShift, 0f),
+            failure: rebaseFailure);
+        Check.Equal(RecoveryOutcome.Recovered, rebaseResult.Outcome, "origin-rebased body recovers cleanly");
+        Check.Equal(RecoverySource.Remembered, rebaseResult.Report.Source, "remembered place-coordinate spot survives origin rebase");
+        Check.That(rebaseResult.Spot is Spot rs && Vector3.Distance(rs.Feet, rememberedPlace.Feet) < 0.03f,
+            $"recovered place-coord spot must match remembered spot (got {rebaseResult.Spot?.Feet})");
+
+        // 3. Shut door barrier is never crossed during recovery.
+        CharacterObstacle[] shutDoor =
+        [
+            new CharacterObstacle(4242, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One),
+                new(-3f, 0f, -0.05f), new(3f, 2.5f, 0.05f), true, Vector3.Zero, Vector3.Zero),
+        ];
+        LayBoxes([
+            (new(-6f, -1f, -6f), new(6f, 0f, 6f)),
+            (new(-3f, 0f, -4f), new(-0.5f, 3f, 4f)),
+            (new(0.5f, 0f, -4f), new(3f, 3f, 4f)),
+            Engulfing(new(0f, 0f, 0.4f), 2.2f),
+        ]);
+        BodyRecovery doorRecovery = PlayerRecovery.Create();
+        EngineCallException doorFailure = ExpectPenetration(new(0f, 0f, 0.4f), CharacterStance.Standing, shutDoor);
+        Spot doorStuck = new(PlayerRecovery.OverworldPlace, new(0f, 0f, 0.4f), 0f);
+        RecoveryResult doorResult = doorRecovery.Recover(
+            recGround, in doorStuck, PlayerBody.AtRest(PlayerRecovery.ToCapsuleCentre(doorStuck.Feet, height, body.Shape.ContactSkin)),
+            standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            obstacles: shutDoor, failure: doorFailure);
+        Check.Equal(RecoveryOutcome.Recovered, doorResult.Outcome, "recovery beside shut door succeeds on same side");
+        Check.That(doorResult.Spot is Spot ds && ds.Feet.Z > 0.5f && doorResult.Report.RejectedBarrier > 0,
+            $"recovery must never cross shut door at z=0 (got {doorResult.Spot?.Feet}, rejectedBarrier={doorResult.Report.RejectedBarrier})");
+
+        // 4. Crouched-only space recovers using crouched BodySize and keeps crouched stance.
+        BodySize crouchedBody = new(body.Shape.Radius, PlayerConstants.CrouchedHeight);
+        LayBoxes([
+            (new(-6f, -1f, -6f), new(6f, 0f, 6f)),
+            (new(-6f, 1.35f, -6f), new(6f, 3f, 6f)),
+            Engulfing(Vector3.Zero, 1.35f),
+        ]);
+        BodyRecovery crouchRecovery = PlayerRecovery.Create();
+        EngineCallException crouchFailure = ExpectPenetration(Vector3.Zero, CharacterStance.Crouched);
+        Spot crouchStuck = new(PlayerRecovery.OverworldPlace, Vector3.Zero, 0f);
+        RecoveryResult crouchResult = crouchRecovery.Recover(
+            recGround, in crouchStuck, PlayerBody.AtRest(PlayerRecovery.ToCapsuleCentre(Vector3.Zero, crouchedBody.Height, body.Shape.ContactSkin), CharacterStance.Crouched),
+            crouchedBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: crouchFailure);
+        Check.Equal(RecoveryOutcome.Recovered, crouchResult.Outcome, "crouched body recovers in low 1.35 m space");
+        Check.Equal(CharacterStance.Crouched, crouchResult.Motion.Stance, "recovered crouched body keeps crouched stance");
+
+        // 5. Hole rejection + save/restore revalidation + Invalidate on crossing.
+        LayBoxes([
+            (new(0.45f, -1f, -6f), new(6f, 0f, 6f)), // -X side has no floor (hole)
+            Engulfing(Vector3.Zero, 2f),
+        ]);
+        BodyRecovery holeRecovery = PlayerRecovery.Create();
+        Spot overHole = new(PlayerRecovery.OverworldPlace, new(-0.8f, 0f, 0f), 0f);
+        holeRecovery.NoteHealthy(in overHole, standingBody, CharacterStance.Standing, grounded: true, collidersReady: true);
+        RecoveryState savedRec = holeRecovery.Read();
+        BodyRecovery reloadedRec = PlayerRecovery.Create();
+        reloadedRec.Restore(savedRec);
+        EngineCallException holeFailure = ExpectPenetration(Vector3.Zero, CharacterStance.Standing);
+        Spot atEdge = new(PlayerRecovery.OverworldPlace, Vector3.Zero, 0f);
+        RecoveryResult holeResult = reloadedRec.Recover(
+            recGround, in atEdge, PlayerBody.AtRest(PlayerRecovery.ToCapsuleCentre(Vector3.Zero, height, body.Shape.ContactSkin)),
+            standingBody, body.Shape.ContactSkin,
+            static s => s.Feet, static v => new Spot(PlayerRecovery.OverworldPlace, v, 0f),
+            failure: holeFailure);
+        Check.Equal(RecoveryOutcome.Recovered, holeResult.Outcome, "reloaded recovery finds supported +X floor");
+        Check.That(holeResult.Spot is Spot hs && hs.Feet.X >= 0.45f && holeResult.Report.RejectedNoFloor > 0,
+            $"reloaded recovery must revalidate remembered spot and reject hole (got {holeResult.Spot?.Feet}, noFloor={holeResult.Report.RejectedNoFloor})");
+
+        reloadedRec.Invalidate();
+        Check.That(reloadedRec.LastSound is null && !reloadedRec.Held, "Invalidate clears stale remembered spot and hold on crossings/teleports");
     });
 });
 
