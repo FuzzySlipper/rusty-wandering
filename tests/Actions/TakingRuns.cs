@@ -751,10 +751,29 @@ internal static class TakingRuns
                     if (quietedBystanders.Count > 0)
                         p.ProbeConditions.Pass(10d, save: false);
 
-                    // Stand next to house #1's doorstep.
-                    double sx = house2LoosePos.X + 0.85d;
-                    double sz = house2LoosePos.Z + 0.85d;
-                    p.ProbePlayer.Teleport(sx, p.ProbeTerrain.GroundAt(sx, sz), sz);
+                    // Stand in the open street directly in front of house #1's doorstep using its actual door facing
+                    // (never an arbitrary +X/+Z offset that can land inside the house wall and trigger BodyRecovery).
+                    TownAnchor houseDoor = people.ActiveAnchors!.HomeDoorFor(house2Resident.Home);
+                    Vector3 doorPos = new((float)houseDoor.WorldPos.X, (float)houseDoor.WorldPos.Y, (float)houseDoor.WorldPos.Z);
+                    Vector3 doorFwd = ServiceForward(Quaternion.CreateFromAxisAngle(Vector3.UnitY, houseDoor.YawRadians));
+                    Vector3 looseTargetLocal = p.ProbeFrame.ToLocal(house2LoosePos) + (Vector3.UnitY * 0.25f);
+                    Vector3 crateTargetLocal = p.ProbeFrame.ToLocal(house2CratePos) + (Vector3.UnitY * 0.35f);
+                    Vector3 porchStand = doorPos + (doorFwd * 2.05f);
+                    double porchStandY = Math.Max(Math.Max(doorPos.Y, house2LoosePos.Y), p.ProbeTerrain.GroundAt(porchStand.X, porchStand.Z)) + 0.05d;
+                    foreach (float outDist in new[] { 2.05f, 2.35f, 1.75f, 2.75f })
+                    {
+                        Vector3 cand = doorPos + (doorFwd * outDist);
+                        double cy = Math.Max(Math.Max(doorPos.Y, house2LoosePos.Y), p.ProbeTerrain.GroundAt(cand.X, cand.Z)) + 0.05d;
+                        Vector3 candEyeLocal = p.ProbeFrame.ToLocal(cand.X, cy + 1.62d, cand.Z);
+                        if (!p.ProbeBarriers.Stops(Reaching.Hand, candEyeLocal, looseTargetLocal)
+                            && !p.ProbeBarriers.Stops(Reaching.Hand, candEyeLocal, crateTargetLocal))
+                        {
+                            porchStand = cand;
+                            porchStandY = cy;
+                            break;
+                        }
+                    }
+                    p.ProbePlayer.Teleport(porchStand.X, porchStandY, porchStand.Z);
                 });
 
                 for (int i = 0; i < 12; i++) harness.Update();
@@ -821,10 +840,25 @@ internal static class TakingRuns
                     Check.That(residentOutdoors.State is TownPersonState.Anchored or TownPersonState.Walking,
                         $"second household resident '{house2Resident.FullName}' is outdoors (state={residentOutdoors.State})");
 
-                    // Walk right up to house #1's live resident so SyncLiveWorldThings exposes resident:<shortHex>!
+                    // Walk right up to house #1's live resident at an unobstructed spot so SyncLiveWorldThings exposes resident:<shortHex>!
                     Vector3 rFwd = new(MathF.Sin(residentOutdoors.YawRadians), 0f, MathF.Cos(residentOutdoors.YawRadians));
+                    Vector3 rRight = new(rFwd.Z, 0f, -rFwd.X);
+                    Vector3 rTargetLocal = p.ProbeFrame.ToLocal(residentOutdoors.WorldPos) + (Vector3.UnitY * 0.95f);
                     Vector3 standNear = residentOutdoors.WorldPos + (rFwd * 1.35f);
-                    p.ProbePlayer.Teleport(standNear.X, p.ProbeTerrain.GroundAt(standNear.X, standNear.Z), standNear.Z);
+                    double standNearY = Math.Max(residentOutdoors.WorldPos.Y, p.ProbeTerrain.GroundAt(standNear.X, standNear.Z)) + 0.05d;
+                    foreach (Vector3 dir in new[] { rFwd, -rFwd, rRight, -rRight })
+                    {
+                        Vector3 cand = residentOutdoors.WorldPos + (dir * 1.35f);
+                        double cy = Math.Max(residentOutdoors.WorldPos.Y, p.ProbeTerrain.GroundAt(cand.X, cand.Z)) + 0.05d;
+                        Vector3 candEyeLocal = p.ProbeFrame.ToLocal(cand.X, cy + 1.62d, cand.Z);
+                        if (!p.ProbeBarriers.Stops(Reaching.Hand, candEyeLocal, rTargetLocal))
+                        {
+                            standNear = cand;
+                            standNearY = cy;
+                            break;
+                        }
+                    }
+                    p.ProbePlayer.Teleport(standNear.X, standNearY, standNear.Z);
                 });
 
                 for (int i = 0; i < 6; i++) harness.Update();
@@ -833,13 +867,16 @@ internal static class TakingRuns
                 {
                     string residentThingId = $"resident:{house2Resident.Id.ShortHex}";
                     ActorId house2ResidentActor = p.ProbeThings.KnowOrigin(TownFolk.OriginOf(house2Resident));
-                    Check.That(p.ProbeThings.Things.TryGet(residentThingId, out Usable residentUsable),
+                    bool hasResidentTarget = p.ProbeThings.Things.TryGet(residentThingId, out Usable residentUsable);
+                    Check.That(hasResidentTarget,
                         $"SyncLiveWorldThings exposed live household resident return target '{residentThingId}' (#13273 R13273-3)");
-
-                    List<Use> offers = [];
-                    p.ProbeThings.Uses.Of(p.ProbeThings.PlayerActor, in residentUsable, offers);
-                    Check.That(offers.Any(u => string.Equals(u.Verb.Name, WanderingTaking.GiveBackVerb.Name, StringComparison.Ordinal)),
-                        $"household resident '{residentThingId}' offers 'give' verb (offers=[{string.Join(", ", offers.Select(o => o.Verb.Name))}])");
+                    if (hasResidentTarget)
+                    {
+                        List<Use> offers = [];
+                        p.ProbeThings.Uses.Of(p.ProbeThings.PlayerActor, in residentUsable, offers);
+                        Check.That(offers.Any(u => string.Equals(u.Verb.Name, WanderingTaking.GiveBackVerb.Name, StringComparison.Ordinal)),
+                            $"household resident '{residentThingId}' offers 'give' verb (offers=[{string.Join(", ", offers.Select(o => o.Verb.Name))}])");
+                    }
 
                     int crateRationsBefore = p.ProbeThings.TryGetContainerInfo(house2CrateId, out WorldThingsModule.WorldContainerInfo crateBefore)
                         ? crateBefore.Items.Where(i => i.Item == ItemCatalog.Ration).Sum(i => i.Count)
