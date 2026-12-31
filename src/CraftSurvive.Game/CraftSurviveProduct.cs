@@ -12,6 +12,7 @@ using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Horizon;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
@@ -27,6 +28,7 @@ using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.Towns;
 using RustyWorlds.Developing;
+using RustyWorlds.Handling;
 using RustyWorlds.Holding;
 using RustyWorlds.Moving;
 using WorldsMenuDebugModule = RustyWorlds.Developing.MenuDebugModule;
@@ -419,7 +421,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return outcome.Summary;
         };
         frame.Rebased += OnWorldThingsRebased;
+        frame.Committed += OnWorldThingsOriginCommitted;
         player.OnInputCleared += OnPlayerInputClearedForThings;
+        player.SpaceChanged += OnPlayerSpaceChangedForThings;
         player.UseGateHandler = null;
         player.ExternalFooting = (feet, inSeparateSpace) => PlayerFooting.FromWalkingExternal(
             dungeons.FootingAt(feet, inSeparateSpace),
@@ -513,6 +517,30 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         walkingUpdates.Detail = () => string.Join(" ", new[] { terrain.SyncTiming, horizon?.LastTiming ?? "", chemistry is null ? "" : $"chemistry({chemistry.LastTiming})", dungeons?.CaveTiming ?? "", player?.LastTiming ?? "",
             snapshotParts.Count > 0 ? $"snapshotParts({string.Join(" ", snapshotParts)})" : "" }.Where(part => part.Length > 0));
         actions = new PlayerActionModule(player, blast, build, inventory, survival, conditions, dungeons, ui, cues, frame, combat, context.Engine, store, terrain.SaveIdentity);
+        worldThings.BindActors(actors);
+        worldThings.BindHeldHands(
+            combat.Hands,
+            item => WeaponCatalog.HeldSpecFor(item, combat.Armory.StockAttachedFor(item ?? string.Empty)),
+            () => combat.Fighting.PlayerDoing,
+            () => actions.PackUses.IsBusy || blast.HasLitChargeInHand);
+        worldThings.BindPlayerHandProvider(BuildPlayerCarryHand);
+        worldThings.BindGroundCheck(spot =>
+            player.InSeparateSpace
+            || terrain.IsResident(new Modules.Terrain.VoxelAddress(
+                (long)Math.Floor(spot.Feet.X),
+                (long)Math.Floor(spot.Feet.Y),
+                (long)Math.Floor(spot.Feet.Z)))
+                ? RustyWorlds.Actors.Ground.Ready
+                : RustyWorlds.Actors.Ground.Elsewhere);
+        worldThings.BindCollisionRevision(() =>
+            unchecked((terrain.EditRevision * 0x9E37_79B9_7F4A_7C15UL)
+                ^ ((ulong)terrain.StaticCollisionRevision * 0xBF58_476D_1CE4_E5B9UL)
+                ^ ((ulong)pieces.Set.Revision * 0x94D0_49BB_1331_11EBUL)
+                ^ worldBarriers.Revision));
+        worldThings.BindSeparatePlaceName(() => actors.PlayerSpace is { } sp ? actors.PlaceOf(sp) : WorldThingsModule.SeparatePlaceName);
+        worldThings.OnCarryImpact += OnWorldCarryImpact;
+        combat.CarriedOccupiedHands = () => worldThings.PlayerOccupiedCarryHands;
+        actions.BindWorldThings(worldThings);
         holdings.ReservedHotbarSlots = () => inventory.ReservedHotbarSlots?.Invoke();
         trade.OnTradeMutated = () =>
         {
@@ -574,7 +602,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         player.UseWorldThingHandler = () =>
         {
             SyncLiveWorldThings();
-            (bool handled, string? outcome) = worldThings.UseCurrentFaced(player.LocalEyePosition, player.AimForward);
+            RustyWorlds.Playing.Gaze gaze = player.LocalGaze;
+            (bool handled, string? outcome) = worldThings.UseCurrentFaced(gaze.Eyes, gaze.Forward);
             ui.PublishThingsPrompt(worldThings.CurrentPrompt);
             // Always handle within WorldThingsModule so words `use` never bypasses WorldBarriers to occluded boats/dungeons (R13108-6).
             return (true, handled ? outcome : "Nothing in front of you to use.");
@@ -1226,6 +1255,51 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void OnWorldThingsRebased(System.Numerics.Vector3 _) => worldThings?.OnOriginRebased();
 
+    private void OnWorldThingsOriginCommitted(WorldOriginCommitReceipt receipt) => worldThings?.OnOriginCommitted(receipt);
+
+    private void OnPlayerSpaceChangedForThings(bool _)
+    {
+        if (!worldBuilt) return;
+        worldThings.CarryAcrossToCurrentSpace(player.WorldFeetPosition, player.LocalGaze);
+        ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+    }
+
+    private CarryHand BuildPlayerCarryHand()
+    {
+        RustyWorlds.Playing.Gaze gaze = player.LocalGaze;
+        return new CarryHand(
+            actors.Player,
+            gaze.Eyes,
+            gaze.Forward,
+            player.LocalFeetPosition,
+            player.YawRadians,
+            Alive: !player.Vitals.IsDown,
+            Interrupted: combat.Fighting.IsReeling || player.Vitals.IsDown || player.Hazards.SeizedBy is not null);
+    }
+
+    private void OnWorldCarryImpact(CarryImpact impact)
+    {
+        if (!worldBuilt) return;
+        System.Numerics.Vector3 localPoint = player.InSeparateSpace ? impact.Point : frame.ToLocal(impact.Point);
+        if (impact.HitActor is RustyWorlds.Actors.ActorId hitActor)
+        {
+            cues.RaiseAt(Cue.Strike, localPoint);
+            if (actors.Started && actors.Roster.TryGet(hitActor, out Rusty.Engine.Entities.Actor? actor) && actor is not null)
+            {
+                actors.Changed();
+                if (actor.TryGet(out Modules.People.Townsperson? resident) && resident is not null)
+                {
+                    resident.Flinch = 1f;
+                    townPeople?.FrightenFromNoticing(resident.Person.Id.ShortHex);
+                }
+            }
+        }
+        else if (impact.ImpactSpeed >= CarryableCatalog.MinBlowSpeedMps)
+        {
+            cues.RaiseAt(Cue.Land, localPoint);
+        }
+    }
+
     private void OnPlayerInputClearedForThings()
     {
         worldThings?.LetGo();
@@ -1429,7 +1503,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         worldBuilt = false;
         frame.Rebased -= ShiftParticles;
         frame.Rebased -= OnWorldThingsRebased;
+        frame.Committed -= OnWorldThingsOriginCommitted;
         player.OnInputCleared -= OnPlayerInputClearedForThings;
+        player.SpaceChanged -= OnPlayerSpaceChangedForThings;
         // Keep DiagnosticSavesSuppressed active while tearing down the old world so a diagnostic fast-forward/step
         // session never flushes its accelerated state through module Dispose() or vehicle Save() calls (#11666).
         store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
@@ -1658,6 +1734,21 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     return inventory.Drop(slot.Slot, Math.Min(count, slot.Count), item.Id);
                 string bagId = worldThings.DropToGround(player.WorldFeetPosition, player.YawRadians, player.AimForward, item, count);
                 return $"dropped {count} {item.Name} into {bagId}";
+            },
+            carryStatus: () => worldBuilt ? worldThings.Carrying.Readout() : "no world",
+            spawnLoose: kindWord =>
+            {
+                if (!worldBuilt) return "no world";
+                if (!CarryableCatalog.TryParseSpawnKind(kindWord, out WorldContainerKind kind))
+                    return $"refused: unknown loose object kind '{kindWord}' (use crate, supplies, keg, heavy, parcel, bag)";
+                System.Numerics.Vector3 flatForward = new(player.AimForward.X, 0f, player.AimForward.Z);
+                flatForward = flatForward.LengthSquared() > 1e-6f
+                    ? System.Numerics.Vector3.Normalize(flatForward)
+                    : RustyWorlds.Walking.Facing.Forward(player.YawRadians);
+                System.Numerics.Vector3 at = player.WorldFeetPosition + (flatForward * 1.6f);
+                string id = $"loose:{kindWord.ToLowerInvariant()}:{worldThings.ContainerCount + 1}";
+                worldThings.SpawnLooseObject(id, kind, at.X, at.Y, at.Z, player.YawRadians);
+                return $"spawned {kind} '{id}' at {at.X:F2},{at.Y:F2},{at.Z:F2}";
             })));
         RequireRegistration(registrar.Register(new DungeonDebugModule(() => Owner(dungeons))));
         RequireRegistration(registrar.Register(new Modules.Debugging.UpdateTimesDebugModule(() => walkingUpdates)));
@@ -2087,7 +2178,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             SyncLiveWorldThings();
             if (!observerCamera.Active)
             {
-                worldThings.RefreshGaze(player.LocalEyePosition, player.AimForward);
+                RustyWorlds.Playing.Gaze gaze = player.LocalGaze;
+                worldThings.RefreshGaze(gaze.Eyes, gaze.Forward);
                 ui.PublishThingsPrompt(worldThings.CurrentPrompt);
             }
             else
@@ -2220,7 +2312,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             frame.Rebased -= ShiftParticles;
             frame.Rebased -= OnWorldThingsRebased;
+            frame.Committed -= OnWorldThingsOriginCommitted;
             player.OnInputCleared -= OnPlayerInputClearedForThings;
+            player.SpaceChanged -= OnPlayerSpaceChangedForThings;
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
             if (!store.DiagnosticSavesSuppressed && (!OnTitle || (autosave?.IsDue ?? false) || holdings.Unsaved))
                 autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);

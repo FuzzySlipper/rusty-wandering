@@ -861,6 +861,9 @@ internal sealed class WanderingTradeModule :
     public Leave May(in Asking asking, Verb verb, in Owner owner)
     {
         if (owner.IsNobody) return Leave.Free;
+        // Lifting an owned loose object to move it aside is not taking/theft (#13267);
+        // Wave 3 (#13273) hooks TakingWitnesses.CheckCarriedOff into WanderingCarrying.OnCarriedMoved.
+        if (string.Equals(verb.Name, Carryable.LiftVerb.Name, StringComparison.OrdinalIgnoreCase)) return Leave.Free;
         if (ownership.IsTheirs(asking.Who, owner)) return Leave.InTrust;
         return Leave.No;
     }

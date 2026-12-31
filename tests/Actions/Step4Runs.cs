@@ -510,6 +510,9 @@ internal static class Step4Runs
             ["place-torch"] = WanderingControls.HotbarUse, // Torch is an ordinary usable item in hotbar/pack (KeyR / D-pad Up)
             ["eat"] = WanderingControls.HotbarUse,         // Food (meat/ration) is an ordinary usable pack/hotbar item (#12730)
             ["bandage"] = WanderingControls.HotbarUse,     // Bandage is an ordinary usable pack/hotbar item (#12730)
+            ["put-down"] = WanderingControls.Use,          // Tap E / Hold E carry radial (#13267)
+            ["release"] = WanderingControls.Use,           // Hold E carry radial ("Let go", #13267)
+            ["throw"] = WanderingControls.Aim,             // Right-click / LT or Hold E carry radial (#13267)
         };
 
         foreach (string catalogName in catalogByName.Keys)

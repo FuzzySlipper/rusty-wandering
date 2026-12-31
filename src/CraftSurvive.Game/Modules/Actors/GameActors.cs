@@ -445,7 +445,18 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             : spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
 
     /// <summary>Maps world coordinates in <see cref="Land"/> into the active session's local frame for <see cref="Strikes"/> barriers (#13109).</summary>
-    Vector3 IRosterRules.SceneOffset(string place) => place == Land ? walking.ToLocal(Vector3.Zero) : Vector3.Zero;
+    Vector3 IRosterRules.SceneOffset(string place) => IsOverworldPlace(place) ? walking.ToLocal(Vector3.Zero) : Vector3.Zero;
+
+    /// <summary>Overworld places (<see cref="Land"/>, <c>overworld</c>, buildings, and caves) share one walking scene; separate spaces stay isolated (#13267).</summary>
+    bool IRosterRules.Together(string place, string other) =>
+        string.Equals(place, other, StringComparison.Ordinal)
+        || (IsOverworldPlace(place) && IsOverworldPlace(other));
+
+    private static bool IsOverworldPlace(string place) =>
+        string.Equals(place, Land, StringComparison.Ordinal)
+        || string.Equals(place, "overworld", StringComparison.Ordinal)
+        || place.StartsWith("building:", StringComparison.Ordinal)
+        || place.StartsWith("cave:", StringComparison.Ordinal);
 
     Spot? IRosterRules.Directed(ActorId who, string director, double moment) => DirectedLookup?.Invoke(who, director, moment);
 

@@ -47,6 +47,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step6-actions-md-fault-audit", () => Step6Runs.ActionsMdFaultAudit()),
     ("pack-discard-and-move-safety", () => PackSafetyRuns.DiscardAndMoveItemIdentity(stage.Value)),
     ("quest-noticing-reload-and-scoped-moves", () => QuestAndNoticingRuns.ProductBindKnowledgeAndScopedItemMoved()),
+    ("carrying-gaze-hands-radial-and-reload", () => CarryingRuns.ProductCarryingGazeHandsRadialAndReload()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

@@ -12,9 +12,12 @@ using CraftSurvive.Game.Modules.Options;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using Rusty.Engine.Input;
+using RustyWorlds.Actors;
+using RustyWorlds.Handling;
 using RustyWorlds.Hotbars;
 using RustyWorlds.Playing;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
@@ -50,6 +53,7 @@ internal sealed class PlayerActionModule : IDisposable
     private readonly Cues cues;
     private readonly WorldFrame frame;
     private readonly CombatModule? combat;
+    private WorldThingsModule? worldThings;
     private readonly ProductSaveSlot<HotbarState>? hotbarSaveSlot;
     private readonly ProductSaveSlot<float>? packUseHoldSaveSlot;
     private WanderingActions? unified;
@@ -121,6 +125,10 @@ internal sealed class PlayerActionModule : IDisposable
 
     /// <summary>Callback wired by <see cref="CraftSurviveProduct"/> to route Pack &amp; Hotbar keyboard/controller actions to <c>WanderingPackScreen</c> (#13110).</summary>
     internal Func<PlayerAction, string?>? PackNavHandler { get; set; }
+
+    /// <summary>Binds <see cref="WorldThingsModule"/> so loose-object carrying actions and hand occupancy route through <see cref="Unified"/> (#13267).</summary>
+    internal void BindWorldThings(WorldThingsModule things) =>
+        worldThings = things ?? throw new ArgumentNullException(nameof(things));
 
     /// <summary>Monotonic revision incremented whenever explicit hotbar bindings or hotbar selection change (#13110).</summary>
     internal long HotbarRevision => hotbarRevision;
@@ -526,6 +534,45 @@ internal sealed class PlayerActionModule : IDisposable
         },
         WouldRefusePlaceKeg = () => blast.WouldRefusePlaceKeg(),
         ResolveDirection = word => player.ResolveDirection(word),
+        IsCarryingLoose = () => worldThings?.IsCarryingPlayer == true,
+        CarriedHands = () => worldThings?.PlayerOccupiedCarryHands ?? Hands.None,
+        PutDownCarried = () =>
+        {
+            if (worldThings is null) return "refused: You aren't carrying anything.";
+            CarryResult res = worldThings.PutDownCarried();
+            return res.Succeeded ? "Set it down." : $"refused: {res.WhyNot ?? "There is no room to set it down there."}";
+        },
+        WouldRefusePutDownCarried = () => worldThings is null
+            ? "You aren't carrying anything."
+            : worldThings.Carrying.WouldRefuseAct(worldThings.CurrentCarryHand(), CarryAction.PutDown),
+        ReleaseCarried = () =>
+        {
+            if (worldThings is null) return "refused: You aren't carrying anything.";
+            CarryResult res = worldThings.ReleaseCarried();
+            return res.Succeeded ? "Let go." : $"refused: {res.WhyNot ?? "You aren't carrying anything."}";
+        },
+        WouldRefuseReleaseCarried = () => worldThings is null
+            ? "You aren't carrying anything."
+            : worldThings.Carrying.WouldRefuseAct(worldThings.CurrentCarryHand(), CarryAction.Release),
+        ThrowCarried = () =>
+        {
+            if (worldThings is null) return "refused: You aren't carrying anything.";
+            CarryResult res = worldThings.ThrowCarried();
+            return res.Succeeded ? "Threw it." : $"refused: {res.WhyNot ?? "You aren't carrying anything."}";
+        },
+        WouldRefuseThrowCarried = () => worldThings is null
+            ? "You aren't carrying anything."
+            : worldThings.Carrying.WouldRefuseAct(worldThings.CurrentCarryHand(), CarryAction.Throw),
+        LiftLoose = targetId =>
+        {
+            if (worldThings is null) return "refused: Nothing to lift.";
+            if (!string.IsNullOrWhiteSpace(targetId))
+                return worldThings.UseThing(targetId, Carryable.LiftVerb.Name);
+            worldThings.RefreshGaze(player.LocalGaze.Eyes, player.LocalGaze.Forward);
+            if (worldThings.Pointing.At is RustyWorlds.Handling.Usable pointed)
+                return worldThings.UseThing(pointed.Id, Carryable.LiftVerb.Name);
+            return "refused: Nothing within reach to lift.";
+        },
     }, PackUses.PlayTime);
 
     /// <summary>Executes a typed spot-action line (<c>dig</c>, <c>place wall</c>, <c>place torch</c>, <c>undo</c>, etc.) through <see cref="Unified"/>.</summary>

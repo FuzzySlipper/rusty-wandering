@@ -22,6 +22,8 @@ internal sealed class WorldBarriers
 
     private SpatialSession? boundSession;
     private Barriers? boundBarriers;
+    private SpatialSession? cachedWalkingSession;
+    private Barriers? cachedWalkingBarriers;
     private ulong? cachedObstacleRevision;
     private CharacterObstacle[] cachedObstacles = [];
 
@@ -49,17 +51,37 @@ internal sealed class WorldBarriers
     /// <summary>Monotonic revision incremented whenever any door opens or shuts.</summary>
     internal ulong Revision => Shut.Revision;
 
+    /// <summary>Stable overworld <see cref="Barriers"/> bound to the walking <see cref="SpatialSession"/>.</summary>
+    internal Barriers Walking
+    {
+        get
+        {
+            SpatialSession walk = walkingSession();
+            if (cachedWalkingBarriers is null || !EqualityComparer<SpatialSession>.Default.Equals(walk, cachedWalkingSession))
+            {
+                cachedWalkingSession = walk;
+                cachedWalkingBarriers = new Barriers(spatial, walk, Shut, rules: null, audio: audio);
+            }
+            return cachedWalkingBarriers;
+        }
+    }
+
     /// <summary>Live <see cref="Barriers"/> bound to the active <see cref="SpatialSession"/>.</summary>
     internal Barriers Current
     {
         get
         {
             SpatialSession live = currentSession();
+            if (EqualityComparer<SpatialSession>.Default.Equals(live, walkingSession()))
+            {
+                boundSession = live;
+                boundBarriers = Walking;
+                return boundBarriers;
+            }
             if (boundBarriers is null || !EqualityComparer<SpatialSession>.Default.Equals(live, boundSession))
             {
                 boundSession = live;
-                bool isWalking = EqualityComparer<SpatialSession>.Default.Equals(live, walkingSession());
-                boundBarriers = new Barriers(spatial, live, isWalking ? Shut : null, rules: null, audio: audio);
+                boundBarriers = new Barriers(spatial, live, null, rules: null, audio: audio);
             }
 
             return boundBarriers;

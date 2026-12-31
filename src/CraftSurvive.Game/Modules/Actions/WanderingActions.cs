@@ -1,8 +1,11 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Things;
 using Rusty.Engine;
 using Rusty.Engine.Input;
+using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Handling;
 using RustyWorlds.Playing;
 using RustyWorlds.Pressing;
 using RustyWorlds.Time;
@@ -96,6 +99,15 @@ internal sealed class WanderingActionBindings
     internal Func<int?, string?>? PlaceKeg { get; init; }
     internal Func<string?>? WouldRefusePlaceKeg { get; init; }
     internal Func<string, Vector3?>? ResolveDirection { get; init; }
+    internal Func<bool>? IsCarryingLoose { get; init; }
+    internal Func<Hands>? CarriedHands { get; init; }
+    internal Func<string?>? PutDownCarried { get; init; }
+    internal Func<string?>? WouldRefusePutDownCarried { get; init; }
+    internal Func<string?>? ReleaseCarried { get; init; }
+    internal Func<string?>? WouldRefuseReleaseCarried { get; init; }
+    internal Func<string?>? ThrowCarried { get; init; }
+    internal Func<string?>? WouldRefuseThrowCarried { get; init; }
+    internal Func<string?, string?>? LiftLoose { get; init; }
 }
 
 /// <summary>
@@ -126,6 +138,7 @@ internal sealed class WanderingActions : IDisposable
     internal const string StillSwingingRefusal = "Still swinging.";
     internal const string HandChangingRefusal = "Hand is still changing.";
     internal const string PackUseBusyRefusal = "Hands busy.";
+    internal const string RightHandCarryingRefusal = "Your hands are full carrying something.";
     internal const string SizedHotbarBindRefusal = "Sized placement requests cannot be bound to the hotbar.";
     internal const string NonBindableHotbarActionRefusal = "Hotbar controls cannot be bound to a hotbar slot.";
 
@@ -146,6 +159,7 @@ internal sealed class WanderingActions : IDisposable
 
     private readonly PlayerKey strikeKey = PlayerKey.Once(new Asked("strike"));
     private readonly PlayerKey throwChargeKey = PlayerKey.Once(new Asked("throw-charge"));
+    private readonly PlayerKey throwCarriedKey = PlayerKey.Once(new Asked(WorldThingsModule.ThrowActionName));
     private readonly PlayerKey digSwingKey = PlayerKey.Once(new Asked("dig-swing"));
     private readonly PlayerKey digHoldKey = PlayerKey.While(new Asked("dig-hold-begin"), new Asked("dig-hold-end"));
     private readonly PlayerKey buildPlaceKey = PlayerKey.Once(new Asked("build-place"));
@@ -172,7 +186,9 @@ internal sealed class WanderingActions : IDisposable
     private bool primaryBeganAsBuild;
     private bool primaryBeganAsThrow;
     private bool aimBeganAsBuildRemove;
+    private bool aimBeganAsThrowCarried;
     private bool aimSwitchActive;
+    private bool carryActionsRegistered;
     private string lastWordOutcome = string.Empty;
     private SpotPlacementRequest? pendingPlaceRequest;
 
@@ -241,6 +257,8 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
+                if (RightHandCarrying() is Refusal carryingRefusal)
+                    return carryingRefusal;
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
                 if (bindings.IsRightHandChanging?.Invoke() == true)
@@ -263,6 +281,8 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
+                if (RightHandCarrying() is Refusal carryingRefusal)
+                    return carryingRefusal;
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
@@ -286,6 +306,8 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
+                if (RightHandCarrying() is Refusal carryingRefusal)
+                    return carryingRefusal;
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
                 if (bindings.IsSwingBusy?.Invoke() == true)
@@ -306,6 +328,8 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
+                if (RightHandCarrying() is Refusal carryingRefusal)
+                    return carryingRefusal;
                 return bindings.HasPickaxeInHand?.Invoke() == true
                     ? null
                     : new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
@@ -331,6 +355,8 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
+                if (RightHandCarrying() is Refusal carryingRefusal)
+                    return carryingRefusal;
                 return BuildToolRefusal();
             },
         });
@@ -753,6 +779,91 @@ internal sealed class WanderingActions : IDisposable
                     : null;
             },
         });
+
+        // Loose-object carrying actions (#13267): registered either through shared RustyWorlds CarryActions
+        // (via BindCarryActions) or fallback catalog actions backed by bindings when running standalone.
+        if (bindings.PutDownCarried is not null || bindings.ReleaseCarried is not null || bindings.ThrowCarried is not null)
+            RegisterFallbackCarryActions();
+    }
+
+    /// <summary>
+    /// Registers shared <see cref="RustyWorlds.Handling.CarryActions"/> (<c>put-down</c>, <c>release</c>, <c>throw</c>)
+    /// onto <see cref="Catalog"/> so keyboard, controller, radial, and typed words go through one path (#13267).
+    /// </summary>
+    internal void BindCarryActions(
+        Carrying carrying,
+        ActorId player,
+        Func<CarryHand> handOf,
+        Func<bool> isCarrying,
+        Action<string>? tell = null)
+    {
+        ArgumentNullException.ThrowIfNull(carrying);
+        ArgumentNullException.ThrowIfNull(handOf);
+        ArgumentNullException.ThrowIfNull(isCarrying);
+        if (carryActionsRegistered) return;
+        carryActionsRegistered = true;
+
+        _ = new CarryActions(
+            catalog,
+            carrying,
+            player,
+            handOf,
+            placeName: WorldThingsModule.PutDownActionName,
+            releaseName: WorldThingsModule.ReleaseActionName,
+            throwName: WorldThingsModule.ThrowActionName,
+            tell: why =>
+            {
+                lastWordOutcome = $"refused: {why}";
+                tell?.Invoke(why);
+            },
+            includeRelease: true,
+            includeThrow: true,
+            held: bindings.IsHeld,
+            placeRadial: new RadialPlace("Carry", Words: "Put down") { When = _ => isCarrying() },
+            releaseRadial: new RadialPlace("Carry", Words: "Let go") { When = _ => isCarrying() },
+            throwRadial: new RadialPlace("Carry", Words: "Throw") { When = _ => isCarrying() });
+    }
+
+    private void RegisterFallbackCarryActions()
+    {
+        if (carryActionsRegistered) return;
+        carryActionsRegistered = true;
+
+        catalog.Add(new WorldPlayerAction(WorldThingsModule.PutDownActionName, "Sets down what you are carrying where you look.", _ =>
+        {
+            lastWordOutcome = bindings.PutDownCarried?.Invoke() ?? string.Empty;
+        })
+        {
+            Plain = true,
+            Refuses = _ => bindings.WouldRefusePutDownCarried?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+            Radial = new RadialPlace("Carry", Words: "Put down") { When = _ => bindings.IsCarryingLoose?.Invoke() == true },
+        });
+
+        catalog.Add(new WorldPlayerAction(WorldThingsModule.ReleaseActionName, "Lets go of what you are carrying.", _ =>
+        {
+            lastWordOutcome = bindings.ReleaseCarried?.Invoke() ?? string.Empty;
+        })
+        {
+            Plain = true,
+            Refuses = _ => bindings.WouldRefuseReleaseCarried?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+            Radial = new RadialPlace("Carry", Words: "Let go") { When = _ => bindings.IsCarryingLoose?.Invoke() == true },
+        });
+
+        catalog.Add(new WorldPlayerAction(WorldThingsModule.ThrowActionName, "Throws what you are carrying.", _ =>
+        {
+            lastWordOutcome = bindings.ThrowCarried?.Invoke() ?? string.Empty;
+        })
+        {
+            Plain = true,
+            Refuses = _ => bindings.WouldRefuseThrowCarried?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+            Radial = new RadialPlace("Carry", Words: "Throw") { When = _ => bindings.IsCarryingLoose?.Invoke() == true },
+        });
     }
 
     /// <summary>Routes one physical <see cref="ActionEvent"/> from <see cref="PlayerControls.Happened"/> into <see cref="Presses"/>.</summary>
@@ -785,7 +896,7 @@ internal sealed class WanderingActions : IDisposable
                 }
                 else
                 {
-                    if (bindings.IsWeaponStowed?.Invoke() == true)
+                    if (bindings.IsWeaponStowed?.Invoke() == true && RightHandCarrying() is null)
                         bindings.DrawWeapon?.Invoke();
                     presses.Take(strikeKey, ActionEdge.Pressed);
                 }
@@ -821,6 +932,20 @@ internal sealed class WanderingActions : IDisposable
 
         if (ev.Action == WanderingControls.Aim)
         {
+            if (ev.Edge == ActionEdge.Pressed && bindings.IsCarryingLoose?.Invoke() == true)
+            {
+                aimBeganAsThrowCarried = true;
+                presses.Take(throwCarriedKey, ActionEdge.Pressed);
+                return;
+            }
+            if (aimBeganAsThrowCarried)
+            {
+                presses.Take(throwCarriedKey, ev.Edge);
+                if (ev.Edge is ActionEdge.Released or ActionEdge.Dropped)
+                    aimBeganAsThrowCarried = false;
+                return;
+            }
+
             if (ev.Edge == ActionEdge.Pressed
                 && (bindings.HasBuildToolInHand?.Invoke() == true || bindings.IsBuildToolSelected?.Invoke() == true))
             {
@@ -969,6 +1094,7 @@ internal sealed class WanderingActions : IDisposable
         primaryBeganAsBuild = false;
         primaryBeganAsThrow = false;
         aimBeganAsBuildRemove = false;
+        aimBeganAsThrowCarried = false;
         aimSwitchActive = false;
         pendingPlaceRequest = null;
         bindings.SetHoldDig?.Invoke(false);
@@ -1150,6 +1276,26 @@ internal sealed class WanderingActions : IDisposable
         {
             asked = chargeAsked;
         }
+        else if (TryParseCarryWords(trimmed, out Asked carryAsked, out string? liftTarget))
+        {
+            if (liftTarget is not null)
+            {
+                string? outcome = bindings.LiftLoose?.Invoke(liftTarget.Length > 0 ? liftTarget : null);
+                if (string.IsNullOrEmpty(outcome))
+                {
+                    summary = "Lifted.";
+                    return null;
+                }
+                if (outcome.StartsWith("refused:", StringComparison.OrdinalIgnoreCase))
+                {
+                    summary = outcome["refused:".Length..].Trim();
+                    return new Refusal(RefusalKind.AgainstTheRules, summary);
+                }
+                summary = outcome;
+                return null;
+            }
+            asked = carryAsked;
+        }
         else if (TryParsePlaceWords(trimmed, out SpotPlacementRequest parsedPlace))
         {
             LastPlacementRequest = parsedPlace;
@@ -1217,6 +1363,41 @@ internal sealed class WanderingActions : IDisposable
         asked = default!;
         return false;
     }
+
+    private static bool TryParseCarryWords(string line, out Asked asked, out string? liftTarget)
+    {
+        liftTarget = null;
+        string normalized = string.Join(' ', line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToLowerInvariant();
+        if (normalized is "put down" or "put-down" or "set down")
+        {
+            asked = new Asked(WorldThingsModule.PutDownActionName);
+            return true;
+        }
+        if (normalized is "let go" or "release")
+        {
+            asked = new Asked(WorldThingsModule.ReleaseActionName);
+            return true;
+        }
+        if (normalized is "throw" or "throw carried")
+        {
+            asked = new Asked(WorldThingsModule.ThrowActionName);
+            return true;
+        }
+        if (normalized == "lift" || normalized.StartsWith("lift ", StringComparison.Ordinal))
+        {
+            liftTarget = normalized.Length > 4 ? line.Trim()[4..].Trim() : string.Empty;
+            asked = new Asked("lift", To: liftTarget);
+            return true;
+        }
+        asked = default!;
+        return false;
+    }
+
+    private Refusal? RightHandCarrying() =>
+        bindings.CarriedHands is { } read && (read() & Hands.Right) != 0
+            ? new Refusal(RefusalKind.AgainstTheRules, RightHandCarryingRefusal)
+            : null;
 
     private Refusal? PackUseBusy() =>
         bindings.IsPackUseBusy?.Invoke() == true

@@ -16,6 +16,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
     private const byte DoorRecordKind = 1;
     private const byte ContainerRecordKind = 2;
     private const byte ItemRecordKind = 3;
+    private const byte ContainerOwnerRecordKind = 4;
 
     private const byte FlagDoorOpen = 1 << 0;
     private const byte FlagContainerOpened = 1 << 0;
@@ -27,11 +28,12 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
     private const int MaximumItems = 65_536;
     private const int MaxDoorIdBytes = 77;
     private const int MaxContainerIdBytes = 48;
+    private const int MaxOwnerGroupBytes = 72;
 
-    /// <summary>Every record is 80 bytes fixed width (header, door, container, or container item).</summary>
+    /// <summary>Every record is 80 bytes fixed width (header, door, container, container item, or container owner).</summary>
     internal const int RecordBytes = 80;
 
-    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + MaximumContainers + MaximumItems, RecordBytes);
+    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + (MaximumContainers * 2) + MaximumItems, RecordBytes);
 
     private static SaveKey Key => SaveManifest.WorldThings;
 
@@ -50,10 +52,15 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
         SavedDoorState[] doors = [.. state.Doors.OrderBy(d => d.Id, StringComparer.Ordinal)];
         SavedContainerThing[] containers = [.. state.Containers.OrderBy(c => c.Id, StringComparer.Ordinal)];
         int itemRecords = 0;
+        int ownerRecords = 0;
         for (int i = 0; i < containers.Length; i++)
+        {
             itemRecords += containers[i].Items.Count(item => item.Count > 0);
+            if (containers[i].OwnerGroup is not null)
+                ownerRecords++;
+        }
 
-        int recordCount = 1 + doors.Length + containers.Length + itemRecords;
+        int recordCount = 1 + doors.Length + containers.Length + itemRecords + ownerRecords;
         byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, recordCount);
         SaveFingerprint fingerprint = SaveFingerprint.Start(identity.Seed);
         int cursor = SaveEnvelope.HeaderBytes;
@@ -122,6 +129,22 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             }
         }
 
+        // Container owner records (optional, referencing 0-based container index)
+        for (int cIdx = 0; cIdx < containers.Length; cIdx++)
+        {
+            if (containers[cIdx].OwnerGroup is not string ownerGroup) continue;
+            if (string.IsNullOrWhiteSpace(ownerGroup))
+                throw new InvalidOperationException($"World container '{containers[cIdx].Id}' has blank OwnerGroup.");
+            byte[] utf8 = EncodeId(ownerGroup, MaxOwnerGroupBytes);
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = ContainerOwnerRecordKind;
+            rec[1] = (byte)utf8.Length;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[4..], cIdx);
+            utf8.CopyTo(rec[8..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
         SaveEnvelope.Seal(bytes, fingerprint.Value);
         return bytes;
     }
@@ -148,6 +171,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
         List<SavedDoorState> doors = [];
         HashSet<string> seenDoorIds = new(StringComparer.Ordinal);
         List<(string Id, WorldContainerKind Kind, double X, double Y, double Z, float Yaw, bool Opened, bool PendingSettle, List<SavedWorldItem> Items)> containers = [];
+        Dictionary<int, string> ownersByContainerIndex = [];
         HashSet<string> seenContainerIds = new(StringComparer.Ordinal);
 
         for (int r = 1; r < recordCount; r++)
@@ -173,7 +197,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             else if (kind == ContainerRecordKind)
             {
                 byte containerKindRaw = rec[1];
-                if (containerKindRaw > (byte)WorldContainerKind.GroundBag)
+                if (containerKindRaw > (byte)WorldContainerKind.SmallParcel)
                     throw new InvalidOperationException($"{Key.Key} container kind {containerKindRaw} is unknown.");
                 byte flags = rec[2];
                 if ((flags & ~FlagContainerKnownMask) != 0)
@@ -201,6 +225,18 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                     throw new InvalidOperationException($"{Key.Key} invalid container item record (cIdx={cIdx}, code={code}, count={count}).");
                 containers[cIdx].Items.Add(new SavedWorldItem(code, count));
             }
+            else if (kind == ContainerOwnerRecordKind)
+            {
+                int len = rec[1];
+                int cIdx = BinaryPrimitives.ReadInt32LittleEndian(rec[4..]);
+                if (cIdx < 0 || cIdx >= containers.Count || len < 1 || len > MaxOwnerGroupBytes)
+                    throw new InvalidOperationException($"{Key.Key} invalid container owner record (cIdx={cIdx}, len={len}).");
+                string ownerGroup = Encoding.UTF8.GetString(rec.Slice(8, len));
+                if (string.IsNullOrWhiteSpace(ownerGroup))
+                    throw new InvalidOperationException($"{Key.Key} container owner group must not be blank.");
+                if (!ownersByContainerIndex.TryAdd(cIdx, ownerGroup))
+                    throw new InvalidOperationException($"{Key.Key} duplicate owner record for container index {cIdx}.");
+            }
             else
             {
                 throw new InvalidOperationException($"{Key.Key} unknown record kind {kind}.");
@@ -210,8 +246,12 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
         SaveEnvelope.Verify(Key, bytes, fingerprint.Value);
 
         List<SavedContainerThing> builtContainers = new(containers.Count);
-        foreach (var entry in containers)
-            builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items, entry.PendingSettle));
+        for (int i = 0; i < containers.Count; i++)
+        {
+            var entry = containers[i];
+            ownersByContainerIndex.TryGetValue(i, out string? ownerGroup);
+            builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items, entry.PendingSettle, ownerGroup));
+        }
 
         return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers);
     }

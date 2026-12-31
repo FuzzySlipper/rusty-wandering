@@ -43,14 +43,12 @@ internal sealed class Stage : IDisposable
     private readonly EngineTestHost host;
     private readonly UiSpy uiSpy;
 
+    private static readonly Lazy<Dictionary<string, ReadOnlyMemory<byte>>> CachedContentFiles = new(ReadContentFiles);
+
     internal Stage()
     {
         ThreadPool.SetMinThreads(WorkerThreads, WorkerThreads);
-        string root = ContentRoot();
-        Dictionary<string, ReadOnlyMemory<byte>> files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Select(path => (Path: path, Name: Path.GetRelativePath(root, path).Replace('\\', '/')))
-            .Where(file => !Unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal)))
-            .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
+        Dictionary<string, ReadOnlyMemory<byte>> files = LoadContentFiles();
 
         host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder, Content = files });
         Content = new ProductContent(files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray());
@@ -122,12 +120,17 @@ internal sealed class Stage : IDisposable
         throw new DirectoryNotFoundException("The lane runs from inside the repository: no content/game above it.");
     }
 
-    internal static Dictionary<string, ReadOnlyMemory<byte>> LoadContentFiles()
+    internal static Dictionary<string, ReadOnlyMemory<byte>> LoadContentFiles() =>
+        new(CachedContentFiles.Value, StringComparer.Ordinal);
+
+    private static Dictionary<string, ReadOnlyMemory<byte>> ReadContentFiles()
     {
         string root = ContentRoot();
         return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Select(path => (Path: path, Name: Path.GetRelativePath(root, path).Replace('\\', '/')))
-            .Where(file => !Unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal)))
+            .Where(file => !Unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal))
+                && !(file.Name.StartsWith("people/fitted/", StringComparison.Ordinal)
+                    && !file.Name.EndsWith(".json", StringComparison.Ordinal)))
             .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
     }
 }
@@ -252,6 +255,7 @@ internal sealed class ProductHarness : IDisposable
         host.Dispose();
         if (ownsFolder)
             Directory.Delete(folder, recursive: true);
+        GC.Collect();
     }
 }
 

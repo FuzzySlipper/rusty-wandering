@@ -1,25 +1,32 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Building;
+using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
+using Rusty.Engine.Entities;
 using Rusty.Engine.Input;
+using Rusty.Engine.Mechanics;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Handling;
+using RustyWorlds.Holding;
+using RustyWorlds.Playing;
 using RustyWorlds.Walking;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
@@ -347,14 +354,15 @@ Check.Section("Ground drop bags respect walls, merge nearby, survive origin reba
             Vector3 expectedLocal = frame.ToLocal(afterRebase.WorldX, afterRebase.WorldY, afterRebase.WorldZ);
             Check.That(Vector3.Distance(rebasedUsable.Placed.At, expectedLocal) < 0.01f, "rebased bag local position matches new WorldFrame");
 
-            // Multi-use hold-for-radial on stocked bag (Look inside + Take ›): holding past HoldFor reveals 2 radial choices,
-            // releasing keeps the radial open, and confirming Look inside inspects without emptying.
+            // Multi-use hold-for-radial on stocked bag (Look inside + Take › + Lift): holding past HoldFor reveals 3 radial choices,
+            // releasing keeps the radial open, and confirming Look inside inspects without emptying (#13108, #13267).
             Vector3 bagEye = expectedLocal + new Vector3(0f, 1.62f, 1.5f);
             Vector3 bagForward = Vector3.Normalize(expectedLocal + new Vector3(0f, 0.15f, 0f) - bagEye);
             things.StepUseKey(true, 0.05f, bagEye, bagForward);
             things.StepUseKey(true, 0.40f, bagEye, bagForward);
-            Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2 },
-                $"holding E on stocked ground bag opens 2-choice radial (showing={things.CurrentPrompt?.ShowingList}, choices={things.CurrentPrompt?.Choices.Count})");
+            Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 3 }
+                && things.CurrentPrompt.Choices.Any(c => c.VerbId == Carryable.LiftVerb.Name),
+                $"holding E on stocked ground bag opens 3-choice radial including Lift (showing={things.CurrentPrompt?.ShowingList}, choices={things.CurrentPrompt?.Choices.Count})");
             things.StepUseKey(false, 0.05f, bagEye, bagForward);
             (_, string? inspectOutcome) = things.StepUseKey(true, 0.05f, bagEye, bagForward);
             things.StepUseKey(false, 0.05f, bagEye, bagForward);
@@ -637,8 +645,8 @@ Check.Section("Keyboard and controller input select second action in hold list w
             things.StepUseKey(pressE.UseHeld, 0.05f, eye, forward);
             PlayerInputFrame holdE = input.Consume([], 0.40f);
             things.StepUseKey(holdE.UseHeld, 0.40f, eye, forward);
-            Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 2, ChosenIndex: 0 },
-                $"holding KeyE opens 2-choice radial at index 0 (got showing={things.CurrentPrompt?.ShowingList}, idx={things.CurrentPrompt?.ChosenIndex})");
+            Check.That(things.CurrentPrompt is { ShowingList: true, Choices.Count: 3, ChosenIndex: 0 },
+                $"holding KeyE opens 3-choice radial (Look inside / Take / Lift) at index 0 (got showing={things.CurrentPrompt?.ShowingList}, choices={things.CurrentPrompt?.Choices.Count}, idx={things.CurrentPrompt?.ChosenIndex})");
             PlayerInputFrame releaseE = input.Consume([new ProductInputEvent { Kind = InputEventKind.Key, Keyboard = KeyboardControl.KeyE, Edge = InputEdge.Released }], 0.05f);
             things.StepUseKey(releaseE.UseHeld, 0.05f, eye, forward);
 
@@ -1403,7 +1411,597 @@ Check.Section("Container destruction (dungeon exit, BreakContainer, stale placed
     finally { Directory.Delete(dir, true); }
 });
 
+// 12. #13267: Loose physical object carrying via Uses/UseKey/CommandsPage radial/CarryActions, heavy & hand-occupancy refusal.
+Check.Section("Loose physical objects lift, carry at reach, set down, release, throw, and enforce mass & HeldHands occupancy (#13267)", () =>
+{
+    string dir = TempFolder("carrying-basics");
+    try
+    {
+        static ProductInputEvent CmdPayload(object data) => new()
+        {
+            Kind = InputEventKind.DirectProductPayload,
+            ValueKind = InputValueKind.ProductPayload,
+            Intent = System.Text.Encoding.UTF8.GetBytes("worlds.commands"),
+            PayloadContract = System.Text.Encoding.UTF8.GetBytes("worlds.commands.v1"),
+            PayloadData = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(data),
+        };
+
+        (EngineTestHost host, SpatialSession session, ProductStore store, WorldFrame frame, Holdings holdings, WorldBarriers barriers, WorldThingsModule things, _, _) = CreateRig(dir, identity);
+        using (host)
+        using (store)
+        using (things)
+        {
+            VoxelMaterialRules.Apply(host.Engine, session);
+            SetBoxVoxels(host.Engine, session, -16, 16, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+
+            // Spawn frontier loose objects: SupplyCrate, HeavyCrate, SmallParcel, Keg, CampSupplies.
+            things.SpawnLooseObject("crate:supply-1", WorldContainerKind.SupplyCrate, 0d, 0d, -1.6d,
+                initialItems: [new SavedWorldItem(ItemCatalog.Ration.Code, 2)]);
+            things.SpawnLooseObject("crate:heavy-1", WorldContainerKind.HeavyCrate, 2.5d, 0d, -1.6d);
+            things.SpawnLooseObject("parcel:small-1", WorldContainerKind.SmallParcel, -2.5d, 0d, -1.6d,
+                initialItems: [new SavedWorldItem(ItemCatalog.Bandage.Code, 1)]);
+            things.SpawnLooseObject("keg:camp-1", WorldContainerKind.Keg, 5.0d, 0d, -1.6d);
+
+            // 1. HeavyCrate refuses lift cleanly due to mass > MaxLiftMassKg (65 kg > 32 kg).
+            Vector3 heavyEye = new(2.5f, 1.62f, 0f);
+            Vector3 heavyAim = Vector3.Normalize(new Vector3(2.5f, 0.35f, -1.6f) - heavyEye);
+            things.RefreshGaze(heavyEye, heavyAim);
+            Check.Equal(CarryableCatalog.TooHeavyMessage, things.CurrentPrompt?.Refusal,
+                "heavy iron-bound crate surfaces too-heavy refusal on prompt");
+            string heavyRes = things.UseThing("crate:heavy-1", Carryable.LiftVerb.Name);
+            Check.Equal(CarryableCatalog.TooHeavyMessage, heavyRes, "lifting heavy crate is refused");
+            Check.That(!things.IsCarryingPlayer, "heavy crate refusal leaves player empty-handed");
+
+            // 2. HeldHands occupancy: Blade in right hand blocks two-hand SupplyCrate, allows either-hand SmallParcel in left hand;
+            //    two-hand Spear blocks even SmallParcel; stowing right hand allows two-hand SupplyCrate!
+            HeldHands heldHands = new(item => WeaponCatalog.HeldSpecFor(item));
+            heldHands.Equip(Hands.Right, WeaponCatalog.BladeId);
+            for (int i = 0; i < 20; i++) heldHands.Step(0.05f);
+            things.BindHeldHands(heldHands, item => WeaponCatalog.HeldSpecFor(item));
+
+            Vector3 crateEye = new(0f, 1.62f, 0f);
+            Vector3 crateAim = Vector3.Normalize(new Vector3(0f, 0.35f, -1.6f) - crateEye);
+            things.RefreshGaze(crateEye, crateAim);
+            string bladeBlocked = things.UseThing("crate:supply-1", Carryable.LiftVerb.Name);
+            Check.That(!things.IsCarryingPlayer && bladeBlocked.Contains("hands", StringComparison.OrdinalIgnoreCase),
+                $"right-hand Blade blocks two-hand SupplyCrate lift (got '{bladeBlocked}')");
+
+            // Either-hand SmallParcel lifts cleanly into free Left hand while right hand holds Blade!
+            Vector3 parcelEye = new(-2.5f, 1.62f, 0f);
+            Vector3 parcelAim = Vector3.Normalize(new Vector3(-2.5f, 0.15f, -1.6f) - parcelEye);
+            things.RefreshGaze(parcelEye, parcelAim);
+            string parcelLift = things.UseThing("parcel:small-1", Carryable.LiftVerb.Name);
+            Check.Equal("parcel:small-1", things.CarriedByPlayer, $"SmallParcel lifts into free Left hand ({parcelLift})");
+            Check.Equal(Hands.Left, things.PlayerOccupiedCarryHands, "SmallParcel occupies only Left hand while Blade is in Right hand");
+            Check.That(things.ReleaseCarried().Succeeded, "releasing SmallParcel succeeds");
+            for (int i = 1; i <= 30; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(!things.IsCarryingPlayer, "player no longer carries SmallParcel after release");
+
+            // Two-hand Spear blocks even SmallParcel.
+            heldHands.Equip(Hands.Right, WeaponCatalog.SpearId);
+            for (int i = 0; i < 25; i++) heldHands.Step(0.05f);
+            things.RefreshGaze(parcelEye, parcelAim);
+            string spearBlocked = things.UseThing("parcel:small-1", Carryable.LiftVerb.Name);
+            Check.That(!things.IsCarryingPlayer && spearBlocked.Contains("hands", StringComparison.OrdinalIgnoreCase),
+                $"two-hand Spear blocks even SmallParcel lift (got '{spearBlocked}')");
+
+            // Stow Spear -> both hands free -> SupplyCrate lifts via UseKey & CommandsPage carry radial works!
+            heldHands.Stow(Hands.Right);
+            for (int i = 0; i < 20; i++) heldHands.Step(0.05f);
+            things.RefreshGaze(crateEye, crateAim);
+            Check.Equal("Lift", things.CurrentPrompt?.Label, "aiming at SupplyCrate with free hands offers primary 'Lift'");
+
+            // Single-use/primary tap E lifts crate; releasing E next frame must NOT put it down immediately!
+            things.StepUseKey(true, 0.05f, crateEye, crateAim);
+            things.StepUseKey(false, 0.05f, crateEye, crateAim);
+            // Multi-use SupplyCrate (Lift + Look inside + Take): tap E ran primary Lift on release or press!
+            Check.Equal("crate:supply-1", things.CarriedByPlayer, "tap E lifts SupplyCrate through UseKey");
+            Check.Equal(Hands.Both, things.PlayerOccupiedCarryHands, "SupplyCrate occupies both hands");
+
+            // Level gaze straight ahead while carrying: pose tracks player gaze at reach above floor and emits 6-DOF AppearanceFacts.
+            things.RefreshGaze(crateEye, -Vector3.UnitZ);
+            for (int i = 31; i <= 40; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("crate:supply-1", out CarryPose heldPose) && heldPose.Phase == CarryPhase.Held,
+                "carried crate stays in CarryPhase.Held while stepping");
+            Check.That(heldPose.Spot.Feet.Y > 0.35f, $"carried crate floats at reach above floor (y={heldPose.Spot.Feet.Y:F2})");
+            Check.That(things.AppearanceFacts().Length >= 4, "loose carryable objects emit AppearanceFacts");
+
+            // Hold E while carrying opens unified CommandsPage carry radial ("Put down", "Let go", "Throw").
+            things.StepUseKey(true, 0.05f, crateEye, Vector3.Normalize(new Vector3(0f, -0.45f, -1f)));
+            things.StepUseKey(true, 0.35f, crateEye, Vector3.Normalize(new Vector3(0f, -0.45f, -1f)));
+            things.StepUseKey(false, 0.05f, crateEye, Vector3.Normalize(new Vector3(0f, -0.45f, -1f)));
+            Check.That(things.IsUseMenuOpen && things.CurrentPrompt is { ShowingList: true, Choices.Count: 3 },
+                $"holding E while carrying opens 3-choice carry radial (choices={things.CurrentPrompt?.Choices.Count})");
+            Check.That(things.HandleUseInput([CmdPayload(new { act = "choose", line = WorldThingsModule.UseVerbPlaces[WorldThingsModule.PutDownActionName], words = "Put down" })], out _),
+                "choosing Put down on CommandsPage carry radial executes through CarryActions");
+            Check.That(!things.IsCarryingPlayer, "Put down via CommandsPage sets crate down");
+            for (int i = 41; i <= 65; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("crate:supply-1", out CarryPose putPose) && putPose.Phase == CarryPhase.Settled,
+                $"Put down settles crate onto floor (got {putPose.Phase})");
+
+            // Lift Keg and throw it forward via CarryActions on WorldActions -> enters Airborne and travels forward!
+            Vector3 kegEye = new(5.0f, 1.62f, 0f);
+            Vector3 kegAim = Vector3.Normalize(new Vector3(5.0f, 0.35f, -1.6f) - kegEye);
+            things.RefreshGaze(kegEye, kegAim);
+            things.UseThing("keg:camp-1", Carryable.LiftVerb.Name);
+            Check.Equal("keg:camp-1", things.CarriedByPlayer, "lifted Keg");
+            things.RefreshGaze(kegEye, -Vector3.UnitZ);
+            for (int i = 41; i <= 46; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.WorldActions.Ask(new Asked(WorldThingsModule.ThrowActionName)) is null,
+                "CarryActions.Ask('throw') succeeds on carried Keg");
+            Check.That(!things.IsCarryingPlayer, "Keg leaves carrier hands on throw");
+            Check.That(things.Carrying.TryGetPose("keg:camp-1", out CarryPose thrownPose) && thrownPose.Phase == CarryPhase.Airborne,
+                $"thrown Keg enters CarryPhase.Airborne (got {thrownPose.Phase})");
+            for (int i = 47; i <= 110; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("keg:camp-1", out CarryPose landedPose) && landedPose.Spot.Feet.Z < -3.0f,
+                $"thrown Keg flies forward and lands ahead (z={landedPose.Spot.Feet.Z:F2}, phase={landedPose.Phase})");
+            _ = frame;
+            _ = holdings;
+            _ = barriers;
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 13. #13267: Walls & shut doors block lifts/throws/carrying; unloaded ground freezes objects until ready.
+Check.Section("Walls and shut doors block carrying/throwing and unloaded ground freezes loose objects (#13267)", () =>
+{
+    string dir = TempFolder("carrying-barriers-ground");
+    try
+    {
+        (EngineTestHost host, SpatialSession session, ProductStore store, WorldFrame frame, Holdings holdings, WorldBarriers barriers, WorldThingsModule things, _, _) = CreateRig(dir, identity);
+        using (host)
+        using (store)
+        using (things)
+        {
+            VoxelMaterialRules.Apply(host.Engine, session);
+            SetBoxVoxels(host.Engine, session, -10, 10, -1, -1, -10, 10, TerrainConstants.StoneMaterial);
+            // Solid stone wall along z = -2 for x = -4..-1, and a swinging doorway at x = 0, z = -2!
+            SetBoxVoxels(host.Engine, session, -4, -1, 0, 3, -2, -2, TerrainConstants.StoneMaterial);
+            BlockEntityIndex blocks = new();
+            blocks.Place(BlockEntityKind.Door, new VoxelAddress(0, 0, -2), 0);
+            things.SyncBuiltStructures(new BuildPieceSet(), blocks);
+            string doorId = WorldThingsModule.BlockDoorId(new VoxelAddress(0, 0, -2));
+
+            // Crate behind solid stone wall at (-2.5, 0, -3.2) cannot be lifted from z = -0.5.
+            things.SpawnLooseObject("crate:behind-wall", WorldContainerKind.SupplyCrate, -2.5d, 0d, -3.2d);
+            Vector3 wallEye = new(-2.5f, 1.62f, -0.5f);
+            Vector3 wallAim = Vector3.Normalize(new Vector3(-2.5f, 0.35f, -3.2f) - wallEye);
+            things.RefreshGaze(wallEye, wallAim);
+            Check.That(things.CurrentPrompt is null, "crate behind solid stone wall is hidden from Pointing");
+            string wallLift = things.UseThing("crate:behind-wall", Carryable.LiftVerb.Name);
+            Check.That(!things.IsCarryingPlayer, $"lifting crate through stone wall is refused ({wallLift})");
+
+            // Crate behind shut door at (0.5, 0, -3.2) cannot be lifted from (0.5, 1.62, -0.5).
+            things.SpawnLooseObject("crate:behind-door", WorldContainerKind.SupplyCrate, 0.5d, 0d, -3.2d);
+            Vector3 doorEye = new(0.5f, 1.62f, -0.5f);
+            Vector3 doorAim = Vector3.Normalize(new Vector3(0.5f, 0.35f, -3.2f) - doorEye);
+            things.RefreshGaze(doorEye, doorAim);
+            Check.That(things.CurrentPrompt?.ThingId == doorId,
+                $"shut door intercepts gaze before crate behind it (prompt='{things.CurrentPrompt?.ThingId ?? "null"}')");
+            string doorLift = things.UseThing("crate:behind-door", Carryable.LiftVerb.Name);
+            Check.That(!things.IsCarryingPlayer, $"lifting crate through shut door is refused ({doorLift})");
+
+            // Throwing a crate from (0.5, 0, -0.2) toward shut door at z = -2 stops on thrower's side (z > -2.0)!
+            things.SpawnLooseObject("crate:throw-door", WorldContainerKind.SupplyCrate, 0.5d, 0d, -0.9d);
+            Vector3 throwEye = new(0.5f, 1.62f, 0.2f);
+            things.RefreshGaze(throwEye, Vector3.Normalize(new Vector3(0.5f, 0.35f, -0.9f) - throwEye));
+            things.UseThing("crate:throw-door", Carryable.LiftVerb.Name);
+            Check.Equal("crate:throw-door", things.CarriedByPlayer, "lifted crate on near side of shut door");
+            things.RefreshGaze(throwEye, -Vector3.UnitZ);
+            for (int i = 1; i <= 4; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.ThrowCarried().Succeeded, "threw crate toward shut door");
+            for (int i = 5; i <= 45; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("crate:throw-door", out CarryPose doorHitPose) && doorHitPose.Spot.Feet.Z > -2.1f,
+                $"thrown crate stops at shut door without passing through (z={doorHitPose.Spot.Feet.Z:F2})");
+
+            // Open door, hold a crate protruding across the doorway, then shut the door -> carrier loses hold on crate's side!
+            things.UseThing(doorId, WorldThingsModule.OpenVerb.Name);
+            for (int i = 46; i <= 56; i++) things.Update(MakeStep(i, 0.1d));
+            things.RefreshGaze(new Vector3(0.5f, 1.62f, -1.0f), Vector3.Normalize(new Vector3(0.5f, 0.35f, -3.2f) - new Vector3(0.5f, 1.62f, -1.0f)));
+            things.UseThing("crate:behind-door", Carryable.LiftVerb.Name);
+            Check.Equal("crate:behind-door", things.CarriedByPlayer, "lifted crate once door opened");
+            things.RefreshGaze(new Vector3(0.5f, 1.62f, -0.9f), -Vector3.UnitZ);
+            for (int i = 57; i <= 65; i++) things.Update(MakeStep(i, 0.05d));
+            things.UseThing(doorId, WorldThingsModule.ShutVerb.Name);
+            for (int i = 66; i <= 86; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(!things.IsCarryingPlayer, "shutting door across carried reach releases held crate cleanly");
+
+            // Unloaded ground freeze (Ground != Ready):
+            // 1) Refuses lifting while ground is unloaded;
+            // 2) Once ground loads, lift & release at elevation, then unload ground mid-fall -> freezes without dropping;
+            // 3) Restoring Ground.Ready resumes falling and settles onto the stone floor y=0!
+            bool groundLoaded = false;
+            things.BindGroundCheck(spot => spot.Feet.X > 6f && !groundLoaded ? Ground.Elsewhere : Ground.Ready);
+            things.SpawnLooseObject("crate:unloaded", WorldContainerKind.SupplyCrate, 8.0d, 3.0d, 0.0d);
+            Vector3 unloadEye = new(8.0f, 3.62f, 1.4f);
+            things.RefreshGaze(unloadEye, Vector3.Normalize(new Vector3(8.0f, 3.35f, 0.0f) - unloadEye));
+            things.UseThing("crate:unloaded", Carryable.LiftVerb.Name);
+            Check.That(!things.IsCarryingPlayer, "cannot lift crate while its ground is unloaded (Ground.Elsewhere)");
+
+            groundLoaded = true;
+            things.UseThing("crate:unloaded", Carryable.LiftVerb.Name);
+            Check.Equal("crate:unloaded", things.CarriedByPlayer, "lifted crate once ground became ready");
+            things.RefreshGaze(unloadEye, -Vector3.UnitZ);
+            for (int i = 87; i <= 90; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.ReleaseCarried().Succeeded, "released crate at elevation");
+            // Unload ground immediately after release -> falling crate freezes mid-air instead of plummeting into void!
+            groundLoaded = false;
+            Check.That(things.Carrying.TryGetPose("crate:unloaded", out CarryPose frozenStart), "read pose at release");
+            for (int i = 91; i <= 110; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("crate:unloaded", out CarryPose frozenAfter), "read pose while unloaded");
+            Check.That(MathF.Abs(frozenAfter.Spot.Feet.Y - frozenStart.Spot.Feet.Y) < 0.05f,
+                $"crate stays frozen while Ground == Elsewhere (startY={frozenStart.Spot.Feet.Y:F2}, afterY={frozenAfter.Spot.Feet.Y:F2})");
+
+            // Once ground becomes Ready, frozen crate resumes falling and settles onto stone floor y=0!
+            groundLoaded = true;
+            for (int i = 111; i <= 190; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("crate:unloaded", out CarryPose settledAfterLoad)
+                && settledAfterLoad.Spot.Feet.Y < 0.2f
+                && settledAfterLoad.Phase == CarryPhase.Settled,
+                $"crate resumes falling and settles once Ground becomes Ready (y={settledAfterLoad.Spot.Feet.Y:F2}, phase={settledAfterLoad.Phase})");
+            _ = frame;
+            _ = holdings;
+            _ = barriers;
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 14. #13267: CarryAcross place transfer (intra-session & separate space), RebaseOrigin receipt, and preserved Things contents/ownership/Histories.
+Check.Section("CarryAcross, RebaseOrigin, ownership non-theft boundary, and preserved contents & followed Histories (#13267)", () =>
+{
+    string dir = TempFolder("carrying-across-rebase-history");
+    try
+    {
+        bool inSeparate = false;
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession overworld = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            SpatialSession separate = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, overworld);
+            VoxelMaterialRules.Apply(host.Engine, separate);
+            SetBoxVoxels(host.Engine, overworld, -10, 10, -1, -1, -10, 10, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, separate, -10, 10, -1, -1, -10, 10, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            holdings.StartOver();
+            using WanderingTradeModule trade = new(host.Engine, store, identity, holdings, () => 12d);
+            trade.Start();
+
+            WorldBarriers barriers = new(host.Engine.Spatial, () => inSeparate ? separate : overworld, () => overworld, host.Engine.Audio);
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => inSeparate);
+            things.Start();
+            // WanderingTradeModule already binds IOwnerRules on holdings.Provenance, proving lifting an owned crate is NOT theft / NOT Minded (#13267 boundary for #13273)!
+
+            List<(ActorId Carrier, string Id, Spot From, Spot Now)> carriedMoves = [];
+            things.OnCarriedMoved += (who, id, from, now) => carriedMoves.Add((who, id, from, now));
+
+            // Create an owned SupplyCrate holding Bandages AND a followed named item ("Charter satchel").
+            const string FollowedName = "Charter satchel";
+            const string ShopOwner = "town:Port Lee/provisioner";
+            things.SpawnLooseObject(
+                "crate:charter",
+                WorldContainerKind.SupplyCrate,
+                0d, 0d, -1.5d,
+                initialItems: [new SavedWorldItem(ItemCatalog.Bandage.Code, 3)],
+                ownerGroup: ShopOwner);
+            Check.That(holdings.AddFollowedItem(ItemCatalog.MapCase, FollowedName, new Cause("issued", holdings.Provenance.PlayerActor)),
+                "added followed MapCase to pack");
+            int packSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == FollowedName).Slot;
+            Check.Equal(1, things.TransferToContainer("crate:charter", packSlot, ItemCatalog.MapCase, 1).Moved,
+                "placed followed Charter satchel inside owned SupplyCrate");
+
+            // Verify ownership is intact AND lifting is Leave.Free (NOT Minded / NOT theft!).
+            Vector3 eye = new(0f, 1.62f, 0f);
+            Vector3 aim = Vector3.Normalize(new Vector3(0f, 0.35f, -1.5f) - eye);
+            things.RefreshGaze(eye, aim);
+            Check.That(things.Pointing.Offered.Any(u => u.Verb.Name == Carryable.LiftVerb.Name && !u.Minded),
+                "lifting an owned loose SupplyCrate is Leave.Free (not Minded / not theft; #13273 layers witnessing on top)");
+            Check.That(things.Ownership.Of("crate:charter") is Owner owner && !owner.IsNobody && owner.Group == ShopOwner,
+                "owned SupplyCrate retains Belongs ownership");
+
+            // Lift crate, walk forward so OnCarriedMoved fires cleanly for #13273.
+            things.UseThing("crate:charter", Carryable.LiftVerb.Name);
+            Check.Equal("crate:charter", things.CarriedByPlayer, "lifted owned SupplyCrate");
+            things.RefreshGaze(new Vector3(0f, 1.62f, -2.5f), -Vector3.UnitZ);
+            for (int i = 1; i <= 10; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(carriedMoves.Any(m => m.Id == "crate:charter"),
+                "OnCarriedMoved fires with lift origin and live spot (clean hook for Wave 3 #13273)");
+
+            // 1. Intra-session CarryAcross (overworld -> building:inn) keeps crate held and updates place.
+            int intraMoved = things.CarryAcrossPlace("building:inn", new Vector3(2f, 0f, -2f), 0f, new Vector3(2f, 1.62f, -2f), -Vector3.UnitZ);
+            Check.Equal(1, intraMoved, "intra-session CarryAcrossPlace transfers carried crate into building:inn");
+            Check.That(things.Carrying.TryGetPose("crate:charter", out CarryPose buildingPose) && buildingPose.Spot.Place == "building:inn",
+                $"carried crate place updated to building:inn (got '{buildingPose.Spot.Place}')");
+
+            // 2. Real Engine WorldOriginCommitReceipt RebaseOrigin while holding + with another settled crate -> zero world drift!
+            things.SpawnLooseObject("crate:settled-rebase", WorldContainerKind.CampSupplies, 3.0d, 0d, -3.0d);
+            things.Carrying.TryGetPose("crate:charter", out CarryPose heldBeforeRebase);
+            things.Carrying.TryGetPose("crate:settled-rebase", out CarryPose settledBeforeRebase);
+
+            using WorldOriginPrepared prep = host.Engine.WorldOrigin.Prepare(new WorldOriginPrepareRequest(overworld, 128, 0, -64, ReadOnlyMemory<WorldOriginEntityRow>.Empty));
+            WorldOriginCommitReceipt receipt = host.Engine.WorldOrigin.Commit(new WorldOriginCommitRequest(prep));
+            frame.Commit(128, 0, -64);
+            things.OnOriginRebased();
+            things.OnOriginCommitted(receipt);
+            Check.That(things.Carrying.TryGetPose("crate:charter", out CarryPose heldAfterRebase)
+                && Vector3.Distance(heldBeforeRebase.Spot.Feet, heldAfterRebase.Spot.Feet) < 0.05f,
+                $"RebaseOrigin keeps held crate world spot drift-free (before={heldBeforeRebase.Spot.Feet}, after={heldAfterRebase.Spot.Feet})");
+            Check.That(things.Carrying.TryGetPose("crate:settled-rebase", out CarryPose settledAfterRebase)
+                && Vector3.Distance(settledBeforeRebase.Spot.Feet, settledAfterRebase.Spot.Feet) < 0.05f,
+                $"RebaseOrigin keeps settled crate world spot drift-free (before={settledBeforeRebase.Spot.Feet}, after={settledAfterRebase.Spot.Feet})");
+            Check.That(Vector3.Distance(settledAfterRebase.Centre - frame.ToLocal(settledAfterRebase.Spot.Feet), new Vector3(0f, CarryableCatalog.ProfileOf(WorldContainerKind.CampSupplies).Size.Y * 0.5f, 0f)) < 0.1f,
+                "RebaseOrigin shifts local scene centre once without double-shifting");
+
+            // 3. Cross-session CarryAcross (overworld -> separate dungeon/debug room -> back to overworld)!
+            inSeparate = true;
+            int toSep = things.CarryAcrossToCurrentSpace(new Vector3(0f, 0f, 0f), new Gaze(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ));
+            Check.Equal(1, toSep, "CarryAcrossToCurrentSpace brings held crate into separate space");
+            Check.Equal("crate:charter", things.CarriedByPlayer, "crate remains carried inside separate space");
+            Check.Equal(1, things.SnapshotFollowedContainerItems("crate:charter").Count,
+                "followed Charter satchel stays intact inside crate across overworld -> separate transfer");
+            Check.That(holdings.Histories.Of(FollowedName) is { IsOver: false },
+                "followed Charter satchel history stays unbroken (not Ended) across separate-space transfer");
+
+            // Step inside separate space, then carry back to overworld!
+            for (int i = 11; i <= 15; i++) things.Update(MakeStep(i, 0.05d));
+            inSeparate = false;
+            Vector3 returnWorldFeet = new(128f, 0f, -64f);
+            int toOverworld = things.CarryAcrossToCurrentSpace(returnWorldFeet, new Gaze(frame.ToLocal(returnWorldFeet) + new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ));
+            Check.Equal(1, toOverworld, "CarryAcrossToCurrentSpace brings held crate back to overworld");
+            Check.Equal("crate:charter", things.CarriedByPlayer, "crate remains carried back in overworld");
+            Check.That(things.Ownership.Of("crate:charter") is Owner backOwner && !backOwner.IsNobody && backOwner.Group == ShopOwner,
+                "crate ownership (Belongs) survives round-trip across separate space");
+            Check.That(things.TryGetContainerInfo("crate:charter", out WorldThingsModule.WorldContainerInfo roundTripInfo)
+                && roundTripInfo.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 3)
+                && roundTripInfo.Items.Any(i => i.Item == ItemCatalog.MapCase && i.Count == 1),
+                "crate contents (Bandages + MapCase) survive round-trip across separate space");
+            Check.That(things.SnapshotFollowedContainerItems("crate:charter").Any(f => f.Name == FollowedName),
+                "followed Charter satchel stays bound to crate after returning to overworld");
+
+            // Save while still carrying and reload below!
+            holdings.SaveIfUnsaved();
+            Check.That(things.SaveNow(), "saving carried crate + contents + histories succeeds");
+        }
+
+        // Reload in fresh session: crate stays carried, contents + owner + followed history intact!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession overworld2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host2.Engine, overworld2);
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => overworld2, () => overworld2, host2.Engine.Audio);
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+            things2.Start();
+
+            Check.Equal("crate:charter", things2.CarriedByPlayer, "carried SupplyCrate resumes CarryPhase.Held after reload");
+            Check.That(things2.Ownership.Of("crate:charter") is Owner reloadedOwner && !reloadedOwner.IsNobody && reloadedOwner.Group == "town:Port Lee/provisioner",
+                "carried SupplyCrate ownership persists across reload");
+            Check.That(things2.TryGetContainerInfo("crate:charter", out WorldThingsModule.WorldContainerInfo reloadedInfo)
+                && reloadedInfo.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 3)
+                && reloadedInfo.Items.Any(i => i.Item == ItemCatalog.MapCase && i.Count == 1),
+                "carried SupplyCrate contents survive reload");
+            Check.That(things2.SnapshotFollowedContainerItems("crate:charter").Any(f => f.Name == "Charter satchel"),
+                "followed Charter satchel stays bound inside carried crate after reload");
+            Check.That(holdings2.Histories.Of("Charter satchel") is { IsOver: false },
+                "followed Charter satchel history stays live after reload");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 15. #13267: Thrown/dropped actor impacts route via ICarryRules.BlowOf -> Harm.Hurt (protected villagers stay alive, unprotected foes can die) & reload produces zero duplicate blows.
+Check.Section("Thrown loose object impacts protect townspeople via Harm.Hurt and never duplicate blows on reload (#13267)", () =>
+{
+    string dir = TempFolder("carrying-harm-reload");
+    try
+    {
+        ulong impactIdAfterHit;
+        int impactsCountBeforeReload;
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, session);
+            SetBoxVoxels(host.Engine, session, -12, 12, -1, -1, -12, 12, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+
+            // Real Ledger + Roster + Harm matching GameActors.Protects (origin.Kind != OriginKind.Born).
+            using EntityStore actorStore = new();
+            actorStore.Register(EngineComponentTypes.Transform);
+            TestHarmRig harmRig = new(actorStore);
+            ActorOrigin playerOrigin = ActorOrigin.Seeded("overworld", "player");
+            ActorOrigin villagerOrigin = ActorOrigin.Seeded("town:Port Lee", "baker");
+            harmRig.Ledger.KnowHerd("wolf@0,0#0", 3);
+            ActorOrigin wolfOrigin = ActorOrigin.Born("wolf@0,0#0", 1);
+
+            harmRig.Roster.Belong("overworld",
+            [
+                new(playerOrigin, new Spot("overworld", new Vector3(0f, 0f, 0f))),
+                new(villagerOrigin, new Spot("overworld", new Vector3(0f, 0f, -2.2f))),
+                new(wolfOrigin, new Spot("overworld", new Vector3(4f, 0f, -2.2f))),
+            ]);
+            harmRig.Roster.Step(0d);
+            ActorId playerId = harmRig.Ledger.Know(playerOrigin);
+            ActorId villagerId = harmRig.Ledger.Know(villagerOrigin);
+            ActorId wolfId = harmRig.Ledger.Know(wolfOrigin);
+
+            // Set villager to 5 HP (lethal blow if unprotected!) and wolf to 5 HP (unprotected -> dies).
+            harmRig.SetHealth(villagerId, 5d);
+            harmRig.SetHealth(wolfId, 5d);
+
+            things.BindActors(harmRig.Roster, harmRig.Harm, playerId);
+            things.Start();
+
+            List<CarryImpact> impacts = [];
+            things.OnCarryImpact += impacts.Add;
+
+            // Throw heavy 24 kg Keg straight into protected villager at (0, 0, -2.2).
+            things.SpawnLooseObject("keg:villager-throw", WorldContainerKind.Keg, 0d, 0d, -1.1d);
+            Vector3 vEye = new(0f, 1.35f, 0f);
+            things.RefreshGaze(vEye, Vector3.Normalize(new Vector3(0f, 0.35f, -1.1f) - vEye));
+            things.UseThing("keg:villager-throw", Carryable.LiftVerb.Name);
+            things.RefreshGaze(vEye, -Vector3.UnitZ);
+            for (int i = 1; i <= 5; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.ThrowCarried().Succeeded, "threw Keg toward protected villager");
+            for (int i = 6; i <= 30; i++) things.Update(MakeStep(i, 0.05d));
+
+            Check.That(impacts.Any(imp => imp.HitActor == villagerId),
+                $"thrown Keg struck protected villager (impacts={impacts.Count})");
+            Check.That(harmRig.Hurts.Any(h => h.Who == villagerId && h.Blow.By == playerId),
+                "villager blow flowed through ICarryRules.BlowOf into Harm.Hurt with player as Blow.By");
+            Check.Equal(Fate.Down, harmRig.Ledger.FateOf(villagerId),
+                "protected villager goes Fate.Down on heavy thrown keg impact — NEVER Fate.Dead (towns-and-explorers.md)");
+
+            // Throw second 24 kg Keg into unprotected Born wolf at (4, 0, -2.2) -> wolf dies through Harm.Hurt!
+            things.SpawnLooseObject("keg:wolf-throw", WorldContainerKind.Keg, 4d, 0d, -1.1d);
+            Vector3 wEye = new(4f, 1.35f, 0f);
+            things.RefreshGaze(wEye, Vector3.Normalize(new Vector3(4f, 0.35f, -1.1f) - wEye));
+            things.UseThing("keg:wolf-throw", Carryable.LiftVerb.Name);
+            things.RefreshGaze(wEye, -Vector3.UnitZ);
+            for (int i = 31; i <= 35; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.ThrowCarried().Succeeded, "threw Keg toward unprotected wolf");
+            for (int i = 36; i <= 60; i++) things.Update(MakeStep(i, 0.05d));
+            Check.Equal(Fate.Dead, harmRig.Ledger.FateOf(wolfId),
+                "unprotected Born wildlife/foe can die through Harm.Hurt from heavy thrown keg");
+
+            // Now throw a third crate at a mid-air snapshot, save immediately after hitting a fresh actor, and reload -> ZERO duplicate blows!
+            ActorOrigin guardOrigin = ActorOrigin.Seeded("town:Port Lee", "watchman");
+            harmRig.Roster.Belong("overworld", [new(guardOrigin, new Spot("overworld", new Vector3(-4f, 0f, -2.2f)))]);
+            harmRig.Roster.Step(0d);
+            ActorId guardId = harmRig.Ledger.Know(guardOrigin);
+            harmRig.SetHealth(guardId, 20d);
+
+            things.SpawnLooseObject("crate:reload-hit", WorldContainerKind.SupplyCrate, -4d, 0d, -1.1d);
+            Vector3 gEye = new(-4f, 1.35f, 0f);
+            things.RefreshGaze(gEye, Vector3.Normalize(new Vector3(-4f, 0.35f, -1.1f) - gEye));
+            things.UseThing("crate:reload-hit", Carryable.LiftVerb.Name);
+            things.RefreshGaze(gEye, -Vector3.UnitZ);
+            for (int i = 61; i <= 65; i++) things.Update(MakeStep(i, 0.05d));
+            things.ThrowCarried();
+            int hitStep = 66;
+            while (hitStep <= 90 && !impacts.Any(imp => imp.HitActor == guardId))
+                things.Update(MakeStep(hitStep++, 0.02d));
+            Check.That(impacts.Any(imp => imp.HitActor == guardId), "thrown crate hit watchman before save");
+            impactsCountBeforeReload = impacts.Count(imp => imp.HitActor == guardId);
+            CarryState savedState = things.Carrying.Read();
+            impactIdAfterHit = savedState.NextImpactId;
+            Check.That(impactIdAfterHit > 1UL, $"NextImpactId advanced after impacts ({impactIdAfterHit})");
+            Check.That(things.SaveNow(), "saved mid-collision CarryState immediately after actor hit");
+        }
+
+        // Reload immediately with same watchman standing at (-4, 0, -2.2) and step: MUST NOT duplicate the impact blow!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession session2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host2.Engine, session2);
+            SetBoxVoxels(host2.Engine, session2, -12, 12, -1, -1, -12, 12, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => session2, () => session2, host2.Engine.Audio);
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+
+            using EntityStore actorStore2 = new();
+            actorStore2.Register(EngineComponentTypes.Transform);
+            TestHarmRig harmRig2 = new(actorStore2);
+            ActorOrigin playerOrigin = ActorOrigin.Seeded("overworld", "player");
+            ActorOrigin guardOrigin = ActorOrigin.Seeded("town:Port Lee", "watchman");
+            harmRig2.Roster.Belong("overworld",
+            [
+                new(playerOrigin, new Spot("overworld", new Vector3(-4f, 0f, 0f))),
+                new(guardOrigin, new Spot("overworld", new Vector3(-4f, 0f, -2.2f))),
+            ]);
+            harmRig2.Roster.Step(0d);
+            ActorId playerId2 = harmRig2.Ledger.Know(playerOrigin);
+            ActorId guardId2 = harmRig2.Ledger.Know(guardOrigin);
+            harmRig2.SetHealth(guardId2, 20d);
+
+            things2.BindActors(harmRig2.Roster, harmRig2.Harm, playerId2);
+            things2.Start();
+
+            Check.That(things2.Carrying.Read().NextImpactId >= impactIdAfterHit,
+                $"reloaded CarryState preserves NextImpactId ({things2.Carrying.Read().NextImpactId} >= {impactIdAfterHit})");
+
+            List<CarryImpact> reloadedImpacts = [];
+            things2.OnCarryImpact += reloadedImpacts.Add;
+            for (int i = 1; i <= 30; i++) things2.Update(MakeStep(i, 0.02d));
+
+            Check.Equal(1, impactsCountBeforeReload, "watchman took exactly 1 impact blow before save");
+            Check.Equal(0, harmRig2.Hurts.Count(h => h.Who == guardId2),
+                $"reloading mid-collision produces ZERO duplicate Harm.Hurt blows on watchman (got {harmRig2.Hurts.Count(h => h.Who == guardId2)})");
+            Check.Equal(0, reloadedImpacts.Count(imp => imp.HitActor == guardId2),
+                "reloading mid-collision emits ZERO duplicate CarryImpact actor hits on watchman");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
 return Check.Finish("Things");
+
+sealed class TestHarmRig : IActorMaker<object, object>, IRosterRules, IHarmRules
+{
+    private static readonly TrackId HealthTrack = TrackId.Parse("health");
+    internal readonly Ledger<object, object> Ledger;
+    internal readonly Roster Roster;
+    internal readonly Harm Harm;
+    internal readonly List<(ActorId Who, Blow Blow, double Lost)> Hurts = [];
+
+    internal TestHarmRig(EntityStore store)
+    {
+        Ledger = new Ledger<object, object>(this);
+        Roster = new Roster(store, Ledger, this, now: 0d);
+        Harm = new Harm(Ledger, Roster, this);
+    }
+
+    internal void SetHealth(ActorId who, double value)
+    {
+        if (Roster.TryGet(who, out Actor? actor) && actor is not null
+            && actor.TryGet(out StatsComponent? stats) && stats is not null
+            && stats.TryGetTrack(HealthTrack, out Track? hp) && hp is not null)
+        {
+            hp.SetCurrent(value);
+        }
+    }
+
+    public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, object? notes)
+    {
+        actor.Add(new Body(new BodySize(0.42f, 1.8f)));
+        StatsComponent stats = new();
+        stats.AddTrack(HealthTrack, new Track(20d));
+        actor.Add(stats);
+    }
+
+    public object? Read(ActorId who, Actor actor, ActorOrigin origin) => null;
+    public Ground GroundAt(in Spot spot) => Ground.Ready;
+    public Vector3 SceneOffset(string place) => Vector3.Zero;
+    public bool Together(string place, string other) => string.Equals(place, other, StringComparison.Ordinal);
+    public Spot Innermost(in Spot at) => at;
+    public bool Within(string place, string around) => Together(place, around);
+    public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
+    public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
+
+    public TrackId Health => HealthTrack;
+    public bool Protects(ActorId who, ActorOrigin origin) => origin.Kind != OriginKind.Born;
+    public bool MayHurt(ActorId who, Actor actor, in Blow blow) => true;
+    public Fate WithoutHealth(ActorId who, Actor actor, Fate was, in Blow blow) => Fate.Dead;
+    public void Hurt(ActorId who, Actor actor, in Blow blow, double lost) => Hurts.Add((who, blow, lost));
+    public void FateChanged(in FateChange change, Actor actor) { }
+}
 
 sealed class TestSessionSpace(SpatialSession session) : CreatureSpace
 {

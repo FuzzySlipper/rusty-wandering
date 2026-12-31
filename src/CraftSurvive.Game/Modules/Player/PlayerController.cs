@@ -1064,6 +1064,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>The player's eyes in the session's local frame.</summary>
     internal Vector3 LocalEyePosition => EyePosition();
 
+    /// <summary>The player's feet in the session's local frame.</summary>
+    internal Vector3 LocalFeetPosition => away is not null ? WorldFeetPosition : frame.ToLocal(WorldFeetPosition);
+
     /// <summary>A point some metres in front of the player's eyes, along where they look, in the session's local frame.</summary>
     internal Vector3 LocalAhead(float metres) => EyePosition() + (camera.Forward * metres);
 
@@ -1315,6 +1318,9 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Whether the player is in a separate space (a dungeon) rather than the open world.</summary>
     internal bool InSeparateSpace => away is not null;
 
+    /// <summary>Raised whenever the player enters (<c>true</c>) or leaves (<c>false</c>) a separate spatial session (#13267).</summary>
+    internal event Action<bool>? SpaceChanged;
+
     /// <summary>
     /// Moves the player into a separate, finite space: its own spatial session, never rebased or
     /// streamed, with its origin at zero, so its local and global coordinates agree. Where the player
@@ -1333,6 +1339,7 @@ internal sealed partial class PlayerController : IDisposable
         away = new SeparateSpace(session, playerGlobal);
         currentPlace = debugRoom is not null ? $"room:{debugRoom.Spec.Id}" : $"apart:{++separateSpaceSerial}";
         Place(PlayerWorldPosition.FromWorld(standingFeet.X, standingFeet.Y + (PlayerConstants.StandingHeight / 2f) + PlayerConstants.SpawnClearance, standingFeet.Z));
+        SpaceChanged?.Invoke(true);
     }
 
     /// <summary>Moves the player within the separate space they are in, standing at a point.</summary>
@@ -1352,6 +1359,7 @@ internal sealed partial class PlayerController : IDisposable
     {
         EnsureStarted();
         bool wasDebugRoom = debugRoom is not null;
+        bool wasAway = away is not null;
         if (away is SeparateSpace space)
         {
             away = null;
@@ -1359,6 +1367,8 @@ internal sealed partial class PlayerController : IDisposable
             currentPlace = PlayerRecovery.OverworldPlace;
             Place(space.Return);
         }
+        if (wasAway)
+            SpaceChanged?.Invoke(false);
         if (wasDebugRoom)
         {
             if (debugRoom is DebugRoomSession closing)

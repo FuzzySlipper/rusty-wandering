@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Discovery;
+using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Rpg;
@@ -265,6 +266,9 @@ SavedForm[] forms =
                 new SavedContainerThing("cache:poi:12,-9", WorldContainerKind.PoiCache, 512.0, 70.0, -384.0, 0f, true,
                     [new SavedWorldItem(ItemCatalog.Ration.Code, 3)]),
                 new SavedContainerThing("cache:tower:3", WorldContainerKind.TowerCache, 96.5, 42.0, 224.25, 1.57f, true, []),
+                new SavedContainerThing("crate:dock-1", WorldContainerKind.SupplyCrate, 12.25, 64.0, -18.5, 0.5f, true,
+                    [new SavedWorldItem(ItemCatalog.Ration.Code, 2)], OwnerGroup: "town:Port Lee/provisioner"),
+                new SavedContainerThing("crate:heavy-1", WorldContainerKind.HeavyCrate, 16.0, 64.0, -19.0, 0f, true, []),
             ]),
         WorldThingsCodec.RecordBytes,
         (left, right) => left.NextBagSequence == right.NextBagSequence
@@ -278,8 +282,84 @@ SavedForm[] forms =
                 && pair.First.WorldZ == pair.Second.WorldZ
                 && pair.First.YawRadians == pair.Second.YawRadians
                 && pair.First.Opened == pair.Second.Opened
+                && pair.First.PendingSettle == pair.Second.PendingSettle
+                && pair.First.OwnerGroup == pair.Second.OwnerGroup
                 && pair.First.Items.SequenceEqual(pair.Second.Items)),
         seed => new WorldThingsCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.WorldCarrying, new CarryStateCodec(identity),
+        new CarryState(
+            NextImpactId: 7UL,
+            Objects:
+            [
+                new CarriedObjectState(
+                    Id: "crate:airborne",
+                    Spot: new Spot("overworld", new Vector3(14.5f, 66.25f, -12.75f), 0.4f),
+                    Rotation: Quaternion.Normalize(new Quaternion(0.1f, 0.6f, -0.2f, 0.76f)),
+                    Phase: CarryPhase.Airborne,
+                    Carrier: null,
+                    OccupiedHands: Hands.None,
+                    LinearVelocity: new Vector3(2.5f, 1.25f, -5.5f),
+                    AngularVelocity: new Vector3(0.5f, -1.2f, 0.25f),
+                    SupportId: null,
+                    LastSafeSpot: new Spot("overworld", new Vector3(12.0f, 64.0f, -10.0f), 0.4f),
+                    ThrownBy: new ActorId(1UL),
+                    LiftedFrom: null,
+                    ImpactCooldown: 0.125f,
+                    LastImpactTarget: "actor:42",
+                    ThrowGrace: 0.08f),
+                new CarriedObjectState(
+                    Id: "crate:held",
+                    Spot: new Spot("overworld", new Vector3(10.0f, 65.1f, -9.25f), 1.1f),
+                    Rotation: Quaternion.Identity,
+                    Phase: CarryPhase.Held,
+                    Carrier: new ActorId(1UL),
+                    OccupiedHands: Hands.Both,
+                    LinearVelocity: Vector3.Zero,
+                    AngularVelocity: Vector3.Zero,
+                    SupportId: null,
+                    LastSafeSpot: new Spot("overworld", new Vector3(10.0f, 64.0f, -8.0f), 1.1f),
+                    ThrownBy: null,
+                    LiftedFrom: new Spot("overworld", new Vector3(8.5f, 64.0f, -6.0f), 0.0f),
+                    ImpactCooldown: 0f,
+                    LastImpactTarget: null,
+                    ThrowGrace: 0f),
+                new CarriedObjectState(
+                    Id: "crate:settled",
+                    Spot: new Spot("overworld", new Vector3(12.0f, 64.0f, -10.0f), 0f),
+                    Rotation: Quaternion.Identity,
+                    Phase: CarryPhase.Settled,
+                    Carrier: null,
+                    OccupiedHands: Hands.None,
+                    LinearVelocity: Vector3.Zero,
+                    AngularVelocity: Vector3.Zero,
+                    SupportId: null,
+                    LastSafeSpot: new Spot("overworld", new Vector3(12.0f, 64.0f, -10.0f), 0f),
+                    ThrownBy: null,
+                    LiftedFrom: null,
+                    ImpactCooldown: 0f,
+                    LastImpactTarget: null,
+                    ThrowGrace: 0f),
+                new CarriedObjectState(
+                    Id: "keg:settling",
+                    Spot: new Spot("overworld", new Vector3(12.0f, 64.65f, -10.0f), -0.5f),
+                    Rotation: Quaternion.CreateFromAxisAngle(Vector3.UnitY, -0.5f),
+                    Phase: CarryPhase.Settling,
+                    Carrier: null,
+                    OccupiedHands: Hands.None,
+                    LinearVelocity: new Vector3(0f, -0.35f, 0f),
+                    AngularVelocity: Vector3.Zero,
+                    SupportId: "crate:settled",
+                    LastSafeSpot: new Spot("overworld", new Vector3(12.0f, 64.65f, -10.0f), -0.5f),
+                    ThrownBy: null,
+                    LiftedFrom: null,
+                    ImpactCooldown: 0f,
+                    LastImpactTarget: null,
+                    ThrowGrace: 0f),
+            ]),
+        CarryStateCodec.RecordBytes,
+        (left, right) => left.NextImpactId == right.NextImpactId
+            && left.Objects.SequenceEqual(right.Objects),
+        seed => new CarryStateCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.TownTrade, new TradeStateCodec(identity),
         new TradeSaveSnapshot(
             PurseCrowns: 2UL,
@@ -1854,6 +1934,105 @@ Check.That(Throws(() =>
     RoadTravelSaveSnapshot bad = RoadTravelSaveSnapshot.Empty with { PermanentRoads = [perm, perm] };
     roadCodec.Encode(in bad, w);
 }), "RoadTravelCodec refuses duplicate PermanentRoads names (#13245 R13245-2)");
+
+// CarryStateCodec & WorldThingsCodec fail-closed semantic validation (#13267)
+CarryStateCodec carryCodec = new(identity);
+CarriedObjectState validSettled = new(
+    Id: "crate:1",
+    Spot: new Spot("overworld", new Vector3(1f, 2f, 3f), 0f),
+    Rotation: Quaternion.Identity,
+    Phase: CarryPhase.Settled,
+    Carrier: null,
+    OccupiedHands: Hands.None,
+    LinearVelocity: Vector3.Zero,
+    AngularVelocity: Vector3.Zero,
+    SupportId: null,
+    LastSafeSpot: new Spot("overworld", new Vector3(1f, 2f, 3f), 0f),
+    ThrownBy: null,
+    LiftedFrom: null,
+    ImpactCooldown: 0f,
+    LastImpactTarget: null,
+    ThrowGrace: 0f);
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 0UL, Objects: [validSettled]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses NextImpactId == 0 (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled, validSettled]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses duplicate object ids (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { Id = "   " }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses blank object id (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { Rotation = default }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses zero-length quaternion (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { LinearVelocity = new Vector3(float.NaN, 0f, 0f) }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses non-finite velocity (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { Phase = CarryPhase.Held, Carrier = null, OccupiedHands = Hands.Both, LiftedFrom = validSettled.Spot }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses Held phase without Carrier (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { Phase = CarryPhase.Held, Carrier = new ActorId(1UL), OccupiedHands = Hands.None, LiftedFrom = validSettled.Spot }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses Held phase with Hands.None (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { Phase = CarryPhase.Settled, LiftedFrom = validSettled.Spot }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses non-Held phase carrying LiftedFrom (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { Phase = CarryPhase.Settled, Carrier = new ActorId(1UL) }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses non-Held phase carrying a Carrier (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { SupportId = validSettled.Id }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses self-SupportId (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { ImpactCooldown = -0.5f }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses negative ImpactCooldown (#13267)");
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    CarryState bad = new(NextImpactId: 1UL, Objects: [validSettled with { ThrowGrace = -0.1f }]);
+    carryCodec.Encode(in bad, w);
+}), "CarryStateCodec refuses negative ThrowGrace (#13267)");
+
+WorldThingsCodec thingsCodec = new(identity);
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    WorldThingsSnapshot bad = new(1L, [], [new SavedContainerThing("crate:bad-owner", WorldContainerKind.SupplyCrate, 0d, 0d, 0d, 0f, true, [], OwnerGroup: "   ")]);
+    thingsCodec.Encode(in bad, w);
+}), "WorldThingsCodec refuses whitespace-only OwnerGroup (#13267)");
 
 return Check.Finish("SaveCore");
 

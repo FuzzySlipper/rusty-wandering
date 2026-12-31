@@ -2,13 +2,18 @@ using System.Numerics;
 
 namespace CraftSurvive.Game.Modules.Things;
 
-/// <summary>What kind of world container or loose bundle a persisted record represents (#13108).</summary>
+/// <summary>What kind of world container or loose physical object a persisted record represents (#13108, #13267).</summary>
 internal enum WorldContainerKind : byte
 {
     PoiCache = 0,
     TowerCache = 1,
     PlacedContainer = 2,
     GroundBag = 3,
+    SupplyCrate = 4,
+    CampSupplies = 5,
+    Keg = 6,
+    HeavyCrate = 7,
+    SmallParcel = 8,
 }
 
 /// <summary>One item stack persisted inside a world cache, chest, or ground drop bag.</summary>
@@ -18,7 +23,7 @@ internal readonly record struct SavedWorldItem(int ItemCode, int Count);
 internal readonly record struct SavedDoorState(string Id, bool Open);
 
 /// <summary>
-/// Persisted world container or loose ground bag stored in canonical 64-bit world coordinates so it
+/// Persisted world container or loose physical object stored in canonical 64-bit world coordinates so it
 /// survives scene origin rebases and reloads across a 551 km world (<c>docs/things.md</c>).
 /// </summary>
 internal readonly record struct SavedContainerThing(
@@ -30,7 +35,8 @@ internal readonly record struct SavedContainerThing(
     float YawRadians,
     bool Opened,
     IReadOnlyList<SavedWorldItem> Items,
-    bool PendingSettle = false)
+    bool PendingSettle = false,
+    string? OwnerGroup = null)
 {
     /// <summary>World-square key (128 m squares) used to index ground bags and caches cleanly.</summary>
     internal (int X, int Z) Square(int squareMetres) =>

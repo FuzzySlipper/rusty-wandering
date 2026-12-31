@@ -1,6 +1,7 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 
@@ -26,6 +27,11 @@ internal enum DrawnWorldThingKind : byte
     CacheStocked = 3,
     CacheEmpty = 4,
     GroundBag = 5,
+    SupplyCrate = 6,
+    CampSupplies = 7,
+    Keg = 8,
+    HeavyCrate = 9,
+    SmallParcel = 10,
 }
 
 /// <summary>
@@ -43,6 +49,11 @@ internal sealed class WorldThingsPresenter : IDisposable
     private static readonly Color CacheStockedColor = new(0.46f, 0.34f, 0.20f, 1f);
     private static readonly Color CacheEmptyColor = new(0.28f, 0.24f, 0.20f, 1f);
     private static readonly Color GroundBagColor = new(0.58f, 0.49f, 0.36f, 1f);
+    private static readonly Color SupplyCrateColor = new(0.54f, 0.39f, 0.24f, 1f);
+    private static readonly Color CampSuppliesColor = new(0.44f, 0.46f, 0.32f, 1f);
+    private static readonly Color KegColor = new(0.39f, 0.25f, 0.16f, 1f);
+    private static readonly Color HeavyCrateColor = new(0.26f, 0.27f, 0.30f, 1f);
+    private static readonly Color SmallParcelColor = new(0.62f, 0.54f, 0.40f, 1f);
     private static readonly Color WhiteVertex = new(1f, 1f, 1f, 0f);
 
     /// <summary>Door leaf dimensions for a built <see cref="PieceKind.Doorway"/> opening (1.7 m × 2.5 m).</summary>
@@ -94,6 +105,26 @@ internal sealed class WorldThingsPresenter : IDisposable
             engine,
             new PieceBox(new Vector3(0f, BagSize.Y * 0.5f, 0f), BagSize * 0.5f),
             GroundBagColor);
+        visuals[DrawnWorldThingKind.SupplyCrate] = BuildBox(
+            engine,
+            new PieceBox(Vector3.Zero, CarryableCatalog.ProfileOf(WorldContainerKind.SupplyCrate).HalfExtents),
+            SupplyCrateColor);
+        visuals[DrawnWorldThingKind.CampSupplies] = BuildBox(
+            engine,
+            new PieceBox(Vector3.Zero, CarryableCatalog.ProfileOf(WorldContainerKind.CampSupplies).HalfExtents),
+            CampSuppliesColor);
+        visuals[DrawnWorldThingKind.Keg] = BuildBox(
+            engine,
+            new PieceBox(Vector3.Zero, CarryableCatalog.ProfileOf(WorldContainerKind.Keg).HalfExtents),
+            KegColor);
+        visuals[DrawnWorldThingKind.HeavyCrate] = BuildBox(
+            engine,
+            new PieceBox(Vector3.Zero, CarryableCatalog.ProfileOf(WorldContainerKind.HeavyCrate).HalfExtents),
+            HeavyCrateColor);
+        visuals[DrawnWorldThingKind.SmallParcel] = BuildBox(
+            engine,
+            new PieceBox(Vector3.Zero, CarryableCatalog.ProfileOf(WorldContainerKind.SmallParcel).HalfExtents),
+            SmallParcelColor);
     }
 
     internal AppearanceFact[] BuildFacts(IReadOnlyList<DrawnWorldThing> drawn)

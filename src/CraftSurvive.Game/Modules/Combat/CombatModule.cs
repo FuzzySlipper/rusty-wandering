@@ -168,6 +168,9 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Optional predicate returning true while the player's hands are held up by a pack use (<see cref="Actions.WanderingPackUses.IsBusy"/>, #12730).</summary>
     internal Func<bool>? IsHandBusy { get; set; }
 
+    /// <summary>Optional reader returning hands currently occupied by carried loose physical objects (<see cref="RustyWorlds.Handling.Carrying"/>, #13267).</summary>
+    internal Func<Hands>? CarriedOccupiedHands { get; set; }
+
     /// <summary>Unified black-powder smoke, muzzle flash, spark, and flash-light owner (#12436).</summary>
     internal PowderSmokeModule? PowderSmoke { get; set; }
 
@@ -206,6 +209,8 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Draws a stowed right hand without toggling off when already drawn (used before buffered strike/melee presses, #13194).</summary>
     internal void DrawRightIfStowed()
     {
+        if (CarriedOccupiedHands is { } carried && (carried() & RustyWorlds.Actors.Hands.Right) != 0)
+            return;
         if (fighting.IsRightStowed)
             fighting.DrawRight();
     }
@@ -418,8 +423,15 @@ internal sealed class CombatModule : IProductModule
     {
         if (fighting.Busy || IsHandBusy?.Invoke() == true)
             return false;
+        RustyWorlds.Actors.Hands carried = CarriedOccupiedHands?.Invoke() ?? RustyWorlds.Actors.Hands.None;
+        if ((carried & RustyWorlds.Actors.Hands.Right) != 0)
+            return false;
         if (fighting.IsRightStowed)
             fighting.DrawRight();
+        string? shown = fighting.Hands.ShownOf(RustyWorlds.Actors.Hands.Right);
+        RustyWorlds.Actors.Hands needs = WeaponCatalog.ActionHandsFor(WeaponCatalog.FromHeldRightId(shown), shown is not null && armory.StockAttachedFor(shown));
+        if ((carried & needs) != 0)
+            return false;
         if (!fighting.CanActRight())
             return false;
         return TryBeginSwing(allowDig: true, digDirection: null);
@@ -429,6 +441,8 @@ internal sealed class CombatModule : IProductModule
     internal bool BeginPickaxeDig(Vector3? directionOverride = null)
     {
         if (!HasPickaxeInHand || fighting.Busy || IsHandBusy?.Invoke() == true)
+            return false;
+        if (((CarriedOccupiedHands?.Invoke() ?? RustyWorlds.Actors.Hands.None) & RustyWorlds.Actors.Hands.Right) != 0)
             return false;
         if (fighting.IsRightStowed)
             fighting.DrawRight();
