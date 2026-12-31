@@ -307,9 +307,13 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
         if (suppressLostCarry) suppressingLostCarry = true;
         try
         {
+            bool wasPlayerHeldSeparate = separate is not null
+                && separate.TryGetPose(id, out CarryPose sepPose)
+                && sepPose.Phase == CarryPhase.Held
+                && sepPose.Carrier == playerActor;
             bool removedOverworld = overworld.Remove(id);
             bool removedSeparate = separate?.Remove(id) == true;
-            if (removedOverworld) dirty = true;
+            if (removedOverworld || (removedSeparate && wasPlayerHeldSeparate)) dirty = true;
             return removedOverworld || removedSeparate;
         }
         finally
@@ -739,7 +743,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
 
     public void OnCarried(ActorId carrier, string id, in Spot liftedFrom, in Spot now)
     {
-        if (overworld.Contains(id)) dirty = true;
+        if (overworld.Contains(id) || carrier == playerActor) dirty = true;
         OnCarriedMoved?.Invoke(carrier, id, liftedFrom, now);
     }
 
@@ -752,7 +756,11 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
 
     public void OnStateChanged(string id, CarryPhase from, CarryPhase to, in CarryPose pose)
     {
-        if (overworld.Contains(id)) dirty = true;
+        if (overworld.Contains(id)
+            || (separate is not null && separate.Contains(id) && (from == CarryPhase.Held || to == CarryPhase.Held)))
+        {
+            dirty = true;
+        }
         OnObjectStateChanged?.Invoke(id, from, to, pose);
     }
 

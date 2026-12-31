@@ -486,7 +486,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal ThingsPromptSnapshot? CurrentPrompt { get; private set; }
 
     /// <summary>Whether unsaved world-thing mutations exist.</summary>
-    internal bool Unsaved => dirty;
+    internal bool Unsaved => dirty || carrying?.Unsaved == true;
 
     /// <summary>Number of tracked world doors.</summary>
     internal int DoorCount => doorsById.Count;
@@ -767,12 +767,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             }
         }
 
+        bool wasHeldByPlayer = carrying?.IsHeldBy(source.Id, playerActor) == true;
         if (source.Kind == WorldContainerKind.GroundBag && TotalItemCount(source) == 0)
-            RemoveContainerThing(source, new Cause(Became.ClearedAway), markDirty: !source.Ephemeral);
+            RemoveContainerThing(source, new Cause(Became.ClearedAway), markDirty: !source.Ephemeral || wasHeldByPlayer);
         else if (CarryableCatalog.IsCarryable(source.Kind))
             carrying?.RefreshSpec(source.Id);
 
-        if (!source.Ephemeral || carrying?.IsHeldBy(source.Id, playerActor) == true)
+        if (!source.Ephemeral || wasHeldByPlayer)
         {
             dirty = true;
             holdings.SaveIfUnsaved();
@@ -1110,8 +1111,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal bool BreakContainer(string containerId, Cause? cause = null)
     {
         if (!containersById.TryGetValue(containerId, out TrackedContainer? entry)) return false;
-        RemoveContainerThing(entry, cause ?? new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor), markDirty: !entry.Ephemeral);
-        if (!entry.Ephemeral)
+        bool wasHeldByPlayer = carrying?.IsHeldBy(entry.Id, playerActor) == true;
+        RemoveContainerThing(entry, cause ?? new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor), markDirty: !entry.Ephemeral || wasHeldByPlayer);
+        if (!entry.Ephemeral || wasHeldByPlayer)
         {
             holdings.SaveHistoriesIfUnsaved();
             SaveNow();
@@ -2251,12 +2253,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 }
 
                 int remaining = TotalItemCount(container);
+                bool wasHeldByPlayer = carrying?.IsHeldBy(container.Id, playerActor) == true;
                 if (remaining == 0 && container.Kind == WorldContainerKind.GroundBag)
-                    RemoveContainerThing(container, markDirty: !container.Ephemeral);
+                    RemoveContainerThing(container, markDirty: !container.Ephemeral || wasHeldByPlayer);
                 else if (CarryableCatalog.IsCarryable(container.Kind))
                     carrying?.RefreshSpec(container.Id);
 
-                if (!container.Ephemeral || carrying?.IsHeldBy(container.Id, playerActor) == true)
+                if (!container.Ephemeral || wasHeldByPlayer)
                 {
                     dirty = true;
                     holdings.SaveIfUnsaved();
@@ -2391,10 +2394,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 RefreshPrompt();
             }
         };
-        carrying.OnObjectStateChanged += (id, _, _, pose) =>
+        carrying.OnObjectStateChanged += (id, from, to, pose) =>
         {
             if (containersById.TryGetValue(id, out TrackedContainer? entry))
+            {
                 SyncSingleCarryable(entry, pose);
+                if (entry.Ephemeral && (from == CarryPhase.Held || to == CarryPhase.Held))
+                    dirty = true;
+            }
         };
         return carrying;
     }
@@ -2941,12 +2948,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             edit.Publish();
         }
 
+        bool wasHeldByPlayer = carrying?.IsHeldBy(source.Id, playerActor) == true;
         if (totalRemaining == 0 && source.Kind == WorldContainerKind.GroundBag)
-            RemoveContainerThing(source, new Cause(Became.ClearedAway), markDirty: !source.Ephemeral);
+            RemoveContainerThing(source, new Cause(Became.ClearedAway), markDirty: !source.Ephemeral || wasHeldByPlayer);
         else if (CarryableCatalog.IsCarryable(source.Kind))
             carrying?.RefreshSpec(source.Id);
 
-        if (!source.Ephemeral || carrying?.IsHeldBy(source.Id, playerActor) == true)
+        if (!source.Ephemeral || wasHeldByPlayer)
         {
             dirty = true;
             // Persist pack and world container together so stopping mid-transfer can neither dupe nor lose items (#12510, #13108).

@@ -50,6 +50,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("carrying-gaze-hands-radial-and-reload", () => CarryingRuns.ProductCarryingGazeHandsRadialAndReload()),
     ("carrying-ready-weapon-and-typed-lift-refusals", () => CarryingRuns.ReadyWeaponAndTypedLiftRefusals()),
     ("carrying-separate-space-save-reload", () => CarryingRuns.SeparateSpaceSaveAndReloadBeforeReturning()),
+    ("carrying-separate-space-relift-flush", () => CarryingRuns.SeparateSpacePutDownAndReliftFlushBeforeReturning()),
     ("carrying-dungeon-place-and-throw-hit", () => CarryingRuns.DungeonCarryPlaceAndThrowHit()),
 ];
 

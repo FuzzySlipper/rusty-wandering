@@ -574,6 +574,209 @@ internal static class CarryingRuns
     }
 
     /// <summary>
+    /// Regression coverage for R13267-5 (closing R13267-3): putting a carried overworld crate down inside a
+    /// separate space, flushing expedition saves (clearing both dirty flags while omitting the unheld crate),
+    /// then re-lifting via <see cref="RustyWorlds.Handling.Carryable"/> (<c>ExecuteWords("lift")</c>) MUST mark
+    /// both <see cref="WorldThingsModule"/> and <see cref="WanderingCarrying"/> unsaved so a subsequent
+    /// <see cref="CraftSurviveProduct.ProbeFlushExpeditionSaves"/> persists the re-lifted crate without any
+    /// unrelated mutations—and symmetrically putting down via <c>ExecuteWords("put down")</c> after a clean
+    /// held flush marks both unsaved and removes the crate from disk on reload.
+    /// </summary>
+    internal static void SeparateSpacePutDownAndReliftFlushBeforeReturning()
+    {
+        string saveDir = Directory.CreateTempSubdirectory("actions-carrying-sep-relift-").FullName;
+        try
+        {
+            const string crateId = "crate:sep-relift-1";
+            const string shopOwner = "town:Port Lee/provisioner";
+            const string followedName = "Charter satchel";
+            Vector3 expectedReturnFeet = default;
+
+            // 1. Lift loaded owned overworld crate with followed Charter satchel, enter CarryHall, put down,
+            //    flush #1 (omits unheld crate & clears dirty flags), re-lift via ExecuteWords("lift"),
+            //    flush #2 with no unrelated mutations, and dispose WITHOUT returning to overworld!
+            using (ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false))
+            {
+                harness.Call(p =>
+                {
+                    if (!p.ProbeCombat.IsRightStowed) p.ProbeCombat.ToggleWeaponReady();
+                    Vector3 startFeet = p.ProbePlayer.WorldFeetPosition;
+                    double clearX = startFeet.X + 7d;
+                    double clearZ = startFeet.Z;
+                    float clearY = p.ProbeTerrain.GroundAt(clearX, clearZ);
+                    p.ProbePlayer.Teleport(clearX, clearY, clearZ);
+                });
+                for (int i = 0; i < 20; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                    double crateX = feet.X;
+                    double crateZ = feet.Z - 1.5d;
+                    float crateY = p.ProbeTerrain.GroundAt(crateX, crateZ);
+
+                    p.ProbeThings.SpawnLooseObject(
+                        crateId,
+                        WorldContainerKind.SupplyCrate,
+                        crateX, crateY, crateZ,
+                        initialItems:
+                        [
+                            new SavedWorldItem(ItemCatalog.Ration.Code, 2),
+                            new SavedWorldItem(ItemCatalog.Bandage.Code, 3),
+                        ],
+                        ownerGroup: shopOwner);
+
+                    Check.That(p.ProbeHoldings.AddFollowedItem(
+                        ItemCatalog.MapCase,
+                        followedName,
+                        new Cause("issued", p.ProbeHoldings.Provenance.PlayerActor)),
+                        "added followed MapCase before stowing into overworld crate");
+                    int packSlot = p.ProbeHoldings.Held()
+                        .Single(s => p.ProbeHoldings.FollowedNameOfSlot(s.Slot) == followedName).Slot;
+                    Check.Equal(1, p.ProbeThings.TransferToContainer(crateId, packSlot, ItemCatalog.MapCase, 1).Moved,
+                        "transferred followed Charter satchel into overworld SupplyCrate");
+
+                    AimAt(p, p.ProbeFrame.ToLocal(crateX, crateY + 0.35d, crateZ));
+                });
+                harness.Update();
+
+                harness.Call(p =>
+                {
+                    string lifted = p.ProbeActions.ExecuteWords("lift");
+                    Check.That(!lifted.StartsWith("refused:", StringComparison.OrdinalIgnoreCase), $"lifted loaded overworld crate ({lifted})");
+                    Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "holding loaded overworld crate before entering CarryHall");
+                    expectedReturnFeet = p.ProbePlayer.WorldFeetPosition;
+                });
+                for (int i = 0; i < 6; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    p.ProbePlayer.EnterDebugRoom(CarryHall);
+                    p.ProbePlayer.LookTo(0d, -0.50d);
+                });
+                for (int i = 0; i < 6; i++) harness.Update();
+
+                // Put the carried crate down inside CarryHall via CarryActions ("put down"), let settle, and flush #1.
+                harness.Call(p =>
+                {
+                    Check.That(p.ProbePlayer.InSeparateSpace, "player is inside CarryHall before putting crate down");
+                    Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "loaded crate stays held on CarryHall entry");
+                    string putDown = p.ProbeActions.ExecuteWords("put down");
+                    Check.That(!putDown.StartsWith("refused:", StringComparison.OrdinalIgnoreCase),
+                        $"put down crate inside CarryHall via words ({putDown})");
+                    Check.That(p.ProbeThings.CarriedByPlayer is null, "player is no longer carrying crate after put down");
+                });
+                for (int i = 0; i < 12; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Check.That(p.ProbeFlushExpeditionSaves(), "first FlushExpeditionSaves after put-down succeeds");
+                    Check.That(!p.ProbeThings.Unsaved && !p.ProbeThings.Carrying.Unsaved,
+                        "first flush clears both WorldThings and WanderingCarrying dirty flags");
+                    Check.That(!p.ProbeThings.BuildSnapshot().Containers.Any(c => c.Id == crateId)
+                        && !p.ProbeThings.Carrying.Read().Objects.Any(o => o.Id == crateId),
+                        "unheld crate inside CarryHall is absent from overworld snapshots after first flush");
+
+                    Check.That(p.ProbeThings.Carrying.TryGetPose(crateId, out CarryPose settledPose, preferSeparate: true),
+                        "settled crate pose is still tracked in CarryHall");
+                    AimAt(p, settledPose.Spot.Feet + (Vector3.UnitY * 0.35f));
+                });
+                harness.Update();
+
+                // Re-lift via Uses/Carryable ("lift") directly after clean flush with ZERO unrelated world mutations!
+                harness.Call(p =>
+                {
+                    string relifted = p.ProbeActions.ExecuteWords("lift");
+                    Check.That(!relifted.StartsWith("refused:", StringComparison.OrdinalIgnoreCase),
+                        $"re-lifted crate inside CarryHall via ExecuteWords(\"lift\") ({relifted})");
+                    Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "player is carrying crate again inside CarryHall");
+                    Check.That(p.ProbeThings.Unsaved && p.ProbeThings.Carrying.Unsaved,
+                        "re-lifting crate inside CarryHall via ExecuteWords(\"lift\") marks both WorldThings and WanderingCarrying unsaved (#13267 R13267-5)");
+                    Check.That(p.ProbeFlushExpeditionSaves(),
+                        "second FlushExpeditionSaves after separate-space re-lift succeeds");
+                    Check.That(!p.ProbeThings.Unsaved && !p.ProbeThings.Carrying.Unsaved,
+                        "second flush clears both dirty flags after saving re-lifted crate");
+                });
+                // Deliberately dispose WITHOUT returning to overworld!
+            }
+
+            // 2. Reload fresh ProductHarness -> re-lifted crate MUST be restored intact at continuation spot!
+            //    Then re-enter CarryHall, flush while held, put down via ExecuteWords("put down"), flush, and dispose!
+            using (ProductHarness reloaded = new(persistenceFolder: saveDir, enterClimbHall: false))
+            {
+                for (int i = 0; i < 15; i++) reloaded.Update();
+                reloaded.Call(p =>
+                {
+                    Check.That(!p.ProbePlayer.InSeparateSpace, "reloaded session resumes in overworld at continuation spot");
+                    Check.That(Vector3.Distance(p.ProbePlayer.WorldFeetPosition, expectedReturnFeet) < 1.5f,
+                        $"reloaded player stands at overworld continuation spot (got {p.ProbePlayer.WorldFeetPosition}, expected {expectedReturnFeet})");
+                    Check.Equal(crateId, p.ProbeThings.CarriedByPlayer,
+                        "re-lifted crate flushed inside CarryHall before returning is restored on reload (#13267 R13267-5)");
+                    Check.Equal(Hands.Both, p.ProbeThings.PlayerOccupiedCarryHands,
+                        "restored re-lifted crate still occupies Both hands");
+
+                    CarryState owState = p.ProbeThings.Carrying.Read();
+                    Check.Equal(1, owState.Objects.Count(o => o.Id == crateId),
+                        "reloaded overworld Carrying holds exactly one entry for the re-lifted crate");
+                    Check.That(p.ProbeThings.TryGetContainerInfo(crateId, out WorldThingsModule.WorldContainerInfo info)
+                        && info.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 2)
+                        && info.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 3)
+                        && info.Items.Any(i => i.Item == ItemCatalog.MapCase && i.Count == 1),
+                        "reloaded re-lifted crate preserves all contents (Rations, Bandages, MapCase)");
+                    Check.That(p.ProbeThings.Ownership.Of(crateId) is Owner owner && !owner.IsNobody && owner.Group == shopOwner,
+                        "reloaded re-lifted crate preserves Belongs owner");
+                    Check.That(p.ProbeThings.SnapshotFollowedContainerItems(crateId).Any(f => f.Name == followedName),
+                        "reloaded re-lifted crate preserves followed Charter satchel binding");
+                    Check.That(p.ProbeHoldings.Histories.Of(followedName) is { IsOver: false },
+                        "followed Charter satchel history stays live after separate-space put-down + re-lift reload");
+
+                    // Now verify the symmetric transition: enter CarryHall holding crate -> flush clean -> put down via words -> flush!
+                    p.ProbePlayer.EnterDebugRoom(CarryHall);
+                    p.ProbePlayer.LookTo(0d, -0.50d);
+                });
+                for (int i = 0; i < 6; i++) reloaded.Update();
+
+                reloaded.Call(p =>
+                {
+                    Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "holding restored crate on CarryHall re-entry");
+                    Check.That(p.ProbeFlushExpeditionSaves(), "flush while held inside CarryHall succeeds");
+                    Check.That(!p.ProbeThings.Unsaved && !p.ProbeThings.Carrying.Unsaved,
+                        "held flush clears both dirty flags before put-down");
+
+                    string putDownAgain = p.ProbeActions.ExecuteWords("put down");
+                    Check.That(!putDownAgain.StartsWith("refused:", StringComparison.OrdinalIgnoreCase),
+                        $"put down crate after clean held flush via CarryActions ({putDownAgain})");
+                    Check.That(p.ProbeThings.CarriedByPlayer is null, "player released crate on second put-down");
+                    Check.That(p.ProbeThings.Unsaved && p.ProbeThings.Carrying.Unsaved,
+                        "putting down carried crate inside CarryHall via CarryActions marks both WorldThings and WanderingCarrying unsaved (#13267 R13267-5)");
+                    Check.That(p.ProbeFlushExpeditionSaves(), "flush after CarryActions put-down succeeds");
+                    Check.That(!p.ProbeThings.Unsaved && !p.ProbeThings.Carrying.Unsaved,
+                        "put-down flush clears both dirty flags");
+                });
+                // Deliberately dispose WITHOUT returning to overworld!
+            }
+
+            // 3. Reload a third time -> crate put down and flushed inside CarryHall must NOT ghost back into the player's hands!
+            using (ProductHarness afterDrop = new(persistenceFolder: saveDir, enterClimbHall: false))
+            {
+                for (int i = 0; i < 15; i++) afterDrop.Update();
+                afterDrop.Call(p =>
+                {
+                    Check.That(p.ProbeThings.CarriedByPlayer is null,
+                        "putting crate down via CarryActions and flushing removes held crate on reload (no stale carried ghost)");
+                    Check.That(!p.ProbeThings.Carrying.Read().Objects.Any(o => o.Id == crateId)
+                        && !p.ProbeThings.TryGetContainerInfo(crateId, out _),
+                        "dropped separate-space crate is absent from both overworld Carrying and WorldThings on reload");
+                });
+            }
+        }
+        finally
+        {
+            Directory.Delete(saveDir, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// Regression coverage for R13267-1: carrying an overworld loose keg into a live <see cref="DungeonModule"/>
     /// dungeon binds the object's <see cref="Spot.Place"/> to <c>dungeon:&lt;name&gt;</c> (never fallback
     /// <c>"separate"</c>) so throwing it inside the dungeon hits a dungeon creature through <see cref="Harm.Hurt"/>.
