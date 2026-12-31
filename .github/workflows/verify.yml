@@ -49,7 +49,10 @@ jobs:
       - name: Install the software Vulkan driver the runtime renderer draws with
         # mesa-vulkan-drivers supplies llvmpipe (lavapipe), which the check draws with whatever GPU the runner has.
         # The runners are shared machines, so a driver already there is left at its version.
-        run: sudo apt-get update && sudo apt-get install --yes --no-upgrade mesa-vulkan-drivers libvulkan1
+        run: |
+          if ! dpkg -s mesa-vulkan-drivers libvulkan1 >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get -o DPkg::Lock::Timeout=300 install --yes --no-upgrade mesa-vulkan-drivers libvulkan1
+          fi
       - name: Check the product (scripts/check-product.sh --managed)
         # Sessions run heavy lanes on the runners' machines under the same lock; a WorldMap lane beside this check
         # can starve it of memory. Wait up to an hour for the lock, then fail with that reason.
