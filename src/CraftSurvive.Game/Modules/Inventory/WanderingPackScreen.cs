@@ -56,6 +56,7 @@ internal sealed class WanderingPackScreen :
     private const float ContainerReachMetres = 5.0f;
     private static readonly BodySize ScreenBody = new(0.35f, 1.8f);
     private static readonly Shape SideThingShape = new(new Extent(new(-0.5f, 0f, -0.5f), new(0.5f, 1.2f, 0.5f))) { Reach = 6.0f };
+    private static readonly IBarrierRules OpenScreenRules = new ScreenBarrierRules();
 
     // Equipment classifications & slot ids matching Wandering's 6 wearable slots (#11804).
     private static readonly ItemClassificationId HeadClass = ItemClassificationId.Parse("head");
@@ -1177,7 +1178,7 @@ internal sealed class WanderingPackScreen :
         int wasFilter = search?.Filter ?? -1;
 
         boundSession = live;
-        Barriers barriers = new(spatial, live);
+        Barriers barriers = new(spatial, live, rules: OpenScreenRules);
         screenUses = new Uses(ledger, roster, barriers, this, screenThings, screenPeople);
         screenPointing = new Pointing(screenUses, playerActor);
         search = new Search(screenUses, screenContents, playerActor, DispatchSearchAsked)
@@ -1401,18 +1402,11 @@ internal sealed class WanderingPackScreen :
                 totalMoved += moved;
             }
         }
-        else if (worldThings is not null && activeWorldContainerId is not null
-            && worldThings.TryGetContainerInfo(activeWorldContainerId, out WorldThingsModule.WorldContainerInfo info))
+        else if (worldThings is not null && activeWorldContainerId is not null)
         {
-            if (info.Items.Count == 0)
-                return new Refusal(RefusalKind.AgainstTheRules, $"{info.Title} is empty.");
-
-            foreach (ItemCount entry in info.Items)
-            {
-                (int moved, string msg) = worldThings.TransferFromContainer(activeWorldContainerId, entry.Item, entry.Count, -1);
-                totalMoved += moved;
-                lastMessage = msg;
-            }
+            (int moved, string msg) = worldThings.TransferAllFromContainer(activeWorldContainerId);
+            totalMoved = moved;
+            lastMessage = msg;
         }
 
         if (totalMoved <= 0)
@@ -2117,5 +2111,16 @@ internal sealed class WanderingPackScreen :
     {
         public string Self => PlayerThingId;
         public void About(List<RustyWorlds.Playing.Thing> things) { }
+    }
+
+    /// <summary>
+    /// Virtual pack-screen mirror places sit at origin in <see cref="ScreenPlace"/>; real-world reach and barriers
+    /// are enforced by <see cref="WorldThingsModule"/> before opening and during transfers, so unrelated world geometry
+    /// at local origin (0,0,0) must not block opening the mirror UI.
+    /// </summary>
+    private sealed class ScreenBarrierRules : IBarrierRules
+    {
+        public bool Lets(Reaching what, in SpatialHit met) => true;
+        public float Left(in SpatialHit first, in SpatialHit last) => 1f;
     }
 }

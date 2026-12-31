@@ -2050,11 +2050,10 @@ Check.Section("Lazy dungeon place rebind and separate-space save at continuation
             Check.That(holdings.AddFollowedItem(ItemCatalog.MapCase, followedName, new Cause("issued", holdings.Provenance.PlayerActor)),
                 "added followed Dungeon ledger");
             int slot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == followedName).Slot;
-            Check.Equal(1, things.TransferToContainer("crate:sep-cont", slot, ItemCatalog.MapCase, 1).Moved,
-                "stowed followed Dungeon ledger inside crate:sep-cont");
-
             Vector3 owEye = continuationSpot.Feet + new Vector3(0f, 1.62f, 0f);
             things.RefreshGaze(owEye, Vector3.Normalize(new Vector3(continuationSpot.Feet.X, 0.35f, continuationSpot.Feet.Z - 1.3f) - owEye));
+            Check.Equal(1, things.TransferToContainer("crate:sep-cont", slot, ItemCatalog.MapCase, 1).Moved,
+                "stowed followed Dungeon ledger inside crate:sep-cont");
             things.UseThing("crate:sep-cont", Carryable.LiftVerb.Name);
             Check.Equal("crate:sep-cont", things.CarriedByPlayer, "lifted owned crate:sep-cont in overworld");
 

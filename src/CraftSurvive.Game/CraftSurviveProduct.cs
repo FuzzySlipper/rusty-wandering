@@ -1393,6 +1393,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         // 2. Town keepers within range (open world only)
+        HashSet<RustyWorlds.Actors.ActorId>? registeredTownActors = null;
         if (!player.InSeparateSpace && !town.Open && townPresence?.Site is TownSite keeperSite)
         {
             System.Numerics.Vector3 eyeLocal = player.LocalEyePosition;
@@ -1410,6 +1411,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 RustyWorlds.Actors.ActorId? keeperActorId = keeperPerson is not null
                     ? worldThings.KnowOrigin(Modules.People.TownFolk.OriginOf(keeperPerson))
                     : null;
+                if (keeperActorId is RustyWorlds.Actors.ActorId seenKeeper)
+                    (registeredTownActors ??= []).Add(seenKeeper);
                 noticing?.RegisterSideName(shopGroup, place.Name);
                 dynamicWorldThings.Add(new DynamicWorldThing(
                     Id: $"keeper:{serviceKey}:{place.Id}",
@@ -1430,6 +1433,45 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     },
                     OwnerGroup: shopGroup,
                     KeeperActorId: keeperActorId));
+            }
+
+            // 2b. Live outdoors town residents who can receive returned goods belonging to their household or group (#13273 R13273-3).
+            if (townPeople?.ActiveSite == keeperSite)
+            {
+                IReadOnlyList<Modules.People.ActiveTownPersonSnapshot> peopleNow = townPeople.AllPeople();
+                for (int i = 0; i < peopleNow.Count; i++)
+                {
+                    Modules.People.ActiveTownPersonSnapshot snap = peopleNow[i];
+                    if (snap.State is not (Modules.People.TownPersonState.Anchored or Modules.People.TownPersonState.Walking))
+                        continue;
+                    System.Numerics.Vector3 residentLocal = frame.ToLocal(snap.WorldPos) + (System.Numerics.Vector3.UnitY * 0.95f);
+                    if (System.Numerics.Vector3.DistanceSquared(eyeLocal, residentLocal) > 12f * 12f)
+                        continue;
+
+                    RustyWorlds.Actors.ActorId residentActorId = worldThings.KnowOrigin(Modules.People.TownFolk.OriginOf(snap.Person));
+                    if (registeredTownActors is not null && registeredTownActors.Contains(residentActorId))
+                        continue;
+                    if (!worldThings.TryGetClaimedPackOwnerGroup(residentActorId, out string? claimedOwnerGroup))
+                        continue;
+
+                    string ownerGroup = !string.IsNullOrWhiteSpace(claimedOwnerGroup)
+                        ? claimedOwnerGroup
+                        : !string.IsNullOrEmpty(snap.Person.Home.Service)
+                            ? Modules.Trading.WanderingTradeModule.ShopKeyFor(keeperSite.Key, snap.Person.Home.Service)
+                            : Modules.Trading.WanderingTradeModule.HouseholdGroupFor(keeperSite.Key, snap.Person.Home.Key);
+                    dynamicWorldThings.Add(new DynamicWorldThing(
+                        Id: $"resident:{snap.Person.Id.ShortHex}",
+                        Action: "give",
+                        Label: $"Return goods to {snap.Person.FullName}",
+                        Detail: snap.Person.FullName,
+                        LocalPosition: residentLocal,
+                        ReachMetres: 3.8f,
+                        HalfExtents: new System.Numerics.Vector3(0.55f, 0.95f, 0.55f),
+                        Run: static () => null,
+                        OwnerGroup: ownerGroup,
+                        KeeperActorId: residentActorId,
+                        OnlyGiveBack: true));
+                }
             }
         }
 
@@ -1662,6 +1704,24 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     houseGroup,
                     new Modules.Things.SavedWorldItem(ItemCatalog.Ration.Code, 1),
                     yawRadians: yawRadians,
+                    ephemeral: false,
+                    saveNow: false);
+
+                // Also place a matching porch supply crate for house #1 so stolen loose rations always have
+                // a persistent TakesIn return receptacle beside the doorstep even when residents are indoors (#13273 R13273-3).
+                double cx = door.WorldPos.X + (forward.X * 1.25d) - (right.X * 0.95d);
+                double cz = door.WorldPos.Z + (forward.Z * 1.25d) - (right.Z * 0.95d);
+                double cy = TownGroundAt(cx, cz);
+                worldThings.SpawnLooseObject(
+                    $"thc:{townTag}:{houseIdx}",
+                    Modules.Things.WorldContainerKind.SupplyCrate,
+                    cx, cy, cz,
+                    yawRadians: yawRadians,
+                    initialItems:
+                    [
+                        new Modules.Things.SavedWorldItem(ItemCatalog.Bandage.Code, 1),
+                    ],
+                    ownerGroup: houseGroup,
                     ephemeral: false,
                     saveNow: false);
             }

@@ -50,7 +50,8 @@ internal readonly record struct DynamicWorldThing(
     bool SkipBarrierCheck = false,
     string? OwnerGroup = null,
     ActorId? KeeperActorId = null,
-    Verb? CustomVerb = null);
+    Verb? CustomVerb = null,
+    bool OnlyGiveBack = false);
 
 /// <summary>
 /// Outcome of discovering or interacting with a partial supply cache or ground drop bag (#13108).
@@ -229,6 +230,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly HashSet<ActorId> manualWitnessActors = [];
     private readonly HashSet<ActorId> hiddenWitnessActors = [];
     private readonly List<ActorId> carryOffWitnesses = [];
+    private readonly List<Lot> claimedPackScratch = [];
     private readonly List<Learned> reportDeedScratch = [];
     private readonly HashSet<string> reportVictimSidesScratch = new(StringComparer.Ordinal);
     private readonly Dictionary<ActorId, HoldsThings> keeperReturnDestinations = [];
@@ -238,6 +240,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private long activeToldHappening = -1L;
     private long lastCalloutHappening = -1L;
     private string lastWitnessCallout = string.Empty;
+    private bool capturingContainerUse;
+    private string? capturedContainerUseThingId;
+    private string? capturedContainerUseVerb;
+    private int capturedContainerUseMoved;
+    private string? capturedContainerUseRefusal;
+    private bool capturedContainerUseCompleted;
     private Action<ActorId, string, UsedHow, string>? onWitnessCallout;
     private Action<ActorId, ActorId>? onWitnessToldOwner;
     private Action? onExternalTradeShelfMutated;
@@ -484,6 +492,39 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         roster.TryGet(playerActor, out Actor? actor) && actor is not null && actor.TryGet(out HoldsThings? pack)
             ? pack
             : null;
+
+    /// <summary>True when the player's pack currently carries any marked item claimed by <paramref name="recipient"/> (person or group member, #13273 R13273-3).</summary>
+    internal bool HasClaimedPackItemsFor(ActorId recipient) => TryGetClaimedPackOwnerGroup(recipient, out _);
+
+    /// <summary>
+    /// True when the player's pack carries any marked item claimed by <paramref name="recipient"/>, returning the first
+    /// claimed item's <see cref="Owner.Group"/> (if group-owned) so returns route back to that exact group's container (#13273 R13273-3).
+    /// </summary>
+    internal bool TryGetClaimedPackOwnerGroup(ActorId recipient, out string? ownerGroup)
+    {
+        ownerGroup = null;
+        if (PlayerPackHolds is not HoldsThings pack) return false;
+        Ownership activeOwnership = inSeparateSpace() ? separateOwnership : worldOwnership;
+        claimedPackScratch.Clear();
+        activeOwnership.Claimed(recipient, pack, claimedPackScratch);
+        if (claimedPackScratch.Count == 0) return false;
+
+        for (int i = 0; i < claimedPackScratch.Count; i++)
+        {
+            Lot lot = claimedPackScratch[i];
+            Mark mark = lot.Unique is EntityId uid
+                ? holdings.Marks.Of(uid)
+                : lot.Stack is InventoryStackId stackId
+                    ? holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, stackId))
+                    : RustyWorlds.Containers.Mark.None;
+            if (!string.IsNullOrWhiteSpace(mark.Of.Group))
+            {
+                ownerGroup = mark.Of.Group;
+                break;
+            }
+        }
+        return true;
+    }
 
     /// <summary>Reads the live <see cref="HoldsThings"/> component of tracked container <paramref name="containerId"/> (#13273).</summary>
     internal bool TryGetContainerHolds(string containerId, out HoldsThings? holds)
@@ -946,7 +987,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             || (CarryableCatalog.TryGetProfile(entry.Kind, out CarryableProfile prof) && prof.TakesIn);
         info = new WorldContainerInfo(
             entry.Id,
-            ContainerDisplayName(entry.Kind),
+            entry.DisplayLabel ?? ContainerDisplayName(entry.Kind),
             TakesIn: takesIn,
             GoesWhenEmpty: entry.Kind is WorldContainerKind.GroundBag or WorldContainerKind.LooseGoods,
             entry.WorldX,
@@ -955,6 +996,131 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             entry.Ephemeral,
             items);
         return true;
+    }
+
+    private bool IsOwnedByOther(TrackedContainer entry)
+    {
+        Ownership activeOwnership = entry.Ephemeral ? separateOwnership : worldOwnership;
+        Owner owner = activeOwnership.Now(activeOwnership.Of(entry.Id));
+        return !owner.IsNobody && !activeOwnership.IsTheirs(playerActor, owner);
+    }
+
+    private string? FollowedNameOfContainerLot(Container container, in Lot lot)
+    {
+        if (lot.Stack is InventoryStackId stackId)
+            return holdings.Histories.NameOf(new StackPlace(container.Owner, stackId));
+        if (lot.Unique is EntityId uid)
+            return holdings.Histories.NameOf(uid);
+        return null;
+    }
+
+    private bool ExecuteWitnessedContainerUse(
+        TrackedContainer container,
+        string verbName,
+        Portion portion,
+        out int moved,
+        out string outcome)
+    {
+        EnsureSessionBound();
+        moved = 0;
+
+        bool prevCapturing = capturingContainerUse;
+        string? prevThingId = capturedContainerUseThingId;
+        string? prevVerb = capturedContainerUseVerb;
+        int prevMoved = capturedContainerUseMoved;
+        string? prevRefusal = capturedContainerUseRefusal;
+        bool prevCompleted = capturedContainerUseCompleted;
+
+        capturingContainerUse = true;
+        capturedContainerUseThingId = container.Id;
+        capturedContainerUseVerb = verbName;
+        capturedContainerUseMoved = 0;
+        capturedContainerUseRefusal = null;
+        capturedContainerUseCompleted = false;
+        lastOutcome = null;
+
+        try
+        {
+            Refusal? refusal = uses!.Begin(playerActor, container.Id, verbName, portion);
+            if (refusal is not null)
+            {
+                outcome = refusal.Why;
+                lastOutcome = outcome;
+                lastUseSaid = outcome;
+                onRefused?.Invoke(outcome);
+                return false;
+            }
+
+            // Minded reaches into owned containers take a short beat so witnesses call out on UsedHow.Began;
+            // step to completion so PackScreen transfers resolve synchronously under StopMinded / DiscoveryPolicy.
+            for (int i = 0; i < 2 && !capturedContainerUseCompleted && uses.Busy(playerActor); i++)
+                uses.Step(WanderingTaking.MindedTakeDurationSeconds + 0.05f);
+
+            moved = capturedContainerUseMoved;
+            if (capturedContainerUseRefusal is string failedWhy)
+            {
+                outcome = failedWhy;
+                return false;
+            }
+
+            outcome = lastOutcome ?? (moved > 0 ? $"Moved {moved}." : "Nothing moved.");
+            return moved > 0;
+        }
+        finally
+        {
+            capturingContainerUse = prevCapturing;
+            capturedContainerUseThingId = prevThingId;
+            capturedContainerUseVerb = prevVerb;
+            capturedContainerUseMoved = prevMoved;
+            capturedContainerUseRefusal = prevRefusal;
+            capturedContainerUseCompleted = prevCompleted;
+            SyncSavedDoorStates();
+            RefreshPrompt();
+        }
+    }
+
+    /// <summary>
+    /// Moves all items that fit from world container <paramref name="containerId"/> into <see cref="Holdings.Pack"/>,
+    /// routing owned containers through one <see cref="Uses.Begin"/> (<see cref="Portion.Everything"/>) so minded
+    /// taking, <see cref="DiscoveryPolicy.Prevented"/>, witness callouts, and theft marking apply identically to
+    /// direct world uses (#13273 R13273-4).
+    /// </summary>
+    internal (int Moved, string Outcome) TransferAllFromContainer(string containerId)
+    {
+        if (!containersById.TryGetValue(containerId, out TrackedContainer? source) || source.Holds is null)
+            return (0, "It isn't there any more.");
+
+        EnsureTowerCachePopulated(source);
+        source.Opened = true;
+        string title = source.DisplayLabel ?? ContainerDisplayName(source.Kind);
+        if (TotalItemCount(source) <= 0)
+            return (0, $"{title} is empty.");
+
+        if (IsOwnedByOther(source))
+        {
+            Contents activeContents = source.Ephemeral ? separateContents : contents;
+            ExecuteWitnessedContainerUse(source, activeContents.Take.Verb.Name, Portion.Everything, out int movedOwned, out string ownedOutcome);
+            return (movedOwned, ownedOutcome);
+        }
+
+        int totalMoved = 0;
+        string lastMessage = string.Empty;
+        foreach (SavedWorldItem saved in SnapshotItems(source))
+        {
+            if (saved.Count <= 0 || !ItemCatalog.TryFind(saved.ItemCode, out CatalogItem item)) continue;
+            (int moved, string msg) = TransferFromContainer(containerId, item, saved.Count, -1);
+            totalMoved += moved;
+            lastMessage = msg;
+        }
+
+        if (totalMoved <= 0)
+            return (0, lastMessage.Length > 0 ? lastMessage : "The pack is full.");
+
+        string summary = totalMoved == 1
+            ? "Took 1 item."
+            : string.Create(CultureInfo.InvariantCulture, $"Took {totalMoved} items.");
+        lastOutcome = summary;
+        return (totalMoved, summary);
     }
 
     /// <summary>True while <paramref name="containerId"/> exists in the active space and lies within <paramref name="maxMetres"/> of the player (#13110).</summary>
@@ -1009,6 +1175,65 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         FollowedSelection effective = FollowedSelection.Resolve(followedSelection, preferredFollowedName);
         EnsureTowerCachePopulated(source);
         source.Opened = true;
+
+        // Owned containers (shop counters, inn crates, household supplies) MUST execute through Uses.Begin
+        // so StopMinded (DiscoveryPolicy.Prevented), witness callouts, deed recording, and ownership marks
+        // apply identically when inspecting via WanderingPackScreen (#13273 R13273-4).
+        if (IsOwnedByOther(source))
+        {
+            Contents activeContents = source.Ephemeral ? separateContents : contents;
+            int remaining = count;
+            int totalMoved = 0;
+            string lastMsg = "It isn't there any more.";
+            bool matchedAny = false;
+
+            while (remaining > 0 && containersById.ContainsKey(containerId) && source.Holds is not null)
+            {
+                Lot? match = null;
+                IReadOnlyList<Lot> lots = source.Holds.Lots;
+                for (int i = 0; i < lots.Count; i++)
+                {
+                    Lot candidate = lots[i];
+                    if (candidate.Count == 0) continue;
+                    bool itemMatches = candidate.Unique is not null
+                        ? ItemCatalog.Of(candidate.Item) == item
+                        : candidate.Item == item.DefinitionId;
+                    if (!itemMatches) continue;
+                    if (!effective.Matches(FollowedNameOfContainerLot(source.Container, in candidate))) continue;
+                    match = candidate;
+                    break;
+                }
+
+                if (match is not Lot takeLot)
+                    break;
+
+                matchedAny = true;
+                ulong takeCount = effective.FollowedName is not null
+                    ? 1UL
+                    : Math.Min((ulong)remaining, takeLot.Count);
+                Portion portion = InventorySlots.IsSlot(targetPackSlot)
+                    ? new Portion(takeLot, takeCount) { Onto = targetPackSlot }
+                    : new Portion(takeLot, takeCount);
+
+                bool ok = ExecuteWitnessedContainerUse(
+                    source,
+                    activeContents.Take.Verb.Name,
+                    portion,
+                    out int movedHere,
+                    out string msgHere);
+                lastMsg = msgHere;
+                if (!ok || movedHere <= 0)
+                    break;
+
+                totalMoved += movedHere;
+                remaining -= movedHere;
+                if (effective.FollowedName is not null)
+                    break;
+            }
+
+            return matchedAny ? (totalMoved, lastMsg) : (0, "It isn't there any more.");
+        }
+
         InventoryView sourceView = holdings.Store.View(source.Container.Owner);
 
         Cause takeCause = new(Became.Taken, holdings.Provenance.PlayerActor);
@@ -1216,10 +1441,10 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         if (count <= 0 || !containersById.TryGetValue(containerId, out TrackedContainer? target) || target.Holds is null)
             return (0, "It isn't there any more.");
-        bool allowsPutIn = target.Kind == WorldContainerKind.PlacedContainer
+        bool allowsPutIn = target.Kind is WorldContainerKind.PlacedContainer or WorldContainerKind.MarketStall
             || (CarryableCatalog.TryGetProfile(target.Kind, out CarryableProfile putProf) && putProf.TakesIn);
         if (!allowsPutIn)
-            return (0, $"You cannot put things into the {ContainerDisplayName(target.Kind).ToLowerInvariant()}.");
+            return (0, $"You cannot put things into the {(target.DisplayLabel ?? ContainerDisplayName(target.Kind)).ToLowerInvariant()}.");
         if (!InventorySlots.IsSlot(sourcePackSlot))
             return (0, "It isn't there any more.");
 
@@ -1231,8 +1456,68 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!effective.IsAny && !effective.Matches(holdings.FollowedNameOfSlot(sourcePackSlot)))
             return (0, "It isn't there any more.");
 
+        InventoryStackId packStackId = InventorySlots.Stack(sourcePackSlot);
+        Mark packStackMark = holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, packStackId));
+
+        // Putting goods into another party's container (shop counter, inn crate, household crate) routes
+        // through Uses.Begin("put") so returning stolen goods clears marks, records "returned" deeds in
+        // TakingWitnesses, and persists shop shelves cleanly (#13273 R13273-4).
+        if (IsOwnedByOther(target))
+        {
+            Ownership activeOwnership = target.Ephemeral ? separateOwnership : worldOwnership;
+            Owner targetOwner = activeOwnership.Now(activeOwnership.Of(target.Id));
+            if (packStackMark != RustyWorlds.Containers.Mark.None
+                && !activeOwnership.IsTheirs(playerActor, packStackMark.Of)
+                && packStackMark.Of != targetOwner)
+            {
+                return (0, "That belongs to someone else.");
+            }
+
+            if (PlayerPackHolds is not HoldsThings packHolds)
+                return (0, "It isn't there any more.");
+
+            Lot? packLot = null;
+            IReadOnlyList<Lot> packLots = packHolds.Lots;
+            for (int i = 0; i < packLots.Count; i++)
+            {
+                Lot candidate = packLots[i];
+                if (candidate.Stack == packStackId && candidate.Count > 0)
+                {
+                    packLot = candidate;
+                    break;
+                }
+            }
+            if (packLot is null)
+            {
+                for (int i = 0; i < packLots.Count; i++)
+                {
+                    Lot candidate = packLots[i];
+                    if (candidate.Count > 0 && ItemCatalog.Of(candidate.Item) == item)
+                    {
+                        packLot = candidate;
+                        break;
+                    }
+                }
+            }
+            if (packLot is not Lot resolvedLot)
+                return (0, "It isn't there any more.");
+
+            int putAmount = Math.Min(count, (int)Math.Min((ulong)existing.Count, resolvedLot.Count));
+            if (putAmount <= 0)
+                return (0, "It isn't there any more.");
+
+            Contents activeContents = target.Ephemeral ? separateContents : contents;
+            ExecuteWitnessedContainerUse(
+                target,
+                activeContents.Put.Verb.Name,
+                new Portion(resolvedLot, (ulong)putAmount),
+                out int movedOwned,
+                out string ownedOutcome);
+            return (movedOwned, ownedOutcome);
+        }
+
         // Placed chests do not persist per-stack ownership marks; prevent laundering stolen goods into chests (#13113 R13113-2).
-        if (holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, InventorySlots.Stack(sourcePackSlot))) != RustyWorlds.Containers.Mark.None)
+        if (packStackMark != RustyWorlds.Containers.Mark.None)
             return (0, "You cannot stash goods that aren't yours in a chest.");
 
         int amount = Math.Min(count, existing.Count);
@@ -2069,6 +2354,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 bool needsRebuild = handler.InSeparate != separate
                     || !string.Equals(handler.Spec.OwnerGroup, spec.OwnerGroup, StringComparison.Ordinal)
                     || handler.Spec.KeeperActorId != spec.KeeperActorId
+                    || handler.Spec.OnlyGiveBack != spec.OnlyGiveBack
                     || !string.Equals(handler.Spec.CustomVerb?.Name, spec.CustomVerb?.Name, StringComparison.Ordinal);
                 if (needsRebuild)
                 {
@@ -2952,6 +3238,39 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             finally
             {
                 activeToldHappening = -1L;
+            }
+        }
+
+        if (capturingContainerUse
+            && string.Equals(used.Thing, capturedContainerUseThingId, StringComparison.Ordinal)
+            && string.Equals(used.Verb.Name, capturedContainerUseVerb, StringComparison.OrdinalIgnoreCase))
+        {
+            if (used.How == UsedHow.Failed)
+            {
+                capturedContainerUseCompleted = true;
+                capturedContainerUseRefusal = !string.IsNullOrEmpty(used.Why)
+                    ? used.Why
+                    : WanderingTaking.PreventedRefusalMessage;
+            }
+            else if (used.How == UsedHow.BrokeOff)
+            {
+                capturedContainerUseCompleted = true;
+                capturedContainerUseRefusal = !string.IsNullOrEmpty(used.Why)
+                    ? used.Why
+                    : "Stopped before finishing.";
+            }
+            else if (used.How == UsedHow.Done)
+            {
+                capturedContainerUseCompleted = true;
+                if (used.Hands is { Went.Count: > 0 } handDone)
+                {
+                    foreach (Handed h in handDone.Went)
+                        capturedContainerUseMoved += (int)h.Count;
+                }
+                else if (used.Hands is { WhyStayed.Length: > 0 } stayedDone)
+                {
+                    capturedContainerUseRefusal = stayedDone.WhyStayed;
+                }
             }
         }
 
@@ -3859,13 +4178,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         source.Opened = true;
         if (OnOpenContainer is { } openHandler && openHandler(source.Id))
         {
-            string titleOpen = ContainerDisplayName(source.Kind);
+            string titleOpen = source.DisplayLabel ?? ContainerDisplayName(source.Kind);
             lastOutcome = $"Opened {titleOpen.ToLowerInvariant()}.";
             return lastOutcome;
         }
 
         List<SavedWorldItem> items = SnapshotItems(source);
-        string title = ContainerDisplayName(source.Kind);
+        string title = source.DisplayLabel ?? ContainerDisplayName(source.Kind);
         string msg = items.Count == 0
             ? $"{title} is empty."
             : $"{title} holds: {string.Join(", ", items.Select(i => ItemCatalog.TryFind(i.ItemCode, out CatalogItem it) ? $"{i.Count} {it.Name}" : $"{i.Count} item"))}.";
@@ -4498,7 +4817,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         targetRegistry.Add(spec.Id, in spot, shape, actor =>
         {
-            actor.Give(handler);
+            if (!spec.OnlyGiveBack)
+                actor.Give(handler);
             if (!string.IsNullOrWhiteSpace(spec.OwnerGroup))
                 actor.Give(new Belongs(activeOwnership, Owner.Of(spec.OwnerGroup)));
             if (spec.KeeperActorId is ActorId keeper)
