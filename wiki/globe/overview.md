@@ -46,5 +46,7 @@ The game stays rooted in [[leeward-march|the Leeward March]], but the wider glob
 | Vast western ocean | **The Pale Sea** / **Pale Ocean** | **the Pale** | The long western route around the globe to Cape Clear and the Beryls. |
 | Southern arid continent | **The Sun Main** | **the Sun Main** | Vast E–W arid continent of disconnected, prosperous coastal city-states ([[sun-main]]). |
 | Sun Main eastern turning point | **Cape Clear** | **Cape Clear** | Landmark cape on the long western trade route ([[sun-main]]). |
-| Arid isle SW of Halden | **Redreach** | **Redreach** | Warm arid/savanna island south-west of Halden ([[outer-lands]]). |
-| Tropical continent S of Halden | **Fernland** | **Fernland** | Lush tropical/savanna landmass below Halden ([[outer-lands]]). |
+| Arid isle SW of Halden | **Redreach** | **Redreach** | Warm arid/savanna island SW of Halden; near-horizon sedate human-adjacent non-humans ([[outer-lands]]). |
+| Tropical continent S of Halden | **Fernland** | **Fernland** | Lush tropical/savanna landmass below Halden; near-horizon sedate human-adjacent non-humans ([[outer-lands]]). |
+| Far Pale Sea continent (S/W) | **The Driftlands** *(seeded)* | **the Driftlands** | Deep-Pale tropical continent; far-horizon weird non-humans, e.g. beast or mantis-like peoples ([[outer-lands]]). |
+| Far Pale Sea continent (E) | **Ashmark** *(seeded)* | **Ashmark** | Remote Pale Sea continent east of the Wrack; extreme/uncanny weirdness, e.g. half-dimensionally shifted peoples ([[outer-lands]]). |

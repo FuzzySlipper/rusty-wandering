@@ -4,9 +4,9 @@ title: Outer Lands, Straits & Hazards
 type: region
 status: active
 topic: globe
-aliases: [The Great Wrack, The Wrack, The Divide, The Breakaways, The Cinder Chain, Redreach, Fernland]
-tags: [canon, globe, naming]
-summary: The wider landmasses and ocean features framing the globe — the Great Wrack, the Divide, the Breakaways, the Cinder Chain, Redreach, and Fernland.
+aliases: [The Great Wrack, The Wrack, The Divide, The Breakaways, The Cinder Chain, Redreach, Fernland, Ashmark, The Driftlands, Driftlands]
+tags: [canon, working, globe, naming]
+summary: The wider landmasses and ocean features framing the globe — the Great Wrack, the Divide, the Breakaways, the Cinder Chain, Redreach, Fernland, Ashmark, and the Driftlands.
 related: [globe-overview, halden, beryl-isles, sun-main, leeward-march, frontier-threats-and-cultivation]
 pinned: false
 updated: 2026-12-28
@@ -28,10 +28,14 @@ Beyond [[halden|Halden]], [[beryl-isles|the Beryl Isles]], and [[leeward-march|t
   - *Curated staging-port & island name pool (use as needed):* **Sannaport**, **Glandwick**, **Damporth**, **Bantick**, **Hampord**, **Rimouth**, **Yarmore**, **Kennish**, **Pugwall**, **Tadousie**.
 - **The Cinder Chain:** Five volcanic ridge islands spaced along **the Foul Belt** down **the Crossing**. The Foul extends far beyond the islands at both ends, making the chain behave like transmitters along a ley line rather than five separate storm centers—a pattern [[reckoning-house|Reckoners]] observe without understanding.
 
-## Southern & western horizons
+## Southern & western horizons *(the proximity-vs-weirdness gradient)*
 
-- **[[sun-main|The Sun Main & Cape Clear]]:** A vast, east–west arid southern continent of disconnected, prosperous coastal city-states (now documented on its own overview page, [[sun-main]], with appearance and dress cues on [[sun-main-peoples]]).
-- **Redreach:** A large arid/savanna island off Halden's south-west coast, sitting along the western approach into the Pale Sea.
+With human civilization anchored across [[halden|Halden]], [[leeward-march|the Leeward March]], [[beryl-isles|the Beryl Isles]], and [[sun-main|the Sun Main]], the outer lands follow a **proximity-vs-weirdness gradient** for non-human peoples—keeping non-humans rare, distinct, and geographically grounded rather than ubiquitous:
+
+- **[[sun-main|The Sun Main & Cape Clear]]:** A vast, east–west arid southern continent of disconnected, prosperous human coastal city-states (documented on [[sun-main]] and [[sun-main-peoples]]).
+- **Redreach** *(near-horizon — sedate, slightly-different-from-human people)*: A large (~0.94M km²) warm thorn-scrub, savanna, and dry-hill island off Halden's south-west coast, sitting on the approach into **the Pale Sea**. Intended for a **sedate, human-adjacent non-human people**—distinct from humans in the general vein of classical fantasy variants, without falling back on generic elves or dwarves *(exact biology and culture open)*.
   - *Curated Redreach port/basin pool (use as needed):* **Mostarrah**, **Seiyah**, **Muktun**, **Tiffar**, **Qunfujah**, **Kilongehr**, **Dongehr**, **Muharah**, **Shuwakra**, **Saoudhar**, **Tarrah**, **Sijizwa**, **Khofalba**, **Khorah**.
-- **Fernland:** A lush tropical/savanna lesser continent below Halden's southern tip.
+- **Fernland** *(near-horizon — sedate, slightly-different-from-human people)*: A lush (~3.84M km²) tropical rainforest, seasonal-forest, and savanna lesser continent directly south of Halden's southern tip, split by a 3,000 m mountain spine. Like Redreach, intended for a **sedate, human-adjacent non-human people** (non-elf, non-dwarf; *exact biology and culture open*).
   - *Curated Fernland coastal & river-delta pool (use as needed):* **Samana**, **Macanda**, **Sanguaya**, **Tarabas**, **Paridore**, **Lendara**, **Martinda**, **Sangao**, **Dundwip**, **Kiena**, **Madhan**, **Paratia**, **Tukana**.
+- **The Driftlands** *(far-horizon Pale Sea — genuinely weird non-humans)*: A vast (~6.9M km² on seed 11) tropical savanna and rainforest continent deep out in the southern/central **Pale Sea**, south-west of Redreach and Fernland along the long western trade lane. Distance makes it a natural home for **much stranger, unmistakably non-human peoples**—such as beast-form or praying-mantis-like peoples *(open working direction)*.
+- **Ashmark** *(far-horizon Pale Sea — uncanny / reality-bent weirdness)*: A large (~5.57M km² on seed 11) rain-shadow desert, savanna, and high-peak continent far across **the Pale Sea**, east of the Great Wrack and north-east of Cape Clear. Reserved for the globe's **strangest edge**—open to uncanny or half-dimensionally shifted peoples and phenomena *(open working direction)*.
