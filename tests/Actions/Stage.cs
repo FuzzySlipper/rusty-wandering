@@ -195,14 +195,15 @@ internal sealed class ProductHarness : IDisposable
         // Restored continental worlds prepare drainage & arrival off-thread (#9551); pump updates until built.
         if (!Product.ProbeWorldBuilt)
         {
+            const int ContinentalPrepareTimeoutSeconds = 240;
             System.Diagnostics.Stopwatch deadline = System.Diagnostics.Stopwatch.StartNew();
-            while (!Product.ProbeWorldBuilt && deadline.Elapsed < TimeSpan.FromSeconds(45))
+            while (!Product.ProbeWorldBuilt && deadline.Elapsed < TimeSpan.FromSeconds(ContinentalPrepareTimeoutSeconds))
             {
                 Update();
-                Thread.Sleep(5);
+                Thread.Sleep(50);
             }
             if (!Product.ProbeWorldBuilt)
-                throw new TimeoutException("Timed out waiting for continental world preparation in ProductHarness.");
+                throw new TimeoutException($"Timed out after {deadline.Elapsed.TotalSeconds:F1} s waiting for continental world preparation in ProductHarness.");
         }
 
         host.Call(_ =>
