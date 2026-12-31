@@ -19,7 +19,8 @@ internal readonly record struct TownWitnessSnapshot(
     float FacingYawRadians,
     BodySize Body,
     bool CanSeeAndHear,
-    string? KeeperThingId = null);
+    string? KeeperThingId = null,
+    IReadOnlyList<string>? OwnedGroups = null);
 
 /// <summary>
 /// Named tuning, boundary checks, callout phrasing, and return-to-owner verb helpers for
@@ -41,6 +42,9 @@ internal static class WanderingTaking
 
     /// <summary>Default sight range (metres) for town taking witnesses (aligned with Crossroads Street &amp; town streets).</summary>
     internal const float DefaultSightRangeMetres = 12f;
+
+    /// <summary>Maximum clear-sight speaking range (metres) at which a town witness reports witnessed deeds to a relevant owner outdoors (#13273 R13273-1).</summary>
+    internal const float TownReportRangeMetres = 20f;
 
     /// <summary>Refusal returned by <see cref="TakingWitnesses.StopIfNoticed"/> when a witness stops minded taking under <see cref="DiscoveryPolicy.Prevented"/>.</summary>
     internal const string PreventedRefusalMessage = "Someone stops your hand.";

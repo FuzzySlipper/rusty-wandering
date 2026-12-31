@@ -43,7 +43,8 @@ internal sealed class Stage : IDisposable
     private readonly EngineTestHost host;
     private readonly UiSpy uiSpy;
 
-    private static readonly Lazy<Dictionary<string, ReadOnlyMemory<byte>>> CachedContentFiles = new(ReadContentFiles);
+    private static readonly Lazy<Dictionary<string, ReadOnlyMemory<byte>>> CachedContentFiles = new(() => ReadContentFiles(includePeopleMeshes: false));
+    private static readonly Lazy<Dictionary<string, ReadOnlyMemory<byte>>> CachedFullContentFiles = new(() => ReadContentFiles(includePeopleMeshes: true));
 
     internal Stage()
     {
@@ -120,17 +121,18 @@ internal sealed class Stage : IDisposable
         throw new DirectoryNotFoundException("The lane runs from inside the repository: no content/game above it.");
     }
 
-    internal static Dictionary<string, ReadOnlyMemory<byte>> LoadContentFiles() =>
-        new(CachedContentFiles.Value, StringComparer.Ordinal);
+    internal static Dictionary<string, ReadOnlyMemory<byte>> LoadContentFiles(bool includePeopleMeshes = false) =>
+        new((includePeopleMeshes ? CachedFullContentFiles : CachedContentFiles).Value, StringComparer.Ordinal);
 
-    private static Dictionary<string, ReadOnlyMemory<byte>> ReadContentFiles()
+    private static Dictionary<string, ReadOnlyMemory<byte>> ReadContentFiles(bool includePeopleMeshes)
     {
         string root = ContentRoot();
         return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Select(path => (Path: path, Name: Path.GetRelativePath(root, path).Replace('\\', '/')))
             .Where(file => !Unread.Any(skipped => file.Name.StartsWith(skipped, StringComparison.Ordinal))
-                && !(file.Name.StartsWith("people/fitted/", StringComparison.Ordinal)
-                    && !file.Name.EndsWith(".json", StringComparison.Ordinal)))
+                && (includePeopleMeshes
+                    || !(file.Name.StartsWith("people/fitted/", StringComparison.Ordinal)
+                        && !file.Name.EndsWith(".json", StringComparison.Ordinal))))
             .ToDictionary(file => file.Name, file => (ReadOnlyMemory<byte>)File.ReadAllBytes(file.Path));
     }
 }
@@ -152,11 +154,11 @@ internal sealed class ProductHarness : IDisposable
     private readonly UiSpy uiSpy;
     private readonly IEngineContext proxyEngine;
 
-    internal ProductHarness(string? persistenceFolder = null, bool enterClimbHall = true, int worldMetres = WorldMetres)
+    internal ProductHarness(string? persistenceFolder = null, bool enterClimbHall = true, int worldMetres = WorldMetres, WorldMap? prebuiltMap = null, bool includePeopleMeshes = false)
     {
         ownsFolder = persistenceFolder is null;
         folder = persistenceFolder ?? Directory.CreateTempSubdirectory("actions-product-").FullName;
-        Dictionary<string, ReadOnlyMemory<byte>> files = Stage.LoadContentFiles();
+        Dictionary<string, ReadOnlyMemory<byte>> files = Stage.LoadContentFiles(includePeopleMeshes || prebuiltMap is not null);
         host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder, Content = files });
         ProductContent content = new(
             files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray(),
@@ -171,7 +173,7 @@ internal sealed class ProductHarness : IDisposable
             ProductSaveSlot<WorldMapSave> worldSlot = new(engine, seedStore, SaveManifest.WorldMap, new WorldMapCodec());
             if (worldSlot.Restore().Outcome != SaveRestoreOutcome.Restored)
             {
-                WorldMap map = WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, worldMetres));
+                WorldMap map = prebuiltMap ?? WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, worldMetres));
                 worldSlot.Save(new WorldMapSave(1, map));
             }
         });
@@ -187,11 +189,28 @@ internal sealed class ProductHarness : IDisposable
             CraftSurviveProduct made = new(new ProductCreateContext(
                 proxyEngine, content, inputConfig, new DebugExecutionContext(), new PreparationJobs()));
             made.Start();
-            made.ProbeEnterPlay();
-            if (enterClimbHall)
-                made.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
-            made.ProbePlayer.LookTo(0d, 0d);
             return made;
+        });
+
+        // Restored continental worlds prepare drainage & arrival off-thread (#9551); pump updates until built.
+        if (!Product.ProbeWorldBuilt)
+        {
+            System.Diagnostics.Stopwatch deadline = System.Diagnostics.Stopwatch.StartNew();
+            while (!Product.ProbeWorldBuilt && deadline.Elapsed < TimeSpan.FromSeconds(45))
+            {
+                Update();
+                Thread.Sleep(5);
+            }
+            if (!Product.ProbeWorldBuilt)
+                throw new TimeoutException("Timed out waiting for continental world preparation in ProductHarness.");
+        }
+
+        host.Call(_ =>
+        {
+            Product.ProbeEnterPlay();
+            if (enterClimbHall)
+                Product.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
+            Product.ProbePlayer.LookTo(0d, 0d);
         });
     }
 

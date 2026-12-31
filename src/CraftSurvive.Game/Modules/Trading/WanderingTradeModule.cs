@@ -397,6 +397,48 @@ internal sealed class WanderingTradeModule :
     }
 
     /// <summary>
+    /// Ensures the shop counter for <paramref name="site"/>/<paramref name="service"/> is live and settled,
+    /// returning its authoritative <see cref="Container"/> so <c>WorldThingsModule</c> can expose the same stock
+    /// directly as a world take/return target across town revisits (#13273 R13273-2).
+    /// </summary>
+    internal bool TryBindWorldShopShelf(
+        TownSite site,
+        string service,
+        out string shopKey,
+        out string shelfThingId,
+        out string placeName,
+        out Container shelfContainer)
+    {
+        EnsureStarted();
+        if (!TradeCatalog.IsShopService(service))
+        {
+            shopKey = string.Empty;
+            shelfThingId = string.Empty;
+            placeName = string.Empty;
+            shelfContainer = null!;
+            return false;
+        }
+
+        ShopCounter shop = EnsureShop(site, service);
+        SettleFlows(clockHours());
+        RegisterGroupLabel(shop.ShopKey, $"{shop.PlaceName}'s");
+        shopKey = shop.ShopKey;
+        shelfThingId = shop.ShelfThingId;
+        placeName = shop.PlaceName;
+        shelfContainer = shop.ShelfContainer;
+        return true;
+    }
+
+    /// <summary>Marks trade state dirty and persists after an external world take/return mutated a bound shop shelf (#13273 R13273-2).</summary>
+    internal void MarkExternalStockMutated()
+    {
+        if (!started || disposed) return;
+        dirty = true;
+        SaveIfUnsaved();
+        OnTradeMutated?.Invoke();
+    }
+
+    /// <summary>
     /// Buys <paramref name="count"/> of <paramref name="item"/> from <paramref name="site"/>'s <paramref name="service"/>
     /// counter in one atomic <see cref="Deal"/> (goods move shelf → pack, coins &amp; change move purse ↔ till),
     /// respecting explicit named/unnamed lot selection (#13247 R13247-2).

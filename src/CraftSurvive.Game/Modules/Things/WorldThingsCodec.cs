@@ -19,6 +19,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
     private const byte ItemRecordKind = 3;
     private const byte ContainerOwnerRecordKind = 4;
     private const byte CarriedOffRecordKind = 5;
+    private const byte SeededTownRecordKind = 6;
 
     private const byte FlagDoorOpen = 1 << 0;
     private const byte FlagContainerOpened = 1 << 0;
@@ -29,15 +30,17 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
     private const int MaximumContainers = 16_384;
     private const int MaximumItems = 65_536;
     private const int MaximumCarriedOff = 4_096;
+    private const int MaximumSeededTowns = 4_096;
     private const int MaxDoorIdBytes = 77;
     private const int MaxContainerIdBytes = 48;
     private const int MaxOwnerGroupBytes = 72;
     private const int MaxCarriedOffKeyBytes = 77;
+    private const int MaxSeededTownKeyBytes = 77;
 
-    /// <summary>Every record is 80 bytes fixed width (header, door, container, container item, container owner, or carried-off key).</summary>
+    /// <summary>Every record is 80 bytes fixed width (header, door, container, container item, container owner, carried-off key, or seeded town key).</summary>
     internal const int RecordBytes = 80;
 
-    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + (MaximumContainers * 2) + MaximumItems + MaximumCarriedOff, RecordBytes);
+    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + (MaximumContainers * 2) + MaximumItems + MaximumCarriedOff + MaximumSeededTowns, RecordBytes);
 
     private static SaveKey Key => SaveManifest.WorldThings;
 
@@ -67,6 +70,18 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             if (!seenCarriedOff.Add(carriedOff[i]))
                 throw new InvalidOperationException($"{Key.Key} holds duplicate carried-off key '{carriedOff[i]}'.");
         }
+        string[] seededTowns = state.SeededTowns is { Count: > 0 } rawSeeded
+            ? [.. rawSeeded.OrderBy(k => k, StringComparer.Ordinal)]
+            : [];
+        if (seededTowns.Length > MaximumSeededTowns)
+            throw new InvalidOperationException($"{Key.Key} holds {seededTowns.Length} seeded town keys (max {MaximumSeededTowns}).");
+        HashSet<string> seenSeededTowns = new(StringComparer.Ordinal);
+        for (int i = 0; i < seededTowns.Length; i++)
+        {
+            ValidateSeededTownKey(seededTowns[i]);
+            if (!seenSeededTowns.Add(seededTowns[i]))
+                throw new InvalidOperationException($"{Key.Key} holds duplicate seeded town key '{seededTowns[i]}'.");
+        }
         int itemRecords = 0;
         int ownerRecords = 0;
         for (int i = 0; i < containers.Length; i++)
@@ -76,7 +91,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                 ownerRecords++;
         }
 
-        int recordCount = 1 + doors.Length + containers.Length + itemRecords + ownerRecords + carriedOff.Length;
+        int recordCount = 1 + doors.Length + containers.Length + itemRecords + ownerRecords + carriedOff.Length + seededTowns.Length;
         byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, recordCount);
         SaveFingerprint fingerprint = SaveFingerprint.Start(identity.Seed);
         int cursor = SaveEnvelope.HeaderBytes;
@@ -174,6 +189,19 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             cursor += RecordBytes;
         }
 
+        // Seeded town owned-goods keys (#13273 R13273-2)
+        for (int i = 0; i < seededTowns.Length; i++)
+        {
+            byte[] utf8 = EncodeId(seededTowns[i], MaxSeededTownKeyBytes);
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = SeededTownRecordKind;
+            rec[1] = 0;
+            rec[2] = (byte)utf8.Length;
+            utf8.CopyTo(rec[3..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
         SaveEnvelope.Seal(bytes, fingerprint.Value);
         return bytes;
     }
@@ -204,6 +232,8 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
         HashSet<string> seenContainerIds = new(StringComparer.Ordinal);
         List<string> carriedOff = [];
         HashSet<string> seenCarriedOff = new(StringComparer.Ordinal);
+        List<string> seededTowns = [];
+        HashSet<string> seenSeededTowns = new(StringComparer.Ordinal);
 
         for (int r = 1; r < recordCount; r++)
         {
@@ -284,6 +314,22 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                     throw new InvalidOperationException($"{Key.Key} duplicate carried-off key '{key}'.");
                 carriedOff.Add(key);
             }
+            else if (kind == SeededTownRecordKind)
+            {
+                byte flags = rec[1];
+                if (flags != 0)
+                    throw new InvalidOperationException($"{Key.Key} seeded town record has unknown flags 0x{flags:X2}.");
+                int len = rec[2];
+                if (len < 1 || len > MaxSeededTownKeyBytes)
+                    throw new InvalidOperationException($"{Key.Key} seeded town key length {len} is invalid.");
+                if (seededTowns.Count >= MaximumSeededTowns)
+                    throw new InvalidOperationException($"{Key.Key} exceeds maximum seeded town records ({MaximumSeededTowns}).");
+                string townKey = Encoding.UTF8.GetString(rec.Slice(3, len));
+                ValidateSeededTownKey(townKey);
+                if (!seenSeededTowns.Add(townKey))
+                    throw new InvalidOperationException($"{Key.Key} duplicate seeded town key '{townKey}'.");
+                seededTowns.Add(townKey);
+            }
             else
             {
                 throw new InvalidOperationException($"{Key.Key} unknown record kind {kind}.");
@@ -300,7 +346,15 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items, entry.PendingSettle, ownerGroup));
         }
 
-        return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers, carriedOff);
+        return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers, carriedOff, seededTowns);
+    }
+
+    private static void ValidateSeededTownKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || !key.Trim().Equals(key, StringComparison.Ordinal))
+            throw new InvalidOperationException($"{Key.Key} seeded town key must not be blank or padded.");
+        if (Encoding.UTF8.GetByteCount(key) > MaxSeededTownKeyBytes)
+            throw new InvalidOperationException($"{Key.Key} seeded town key '{key}' exceeds {MaxSeededTownKeyBytes} UTF-8 bytes.");
     }
 
     private static void ValidateCarriedOffKey(string key)

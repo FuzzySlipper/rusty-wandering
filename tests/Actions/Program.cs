@@ -53,6 +53,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("carrying-separate-space-relift-flush", () => CarryingRuns.SeparateSpacePutDownAndReliftFlushBeforeReturning()),
     ("carrying-dungeon-place-and-throw-hit", () => CarryingRuns.DungeonCarryPlaceAndThrowHit()),
     ("taking-witnesses-prevented-carryoff-and-reload", () => TakingRuns.ProductTakingWitnessesPreventedCarryOffAndReload()),
+    ("taking-generated-town-goods-revisit-and-tellon", () => TakingRuns.GeneratedTownOwnedGoodsRevisitAndWitnessReporting()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

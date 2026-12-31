@@ -86,7 +86,21 @@ public sealed partial class CraftSurviveProduct
 
     internal WanderingPackScreen ProbePackScreen => packScreen;
 
+    internal bool ProbeWorldBuilt => worldBuilt;
+
     internal TownModule ProbeTown => town;
+
+    internal TownPresence? ProbeTownPresence => townPresence;
+
+    internal Modules.People.TownPeopleSim? ProbeTownPeople => townPeople;
+
+    internal IReadOnlyList<TownSite> ProbeTownSites => townSites;
+
+    internal TownSite? ProbeEnsureTownStood(string key) =>
+        townSites.FirstOrDefault(s => s.Key == key)
+        ?? (walkedPlaces.All.FirstOrDefault(p => p.Site.Key == key) is { } walked ? StandTown(walked) : null);
+
+    internal IReadOnlyList<string> ProbeWalkedTownKeys => [.. walkedPlaces.All.Select(p => p.Site.Key)];
 
     internal bool ProbePaused => paused;
 

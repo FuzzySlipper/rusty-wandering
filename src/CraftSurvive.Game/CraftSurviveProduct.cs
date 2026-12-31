@@ -695,6 +695,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         trade.BindGroupMembershipResolver(ResolveTownGroupMembership);
         trade.ResolveOwnerName = ResolveActorOwnerName;
         worldThings.BindWitnessing(noticing);
+        worldThings.OnExternalTradeShelfMutated = trade.MarkExternalStockMutated;
         worldThings.OnWitnessCallout += (_, _, _, line) => player.PublishNotice(line);
         blast.ChargeDetonated += (localPos, radius) =>
         {
@@ -1365,6 +1366,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!player.InSeparateSpace)
         {
             worldThings.SyncLiveOccupants(GatherDoorwayOccupants());
+            SyncTownOwnedGoodsForThings();
             SyncTownWitnessesForThings();
         }
 
@@ -1516,6 +1518,180 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         worldThings.SyncDynamicThings(dynamicWorldThings);
     }
 
+    private TownSite? townGoodsSyncedSite;
+    private ulong townGoodsSyncedRevision;
+
+    private void SyncTownOwnedGoodsForThings()
+    {
+        if (townPresence?.Site is not TownSite site)
+        {
+            townGoodsSyncedSite = null;
+            townGoodsSyncedRevision = 0;
+            return;
+        }
+
+        if (ReferenceEquals(townGoodsSyncedSite, site) && townGoodsSyncedRevision == townPresence.Revision)
+            return;
+
+        townGoodsSyncedSite = site;
+        townGoodsSyncedRevision = townPresence.Revision;
+
+        // 1. Bind every shop/stall counter directly to WanderingTradeModule's live ShelfContainer so
+        //    world taking, buying, selling, restocking, and returning share one authoritative stock container
+        //    preserved across town revisits and full save/reload (#13273 R13273-2).
+        foreach (PlacedService place in townPresence.Services)
+        {
+            if (!Modules.Trading.TradeCatalog.IsShopService(place.Service)) continue;
+            if (!trade.TryBindWorldShopShelf(site, place.Service, out string shopKey, out string shelfThingId, out string placeName, out RustyWorlds.Containers.Container shelfContainer))
+                continue;
+
+            noticing?.RegisterSideName(shopKey, placeName);
+            (System.Numerics.Vector3 forward, _, float yawRadians) = ServiceBasis(place.Turn);
+            double counterX = place.Entrance.X + (forward.X * 0.45d);
+            double counterZ = place.Entrance.Z + (forward.Z * 0.45d);
+            double counterY = place.Keeper?.Y ?? TownGroundAt(counterX, counterZ);
+            worldThings.SyncTownShopCounter(shelfThingId, shopKey, placeName, shelfContainer, counterX, counterY, counterZ, yawRadians);
+        }
+
+        // 2. Seed persistent owned loose objects (shop unattended goods, inn crate, occupied household goods)
+        //    once per town key so taken or moved stock is never duplicated or respawned on revisit (#13273 R13273-2).
+        if (worldThings.HasSeededTown(site.Key))
+            return;
+
+        string townTag = ShortTownTag(site.Key);
+        foreach (PlacedService place in townPresence.Services)
+        {
+            (System.Numerics.Vector3 forward, System.Numerics.Vector3 right, float yawRadians) = ServiceBasis(place.Turn);
+            if (Modules.Trading.TradeCatalog.IsShopService(place.Service))
+            {
+                string shopKey = Modules.Trading.WanderingTradeModule.ShopKeyFor(site.Key, place.Service);
+                double gx = place.Entrance.X + (forward.X * 1.15d) + (right.X * 0.75d);
+                double gz = place.Entrance.Z + (forward.Z * 1.15d) + (right.Z * 0.75d);
+                double gy = TownGroundAt(gx, gz);
+                CatalogItem displayItem = place.Service switch
+                {
+                    Modules.Trading.TradeCatalog.ButcherService => ItemCatalog.Meat,
+                    Modules.Trading.TradeCatalog.GoodsService => ItemCatalog.Bandage,
+                    _ => ItemCatalog.Ration,
+                };
+                string shortService = place.Service.Length > 4 ? place.Service[..4] : place.Service;
+                worldThings.SpawnUnattendedGood(
+                    $"tg:{townTag}:{shortService}",
+                    gx, gy, gz,
+                    shopKey,
+                    new Modules.Things.SavedWorldItem(displayItem.Code, 1),
+                    yawRadians: yawRadians,
+                    ephemeral: false,
+                    saveNow: false);
+            }
+            else if (string.Equals(place.Service, "inn", StringComparison.Ordinal))
+            {
+                string innGroup = Modules.Trading.WanderingTradeModule.InnGroupFor(site.Key);
+                trade.RegisterGroupLabel(innGroup, $"{place.Name}'s");
+                noticing?.RegisterSideName(innGroup, place.Name);
+                double cx = place.Entrance.X + (forward.X * 1.45d) + (right.X * 1.15d);
+                double cz = place.Entrance.Z + (forward.Z * 1.45d) + (right.Z * 1.15d);
+                double cy = TownGroundAt(cx, cz);
+                worldThings.SpawnLooseObject(
+                    $"tic:{townTag}",
+                    Modules.Things.WorldContainerKind.SupplyCrate,
+                    cx, cy, cz,
+                    yawRadians: yawRadians,
+                    initialItems:
+                    [
+                        new Modules.Things.SavedWorldItem(ItemCatalog.Ration.Code, 2),
+                        new Modules.Things.SavedWorldItem(ItemCatalog.Oil.Code, 1),
+                    ],
+                    ownerGroup: innGroup,
+                    ephemeral: false,
+                    saveNow: false);
+            }
+        }
+
+        // Seed up to 2 occupied household supplies outside resident doorways owned by their household group.
+        Modules.People.TownRoster roster = townPeople?.ActiveSite == site && townPeople.ActiveRoster is Modules.People.TownRoster liveRoster
+            ? liveRoster
+            : ResolvePeople(site);
+        double drawnOffset = TownStanding.Drawn(site.Settlement.Ground, TownGroundAt);
+        Modules.People.TownAnchorSet anchors = townPeople?.ActiveSite == site && townPeople.ActiveAnchors is Modules.People.TownAnchorSet liveAnchors
+            ? liveAnchors
+            : Modules.People.TownAnchors.Build(site, townContent, drawnOffset);
+
+        HashSet<string> seenHomes = new(StringComparer.Ordinal);
+        int houseIdx = 0;
+        foreach (Modules.People.PersonRecord resident in roster.People.OrderBy(p => p.Home.Key, StringComparer.Ordinal).ThenBy(p => p.Id.Value))
+        {
+            if (houseIdx >= 2) break;
+            if (!string.IsNullOrEmpty(resident.Home.Service)) continue;
+            if (!seenHomes.Add(resident.Home.Key)) continue;
+            Modules.People.TownAnchor door = anchors.HomeDoorFor(resident.Home);
+            if (door.Kind != Modules.People.TownAnchorKind.HomeDoor || !string.IsNullOrEmpty(door.Service)) continue;
+
+            string houseGroup = Modules.Trading.WanderingTradeModule.HouseholdGroupFor(site.Key, resident.Home.Key);
+            string familyName = string.IsNullOrWhiteSpace(resident.Surname) ? resident.FullName : resident.Surname;
+            trade.RegisterGroupLabel(houseGroup, $"{familyName}'s household");
+            noticing?.RegisterSideName(houseGroup, $"{familyName} household");
+
+            System.Numerics.Quaternion doorTurn = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY, door.YawRadians);
+            (System.Numerics.Vector3 forward, System.Numerics.Vector3 right, float yawRadians) = ServiceBasis(doorTurn);
+            double hx = door.WorldPos.X + (forward.X * 1.25d) + (right.X * 0.95d);
+            double hz = door.WorldPos.Z + (forward.Z * 1.25d) + (right.Z * 0.95d);
+            double hy = TownGroundAt(hx, hz);
+
+            if (houseIdx == 0)
+            {
+                worldThings.SpawnLooseObject(
+                    $"thc:{townTag}:{houseIdx}",
+                    Modules.Things.WorldContainerKind.SupplyCrate,
+                    hx, hy, hz,
+                    yawRadians: yawRadians,
+                    initialItems:
+                    [
+                        new Modules.Things.SavedWorldItem(ItemCatalog.Ration.Code, 1),
+                        new Modules.Things.SavedWorldItem(ItemCatalog.Bandage.Code, 1),
+                    ],
+                    ownerGroup: houseGroup,
+                    ephemeral: false,
+                    saveNow: false);
+            }
+            else
+            {
+                worldThings.SpawnUnattendedGood(
+                    $"thg:{townTag}:{houseIdx}",
+                    hx, hy, hz,
+                    houseGroup,
+                    new Modules.Things.SavedWorldItem(ItemCatalog.Ration.Code, 1),
+                    yawRadians: yawRadians,
+                    ephemeral: false,
+                    saveNow: false);
+            }
+            houseIdx++;
+        }
+
+        worldThings.MarkTownSeeded(site.Key);
+    }
+
+    private static (System.Numerics.Vector3 Forward, System.Numerics.Vector3 Right, float YawRadians) ServiceBasis(System.Numerics.Quaternion turn)
+    {
+        if (turn == default) turn = System.Numerics.Quaternion.Identity;
+        System.Numerics.Vector3 fwd = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitZ, turn);
+        fwd.Y = 0f;
+        fwd = fwd.LengthSquared() > 1e-6f ? System.Numerics.Vector3.Normalize(fwd) : System.Numerics.Vector3.UnitZ;
+        System.Numerics.Vector3 right = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitX, turn);
+        right.Y = 0f;
+        right = right.LengthSquared() > 1e-6f ? System.Numerics.Vector3.Normalize(right) : System.Numerics.Vector3.UnitX;
+        float yaw = MathF.Atan2(fwd.X, fwd.Z);
+        return (fwd, right, yaw);
+    }
+
+    private static string ShortTownTag(string townKey)
+    {
+        uint hash = 2166136261U;
+        for (int i = 0; i < townKey.Length; i++)
+            hash = (hash ^ townKey[i]) * 16777619U;
+        return hash.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private void SyncTownWitnessesForThings()
     {
         if (townPeople is null) return;
@@ -1534,6 +1710,15 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             string side = person.Work?.Service is { Length: > 0 } workService
                 ? Modules.Trading.WanderingTradeModule.ShopKeyFor(person.SettlementKey, workService)
                 : person.SettlementKey;
+            List<string> ownedGroups = new(4);
+            if (person.Work?.Service is { Length: > 0 } wSvc)
+                ownedGroups.Add(Modules.Trading.WanderingTradeModule.ShopKeyFor(person.SettlementKey, wSvc));
+            if (person.Home.Service is { Length: > 0 } hSvc)
+                ownedGroups.Add(Modules.Trading.WanderingTradeModule.ShopKeyFor(person.SettlementKey, hSvc));
+            if (!string.IsNullOrEmpty(person.HouseholdId))
+                ownedGroups.Add(person.HouseholdId);
+            if (!string.IsNullOrEmpty(person.Home.Key))
+                ownedGroups.Add(Modules.Trading.WanderingTradeModule.HouseholdGroupFor(person.SettlementKey, person.Home.Key));
             bool canWitness = snap.State is Modules.People.TownPersonState.Anchored or Modules.People.TownPersonState.Walking;
             witnesses.Add(new Modules.Handling.TownWitnessSnapshot(
                 Origin: Modules.People.TownFolk.OriginOf(person),
@@ -1545,7 +1730,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 Body: new RustyWorlds.Walking.BodySize(
                     Modules.People.TownPeopleNavigation.HumanCapsuleRadius,
                     (float)person.Look.HeightMetres),
-                CanSeeAndHear: canWitness));
+                CanSeeAndHear: canWitness,
+                OwnedGroups: ownedGroups));
         }
         worldThings.SyncTownWitnesses(witnesses);
     }

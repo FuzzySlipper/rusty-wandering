@@ -224,16 +224,23 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private readonly Dictionary<string, ActorId> witnessActorByThingId = new(StringComparer.Ordinal);
     private readonly HashSet<ActorId> activeWitnessActors = [];
     private readonly HashSet<ActorId> syncedTownWitnessActors = [];
+    private readonly HashSet<ActorId> previousPresentTownWitnesses = [];
+    private readonly HashSet<ActorId> returnedTownWitnessActors = [];
     private readonly HashSet<ActorId> manualWitnessActors = [];
     private readonly HashSet<ActorId> hiddenWitnessActors = [];
     private readonly List<ActorId> carryOffWitnesses = [];
+    private readonly List<Learned> reportDeedScratch = [];
+    private readonly HashSet<string> reportVictimSidesScratch = new(StringComparer.Ordinal);
     private readonly Dictionary<ActorId, HoldsThings> keeperReturnDestinations = [];
     private List<string> pendingRestoredCarriedOff = [];
+    private readonly HashSet<string> seededTowns = new(StringComparer.Ordinal);
     private long localHappeningSeq = 1L;
     private long activeToldHappening = -1L;
     private long lastCalloutHappening = -1L;
     private string lastWitnessCallout = string.Empty;
     private Action<ActorId, string, UsedHow, string>? onWitnessCallout;
+    private Action<ActorId, ActorId>? onWitnessToldOwner;
+    private Action? onExternalTradeShelfMutated;
 
     // Persisted door open flags (survive even when the piece/tower is outside active radius).
     private readonly Dictionary<string, bool> savedDoorOpen = new(StringComparer.Ordinal);
@@ -563,8 +570,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
 
         syncedTownWitnessActors.Clear();
+        returnedTownWitnessActors.Clear();
         foreach (ActorId id in seenActive)
+        {
             syncedTownWitnessActors.Add(id);
+            if (!previousPresentTownWitnesses.Contains(id))
+                returnedTownWitnessActors.Add(id);
+        }
         RebuildActiveWitnessActors();
 
         if (rosterMutated)
@@ -579,6 +591,98 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 }
             }
         }
+
+        ReportWitnessedDeedsToPresentOwners(returnedTownWitnessActors);
+        previousPresentTownWitnesses.Clear();
+        foreach (ActorId id in seenActive)
+            previousPresentTownWitnesses.Add(id);
+    }
+
+    /// <summary>
+    /// Connects live town presence and returning-owner transitions to <see cref="TakingWitnesses.TellOn"/>:
+    /// whenever a present conscious town witness holds a witnessed taking deed against an owner group or person,
+    /// and a relevant conscious owner either just returned outdoors/to their counter in town or is within clear
+    /// outdoor speaking distance (<see cref="WanderingTaking.TownReportRangeMetres"/>), the witness passes the
+    /// account to the owner through <see cref="Knowledge.Hears"/> (<see cref="How.Told"/>, #13273 R13273-1).
+    /// </summary>
+    private void ReportWitnessedDeedsToPresentOwners(HashSet<ActorId> returnedOwners)
+    {
+        if (taking is null || noticing is null || inSeparateSpace() || syncedTownWitnessActors.Count < 2)
+            return;
+
+        string playerMatter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+        double now = noticing.ClockNow;
+        Barriers liveBarriers = barriers.Current;
+
+        foreach (ActorId witnessId in syncedTownWitnessActors)
+        {
+            if (!witnessMetaByActor.TryGetValue(witnessId, out TownWitnessSnapshot witnessMeta)
+                || !witnessMeta.CanSeeAndHear
+                || string.IsNullOrEmpty(witnessMeta.HolderId))
+            {
+                continue;
+            }
+
+            reportDeedScratch.Clear();
+            noticing.Knowledge.OfMatter(witnessMeta.HolderId, playerMatter, now, reportDeedScratch);
+            if (reportDeedScratch.Count == 0) continue;
+
+            reportVictimSidesScratch.Clear();
+            for (int i = 0; i < reportDeedScratch.Count; i++)
+            {
+                Account account = reportDeedScratch[i].Account;
+                if (Uniforms.IsDeed(account) && !string.IsNullOrEmpty(account.Who))
+                    reportVictimSidesScratch.Add(account.Who);
+            }
+            if (reportVictimSidesScratch.Count == 0) continue;
+
+            Vector3 witnessEyeLocal = frame.ToLocal(witnessMeta.WorldFeet) + (Vector3.UnitY * MathF.Max(0.9f, witnessMeta.Body.Height * 0.85f));
+            foreach (ActorId ownerId in syncedTownWitnessActors)
+            {
+                if (ownerId == witnessId) continue;
+                if (!witnessMetaByActor.TryGetValue(ownerId, out TownWitnessSnapshot ownerMeta)
+                    || !ownerMeta.CanSeeAndHear
+                    || string.IsNullOrEmpty(ownerMeta.HolderId))
+                {
+                    continue;
+                }
+
+                if (!MatchesAnyVictimSide(ownerMeta, reportVictimSidesScratch))
+                    continue;
+
+                bool canReport = returnedOwners.Contains(ownerId);
+                if (!canReport)
+                {
+                    float dist = Vector3.Distance(witnessMeta.WorldFeet, ownerMeta.WorldFeet);
+                    if (dist <= WanderingTaking.TownReportRangeMetres)
+                    {
+                        Vector3 ownerEyeLocal = frame.ToLocal(ownerMeta.WorldFeet) + (Vector3.UnitY * MathF.Max(0.9f, ownerMeta.Body.Height * 0.85f));
+                        canReport = !liveBarriers.Stops(Reaching.Look, witnessEyeLocal, ownerEyeLocal);
+                    }
+                }
+
+                if (canReport && TellOn(witnessId, ownerId))
+                    onWitnessToldOwner?.Invoke(witnessId, ownerId);
+            }
+        }
+    }
+
+    private static bool MatchesAnyVictimSide(in TownWitnessSnapshot candidate, HashSet<string> victimSides)
+    {
+        if (!string.IsNullOrEmpty(candidate.HolderId) && victimSides.Contains(candidate.HolderId))
+            return true;
+        if (!string.IsNullOrEmpty(candidate.Side) && victimSides.Contains(WanderingNoticingModule.NormalizeSideId(candidate.Side)))
+            return true;
+        if (candidate.OwnedGroups is { Count: > 0 } groups)
+        {
+            for (int i = 0; i < groups.Count; i++)
+            {
+                string group = groups[i];
+                if (!string.IsNullOrEmpty(group) && victimSides.Contains(WanderingNoticingModule.NormalizeSideId(group)))
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Registers or updates one witness directly in the scene-aligned <see cref="TakingWitnesses"/> roster (#13273).</summary>
@@ -1073,7 +1177,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         else if (CarryableCatalog.IsCarryable(source.Kind))
             carrying?.RefreshSpec(source.Id);
 
-        if (!source.Ephemeral || wasHeldByPlayer)
+        if (source.IsExternalTradeShelf)
+        {
+            holdings.SaveIfUnsaved();
+            onExternalTradeShelfMutated?.Invoke();
+        }
+        else if (!source.Ephemeral || wasHeldByPlayer)
         {
             dirty = true;
             holdings.SaveIfUnsaved();
@@ -1143,7 +1252,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (CarryableCatalog.IsCarryable(target.Kind))
             carrying?.RefreshSpec(target.Id);
 
-        if (!target.Ephemeral || carrying?.IsHeldBy(target.Id, playerActor) == true)
+        if (target.IsExternalTradeShelf)
+        {
+            holdings.SaveIfUnsaved();
+            onExternalTradeShelfMutated?.Invoke();
+        }
+        else if (!target.Ephemeral || carrying?.IsHeldBy(target.Id, playerActor) == true)
         {
             dirty = true;
             holdings.SaveIfUnsaved();
@@ -1161,6 +1275,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     internal Action? OnInventoryMutated { get => onInventoryMutated; set => onInventoryMutated = value; }
+    internal Action? OnExternalTradeShelfMutated { get => onExternalTradeShelfMutated; set => onExternalTradeShelfMutated = value; }
+    internal event Action<ActorId, ActorId>? OnWitnessToldOwner { add => onWitnessToldOwner += value; remove => onWitnessToldOwner -= value; }
     internal Action<string>? OnNotice { get => onNotice; set => onNotice = value; }
     internal Action<string>? OnRefused { get => onRefused; set => onRefused = value; }
     internal Action<PlannedUnderground.PlacedTower>? OnTowerGateOpened { get => onTowerGateOpened; set => onTowerGateOpened = value; }
@@ -1184,6 +1300,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         ClearRuntimeThings();
         savedDoorOpen.Clear();
+        seededTowns.Clear();
+        previousPresentTownWitnesses.Clear();
         nextBagSequence = 1L;
         syncedPieceRevision = -1L;
         syncedBlockRevision = -1L;
@@ -1265,6 +1383,169 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <see cref="WorldContainerKind.HeavyCrate"/>, <see cref="WorldContainerKind.SmallParcel"/>,
     /// or <see cref="WorldContainerKind.GroundBag"/>) registered with <see cref="WanderingCarrying"/> (#13267).
     /// </summary>
+    /// <summary>Whether persistent town owned loose goods have already been seeded for <paramref name="townKey"/> (#13273 R13273-2).</summary>
+    internal bool HasSeededTown(string townKey) => !string.IsNullOrWhiteSpace(townKey) && seededTowns.Contains(townKey);
+
+    /// <summary>Marks <paramref name="townKey"/> as having its persistent owned goods seeded so revisits and reloads never respawn or duplicate stock (#13273 R13273-2).</summary>
+    internal void MarkTownSeeded(string townKey)
+    {
+        if (string.IsNullOrWhiteSpace(townKey)) return;
+        if (seededTowns.Add(townKey))
+            dirty = true;
+    }
+
+    /// <summary>
+    /// Binds a live <c>WanderingTradeModule</c> shop shelf <see cref="Container"/> directly as an interactive
+    /// world <see cref="WorldContainerKind.MarketStall"/> counter target in <see cref="Things"/> without copying or
+    /// duplicating stock, so buying, selling, restocking, witnessed taking, and returning share one authoritative
+    /// container persisted by <c>SaveManifest.TownTrade</c> across revisits and reloads (#13273 R13273-2).
+    /// </summary>
+    internal string SyncTownShopCounter(
+        string shelfThingId,
+        string ownerGroup,
+        string placeName,
+        Container shelfContainer,
+        double worldX,
+        double worldY,
+        double worldZ,
+        float yawRadians = 0f)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(shelfThingId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerGroup);
+        ArgumentNullException.ThrowIfNull(shelfContainer);
+        EnsureSessionBound();
+
+        Spot spot = new(PlaceName, new Vector3((float)worldX, (float)worldY, (float)worldZ), yawRadians);
+        if (containersById.TryGetValue(shelfThingId, out TrackedContainer? existing)
+            && ReferenceEquals(existing.BoundContainer, shelfContainer))
+        {
+            bool moved = Math.Abs(existing.WorldX - worldX) > 1e-3d
+                || Math.Abs(existing.WorldY - worldY) > 1e-3d
+                || Math.Abs(existing.WorldZ - worldZ) > 1e-3d
+                || MathF.Abs(existing.YawRadians - yawRadians) > 1e-3f;
+            if (moved)
+            {
+                (int oldSx, int oldSz) = SquareOf(existing.WorldX, existing.WorldZ);
+                (int newSx, int newSz) = SquareOf(worldX, worldZ);
+                if (oldSx != newSx || oldSz != newSz)
+                    RemoveContainerSquare(existing);
+                existing.WorldX = worldX;
+                existing.WorldY = worldY;
+                existing.WorldZ = worldZ;
+                existing.YawRadians = yawRadians;
+                if (oldSx != newSx || oldSz != newSz)
+                    IndexContainerSquare(existing);
+                things.Move(shelfThingId, in spot);
+                holdings.Provenance.MoveContainer(shelfThingId, spot);
+            }
+            return shelfThingId;
+        }
+
+        if (existing is not null)
+        {
+            containersById.Remove(shelfThingId);
+            RemoveContainerSquare(existing);
+            if (things.TryGet(shelfThingId, out Usable _))
+                things.Remove(shelfThingId);
+        }
+
+        ContainerContents? savedContents = null;
+        List<(InventoryStackId Id, Mark Mark)> savedMarks = [];
+        List<(InventoryStackId Id, string Name)> savedStackNames = [];
+        List<(EntityId Id, string Name)> savedUniqueNames = [];
+
+        if (holdings.Store.TryGetInventory(shelfContainer.Owner, out _))
+        {
+            savedContents = localContainers.Read(shelfContainer);
+            InventoryView view = holdings.Store.View(shelfContainer.Owner);
+            foreach (InventoryStack stack in view.Stacks)
+            {
+                StackPlace place = new(shelfContainer.Owner, stack.Id);
+                Mark mark = holdings.Marks.Of(place);
+                if (mark != Mark.None) savedMarks.Add((stack.Id, mark));
+                if (holdings.Histories.NameOf(place) is string sName) savedStackNames.Add((stack.Id, sName));
+            }
+            foreach (UniqueInventoryItem u in view.UniqueItems)
+            {
+                if (holdings.Histories.NameOf(u.Entity) is string uName) savedUniqueNames.Add((u.Entity, uName));
+            }
+            localContainers.Retire(shelfContainer);
+        }
+
+        string label = string.IsNullOrWhiteSpace(placeName) ? "Shop counter" : $"{placeName.Trim()} counter";
+        TrackedContainer tracked = new(
+            shelfThingId,
+            WorldContainerKind.MarketStall,
+            worldX,
+            worldY,
+            worldZ,
+            yawRadians,
+            opened: true,
+            ephemeral: false,
+            PlaceName,
+            ownerGroup)
+        {
+            IsExternalTradeShelf = true,
+            DisplayLabel = label,
+        };
+        HoldsThings holds = new(contents)
+        {
+            Look = new Use(InspectVerb, $"Look at {label}"),
+            LookEmpty = new Use(InspectVerb, $"{label} (empty)"),
+            TakesIn = true,
+            IsList = true,
+            GoesWhenEmpty = false,
+            KnownAtOnce = true,
+            WhyShut = _ => tracked.ShutReason,
+            OpenTo = _ => tracked.ShutReason is null,
+        };
+        tracked.Holds = holds;
+        containersById[shelfThingId] = tracked;
+        IndexContainerSquare(tracked);
+
+        Vector3 size = WorldThingsPresenter.MarketStallSize;
+        Shape shape = new(new Extent(new(-size.X * 0.5f, 0f, -size.Z * 0.5f), new(size.X * 0.5f, size.Y, size.Z * 0.5f)))
+        {
+            Reach = ContainerReachMetres,
+        };
+        Owner shopOwner = Owner.Of(ownerGroup);
+
+        transferringContainers[shelfThingId] = shelfContainer;
+        try
+        {
+            things.Add(shelfThingId, in spot, shape, actor =>
+            {
+                actor.Give(holds);
+                actor.Give(new Belongs(worldOwnership, shopOwner));
+            });
+
+            tracked.ContainerReady = true;
+            tracked.BoundContainer = holds.Container;
+            shelfContainer.Holder = new Holder(shelfThingId, null);
+
+            if (savedContents is not null)
+            {
+                if (holdings.Store.TryGetInventory(shelfContainer.Owner, out _))
+                    localContainers.Retire(shelfContainer);
+                localContainers.Restore(shelfContainer, savedContents);
+                foreach ((InventoryStackId id, Mark mark) in savedMarks)
+                    holdings.Marks.Set(new StackPlace(shelfContainer.Owner, id), mark);
+                foreach ((InventoryStackId id, string name) in savedStackNames)
+                    holdings.Histories.Set(new StackPlace(shelfContainer.Owner, id), name);
+                foreach ((EntityId id, string name) in savedUniqueNames)
+                    holdings.Histories.Set(id, name);
+            }
+            holdings.Provenance.MoveContainer(shelfThingId, spot);
+            contents.Change(shelfThingId, static (_, _) => { });
+        }
+        finally
+        {
+            transferringContainers.Remove(shelfThingId);
+        }
+
+        return shelfThingId;
+    }
+
     internal string SpawnLooseObject(
         string id,
         WorldContainerKind kind,
@@ -1274,7 +1555,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         float yawRadians = 0f,
         IReadOnlyList<SavedWorldItem>? initialItems = null,
         string? ownerGroup = null,
-        bool? ephemeral = null)
+        bool? ephemeral = null,
+        bool saveNow = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         if (!CarryableCatalog.IsCarryable(kind))
@@ -1299,7 +1581,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!isEphemeral)
         {
             dirty = true;
-            SaveNow();
+            if (saveNow) SaveNow();
         }
         return id;
     }
@@ -1316,7 +1598,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         string ownerGroup,
         IReadOnlyList<SavedWorldItem> initialItems,
         float yawRadians = 0f,
-        bool? ephemeral = null)
+        bool? ephemeral = null,
+        bool saveNow = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerGroup);
@@ -1340,7 +1623,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!isEphemeral)
         {
             dirty = true;
-            SaveNow();
+            if (saveNow) SaveNow();
         }
         return id;
     }
@@ -1358,7 +1641,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         SavedWorldItem item,
         string? displayLabel = null,
         float yawRadians = 0f,
-        bool? ephemeral = null)
+        bool? ephemeral = null,
+        bool saveNow = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerGroup);
@@ -1389,7 +1673,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!isEphemeral)
         {
             dirty = true;
-            SaveNow();
+            if (saveNow) SaveNow();
         }
         return id;
     }
@@ -2541,6 +2825,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         List<SavedContainerThing> containers = [];
         foreach (TrackedContainer entry in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
         {
+            if (entry.IsExternalTradeShelf) continue;
             bool heldInSeparate = entry.Ephemeral && carrying?.IsHeldBy(entry.Id, playerActor) == true;
             if (entry.Ephemeral && !heldInSeparate) continue;
             List<SavedWorldItem> items = SnapshotItems(entry);
@@ -2565,8 +2850,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         IReadOnlyList<string> persistedCarriedOff = taking is not null
             ? taking.ReadCarriedOff()
             : pendingRestoredCarriedOff.Count > 0 ? [.. pendingRestoredCarriedOff] : [];
+        IReadOnlyList<string> persistedSeededTowns = seededTowns.Count > 0
+            ? [.. seededTowns.OrderBy(k => k, StringComparer.Ordinal)]
+            : [];
 
-        return new WorldThingsSnapshot(nextBagSequence, doors, containers, persistedCarriedOff);
+        return new WorldThingsSnapshot(nextBagSequence, doors, containers, persistedCarriedOff, persistedSeededTowns);
     }
 
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
@@ -2734,7 +3022,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 container.Opened = true;
                 if (CarryableCatalog.IsCarryable(container.Kind))
                     carrying?.RefreshSpec(container.Id);
-                if (!container.Ephemeral || carrying?.IsHeldBy(container.Id, playerActor) == true)
+                if (container.IsExternalTradeShelf)
+                {
+                    holdings.SaveIfUnsaved();
+                    onExternalTradeShelfMutated?.Invoke();
+                }
+                else if (!container.Ephemeral || carrying?.IsHeldBy(container.Id, playerActor) == true)
                 {
                     dirty = true;
                     holdings.SaveIfUnsaved();
@@ -2746,7 +3039,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 }
                 noticing?.MarkUnsaved();
                 onInventoryMutated?.Invoke();
-                string putLabel = ContainerDisplayName(container.Kind).ToLowerInvariant();
+                string putLabel = container.DisplayLabel ?? ContainerDisplayName(container.Kind).ToLowerInvariant();
                 lastOutcome = !string.IsNullOrWhiteSpace(container.OwnerGroup)
                     ? $"Returned goods to the {putLabel}."
                     : $"Put goods in the {putLabel}.";
@@ -2757,7 +3050,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             if (string.Equals(used.Verb.Name, contents.Take.Verb.Name, StringComparison.OrdinalIgnoreCase))
             {
                 container.Opened = true;
-                string label = container.LooseLabel ?? ContainerDisplayName(container.Kind).ToLowerInvariant();
+                string label = container.LooseLabel ?? container.DisplayLabel ?? ContainerDisplayName(container.Kind).ToLowerInvariant();
                 List<(CatalogItem Item, int Count)> taken = [];
                 if (used.Hands is { Went.Count: > 0 } hand)
                 {
@@ -2779,7 +3072,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 else if (CarryableCatalog.IsCarryable(container.Kind))
                     carrying?.RefreshSpec(container.Id);
 
-                if (!container.Ephemeral || wasHeldByPlayer)
+                if (container.IsExternalTradeShelf)
+                {
+                    holdings.SaveIfUnsaved();
+                    onExternalTradeShelfMutated?.Invoke();
+                }
+                else if (!container.Ephemeral || wasHeldByPlayer)
                 {
                     dirty = true;
                     holdings.SaveIfUnsaved();
@@ -3514,7 +3812,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         else if (CarryableCatalog.IsCarryable(source.Kind))
             carrying?.RefreshSpec(source.Id);
 
-        if (!source.Ephemeral || wasHeldByPlayer)
+        if (source.IsExternalTradeShelf)
+        {
+            holdings.SaveIfUnsaved();
+            onExternalTradeShelfMutated?.Invoke();
+        }
+        else if (!source.Ephemeral || wasHeldByPlayer)
         {
             dirty = true;
             // Persist pack and world container together so stopping mid-transfer can neither dupe nor lose items (#12510, #13108).
@@ -3619,6 +3922,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             pendingRestoredCarriedOff = saved.CarriedOff is { Count: > 0 } savedCarried
                 ? [.. savedCarried]
                 : [];
+            seededTowns.Clear();
+            if (saved.SeededTowns is { Count: > 0 } savedSeeded)
+            {
+                for (int i = 0; i < savedSeeded.Count; i++)
+                    seededTowns.Add(savedSeeded[i]);
+            }
             if (taking is not null)
             {
                 taking.RestoreCarriedOff(pendingRestoredCarriedOff);
@@ -3789,7 +4098,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         foreach (string id in doorsById.Keys.ToArray()) things.Remove(id);
         foreach (TrackedContainer entry in containersById.Values.ToArray())
         {
-            if (entry.BoundContainer is Container container)
+            if (entry.BoundContainer is Container container && !entry.IsExternalTradeShelf)
             {
                 holdings.Provenance.RetireContainer(entry.Id, container);
                 if (!holdings.Store.TryGetInventory(container.Owner, out _))
@@ -4233,6 +4542,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         dirty = true;
         noticing?.MarkUnsaved();
+        onExternalTradeShelfMutated?.Invoke();
     }
 
     private string? ResolveWitnessHolderId(ActorId who)
@@ -4403,6 +4713,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         internal string Place { get; set; } = place;
         internal string? OwnerGroup { get; } = ownerGroup;
         internal string? LooseLabel { get; set; }
+        internal string? DisplayLabel { get; init; }
+        internal bool IsExternalTradeShelf { get; init; }
         internal ulong TowerCacheSeed { get; set; }
     }
 

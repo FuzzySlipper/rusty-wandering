@@ -278,11 +278,17 @@ SavedForm[] forms =
             [
                 "1:crate:dock-1",
                 "42:crate:inn-2",
+            ],
+            SeededTowns:
+            [
+                "hamlet:Arroyo Hondo",
+                "town:Port Lee",
             ]),
         WorldThingsCodec.RecordBytes,
         (left, right) => left.NextBagSequence == right.NextBagSequence
             && left.Doors.SequenceEqual(right.Doors)
             && (left.CarriedOff ?? []).SequenceEqual(right.CarriedOff ?? [])
+            && (left.SeededTowns ?? []).SequenceEqual(right.SeededTowns ?? [])
             && left.Containers.Count == right.Containers.Count
             && left.Containers.Zip(right.Containers).All(pair =>
                 pair.First.Id == pair.Second.Id
@@ -2102,6 +2108,45 @@ Check.That(Throws(() =>
     badFlagBytes[flagsOffset] = 1;
     Check.That(Refuses(thingsCodec, badFlagBytes),
         "WorldThingsCodec Decode refuses mutated CarriedOff record flags byte (#13273)");
+}
+
+// Fail-closed SeededTowns validation & round-trip checks (#13273 R13273-2).
+string[] badSeededTownKeys =
+[
+    "",
+    "   ",
+    " town:Port Lee",
+    "town:Port Lee ",
+    new string('t', 80),
+];
+foreach (string badTown in badSeededTownKeys)
+{
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        WorldThingsSnapshot bad = new(1L, [], [], [], [badTown]);
+        thingsCodec.Encode(in bad, w);
+    }), $"WorldThingsCodec refuses invalid SeededTowns key '{badTown}' (#13273 R13273-2)");
+}
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    WorldThingsSnapshot bad = new(1L, [], [], [], ["town:Port Lee", "town:Port Lee"]);
+    thingsCodec.Encode(in bad, w);
+}), "WorldThingsCodec refuses duplicate SeededTowns keys (#13273 R13273-2)");
+{
+    WorldThingsSnapshot goodSeeded = new(1L, [], [], [], ["town:Port Lee"]);
+    ArrayBufferWriter<byte> goodWriter = new();
+    thingsCodec.Encode(in goodSeeded, goodWriter);
+    byte[] goodBytes = goodWriter.WrittenSpan.ToArray();
+    WorldThingsSnapshot decodedGood = thingsCodec.Decode(goodBytes);
+    Check.That((decodedGood.SeededTowns ?? []).SequenceEqual(["town:Port Lee"]),
+        "WorldThingsCodec round-trips SeededTowns key cleanly (#13273 R13273-2)");
+    byte[] badFlagBytes = [.. goodBytes];
+    int flagsOffset = SaveEnvelope.HeaderBytes + WorldThingsCodec.RecordBytes + 1;
+    badFlagBytes[flagsOffset] = 1;
+    Check.That(Refuses(thingsCodec, badFlagBytes),
+        "WorldThingsCodec Decode refuses mutated SeededTowns record flags byte (#13273 R13273-2)");
 }
 
 return Check.Finish("SaveCore");

@@ -162,6 +162,8 @@ public sealed partial class CraftSurviveProduct
         terrain.TownCollision = null;
         townCollided = 0;
         countersSeen = null;
+        townGoodsSyncedSite = null;
+        townGoodsSyncedRevision = 0;
     }
 
     private void DisposeTowns()

@@ -52,7 +52,8 @@ internal sealed record WorldThingsSnapshot(
     long NextBagSequence,
     IReadOnlyList<SavedDoorState> Doors,
     IReadOnlyList<SavedContainerThing> Containers,
-    IReadOnlyList<string>? CarriedOff = null)
+    IReadOnlyList<string>? CarriedOff = null,
+    IReadOnlyList<string>? SeededTowns = null)
 {
-    internal static readonly WorldThingsSnapshot Empty = new(1L, [], [], []);
+    internal static readonly WorldThingsSnapshot Empty = new(1L, [], [], [], []);
 }

@@ -21,6 +21,11 @@ internal readonly record struct TownSolid(string Mesh, (double X, double Y, doub
 internal sealed class TownCollision(ProductContent content)
 {
     private const ulong AssetBase = 0x6800_0000UL, InstanceBase = 0x6800_0000UL;
+    internal const ulong KeeperInstanceBase = 0x6880_0000UL, KeeperInstanceEnd = 0x6900_0000UL;
+
+    /// <summary>True when a static-mesh hit instance belongs to a town keeper's solid body proxy rather than a wall or building (#13273).</summary>
+    internal static bool IsKeeperSolidInstance(ulong instanceId) =>
+        instanceId >= KeeperInstanceBase && instanceId < KeeperInstanceEnd;
     private const int GlbHeaderBytes = 12, ChunkHeaderBytes = 8, TrianglesMode = 4;
     private const int UnsignedByte = 5121, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126;
 
@@ -47,6 +52,7 @@ internal sealed class TownCollision(ProductContent content)
     {
         Dictionary<string, ulong> added = [];
         ulong instance = InstanceBase + (ulong)instances.Count;
+        ulong keeperInstance = KeeperInstanceBase;
         foreach (TownSolid solid in solids)
         {
             if (!added.TryGetValue(solid.Mesh, out ulong asset))
@@ -60,7 +66,8 @@ internal sealed class TownCollision(ProductContent content)
             }
 
             Vector3 at = new((float)solid.Origin.X, (float)solid.Origin.Y, (float)solid.Origin.Z);
-            instances.Add(new StaticMeshInstance(instance++, asset, new Transform(at, solid.Turn, solid.Size ?? Vector3.One)));
+            ulong solidId = solid.Keeper is not null ? keeperInstance++ : instance++;
+            instances.Add(new StaticMeshInstance(solidId, asset, new Transform(at, solid.Turn, solid.Size ?? Vector3.One)));
         }
     }
 
