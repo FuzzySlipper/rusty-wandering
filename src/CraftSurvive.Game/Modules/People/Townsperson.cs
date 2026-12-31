@@ -40,6 +40,7 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
 
     /// <summary>Where the actors have them, and whether out of sight.</summary>
     internal Vector3 Stood { get; set; }
+    internal float StoodYaw { get; set; }
     internal bool Hidden { get; set; }
 
     internal float Stride { get; set; }

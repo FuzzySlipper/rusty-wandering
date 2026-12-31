@@ -2793,6 +2793,66 @@ Check.Section("View & Feel developer page and ViewDebugModule commands (#13264)"
     });
 });
 
+Check.Section("Uniforms.WitnessedDeed, Knowledge.Hears TellOn, and NoticingStateCodec persistence round-trip (#13273)", () =>
+{
+    StubKnowingRules knowing = new();
+    Knowledge knowledge = new(knowing);
+    StubTownUniformRules uniformRules = new();
+    Uniforms uniforms = new(knowledge, uniformRules);
+
+    const string witness = "person:witness-1";
+    const string absentKeeper = "person:keeper-1";
+    const string player = "player";
+    const string shopSide = "town/Port Lee/provisioner";
+    Spot stallSpot = new("overworld", new Vector3(12f, 10f, -4f));
+
+    // 1. Distinct deeds: "reached for" & "fumbled at" stay non-hostile; "tried to steal" turns town hostile; "returned" resets Neutral.
+    Learned? began = uniforms.WitnessedDeed(witness, player, shopSide, at: 100d, intended: true, deed: "reached for", where: stallSpot, happening: 1L);
+    Check.That(began is not null && Uniforms.IsDeed(began.Account), "WitnessedDeed writes 'reached for' deed into Knowledge");
+    Check.That(uniforms.TakenFor(witness, player, 100d).Attitude != Attitude.Hostile, "'reached for' alone keeps town witness non-hostile");
+
+    Learned? brokeOff = uniforms.WitnessedDeed(witness, player, shopSide, at: 101d, intended: true, deed: "fumbled at", where: stallSpot, happening: 2L);
+    Check.That(brokeOff is not null && Uniforms.IsDeed(brokeOff.Account), "WitnessedDeed writes 'fumbled at' deed into Knowledge");
+    Check.That(uniforms.TakenFor(witness, player, 101d).Attitude != Attitude.Hostile, "'fumbled at' alone keeps town witness non-hostile");
+
+    Learned? prevented = uniforms.WitnessedDeed(witness, player, shopSide, at: 102d, intended: true, deed: "tried to steal", where: stallSpot, happening: 3L);
+    Check.That(prevented is not null && Uniforms.IsDeed(prevented.Account), "WitnessedDeed writes 'tried to steal' deed into Knowledge");
+    Check.Equal(Attitude.Hostile, uniforms.TakenFor(witness, player, 102d).Attitude, "'tried to steal' turns town community witness Hostile");
+
+    // 2. TellOn via Knowledge.Hears copies witnessed deeds to absent keeper with How.Told and From = witness.
+    List<Learned> witnessDeeds = [];
+    knowledge.OfMatter(witness, uniforms.MatterOf(player), 103d, witnessDeeds);
+    Check.That(witnessDeeds.Count >= 3, $"witness holds all distinct deeds in Knowledge (count={witnessDeeds.Count})");
+    foreach (Learned one in witnessDeeds)
+        if (Uniforms.IsDeed(one.Account))
+            knowledge.Hears(absentKeeper, witness, one.Account, How.Told, 103d);
+
+    List<Learned> keeperDeeds = [];
+    knowledge.OfMatter(absentKeeper, uniforms.MatterOf(player), 103d, keeperDeeds);
+    Check.That(keeperDeeds.Any(l => l.How == How.Told && l.From == witness && l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
+        "absent keeper receives 'tried to steal' deed via Knowledge.Hears (How.Told)");
+
+    // 3. Genuine return deed ("returned") restores Attitude.Neutral cleanly.
+    Learned? returned = uniforms.WitnessedDeed(witness, player, shopSide, at: 110d, intended: true, deed: "returned", where: stallSpot, happening: 4L);
+    Check.That(returned is not null, "WitnessedDeed writes 'returned' deed");
+    Check.Equal(Attitude.Neutral, uniforms.TakenFor(witness, player, 110d).Attitude, "'returned' restores Attitude.Neutral");
+
+    // 4. NoticingStateCodec round-trips Knowledge with all Uniforms.WitnessedDeed & Hears records intact!
+    SaveIdentity id = new(Seed: 0x13273UL, GeneratorVersion: 1);
+    NoticingStateCodec codec = new(id);
+    NoticingSaveData saved = new(knowledge.Read(110d), new TracesState(1, []), [], NextHappening: 5L);
+    System.Buffers.ArrayBufferWriter<byte> writer = new();
+    codec.Encode(in saved, writer);
+    NoticingSaveData restored = codec.Decode(writer.WrittenSpan);
+
+    Knowledge restoredKnowledge = new(knowing);
+    restoredKnowledge.Restore(restored.Knowledge);
+    List<Learned> restoredKeeper = [];
+    restoredKnowledge.OfMatter(absentKeeper, uniforms.MatterOf(player), 115d, restoredKeeper);
+    Check.That(restoredKeeper.Any(l => l.How == How.Told && l.From == witness && l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
+        "NoticingStateCodec round-trips told witness deeds without loss (#13273)");
+});
+
 return Check.Finish("Observation");
 
 static UiValue BuildRepresentativeProjection()
@@ -3051,4 +3111,22 @@ sealed class StubMindRules : IMindRules
 {
     public void Sense(ActorId who, Actor actor, List<Seen> others) { }
     public void Carry(ActorId who, Actor actor, in Wish wish, float seconds) { }
+}
+
+sealed class StubTownUniformRules : IUniformRules
+{
+    public UniformPiece? PieceOf(in RustyWorlds.Handling.Lot lot) => null;
+    public IReadOnlyList<RustyWorlds.Handling.Worn> WornBy(string subject) => [];
+    public string? TrueSideOf(string subject) => subject.StartsWith("person:", StringComparison.Ordinal) ? "town/Port Lee" : null;
+    public Attitude Between(string side, string other) =>
+        side.StartsWith("town/Port Lee", StringComparison.Ordinal) && other.StartsWith("town/Port Lee", StringComparison.Ordinal)
+            ? Attitude.Friendly
+            : Attitude.Neutral;
+    public string SideName(string side) => side;
+    public Attitude? AgainstDeed(string watcher, string? watcherSide, string victimSide, ReadOnlySpan<char> deed)
+    {
+        if (deed.SequenceEqual("returned")) return Attitude.Neutral;
+        if (deed.SequenceEqual("reached for") || deed.SequenceEqual("fumbled at")) return null;
+        return watcherSide is not null && Between(watcherSide, victimSide) == Attitude.Friendly ? Attitude.Hostile : null;
+    }
 }

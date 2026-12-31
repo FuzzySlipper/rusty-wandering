@@ -705,6 +705,8 @@ internal sealed class HoldingsProvenance :
     public Owner? After(in Owner owner) => externalOwnerRules?.After(in owner);
     public string Says(in Owner owner) => externalOwnerRules?.Says(in owner) ?? (owner.IsNobody ? "nobody's" : "someone's");
     public string Say(string words, string owner) => externalOwnerRules?.Say(words, owner) ?? $"{words} ({owner})";
+    public string Say(Verb verb, string words, string whose, bool minded) =>
+        externalOwnerRules?.Say(verb, words, whose, minded) ?? Say(words, whose);
     public string SaysNotYours(ulong total, ulong notTheirs) => externalOwnerRules?.SaysNotYours(total, notTheirs) ?? (total == notTheirs ? "not yours" : $"{notTheirs} not yours");
     public bool AreAllAlike(ItemDefinitionId item) => externalOwnerRules?.AreAllAlike(item) ?? false;
 

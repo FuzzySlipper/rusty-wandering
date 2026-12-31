@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine.Persistence;
@@ -17,6 +18,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
     private const byte ContainerRecordKind = 2;
     private const byte ItemRecordKind = 3;
     private const byte ContainerOwnerRecordKind = 4;
+    private const byte CarriedOffRecordKind = 5;
 
     private const byte FlagDoorOpen = 1 << 0;
     private const byte FlagContainerOpened = 1 << 0;
@@ -26,14 +28,16 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
     private const int MaximumDoors = 16_384;
     private const int MaximumContainers = 16_384;
     private const int MaximumItems = 65_536;
+    private const int MaximumCarriedOff = 4_096;
     private const int MaxDoorIdBytes = 77;
     private const int MaxContainerIdBytes = 48;
     private const int MaxOwnerGroupBytes = 72;
+    private const int MaxCarriedOffKeyBytes = 77;
 
-    /// <summary>Every record is 80 bytes fixed width (header, door, container, container item, or container owner).</summary>
+    /// <summary>Every record is 80 bytes fixed width (header, door, container, container item, container owner, or carried-off key).</summary>
     internal const int RecordBytes = 80;
 
-    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + (MaximumContainers * 2) + MaximumItems, RecordBytes);
+    internal static SaveBounds Bounds { get; } = new(MaximumRecords: 1 + MaximumDoors + (MaximumContainers * 2) + MaximumItems + MaximumCarriedOff, RecordBytes);
 
     private static SaveKey Key => SaveManifest.WorldThings;
 
@@ -51,6 +55,18 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
 
         SavedDoorState[] doors = [.. state.Doors.OrderBy(d => d.Id, StringComparer.Ordinal)];
         SavedContainerThing[] containers = [.. state.Containers.OrderBy(c => c.Id, StringComparer.Ordinal)];
+        string[] carriedOff = state.CarriedOff is { Count: > 0 } rawCarried
+            ? [.. rawCarried.OrderBy(k => k, StringComparer.Ordinal)]
+            : [];
+        if (carriedOff.Length > MaximumCarriedOff)
+            throw new InvalidOperationException($"{Key.Key} holds {carriedOff.Length} carried-off keys (max {MaximumCarriedOff}).");
+        HashSet<string> seenCarriedOff = new(StringComparer.Ordinal);
+        for (int i = 0; i < carriedOff.Length; i++)
+        {
+            ValidateCarriedOffKey(carriedOff[i]);
+            if (!seenCarriedOff.Add(carriedOff[i]))
+                throw new InvalidOperationException($"{Key.Key} holds duplicate carried-off key '{carriedOff[i]}'.");
+        }
         int itemRecords = 0;
         int ownerRecords = 0;
         for (int i = 0; i < containers.Length; i++)
@@ -60,7 +76,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                 ownerRecords++;
         }
 
-        int recordCount = 1 + doors.Length + containers.Length + itemRecords + ownerRecords;
+        int recordCount = 1 + doors.Length + containers.Length + itemRecords + ownerRecords + carriedOff.Length;
         byte[] bytes = SaveEnvelope.Allocate(Key, identity, Bounds, recordCount);
         SaveFingerprint fingerprint = SaveFingerprint.Start(identity.Seed);
         int cursor = SaveEnvelope.HeaderBytes;
@@ -145,6 +161,19 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             cursor += RecordBytes;
         }
 
+        // Carried-off witness deduplication keys (#13273)
+        for (int i = 0; i < carriedOff.Length; i++)
+        {
+            byte[] utf8 = EncodeId(carriedOff[i], MaxCarriedOffKeyBytes);
+            Span<byte> rec = bytes.AsSpan(cursor, RecordBytes);
+            rec[0] = CarriedOffRecordKind;
+            rec[1] = 0;
+            rec[2] = (byte)utf8.Length;
+            utf8.CopyTo(rec[3..]);
+            MixRecord(ref fingerprint, rec);
+            cursor += RecordBytes;
+        }
+
         SaveEnvelope.Seal(bytes, fingerprint.Value);
         return bytes;
     }
@@ -173,6 +202,8 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
         List<(string Id, WorldContainerKind Kind, double X, double Y, double Z, float Yaw, bool Opened, bool PendingSettle, List<SavedWorldItem> Items)> containers = [];
         Dictionary<int, string> ownersByContainerIndex = [];
         HashSet<string> seenContainerIds = new(StringComparer.Ordinal);
+        List<string> carriedOff = [];
+        HashSet<string> seenCarriedOff = new(StringComparer.Ordinal);
 
         for (int r = 1; r < recordCount; r++)
         {
@@ -197,7 +228,7 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             else if (kind == ContainerRecordKind)
             {
                 byte containerKindRaw = rec[1];
-                if (containerKindRaw > (byte)WorldContainerKind.SmallParcel)
+                if (containerKindRaw > (byte)WorldContainerKind.LooseGoods)
                     throw new InvalidOperationException($"{Key.Key} container kind {containerKindRaw} is unknown.");
                 byte flags = rec[2];
                 if ((flags & ~FlagContainerKnownMask) != 0)
@@ -237,6 +268,22 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
                 if (!ownersByContainerIndex.TryAdd(cIdx, ownerGroup))
                     throw new InvalidOperationException($"{Key.Key} duplicate owner record for container index {cIdx}.");
             }
+            else if (kind == CarriedOffRecordKind)
+            {
+                byte flags = rec[1];
+                if (flags != 0)
+                    throw new InvalidOperationException($"{Key.Key} carried-off record has unknown flags 0x{flags:X2}.");
+                int len = rec[2];
+                if (len < 3 || len > MaxCarriedOffKeyBytes)
+                    throw new InvalidOperationException($"{Key.Key} carried-off key length {len} is invalid.");
+                if (carriedOff.Count >= MaximumCarriedOff)
+                    throw new InvalidOperationException($"{Key.Key} exceeds maximum carried-off records ({MaximumCarriedOff}).");
+                string key = Encoding.UTF8.GetString(rec.Slice(3, len));
+                ValidateCarriedOffKey(key);
+                if (!seenCarriedOff.Add(key))
+                    throw new InvalidOperationException($"{Key.Key} duplicate carried-off key '{key}'.");
+                carriedOff.Add(key);
+            }
             else
             {
                 throw new InvalidOperationException($"{Key.Key} unknown record kind {kind}.");
@@ -253,7 +300,28 @@ internal sealed class WorldThingsCodec(SaveIdentity identity) : IProductStateCod
             builtContainers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.X, entry.Y, entry.Z, entry.Yaw, entry.Opened, entry.Items, entry.PendingSettle, ownerGroup));
         }
 
-        return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers);
+        return new WorldThingsSnapshot(nextBagSequence, doors, builtContainers, carriedOff);
+    }
+
+    private static void ValidateCarriedOffKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            throw new InvalidOperationException($"{Key.Key} carried-off key must not be blank.");
+        if (Encoding.UTF8.GetByteCount(key) > MaxCarriedOffKeyBytes)
+            throw new InvalidOperationException($"{Key.Key} carried-off key '{key}' exceeds {MaxCarriedOffKeyBytes} UTF-8 bytes.");
+        int colon = key.IndexOf(':');
+        if (colon <= 0 || colon >= key.Length - 1)
+            throw new InvalidOperationException($"{Key.Key} carried-off key '{key}' must be '<carrier>:<thingId>'.");
+        ReadOnlySpan<char> carrierSpan = key.AsSpan(0, colon);
+        if (!ulong.TryParse(carrierSpan, NumberStyles.None, CultureInfo.InvariantCulture, out ulong carrierId)
+            || carrierId == 0UL
+            || !string.Equals(carrierId.ToString(CultureInfo.InvariantCulture), key[..colon], StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"{Key.Key} carried-off key '{key}' has invalid carrier id.");
+        }
+        ReadOnlySpan<char> thingSpan = key.AsSpan(colon + 1);
+        if (thingSpan.IsWhiteSpace() || !thingSpan.Trim().SequenceEqual(thingSpan))
+            throw new InvalidOperationException($"{Key.Key} carried-off key '{key}' has blank or untrimmed thing id.");
     }
 
     private static byte[] EncodeId(string id, int maxBytes)

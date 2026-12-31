@@ -7,7 +7,9 @@ using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Containers;
 using RustyWorlds.Developing;
+using RustyWorlds.Handling;
 using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
 using RustyWorlds.Walking;
@@ -130,6 +132,8 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
     private readonly WanderingKnowingRules knowingRules;
     private readonly Knowledge knowledge;
+    private readonly WanderingTownUniformRules uniformRules;
+    private readonly Uniforms uniforms;
     private readonly Traces traces;
 
     private readonly Dictionary<string, NoticingCreatureEntry> creaturesById = new(StringComparer.Ordinal);
@@ -137,6 +141,8 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     private readonly Dictionary<string, NoticingPersonEntry> peopleById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Trace> activeTracesBySubject = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> displayNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> holderSides = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> sideDisplayNames = new(StringComparer.Ordinal);
     private readonly Dictionary<long, SoundReactionPolicy> pendingSoundPolicies = [];
     private readonly Dictionary<long, ShowWitnessPolicy> pendingShowPolicies = [];
     private readonly List<(Trace Trace, float Left)> foundTraces = [];
@@ -186,6 +192,9 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
 
         knowingRules = new WanderingKnowingRules(ResolveDisplayName);
         knowledge = new Knowledge(knowingRules);
+        uniformRules = new WanderingTownUniformRules(holderSides, sideDisplayNames);
+        uniforms = new Uniforms(knowledge, uniformRules);
+        knowingRules.UniformAccountSay = uniforms.Say;
         traces = new Traces(EvaluateTraceRemaining);
 
         if (engine is not null && store is not null && saveIdentity is SaveIdentity id)
@@ -281,8 +290,30 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
     // ---- Public read-only accessors ----
 
     internal Knowledge Knowledge => knowledge;
+    internal Uniforms Uniforms => uniforms;
     internal Traces Traces => traces;
+    internal double ClockNow => clockSeconds();
+    internal long AllocateHappening() => nextHappening++;
     internal void MarkUnsaved() => unsaved = true;
+
+    /// <summary>Normalizes an owner/community group key into a colon-free <see cref="Uniforms"/> side identifier (#13273).</summary>
+    internal static string NormalizeSideId(string side) =>
+        string.IsNullOrEmpty(side) ? string.Empty : side.Replace(':', '/');
+
+    /// <summary>Registers a witness/holder's readable name and community/shop side for shared <see cref="Uniforms"/> and <see cref="Knowledge"/> (#13273).</summary>
+    internal void RegisterHolderMeta(string holderId, string displayName, string? side)
+    {
+        if (string.IsNullOrWhiteSpace(holderId)) return;
+        if (!string.IsNullOrWhiteSpace(displayName)) displayNames[holderId] = displayName;
+        if (!string.IsNullOrWhiteSpace(side)) holderSides[holderId] = NormalizeSideId(side);
+    }
+
+    /// <summary>Registers a readable label for an owner/community side in <see cref="Uniforms.Say"/> (#13273).</summary>
+    internal void RegisterSideName(string side, string displayName)
+    {
+        if (string.IsNullOrWhiteSpace(side) || string.IsNullOrWhiteSpace(displayName)) return;
+        sideDisplayNames[NormalizeSideId(side)] = displayName;
+    }
     internal RustyWorlds.Noticing.Noticing Live => EnsureBound();
     internal bool Unsaved => unsaved;
     internal bool AutosaveManaged { get; set; }
@@ -327,6 +358,8 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         peopleById.Clear();
         activeTracesBySubject.Clear();
         displayNames.Clear();
+        holderSides.Clear();
+        sideDisplayNames.Clear();
         pendingSoundPolicies.Clear();
         pendingShowPolicies.Clear();
         knowledge.Restore(new KnowledgeState(0, []));
@@ -1533,6 +1566,65 @@ internal sealed class WanderingNoticingModule : IProductModule, INoticingRules, 
         {
             if (!owner.started || owner.disposed) return;
             owner.EnsureOverlay().Draw(on);
+        }
+    }
+
+    /// <summary>
+    /// Shared <see cref="IUniformRules"/> for Wandering Years' frontier towns over <see cref="WanderingNoticingModule.Knowledge"/> (#13273):
+    /// keeps <c>reached for</c> / <c>fumbled at</c> non-hostile, treats genuine <c>returned</c> deeds as <see cref="Attitude.Neutral"/>,
+    /// and links neighbours/keepers of the same settlement community cleanly.
+    /// </summary>
+    private sealed class WanderingTownUniformRules(
+        Dictionary<string, string> holderSides,
+        Dictionary<string, string> sideNames) : IUniformRules
+    {
+        private const string BeganDeed = "reached for";
+        private const string InterruptedDeed = "fumbled at";
+        private const string ReturnedDeed = "returned";
+
+        public UniformPiece? PieceOf(in Lot lot) => null;
+        public IReadOnlyList<Worn> WornBy(string subject) => [];
+        public string? TrueSideOf(string subject) => holderSides.GetValueOrDefault(subject);
+
+        public Attitude Between(string side, string other)
+        {
+            if (string.Equals(side, other, StringComparison.Ordinal)) return Attitude.Friendly;
+            string leftTown = TownPrefixOf(side);
+            string rightTown = TownPrefixOf(other);
+            return leftTown.Length > 0 && string.Equals(leftTown, rightTown, StringComparison.Ordinal)
+                ? Attitude.Friendly
+                : Attitude.Neutral;
+        }
+
+        public string SideName(string side)
+        {
+            if (sideNames.TryGetValue(side, out string? named)) return named;
+            int slash = side.LastIndexOf('/');
+            return slash >= 0 && slash + 1 < side.Length ? side[(slash + 1)..] : side;
+        }
+
+        public Attitude? AgainstDeed(string watcher, string? watcherSide, string victimSide, ReadOnlySpan<char> deed)
+        {
+            if (deed.SequenceEqual(ReturnedDeed)) return Attitude.Neutral;
+            if (deed.SequenceEqual(BeganDeed) || deed.SequenceEqual(InterruptedDeed)) return null;
+            if (watcherSide is null) return null;
+            return string.Equals(watcherSide, victimSide, StringComparison.Ordinal)
+                || Between(watcherSide, victimSide) == Attitude.Friendly
+                ? Attitude.Hostile
+                : null;
+        }
+
+        private static string TownPrefixOf(string side)
+        {
+            if (string.IsNullOrEmpty(side)) return string.Empty;
+            string normalized = NormalizeSideId(side);
+            if (normalized.StartsWith("town/", StringComparison.Ordinal))
+            {
+                int secondSlash = normalized.IndexOf('/', 5);
+                return secondSlash > 5 ? normalized[..secondSlash] : normalized;
+            }
+            int slash = normalized.IndexOf('/');
+            return slash > 0 ? normalized[..slash] : normalized;
         }
     }
 }

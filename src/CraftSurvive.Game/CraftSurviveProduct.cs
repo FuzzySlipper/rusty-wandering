@@ -691,6 +691,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         trade.OnGoodsStolen = (shopKey, shopLabel, worldPos, itemName, count) =>
             noticing.ReportShopTheft(shopKey, shopLabel, frame.ToLocal(worldPos), worldPos, itemName, count);
         trade.OnShopRestocked = shopKey => noticing.MendShopTraces(shopKey);
+        trade.BindWorldPlayer(worldThings.PlayerActor);
+        trade.BindGroupMembershipResolver(ResolveTownGroupMembership);
+        trade.ResolveOwnerName = ResolveActorOwnerName;
+        worldThings.BindWitnessing(noticing);
+        worldThings.OnWitnessCallout += (_, _, _, line) => player.PublishNotice(line);
         blast.ChargeDetonated += (localPos, radius) =>
         {
             powderSmoke.FireOverworldCharge(localPos, radius);
@@ -1358,7 +1363,10 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             player.WorldFeetPosition,
             isGateShellClosed: placed => towerGates.IsShellClosed(placed, terrain.MaterialAt));
         if (!player.InSeparateSpace)
+        {
             worldThings.SyncLiveOccupants(GatherDoorwayOccupants());
+            SyncTownWitnessesForThings();
+        }
 
         dynamicWorldThings.Clear();
 
@@ -1394,6 +1402,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 if (System.Numerics.Vector3.DistanceSquared(eyeLocal, pos) > 12f * 12f) continue;
                 string serviceKey = place.Service;
                 string speaker = town.KeeperDisplayName(place);
+                string shopGroup = Modules.Trading.WanderingTradeModule.ShopKeyFor(keeperSite.Key, serviceKey);
+                Modules.People.PersonRecord? keeperPerson = ResolveAttendingServiceKeeper(keeperSite, serviceKey)
+                    ?? ResolveServiceKeeper(keeperSite, serviceKey);
+                RustyWorlds.Actors.ActorId? keeperActorId = keeperPerson is not null
+                    ? worldThings.KnowOrigin(Modules.People.TownFolk.OriginOf(keeperPerson))
+                    : null;
+                noticing?.RegisterSideName(shopGroup, place.Name);
                 dynamicWorldThings.Add(new DynamicWorldThing(
                     Id: $"keeper:{serviceKey}:{place.Id}",
                     Action: "talk",
@@ -1410,7 +1425,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                             return null;
                         }
                         return TalkInTown() ? null : "Move closer to talk.";
-                    }));
+                    },
+                    OwnerGroup: shopGroup,
+                    KeeperActorId: keeperActorId));
             }
         }
 
@@ -1497,6 +1514,76 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         worldThings.SyncDynamicThings(dynamicWorldThings);
+    }
+
+    private void SyncTownWitnessesForThings()
+    {
+        if (townPeople is null) return;
+        IReadOnlyList<Modules.People.ActiveTownPersonSnapshot> peopleNow = townPeople.AllPeople();
+        if (peopleNow.Count == 0)
+        {
+            worldThings.SyncTownWitnesses([]);
+            return;
+        }
+
+        List<Modules.Handling.TownWitnessSnapshot> witnesses = new(peopleNow.Count);
+        for (int i = 0; i < peopleNow.Count; i++)
+        {
+            Modules.People.ActiveTownPersonSnapshot snap = peopleNow[i];
+            Modules.People.PersonRecord person = snap.Person;
+            string side = person.Work?.Service is { Length: > 0 } workService
+                ? Modules.Trading.WanderingTradeModule.ShopKeyFor(person.SettlementKey, workService)
+                : person.SettlementKey;
+            bool canWitness = snap.State is Modules.People.TownPersonState.Anchored or Modules.People.TownPersonState.Walking;
+            witnesses.Add(new Modules.Handling.TownWitnessSnapshot(
+                Origin: Modules.People.TownFolk.OriginOf(person),
+                HolderId: Modules.Noticing.WanderingNoticingIds.PersonHolderId(person.Id),
+                DisplayName: person.FullName,
+                Side: side,
+                WorldFeet: snap.WorldPos,
+                FacingYawRadians: MathF.PI - snap.YawRadians,
+                Body: new RustyWorlds.Walking.BodySize(
+                    Modules.People.TownPeopleNavigation.HumanCapsuleRadius,
+                    (float)person.Look.HeightMetres),
+                CanSeeAndHear: canWitness));
+        }
+        worldThings.SyncTownWitnesses(witnesses);
+    }
+
+    private bool ResolveTownGroupMembership(RustyWorlds.Actors.ActorId who, string group)
+    {
+        if (townPeople is null || string.IsNullOrEmpty(group)) return false;
+        IReadOnlyList<Modules.People.ActiveTownPersonSnapshot> peopleNow = townPeople.AllPeople();
+        for (int i = 0; i < peopleNow.Count; i++)
+        {
+            Modules.People.PersonRecord person = peopleNow[i].Person;
+            if (worldThings.KnowOrigin(Modules.People.TownFolk.OriginOf(person)) != who) continue;
+            if (string.Equals(group, person.SettlementKey, StringComparison.Ordinal)) return true;
+            if (person.Work?.Service is { Length: > 0 } workService
+                && string.Equals(group, Modules.Trading.WanderingTradeModule.ShopKeyFor(person.SettlementKey, workService), StringComparison.Ordinal))
+                return true;
+            if (person.Home.Service is { Length: > 0 } homeService
+                && string.Equals(group, Modules.Trading.WanderingTradeModule.ShopKeyFor(person.SettlementKey, homeService), StringComparison.Ordinal))
+                return true;
+            if (string.Equals(group, person.HouseholdId, StringComparison.Ordinal)
+                || string.Equals(group, Modules.Trading.WanderingTradeModule.HouseholdGroupFor(person.SettlementKey, person.Home.Key), StringComparison.Ordinal))
+                return true;
+            return false;
+        }
+        return false;
+    }
+
+    private string? ResolveActorOwnerName(RustyWorlds.Actors.ActorId who)
+    {
+        if (townPeople is null) return null;
+        IReadOnlyList<Modules.People.ActiveTownPersonSnapshot> peopleNow = townPeople.AllPeople();
+        for (int i = 0; i < peopleNow.Count; i++)
+        {
+            Modules.People.PersonRecord person = peopleNow[i].Person;
+            if (worldThings.KnowOrigin(Modules.People.TownFolk.OriginOf(person)) == who)
+                return person.FullName;
+        }
+        return null;
     }
 
     private void DisposeWorld()

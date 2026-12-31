@@ -9,7 +9,9 @@ namespace CraftSurvive.Game.Modules.Noticing;
 /// controls memory duration by event significance, hearsay trust ceilings, per-holder memory cap (30 entries),
 /// target drift speeds, spatial blur, and human-readable narration for developer inspection and tests.
 /// </summary>
-internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver = null) : IKnowingRules
+internal sealed class WanderingKnowingRules(
+    Func<string, string>? nameResolver = null,
+    Func<Account, IKnowingRules, string?>? uniformAccountSay = null) : IKnowingRules
 {
     private const int DefaultMemoryLimit = 30;
     private const double SeriousMatterSeconds = WorldClock.DaySeconds;
@@ -22,10 +24,15 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
     private const float NotableWeight = 2f;
     private const float RoutineWeight = 1f;
 
+    /// <summary>Optional formatter supplied by shared <see cref="Uniforms"/> once bound over the same <see cref="Knowledge"/> (#13273).</summary>
+    internal Func<Account, IKnowingRules, string?>? UniformAccountSay { get; set; } = uniformAccountSay;
+
     public double Lasts(string holder, Learned learned)
     {
         if (string.Equals(holder, WanderingNoticingIds.DispatchHolder, StringComparison.Ordinal))
             return double.PositiveInfinity;
+        if (Uniforms.IsDeed(learned.Account))
+            return SeriousMatterSeconds;
         return learned.Account.What switch
         {
             WanderingNoticingIds.AccountQuestDone => double.PositiveInfinity,
@@ -50,19 +57,30 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
 
     public int Most(string holder) => DefaultMemoryLimit;
 
-    public float Weighs(string holder, Learned learned) => learned.Account.What switch
+    public float Weighs(string holder, Learned learned)
     {
-        WanderingNoticingIds.AccountQuestDone
-            or WanderingNoticingIds.AccountStolen
-            or WanderingNoticingIds.AccountStruck
-            or WanderingNoticingIds.AccountBlast => SeriousWeight,
-        WanderingNoticingIds.AccountShot
-            or WanderingNoticingIds.AccountMissingGoods
-            or WanderingNoticingIds.AccountRoadSpotted
-            or WanderingNoticingIds.AccountRoadTracks
-            or WanderingNoticingIds.AccountRoadDispatch => NotableWeight,
-        _ => RoutineWeight,
-    };
+        if (Uniforms.IsDeed(learned.Account))
+        {
+            string what = learned.Account.What;
+            return what.EndsWith(":reached for", StringComparison.Ordinal)
+                || what.EndsWith(":fumbled at", StringComparison.Ordinal)
+                ? NotableWeight
+                : SeriousWeight;
+        }
+        return learned.Account.What switch
+        {
+            WanderingNoticingIds.AccountQuestDone
+                or WanderingNoticingIds.AccountStolen
+                or WanderingNoticingIds.AccountStruck
+                or WanderingNoticingIds.AccountBlast => SeriousWeight,
+            WanderingNoticingIds.AccountShot
+                or WanderingNoticingIds.AccountMissingGoods
+                or WanderingNoticingIds.AccountRoadSpotted
+                or WanderingNoticingIds.AccountRoadTracks
+                or WanderingNoticingIds.AccountRoadDispatch => NotableWeight,
+            _ => RoutineWeight,
+        };
+    }
 
     public float Moves(Account account) => account.What switch
     {
@@ -98,6 +116,8 @@ internal sealed class WanderingKnowingRules(Func<string, string>? nameResolver =
 
     public string Say(Account account)
     {
+        if (Uniforms.IsUniformMatter(account) && UniformAccountSay?.Invoke(account, this) is { Length: > 0 } deedLine)
+            return deedLine;
         string who = string.IsNullOrEmpty(account.Who) ? string.Empty : Name(account.Who);
         string by = string.IsNullOrEmpty(account.By) ? string.Empty : Name(account.By);
         return account.What switch

@@ -2696,6 +2696,111 @@ Check.Section("Event-driven frontier ask (SilentSignalPost) flows through TownMo
     }
 });
 
+Check.Section("WanderingTradeModule IOwnerRules: owned shop/house goods minded, keepers InTrust via IsOf, public props & paid inn beds unminded (#13273)", () =>
+{
+    string tempDir = Path.Combine(Path.GetTempPath(), $"rw-towns-owner-rules-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        SaveIdentity saveId = new(Seed: 0x13273UL, GeneratorVersion: 1);
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tempDir });
+        host.Call(engine =>
+        {
+            using ProductStore store = new(engine);
+            Holdings holdings = new(engine, store, saveId);
+            holdings.Start();
+            using WanderingTradeModule trade = new(engine, store, saveId, holdings, () => 10d);
+            trade.Start();
+
+            using Rusty.Engine.Entities.EntityStore entityStore = new();
+            entityStore.Register(Rusty.Engine.Entities.EngineComponentTypes.Transform);
+            Rusty.Engine.Entities.Actor playerBody = new(entityStore, entityStore.Create());
+            Rusty.Engine.Entities.Actor thingActor = new(entityStore, entityStore.Create());
+            RustyWorlds.Actors.ActorId worldPlayer = new(9001UL);
+            RustyWorlds.Actors.ActorId keeper = new(9002UL);
+            RustyWorlds.Actors.ActorId resident = new(9003UL);
+            trade.BindWorldPlayer(worldPlayer);
+
+            const string townKey = "town:Port Lee";
+            string shopGroup = WanderingTradeModule.ShopKeyFor(townKey, TradeCatalog.ProvisionerService);
+            string houseGroup = WanderingTradeModule.HouseholdGroupFor(townKey, "house-4");
+            string innBedGroup = WanderingTradeModule.InnBedGroupFor(townKey);
+            string publicGroup = WanderingTradeModule.PublicGroupFor(townKey);
+
+            trade.RegisterGroupMember(keeper, shopGroup);
+            trade.BindGroupMembershipResolver((who, group) => who == resident && string.Equals(group, houseGroup, StringComparison.Ordinal));
+
+            RustyWorlds.Handling.Verb takeVerb = new("take", "Takes it.");
+            RustyWorlds.Handling.Verb liftVerb = new("lift", "Lifts it.");
+            RustyWorlds.Handling.Verb inspectVerb = new("inspect", "Looks inside.");
+            RustyWorlds.Handling.Verb openVerb = new("open", "Opens it.");
+            RustyWorlds.Handling.Verb putVerb = new("put", "Puts in.");
+            RustyWorlds.Handling.Verb giveVerb = new("give", "Gives back.");
+            RustyWorlds.Handling.Verb sleepVerb = new("sleep", "Sleeps.");
+
+            RustyWorlds.Handling.Asking Ask(RustyWorlds.Actors.ActorId who, string thingId) =>
+                new(who, playerBody, new RustyWorlds.Handling.Usable(
+                    thingId,
+                    thingActor,
+                    new RustyWorlds.Handling.Placed(Vector3.Zero, 0f,
+                        new RustyWorlds.Handling.Shape(new RustyWorlds.Handling.Extent(-Vector3.One, Vector3.One)))));
+
+            // 1. Owned shop stall: take is Leave.No (minded), lift/inspect/put/give are Leave.Free; keeper gets Leave.InTrust via IsOf.
+            Check.Equal(RustyWorlds.Containers.Leave.No, trade.May(Ask(worldPlayer, "stall:1"), takeVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "taking from owned shop stall is Leave.No (minded)");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "crate:1"), liftVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "lifting owned loose crate stays Leave.Free (non-theft until CheckCarriedOff)");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "stall:1"), inspectVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "inspecting owned shop stall stays Leave.Free");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "stall:1"), putVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "putting goods back into owned shop stall stays Leave.Free");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "keeper:1"), giveVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "giving goods back to keeper stays Leave.Free");
+            Check.That(trade.IsOf(keeper, shopGroup), "keeper belongs to shopGroup via IsOf");
+            Check.Equal(RustyWorlds.Containers.Leave.InTrust, trade.May(Ask(keeper, "stall:1"), takeVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "keeper taking from own shop stall gets Leave.InTrust");
+
+            // 2. Private house: inspect/open/take are Leave.No for outsider, Leave.InTrust for household resident via resolver.
+            Check.Equal(RustyWorlds.Containers.Leave.No, trade.May(Ask(worldPlayer, "chest:house"), inspectVerb, RustyWorlds.Containers.Owner.Of(houseGroup)),
+                "inspecting private house container is Leave.No");
+            Check.Equal(RustyWorlds.Containers.Leave.No, trade.May(Ask(worldPlayer, "door:house"), openVerb, RustyWorlds.Containers.Owner.Of(houseGroup)),
+                "opening private house door is Leave.No");
+            Check.That(trade.IsOf(resident, houseGroup), "resident belongs to houseGroup via membership resolver");
+            Check.Equal(RustyWorlds.Containers.Leave.InTrust, trade.May(Ask(resident, "chest:house"), takeVerb, RustyWorlds.Containers.Owner.Of(houseGroup)),
+                "resident taking from own household gets Leave.InTrust");
+
+            // 3. Public town props (wells, public boards, town commons) stay unminded (Leave.Free).
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "well:port-lee"), takeVerb, RustyWorlds.Containers.Owner.Of(shopGroup)),
+                "town well stays Leave.Free even if tagged with a group");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "board:port-lee"), inspectVerb, RustyWorlds.Containers.Owner.Of(houseGroup)),
+                "public town board stays Leave.Free");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "bench:square"), takeVerb, RustyWorlds.Containers.Owner.Of(publicGroup)),
+                "public town group stays Leave.Free");
+
+            // 4. Paid inn bed toggles from Leave.No (unpaid) to Leave.Free (paid) and back on revoke.
+            Check.Equal(RustyWorlds.Containers.Leave.No, trade.May(Ask(worldPlayer, "bed:inn-1"), sleepVerb, RustyWorlds.Containers.Owner.Of(innBedGroup)),
+                "unpaid inn bed is Leave.No");
+            trade.RecordPaidInnAccess(townKey, worldPlayer);
+            Check.That(trade.HasPaidInnAccess(townKey, worldPlayer), "paid inn access recorded");
+            Check.Equal(RustyWorlds.Containers.Leave.Free, trade.May(Ask(worldPlayer, "bed:inn-1"), sleepVerb, RustyWorlds.Containers.Owner.Of(innBedGroup)),
+                "paid inn bed becomes Leave.Free");
+            trade.RevokePaidInnAccess(townKey, worldPlayer);
+            Check.Equal(RustyWorlds.Containers.Leave.No, trade.May(Ask(worldPlayer, "bed:inn-1"), sleepVerb, RustyWorlds.Containers.Owner.Of(innBedGroup)),
+                "revoked inn bed returns to Leave.No");
+
+            // 5. Steal wording helper via IOwnerRules.Say.
+            string stealLine = trade.Say(takeVerb, "Take everything", "the provisioner's", minded: true);
+            Check.That(stealLine.StartsWith("Steal", StringComparison.Ordinal) && stealLine.Contains("the provisioner's", StringComparison.Ordinal),
+                $"minded take renders Steal wording (got '{stealLine}')");
+            return true;
+        });
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
+});
+
 return Check.Finish("towns");
 
 // Whether a triangle meets a box, by the separating axes: the box's three, the triangle's normal and the nine edge crosses.

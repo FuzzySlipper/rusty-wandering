@@ -51,6 +51,18 @@ internal sealed class WanderingTradeModule :
     private const string TradePlace = "overworld";
     private const string PlayerPurseThingId = "player-purse";
 
+    /// <summary>Canonical public/free owner group (wells, public boards, town commons, #13273).</summary>
+    internal const string PublicOwnerGroup = "public";
+    private const string PublicSuffix = "/public";
+    private const string WellSuffix = "/well";
+    private const string BoardSuffix = "/board";
+    private const string InnSuffix = "/inn";
+    private const string InnBedSuffix = "/inn/bed";
+    private const string HouseSegment = "/house/";
+    private const string WellThingPrefix = "well:";
+    private const string BoardThingPrefix = "board:";
+    private const string PublicThingPrefix = "public:";
+
     private sealed class ShopCounter
     {
         internal required string ShopKey { get; init; }
@@ -88,6 +100,11 @@ internal sealed class WanderingTradeModule :
     private readonly Dictionary<string, string> thingToShopKey = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedShopState> savedShops = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FlowState> savedFlows = new(StringComparer.Ordinal);
+    private readonly HashSet<(ActorId Who, string Group)> groupMembers = [];
+    private readonly Dictionary<string, string> groupLabels = new(StringComparer.Ordinal);
+    private readonly HashSet<(string TownKey, ActorId Guest)> paidInnAccess = [];
+    private Func<ActorId, string, bool>? groupMembershipResolver;
+    private ActorId? worldPlayerActor;
 
     private bool started;
     private bool dirty;
@@ -167,6 +184,71 @@ internal sealed class WanderingTradeModule :
 
     /// <summary>Canonical shop key for a town settlement + service.</summary>
     internal static string ShopKeyFor(string townKey, string service) => $"{townKey}/{service}";
+
+    /// <summary>Canonical public/free town prop owner group (wells, public boards, town commons, #13273).</summary>
+    internal static string PublicGroupFor(string townKey) => $"{townKey}{PublicSuffix}";
+
+    /// <summary>Canonical inn goods/crate owner group for <paramref name="townKey"/> (#13273).</summary>
+    internal static string InnGroupFor(string townKey) => $"{townKey}{InnSuffix}";
+
+    /// <summary>Canonical inn bed owner group (unminded once the guest pays for a room, #13273).</summary>
+    internal static string InnBedGroupFor(string townKey) => $"{townKey}{InnBedSuffix}";
+
+    /// <summary>Canonical household owner group for a town home slot or household id (#13273).</summary>
+    internal static string HouseholdGroupFor(string townKey, string houseKey) => $"{townKey}{HouseSegment}{houseKey}";
+
+    /// <summary>Extracts the leading town key from a shop, inn, household, or public owner group.</summary>
+    internal static string TownOfGroup(string group)
+    {
+        if (string.IsNullOrEmpty(group)) return string.Empty;
+        int slash = group.IndexOf('/');
+        return slash > 0 ? group[..slash] : group;
+    }
+
+    /// <summary>Binds the live world player <see cref="ActorId"/> (<c>GameActors.Player</c>) alongside <see cref="HoldingsProvenance.PlayerActor"/> (#13273).</summary>
+    internal void BindWorldPlayer(ActorId actor) => worldPlayerActor = actor;
+
+    /// <summary>Binds a dynamic group-membership resolver (e.g. live <c>TownPeopleSim</c> keepers &amp; household residents, #13273).</summary>
+    internal void BindGroupMembershipResolver(Func<ActorId, string, bool>? resolver) => groupMembershipResolver = resolver;
+
+    /// <summary>Optional display name resolver for person owners (<see cref="Owner.Person"/>) in <see cref="Says"/> (#13273).</summary>
+    internal Func<ActorId, string?>? ResolveOwnerName { get; set; }
+
+    /// <summary>Explicitly marks <paramref name="who"/> as belonging to <paramref name="group"/> so <see cref="IsOf"/> grants <see cref="Leave.InTrust"/> (#13273).</summary>
+    internal void RegisterGroupMember(ActorId who, string group)
+    {
+        if (who.Value == 0UL || string.IsNullOrWhiteSpace(group)) return;
+        groupMembers.Add((who, group));
+    }
+
+    /// <summary>Removes all explicitly registered group memberships.</summary>
+    internal void ClearGroupMembers() => groupMembers.Clear();
+
+    /// <summary>Registers a readable possessive label (e.g. <c>"the inn's"</c>) for an owner group (#13273).</summary>
+    internal void RegisterGroupLabel(string group, string possessiveLabel)
+    {
+        if (string.IsNullOrWhiteSpace(group) || string.IsNullOrWhiteSpace(possessiveLabel)) return;
+        groupLabels[group] = possessiveLabel;
+    }
+
+    /// <summary>Grants <paramref name="guest"/> paid access to the inn bed in <paramref name="townKey"/> so using it is unminded (#13273).</summary>
+    internal void RecordPaidInnAccess(string townKey, ActorId guest)
+    {
+        if (string.IsNullOrWhiteSpace(townKey) || guest.Value == 0UL) return;
+        paidInnAccess.Add((townKey, guest));
+    }
+
+    /// <summary>Revokes paid inn access for <paramref name="guest"/> in <paramref name="townKey"/>.</summary>
+    internal void RevokePaidInnAccess(string townKey, ActorId guest) =>
+        paidInnAccess.Remove((townKey, guest));
+
+    /// <summary>True when <paramref name="guest"/> has paid for an inn room in <paramref name="townKey"/> (#13273).</summary>
+    internal bool HasPaidInnAccess(string townKey, ActorId guest) =>
+        !string.IsNullOrWhiteSpace(townKey)
+        && (paidInnAccess.Contains((townKey, guest))
+            || (IsPlayerActor(guest)
+                && (paidInnAccess.Contains((townKey, playerActor))
+                    || (worldPlayerActor is ActorId wp && paidInnAccess.Contains((townKey, wp))))));
 
     public void Start()
     {
@@ -861,25 +943,63 @@ internal sealed class WanderingTradeModule :
     public Leave May(in Asking asking, Verb verb, in Owner owner)
     {
         if (owner.IsNobody) return Leave.Free;
-        // Lifting an owned loose object to move it aside is not taking/theft (#13267);
-        // Wave 3 (#13273) hooks TakingWitnesses.CheckCarriedOff into WanderingCarrying.OnCarriedMoved.
-        if (string.Equals(verb.Name, Carryable.LiftVerb.Name, StringComparison.OrdinalIgnoreCase)) return Leave.Free;
+        if (IsPlayerActor(owner.Person) && IsPlayerActor(asking.Who)) return Leave.Free;
         if (ownership.IsTheirs(asking.Who, owner)) return Leave.InTrust;
-        return Leave.No;
+
+        // Public/free town props (wells, public boards, town commons, paid inn beds) stay unminded (#13273).
+        if (IsPublicOrPaidFree(asking, owner)) return Leave.Free;
+
+        // Unpaid inn beds remain minded until the guest pays for a room.
+        if (TryParseInnBedTown(owner.Group, out _)) return Leave.No;
+
+        return verb.Name.ToLowerInvariant() switch
+        {
+            // Lifting an owned loose object to move it aside is not taking/theft (#13267);
+            // TakingWitnesses.CheckCarriedOff handles carrying it past the owner's boundary (#13273).
+            "lift" => Leave.Free,
+            // Talking, trading, returning, and putting goods back are never minded.
+            "talk" or "ask" or "buy" or "sell" or "give" or "put" => Leave.Free,
+            // Looking inside a shop counter, stall, or inn crate is permitted; private house containers are minded.
+            "inspect" or "search" => IsHouseGroup(owner.Group) ? Leave.No : Leave.Free,
+            // Taking owned town goods without leave is minded (Leave.No -> Use.Minded = true, Prevented when witnessed).
+            "take" or "break" or "pick" or "kick" or "pry" => Leave.No,
+            // Private house doors/containers are minded to open; shop/inn/public fixtures are not.
+            "open" => IsHouseGroup(owner.Group) ? Leave.No : Leave.Free,
+            _ => Leave.Free,
+        };
     }
 
-    public bool IsOf(ActorId who, string group) => false;
+    public bool IsOf(ActorId who, string group)
+    {
+        if (string.IsNullOrEmpty(group)) return false;
+        if (groupMembers.Contains((who, group))) return true;
+        return groupMembershipResolver?.Invoke(who, group) == true;
+    }
+
     public bool IsGone(string group) => false;
     public Owner? After(in Owner owner) => null;
 
     public string Says(in Owner owner)
     {
         if (owner.IsNobody) return "nobody's";
-        if (owner.Person == playerActor) return "yours";
+        if (IsPlayerActor(owner.Person)) return "yours";
+        if (owner.Person is ActorId person && ResolveOwnerName?.Invoke(person) is { Length: > 0 } personName)
+            return $"{personName}'s";
         if (!string.IsNullOrEmpty(owner.Group))
         {
             if (shops.TryGetValue(owner.Group, out ShopCounter? shop))
                 return $"{shop.PlaceName}'s";
+            if (groupLabels.TryGetValue(owner.Group, out string? custom))
+                return custom;
+            if (owner.Group.EndsWith(InnBedSuffix, StringComparison.OrdinalIgnoreCase)
+                || owner.Group.EndsWith(InnSuffix, StringComparison.OrdinalIgnoreCase))
+                return "the inn's";
+            int houseIdx = owner.Group.IndexOf(HouseSegment, StringComparison.OrdinalIgnoreCase);
+            if (houseIdx >= 0)
+            {
+                string houseName = owner.Group[(houseIdx + HouseSegment.Length)..];
+                return houseName.Length > 0 ? $"{houseName}'s" : "the house's";
+            }
             int slash = owner.Group.LastIndexOf('/');
             return slash >= 0 ? $"{owner.Group[(slash + 1)..]}'s" : $"{owner.Group}'s";
         }
@@ -888,10 +1008,73 @@ internal sealed class WanderingTradeModule :
 
     public string Say(string words, string owner) => $"{words} ({owner})";
 
+    public string Say(Verb verb, string words, string whose, bool minded) =>
+        Ownership.StealWords(verb, words, whose, minded);
+
     public string SaysNotYours(ulong total, ulong notTheirs) =>
         total == notTheirs ? "not yours" : string.Create(CultureInfo.InvariantCulture, $"{notTheirs} not yours");
 
     public bool AreAllAlike(ItemDefinitionId item) => FrontierCurrency.IsCoin(item);
+
+    // --- Ownership classification helpers (#13273) ---
+
+    private bool IsPlayerActor(ActorId? who) =>
+        who is ActorId id && (id == playerActor || (worldPlayerActor is ActorId wp && id == wp));
+
+    private bool IsPublicOrPaidFree(in Asking asking, in Owner owner)
+    {
+        if (owner.Group is string group)
+        {
+            if (IsPublicGroup(group)) return true;
+            if (TryParseInnBedTown(group, out string innTown))
+                return HasPaidInnAccess(innTown, asking.Who);
+        }
+
+        string thingId = asking.Of.Id;
+        if (thingId.StartsWith(WellThingPrefix, StringComparison.OrdinalIgnoreCase)
+            || thingId.StartsWith(BoardThingPrefix, StringComparison.OrdinalIgnoreCase)
+            || thingId.StartsWith(PublicThingPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool IsPublicGroup(string? group) =>
+        !string.IsNullOrEmpty(group)
+        && (string.Equals(group, PublicOwnerGroup, StringComparison.OrdinalIgnoreCase)
+            || group.EndsWith(PublicSuffix, StringComparison.OrdinalIgnoreCase)
+            || group.EndsWith(WellSuffix, StringComparison.OrdinalIgnoreCase)
+            || group.EndsWith(BoardSuffix, StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsShopOrInnGroup(string? group)
+    {
+        if (string.IsNullOrEmpty(group)) return false;
+        if (group.EndsWith(InnSuffix, StringComparison.OrdinalIgnoreCase)) return true;
+        int slash = group.LastIndexOf('/');
+        if (slash < 0 || slash + 1 >= group.Length) return false;
+        string service = group[(slash + 1)..];
+        return TradeCatalog.IsShopService(service)
+            || string.Equals(service, "shop", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(service, "stall", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsHouseGroup(string? group) =>
+        !string.IsNullOrEmpty(group)
+        && (group.Contains(HouseSegment, StringComparison.OrdinalIgnoreCase)
+            || group.EndsWith("/house", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool TryParseInnBedTown(string? group, out string townKey)
+    {
+        if (!string.IsNullOrEmpty(group) && group.EndsWith(InnBedSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            townKey = group[..^InnBedSuffix.Length];
+            return townKey.Length > 0;
+        }
+        townKey = string.Empty;
+        return false;
+    }
 
     // --- Private helpers ---
 

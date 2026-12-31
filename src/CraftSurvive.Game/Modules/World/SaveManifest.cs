@@ -106,9 +106,9 @@ internal static class SaveManifest
     internal static SaveKey FirearmArmory { get; } =
         new("combat/firearm-armory", "combat/firearm-armory.backup", "CombatModule", 0x4D52_4146, 1);
 
-    /// <summary>Interactive world things (#13108): door open/shut states, partially looted caches, chests, and ground drop bags.</summary>
+    /// <summary>Interactive world things (#13108, #13273): door open/shut states, partially looted caches, chests, ground drop bags, owned town goods, and carry-off witness deduplication keys.</summary>
     internal static SaveKey WorldThings { get; } =
-        new("world/things", "world/things.backup", "WorldThingsModule", 0x474E_4854, 1);
+        new("world/things", "world/things.backup", "WorldThingsModule", 0x474E_4854, 2);
 
     /// <summary>Physical carrying state for loose frontier objects (<see cref="RustyWorlds.Handling.CarryState"/>, #13267): settled, held, airborne, and settling poses, velocity, hands, and impact deduplication.</summary>
     internal static SaveKey WorldCarrying { get; } =

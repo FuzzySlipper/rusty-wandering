@@ -32,6 +32,8 @@ internal enum DrawnWorldThingKind : byte
     Keg = 8,
     HeavyCrate = 9,
     SmallParcel = 10,
+    MarketStall = 11,
+    LooseGoods = 12,
 }
 
 /// <summary>
@@ -54,6 +56,8 @@ internal sealed class WorldThingsPresenter : IDisposable
     private static readonly Color KegColor = new(0.39f, 0.25f, 0.16f, 1f);
     private static readonly Color HeavyCrateColor = new(0.26f, 0.27f, 0.30f, 1f);
     private static readonly Color SmallParcelColor = new(0.62f, 0.54f, 0.40f, 1f);
+    private static readonly Color MarketStallColor = new(0.50f, 0.36f, 0.22f, 1f);
+    private static readonly Color LooseGoodsColor = new(0.72f, 0.58f, 0.36f, 1f);
     private static readonly Color WhiteVertex = new(1f, 1f, 1f, 0f);
 
     /// <summary>Door leaf dimensions for a built <see cref="PieceKind.Doorway"/> opening (1.7 m × 2.5 m).</summary>
@@ -73,6 +77,12 @@ internal sealed class WorldThingsPresenter : IDisposable
 
     /// <summary>Ground drop bag bundle size.</summary>
     internal static readonly Vector3 BagSize = new(0.48f, 0.32f, 0.42f);
+
+    /// <summary>Town market stall counter display box size (#13273).</summary>
+    internal static readonly Vector3 MarketStallSize = new(0.96f, 0.85f, 0.64f);
+
+    /// <summary>Unattended loose town goods parcel/basket size (#13273).</summary>
+    internal static readonly Vector3 LooseGoodsSize = new(0.32f, 0.22f, 0.32f);
 
     private readonly Dictionary<DrawnWorldThingKind, (Material Mat, MeshResource Mesh, Appearance Look)> visuals = [];
     private bool disposed;
@@ -125,6 +135,14 @@ internal sealed class WorldThingsPresenter : IDisposable
             engine,
             new PieceBox(Vector3.Zero, CarryableCatalog.ProfileOf(WorldContainerKind.SmallParcel).HalfExtents),
             SmallParcelColor);
+        visuals[DrawnWorldThingKind.MarketStall] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(0f, MarketStallSize.Y * 0.5f, 0f), MarketStallSize * 0.5f),
+            MarketStallColor);
+        visuals[DrawnWorldThingKind.LooseGoods] = BuildBox(
+            engine,
+            new PieceBox(new Vector3(0f, LooseGoodsSize.Y * 0.5f, 0f), LooseGoodsSize * 0.5f),
+            LooseGoodsColor);
     }
 
     internal AppearanceFact[] BuildFacts(IReadOnlyList<DrawnWorldThing> drawn)

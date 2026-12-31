@@ -269,10 +269,20 @@ SavedForm[] forms =
                 new SavedContainerThing("crate:dock-1", WorldContainerKind.SupplyCrate, 12.25, 64.0, -18.5, 0.5f, true,
                     [new SavedWorldItem(ItemCatalog.Ration.Code, 2)], OwnerGroup: "town:Port Lee/provisioner"),
                 new SavedContainerThing("crate:heavy-1", WorldContainerKind.HeavyCrate, 16.0, 64.0, -19.0, 0f, true, []),
+                new SavedContainerThing("loose:bench-1", WorldContainerKind.LooseGoods, 25.5, 64.5, -13.0, 0f, true,
+                    [new SavedWorldItem(ItemCatalog.Ration.Code, 1)], OwnerGroup: "town:Port Lee/inn"),
+                new SavedContainerThing("stall:port-1", WorldContainerKind.MarketStall, 22.0, 64.0, -14.0, 0.25f, true,
+                    [new SavedWorldItem(ItemCatalog.Ration.Code, 4), new SavedWorldItem(ItemCatalog.Bandage.Code, 2)], OwnerGroup: "town:Port Lee/provisioner"),
+            ],
+            CarriedOff:
+            [
+                "1:crate:dock-1",
+                "42:crate:inn-2",
             ]),
         WorldThingsCodec.RecordBytes,
         (left, right) => left.NextBagSequence == right.NextBagSequence
             && left.Doors.SequenceEqual(right.Doors)
+            && (left.CarriedOff ?? []).SequenceEqual(right.CarriedOff ?? [])
             && left.Containers.Count == right.Containers.Count
             && left.Containers.Zip(right.Containers).All(pair =>
                 pair.First.Id == pair.Second.Id
@@ -426,6 +436,19 @@ SavedForm[] forms =
                         },
                         How.Heard,
                         1235.0) { Fresh = 1235.0 },
+                    new Learned(
+                        new Account("side:player", "deed:town/Port Lee/provisioner:tried to steal")
+                        {
+                            Number = 2,
+                            Began = "person:abcd1234",
+                            Happening = 2,
+                            By = "player",
+                            At = 1236.0,
+                            Where = new Spot("overworld", new Vector3(22.0f, 64.0f, -14.0f)),
+                            Sure = Sure.Certain,
+                        },
+                        How.Saw,
+                        1236.0) { Fresh = 1236.0 },
                 ]),
             ]),
             Traces: new TracesState(2,
@@ -2033,6 +2056,53 @@ Check.That(Throws(() =>
     WorldThingsSnapshot bad = new(1L, [], [new SavedContainerThing("crate:bad-owner", WorldContainerKind.SupplyCrate, 0d, 0d, 0d, 0f, true, [], OwnerGroup: "   ")]);
     thingsCodec.Encode(in bad, w);
 }), "WorldThingsCodec refuses whitespace-only OwnerGroup (#13267)");
+
+// Fail-closed CarriedOff key validation & round-trip checks (#13273).
+string[] badCarriedOffKeys =
+[
+    "",
+    "   ",
+    "12345",
+    "0:crate:dock-1",
+    "abc:crate:dock-1",
+    "1:",
+    "1:   ",
+    "1: crate:dock-1",
+    " 1:crate:dock-1",
+    "1:" + new string('x', 80),
+];
+foreach (string badKey in badCarriedOffKeys)
+{
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        WorldThingsSnapshot bad = new(1L, [], [], [badKey]);
+        thingsCodec.Encode(in bad, w);
+    }), $"WorldThingsCodec refuses invalid CarriedOff key '{badKey}' (#13273)");
+}
+Check.That(Throws(() =>
+{
+    ArrayBufferWriter<byte> w = new();
+    WorldThingsSnapshot bad = new(1L, [], [], ["1:crate:dock-1", "1:crate:dock-1"]);
+    thingsCodec.Encode(in bad, w);
+}), "WorldThingsCodec refuses duplicate CarriedOff keys (#13273)");
+
+// Verify WorldThingsCodec Decode also fails closed on a tampered CarriedOff record flags byte.
+{
+    WorldThingsSnapshot goodCarried = new(1L, [], [], ["7:crate:dock-1"]);
+    ArrayBufferWriter<byte> goodWriter = new();
+    thingsCodec.Encode(in goodCarried, goodWriter);
+    byte[] goodBytes = goodWriter.WrittenSpan.ToArray();
+    WorldThingsSnapshot decodedGood = thingsCodec.Decode(goodBytes);
+    Check.That((decodedGood.CarriedOff ?? []).SequenceEqual(["7:crate:dock-1"]),
+        "WorldThingsCodec round-trips single CarriedOff key cleanly (#13273)");
+    byte[] badFlagBytes = [.. goodBytes];
+    // Record 0 is Meta (80 B), Record 1 is CarriedOff (80 B); byte 1 of CarriedOff record is Flags (must be 0).
+    int flagsOffset = SaveEnvelope.HeaderBytes + WorldThingsCodec.RecordBytes + 1;
+    badFlagBytes[flagsOffset] = 1;
+    Check.That(Refuses(thingsCodec, badFlagBytes),
+        "WorldThingsCodec Decode refuses mutated CarriedOff record flags byte (#13273)");
+}
 
 return Check.Finish("SaveCore");
 

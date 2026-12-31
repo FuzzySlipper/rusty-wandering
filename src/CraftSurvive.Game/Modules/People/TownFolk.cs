@@ -68,6 +68,7 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
         {
             coming[i].Who = ledger.Know(OriginOf(coming[i].Person));
             coming[i].Stood = coming[i].WorldPos;
+            coming[i].StoodYaw = coming[i].YawRadians;
             SayDown(coming[i], ledger.FateOf(coming[i].Who) == Fate.Down);
             Came?.Invoke(coming[i], came[i]);
         }
@@ -92,8 +93,11 @@ internal sealed class TownFolk(Ledger ledger, Func<Roster> roster, string place)
             else roster().Show(one.Who);
         }
 
-        if (Vector3.DistanceSquared(one.WorldPos, one.Stood) <= ComingAndGoing.StandEveryMetres * ComingAndGoing.StandEveryMetres) return;
+        bool moved = Vector3.DistanceSquared(one.WorldPos, one.Stood) > ComingAndGoing.StandEveryMetres * ComingAndGoing.StandEveryMetres;
+        bool turned = MathF.Abs(one.YawRadians - one.StoodYaw) > 0.05f;
+        if (!moved && !turned) return;
         one.Stood = one.WorldPos;
+        one.StoodYaw = one.YawRadians;
         roster().Walk(one.Who, one.WorldPos, Facing(one));
     }
 

@@ -1116,6 +1116,36 @@ try
         Check.Equal(HandOffset.None, motion.RightHand, "MotionAmounts.None zeroes RightHand");
         Check.Equal(HandOffset.None, motion.LeftHand, "MotionAmounts.None zeroes LeftHand");
     });
+
+    Check.Section("HoldingsProvenance delegates IOwnerRules.Say(Verb, ...) and IsOf to WanderingTradeModule (#13273)", () =>
+    {
+        string folder = Path.Combine(root, "provenance-owner-rules");
+        using TestGame game = new(folder);
+        game.Play(() =>
+        {
+            using WanderingTradeModule trade = new(game.RealEngine, game.Store, game.SaveId, game.Holdings, () => 12d);
+            trade.Start();
+
+            IOwnerRules provenanceRules = game.Holdings.Provenance;
+            const string shopGroup = "town:Port Lee/provisioner";
+            ActorId keeper = game.Holdings.Provenance.RegisterActor("town:Port Lee", "keeper:provisioner", "Caleb Mercer");
+            trade.RegisterGroupMember(keeper, shopGroup);
+            trade.RegisterGroupLabel(shopGroup, "Mercer's Goods");
+
+            Check.That(provenanceRules.IsOf(keeper, shopGroup), "HoldingsProvenance delegates IsOf to bound WanderingTradeModule");
+            Check.That(!provenanceRules.IsOf(game.Holdings.Provenance.PlayerActor, shopGroup), "player is not a member of shopGroup");
+
+            Verb takeVerb = new("take", "Takes it.");
+            Verb inspectVerb = new("inspect", "Looks inside.");
+            string mindedTakeWords = provenanceRules.Say(takeVerb, "Take Ration", "Mercer's Goods", minded: true);
+            Check.That(mindedTakeWords.StartsWith("Steal", StringComparison.Ordinal) && mindedTakeWords.Contains("Mercer's Goods", StringComparison.Ordinal),
+                $"HoldingsProvenance delegates Say(Verb, ...) through Ownership.StealWords (got '{mindedTakeWords}')");
+            string unmindedInspectWords = provenanceRules.Say(inspectVerb, "Look inside", "Mercer's Goods", minded: false);
+            Check.That(!unmindedInspectWords.StartsWith("Steal", StringComparison.Ordinal),
+                $"unminded inspect never turns into Steal (got '{unmindedInspectWords}')");
+            return true;
+        });
+    });
 }
 finally
 {

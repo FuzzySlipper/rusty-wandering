@@ -305,6 +305,8 @@ public sealed partial class CraftSurviveProduct
                 long refused = survival.RestsRefused;
                 string result = conditions.IsNight ? survival.Rest(Meal) : survival.RestFor(choice.Hours / PlayHoursPerSecond, Meal);
                 if (survival.RestsRefused != refused) return new(false, said["rest-refused"].Replace("{reason}", result, StringComparison.Ordinal));
+                if (town.Site is TownSite innSite)
+                    trade.RecordPaidInnAccess(innSite.Key, worldThings.PlayerActor);
                 SaveJourney();
                 double hours = (conditions.Time.Day - start.Day + conditions.Time.DayFraction - start.DayFraction) * 24;
                 return new(true, said["rest"]

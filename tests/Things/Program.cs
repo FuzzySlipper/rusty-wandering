@@ -8,7 +8,9 @@ using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Trading;
@@ -22,12 +24,15 @@ using Rusty.Engine.Mechanics;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Commands;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Handling;
 using RustyWorlds.Holding;
+using RustyWorlds.Noticing;
 using RustyWorlds.Playing;
 using RustyWorlds.Walking;
+using RustyWorlds.Weather;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
 
 // Focused managed verification for Bucket B1 (#13108): Rusty Worlds Things
@@ -2097,6 +2102,520 @@ Check.Section("Lazy dungeon place rebind and separate-space save at continuation
             Check.That(things2.SnapshotFollowedContainerItems("crate:sep-cont").Any(f => f.Name == followedName)
                 && holdings2.Histories.Of(followedName) is { IsOver: false },
                 "restored crate keeps live followed Dungeon ledger history");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 17. #13273: TakingWitnesses (DiscoveryPolicy.Prevented), single Noticing.Knowledge store,
+//     distinct Began/BrokeOff/Failed/Done deeds, immediate callouts, sight/door/wall/sound occlusion,
+//     full-pack upfront refusal (zero witness records), unattended LooseGoods, and genuine returns ("put" & "give").
+Check.Section("TakingWitnesses (Prevented), single Knowledge store, Began/BrokeOff/Failed/Done, occlusion, full pack, and returns (#13273)", () =>
+{
+    string dir = TempFolder("taking-witnesses-prevented");
+    try
+    {
+        double clockSec = 100d;
+        const string TownKey = "town:Port Lee";
+        const string ShopGroup = "town:Port Lee/provisioner";
+        const string KeeperHolder = "person:keeper-mercer";
+        const string ResidentHolder = "person:resident-maren";
+        const string BystanderHolder = "person:bystander-orin";
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
+        using ProductStore store = new(host.Engine);
+        SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        VoxelMaterialRules.Apply(host.Engine, session);
+        SetBoxVoxels(host.Engine, session, -16, 16, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+        // Stone wall separating z < -4 from z > -4 except through doorway gap at x = 0..1 (where we place a swinging door).
+        SetBoxVoxels(host.Engine, session, -6, -1, 0, 3, -4, -4, TerrainConstants.StoneMaterial);
+        SetBoxVoxels(host.Engine, session, 2, 6, 0, 3, -4, -4, TerrainConstants.StoneMaterial);
+
+        WorldFrame frame = new();
+        Holdings holdings = new(host.Engine, store, identity);
+        holdings.Start();
+        holdings.StartOver();
+        using WanderingTradeModule trade = new(host.Engine, store, identity, holdings, () => 12d);
+        trade.Start();
+
+        WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+        using WanderingNoticingModule noticing = new(
+            barriers: barriers,
+            clockSeconds: () => clockSec,
+            isOverworld: () => true,
+            isNight: () => false,
+            weatherAir: () => default,
+            worldToLocal: frame.ToLocal,
+            localToWorld: frame.ToWorld,
+            frame: frame,
+            engine: host.Engine,
+            store: store,
+            saveIdentity: identity);
+        noticing.Start();
+        noticing.RegisterSideName(ShopGroup, "Mercer's Provisioner");
+
+        using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+        trade.BindWorldPlayer(things.PlayerActor);
+        trade.RegisterGroupLabel(ShopGroup, "Mercer's Provisioner");
+        things.BindWitnessing(noticing, () => clockSec);
+        things.Start();
+
+        Check.Equal(DiscoveryPolicy.Prevented, things.DiscoveryPolicy, "default discovery policy is DiscoveryPolicy.Prevented");
+        Check.That(ReferenceEquals(things.WitnessUniforms, noticing.Uniforms), "WorldThingsModule shares Noticing.Uniforms (single Knowledge store)");
+
+        List<(ActorId Witness, string Thing, UsedHow How, string Line)> callouts = [];
+        things.OnWitnessCallout += (w, t, h, line) => callouts.Add((w, t, h, line));
+
+        // Add swinging block door in the wall opening at (0, 0, -4) and keep a second closed stone cell at (1, 0..3, -4).
+        SetBoxVoxels(host.Engine, session, 1, 1, 0, 3, -4, -4, TerrainConstants.StoneMaterial);
+        BlockEntityIndex blockEntities = new();
+        blockEntities.Place(BlockEntityKind.Door, new VoxelAddress(0, 0, -4), 0);
+        things.SyncBuiltStructures(new BuildPieceSet(), blockEntities);
+        string doorId = WorldThingsModule.BlockDoorId(new VoxelAddress(0, 0, -4));
+        Check.That(!things.IsDoorOpen(doorId), "wall doorway begins shut");
+
+        // Register keeper behind stall (facing player), bystander behind shut door (facing doorway), and resident looking away.
+        ActorOrigin keeperOrigin = ActorOrigin.Seeded(TownKey, "keeper:provisioner");
+        ActorOrigin residentOrigin = ActorOrigin.Seeded(TownKey, "resident:maren");
+        ActorOrigin bystanderOrigin = ActorOrigin.Seeded(TownKey, "resident:orin");
+
+        ActorId keeperId = things.RegisterWitness(keeperOrigin, KeeperHolder, "Caleb Mercer", ShopGroup, new Vector3(0.5f, 0f, -2.5f), facingYawRadians: MathF.PI); // +Z toward player at z=0
+        ActorId residentId = things.RegisterWitness(residentOrigin, ResidentHolder, "Maren Vale", TownKey, new Vector3(2.8f, 0f, -0.5f), facingYawRadians: MathF.PI * 0.5f); // +X looking away
+        ActorId bystanderId = things.RegisterWitness(bystanderOrigin, BystanderHolder, "Orin Pike", TownKey, new Vector3(0.5f, 0f, -6.0f), facingYawRadians: MathF.PI); // behind shut door at z=-4
+        trade.RegisterGroupMember(keeperId, ShopGroup);
+
+        // Spawn owned MarketStall at (0.5, 0, -1.3), unattended LooseGoods at (3.5, 0, -1.3), noisy owned Keg at (0.5, 0, -2.8).
+        things.SpawnOwnedStall("stall:mercer", 0.5d, 0d, -1.3d, ShopGroup, [new SavedWorldItem(ItemCatalog.Ration.Code, 4)]);
+        things.SpawnUnattendedGood("loose:bench-ration", 3.5d, 0d, -1.3d, ShopGroup, new SavedWorldItem(ItemCatalog.Ration.Code, 1), displayLabel: "ration");
+        things.SpawnLooseObject("keg:mercer", WorldContainerKind.Keg, 0.5d, 0d, -2.8d, initialItems: [new SavedWorldItem(ItemCatalog.Oil.Code, 3)], ownerGroup: ShopGroup);
+
+        string playerMatter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+        List<Learned> deeds = [];
+        List<Learned> DeedsOf(string holder)
+        {
+            deeds.Clear();
+            noticing.Knowledge.OfMatter(holder, playerMatter, clockSec, deeds);
+            return [.. deeds.Where(l => Uniforms.IsDeed(l.Account))];
+        }
+
+        // 1. Timed minded take on owned MarketStall: Began fires immediate "Hands off!" callout BEFORE anything moves;
+        //    early Uses.Stop emits BrokeOff ("fumbled at") with zero items moved and non-hostile Neutral attitude!
+        int PackCount(CatalogItem item) => holdings.Held().Where(s => s.Item == item).Sum(s => s.Count);
+        int packRationsBefore = PackCount(ItemCatalog.Ration);
+        Vector3 eye = new(0.5f, 1.62f, 0.1f);
+        things.RefreshGaze(eye, Vector3.Normalize(new Vector3(0.5f, 0.5f, -1.3f) - eye));
+        Check.That(things.TryGetContainerHolds("stall:mercer", out HoldsThings? stallHolds) && stallHolds is not null, "read stall HoldsThings");
+        Lot stallLot = stallHolds!.Lots[0];
+
+        Refusal? beginRefusal = things.Uses.Begin(things.PlayerActor, "stall:mercer", "take", new Portion(stallLot, 1UL));
+        Check.Equal(null, beginRefusal, "timed minded take begins (does not transfer yet)");
+        Check.Equal(packRationsBefore, PackCount(ItemCatalog.Ration), "zero rations moved at UsedHow.Began");
+        Check.That(callouts.Count == 1 && callouts[0].How == UsedHow.Began && callouts[0].Line.Contains("Caleb Mercer", StringComparison.Ordinal) && callouts[0].Line.Contains("Hands off", StringComparison.Ordinal),
+            $"immediate Began callout emitted before anything moves (got '{callouts.FirstOrDefault().Line}')");
+        Check.That(DeedsOf(KeeperHolder).Any(l => l.Account.What.Contains("reached for", StringComparison.Ordinal)),
+            "keeper Knowledge recorded 'reached for' at UsedHow.Began");
+        Check.Equal(0, DeedsOf(ResidentHolder).Count, "resident looking away missed silent stall reach");
+        Check.Equal(0, DeedsOf(BystanderHolder).Count, "bystander behind shut door missed stall reach");
+
+        // Break off before 0.5 s completes -> "fumbled at", zero items moved, non-hostile!
+        things.Uses.Stop(things.PlayerActor);
+        Check.Equal(packRationsBefore, PackCount(ItemCatalog.Ration), "zero rations moved after BrokeOff");
+        List<Learned> keeperAfterBroke = DeedsOf(KeeperHolder);
+        Check.That(keeperAfterBroke.Any(l => l.Account.What.Contains("fumbled at", StringComparison.Ordinal)),
+            "keeper Knowledge recorded 'fumbled at' on UsedHow.BrokeOff");
+        Check.That(noticing.Uniforms.TakenFor(KeeperHolder, WanderingNoticingIds.PlayerId, clockSec).Attitude != Attitude.Hostile,
+            "'reached for' + 'fumbled at' stay non-hostile under warm-sanctuary rules");
+
+        // 2. Complete timed minded take in sight of keeper under DiscoveryPolicy.Prevented -> Prevented ("Someone stops your hand."),
+        //    zero items moved, records "tried to steal" (NOT "stole"), attitude becomes Hostile.
+        clockSec += 2d;
+        Check.Equal(null, things.Uses.Begin(things.PlayerActor, "stall:mercer", "take", new Portion(stallLot, 1UL)), "began second minded take");
+        for (int s = 1; s <= 8; s++) things.Update(MakeStep(s, 0.1d));
+        Check.Equal(packRationsBefore, PackCount(ItemCatalog.Ration), "DiscoveryPolicy.Prevented stops transfer before anything moves");
+        Check.Equal(WanderingTaking.PreventedRefusalMessage, things.LastUseSaid, "prevented refusal message published");
+        List<Learned> keeperAfterPrevent = DeedsOf(KeeperHolder);
+        Check.That(keeperAfterPrevent.Any(l => l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
+            "keeper Knowledge recorded 'tried to steal'");
+        Check.That(!keeperAfterPrevent.Any(l => l.Account.What.EndsWith(":stole", StringComparison.Ordinal)),
+            "prevented take never records completed 'stole'");
+        Check.Equal(Attitude.Hostile, noticing.Uniforms.TakenFor(KeeperHolder, WanderingNoticingIds.PlayerId, clockSec).Attitude,
+            "'tried to steal' turns town keeper Hostile");
+
+        // 3. Unattended LooseGoods in sight of resident -> instant Prevented refusal + immediate callout + zero transfer!
+        //    (Turn keeper away so Maren Vale at z=-2.4 — clear of the z=-4 stone wall — is the direct witness!)
+        things.MoveWitness(keeperId, new Vector3(0.5f, 0f, -2.5f), facingYawRadians: 0f);
+        things.MoveWitness(residentId, new Vector3(3.5f, 0f, -2.4f), facingYawRadians: MathF.PI); // facing +Z toward bench at (3.5, 0, -1.3)
+        things.RefreshGaze(new Vector3(3.5f, 1.62f, 0.1f), Vector3.Normalize(new Vector3(3.5f, 0.15f, -1.3f) - new Vector3(3.5f, 1.62f, 0.1f)));
+        int calloutsBeforeLoose = callouts.Count;
+        Refusal? looseRefusal = things.TryUseThing("loose:bench-ration", "take", out string looseOut);
+        Check.That(looseRefusal is not null && looseOut == WanderingTaking.PreventedRefusalMessage,
+            $"witnessed unattended LooseGoods take is prevented upfront ({looseOut})");
+        Check.Equal(packRationsBefore, PackCount(ItemCatalog.Ration), "zero items moved from prevented LooseGoods");
+        Check.That(callouts.Count > calloutsBeforeLoose && callouts[^1].Line.Contains("Maren Vale", StringComparison.Ordinal),
+            $"resident spoke up immediately on prevented unattended LooseGoods (got '{callouts.LastOrDefault().Line}')");
+        Check.That(DeedsOf(ResidentHolder).Any(l => l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
+            "resident Knowledge recorded 'tried to steal' for unattended LooseGoods");
+        things.MoveWitness(keeperId, new Vector3(0.5f, 0f, -2.5f), facingYawRadians: MathF.PI);
+
+        // 4. Full-pack upfront refusal: fill pack completely to carry limit, attempt minded take right in front of keeper ->
+        //    refused BEFORE Notice/StopMinded, ZERO new callouts and ZERO new witness records!
+        things.RefreshGaze(eye, Vector3.Normalize(new Vector3(0.5f, 0.5f, -1.3f) - eye));
+        ulong freeLoad = ItemCatalog.CarryLimit > holdings.PackLoad ? ItemCatalog.CarryLimit - holdings.PackLoad : 0UL;
+        if (freeLoad > 0UL)
+        {
+            int hidesToFill = (int)((freeLoad + ItemCatalog.Hide.CarryCost - 1UL) / ItemCatalog.Hide.CarryCost);
+            holdings.Change(edit =>
+            {
+                holdings.Add(edit, ItemCatalog.Hide, hidesToFill, whenFull: WhenFull.MoveWhatFits);
+                return null;
+            });
+        }
+        int keeperDeedCountBeforeFull = DeedsOf(KeeperHolder).Count;
+        int calloutsBeforeFull = callouts.Count;
+        Refusal? fullRefusal = things.Uses.Begin(things.PlayerActor, "stall:mercer", "take", new Portion(stallLot, 1UL));
+        Check.That(fullRefusal is not null && !string.Equals(fullRefusal.Why, WanderingTaking.PreventedRefusalMessage, StringComparison.Ordinal),
+            $"full pack refuses upfront before witnessing ({fullRefusal?.Why})");
+        Check.Equal(keeperDeedCountBeforeFull, DeedsOf(KeeperHolder).Count, "full-pack refusal creates ZERO witness records in Knowledge");
+        Check.Equal(calloutsBeforeFull, callouts.Count, "full-pack refusal triggers ZERO witness callouts");
+        holdings.Change(edit =>
+        {
+            int heldHides = PackCount(ItemCatalog.Hide);
+            if (heldHides > 0) edit.Use(holdings.Pack, ItemCatalog.Hide.DefinitionId, (ulong)heldHides);
+            return null;
+        });
+
+        // 5. Noisy Keg hearing occlusion (Barriers.Heard):
+        //    Move keeper & resident far away; bystander behind shut door at (0.5, 0, -6.0) is 3.2 m from keg at (0.5, 0, -2.8).
+        //    Shut door attenuates sound (0.5x -> effective 6.4 m >= 5.0 m Carries) so bystander hears NOTHING;
+        //    opening the door restores clear hearing (3.2 m < 5.0 m) even when bystander faces away (-Z, yaw = 0)!
+        things.MoveWitness(keeperId, new Vector3(40f, 0f, 40f), 0f);
+        things.MoveWitness(residentId, new Vector3(40f, 0f, 42f), 0f);
+        things.MoveWitness(bystanderId, new Vector3(0.5f, 0f, -6.0f), facingYawRadians: 0f); // facing -Z (away from keg!)
+        Check.That(things.TryGetContainerHolds("keg:mercer", out HoldsThings? kegHolds) && kegHolds is not null, "read keg HoldsThings");
+        Lot kegLot = kegHolds!.Lots[0];
+        Vector3 kegEye = new(0.5f, 1.62f, -1.6f);
+        things.RefreshGaze(kegEye, Vector3.Normalize(new Vector3(0.5f, 0.35f, -2.8f) - kegEye));
+
+        clockSec += 2d;
+        Check.Equal(null, things.Uses.Begin(things.PlayerActor, "keg:mercer", "take", new Portion(kegLot, 1UL)), "began noisy keg take behind shut door");
+        for (int s = 9; s <= 16; s++) things.Update(MakeStep(s, 0.1d));
+        Check.Equal(1, PackCount(ItemCatalog.Oil), "shut door muffled noisy keg take so unseen transfer succeeded");
+        Check.Equal(0, DeedsOf(BystanderHolder).Count, "bystander behind shut door heard nothing and recorded zero deeds");
+
+        // Now open the door; bystander still faces away (0f = -Z), yet hears the noisy keg take at 3.2 m and prevents it!
+        things.UseThing(doorId, WorldThingsModule.OpenVerb.Name);
+        for (int s = 17; s <= 26; s++) things.Update(MakeStep(s, 0.1d));
+        Check.That(things.IsDoorOpen(doorId), "door opened");
+        clockSec += 2d;
+        things.RefreshGaze(kegEye, Vector3.Normalize(new Vector3(0.5f, 0.35f, -2.8f) - kegEye));
+        Lot kegLot2 = kegHolds.Lots[0];
+        Check.Equal(null, things.Uses.Begin(things.PlayerActor, "keg:mercer", "take", new Portion(kegLot2, 1UL)), "began noisy keg take with door open");
+        for (int s = 27; s <= 35; s++) things.Update(MakeStep(s, 0.1d));
+        Check.Equal(1, PackCount(ItemCatalog.Oil), "bystander facing away still heard noisy keg through open door and prevented transfer");
+        Check.That(DeedsOf(BystanderHolder).Any(l => l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
+            "bystander recorded 'tried to steal' via Barriers.Heard");
+
+        // 6. Unseen taking + genuine returns ("put" into owner's stall AND "give" to keeper via TownTakesBackPart + IsOf)
+        //    vs non-return into a neutral placed chest!
+        things.MoveWitness(bystanderId, new Vector3(40f, 0f, 44f), 0f);
+        things.RefreshGaze(eye, Vector3.Normalize(new Vector3(0.5f, 0.5f, -1.3f) - eye));
+        clockSec += 2d;
+        Check.Equal(null, things.Uses.Begin(things.PlayerActor, "stall:mercer", "take", new Portion(stallHolds.Lots[0], 2UL)), "began unseen stall take");
+        for (int s = 36; s <= 44; s++) things.Update(MakeStep(s, 0.1d));
+        Check.Equal(packRationsBefore + 2, PackCount(ItemCatalog.Ration), "unseen take moved 2 rations into pack");
+        Check.That(trade.StolenPackSlotCount() > 0, "unseen stolen rations carry owner mark in pack");
+
+        // Bring keeper back in sight so keeper witnesses the returns!
+        things.MoveWitness(keeperId, new Vector3(0.5f, 0f, -2.5f), facingYawRadians: MathF.PI);
+
+        // First put 1 stolen ration into a NEUTRAL chest -> NOT a return (zero "returned" deed)!
+        blockEntities.Place(BlockEntityKind.Container, new VoxelAddress(2, 0, -1), 0);
+        things.SyncBuiltStructures(new BuildPieceSet(), blockEntities);
+        string neutralChestId = WorldThingsModule.PlacedContainerId(new VoxelAddress(2, 0, -1));
+        Lot packStolenRation = things.PlayerPackHolds!.Lots.First(l => l.Item == ItemCatalog.Ration.DefinitionId && things.Ownership.NotTheirs(things.PlayerActor, l) > 0);
+        things.RefreshGaze(new Vector3(2.5f, 1.62f, 0.5f), Vector3.Normalize(new Vector3(2.5f, 0.3f, -0.5f) - new Vector3(2.5f, 1.62f, 0.5f)));
+        Check.Equal(null, things.Uses.Begin(things.PlayerActor, neutralChestId, "put", new Portion(packStolenRation, 1UL)), "put 1 stolen ration into neutral chest");
+        Check.That(!DeedsOf(KeeperHolder).Any(l => l.Account.What.Contains("returned", StringComparison.Ordinal)),
+            "putting stolen goods into a neutral chest NEVER records 'returned'");
+
+        // Now put remaining stolen ration back into MERCER's stall -> genuine return records "returned" & restores Neutral!
+        clockSec += 2d;
+        things.RefreshGaze(eye, Vector3.Normalize(new Vector3(0.5f, 0.5f, -1.3f) - eye));
+        Lot packStolenRation2 = things.PlayerPackHolds.Lots.First(l => l.Item == ItemCatalog.Ration.DefinitionId && things.Ownership.NotTheirs(things.PlayerActor, l) > 0);
+        Check.Equal(null, things.Uses.Begin(things.PlayerActor, "stall:mercer", "put", new Portion(packStolenRation2, 1UL)), "returned stolen ration into owner's stall");
+        Check.That(DeedsOf(KeeperHolder).Any(l => l.Account.What.Contains("returned", StringComparison.Ordinal)),
+            "putting stolen ration back into owner's stall records 'returned' deed");
+        Check.Equal(Attitude.Neutral, noticing.Uniforms.TakenFor(KeeperHolder, WanderingNoticingIds.PlayerId, clockSec).Attitude,
+            "genuine return into owner's stall restores Attitude.Neutral");
+
+        // Now take unattended LooseGoods unseen and return it directly to the keeper via "give" (TownTakesBackPart using IsOf)!
+        things.MoveWitness(keeperId, new Vector3(40f, 0f, 40f), 0f);
+        things.RefreshGaze(new Vector3(3.5f, 1.62f, 0.1f), Vector3.Normalize(new Vector3(3.5f, 0.15f, -1.3f) - new Vector3(3.5f, 1.62f, 0.1f)));
+        Check.Equal(null, things.TryUseThing("loose:bench-ration", "take", out _), "unseen take of unattended LooseGoods succeeds");
+        Check.That(!things.Things.TryGet("loose:bench-ration", out Usable _), "emptied LooseGoods removed from world");
+
+        // Sync keeper dynamic thing with KeeperActorId + OwnerGroup -> offers "give" ("Give back what is theirs")!
+        things.MoveWitness(keeperId, new Vector3(0.5f, 0f, -2.5f), facingYawRadians: MathF.PI);
+        things.SyncDynamicThings(
+        [
+            new DynamicWorldThing(
+                Id: "keeper:provisioner:1",
+                Action: "talk",
+                Label: "Talk to Caleb Mercer",
+                Detail: "Mercer's Provisioner",
+                LocalPosition: new Vector3(0.5f, 0.9f, -1.5f),
+                ReachMetres: 3.8f,
+                HalfExtents: new Vector3(0.55f, 0.95f, 0.55f),
+                Run: () => "Welcome!",
+                OwnerGroup: ShopGroup,
+                KeeperActorId: keeperId),
+        ]);
+        things.RefreshGaze(eye, Vector3.Normalize(new Vector3(0.5f, 0.9f, -1.5f) - eye));
+        Check.That(things.Pointing.Offered.Any(u => u.Verb.Name == WanderingTaking.GiveBackVerb.Name && !u.Minded),
+            "keeper offers unminded 'give' ('Give back what is theirs') when player carries shop's marked goods");
+        clockSec += 2d;
+        int returnedBeforeGive = DeedsOf(KeeperHolder).Count(l => l.Account.What.Contains("returned", StringComparison.Ordinal));
+        Refusal? giveRefusal = things.TryUseThing("keeper:provisioner:1", WanderingTaking.GiveBackVerb.Name, out string giveOut);
+        Check.Equal(null, giveRefusal, $"giving marked goods back to keeper succeeds ({giveOut})");
+        Check.That(DeedsOf(KeeperHolder).Count(l => l.Account.What.Contains("returned", StringComparison.Ordinal)) > returnedBeforeGive,
+            "giving marked goods back to keeper via TownTakesBackPart + IsOf records 'returned' in Knowledge");
+
+        // Verify keeper's own IsOf grants Leave.InTrust on Mercer's stall (not minded for the keeper!).
+        Check.That(things.Things.TryGet("stall:mercer", out Usable stallUsable), "stall usable present");
+        List<Use> keeperOffers = [];
+        things.Uses.Of(keeperId, in stallUsable, keeperOffers, Portion.Everything);
+        Check.That(keeperOffers.Any(u => u.Verb.Name == "take" && !u.Minded),
+            "keeper taking from own shop stall via IsOf is Leave.InTrust (not Minded)");
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 18. #13273: CheckCarriedOff boundary + save/reload zero-duplicate deduplication + PutDown reset,
+//     TellOn to absent keeper (Knowledge.Hears), unified Radial minded hold-to-confirm, and public/paid-inn unminded props.
+Check.Section("CheckCarriedOff save/reload dedup, TellOn, Radial minded hold-to-confirm, and public/paid-inn props (#13273)", () =>
+{
+    string dir = TempFolder("taking-carryoff-tellon-radial");
+    try
+    {
+        double clockSec = 500d;
+        const string TownKey = "town:Port Lee";
+        const string ShopGroup = "town:Port Lee/provisioner";
+        string InnBedGroup = WanderingTradeModule.InnBedGroupFor(TownKey);
+        const string WitnessHolder = "person:witness-tamsin";
+        const string AbsentKeeperHolder = "person:keeper-bram";
+        ActorOrigin witnessOrigin = ActorOrigin.Seeded(TownKey, "resident:tamsin");
+        ActorOrigin absentKeeperOrigin = ActorOrigin.Seeded(TownKey, "keeper:bram");
+        ActorId savedPlayerId = default;
+
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, session);
+            SetBoxVoxels(host.Engine, session, -16, 16, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            holdings.StartOver();
+            using WanderingTradeModule trade = new(host.Engine, store, identity, holdings, () => 12d);
+            trade.Start();
+
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WanderingNoticingModule noticing = new(
+                barriers: barriers,
+                clockSeconds: () => clockSec,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame.ToLocal,
+                localToWorld: frame.ToWorld,
+                frame: frame,
+                engine: host.Engine,
+                store: store,
+                saveIdentity: identity);
+            noticing.Start();
+
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+            savedPlayerId = things.PlayerActor;
+            trade.BindWorldPlayer(things.PlayerActor);
+            things.BindWitnessing(noticing, () => clockSec);
+            things.Start();
+
+            // Register watching witness outdoors & absent keeper indoors (cannot see/hear, yet known for TellOn).
+            ActorId witnessId = things.RegisterWitness(witnessOrigin, WitnessHolder, "Tamsin Reed", TownKey, new Vector3(0f, 0f, -9f), facingYawRadians: MathF.PI); // faces +Z
+            ActorId absentKeeperId = things.RegisterWitness(absentKeeperOrigin, AbsentKeeperHolder, "Bram Hollis", ShopGroup, new Vector3(0f, 0f, -2f), facingYawRadians: MathF.PI, canSeeAndHear: false);
+
+            // 1. Unified Radial (Radial.OfUses + Search.TakeOptions + CommandRing):
+            //    Owned stall has Minded "Steal" branch requiring hold-to-confirm (early release refuses, full hold begins take)!
+            things.SpawnOwnedStall("stall:radial", 0d, 0d, -1.5d, ShopGroup, [new SavedWorldItem(ItemCatalog.Bandage.Code, 3)]);
+            Vector3 stallEye = new(0f, 1.62f, 0f);
+            things.RefreshGaze(stallEye, Vector3.Normalize(new Vector3(0f, 0.5f, -1.5f) - stallEye));
+            // Hold E to open CommandRing on stall:radial.
+            things.StepUseKey(true, 0.05f, stallEye, Vector3.Normalize(new Vector3(0f, 0.5f, -1.5f) - stallEye));
+            things.StepUseKey(true, 0.45f, stallEye, Vector3.Normalize(new Vector3(0f, 0.5f, -1.5f) - stallEye));
+            things.StepUseKey(false, 0.05f, stallEye, Vector3.Normalize(new Vector3(0f, 0.5f, -1.5f) - stallEye));
+            Check.That(things.CommandRing.IsOpen, "CommandRing opened on owned MarketStall");
+            IReadOnlyList<ShownLine?> topLines = things.CommandRing.Shown();
+            int takeBranchSlot = -1;
+            for (int i = 0; i < topLines.Count; i++)
+            {
+                if (topLines[i] is ShownLine sl && sl.Opens && string.Equals(sl.Words, "Steal", StringComparison.Ordinal))
+                    takeBranchSlot = i;
+            }
+            Check.That(takeBranchSlot >= 0, "owned MarketStall exposes a 'Steal' take branch on unified radial");
+            // Open Steal sub-ring -> open Bandage amount sub-ring -> amount slices ("1", "All (3)") are Minded;
+            // StartConfirm + early EndConfirm refuses without executing!
+            Check.Equal(null, things.CommandRing.StartConfirm(takeBranchSlot), "opened Steal sub-ring");
+            IReadOnlyList<ShownLine?> subLines = things.CommandRing.Shown();
+            int itemSubSlot = -1;
+            int mindedLeafSlot = -1;
+            for (int i = 0; i < subLines.Count; i++)
+            {
+                if (subLines[i] is not ShownLine sl) continue;
+                if (!sl.Opens && sl.Minded) mindedLeafSlot = i;
+                else if (sl.Opens && itemSubSlot < 0) itemSubSlot = i;
+            }
+            if (mindedLeafSlot < 0 && itemSubSlot >= 0)
+            {
+                Check.Equal(null, things.CommandRing.StartConfirm(itemSubSlot), "opened item amount sub-ring under Steal");
+                IReadOnlyList<ShownLine?> amountLines = things.CommandRing.Shown();
+                for (int i = 0; i < amountLines.Count; i++)
+                {
+                    if (amountLines[i] is ShownLine sl && !sl.Opens && sl.Minded)
+                    {
+                        mindedLeafSlot = i;
+                        break;
+                    }
+                }
+            }
+            Check.That(mindedLeafSlot >= 0, "owned stall slice in Steal radial sub-ring is Minded");
+            Check.Equal(null, things.CommandRing.StartConfirm(mindedLeafSlot), "StartConfirm enters minded hold without firing immediately");
+            Check.That(things.CommandRing.IsConfirming, "CommandRing is waiting for minded hold-to-confirm");
+            Refusal? earlyRefusal = things.CommandRing.EndConfirm();
+            Check.That(earlyRefusal is not null && things.Uses.TryGetUnderway(things.PlayerActor, out _) == false,
+                $"releasing minded radial slice early refuses cleanly without starting take ({earlyRefusal?.Why})");
+            things.CloseUseList();
+
+            // 2. Public/free town props (well, public board, paid inn bed) remain unminded with zero witnesses!
+            things.SyncDynamicThings(
+            [
+                new DynamicWorldThing("well:port-lee", "use", "Draw water", "Town well", new Vector3(3f, 0.7f, -1.5f), 3.8f, new Vector3(0.5f, 0.7f, 0.5f), () => "Drew cool water.", OwnerGroup: ShopGroup),
+                new DynamicWorldThing("board:port-lee", "inspect", "Read notice board", "Public board", new Vector3(5f, 1.2f, -1.5f), 3.8f, new Vector3(0.6f, 0.8f, 0.3f), () => "Town notices.", OwnerGroup: WanderingTradeModule.PublicOwnerGroup),
+                new DynamicWorldThing("bed:inn-1", "sleep", "Sleep in inn bed", "The Gull's Rest", new Vector3(7f, 0.6f, -1.5f), 3.8f, new Vector3(0.7f, 0.5f, 1.0f), () => "Slept soundly.", OwnerGroup: InnBedGroup, CustomVerb: new Verb("sleep", "Sleeps.")),
+            ]);
+            things.RefreshGaze(new Vector3(3f, 1.62f, 0f), Vector3.Normalize(new Vector3(3f, 0.7f, -1.5f) - new Vector3(3f, 1.62f, 0f)));
+            Check.That(things.Pointing.Offered.Count == 1 && !things.Pointing.Offered[0].Minded, "town well is unminded");
+            things.RefreshGaze(new Vector3(5f, 1.62f, 0f), Vector3.Normalize(new Vector3(5f, 1.2f, -1.5f) - new Vector3(5f, 1.62f, 0f)));
+            Check.That(things.Pointing.Offered.Count == 1 && !things.Pointing.Offered[0].Minded, "public notice board is unminded");
+            things.RefreshGaze(new Vector3(7f, 1.62f, 0f), Vector3.Normalize(new Vector3(7f, 0.6f, -1.5f) - new Vector3(7f, 1.62f, 0f)));
+            Check.That(things.Pointing.Offered.Count == 1 && things.Pointing.Offered[0].Minded, "unpaid inn bed is Minded");
+            trade.RecordPaidInnAccess(TownKey, things.PlayerActor);
+            things.RefreshGaze(new Vector3(7f, 1.62f, 0f), Vector3.Normalize(new Vector3(7f, 0.6f, -1.5f) - new Vector3(7f, 1.62f, 0f)));
+            Check.That(things.Pointing.Offered.Count == 1 && !things.Pointing.Offered[0].Minded, "paid inn bed becomes unminded");
+
+            // 3. CheckCarriedOff: lifting & moving owned SupplyCrate within 3.5 m is non-theft (0 deeds);
+            //    carrying past 3.5 m in sight of Tamsin fires "Put that back!" and records "carried off" ONCE!
+            List<string> carryCallouts = [];
+            things.OnWitnessCallout += (_, _, _, line) => carryCallouts.Add(line);
+            things.SpawnLooseObject("crate:shop-carry", WorldContainerKind.SupplyCrate, 0d, 0d, -1.5d, ownerGroup: ShopGroup);
+            Vector3 crateEye = new(0f, 1.62f, 0f);
+            things.RefreshGaze(crateEye, Vector3.Normalize(new Vector3(0f, 0.3f, -1.5f) - crateEye));
+            things.UseThing("crate:shop-carry", Carryable.LiftVerb.Name);
+            Check.Equal("crate:shop-carry", things.CarriedByPlayer, "lifted owned SupplyCrate cleanly (non-theft)");
+
+            // Walk 2.0 m (inside 3.5 m boundary) -> ZERO carry-off deeds!
+            things.RefreshGaze(new Vector3(0f, 1.62f, -2.0f), -Vector3.UnitZ);
+            for (int i = 1; i <= 6; i++) things.Update(MakeStep(i, 0.05d));
+            string matter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+            List<Learned> witnessNow = [];
+            noticing.Knowledge.OfMatter(WitnessHolder, matter, clockSec, witnessNow);
+            Check.Equal(0, witnessNow.Count(l => Uniforms.IsDeed(l.Account)), "carrying owned crate within 3.5 m records zero carry-off deeds");
+
+            // Walk to z = -6.0 (past 3.5 m boundary, in sight of Tamsin at z = -9 facing +Z) -> fires ONCE!
+            things.RefreshGaze(new Vector3(0f, 1.62f, -6.0f), -Vector3.UnitZ);
+            for (int i = 7; i <= 16; i++) things.Update(MakeStep(i, 0.05d));
+            witnessNow.Clear();
+            noticing.Knowledge.OfMatter(WitnessHolder, matter, clockSec, witnessNow);
+            int carryDeedsFirst = witnessNow.Count(l => Uniforms.IsDeed(l.Account) && l.Account.What.Contains("carried off", StringComparison.Ordinal));
+            Check.Equal(1, carryDeedsFirst, "carrying owned crate past 3.5 m records exactly 1 'carried off' deed");
+            Check.That(carryCallouts.Any(c => c.Contains("Tamsin Reed", StringComparison.Ordinal) && c.Contains("Put that back", StringComparison.Ordinal)),
+                $"carry-off emitted witness callout ({string.Join(" | ", carryCallouts)})");
+            Check.That(things.Taking!.ReadCarriedOff().Count == 1, "TakingWitnesses tracks 1 CarriedOff deduplication key");
+
+            // 4. Absent keeper Bram knows NOTHING yet; TellOn(Tamsin -> Bram) transfers the deed via Knowledge.Hears!
+            List<Learned> keeperBeforeTell = [];
+            noticing.Knowledge.OfMatter(AbsentKeeperHolder, matter, clockSec, keeperBeforeTell);
+            Check.Equal(0, keeperBeforeTell.Count(l => Uniforms.IsDeed(l.Account)), "absent keeper knows nothing before being told");
+            Check.That(things.TellOn(witnessId, absentKeeperId), "TellOn transfers witnessed carry-off deed to absent keeper");
+            List<Learned> keeperAfterTell = [];
+            noticing.Knowledge.OfMatter(AbsentKeeperHolder, matter, clockSec, keeperAfterTell);
+            Check.That(keeperAfterTell.Any(l => l.How == How.Told && l.From == WitnessHolder && l.Account.What.Contains("carried off", StringComparison.Ordinal)),
+                "absent keeper learned 'carried off' via Knowledge.Hears (How.Told, From = witness)");
+
+            // Save WorldThings (including CarriedOff) + WorldCarrying + WorldNoticing while STILL holding crate past 3.5 m!
+            Check.That(noticing.SaveNow(), "saved WorldNoticing");
+            Check.That(things.SaveNow(), "saved WorldThings + WorldCarrying with CarriedOff key");
+        }
+
+        // Reload in fresh session: stepping while STILL holding crate past 3.5 m produces ZERO duplicate carry-off deeds;
+        // putting it down resets deduplication so a brand-new carry-off later fires cleanly!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession session2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host2.Engine, session2);
+            SetBoxVoxels(host2.Engine, session2, -16, 16, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            using WanderingTradeModule trade2 = new(host2.Engine, store2, identity, holdings2, () => 12d);
+            trade2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => session2, () => session2, host2.Engine.Audio);
+            using WanderingNoticingModule noticing2 = new(
+                barriers: barriers2,
+                clockSeconds: () => clockSec,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame2.ToLocal,
+                localToWorld: frame2.ToWorld,
+                frame: frame2,
+                engine: host2.Engine,
+                store: store2,
+                saveIdentity: identity);
+            noticing2.Start();
+
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+            things2.BindActors(null, null, savedPlayerId);
+            trade2.BindWorldPlayer(things2.PlayerActor);
+            things2.BindWitnessing(noticing2, () => clockSec);
+            things2.Start();
+
+            things2.RegisterWitness(witnessOrigin, WitnessHolder, "Tamsin Reed", TownKey, new Vector3(0f, 0f, -9f), facingYawRadians: MathF.PI);
+            Check.Equal("crate:shop-carry", things2.CarriedByPlayer, "reloaded session still holds crate:shop-carry");
+            Check.Equal(1, things2.Taking!.ReadCarriedOff().Count, "reloaded TakingWitnesses restored CarriedOff deduplication key");
+
+            // Continue walking further past 3.5 m -> MUST produce ZERO duplicate carry-off deeds!
+            clockSec += 5d;
+            things2.RefreshGaze(new Vector3(0f, 1.62f, -6.5f), -Vector3.UnitZ);
+            for (int i = 1; i <= 10; i++) things2.Update(MakeStep(i, 0.05d));
+            string matter2 = noticing2.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+            List<Learned> reloadedWitnessDeeds = [];
+            noticing2.Knowledge.OfMatter(WitnessHolder, matter2, clockSec, reloadedWitnessDeeds);
+            Check.Equal(1, reloadedWitnessDeeds.Count(l => Uniforms.IsDeed(l.Account) && l.Account.What.Contains("carried off", StringComparison.Ordinal)),
+                "reload produces ZERO duplicate 'carried off' deeds while still carrying");
+
+            List<Learned> reloadedKeeperDeeds = [];
+            noticing2.Knowledge.OfMatter(AbsentKeeperHolder, matter2, clockSec, reloadedKeeperDeeds);
+            Check.That(reloadedKeeperDeeds.Any(l => l.How == How.Told && l.Account.What.Contains("carried off", StringComparison.Ordinal)),
+                "absent keeper's told deed survived save/reload in Noticing.Knowledge");
+
+            // PutDown resets CarriedOff deduplication marker!
+            Check.That(things2.ReleaseCarried().Succeeded, "released carried crate after reload");
+            for (int i = 11; i <= 20; i++) things2.Update(MakeStep(i, 0.05d));
+            Check.Equal(0, things2.Taking.ReadCarriedOff().Count, "releasing/putting down crate clears CarriedOff deduplication marker");
         }
     }
     finally { Directory.Delete(dir, true); }

@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace CraftSurvive.Game.Modules.Things;
 
-/// <summary>What kind of world container or loose physical object a persisted record represents (#13108, #13267).</summary>
+/// <summary>What kind of world container or loose physical object a persisted record represents (#13108, #13267, #13273).</summary>
 internal enum WorldContainerKind : byte
 {
     PoiCache = 0,
@@ -14,6 +14,8 @@ internal enum WorldContainerKind : byte
     Keg = 6,
     HeavyCrate = 7,
     SmallParcel = 8,
+    MarketStall = 9,
+    LooseGoods = 10,
 }
 
 /// <summary>One item stack persisted inside a world cache, chest, or ground drop bag.</summary>
@@ -49,7 +51,8 @@ internal readonly record struct SavedContainerThing(
 internal sealed record WorldThingsSnapshot(
     long NextBagSequence,
     IReadOnlyList<SavedDoorState> Doors,
-    IReadOnlyList<SavedContainerThing> Containers)
+    IReadOnlyList<SavedContainerThing> Containers,
+    IReadOnlyList<string>? CarriedOff = null)
 {
-    internal static readonly WorldThingsSnapshot Empty = new(1L, [], []);
+    internal static readonly WorldThingsSnapshot Empty = new(1L, [], [], []);
 }
