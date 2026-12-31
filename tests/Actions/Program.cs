@@ -48,6 +48,9 @@ Lazy<Stage> stage = new(() => new Stage());
     ("pack-discard-and-move-safety", () => PackSafetyRuns.DiscardAndMoveItemIdentity(stage.Value)),
     ("quest-noticing-reload-and-scoped-moves", () => QuestAndNoticingRuns.ProductBindKnowledgeAndScopedItemMoved()),
     ("carrying-gaze-hands-radial-and-reload", () => CarryingRuns.ProductCarryingGazeHandsRadialAndReload()),
+    ("carrying-ready-weapon-and-typed-lift-refusals", () => CarryingRuns.ReadyWeaponAndTypedLiftRefusals()),
+    ("carrying-separate-space-save-reload", () => CarryingRuns.SeparateSpaceSaveAndReloadBeforeReturning()),
+    ("carrying-dungeon-place-and-throw-hit", () => CarryingRuns.DungeonCarryPlaceAndThrowHit()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

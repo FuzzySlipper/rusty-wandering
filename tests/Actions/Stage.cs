@@ -152,7 +152,7 @@ internal sealed class ProductHarness : IDisposable
     private readonly UiSpy uiSpy;
     private readonly IEngineContext proxyEngine;
 
-    internal ProductHarness(string? persistenceFolder = null, bool enterClimbHall = true)
+    internal ProductHarness(string? persistenceFolder = null, bool enterClimbHall = true, int worldMetres = WorldMetres)
     {
         ownsFolder = persistenceFolder is null;
         folder = persistenceFolder ?? Directory.CreateTempSubdirectory("actions-product-").FullName;
@@ -164,14 +164,14 @@ internal sealed class ProductHarness : IDisposable
         uiSpy = new UiSpy(host.Engine);
         proxyEngine = ProductEngineProxy.Create(host.Engine, uiSpy);
 
-        // Pre-seed a tiny 256 m non-continental world if absent so CraftSurviveProduct starts synchronously and fast.
+        // Pre-seed a tiny non-continental world if absent so CraftSurviveProduct starts synchronously and fast.
         host.Call(engine =>
         {
             using ProductStore seedStore = new(engine);
             ProductSaveSlot<WorldMapSave> worldSlot = new(engine, seedStore, SaveManifest.WorldMap, new WorldMapCodec());
             if (worldSlot.Restore().Outcome != SaveRestoreOutcome.Restored)
             {
-                WorldMap map = WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, WorldMetres));
+                WorldMap map = WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, worldMetres));
                 worldSlot.Save(new WorldMapSave(1, map));
             }
         });

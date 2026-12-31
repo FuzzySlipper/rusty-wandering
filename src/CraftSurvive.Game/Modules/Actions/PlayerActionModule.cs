@@ -130,6 +130,10 @@ internal sealed class PlayerActionModule : IDisposable
     internal void BindWorldThings(WorldThingsModule things) =>
         worldThings = things ?? throw new ArgumentNullException(nameof(things));
 
+    internal long Applied => applied;
+
+    internal long Refused => refused;
+
     /// <summary>Monotonic revision incremented whenever explicit hotbar bindings or hotbar selection change (#13110).</summary>
     internal long HotbarRevision => hotbarRevision;
 
@@ -447,7 +451,9 @@ internal sealed class PlayerActionModule : IDisposable
         },
         UseFaced = _ => player.UseFacedNow(),
         Climb = () => player.RequestClimb(),
-        ReadyWeapon = () => combat?.ToggleWeaponReady(),
+        ReadyWeapon = () => _ = combat?.ToggleWeaponReady(),
+        WouldRefuseReadyWeapon = () => combat?.WouldRefuseToggleWeaponReady(),
+        WouldRefuseDrawWeapon = () => combat?.WouldRefuseDrawRight(),
         ReloadFirearm = () => combat?.ToggleReloadFromAction(),
         FirearmMelee = () => combat?.BeginFirearmMelee(),
         ToggleFirearmAttachment = () => combat?.ToggleFirearmAttachmentFromAction(),
@@ -565,13 +571,24 @@ internal sealed class PlayerActionModule : IDisposable
             : worldThings.Carrying.WouldRefuseAct(worldThings.CurrentCarryHand(), CarryAction.Throw),
         LiftLoose = targetId =>
         {
-            if (worldThings is null) return "refused: Nothing to lift.";
+            if (worldThings is null)
+            {
+                const string reason = "Nothing to lift.";
+                return (new RustyWorlds.Playing.Refusal(RustyWorlds.Playing.RefusalKind.AgainstTheRules, reason), reason);
+            }
             if (!string.IsNullOrWhiteSpace(targetId))
-                return worldThings.UseThing(targetId, Carryable.LiftVerb.Name);
+            {
+                RustyWorlds.Playing.Refusal? byIdRefusal = worldThings.TryUseThing(targetId, Carryable.LiftVerb.Name, out string byIdOutcome);
+                return (byIdRefusal, byIdOutcome);
+            }
             worldThings.RefreshGaze(player.LocalGaze.Eyes, player.LocalGaze.Forward);
             if (worldThings.Pointing.At is RustyWorlds.Handling.Usable pointed)
-                return worldThings.UseThing(pointed.Id, Carryable.LiftVerb.Name);
-            return "refused: Nothing within reach to lift.";
+            {
+                RustyWorlds.Playing.Refusal? pointedRefusal = worldThings.TryUseThing(pointed.Id, Carryable.LiftVerb.Name, out string pointedOutcome);
+                return (pointedRefusal, pointedOutcome);
+            }
+            const string nothingInReach = "Nothing within reach to lift.";
+            return (new RustyWorlds.Playing.Refusal(RustyWorlds.Playing.RefusalKind.TooFar, nothingInReach), nothingInReach);
         },
     }, PackUses.PlayTime);
 
@@ -1914,7 +1931,12 @@ internal sealed class PlayerActionModule : IDisposable
         {
             if (gear.Slot == EquipmentSlot.MainHand && combat is not null && !combat.WeaponReady)
             {
-                combat.ToggleWeaponReady();
+                if (!combat.ToggleWeaponReady())
+                {
+                    string why = combat.WouldRefuseDrawRight(gear.WeaponId) ?? WanderingActions.RightHandCarryingRefusal;
+                    Refuse($"use: {why}");
+                    return $"refused: {why}";
+                }
             }
             Accept($"use: readied {item.Name}");
             return $"readied {item.Name}";

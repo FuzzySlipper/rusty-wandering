@@ -186,8 +186,35 @@ internal sealed class CombatModule : IProductModule
     /// <summary>Whether the player's shared Rusty Worlds <see cref="RustyWorlds.Actors.Guard"/> is actively raised (#13109).</summary>
     internal bool IsGuarding => fighting.IsGuarding;
 
-    /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308, #13194).</summary>
-    internal void ToggleWeaponReady()
+    /// <summary>Returns the hands occupied by drawing <paramref name="weaponId"/> (defaulting to the currently equipped weapon).</summary>
+    private RustyWorlds.Actors.Hands RequiredDrawHands(string? weaponId = null)
+    {
+        string id = string.IsNullOrWhiteSpace(weaponId) ? fighting.Equipped.Id : weaponId;
+        string? heldId = WeaponCatalog.ToHeldRightId(id);
+        if (string.IsNullOrEmpty(heldId))
+            return RustyWorlds.Actors.Hands.None;
+        HeldItemSpec spec = WeaponCatalog.HeldSpecFor(heldId, armory.StockAttachedFor(heldId));
+        return spec.Occupies != RustyWorlds.Actors.Hands.None
+            ? spec.Occupies
+            : RustyWorlds.Actors.Hands.Right;
+    }
+
+    /// <summary>Returns a refusal reason when carried loose objects occupy any hand needed to draw <paramref name="weaponId"/>, or null when free (#13267).</summary>
+    internal string? WouldRefuseDrawRight(string? weaponId = null)
+    {
+        RustyWorlds.Actors.Hands carried = CarriedOccupiedHands?.Invoke() ?? RustyWorlds.Actors.Hands.None;
+        if (carried == RustyWorlds.Actors.Hands.None)
+            return null;
+        RustyWorlds.Actors.Hands needed = RequiredDrawHands(weaponId);
+        return (carried & needed) != 0 ? Actions.WanderingActions.RightHandCarryingRefusal : null;
+    }
+
+    /// <summary>Returns a refusal reason when <see cref="ToggleWeaponReady"/> would draw into carried hands; stowing is always allowed (#13267).</summary>
+    internal string? WouldRefuseToggleWeaponReady() =>
+        WeaponReady ? null : WouldRefuseDrawRight();
+
+    /// <summary>Toggles between ready and put-away weapon stances (<c>KeyV</c>, #11308, #13194, #13267).</summary>
+    internal bool ToggleWeaponReady()
     {
         bool nextReady = !WeaponReady;
         if (!nextReady)
@@ -198,18 +225,23 @@ internal sealed class CombatModule : IProductModule
             if (fighting.StowRight() || armory.IsReloading)
                 armory.PauseReloadFromInterruption();
             heldView.SetAimingDownSights(false);
+            SetNotice("Weapon put away");
+            return true;
         }
-        else
+        if (WouldRefuseDrawRight() is string refusal)
         {
-            fighting.DrawRight();
+            SetNotice(refusal);
+            return false;
         }
-        SetNotice(nextReady ? $"Readied {fighting.Equipped.Name}" : "Weapon put away");
+        fighting.DrawRight();
+        SetNotice($"Readied {fighting.Equipped.Name}");
+        return true;
     }
 
-    /// <summary>Draws a stowed right hand without toggling off when already drawn (used before buffered strike/melee presses, #13194).</summary>
+    /// <summary>Draws a stowed right hand without toggling off when already drawn (used before buffered strike/melee presses, #13194, #13267).</summary>
     internal void DrawRightIfStowed()
     {
-        if (CarriedOccupiedHands is { } carried && (carried() & RustyWorlds.Actors.Hands.Right) != 0)
+        if (WouldRefuseDrawRight() is not null)
             return;
         if (fighting.IsRightStowed)
             fighting.DrawRight();
@@ -221,7 +253,14 @@ internal sealed class CombatModule : IProductModule
         if (!WeaponCatalog.IsFirearm(fighting.Equipped.Id))
             return "not a firearm";
         if (fighting.IsRightStowed)
+        {
+            if (WouldRefuseDrawRight() is string refusal)
+            {
+                SetNotice(refusal);
+                return refusal;
+            }
             fighting.DrawRight();
+        }
         (bool nowReloading, string message) = armory.ToggleReload(fighting.Equipped.Id);
         if (nowReloading)
         {
@@ -244,14 +283,21 @@ internal sealed class CombatModule : IProductModule
             return WeaponCatalog.IsFirearm(fighting.Equipped.Id) ? "busy" : "not a firearm";
         if (fighting.Busy || IsHandBusy?.Invoke() == true || player.Vitals.IsDown)
             return "busy";
-        if (fighting.IsRightStowed)
-            fighting.DrawRight();
-
         (FirearmMeleeKind kind, WeaponDefinition profile) = FirearmSpecs.MeleeProfileFor(
             weaponId,
             armory.BayonetFixedFor(weaponId),
             armory.StockAttachedFor(weaponId));
-        if (!fighting.CanActRight(WeaponCatalog.ActionHandsFor(profile.Id, armory.StockAttachedFor(weaponId))))
+        RustyWorlds.Actors.Hands carried = CarriedOccupiedHands?.Invoke() ?? RustyWorlds.Actors.Hands.None;
+        RustyWorlds.Actors.Hands neededHands = WeaponCatalog.ActionHandsFor(profile.Id, armory.StockAttachedFor(weaponId));
+        if ((carried & neededHands) != 0)
+            return "busy";
+        if (fighting.IsRightStowed)
+        {
+            if (WouldRefuseDrawRight() is not null)
+                return "busy";
+            fighting.DrawRight();
+        }
+        if (!fighting.CanActRight(neededHands))
             return "busy";
         armory.PauseReload();
 
@@ -410,7 +456,9 @@ internal sealed class CombatModule : IProductModule
             return false;
         if (interruptedWork || (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, picked.Id, StringComparison.OrdinalIgnoreCase)))
             armory.PauseReloadFromInterruption();
-        if (fighting.IsRightStowed && !string.Equals(picked.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+        if (WouldRefuseDrawRight(picked.Id) is not null)
+            fighting.StowRight();
+        else if (fighting.IsRightStowed && !string.Equals(picked.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
             fighting.DrawRight();
         heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
         SyncAttachmentsForActiveWeapon();
@@ -424,7 +472,7 @@ internal sealed class CombatModule : IProductModule
         if (fighting.Busy || IsHandBusy?.Invoke() == true)
             return false;
         RustyWorlds.Actors.Hands carried = CarriedOccupiedHands?.Invoke() ?? RustyWorlds.Actors.Hands.None;
-        if ((carried & RustyWorlds.Actors.Hands.Right) != 0)
+        if ((carried & RustyWorlds.Actors.Hands.Right) != 0 || WouldRefuseDrawRight() is not null)
             return false;
         if (fighting.IsRightStowed)
             fighting.DrawRight();
@@ -442,7 +490,7 @@ internal sealed class CombatModule : IProductModule
     {
         if (!HasPickaxeInHand || fighting.Busy || IsHandBusy?.Invoke() == true)
             return false;
-        if (((CarriedOccupiedHands?.Invoke() ?? RustyWorlds.Actors.Hands.None) & RustyWorlds.Actors.Hands.Right) != 0)
+        if (WouldRefuseDrawRight(WeaponCatalog.PickaxeId) is not null)
             return false;
         if (fighting.IsRightStowed)
             fighting.DrawRight();
@@ -505,7 +553,9 @@ internal sealed class CombatModule : IProductModule
         {
             if (interruptedWork || (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, targetId, StringComparison.OrdinalIgnoreCase)))
                 armory.PauseReloadFromInterruption();
-            if (!string.Equals(targetId, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase) && fighting.IsRightStowed)
+            if (WouldRefuseDrawRight(targetId) is not null)
+                fighting.StowRight();
+            else if (!string.Equals(targetId, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase) && fighting.IsRightStowed)
                 fighting.DrawRight();
             heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
             SyncAttachmentsForActiveWeapon();
@@ -602,7 +652,7 @@ internal sealed class CombatModule : IProductModule
         bool requestedFirearm = WeaponCatalog.IsFirearm(fighting.Equipped.Id);
         bool wantsAds = requestedFirearm && (aimHeld || adsCommandOverride) && !armory.IsReloading;
         bool wantsGuard = !requestedFirearm && aimHeld && !player.Vitals.IsDown && IsHandBusy?.Invoke() != true;
-        if ((wantsAds || wantsGuard) && fighting.IsRightStowed)
+        if ((wantsAds || wantsGuard) && fighting.IsRightStowed && WouldRefuseDrawRight() is null)
             fighting.DrawRight();
         isAimingDownSights = wantsAds && WeaponReady && WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id);
         heldView.SetAimingDownSights(wantsAds && WeaponReady);
@@ -903,7 +953,7 @@ internal sealed class CombatModule : IProductModule
 
         if (room is null)
         {
-            EquipWeaponImmediate(equippedMainHandWeaponId);
+            EquipRestoredMainHandRespectingCarry(equippedMainHandWeaponId);
             fighting.EquipOffHandImmediate(equippedOffHandItemId);
             return;
         }
@@ -922,9 +972,23 @@ internal sealed class CombatModule : IProductModule
         }
         else
         {
-            EquipWeaponImmediate(equippedMainHandWeaponId);
+            EquipRestoredMainHandRespectingCarry(equippedMainHandWeaponId);
             fighting.EquipOffHandImmediate(equippedOffHandItemId);
         }
+    }
+
+    private void EquipRestoredMainHandRespectingCarry(string weaponId)
+    {
+        bool blockedByCarry = WouldRefuseDrawRight(weaponId) is not null;
+        if (blockedByCarry
+            && fighting.IsRightStowed
+            && string.Equals(fighting.Equipped.Id, weaponId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        EquipWeaponImmediate(weaponId);
+        if (blockedByCarry)
+            fighting.StowRight();
     }
 
     internal string SelectWeaponFromCommand(string idOrNext)
@@ -934,7 +998,9 @@ internal sealed class CombatModule : IProductModule
             WeaponDefinition next = fighting.CycleWeapon();
             if (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, next.Id, StringComparison.OrdinalIgnoreCase))
                 armory.PauseReloadFromInterruption();
-            if (fighting.IsRightStowed && !string.Equals(next.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+            if (WouldRefuseDrawRight(next.Id) is not null)
+                fighting.StowRight();
+            else if (fighting.IsRightStowed && !string.Equals(next.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
                 fighting.DrawRight();
             heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
             SyncAttachmentsForActiveWeapon();
@@ -945,7 +1011,9 @@ internal sealed class CombatModule : IProductModule
             return $"unknown weapon '{idOrNext}'; available: {string.Join(", ", WeaponCatalog.All.Select(w => w.Id))}";
         if (interruptedWork || (armory.IsReloading && !string.Equals(armory.ReloadingWeaponId, fighting.Equipped.Id, StringComparison.OrdinalIgnoreCase)))
             armory.PauseReloadFromInterruption();
-        if (fighting.IsRightStowed && !string.Equals(fighting.Equipped.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+        if (WouldRefuseDrawRight(fighting.Equipped.Id) is not null)
+            fighting.StowRight();
+        else if (fighting.IsRightStowed && !string.Equals(fighting.Equipped.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
             fighting.DrawRight();
         heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
         SyncAttachmentsForActiveWeapon();
@@ -1036,6 +1104,11 @@ internal sealed class CombatModule : IProductModule
         }
         else
         {
+            if (WouldRefuseDrawRight() is string refusal)
+            {
+                SetNotice(refusal);
+                return $"refused: {refusal} {Readout()}";
+            }
             fighting.DrawRight();
         }
         SetNotice(next ? $"Readied {fighting.Equipped.Name}" : "Weapon put away");
@@ -1053,7 +1126,7 @@ internal sealed class CombatModule : IProductModule
             _ => !adsCommandOverride,
         };
         adsCommandOverride = next;
-        if (next && fighting.IsRightStowed)
+        if (next && fighting.IsRightStowed && WouldRefuseDrawRight() is null)
             fighting.DrawRight();
         isAimingDownSights = next && WeaponReady && WeaponCatalog.IsFirearm(fighting.ShownWeapon.Id);
         heldView.SetAimingDownSights(next);
@@ -1273,7 +1346,9 @@ internal sealed class CombatModule : IProductModule
                 WeaponDefinition next = fighting.CycleWeapon();
                 if (armory.IsReloading)
                     armory.PauseReloadFromInterruption();
-                if (fighting.IsRightStowed && !string.Equals(next.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
+                if (WouldRefuseDrawRight(next.Id) is not null)
+                    fighting.StowRight();
+                else if (fighting.IsRightStowed && !string.Equals(next.Id, WeaponCatalog.FistsId, StringComparison.OrdinalIgnoreCase))
                     fighting.DrawRight();
                 heldView.OnWeaponChanged(fighting.ShownWeapon.Id);
                 SyncAttachmentsForActiveWeapon();

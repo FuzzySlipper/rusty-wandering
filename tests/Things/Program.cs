@@ -1951,6 +1951,157 @@ Check.Section("Thrown loose object impacts protect townspeople via Harm.Hurt and
     finally { Directory.Delete(dir, true); }
 });
 
+// 16. #13267 Round-2: Lazy separate-place rebinding relocates held objects to 'dungeon:<name>' for actor hits,
+//     and saving while inside a separate space persists held containers at the overworld continuation spot.
+Check.Section("Lazy dungeon place rebind and separate-space save at continuation spot (#13267)", () =>
+{
+    string dir = TempFolder("carrying-dungeon-rebind-sep-save");
+    try
+    {
+        const string dungeonPlace = "dungeon:karst-rebind";
+        const string shopOwner = "town:Port Lee/provisioner";
+        const string followedName = "Dungeon ledger";
+        Spot continuationSpot = new(WorldThingsModule.PlaceName, new Vector3(12f, 0f, -8f), 0.25f);
+        bool inSeparate = false;
+        string separatePlace = WorldThingsModule.SeparatePlaceName;
+        ActorId savedPlayerId = default;
+
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession overworld = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            SpatialSession separate = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, overworld);
+            VoxelMaterialRules.Apply(host.Engine, separate);
+            SetBoxVoxels(host.Engine, overworld, -16, 20, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, separate, -12, 12, -1, -1, -12, 12, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            holdings.StartOver();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => inSeparate ? separate : overworld, () => overworld, host.Engine.Audio);
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => inSeparate);
+
+            using EntityStore actorStore = new();
+            actorStore.Register(EngineComponentTypes.Transform);
+            TestHarmRig harmRig = new(actorStore);
+            ActorOrigin playerOrigin = ActorOrigin.Seeded("overworld", "player");
+            harmRig.Ledger.KnowHerd("crawler@dungeon#0", 2);
+            ActorOrigin dungeonFoeOrigin = ActorOrigin.Born("crawler@dungeon#0", 1);
+            harmRig.Roster.Belong("overworld", [new(playerOrigin, new Spot("overworld", Vector3.Zero))]);
+            harmRig.Roster.Belong(dungeonPlace, [new(dungeonFoeOrigin, new Spot(dungeonPlace, new Vector3(0f, 0f, -2.2f)))]);
+            harmRig.Roster.Step(0d);
+            ActorId playerId = harmRig.Ledger.Know(playerOrigin);
+            savedPlayerId = playerId;
+            ActorId foeId = harmRig.Ledger.Know(dungeonFoeOrigin);
+
+            things.BindActors(harmRig.Roster, harmRig.Harm, playerId);
+            things.BindSeparatePlaceName(() => separatePlace);
+            things.BindContinuationSpot(() => continuationSpot);
+            things.Start();
+
+            // 1. Lift an overworld Keg and enter separate space while separatePlace is still fallback "separate".
+            things.SpawnLooseObject("keg:lazy-place", WorldContainerKind.Keg, 0d, 0d, -1.2d);
+            Vector3 eye = new(0f, 1.35f, 0f);
+            things.RefreshGaze(eye, Vector3.Normalize(new Vector3(0f, 0.35f, -1.2f) - eye));
+            things.UseThing("keg:lazy-place", Carryable.LiftVerb.Name);
+            Check.Equal("keg:lazy-place", things.CarriedByPlayer, "lifted overworld Keg before separate transition");
+
+            inSeparate = true;
+            Check.Equal(1, things.CarryAcrossToCurrentSpace(Vector3.Zero, new Gaze(eye, -Vector3.UnitZ)),
+                "transferred Keg into separate space while place was still fallback");
+            Check.That(things.Carrying.TryGetPose("keg:lazy-place", out CarryPose fallbackPose)
+                && fallbackPose.Spot.Place == WorldThingsModule.SeparatePlaceName,
+                "initial transfer used fallback 'separate' before dungeon place published");
+
+            // Publish concrete dungeon place lazily -> next Update/EnsureSessionBound relocates the held Keg cleanly!
+            separatePlace = dungeonPlace;
+            things.RefreshGaze(eye, -Vector3.UnitZ);
+            for (int i = 1; i <= 4; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(things.Carrying.TryGetPose("keg:lazy-place", out CarryPose reboundPose)
+                && reboundPose.Spot.Place == dungeonPlace,
+                $"EnsureSessionBound relocated held Keg to '{dungeonPlace}' (got '{reboundPose.Spot.Place}')");
+
+            List<CarryImpact> sepImpacts = [];
+            things.OnCarryImpact += sepImpacts.Add;
+            Check.That(things.ThrowCarried().Succeeded, "threw relocated Keg toward dungeon creature");
+            for (int i = 5; i <= 35; i++) things.Update(MakeStep(i, 0.05d));
+            Check.That(sepImpacts.Any(imp => imp.Id == "keg:lazy-place" && imp.HitActor == foeId),
+                $"relocated Keg hit dungeon actor in '{dungeonPlace}' (impacts={sepImpacts.Count})");
+            Check.That(harmRig.Hurts.Any(h => h.Who == foeId),
+                "dungeon actor impact flowed into Harm.Hurt");
+
+            // 2. Now return to overworld, lift an owned SupplyCrate with a followed item, re-enter separate space,
+            //    leave an unheld ephemeral crate in separate space, and save WITHOUT returning!
+            inSeparate = false;
+            things.ClearSeparateSpaceThings();
+            things.SpawnLooseObject(
+                "crate:sep-cont",
+                WorldContainerKind.SupplyCrate,
+                continuationSpot.Feet.X, 0d, continuationSpot.Feet.Z - 1.3d,
+                initialItems: [new SavedWorldItem(ItemCatalog.Bandage.Code, 2)],
+                ownerGroup: shopOwner);
+            Check.That(holdings.AddFollowedItem(ItemCatalog.MapCase, followedName, new Cause("issued", holdings.Provenance.PlayerActor)),
+                "added followed Dungeon ledger");
+            int slot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == followedName).Slot;
+            Check.Equal(1, things.TransferToContainer("crate:sep-cont", slot, ItemCatalog.MapCase, 1).Moved,
+                "stowed followed Dungeon ledger inside crate:sep-cont");
+
+            Vector3 owEye = continuationSpot.Feet + new Vector3(0f, 1.62f, 0f);
+            things.RefreshGaze(owEye, Vector3.Normalize(new Vector3(continuationSpot.Feet.X, 0.35f, continuationSpot.Feet.Z - 1.3f) - owEye));
+            things.UseThing("crate:sep-cont", Carryable.LiftVerb.Name);
+            Check.Equal("crate:sep-cont", things.CarriedByPlayer, "lifted owned crate:sep-cont in overworld");
+
+            inSeparate = true;
+            Check.Equal(1, things.CarryAcrossToCurrentSpace(Vector3.Zero, new Gaze(eye, -Vector3.UnitZ)),
+                "brought crate:sep-cont into separate space");
+            things.SpawnLooseObject("crate:unheld-sep", WorldContainerKind.SupplyCrate, 3d, 0d, -3d, ephemeral: true);
+
+            holdings.SaveIfUnsaved();
+            Check.That(things.SaveNow(), "SaveNow while inside separate space succeeds");
+        }
+
+        // Reload in overworld: single held crate at continuationSpot with contents + owner + followed history intact!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession overworld2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host2.Engine, overworld2);
+            SetBoxVoxels(host2.Engine, overworld2, -16, 20, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => overworld2, () => overworld2, host2.Engine.Audio);
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+            things2.BindActors(null, null, savedPlayerId);
+            things2.Start();
+
+            Check.Equal("crate:sep-cont", things2.CarriedByPlayer, "held crate restored on reload after separate-space save");
+            Check.Equal(1, things2.Carrying.Read().Objects.Count(o => o.Id == "crate:sep-cont"),
+                "reloaded overworld has exactly one entry for crate:sep-cont");
+            Check.That(!things2.Carrying.Contains("crate:unheld-sep", inSeparate: false)
+                && !things2.TryGetContainerInfo("crate:unheld-sep", out _),
+                "unheld separate-space crate was not persisted");
+            Check.That(things2.Carrying.TryGetPose("crate:sep-cont", out CarryPose restoredPose)
+                && restoredPose.Spot.Place == WorldThingsModule.PlaceName
+                && Vector3.Distance(restoredPose.Spot.Feet, continuationSpot.Feet) < 0.25f,
+                $"restored held crate starts at continuation spot (got {restoredPose.Spot.Place} {restoredPose.Spot.Feet})");
+            Check.That(things2.Ownership.Of("crate:sep-cont") is Owner restoredOwner && !restoredOwner.IsNobody && restoredOwner.Group == shopOwner,
+                "restored crate keeps Belongs owner");
+            Check.That(things2.TryGetContainerInfo("crate:sep-cont", out WorldThingsModule.WorldContainerInfo info2)
+                && info2.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 2)
+                && info2.Items.Any(i => i.Item == ItemCatalog.MapCase && i.Count == 1),
+                "restored crate keeps Bandages + MapCase");
+            Check.That(things2.SnapshotFollowedContainerItems("crate:sep-cont").Any(f => f.Name == followedName)
+                && holdings2.Histories.Of(followedName) is { IsOver: false },
+                "restored crate keeps live followed Dungeon ledger history");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
 return Check.Finish("Things");
 
 sealed class TestHarmRig : IActorMaker<object, object>, IRosterRules, IHarmRules

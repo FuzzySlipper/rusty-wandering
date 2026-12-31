@@ -2375,6 +2375,25 @@ internal sealed partial class PlayerController : IDisposable
         PlayerWorldPosition.FromWorld(x, feetY + (PlayerBody.Height(stance) / 2f) + PlayerConstants.SpawnClearance, z);
 
     /// <summary>
+    /// Authoritative overworld feet spot where the current session resumes on reload:
+    /// the player's current overworld spot when outside, or <see cref="SeparateSpace.Return"/> when inside a separate space (#13267).
+    /// </summary>
+    internal Spot ContinuationOverworldSpot
+    {
+        get
+        {
+            PlayerWorldPosition at = away?.Return ?? playerGlobal;
+            double feetY = away is null
+                ? WorldFeetPosition.Y
+                : at.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f);
+            return new Spot(
+                PlayerRecovery.OverworldPlace,
+                new Vector3((float)at.WorldX, (float)feetY, (float)at.WorldZ),
+                (float)camera.Look.YawRadians);
+        }
+    }
+
+    /// <summary>
     /// What a session leaves for the next. A player in a separate space is saved where they left the
     /// open world, so a session that ends inside a dungeon continues at its entrance.
     /// </summary>

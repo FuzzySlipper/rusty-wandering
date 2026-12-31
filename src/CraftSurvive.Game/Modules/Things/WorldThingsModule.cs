@@ -201,6 +201,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Func<CarryHand>? playerCarryHandProvider;
     private Func<ulong>? collisionRevisionProvider;
     private Func<string>? separatePlaceNameProvider;
+    private Func<Spot>? continuationSpotProvider;
+    private Spot? lastOverworldSpot;
     private Action<CarryImpact>? onCarryImpact;
     private Action<ActorId, string, Spot, Spot>? onCarriedMoved;
 
@@ -453,6 +455,13 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     /// <summary>Binds separate-space place-name provider (matches <c>GameActors.PlaceOf</c> in dungeons/debug rooms) (#13267).</summary>
     internal void BindSeparatePlaceName(Func<string>? provider) => separatePlaceNameProvider = provider;
+
+    /// <summary>Binds the overworld continuation spot used when persisting held objects while inside a separate space (#13267).</summary>
+    internal void BindContinuationSpot(Func<Spot>? provider)
+    {
+        continuationSpotProvider = provider;
+        carrying?.BindContinuationSpot(ResolveContinuationOverworldSpot);
+    }
 
     /// <summary>True while the interactive multi-offer hold-Use or carry radial (<see cref="CommandsPage"/>) is open (#13195, #13243, #13267).</summary>
     internal bool IsUseMenuOpen =>
@@ -763,7 +772,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         else if (CarryableCatalog.IsCarryable(source.Kind))
             carrying?.RefreshSpec(source.Id);
 
-        if (!source.Ephemeral)
+        if (!source.Ephemeral || carrying?.IsHeldBy(source.Id, playerActor) == true)
         {
             dirty = true;
             holdings.SaveIfUnsaved();
@@ -833,7 +842,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (CarryableCatalog.IsCarryable(target.Kind))
             carrying?.RefreshSpec(target.Id);
 
-        if (!target.Ephemeral)
+        if (!target.Ephemeral || carrying?.IsHeldBy(target.Id, playerActor) == true)
         {
             dirty = true;
             holdings.SaveIfUnsaved();
@@ -938,6 +947,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <summary>Removes unheld transient ground bags/loose objects inside a dungeon or debug room when that space closes (#13108, #13247, #13267).</summary>
     internal void ClearSeparateSpaceThings()
     {
+        if (disposed) return;
         List<TrackedContainer> ephemeral =
         [
             .. containersById.Values.Where(c => c.Ephemeral && carrying?.IsHeld(c.Id) != true),
@@ -1365,7 +1375,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         unaimedFallback = null;
         bool separate = inSeparateSpace();
-        string activePlace = separate ? SeparatePlaceName : PlaceName;
+        string activePlace = separate ? ActiveSeparatePlaceName() : PlaceName;
         RustyWorlds.Handling.Things targetRegistry = separate ? separateThings : things;
         HashSet<string> activeIds = new(StringComparer.Ordinal);
         for (int i = 0; i < live.Count; i++)
@@ -1572,6 +1582,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         lastLookForward = lookDir;
         lastPlayerFeetLocal = eyeLocal - (Vector3.UnitY * PlayerEyeToFeetMetres);
         lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
+        if (!inSeparateSpace())
+            lastOverworldSpot = new Spot(PlaceName, frame.ToWorld(lastPlayerFeetLocal), lastPlayerYaw);
         roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
 
         actedInStep = false;
@@ -1718,6 +1730,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         lastLookForward = lookDir;
         lastPlayerFeetLocal = eyeLocal - (Vector3.UnitY * PlayerEyeToFeetMetres);
         lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
+        if (!inSeparateSpace())
+            lastOverworldSpot = new Spot(PlaceName, frame.ToWorld(lastPlayerFeetLocal), lastPlayerYaw);
         roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
         Gaze gaze = new(eyeLocal, lookDir);
         pointing!.Look(in gaze);
@@ -1949,29 +1963,39 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         return "Actions";
     }
 
-    /// <summary>Executes a specific thing + verb directly (for debug commands and automated tests).</summary>
-    internal string UseThing(string thingId, string? verbName = null)
+    /// <summary>Executes a specific thing + verb directly, returning any <see cref="Refusal"/> alongside a human-readable outcome.</summary>
+    internal Refusal? TryUseThing(string thingId, string? verbName, out string outcome)
     {
         EnsureSessionBound();
         if (!ActiveThings.TryGet(thingId, out Usable usable))
-            return $"refused: unknown thing '{thingId}'";
+        {
+            outcome = $"unknown thing '{thingId}'";
+            return new Refusal(RefusalKind.AgainstTheRules, outcome);
+        }
 
         if (string.Equals(verbName, TakeVerb.Name, StringComparison.OrdinalIgnoreCase)
             && containersById.TryGetValue(thingId, out TrackedContainer? directContainer)
             && directContainer.Holds is not null)
         {
             if (directContainer.ShutReason is string shutReason)
-                return shutReason;
-            PartialTransferOutcome outcome = TakeWhatFits(directContainer, ContainerDisplayName(directContainer.Kind).ToLowerInvariant());
+            {
+                outcome = shutReason;
+                return new Refusal(RefusalKind.AgainstTheRules, shutReason);
+            }
+            PartialTransferOutcome transfer = TakeWhatFits(directContainer, ContainerDisplayName(directContainer.Kind).ToLowerInvariant());
             SyncSavedDoorStates();
             RefreshPrompt();
-            return outcome.Summary;
+            outcome = transfer.Summary;
+            return null;
         }
 
         List<Use> available = [];
         uses!.Of(playerActor, in usable, available);
         if (available.Count == 0)
-            return $"refused: nothing to do with '{thingId}'";
+        {
+            outcome = $"nothing to do with '{thingId}'";
+            return new Refusal(RefusalKind.AgainstTheRules, outcome);
+        }
 
         string verb = string.IsNullOrEmpty(verbName) ? available[0].Verb.Name : verbName;
         lastOutcome = null;
@@ -1979,8 +2003,23 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         SyncSavedDoorStates();
         RefreshPrompt();
         if (refusal is not null)
-            return refusal.Why;
-        return lastOutcome ?? $"{verb} {thingId}";
+        {
+            outcome = refusal.Why;
+            return refusal;
+        }
+        outcome = lastOutcome ?? $"{verb} {thingId}";
+        return null;
+    }
+
+    /// <summary>Executes a specific thing + verb directly (for debug commands and automated tests).</summary>
+    internal string UseThing(string thingId, string? verbName = null)
+    {
+        EnsureSessionBound();
+        bool exists = ActiveThings.TryGet(thingId, out Usable _);
+        Refusal? refusal = TryUseThing(thingId, verbName, out string outcome);
+        if (refusal is not null && (!exists || outcome.StartsWith("nothing to do with", StringComparison.Ordinal)))
+            return $"refused: {outcome}";
+        return outcome;
     }
 
     /// <summary>Builds <see cref="AppearanceFact"/>s for all active swinging door leaves, caches, chests, and ground drop bags.</summary>
@@ -2059,10 +2098,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         SyncSavedDoorStates();
         SyncCarryableContainers();
-        WorldThingsSnapshot snapshot = BuildSnapshot();
+        Spot? continuationSpot = inSeparateSpace() ? ResolveContinuationOverworldSpot() : null;
+        WorldThingsSnapshot snapshot = BuildSnapshot(continuationSpot);
         bool ok = slot.Save(snapshot);
         if (carrying is not null)
-            ok &= carrying.SaveNow();
+            ok &= carrying.SaveNow(continuationSpot);
         if (ok) dirty = false;
         return ok;
     }
@@ -2071,17 +2111,35 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal bool SaveIfUnsaved() => (!dirty && (carrying is null || !carrying.Unsaved)) || SaveNow();
 
     /// <summary>Current persisted snapshot for inspection or testing.</summary>
-    internal WorldThingsSnapshot BuildSnapshot()
+    internal WorldThingsSnapshot BuildSnapshot() =>
+        BuildSnapshot(inSeparateSpace() ? ResolveContinuationOverworldSpot() : null);
+
+    private WorldThingsSnapshot BuildSnapshot(Spot? continuationSpot)
     {
         SyncSavedDoorStates();
         List<SavedDoorState> doors = [.. savedDoorOpen.Select(kv => new SavedDoorState(kv.Key, kv.Value)).OrderBy(d => d.Id, StringComparer.Ordinal)];
         List<SavedContainerThing> containers = [];
         foreach (TrackedContainer entry in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
         {
-            if (entry.Ephemeral) continue;
+            bool heldInSeparate = entry.Ephemeral && carrying?.IsHeldBy(entry.Id, playerActor) == true;
+            if (entry.Ephemeral && !heldInSeparate) continue;
             List<SavedWorldItem> items = SnapshotItems(entry);
             if (entry.Kind == WorldContainerKind.GroundBag && items.Count == 0) continue;
-            containers.Add(new SavedContainerThing(entry.Id, entry.Kind, entry.WorldX, entry.WorldY, entry.WorldZ, entry.YawRadians, entry.Opened, items, entry.PendingSettle, entry.OwnerGroup));
+            double wx = heldInSeparate && continuationSpot is Spot cont ? cont.Feet.X : entry.WorldX;
+            double wy = heldInSeparate && continuationSpot is Spot contY ? contY.Feet.Y : entry.WorldY;
+            double wz = heldInSeparate && continuationSpot is Spot contZ ? contZ.Feet.Z : entry.WorldZ;
+            float yaw = heldInSeparate && continuationSpot is Spot contYaw ? contYaw.Yaw : entry.YawRadians;
+            containers.Add(new SavedContainerThing(
+                entry.Id,
+                entry.Kind,
+                wx,
+                wy,
+                wz,
+                yaw,
+                entry.Opened,
+                items,
+                heldInSeparate ? false : entry.PendingSettle,
+                entry.OwnerGroup));
         }
 
         return new WorldThingsSnapshot(nextBagSequence, doors, containers);
@@ -2198,7 +2256,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 else if (CarryableCatalog.IsCarryable(container.Kind))
                     carrying?.RefreshSpec(container.Id);
 
-                if (!container.Ephemeral)
+                if (!container.Ephemeral || carrying?.IsHeldBy(container.Id, playerActor) == true)
                 {
                     dirty = true;
                     holdings.SaveIfUnsaved();
@@ -2278,9 +2336,28 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
         EnsureCarrying();
         if (separateNow)
+        {
             carrying!.BindSeparate(live, separateThings);
+            if (!string.Equals(targetPlace, SeparatePlaceName, StringComparison.Ordinal))
+                RelocateSeparatePlace(targetPlace);
+        }
         if (!ReferenceEquals(live, boundBarriers) || !ReferenceEquals(active, boundThings))
             RebindSession(live, active);
+    }
+
+    private void RelocateSeparatePlace(string targetPlace)
+    {
+        carrying?.RebindSeparatePlace(targetPlace);
+        foreach (TrackedContainer entry in containersById.Values)
+        {
+            if (!entry.Ephemeral || string.Equals(entry.Place, targetPlace, StringComparison.Ordinal))
+                continue;
+            entry.Place = targetPlace;
+            Spot updatedSpot = new(targetPlace, new Vector3((float)entry.WorldX, (float)entry.WorldY, (float)entry.WorldZ), entry.YawRadians);
+            separateThings.Move(entry.Id, in updatedSpot);
+            if (entry.Holds is not null)
+                holdings.Provenance.MoveContainer(entry.Id, updatedSpot);
+        }
     }
 
     private WanderingCarrying EnsureCarrying()
@@ -2301,6 +2378,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             saveSlot: carrySlot);
         if (boundHeldHands is not null && boundHeldSpecOf is not null)
             carrying.BindHeldHands(boundHeldHands, boundHeldSpecOf, boundPlayerDoingOf, boundHandBusy);
+        carrying.BindContinuationSpot(ResolveContinuationOverworldSpot);
         carrying.OnImpactRecorded += impact => onCarryImpact?.Invoke(impact);
         carrying.OnCarriedMoved += (who, id, from, now) => onCarriedMoved?.Invoke(who, id, from, now);
         carrying.OnLostCarryNotice += (who, _, _, message) =>
@@ -2868,7 +2946,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         else if (CarryableCatalog.IsCarryable(source.Kind))
             carrying?.RefreshSpec(source.Id);
 
-        if (!source.Ephemeral)
+        if (!source.Ephemeral || carrying?.IsHeldBy(source.Id, playerActor) == true)
         {
             dirty = true;
             // Persist pack and world container together so stopping mid-transfer can neither dupe nor lose items (#12510, #13108).
@@ -3243,6 +3321,18 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
         }
         return SeparatePlaceName;
+    }
+
+    private Spot ResolveContinuationOverworldSpot()
+    {
+        if (continuationSpotProvider is not null)
+        {
+            Spot resolved = continuationSpotProvider();
+            return new Spot(PlaceName, resolved.Feet, resolved.Yaw);
+        }
+        if (lastOverworldSpot is Spot remembered)
+            return new Spot(PlaceName, remembered.Feet, remembered.Yaw);
+        return new Spot(PlaceName, frame.ToWorld(lastPlayerFeetLocal), lastPlayerYaw);
     }
 
     private void SyncCarryableContainers()

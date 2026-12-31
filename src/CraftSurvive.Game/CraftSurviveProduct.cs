@@ -538,6 +538,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 ^ ((ulong)pieces.Set.Revision * 0x94D0_49BB_1331_11EBUL)
                 ^ worldBarriers.Revision));
         worldThings.BindSeparatePlaceName(() => actors.PlayerSpace is { } sp ? actors.PlaceOf(sp) : WorldThingsModule.SeparatePlaceName);
+        worldThings.BindContinuationSpot(() => player.ContinuationOverworldSpot);
         worldThings.OnCarryImpact += OnWorldCarryImpact;
         combat.CarriedOccupiedHands = () => worldThings.PlayerOccupiedCarryHands;
         actions.BindWorldThings(worldThings);
@@ -2315,6 +2316,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             frame.Committed -= OnWorldThingsOriginCommitted;
             player.OnInputCleared -= OnPlayerInputClearedForThings;
             player.SpaceChanged -= OnPlayerSpaceChangedForThings;
+            player.DebugRoomClosing -= OnSeparateSpaceClosing;
+            dungeons.SpaceClosing -= OnSeparateSpaceClosing;
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
             if (!store.DiagnosticSavesSuppressed && (!OnTitle || (autosave?.IsDue ?? false) || holdings.Unsaved))
                 autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);

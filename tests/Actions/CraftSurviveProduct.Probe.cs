@@ -38,6 +38,8 @@ public sealed partial class CraftSurviveProduct
 
     internal Modules.Wildlife.WildlifeModule ProbeWildlife => wildlife;
 
+    internal Modules.Dungeons.DungeonModule ProbeDungeons => dungeons;
+
     internal GameActors ProbeActors => actors;
 
     internal WorldFrame ProbeFrame => frame;

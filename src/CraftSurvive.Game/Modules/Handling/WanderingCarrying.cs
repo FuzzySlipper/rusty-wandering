@@ -51,6 +51,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     private Func<Doing?>? playerDoingOf;
     private Func<bool>? isHandBusy;
     private Func<Spot, Ground>? groundCheck;
+    private Func<Spot>? continuationSpotProvider;
     private Func<ActorId, string, CarryAction, string?>? customActRefusal;
 
     private (long X, long Y, long Z) lastAppliedOrigin;
@@ -155,6 +156,9 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     /// <summary>Binds live terrain residency / deferred-settle ground readiness checks.</summary>
     internal void BindGroundCheck(Func<Spot, Ground>? check) => groundCheck = check;
 
+    /// <summary>Binds the overworld continuation spot used when persisting held objects while inside a separate space (#13267).</summary>
+    internal void BindContinuationSpot(Func<Spot>? provider) => continuationSpotProvider = provider;
+
     /// <summary>
     /// Binds live <see cref="Roster"/> and <see cref="Harm"/> (typically <c>GameActors</c>) so thrown/falling
     /// actor hits route through <see cref="Harm.Hurt(ActorId, in Blow)"/> and respect protected townspeople.
@@ -254,6 +258,11 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     /// <summary>Whether <paramref name="id"/> is currently held by any carrier in either space.</summary>
     internal bool IsHeld(string id) =>
         overworld.IsHeld(id) || (separate is not null && separate.IsHeld(id));
+
+    /// <summary>Whether <paramref name="id"/> is currently held specifically by <paramref name="carrier"/> in either space.</summary>
+    internal bool IsHeldBy(string id, ActorId carrier) =>
+        (overworld.TryGetPose(id, out CarryPose owPose) && owPose.Phase == CarryPhase.Held && owPose.Carrier == carrier)
+        || (separate is not null && separate.TryGetPose(id, out CarryPose sepPose) && sepPose.Phase == CarryPhase.Held && sepPose.Carrier == carrier);
 
     /// <summary>Whether <paramref name="id"/> is currently tracked in the active space (or either space).</summary>
     internal bool Contains(string id, bool inSeparate) =>
@@ -355,7 +364,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     {
         EnsureOriginSynced();
         CarryResult res = Active.Lift(id, in hand);
-        if (res.Succeeded && ReferenceEquals(Active, overworld)) dirty = true;
+        if (res.Succeeded && (ReferenceEquals(Active, overworld) || hand.Carrier == playerActor)) dirty = true;
         return res;
     }
 
@@ -364,7 +373,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     {
         EnsureOriginSynced();
         CarryResult res = Active.PutDown(in hand, id);
-        if (res.Succeeded && ReferenceEquals(Active, overworld)) dirty = true;
+        if (res.Succeeded && (ReferenceEquals(Active, overworld) || hand.Carrier == playerActor)) dirty = true;
         return res;
     }
 
@@ -373,7 +382,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     {
         EnsureOriginSynced();
         CarryResult res = Active.Release(in hand, id);
-        if (res.Succeeded && ReferenceEquals(Active, overworld)) dirty = true;
+        if (res.Succeeded && (ReferenceEquals(Active, overworld) || hand.Carrier == playerActor)) dirty = true;
         return res;
     }
 
@@ -382,7 +391,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     {
         EnsureOriginSynced();
         CarryResult res = Active.Throw(in hand, id);
-        if (res.Succeeded && ReferenceEquals(Active, overworld)) dirty = true;
+        if (res.Succeeded && (ReferenceEquals(Active, overworld) || hand.Carrier == playerActor)) dirty = true;
         return res;
     }
 
@@ -459,6 +468,44 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
         return movedIds;
     }
 
+    /// <summary>
+    /// Relocates any separate-space carryable object whose <see cref="Spot.Place"/> still holds a stale or fallback
+    /// place (such as <see cref="WorldThingsModule.SeparatePlaceName"/>) to <paramref name="newPlace"/> once the
+    /// concrete space (e.g. <c>dungeon:&lt;name&gt;</c>) becomes available (#13267).
+    /// </summary>
+    internal int RebindSeparatePlace(string newPlace)
+    {
+        if (separate is null || string.IsNullOrWhiteSpace(newPlace)) return 0;
+        CarryState current = separate.Read();
+        int changed = 0;
+        for (int i = 0; i < current.Objects.Count; i++)
+        {
+            CarriedObjectState obj = current.Objects[i];
+            if (!string.Equals(obj.Spot.Place, newPlace, StringComparison.Ordinal)
+                || (isSeparatePlace(obj.LastSafeSpot.Place) && !string.Equals(obj.LastSafeSpot.Place, newPlace, StringComparison.Ordinal)))
+            {
+                changed++;
+            }
+        }
+        if (changed == 0) return 0;
+
+        List<CarriedObjectState> rebound = new(current.Objects.Count);
+        for (int i = 0; i < current.Objects.Count; i++)
+        {
+            CarriedObjectState obj = current.Objects[i];
+            Spot nextSpot = string.Equals(obj.Spot.Place, newPlace, StringComparison.Ordinal)
+                ? obj.Spot
+                : obj.Spot with { Place = newPlace };
+            Spot nextSafe = isSeparatePlace(obj.LastSafeSpot.Place) && !string.Equals(obj.LastSafeSpot.Place, newPlace, StringComparison.Ordinal)
+                ? obj.LastSafeSpot with { Place = newPlace }
+                : obj.LastSafeSpot;
+            rebound.Add(obj with { Spot = nextSpot, LastSafeSpot = nextSafe });
+        }
+
+        separate.Restore(new CarryState(current.NextImpactId, rebound));
+        return changed;
+    }
+
     /// <summary>Steps loose carryable physics for the active space.</summary>
     internal void Step(float seconds, in CarryHand hand, ulong collisionVersion = 0UL)
     {
@@ -492,11 +539,71 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
         overworld.MoveOrigin(localDelta);
     }
 
-    /// <summary>Reads plain-value persisted overworld <see cref="CarryState"/>.</summary>
-    internal CarryState Read()
+    /// <summary>
+    /// Reads plain-value persisted overworld <see cref="CarryState"/>. While inside a separate space, any loose
+    /// object currently held by the player is projected onto the overworld continuation spot so saving before
+    /// returning preserves it cleanly on reload (#13267).
+    /// </summary>
+    internal CarryState Read(Spot? continuationOverworldSpot = null)
     {
         EnsureOriginSynced();
-        return overworld.Read();
+        CarryState ow = overworld.Read();
+        if (!inSeparateSpace() || separate is null)
+            return ow;
+
+        CarryState sep = separate.Read();
+        ulong nextImpactId = Math.Max(ow.NextImpactId, sep.NextImpactId);
+        List<CarriedObjectState>? merged = null;
+
+        for (int i = 0; i < sep.Objects.Count; i++)
+        {
+            CarriedObjectState obj = sep.Objects[i];
+            if (obj.Phase != CarryPhase.Held || obj.Carrier != playerActor)
+                continue;
+
+            Spot targetSpot = ResolveContinuationSpot(obj, continuationOverworldSpot);
+            CarrySpec spec = SpecOf(obj.Id);
+            Quaternion rot = spec.KeepUpright
+                ? Quaternion.Identity
+                : Quaternion.CreateFromAxisAngle(Vector3.UnitY, targetSpot.Yaw);
+            Spot liftedFrom = obj.LiftedFrom is Spot lifted && !isSeparatePlace(lifted.Place)
+                ? lifted
+                : targetSpot;
+
+            CarriedObjectState projected = obj with
+            {
+                Spot = targetSpot,
+                Rotation = rot,
+                LinearVelocity = Vector3.Zero,
+                AngularVelocity = Vector3.Zero,
+                LastSafeSpot = targetSpot,
+                SupportId = null,
+                ReachedHold = false,
+                LiftedFrom = liftedFrom,
+            };
+            merged ??= [.. ow.Objects];
+            merged.RemoveAll(existing => string.Equals(existing.Id, projected.Id, StringComparison.Ordinal));
+            merged.Add(projected);
+        }
+
+        if (merged is null)
+            return nextImpactId == ow.NextImpactId ? ow : new CarryState(nextImpactId, ow.Objects);
+
+        merged.Sort(static (a, b) => string.CompareOrdinal(a.Id, b.Id));
+        return new CarryState(nextImpactId, merged);
+    }
+
+    private Spot ResolveContinuationSpot(CarriedObjectState held, Spot? explicitContinuation)
+    {
+        Spot candidate = explicitContinuation
+            ?? continuationSpotProvider?.Invoke()
+            ?? (held.LiftedFrom is Spot lifted && !isSeparatePlace(lifted.Place)
+                ? lifted
+                : new Spot(WorldThingsModule.PlaceName, Vector3.Zero));
+        string place = string.IsNullOrWhiteSpace(candidate.Place) || isSeparatePlace(candidate.Place)
+            ? WorldThingsModule.PlaceName
+            : candidate.Place;
+        return new Spot(place, candidate.Feet, candidate.Yaw);
     }
 
     /// <summary>Restores persisted overworld <see cref="CarryState"/>.</summary>
@@ -509,10 +616,10 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     }
 
     /// <summary>Saves current overworld <see cref="CarryState"/> under <see cref="SaveManifest.WorldCarrying"/>.</summary>
-    internal bool SaveNow()
+    internal bool SaveNow(Spot? continuationOverworldSpot = null)
     {
         if (saveSlot is null) return false;
-        CarryState state = Read();
+        CarryState state = Read(continuationOverworldSpot);
         bool ok = saveSlot.Save(state);
         if (ok) dirty = false;
         return ok;
@@ -626,7 +733,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     public void OnImpact(in CarryImpact impact)
     {
         recordedImpacts.Add(impact);
-        if (overworld.Contains(impact.Id)) dirty = true;
+        if (overworld.Contains(impact.Id) || (separate is not null && separate.Contains(impact.Id))) dirty = true;
         OnImpactRecorded?.Invoke(impact);
     }
 
@@ -639,7 +746,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     public void OnLostCarry(ActorId carrier, string id, CarryLostReason reason, string? message)
     {
         if (suppressingLostCarry) return;
-        if (overworld.Contains(id)) dirty = true;
+        if (overworld.Contains(id) || carrier == playerActor) dirty = true;
         OnLostCarryNotice?.Invoke(carrier, id, reason, message);
     }
 
@@ -690,6 +797,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
 
     internal static bool DefaultIsSeparatePlace(string place) =>
         string.Equals(place, WorldThingsModule.SeparatePlaceName, StringComparison.Ordinal)
+        || string.Equals(place, "apart", StringComparison.Ordinal)
         || place.StartsWith("debug-room:", StringComparison.Ordinal)
         || place.StartsWith("room:", StringComparison.Ordinal)
         || place.StartsWith("apart:", StringComparison.Ordinal)

@@ -65,6 +65,8 @@ internal sealed class WanderingActionBindings
     internal Func<string?, string?>? UseFaced { get; init; }
     internal Action? Climb { get; init; }
     internal Action? ReadyWeapon { get; init; }
+    internal Func<string?>? WouldRefuseReadyWeapon { get; init; }
+    internal Func<string?>? WouldRefuseDrawWeapon { get; init; }
     internal Func<string?>? ReloadFirearm { get; init; }
     internal Func<string?>? FirearmMelee { get; init; }
     internal Func<string?>? ToggleFirearmAttachment { get; init; }
@@ -107,7 +109,7 @@ internal sealed class WanderingActionBindings
     internal Func<string?>? WouldRefuseReleaseCarried { get; init; }
     internal Func<string?>? ThrowCarried { get; init; }
     internal Func<string?>? WouldRefuseThrowCarried { get; init; }
-    internal Func<string?, string?>? LiftLoose { get; init; }
+    internal Func<string?, (Refusal? Refusal, string Summary)>? LiftLoose { get; init; }
 }
 
 /// <summary>
@@ -259,6 +261,8 @@ internal sealed class WanderingActions : IDisposable
                     return busy;
                 if (RightHandCarrying() is Refusal carryingRefusal)
                     return carryingRefusal;
+                if (bindings.WouldRefuseDrawWeapon?.Invoke() is string drawWhy)
+                    return new Refusal(RefusalKind.AgainstTheRules, drawWhy);
                 if (bindings.IsSwingBusy?.Invoke() == true)
                     return new Refusal(RefusalKind.NotReady, StillSwingingRefusal);
                 if (bindings.IsRightHandChanging?.Invoke() == true)
@@ -281,7 +285,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                if (RightHandCarrying() is Refusal carryingRefusal)
+                if (BothHandsCarrying() is Refusal carryingRefusal)
                     return carryingRefusal;
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
@@ -306,7 +310,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                if (RightHandCarrying() is Refusal carryingRefusal)
+                if (BothHandsCarrying() is Refusal carryingRefusal)
                     return carryingRefusal;
                 if (bindings.HasPickaxeInHand?.Invoke() != true)
                     return new Refusal(RefusalKind.AgainstTheRules, NeedPickaxeRefusal);
@@ -328,7 +332,7 @@ internal sealed class WanderingActions : IDisposable
             {
                 if (PackUseBusy() is Refusal busy)
                     return busy;
-                if (RightHandCarrying() is Refusal carryingRefusal)
+                if (BothHandsCarrying() is Refusal carryingRefusal)
                     return carryingRefusal;
                 return bindings.HasPickaxeInHand?.Invoke() == true
                     ? null
@@ -572,7 +576,12 @@ internal sealed class WanderingActions : IDisposable
         catalog.Add(new WorldPlayerAction("ready-weapon", "Ready or put away your weapon", _ =>
         {
             bindings.ReadyWeapon?.Invoke();
-        }));
+        })
+        {
+            Refuses = _ => bindings.WouldRefuseReadyWeapon?.Invoke() is string why
+                ? new Refusal(RefusalKind.AgainstTheRules, why)
+                : null,
+        });
 
         catalog.Add(new WorldPlayerAction("aim-start", "Aim down sights", _ =>
         {
@@ -1280,18 +1289,23 @@ internal sealed class WanderingActions : IDisposable
         {
             if (liftTarget is not null)
             {
-                string? outcome = bindings.LiftLoose?.Invoke(liftTarget.Length > 0 ? liftTarget : null);
-                if (string.IsNullOrEmpty(outcome))
+                if (bindings.IsHeld?.Invoke() is { Length: > 0 } heldReason)
                 {
-                    summary = "Lifted.";
-                    return null;
+                    summary = heldReason;
+                    return new Refusal(RefusalKind.NotReady, heldReason);
                 }
-                if (outcome.StartsWith("refused:", StringComparison.OrdinalIgnoreCase))
+                if (bindings.LiftLoose is null)
                 {
-                    summary = outcome["refused:".Length..].Trim();
+                    summary = "Nothing to lift.";
                     return new Refusal(RefusalKind.AgainstTheRules, summary);
                 }
-                summary = outcome;
+                (Refusal? liftRefusal, string liftOutcome) = bindings.LiftLoose(liftTarget.Length > 0 ? liftTarget : null);
+                if (liftRefusal is not null)
+                {
+                    summary = !string.IsNullOrWhiteSpace(liftRefusal.Why) ? liftRefusal.Why : liftOutcome;
+                    return liftRefusal;
+                }
+                summary = !string.IsNullOrWhiteSpace(liftOutcome) ? liftOutcome : "Lifted.";
                 return null;
             }
             asked = carryAsked;
@@ -1396,6 +1410,11 @@ internal sealed class WanderingActions : IDisposable
 
     private Refusal? RightHandCarrying() =>
         bindings.CarriedHands is { } read && (read() & Hands.Right) != 0
+            ? new Refusal(RefusalKind.AgainstTheRules, RightHandCarryingRefusal)
+            : null;
+
+    private Refusal? BothHandsCarrying() =>
+        bindings.CarriedHands is { } read && read() != Hands.None
             ? new Refusal(RefusalKind.AgainstTheRules, RightHandCarryingRefusal)
             : null;
 

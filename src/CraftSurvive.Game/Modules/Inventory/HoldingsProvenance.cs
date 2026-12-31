@@ -208,11 +208,17 @@ internal sealed class HoldingsProvenance :
         }
 
         // Preserve any pre-registered contents if the caller restored InventoryStore before calling RegisterContainer.
+        // Detach Holder across Retire when an empty newly-constructed world container has pending restored followed items
+        // so Histories.PutAway -> Check never flags them Became.Lost before RestoreContainerWithFollowedNames runs (#13247, #13267).
         ContainerContents? preexisting = null;
         if (inventoryStore.TryGetInventory(container.Owner, out _))
         {
             preexisting = containers.Read(container);
+            Holder? priorHolder = container.Holder;
+            if (pendingRestoredNames.ContainsKey(id) && preexisting.Stacks.Count == 0 && preexisting.UniqueItems.Count == 0)
+                container.Holder = null;
             containers.Retire(container);
+            container.Holder = priorHolder;
         }
 
         HoldsThings holder = new(contents)
