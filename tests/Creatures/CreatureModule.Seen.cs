@@ -40,6 +40,21 @@ internal sealed partial class CreatureModule
         creature.Hunter.Member.Position = to;
     }
 
+    /// <summary>One of them is placed onto the live ground surface at <paramref name="to"/> (re-sampling standing height, #13266 R13266-2).</summary>
+    internal void ShiftOnGround(SeenCreature one, Vector2 to)
+    {
+        Creature creature = about.Single(creature => creature.Id == one.Number);
+        (creature.Position, creature.Feet, creature.Body, creature.Path) = (to, null, null, null);
+        creature.Hunter.Member.Position = to;
+    }
+
+    /// <summary>Starts a live bite windup on a creature so tests can verify whether a strike cancels or preserves it (#13266 R13266-2).</summary>
+    internal void PrimeBiteWindup(int creatureId)
+    {
+        Creature creature = about.Single(one => one.Id == creatureId);
+        HunterRules.Bite(creature.Hunter, creature.Kind.Attack, ClipSeconds(creature.Hunter, WildlifeClipRole.Bite));
+    }
+
     /// <summary>A wall runner's drops: whether it is falling onto someone now, how high it is, how many it began and how many hit.</summary>
     internal (bool Falling, float Height, long Begun, long Hit) SeenDrop(SeenCreature one)
     {

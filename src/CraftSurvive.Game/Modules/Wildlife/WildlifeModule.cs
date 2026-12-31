@@ -52,6 +52,21 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
     /// <summary>A debug herd starts this far beyond its kind's notice distance east of the player, calm.</summary>
     private const double SpawnBeyondNoticeMetres = 10;
 
+    /// <summary>Overworld near-miss herd defense reach &amp; physical path-clearance constants (#13266 R13266-2).</summary>
+    private const float DefenderReachFromPreyMetres = 10.0f;
+    private const float PreyCloseStrikeMetres = 3.5f;
+    private const float StrongDefenderScoreBonus = 4.0f;
+    internal const float MaxNearMissVerticalGapMetres = 2.0f;
+    private const float MinNearMissBodyHeightMetres = 0.5f;
+    private const float NearMissLowerBodyShare = 0.45f;
+    private const float NearMissLowerBodyMinMetres = 0.35f;
+    private const float NearMissLowerBodyMaxMetres = 1.1f;
+    private const float NearMissUpperBodyShare = 0.75f;
+    private const float NearMissUpperBodyMinMetres = 0.5f;
+    private const float NearMissUpperBodyMaxMetres = 2.0f;
+    private const float NearMissMinRayMetres = 0.05f;
+    private const float AlarmVerticalSlopeShare = 0.5f;
+
     private readonly IEngineContext engine;
     private readonly ProductContent content;
     private readonly TerrainWorld terrain;
@@ -530,54 +545,172 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
     /// <summary>The menders' seals to draw (#10961), from the creature rules that own them.</summary>
     internal Func<IReadOnlyList<Creatures.WildlifeSeal>>? Seals { get; set; }
 
+    /// <summary>Extra dynamic wall/door colliders (such as shut swinging doors from <c>WorldBarriers</c>, #13108, #13266 R13266-2).</summary>
+    internal Func<SpatialSession, ReadOnlyMemory<SpatialEntityCollider>>? ExtraWallColliders { get; set; }
+
     /// <summary>The kinds that hunt.</summary>
     internal IEnumerable<WildlifeKind> HunterKinds => Catalog.Kinds.Where(kind => kind.Pressed == PressedResponse.Hunt);
 
     /// <summary>
-    /// Overworld near-miss wildlife defense (<c>wiki/wandering-years/combat-and-delving.md</c>, #13266):
-    /// when a living overworld predator closes on an awake grazing herd, raises herd alarm so prey scatters
-    /// safely and returns an adult defender within strike range to shake the predator's <see cref="Courage"/>
-    /// and drive it off without any grazer being killed.
+    /// Whether a herd defender and predator stand within realistic vertical strike reach of each other
+    /// (overlapping body heights via <see cref="Creatures.QuarryRules.Level"/> and bounded foot-to-foot step height, #13266 R13266-2).
+    /// </summary>
+    internal static bool IsNearMissVerticallyReachable(
+        float defenderFeetY,
+        float defenderHeight,
+        float predatorFeetY,
+        float predatorHeight)
+    {
+        float safeDefenderHeight = MathF.Max(MinNearMissBodyHeightMetres, defenderHeight);
+        float safePredatorHeight = MathF.Max(MinNearMissBodyHeightMetres, predatorHeight);
+        float maxGap = MathF.Min(
+            MaxNearMissVerticalGapMetres,
+            MathF.Min(safeDefenderHeight, safePredatorHeight) + Creatures.QuarryRules.StretchMetres);
+        return MathF.Abs(defenderFeetY - predatorFeetY) <= maxGap
+            && Creatures.QuarryRules.Level(defenderFeetY, safeDefenderHeight, predatorFeetY, safePredatorHeight);
+    }
+
+    private static float MemberBodyHeight(WildlifeKind kind, WildlifeMember member)
+    {
+        double scale = member.Size * (member.Young && kind.Young is { } young ? young.Scale : 1d);
+        return MathF.Max(MinNearMissBodyHeightMetres, (float)(kind.Body.HeightMetres * scale));
+    }
+
+    private static float LowerProbeOffset(float bodyHeight) =>
+        Math.Clamp(bodyHeight * NearMissLowerBodyShare, NearMissLowerBodyMinMetres, NearMissLowerBodyMaxMetres);
+
+    private static float UpperProbeOffset(float bodyHeight) =>
+        Math.Clamp(bodyHeight * NearMissUpperBodyShare, NearMissUpperBodyMinMetres, NearMissUpperBodyMaxMetres);
+
+    private bool IsNearMissRayClear(
+        Vector3 fromWorld,
+        Vector3 toWorld,
+        ReadOnlyMemory<SpatialEntityCollider> doors)
+    {
+        Vector3 fromLocal = frame.ToLocal(fromWorld);
+        Vector3 toLocal = frame.ToLocal(toWorld);
+        Vector3 delta = toLocal - fromLocal;
+        float distance = delta.Length();
+        if (distance < NearMissMinRayMetres) return true;
+        SpatialHit hit = engine.Spatial.CastRay(new SpatialRaycastRequest(
+            walking.Session,
+            fromLocal,
+            delta / distance,
+            distance,
+            new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
+            doors,
+            ReadOnlyMemory<ulong>.Empty,
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
+        return !hit.Present;
+    }
+
+    private bool HasClearNearMissBodyPath(
+        Vector3 memberFeet,
+        float memberHeight,
+        Vector3 predatorFeet,
+        float predatorHeight,
+        ReadOnlyMemory<SpatialEntityCollider> doors,
+        Func<Vector3, bool>? isSealedOff)
+    {
+        if (isSealedOff?.Invoke(memberFeet) == true) return false;
+        Vector3 lowFrom = memberFeet + (Vector3.UnitY * LowerProbeOffset(memberHeight));
+        Vector3 lowTo = predatorFeet + (Vector3.UnitY * LowerProbeOffset(predatorHeight));
+        if (!IsNearMissRayClear(lowFrom, lowTo, doors)) return false;
+        Vector3 highFrom = memberFeet + (Vector3.UnitY * UpperProbeOffset(memberHeight));
+        Vector3 highTo = predatorFeet + (Vector3.UnitY * UpperProbeOffset(predatorHeight));
+        return IsNearMissRayClear(highFrom, highTo, doors);
+    }
+
+    /// <summary>
+    /// Overworld near-miss wildlife defense (<c>wiki/wandering-years/combat-and-delving.md</c>, #13266, R13266-2):
+    /// when a living overworld predator closes on an awake grazing herd with an unobstructed line, raises herd
+    /// alarm so prey scatters safely and returns a physically reachable adult defender (matching height and clear
+    /// unobstructed body path across terrain, solid walls, shut doors, and seals) within strike range to shake
+    /// the predator's <see cref="Courage"/> and drive it off without any grazer being killed.
     /// </summary>
     internal bool TryInterceptPredatorNearMiss(
-        Vector2 predatorPos,
+        Vector3 predatorFeet,
+        float predatorHeight,
         float alarmMetres,
         float strikeMetres,
         out Vector3 defenderFeet,
         out string defenderKindId,
-        out ActorId defenderWho)
+        out ActorId defenderWho,
+        ReadOnlyMemory<SpatialEntityCollider> extraColliders = default,
+        Func<Vector3, bool>? isSealedOff = null)
     {
         defenderFeet = default;
         defenderKindId = string.Empty;
         defenderWho = default;
         if (!started || !walking.Live || awake.Count == 0) return false;
 
-        const float DefenderReachFromPreyMetres = 10.0f;
-        const float PreyCloseStrikeMetres = 3.5f;
+        Vector2 predatorPos = new(predatorFeet.X, predatorFeet.Z);
+        float safePredatorHeight = MathF.Max(MinNearMissBodyHeightMetres, predatorHeight);
+        ReadOnlyMemory<SpatialEntityCollider> doors = ExtraWallColliders?.Invoke(walking.Session)
+            ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
+        if (doors.IsEmpty && !extraColliders.IsEmpty)
+            doors = extraColliders;
 
         WildlifeHerd? bestHerd = null;
         WildlifeMember? bestDefender = null;
+        MemberBody? bestBody = null;
         float bestScore = float.PositiveInfinity;
 
         foreach (WildlifeHerd herd in awake)
         {
             if (herd.Members.Count == 0) continue;
-            float nearestMemberDist = float.PositiveInfinity;
-            WildlifeMember? nearestAdult = null;
-            float nearestAdultDist = float.PositiveInfinity;
+
+            bool herdPerceivesPredator = false;
+            float nearestReachablePreyDist = float.PositiveInfinity;
+            List<(WildlifeMember Member, MemberBody Body, Vector3 Feet, float Height, float Dist)> candidateAdults = [];
+
             foreach (WildlifeMember member in herd.Members)
             {
-                if (member.Under) continue;
+                if (member.Under || !bodies.TryGetValue(member, out MemberBody? memberBody)) continue;
                 float d = Vector2.Distance(member.Position, predatorPos);
-                if (d < nearestMemberDist) nearestMemberDist = d;
-                if (!member.Young && d < nearestAdultDist)
+                if (d > alarmMetres) continue;
+
+                Vector3 memberFeet = new(member.Position.X, memberBody.Feet, member.Position.Y);
+                float memberHeight = MemberBodyHeight(herd.Kind, member);
+                bool verticallyReachable = IsNearMissVerticallyReachable(memberFeet.Y, memberHeight, predatorFeet.Y, safePredatorHeight);
+
+                // Alarm only when the herd member can actually perceive the predator across unobstructed space at a realistic elevation.
+                float maxAlarmVerticalGap = MathF.Max(MaxNearMissVerticalGapMetres, d * AlarmVerticalSlopeShare);
+                if (!herdPerceivesPredator
+                    && MathF.Abs(memberFeet.Y - predatorFeet.Y) <= maxAlarmVerticalGap
+                    && isSealedOff?.Invoke(memberFeet) != true
+                    && IsNearMissRayClear(
+                        memberFeet + (Vector3.UnitY * UpperProbeOffset(memberHeight)),
+                        predatorFeet + (Vector3.UnitY * UpperProbeOffset(safePredatorHeight)),
+                        doors))
                 {
-                    nearestAdultDist = d;
-                    nearestAdult = member;
+                    herdPerceivesPredator = true;
+                }
+
+                bool checkedClearPath = false;
+                bool clearBodyPath = false;
+                if (d <= PreyCloseStrikeMetres && verticallyReachable)
+                {
+                    clearBodyPath = HasClearNearMissBodyPath(memberFeet, memberHeight, predatorFeet, safePredatorHeight, doors, isSealedOff);
+                    checkedClearPath = true;
+                    if (clearBodyPath)
+                    {
+                        herdPerceivesPredator = true;
+                        if (d < nearestReachablePreyDist) nearestReachablePreyDist = d;
+                    }
+                }
+
+                if (!member.Young
+                    && member.Hold is not { Frozen: true }
+                    && d <= DefenderReachFromPreyMetres
+                    && verticallyReachable
+                    && (!checkedClearPath || clearBodyPath))
+                {
+                    candidateAdults.Add((member, memberBody, memberFeet, memberHeight, d));
                 }
             }
 
-            if (nearestMemberDist > alarmMetres) continue;
+            if (!herdPerceivesPredator) continue;
 
             // Scare the herd away from the encroaching predator so cute grazers scatter cleanly.
             Vector2 away = herd.Centre - predatorPos;
@@ -590,35 +723,39 @@ internal sealed partial class WildlifeModule : IProductModule, IExplains
                 if (member.Stage < Wariness.Warn) member.Enter(Wariness.Warn);
             }
 
-            if (nearestAdult is null || !bodies.TryGetValue(nearestAdult, out _)) continue;
-            bool inStrikeRange = nearestAdultDist <= strikeMetres
-                || (nearestMemberDist <= PreyCloseStrikeMetres && nearestAdultDist <= DefenderReachFromPreyMetres);
-            if (!inStrikeRange) continue;
-
             // Prefer standing / display-charging defenders (mammoth, ground-sloth, entelodont, etc.) over flighty grazers.
             bool strongDefender = herd.Kind.Pressed is PressedResponse.Stand or PressedResponse.DisplayCharge;
-            float score = nearestAdultDist - (strongDefender ? 4.0f : 0f);
-            if (score < bestScore)
+            foreach (var candidate in candidateAdults)
             {
+                bool inStrikeRange = candidate.Dist <= strikeMetres
+                    || (nearestReachablePreyDist <= PreyCloseStrikeMetres && candidate.Dist <= DefenderReachFromPreyMetres);
+                if (!inStrikeRange) continue;
+
+                float score = candidate.Dist - (strongDefender ? StrongDefenderScoreBonus : 0f);
+                if (score >= bestScore) continue;
+                if (!HasClearNearMissBodyPath(candidate.Feet, candidate.Height, predatorFeet, safePredatorHeight, doors, isSealedOff))
+                    continue;
+
                 bestScore = score;
                 bestHerd = herd;
-                bestDefender = nearestAdult;
+                bestDefender = candidate.Member;
+                bestBody = candidate.Body;
             }
         }
 
-        if (bestHerd is null || bestDefender is null || !bodies.TryGetValue(bestDefender, out MemberBody? body))
+        if (bestHerd is null || bestDefender is null || bestBody is null)
             return false;
 
-        // Turn the defender toward the predator as it strikes and drives it off.
+        // Turn the defender toward the predator only after physical reachability is confirmed.
         Vector2 toPredator = predatorPos - bestDefender.Position;
         if (toPredator.LengthSquared() > 1e-4f)
             bestDefender.Yaw = WildlifeRules.Yaw(toPredator);
         if (bestDefender.Hold is not ({ Frozen: true } or { Stage: not null }))
             bestDefender.Enter(Wariness.Respond);
 
-        defenderFeet = new Vector3(bestDefender.Position.X, body.Feet, bestDefender.Position.Y);
+        defenderFeet = new Vector3(bestDefender.Position.X, bestBody.Feet, bestDefender.Position.Y);
         defenderKindId = bestHerd.Kind.Id;
-        defenderWho = body.Who;
+        defenderWho = bestBody.Who;
         lastEvent = $"{bestHerd.Kind.Id} defended {bestHerd.Key} against predator";
         return true;
     }

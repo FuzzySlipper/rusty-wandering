@@ -23,6 +23,14 @@ internal sealed partial class WildlifeModule
 
     internal IReadOnlyList<SeenHerd> SeenHerds() => [.. awake.Select(herd => new SeenHerd(herd.Key, $"{herd.Activity} {herd.Alarm}", herd.Members.Count))];
 
+    /// <summary>Current facing yaw in radians of a named awake herd animal (#13266 R13266-2).</summary>
+    internal float SeenYaw(string name) =>
+        awake.SelectMany(herd => herd.Members).Single(member => member.Name == name).Yaw;
+
+    /// <summary>Sets an awake herd animal's facing yaw so barrier tests can verify it does not turn toward a blocked predator (#13266 R13266-2).</summary>
+    internal void SetYaw(string name, float yaw) =>
+        awake.SelectMany(herd => herd.Members).Single(member => member.Name == name).Yaw = yaw;
+
     /// <summary>Where the dead lie.</summary>
     internal IReadOnlyList<(string Name, string Kind)> SeenFallen() => [.. fallen.Select(body => (body.Member.Name, body.Kind.Id))];
 

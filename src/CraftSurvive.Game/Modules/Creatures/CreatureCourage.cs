@@ -82,7 +82,7 @@ internal sealed record CreatureCourageProfile(
                     FriendBonus: 6f,
                     MaxFriendBonus: 24f,
                     MaxFearPenalty: 22f,
-                    HerdDefensePenalty: 35f,
+                    HerdDefensePenalty: 60f,
                     LookEverySeconds: DefaultLookEverySeconds)
                 : new CreatureCourageProfile(
                     Values: packValues,
@@ -96,7 +96,7 @@ internal sealed record CreatureCourageProfile(
                     FriendBonus: 6f,
                     MaxFriendBonus: 20f,
                     MaxFearPenalty: 22f,
-                    HerdDefensePenalty: 40f,
+                    HerdDefensePenalty: 60f,
                     LookEverySeconds: DefaultLookEverySeconds);
         }
 
@@ -124,7 +124,7 @@ internal sealed record CreatureCourageProfile(
                 FriendBonus: 5f,
                 MaxFriendBonus: 15f,
                 MaxFearPenalty: 20f,
-                HerdDefensePenalty: towering ? 52f : 48f,
+                HerdDefensePenalty: towering ? 72f : 68f,
                 LookEverySeconds: DefaultLookEverySeconds);
         }
 
@@ -152,7 +152,7 @@ internal sealed record CreatureCourageProfile(
                 FriendBonus: broad ? 6f : 8f,
                 MaxFriendBonus: broad ? 12f : 16f,
                 MaxFearPenalty: broad ? 18f : 20f,
-                HerdDefensePenalty: 38f,
+                HerdDefensePenalty: 60f,
                 LookEverySeconds: DefaultLookEverySeconds);
         }
 
@@ -179,7 +179,7 @@ internal sealed record CreatureCourageProfile(
                 FriendBonus: 5f,
                 MaxFriendBonus: 15f,
                 MaxFearPenalty: 18f,
-                HerdDefensePenalty: 44f,
+                HerdDefensePenalty: 64f,
                 LookEverySeconds: DefaultLookEverySeconds);
         }
 
@@ -204,7 +204,7 @@ internal sealed record CreatureCourageProfile(
             FriendBonus: 5f,
             MaxFriendBonus: 15f,
             MaxFearPenalty: 20f,
-            HerdDefensePenalty: 44f,
+            HerdDefensePenalty: 64f,
             LookEverySeconds: DefaultLookEverySeconds);
     }
 }
@@ -230,11 +230,14 @@ internal sealed record PackLossEvent(
 /// </summary>
 internal sealed class CreatureFeelings : IFeelingRules, IKnowingRules, IExplains
 {
-    /// <summary>Quarry target key for general fright (e.g. blasts or herd-defense shock) affecting all threats.</summary>
+    /// <summary>Quarry target key for general fright (e.g. blasts or gunfire) affecting all threats.</summary>
     internal const string AnyThreat = "any";
 
     /// <summary>Quarry target key for fear specifically directed at the player.</summary>
     internal const string PlayerThreat = "player";
+
+    /// <summary>Target key for direct herd-defender counter-strike shock, capped separately from normal combat noise fear (#13266 R13266-1).</summary>
+    internal const string HerdDefenseThreat = "herd";
 
     private const double DefaultMemorySeconds = 600d;
 
@@ -247,15 +250,29 @@ internal sealed class CreatureFeelings : IFeelingRules, IKnowingRules, IExplains
         feelings = new Feelings(this, knowledge, static (_, _, _, _) => { });
     }
 
-    /// <summary>Total active fading fear held by <paramref name="who"/> toward <paramref name="toward"/> plus general fright at <paramref name="now"/>.</summary>
+    /// <summary>Total active fading fear held by <paramref name="who"/> toward <paramref name="toward"/> plus general fright and herd-defense shock at <paramref name="now"/>.</summary>
     internal float FearToward(string who, string toward, double now)
     {
         if (string.IsNullOrEmpty(who)) return 0f;
+        double sum = GeneralFearToward(who, toward, now) + HerdDefenseFear(who, now);
+        return (float)Math.Max(0d, sum);
+    }
+
+    /// <summary>Active general combat fear (blasts, gunfire, prior escapes) held by <paramref name="who"/> toward <paramref name="toward"/>, excluding direct herd-defense shock.</summary>
+    internal float GeneralFearToward(string who, string toward, double now)
+    {
+        if (string.IsNullOrEmpty(who)) return 0f;
         double sum = feelings.Of(who, AnyThreat, now).Fear;
-        if (!string.IsNullOrEmpty(toward) && !string.Equals(toward, AnyThreat, StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(toward)
+            && !string.Equals(toward, AnyThreat, StringComparison.Ordinal)
+            && !string.Equals(toward, HerdDefenseThreat, StringComparison.Ordinal))
             sum += feelings.Of(who, toward, now).Fear;
         return (float)Math.Max(0d, sum);
     }
+
+    /// <summary>Active fading shock held by <paramref name="who"/> from a direct overworld herd-defender counter-strike.</summary>
+    internal float HerdDefenseFear(string who, double now) =>
+        string.IsNullOrEmpty(who) ? 0f : (float)Math.Max(0d, feelings.Of(who, HerdDefenseThreat, now).Fear);
 
     /// <summary>Records a fading fear cause on <paramref name="who"/> toward <paramref name="toward"/>.</summary>
     internal void RecordFear(string who, string toward, string what, float fear, double fadesSeconds, double now)

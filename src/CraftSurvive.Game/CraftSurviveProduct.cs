@@ -305,6 +305,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         creatures.ExtraDoorObstacles = worldBarriers.ObstaclesFor;
         creatures.ExtraDoorClosures = worldBarriers.ClosedCellsFor;
         creatures.ExtraDoorRevision = () => worldBarriers.Revision;
+        wildlife.ExtraWallColliders = worldBarriers.ShutCollidersFor;
         wildlife.Seals = creatures.SealFacts;
         creatures.Wildlife = wildlife;
         wildlife.HunterNear = creatures.AdmitHunter;

@@ -53,7 +53,7 @@ internal sealed partial class CreatureModule : IExplains
     private const float NearMissStrikeMetres = 5.0f;
     private const float HerdDefenseKnockbackMetres = 2.4f;
     private const double HerdDefenseCooldownSeconds = 3.5d;
-    private const double HerdDefenseFearSeconds = 22.0d;
+    internal const double HerdDefenseFearSeconds = 22.0d;
     private const float BlastStartleFear = 14.0f;
     private const double BlastStartleFearSeconds = 25.0d;
     private const float GunshotStartleFear = 10.0f;
@@ -145,7 +145,7 @@ internal sealed partial class CreatureModule : IExplains
         string defenderLabel = string.IsNullOrWhiteSpace(defenderKindId) ? "herd defender" : defenderKindId;
         feelings.RecordFear(
             ActorNameForInspector(predator.Who),
-            CreatureFeelings.AnyThreat,
+            CreatureFeelings.HerdDefenseThreat,
             $"struck by defending {defenderLabel}",
             courageProfile.HerdDefensePenalty,
             HerdDefenseFearSeconds,
@@ -167,6 +167,8 @@ internal sealed partial class CreatureModule : IExplains
             else herdDefenseCooldowns.Remove(id);
         }
 
+        ReadOnlyMemory<SpatialEntityCollider> extraDoorColliders = ExtraSightColliders?.Invoke(walking.Session)
+            ?? ReadOnlyMemory<SpatialEntityCollider>.Empty;
         foreach (Creature predator in about)
         {
             if (!predator.Awake || predator.HealthLeft <= 0 || Frozen(predator)) continue;
@@ -174,13 +176,21 @@ internal sealed partial class CreatureModule : IExplains
             if (predator.Mind is not { HasCourage: true } mind || mind.Heart == Heart.Broken) continue;
             if (herdDefenseCooldowns.ContainsKey(predator.Id)) continue;
 
+            Vector3 predatorFeet = Feet(predator);
+            float predatorHeight = HeightOf(predator);
+            Func<Vector3, bool>? isSealedOff = seals.Count > 0
+                ? point => SealedOff(predator, point)
+                : null;
             if (Wildlife.TryInterceptPredatorNearMiss(
-                predator.Position,
+                predatorFeet,
+                predatorHeight,
                 NearMissAlarmMetres,
                 NearMissStrikeMetres,
                 out Vector3 defenderFeet,
                 out string defenderKindId,
-                out ActorId defenderWho))
+                out ActorId defenderWho,
+                extraColliders: extraDoorColliders,
+                isSealedOff: isSealedOff))
             {
                 if (ApplyHerdDefenseStrike(predator.Id, defenderFeet, defenderKindId, defenderWho))
                     herdDefenseCooldowns[predator.Id] = HerdDefenseCooldownSeconds;
@@ -390,10 +400,12 @@ internal sealed partial class CreatureModule : IExplains
         float packLossPenalty = (cp.LossFellPenalty * fell) + (cp.LossRanPenalty * ran);
         float leaderPenalty = cp.LossLeaderPenalty * leaderLost;
 
+        string holder = ActorNameForInspector(creature.Who);
         string quarryKey = creature.Foe is Creature foe ? foe.Kind.Name : CreatureFeelings.PlayerThreat;
-        float rawFear = feelings.FearToward(ActorNameForInspector(creature.Who), quarryKey, nowSeconds);
-        float fearCap = MathF.Max(cp.MaxFearPenalty, cp.HerdDefensePenalty);
-        float fearPenalty = rawFear > 0f ? MathF.Round(MathF.Min(fearCap, rawFear)) : 0f;
+        float generalFear = feelings.GeneralFearToward(holder, quarryKey, nowSeconds);
+        float fearPenalty = generalFear > 0f ? MathF.Round(MathF.Min(cp.MaxFearPenalty, generalFear)) : 0f;
+        float herdFear = feelings.HerdDefenseFear(holder, nowSeconds);
+        float herdDefensePenalty = herdFear > 0f ? MathF.Round(MathF.Min(cp.HerdDefensePenalty, herdFear)) : 0f;
 
         float friendBonus = friends > 0 ? MathF.Min(cp.MaxFriendBonus, cp.FriendBonus * friends) : 0f;
 
@@ -403,6 +415,7 @@ internal sealed partial class CreatureModule : IExplains
             .And(leaderPenalty > 0f ? -leaderPenalty : 0f, "its pack leader is lost")
             .And(outnumberedPenalty > 0f ? -outnumberedPenalty : 0f, "outnumbered")
             .And(fearPenalty > 0f ? -fearPenalty : 0f, "fear from before")
+            .And(herdDefensePenalty > 0f ? -herdDefensePenalty : 0f, "struck by a defending herd")
             .And(friendBonus > 0f ? friendBonus : 0f, "packmates beside it");
     }
 
@@ -474,9 +487,9 @@ internal sealed partial class CreatureModule : IExplains
             rayDir,
             maxDist + radius,
             new SpatialQueryFilter(TerrainConstants.CollisionGroupAll, TerrainConstants.CollisionMaskAll),
-            ReadOnlyMemory<SpatialEntityCollider>.Empty,
+            doors,
             ReadOnlyMemory<ulong>.Empty,
-            doors));
+            ReadOnlyMemory<SpatialEntityCollider>.Empty));
         float wallRoom = hit.Present ? MathF.Max(0f, (float)hit.Distance - radius) : maxDist;
         if (wallRoom < 0.35f) return wallRoom;
 
@@ -787,8 +800,9 @@ internal sealed partial class CreatureModule : IExplains
                 Heart: mind.Heart,
                 SafeToRest: safeToRest);
 
+            // Flee's Wish carries Way.From QuarryFeet and ignores WaypointFeet; Route performs the 16-bearing flee scan once for movement.
             Vector2? plannedWaypoint = mind.Heart == Heart.Broken && !safeToRest
-                ? SteerFleeWaypoint(creature, fleeThreatPos)
+                ? null
                 : stepMeleeTurns.TryGetValue(creature.Id, out RustyWorlds.Walking.MeleeTurn plannedTurn)
                     && plannedTurn.Kind == RustyWorlds.Walking.MeleeTurnKind.Wait
                     ? new Vector2(plannedTurn.Point.X, plannedTurn.Point.Z)

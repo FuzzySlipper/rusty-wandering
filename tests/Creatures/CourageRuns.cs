@@ -4,11 +4,15 @@ using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Terrain;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Wildlife;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine.Debugging;
 using RustyWorlds.Actors;
+using RustyWorlds.Between;
 using RustyWorlds.Developing;
+using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Tests;
 
@@ -29,6 +33,7 @@ internal static class CourageRuns
         ("C-rally-once", RallyOnceAfterSafeRest),
         ("C-steadfast", SteadfastNonLivingKinds),
         ("C-near-miss", OverworldHerdNearMissDefense),
+        ("C-near-miss-barriers", OverworldHerdNearMissRequiresReachablePath),
         ("C-explain-debug-yields", ExplainDebugAndYieldsPlumbing),
     ];
 
@@ -167,8 +172,9 @@ internal static class CourageRuns
         arena.Shift(arena.Seen.Single(c => c.Number == runnerId), 40f, 42.2f);
         arena.Shift(arena.Seen.Single(c => c.Number == watcherId), 44f, 38f);
 
-        // Apply sudden massive fear (Sum drops well below Breaks = 20 immediately).
-        Check.That(arena.Creatures.RecordCreatureFear(runnerId, CreatureFeelings.AnyThreat, "sudden terror", 45f, 30d),
+        // Apply sudden massive courage drop (wounds + normal combat fear cap: 52 + 6 - 25 - 22 = 11 < 20).
+        arena.Hurt(arena.Seen.Single(c => c.Number == runnerId), 20);
+        Check.That(arena.Creatures.RecordCreatureFear(runnerId, CreatureFeelings.AnyThreat, "sudden terror", 22f, 30d),
             "RecordCreatureFear succeeds on living draft-hound");
         arena.Creatures.PutAttackOnCooldown(runnerId);
         arena.Advance(2);
@@ -227,8 +233,9 @@ internal static class CourageRuns
         int ratId = arena.Seen.Single().Number;
         arena.Shift(arena.Seen.Single(), 1.5f, 1.5f);
 
-        // Break the rat's courage via fear so it tries to flee while pinned in the corner.
-        Check.That(arena.Creatures.RecordCreatureFear(ratId, CreatureFeelings.AnyThreat, "cornered terror", 45f, 40d),
+        // Break the rat's courage via wounds + fear so it tries to flee while pinned in the corner (48 - 13 - 22 = 13 < 20).
+        arena.Hurt(arena.Seen.Single(), 5);
+        Check.That(arena.Creatures.RecordCreatureFear(ratId, CreatureFeelings.AnyThreat, "cornered terror", 22f, 40d),
             "RecordCreatureFear succeeds on seep-rat");
 
         bool stoodAndFought = false;
@@ -251,7 +258,7 @@ internal static class CourageRuns
             $"cornered fighter stops fleeing and re-engages (act={finalMind.ChosenAct})");
 
         // Once FightsOn is true, even more fear/wounds must NEVER waver or break it again.
-        arena.Hurt(arena.Seen.Single(), 8);
+        arena.Hurt(arena.Seen.Single(), 5);
         arena.Creatures.RecordCreatureFear(ratId, CreatureFeelings.AnyThreat, "more terror", 60f, 40d);
         arena.Stand(1.5);
         CreatureModule.SeenCourageState afterMoreShock = arena.Creatures.SeenCourage(ratId);
@@ -272,8 +279,8 @@ internal static class CourageRuns
         int houndId = arena.Seen.Single().Number;
         arena.Stand(0.4);
 
-        // First break: short-fading fear (4s fade) breaks the uninjured hound.
-        Check.That(arena.Creatures.RecordCreatureFear(houndId, CreatureFeelings.AnyThreat, "startle #1", 45f, 4.0d),
+        // First break: short-fading herd-defense shock (4s fade) breaks the uninjured hound and then fades cleanly for rally.
+        Check.That(arena.Creatures.RecordCreatureFear(houndId, CreatureFeelings.HerdDefenseThreat, "startle #1", 45f, 4.0d),
             "first fear shock applied");
         Check.That(arena.Stand(2.5, until: () => arena.Creatures.SeenCourage(houndId).Heart == Heart.Broken),
             "hound breaks on first fear shock");
@@ -288,10 +295,10 @@ internal static class CourageRuns
             return st.Heart == Heart.Steady && st.Broke == 1;
         }), $"hound rallies once after safe rest when Returns=1 ({arena.Creatures.SeenCourage(houndId)})");
 
-        // Second break: apply fear again -> Broke becomes 2 (> Returns == 1).
+        // Second break: apply shock again -> Broke becomes 2 (> Returns == 1).
         arena.Jump(arena.Seen.Single().At.X, Math.Min(arena.Seen.Single().At.Z + 6f, 58f));
         arena.Unseen(0);
-        Check.That(arena.Creatures.RecordCreatureFear(houndId, CreatureFeelings.AnyThreat, "startle #2", 45f, 4.0d),
+        Check.That(arena.Creatures.RecordCreatureFear(houndId, CreatureFeelings.HerdDefenseThreat, "startle #2", 45f, 4.0d),
             "second fear shock applied");
         Check.That(arena.Stand(2.5, until: () => arena.Creatures.SeenCourage(houndId).Heart == Heart.Broken),
             "hound breaks a second time");
@@ -335,6 +342,12 @@ internal static class CourageRuns
             else
             {
                 Check.That(profile is not null, $"living hunter '{kind.Id}' must have non-null CreatureCourageProfile");
+                float fadedHerdPenalty = MathF.Round(profile!.HerdDefensePenalty * (float)(1d - (profile.Values.WaversFor / CreatureModule.HerdDefenseFearSeconds)));
+                float worstHerdWorth = profile.Starts + profile.MaxFriendBonus - fadedHerdPenalty;
+                Check.That(worstHerdWorth < profile.Values.Breaks,
+                    $"living hunter '{kind.Id}' must break from a herd strike even at MaxFriendBonus after WaversFor fade ({profile.Starts}+{profile.MaxFriendBonus}-{fadedHerdPenalty}={worstHerdWorth} < {profile.Values.Breaks})");
+                Check.That(profile.Starts - profile.MaxFearPenalty >= profile.Values.Breaks,
+                    $"normal combat fear cap alone must not break healthy '{kind.Id}' ({profile.Starts}-{profile.MaxFearPenalty} >= {profile.Values.Breaks})");
                 livingWithCourage++;
             }
         }
@@ -371,20 +384,27 @@ internal static class CourageRuns
     }
 
     /// <summary>
-    /// Overworld grazing herd near-miss defense (<c>wiki/wandering-years/combat-and-delving.md</c>):
-    /// an encroaching living overworld predator (<c>drift-runner</c>) is intercepted and struck by a defending
-    /// <c>ground-sloth</c> herd, spiking its <see cref="CreatureFeelings"/> fear so it wavers, breaks off, and flees
-    /// cleanly while zero grazers die.
+    /// Overworld grazing herd near-miss defense (<c>wiki/wandering-years/combat-and-delving.md</c>, #13266 R13266-1):
+    /// an encroaching healthy <c>drift-runner</c> in its normal authored pack (3–5 runners, with healthy packmates
+    /// within 12 m supplying the full friend bonus) is intercepted and struck by a defending <c>ground-sloth</c> herd,
+    /// spiking its herd-defense shock so it wavers, breaks off, and actively flees well away from the herd while zero
+    /// grazers die or take damage.
     /// </summary>
     private static void OverworldHerdNearMissDefense(Grounds hall)
+    {
+        VerifyOverworldPackNearMiss(hall, "C-near-miss-pack3", packSize: 3);
+        VerifyOverworldPackNearMiss(hall, "C-near-miss-pack5", packSize: 5);
+    }
+
+    private static void VerifyOverworldPackNearMiss(Grounds hall, string runName, int packSize)
     {
         Vector2 baseSpot = new(16, 16);
         Vector2 herdSpot = baseSpot + new Vector2(12, 0);
         Vector2 predSpot = herdSpot + new Vector2(2.5f, 0);
-        HerdRecord predHome = new("drift-runner@nearmiss#0", "drift-runner", predSpot, 1);
+        HerdRecord predHome = new($"drift-runner@{runName}#0", "drift-runner", predSpot, packSize);
 
-        using Arena arena = new(hall, "C-near-miss");
-        arena.Outside(baseSpot, loaded: [baseSpot, herdSpot, predSpot]);
+        using Arena arena = new(hall, runName);
+        arena.Outside(baseSpot, loaded: [baseSpot, herdSpot, predSpot, predSpot + new Vector2(8, 0)]);
         arena.Unseen(120);
 
         string spawnOut = "";
@@ -393,41 +413,299 @@ internal static class CourageRuns
         int initialGrazers = arena.Wildlife.SeenAnimals().Count;
         int initialGrazerHealthSum = arena.Wildlife.SeenAnimals().Sum(a => a.Health);
 
-        arena.Admit(predHome, alive: 1);
-        CreatureModule.SeenCreature predator = arena.OfHome(predHome).Single();
-        float startDistFromHerd = Vector2.Distance(arena.Creatures.SeenMind(predator.Number).Position, herdSpot);
+        arena.Admit(predHome, alive: packSize);
+        IReadOnlyList<CreatureModule.SeenCreature> pack = arena.OfHome(predHome);
+        Check.Equal(packSize, pack.Count, $"{packSize} healthy drift-runners admitted as one authored pack");
 
-        // Step up to 6s: grazing herd intercepts & strikes predator, shaking its courage -> wavering -> broken -> flees away!
+        // Place the striker right beside the defender and keep every healthy packmate strictly within 12 m (PackBesideMetres)
+        // so the full packmate Courage bonus (+12 for 3-pack, +20 for 5-pack) is active throughout the encounter.
+        CreatureModule.SeenCreature striker = pack[0];
+        Vector2 defenderSpot = new(arena.Wildlife.SeenAnimals().First(a => !a.Young).At.X, arena.Wildlife.SeenAnimals().First(a => !a.Young).At.Z);
+        Vector2 strikerStart = defenderSpot + new Vector2(2.5f, 0f);
+        arena.Creatures.ShiftOnGround(striker, strikerStart);
+        for (int i = 1; i < pack.Count; i++)
+        {
+            float lateral = ((i % 2 == 0) ? 1f : -1f) * (2.0f + ((i - 1) / 2) * 1.5f);
+            Vector2 matePos = strikerStart + new Vector2(6.5f, lateral);
+            arena.Creatures.ShiftOnGround(pack[i], matePos);
+        }
+
+        int matesWithin12Before = pack.Skip(1)
+            .Count(m => Vector2.Distance(arena.Creatures.SeenMind(striker.Number).Position, arena.Creatures.SeenMind(m.Number).Position) <= 12f);
+        Check.Equal(packSize - 1, matesWithin12Before,
+            $"all {packSize - 1} healthy packmates start within 12 m of struck drift-runner");
+        Check.That(pack.All(r => r.Health == 30), "entire drift-runner pack starts at full health (30 HP)");
+
+        float startDistFromHerd = Vector2.Distance(arena.Creatures.SeenMind(striker.Number).Position, defenderSpot);
+
+        // Step up to 6s: defending ground-sloth strikes the healthy runner -> Wavering -> Broken even with nearby packmates!
         bool brokeAndFled = false;
         bool sawFearReason = false;
+        float distAtBreak = startDistFromHerd;
+        int matesWithin12AtBreak = 0;
         for (int tick = 0; tick < 60 * 6; tick++)
         {
             arena.Advance(1);
-            CreatureModule.SeenCourageState cst = arena.Creatures.SeenCourage(predator.Number);
+            CreatureModule.SeenCourageState cst = arena.Creatures.SeenCourage(striker.Number);
             if (cst.FearTowardPlayer > 10f) sawFearReason = true;
             if (cst.Heart == Heart.Broken)
             {
                 brokeAndFled = true;
+                Vector2 breakPos = arena.Creatures.SeenMind(striker.Number).Position;
+                distAtBreak = Vector2.Distance(breakPos, defenderSpot);
+                matesWithin12AtBreak = pack.Skip(1)
+                    .Count(m => Vector2.Distance(breakPos, arena.Creatures.SeenMind(m.Number).Position) <= 12f);
                 break;
             }
         }
 
         Check.That(sawFearReason && brokeAndFled,
-            $"defending ground-sloth herd shakes drift-runner's courage to Broken (fear={sawFearReason}, courage={arena.Creatures.SeenCourage(predator.Number)})");
+            $"defending ground-sloth breaks healthy drift-runner in {packSize}-runner pack (fear={sawFearReason}, courage={arena.Creatures.SeenCourage(striker.Number)})");
+        Check.That(matesWithin12AtBreak >= 2,
+            $"at least 2 healthy packmates remained within 12 m when runner broke (matesWithin12AtBreak={matesWithin12AtBreak})");
 
-        // Let the broken predator run off for 2s and verify it escapes cleanly while all grazers survive unscathed.
+        string courageReadout = arena.Creatures.CourageReadout(striker.Number.ToString(CultureInfo.InvariantCulture));
+        Check.That(courageReadout.Contains("struck by defending ground-sloth", StringComparison.Ordinal)
+            && courageReadout.Contains("struck by a defending herd", StringComparison.Ordinal)
+            && courageReadout.Contains("packmates beside it", StringComparison.Ordinal)
+            && courageReadout.Contains("heart=Broken", StringComparison.Ordinal),
+            $"courage readout confirms active packmate bonus, herd-defense shock, and Broken heart ({courageReadout})");
+
+        // Let the broken runner flee for 2s and verify sustained flight well beyond initial knockback while grazers stay unscathed.
         arena.Advance(60 * 2);
-        float endDistFromHerd = Vector2.Distance(arena.Creatures.SeenMind(predator.Number).Position, herdSpot);
-        Check.That(endDistFromHerd > startDistFromHerd + 4.0f,
-            $"shaken predator breaks off and flees well away from herd ({startDistFromHerd:F1}m -> {endDistFromHerd:F1}m)");
+        float endDistFromHerd = Vector2.Distance(arena.Creatures.SeenMind(striker.Number).Position, defenderSpot);
+        Check.That(endDistFromHerd > distAtBreak + 3.0f && endDistFromHerd > startDistFromHerd + 5.0f,
+            $"broken drift-runner in {packSize}-pack actively flees well away from herd (start={startDistFromHerd:F1}m, break={distAtBreak:F1}m, end={endDistFromHerd:F1}m)");
         Check.Equal(0, arena.Fallen, "no grazing animal dies in an overworld near-miss defense");
         Check.Equal(initialGrazers, arena.Wildlife.SeenAnimals().Count, "all grazing herd members remain alive");
         Check.Equal(initialGrazerHealthSum, arena.Wildlife.SeenAnimals().Sum(a => a.Health), "grazing herd members take zero damage");
+    }
 
-        string courageReadout = arena.Creatures.CourageReadout(predator.Number.ToString(CultureInfo.InvariantCulture));
-        Check.That(courageReadout.Contains("struck by defending ground-sloth", StringComparison.Ordinal)
-            && courageReadout.Contains("heart=Broken", StringComparison.Ordinal),
-            $"courage debug readout reports herd defense fear cause and Broken heart ({courageReadout})");
+    /// <summary>
+    /// R13266-2 (#6124): Herd defenders MUST require a physically reachable strike (matching vertical height and clear
+    /// unobstructed body path across solid voxel walls, shut <see cref="WorldBarriers"/> doors, and terrain) before
+    /// turning or applying bite cancellation, knockback, and fear. Once the obstacle or height gap is removed, the
+    /// exact same 3 m open encounter immediately triggers and drives the predator off.
+    /// </summary>
+    private static void OverworldHerdNearMissRequiresReachablePath(Grounds hall)
+    {
+        // 1. Unit check on vertical reach bounds (level, gentle slope, small defender cap, and 3 m cliff gap both ways).
+        Check.That(WildlifeModule.IsNearMissVerticallyReachable(20f, 2.2f, 20f, 2.8f), "level ground sloth vs runner is reachable");
+        Check.That(WildlifeModule.IsNearMissVerticallyReachable(20f, 2.2f, 21.5f, 2.8f), "gentle 1.5 m slope sloth vs runner is reachable");
+        Check.That(!WildlifeModule.IsNearMissVerticallyReachable(20f, 2.2f, 23.0f, 2.8f), "3 m ledge above sloth blocks strike");
+        Check.That(!WildlifeModule.IsNearMissVerticallyReachable(23.0f, 2.2f, 20.0f, 2.8f), "3 m ledge below sloth blocks strike");
+        Check.That(!WildlifeModule.IsNearMissVerticallyReachable(20f, 0.5f, 21.5f, 2.8f), "1.5 m height gap exceeds small goat body reach");
+        Check.That(!WildlifeModule.IsNearMissVerticallyReachable(20f, 4.6f, 23.0f, 4.8f), "3 m height gap blocks even towering animals");
+
+        // 2. Live overworld Arena: player stands 28 m west of defender (> ground-sloth NoticeMetres=25) so defender stays Calm on its own.
+        Vector2 baseSpot = new(0, 0);
+        Vector2 defenderSpot = new(28f, 0f);
+        Vector2 predSpot = new(31f, 0f); // exact 3.0 m horizontal separation
+        HerdRecord predHome = new("drift-runner@barriers#0", "drift-runner", predSpot, 1);
+
+        List<VoxelAddress> wallCells = [];
+        List<VoxelAddress> platformCells = [];
+        using Arena arena = new(hall, "C-near-miss-barriers");
+        arena.Outside(baseSpot, loaded: [baseSpot, defenderSpot, predSpot, new Vector2(34f, 0f)]);
+        arena.Unseen(120);
+
+        ToggleBarrierDoors testDoors = new();
+        WorldBarriers barriers = null!;
+        arena.Call(engine => barriers = new WorldBarriers(
+            engine.Spatial,
+            () => hall.Terrain.Session,
+            () => hall.Terrain.Session,
+            doors: testDoors));
+        arena.Wildlife.ExtraWallColliders = barriers.ShutCollidersFor;
+        arena.Creatures.ExtraSightColliders = barriers.ShutCollidersFor;
+
+        try
+        {
+            // Build a solid stone voxel wall along x=29 between defender (x=28) and predator (x=31) before spawning animals.
+            long wallBaseY = hall.Terrain.Recipe.SurfaceAt(29, 0);
+            for (long z = -4; z <= 4; z++)
+                for (long y = wallBaseY - 1; y <= wallBaseY + 6; y++)
+                    wallCells.Add(new VoxelAddress(29, y, z));
+            TerrainWorldEditResult wallPlaced = hall.Call(_ => hall.Terrain.TryEditCells(wallCells, TerrainEditKind.Set, TerrainConstants.StoneMaterial));
+            Check.That(wallPlaced is TerrainWorldEditApplied or TerrainWorldEditNoChanges, $"solid stone wall placed at x=29 ({wallPlaced})");
+
+            // Spawn one awake adult ground-sloth at (28, 0) and face it West (away from the predator to the East).
+            string spawnOut = "";
+            arena.Call(_ => spawnOut = arena.Wildlife.Spawn("ground-sloth", east: 28, south: 0, size: 1));
+            WildlifeModule.SeenAnimal sloth = arena.Wildlife.SeenAnimals().Single();
+            Check.That(!sloth.Young, $"defender is an awake adult ground-sloth ({spawnOut})");
+            float facingWestYaw = WildlifeRules.Yaw(new Vector2(-1f, 0f));
+            arena.Wildlife.SetYaw(sloth.Name, facingWestYaw);
+
+            arena.Admit(predHome, alive: 1);
+            CreatureModule.SeenCreature predator = arena.OfHome(predHome).Single();
+            arena.Creatures.ShiftOnGround(predator, predSpot);
+
+            // --- Case A: Solid stone voxel wall 3 m apart blocks strike completely ---
+            arena.Creatures.PrimeBiteWindup(predator.Number);
+            Vector2 predBeforeWall = arena.Creatures.SeenMind(predator.Number).Position;
+            arena.Advance(1);
+
+            float yawWallTick1 = arena.Wildlife.SeenYaw(sloth.Name);
+            Check.That(MathF.Abs(yawWallTick1 - facingWestYaw) < 0.05f,
+                $"solid wall prevents defender from snapping yaw toward predator on tick 1 (before={facingWestYaw:F2}, after={yawWallTick1:F2})");
+            Check.That(arena.Creatures.SeenMind(predator.Number).BiteSeconds > 0d && arena.Creatures.SeenMind(predator.Number).HasPendingBlow,
+                "solid wall prevents herd defender from cancelling predator bite windup on tick 1");
+            arena.Advance(60 * 2 - 1);
+
+            float yawAfterWall = arena.Wildlife.SeenYaw(sloth.Name);
+            WildlifeModule.SeenAnimal slothAfterWall = arena.Wildlife.SeenAnimals().Single(a => a.Name == sloth.Name);
+            CreatureModule.SeenCourageState courageAfterWall = arena.Creatures.SeenCourage(predator.Number);
+            Vector2 predAfterWall = arena.Creatures.SeenMind(predator.Number).Position;
+            Check.That(Vector2.Dot(WildlifeRules.Facing(yawAfterWall), Vector2.UnitX) < 0.5f,
+                $"solid wall keeps defender from turning east toward predator (yaw={yawAfterWall:F2})");
+            Check.Equal("Calm", slothAfterWall.Does, $"solid wall keeps defender Calm (does={slothAfterWall.Does})");
+            Check.That(Vector2.Distance(predBeforeWall, predAfterWall) < 0.25f,
+                $"solid wall prevents knockback across wall ({predBeforeWall} -> {predAfterWall})");
+            Check.That(courageAfterWall.Heart == Heart.Steady && courageAfterWall.FearTowardPlayer == 0f && !courageAfterWall.FleeFrom.HasValue,
+                $"solid wall prevents herd-defense fear and keeps predator Steady ({courageAfterWall})");
+
+            // Clear the stone voxel wall before testing shut door & height gap.
+            hall.Call(_ => hall.Terrain.TryEditCells(wallCells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial));
+            wallCells.Clear();
+
+            // --- Case B: Shut WorldBarriers swinging door 3 m apart blocks strike completely ---
+            Vector3 doorCenterLocal = hall.Frame.ToLocal(new Vector3(29.5f, slothAfterWall.At.Y, 0f));
+            testDoors.Set(new Door(
+                0x9132UL,
+                doorCenterLocal + new Vector3(-0.25f, -2f, -6f),
+                doorCenterLocal + new Vector3(0.25f, 6f, 6f),
+                Shut: true));
+            arena.Wildlife.SetYaw(sloth.Name, facingWestYaw);
+            arena.Creatures.ShiftOnGround(predator, predSpot);
+            arena.Creatures.PrimeBiteWindup(predator.Number);
+            Vector2 predBeforeDoor = arena.Creatures.SeenMind(predator.Number).Position;
+            arena.Advance(1);
+
+            float yawDoorTick1 = arena.Wildlife.SeenYaw(sloth.Name);
+            Check.That(MathF.Abs(yawDoorTick1 - facingWestYaw) < 0.05f,
+                $"shut door prevents defender from snapping yaw toward predator on tick 1 (before={facingWestYaw:F2}, after={yawDoorTick1:F2})");
+            Check.That(arena.Creatures.SeenMind(predator.Number).BiteSeconds > 0d && arena.Creatures.SeenMind(predator.Number).HasPendingBlow,
+                "shut WorldBarriers door prevents herd defender from cancelling predator bite windup on tick 1");
+            arena.Advance(60);
+
+            float yawAfterDoor = arena.Wildlife.SeenYaw(sloth.Name);
+            WildlifeModule.SeenAnimal slothAfterDoor = arena.Wildlife.SeenAnimals().Single(a => a.Name == sloth.Name);
+            CreatureModule.SeenCourageState courageAfterDoor = arena.Creatures.SeenCourage(predator.Number);
+            Vector2 predAfterDoor = arena.Creatures.SeenMind(predator.Number).Position;
+            Check.That(Vector2.Dot(WildlifeRules.Facing(yawAfterDoor), Vector2.UnitX) < 0.5f,
+                $"shut door keeps defender from turning east toward predator (yaw={yawAfterDoor:F2})");
+            Check.Equal("Calm", slothAfterDoor.Does, $"shut door keeps defender Calm (does={slothAfterDoor.Does})");
+            Check.That(Vector2.Distance(predBeforeDoor, predAfterDoor) < 0.25f,
+                $"shut door prevents knockback ({predBeforeDoor} -> {predAfterDoor})");
+            Check.That(courageAfterDoor.Heart == Heart.Steady && courageAfterDoor.FearTowardPlayer == 0f && !courageAfterDoor.FleeFrom.HasValue,
+                $"shut door prevents herd-defense fear and keeps predator Steady ({courageAfterDoor})");
+
+            testDoors.OpenAll();
+
+            // --- Case C: Vertical height gap (4 m raised stone platform 3.2 m away with clear diagonal air) blocks strike ---
+            long platBaseY = hall.Terrain.Recipe.SurfaceAt(31, 0);
+            for (long x = 31; x <= 32; x++)
+                for (long z = -1; z <= 1; z++)
+                    for (long y = platBaseY; y <= platBaseY + 3; y++)
+                        platformCells.Add(new VoxelAddress(x, y, z));
+            TerrainWorldEditResult platPlaced = hall.Call(_ => hall.Terrain.TryEditCells(platformCells, TerrainEditKind.Set, TerrainConstants.StoneMaterial));
+            Check.That(platPlaced is TerrainWorldEditApplied or TerrainWorldEditNoChanges, $"4 m platform placed at x=31..32 ({platPlaced})");
+
+            arena.Wildlife.SetYaw(sloth.Name, facingWestYaw);
+            arena.Creatures.ShiftOnGround(predator, new Vector2(31.2f, 0f));
+            arena.Creatures.PrimeBiteWindup(predator.Number);
+            CreatureModule.SeenCreature elevatedBefore = arena.Seen.Single(c => c.Number == predator.Number);
+            WildlifeModule.SeenAnimal slothBeforeHeight = arena.Wildlife.SeenAnimals().Single(a => a.Name == sloth.Name);
+            Check.That(elevatedBefore.At.Y - slothBeforeHeight.At.Y >= 3.0f,
+                $"predator stands on 4 m elevated ledge above defender (predY={elevatedBefore.At.Y:F1}, defY={slothBeforeHeight.At.Y:F1})");
+
+            arena.Advance(1);
+            float yawHeightTick1 = arena.Wildlife.SeenYaw(sloth.Name);
+            Check.That(MathF.Abs(yawHeightTick1 - facingWestYaw) < 0.05f,
+                $"height gap prevents defender from snapping yaw toward elevated predator on tick 1 (before={facingWestYaw:F2}, after={yawHeightTick1:F2})");
+            Check.That(arena.Creatures.SeenMind(predator.Number).BiteSeconds > 0d && arena.Creatures.SeenMind(predator.Number).HasPendingBlow,
+                "4 m vertical height gap prevents herd defender from cancelling predator bite windup on tick 1");
+            arena.Advance(60);
+
+            float yawAfterHeight = arena.Wildlife.SeenYaw(sloth.Name);
+            WildlifeModule.SeenAnimal slothAfterHeight = arena.Wildlife.SeenAnimals().Single(a => a.Name == sloth.Name);
+            CreatureModule.SeenCourageState courageAfterHeight = arena.Creatures.SeenCourage(predator.Number);
+            Vector2 predAfterHeight = arena.Creatures.SeenMind(predator.Number).Position;
+            Check.That(Vector2.Dot(WildlifeRules.Facing(yawAfterHeight), Vector2.UnitX) < 0.5f,
+                $"height gap keeps defender from turning east toward elevated predator (yaw={yawAfterHeight:F2})");
+            Check.Equal("Calm", slothAfterHeight.Does, $"height gap keeps defender Calm (does={slothAfterHeight.Does})");
+            Check.That(Vector2.Distance(new Vector2(elevatedBefore.At.X, elevatedBefore.At.Z), predAfterHeight) < 0.25f,
+                $"height gap prevents knockback ({elevatedBefore.At} -> {predAfterHeight})");
+            Check.That(courageAfterHeight.Heart == Heart.Steady && courageAfterHeight.FearTowardPlayer == 0f && !courageAfterHeight.FleeFrom.HasValue,
+                $"height gap prevents herd-defense fear and keeps predator Steady ({courageAfterHeight})");
+
+            // Clear the platform so both animals stand on open level ground 3 m apart.
+            hall.Call(_ => hall.Terrain.TryEditCells(platformCells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial));
+            platformCells.Clear();
+
+            // --- Case D: Exact same 3 m open encounter WITHOUT wall/door/height gap immediately strikes and drives predator off ---
+            arena.Wildlife.SetYaw(sloth.Name, facingWestYaw);
+            arena.Creatures.ShiftOnGround(predator, predSpot);
+            arena.Creatures.PrimeBiteWindup(predator.Number);
+            WildlifeModule.SeenAnimal slothBeforeOpen = arena.Wildlife.SeenAnimals().Single(a => a.Name == sloth.Name);
+            Vector2 slothPosBeforeOpen = new(slothBeforeOpen.At.X, slothBeforeOpen.At.Z);
+            Vector2 predBeforeOpen = arena.Creatures.SeenMind(predator.Number).Position;
+            arena.Advance(1);
+
+            float yawAfterOpen = arena.Wildlife.SeenYaw(sloth.Name);
+            float expectedTowardPredYaw = WildlifeRules.Yaw(predBeforeOpen - slothPosBeforeOpen);
+            WildlifeModule.SeenAnimal slothAfterOpen = arena.Wildlife.SeenAnimals().Single(a => a.Name == sloth.Name);
+            CreatureModule.SeenMindState mindAfterOpenTick1 = arena.Creatures.SeenMind(predator.Number);
+            CreatureModule.SeenCourageState courageAfterOpenTick1 = arena.Creatures.SeenCourage(predator.Number);
+            Check.That(MathF.Abs(yawAfterOpen - expectedTowardPredYaw) < 0.15f,
+                $"open encounter turns defender toward predator (yaw={yawAfterOpen:F2}, expected={expectedTowardPredYaw:F2})");
+            Check.That(slothAfterOpen.Does is "Respond" or "Look",
+                $"open encounter alerts defending adult out of Calm (does={slothAfterOpen.Does})");
+            Check.That(mindAfterOpenTick1.BiteSeconds <= 0d && !mindAfterOpenTick1.HasPendingBlow,
+                $"open encounter immediately cancels predator bite windup (bite={mindAfterOpenTick1.BiteSeconds:F2})");
+            Check.That(mindAfterOpenTick1.Position.X > predBeforeOpen.X + 0.5f,
+                $"open encounter knocks predator back east away from defender ({predBeforeOpen.X:F2} -> {mindAfterOpenTick1.Position.X:F2})");
+            Check.That(courageAfterOpenTick1.FearTowardPlayer > 40f && courageAfterOpenTick1.FleeFrom.HasValue,
+                $"open encounter spikes herd-defense shock and sets FleeFrom ({courageAfterOpenTick1})");
+
+            // Continue stepping: predator breaks and flees cleanly away from defender.
+            Check.That(arena.Stand(4.0, until: () => arena.Creatures.SeenCourage(predator.Number).Heart == Heart.Broken),
+                $"open encounter breaks predator courage ({arena.Creatures.SeenCourage(predator.Number)})");
+            arena.Advance(60 * 2);
+            float endDist = Vector2.Distance(arena.Creatures.SeenMind(predator.Number).Position, slothPosBeforeOpen);
+            Check.That(endDist > 8.0f, $"open encounter drives predator well away from defender (endDist={endDist:F1}m)");
+        }
+        finally
+        {
+            if (wallCells.Count > 0)
+                hall.Call(_ => hall.Terrain.TryEditCells(wallCells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial));
+            if (platformCells.Count > 0)
+                hall.Call(_ => hall.Terrain.TryEditCells(platformCells, TerrainEditKind.Clear, TerrainConstants.EmptyMaterial));
+            arena.Wildlife.ExtraWallColliders = null;
+            arena.Creatures.ExtraSightColliders = null;
+        }
+    }
+
+    private sealed class ToggleBarrierDoors : IDoors
+    {
+        private readonly List<Door> doors = [];
+        public ulong Revision { get; private set; } = 1;
+        public IReadOnlyList<Door> All => doors;
+
+        internal void Set(params Door[] items)
+        {
+            doors.Clear();
+            doors.AddRange(items);
+            Revision++;
+        }
+
+        internal void OpenAll()
+        {
+            for (int i = 0; i < doors.Count; i++)
+                doors[i] = doors[i] with { Shut = false };
+            Revision++;
+        }
     }
 
     /// <summary>
@@ -521,11 +799,12 @@ internal static class CourageRuns
             CreatureModule.SeenCreature victim = pack[1];
             survivorWho = arena.Creatures.SeenMind(survivor.Number).Who;
 
-            // Kill packmate in clear sight and apply fading fear so survivor observes Loss.Fell, breaks, and flees.
+            // Kill packmate in clear sight, wound survivor, and apply fading fear so survivor observes Loss.Fell, breaks, and flees (52 + 6 - 14 - 10 - 22 = 12 < 20).
             arena.Shift(survivor, home.X, home.Y);
             arena.Shift(victim, home.X + 2.5f, home.Y);
             arena.Hurt(victim, victim.Health);
-            arena.Creatures.RecordCreatureFear(survivor.Number, CreatureFeelings.AnyThreat, "reloaded terror", 38f, 20d);
+            arena.Hurt(survivor, 8);
+            arena.Creatures.RecordCreatureFear(survivor.Number, CreatureFeelings.AnyThreat, "reloaded terror", 22f, 20d);
 
             Check.That(arena.Stand(3.0, until: () =>
             {
