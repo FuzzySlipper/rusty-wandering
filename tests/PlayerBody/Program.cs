@@ -16,6 +16,7 @@ using Rusty.Engine.Options;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Between;
+using RustyWorlds.Footwork;
 using RustyWorlds.Holding;
 using RustyWorlds.Living;
 using RustyWorlds.Moving;
@@ -2002,6 +2003,119 @@ host.Call(engine =>
         Check.Equal(0L, mAllocAfter - mAllocBefore,
             $"steady-state BodyMotion.Step allocates 0 bytes (allocated {mAllocAfter - mAllocBefore})");
     });
+});
+
+Check.Section("WalkerFootsteps adopts Footwork.Steps + Footsteps with surface-aware cadence, brisk trailing-foot recovery, and zero per-step allocations (#13421)", () =>
+{
+    // 1. Surface classification covers town paving, wood planks, grass, snow, water, ice, and wet earth (mud).
+    SurfaceTag stone = WalkerFootsteps.ClassifySurface(BlockId.Paving, FootingKind.Normal);
+    SurfaceTag wood = WalkerFootsteps.ClassifySurface(BlockId.Planks, FootingKind.Normal);
+    SurfaceTag grass = WalkerFootsteps.ClassifySurface(BlockId.Grass, FootingKind.Normal);
+    SurfaceTag snow = WalkerFootsteps.ClassifySurface(BlockId.Snow, FootingKind.Normal);
+    SurfaceTag mud = WalkerFootsteps.ClassifySurface(BlockId.TrodEarth, FootingKind.Wet);
+    SurfaceTag ice = WalkerFootsteps.ClassifySurface(BlockId.Paving, FootingKind.Ice);
+    SurfaceTag water = WalkerFootsteps.ClassifySurface(BlockId.Dirt, FootingKind.Normal, inWater: true);
+    Check.Equal("stone", stone.Name, "Paving classifies as stone");
+    Check.Equal("wood", wood.Name, "Planks classifies as wood");
+    Check.Equal("grass", grass.Name, "Grass classifies as grass");
+    Check.Equal("snow", snow.Name, "Snow classifies as snow");
+    Check.Equal("mud", mud.Name, "Wet TrodEarth classifies as mud");
+    Check.Equal("ice", ice.Name, "Ice footing classifies as ice");
+    Check.Equal("water", water.Name, "Water classifies as water");
+    Check.That(stone.Loudness > grass.Loudness && grass.Loudness > snow.Loudness,
+        "surface loudness hierarchy orders stone > grass > snow");
+
+    // 2. Grounded walking on stone vs snow emits alternating left/right Footfalls with finite cadence & surface loudness.
+    SurfaceTag currentSurface = stone;
+    WalkerFootsteps walker = new((at, kind) => currentSurface);
+    Vector3 feet = Vector3.Zero;
+    float yaw = 0f; // Facing 0 looks along -Z
+    walker.Appear(feet, yaw);
+    Check.Equal(0, walker.TotalFootfalls, "Appear emits zero phantom footfalls");
+
+    Footfall[] buf = new Footfall[4];
+    List<Footfall> stoneSteps = [];
+    const float Dt = 1f / 30f;
+    FootstepPosture normalWalk = new() { MoveSpeed = 1.4f };
+    for (int i = 0; i < 60; i++)
+    {
+        feet += new Vector3(0f, 0f, -1.4f * Dt);
+        int n = walker.Step(feet, yaw, Dt, normalWalk, buf);
+        for (int k = 0; k < n; k++) stoneSteps.Add(buf[k]);
+    }
+    Check.That(stoneSteps.Count >= 2, $"walking 2.8m on stone emits multiple footfalls (got {stoneSteps.Count})");
+    Check.That(stoneSteps.Any(f => f.Side == FootstepSide.Left) && stoneSteps.Any(f => f.Side == FootstepSide.Right),
+        "WalkerFootsteps alternates left and right footfalls");
+    Check.That(stoneSteps[^1].Cadence > 0.5f && float.IsFinite(stoneSteps[^1].Cadence),
+        $"steady walking emits positive finite cadence (got {stoneSteps[^1].Cadence:F2})");
+
+    currentSurface = snow;
+    List<Footfall> snowCrouchSteps = [];
+    FootstepPosture crouchedWalk = new() { Crouched = true, MoveSpeed = 1.0f };
+    for (int i = 0; i < 60; i++)
+    {
+        feet += new Vector3(0f, 0f, -1.0f * Dt);
+        int n = walker.Step(feet, yaw, Dt, crouchedWalk, buf);
+        for (int k = 0; k < n; k++) snowCrouchSteps.Add(buf[k]);
+    }
+    Check.That(snowCrouchSteps.Count >= 1, "crouched snow walk emits footfalls");
+    Check.Equal(FootstepGait.Crouch, snowCrouchSteps[^1].Gait, "crouched walk reports FootstepGait.Crouch");
+    Check.That(snowCrouchSteps[^1].Loudness < stoneSteps[^1].Loudness
+        && snowCrouchSteps[^1].Carries < stoneSteps[^1].Carries,
+        "crouched snow footfalls are quieter and carry shorter distance than standing stone steps");
+
+    // 3. Brisk trailing-foot recovery settles back to Planted after stopping.
+    for (int i = 0; i < 40; i++)
+        walker.Step(feet, yaw, Dt, default, buf);
+    Check.That(walker.Steps.Planted, "stopped walker settles cleanly onto planted feet");
+
+    // 4. MoveOrigin rebase and Appear teleport emit zero phantom footfalls.
+    int beforeRebase = walker.TotalFootfalls;
+    walker.MoveOrigin(new Vector3(100f, 0f, -100f));
+    feet += new Vector3(100f, 0f, -100f);
+    walker.Step(feet, yaw, Dt, default, buf);
+    Check.Equal(beforeRebase, walker.TotalFootfalls, "MoveOrigin emits zero phantom footfalls");
+    walker.Appear(new Vector3(500f, 12f, 500f), 1.2f);
+    walker.Step(new Vector3(500f, 12f, 500f), 1.2f, Dt, default, buf);
+    Check.Equal(beforeRebase, walker.TotalFootfalls, "Appear teleport emits zero phantom footfalls");
+
+    // 5. Swim, climb, and landing impact hooks produce surface-aware non-ground Footfalls.
+    currentSurface = water;
+    List<Footfall> swimEvents = [];
+    FootstepPosture swimPosture = new() { Swimming = true, MoveSpeed = 1.6f };
+    for (int i = 0; i < 45; i++)
+    {
+        int n = walker.Step(new Vector3(500f, 12f, 500f), 1.2f, Dt, swimPosture, buf);
+        for (int k = 0; k < n; k++) swimEvents.Add(buf[k]);
+    }
+    Check.That(swimEvents.Count >= 1 && swimEvents.All(e => e.Kind == FootstepKind.Swim && e.Surface.Name == "water"),
+        "swimming emits surface-aware Swim footfalls");
+
+    currentSurface = stone;
+    Footfall softLand = walker.Land(Vector3.Zero, 3.5f, default);
+    Footfall heavyLand = walker.Land(Vector3.Zero, 9.5f, new FootstepPosture { Encumbrance = 0.8f });
+    Check.Equal(FootstepKind.Land, softLand.Kind, "Land emits FootstepKind.Land");
+    Check.That(heavyLand.Loudness > softLand.Loudness && heavyLand.Carries > softLand.Carries,
+        "faster encumbered landing is louder and carries farther than light landing");
+
+    // 6. Steady-state WalkerFootsteps.Step allocates 0 bytes.
+    WalkerFootsteps allocWalker = new((_, _) => stone);
+    Vector3 ap = Vector3.Zero;
+    allocWalker.Appear(ap, 0f);
+    for (int i = 0; i < 20; i++)
+    {
+        ap += new Vector3(0f, 0f, -1.4f * Dt);
+        allocWalker.Step(ap, 0f, Dt, normalWalk, buf);
+    }
+    long wAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+    for (int i = 0; i < 600; i++)
+    {
+        ap += new Vector3(0f, 0f, -1.4f * Dt);
+        allocWalker.Step(ap, 0f, Dt, normalWalk, buf);
+    }
+    long wAllocAfter = GC.GetAllocatedBytesForCurrentThread();
+    Check.Equal(0L, wAllocAfter - wAllocBefore,
+        $"steady-state WalkerFootsteps.Step allocates 0 bytes (allocated {wAllocAfter - wAllocBefore})");
 });
 
 return Check.Finish("PlayerBody");

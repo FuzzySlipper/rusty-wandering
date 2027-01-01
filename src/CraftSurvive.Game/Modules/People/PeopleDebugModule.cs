@@ -12,8 +12,13 @@ public sealed class PeopleDebugModule(
     Func<string> notables,
     Func<string, int, string> hurt,
     Func<string, string, string> fit,
-    Func<string>? days = null) : IDebugCommandModule
+    Func<string>? days = null,
+    Func<string, string, string>? anim = null) : IDebugCommandModule
 {
+    [DebugCommand("craft.people.anim", Description = "Test civilian MotionBank animation states, upper-body layers, RigTwist, PlantedLegs, and Footsteps (#13421): craft.people.anim status | clear [who] | <walking|carrying|working|sheltering|conversing|greeting|idle|clip-or-layer> [who|all].")]
+    public string Anim(string action = "status", string target = "all") =>
+        anim is not null ? anim(action, target) : "Civilian animation test unavailable.";
+
     [DebugCommand("craft.people.fit", Description = "Try a notable ID, face/outfit/dye[/kit] or face+hair+beard/outfit/dye[/kit+hat]. Use bare for no accessories or seed in any slot. Append @blue~m-stout:175 to select eyes, build and height. Locals are fitted automatically. Use winter town or winter <child> to try winter clothes. Use status, off or seed town. During a conversation use portrait <resident> or portrait off.")]
     public string Fit(string recipe = "status", string target = "inn") => fit(recipe, target);
 

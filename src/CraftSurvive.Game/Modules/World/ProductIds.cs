@@ -220,6 +220,8 @@ internal static class ProductIds
 
     // Each fitting reserves IDs for head, clothes, hair, beard and up to four accessories.
     internal const ulong FittedResidentBase = 0x9_5000UL;
+    /// <summary>Joint-attached held tools, blades, and lanterns carried by fitted civilians via MotionBankHandFrame (#13421).</summary>
+    internal const ulong FittedHeldPropBase = 0x9_7000UL;
     internal const ulong FittedPortraitFill = 0x9_4802UL;
     internal const ulong FittedPortraitBackdrop = 0x9_4803UL;
     internal const ulong FittedPortraitBase = 0x9_4812UL;

@@ -3,10 +3,12 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using RustyWorlds.Footwork;
+using RustyWorlds.Presentation;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Read-only runtime parahuman body and clip playback state for one resident (#11668, #11720).</summary>
+/// <summary>Read-only runtime body, MotionBank, Footwork, and clip playback state for one resident (#11668, #11720, #13421).</summary>
 internal readonly record struct PersonPresenceDebugState(
     bool Ready,
     bool Failed,
@@ -14,7 +16,12 @@ internal readonly record struct PersonPresenceDebugState(
     string? Clip,
     float Speed,
     string? ActiveLayer = null,
-    bool LookAtActive = false)
+    bool LookAtActive = false,
+    bool MotionBankBacked = false,
+    bool PlantedFeet = false,
+    int TwistCount = 0,
+    int FootfallCount = 0,
+    string? LastSurface = null)
 {
     internal string DescribeClip()
     {
@@ -29,21 +36,26 @@ internal readonly record struct PersonPresenceDebugState(
             baseDesc += $"+{ActiveLayer}";
         if (LookAtActive)
             baseDesc += "+look";
+        if (MotionBankBacked)
+            baseDesc += "+bank";
+        if (PlantedFeet)
+            baseDesc += "+planted";
+        if (TwistCount > 0)
+            baseDesc += string.Create(CultureInfo.InvariantCulture, $"+twists({TwistCount})");
+        if (FootfallCount > 0)
+            baseDesc += string.Create(CultureInfo.InvariantCulture, $"+steps({FootfallCount}:{(LastSurface ?? "ground")})");
         return baseDesc;
     }
 }
 
 /// <summary>
-/// Decoupled runtime <c>rusty-parahuman</c> presentation for the single active stood town (#11641, #11720).
+/// Decoupled runtime civilian presentation for the single active stood town (#11641, #11720, #13421).
 /// Consumes <see cref="TownPeopleSim"/>'s live <see cref="ActiveTownPersonSnapshot"/> poses and
-/// <see cref="PersonLookSpec"/> (never branching on gameplay roles), builds <see cref="CharacterLod.Low"/>
-/// crowd bodies via <see cref="ICharactersService"/> with Wandering Years' 1840s overlay, and drives a 3-tier
-/// animation stack from <see cref="PeopleAnimationsConfig"/> (<c>content/game/people/animations.json</c>):
-/// <list type="number">
-/// <item>Tier 1: Base full-body clip playback with smooth <c>FadeSeconds</c> crossfades and gentle periodic idle cycling.</item>
-/// <item>Tier 2: Masked upper-body override &amp; additive posture layers via <c>SetLayers</c> (<c>AnimationLayersRequest</c>).</item>
-/// <item>Tier 3: Distance-gated head/neck look-at <c>JointOverride</c> via <c>SetPose</c> within nearby range.</item>
-/// </list>
+/// <see cref="PersonLookSpec"/> (never branching on gameplay roles), drives <see cref="MotionBank"/> +
+/// <see cref="PlantedLegs"/> + <see cref="Steps"/> + <see cref="Footsteps"/> + <see cref="Ue5HumanoidRig"/> twists
+/// on fitted residents (<see cref="FittedResidents"/>), and drives a 3-tier animation + <see cref="PlantedLegs"/> /
+/// <see cref="Footsteps"/> stack on fallback <c>rusty-parahuman</c> crowds from <see cref="PeopleAnimationsConfig"/>
+/// (<c>content/game/people/animations.json</c>).
 /// </summary>
 internal sealed class PeoplePresence : IDisposable
 {
@@ -57,6 +69,7 @@ internal sealed class PeoplePresence : IDisposable
     internal const string ClipCrossedArms = "crossed_arms";
     internal const string ClipWalk = "walk";
     internal const string ClipStroll = "stroll";
+    internal const string ClipHurry = "hurry";
 
     /// <summary>Struck down (#12612). Whoever gets up does so by the same way back.</summary>
     internal const string ClipFall = "fall";
@@ -64,6 +77,8 @@ internal sealed class PeoplePresence : IDisposable
     private const string HipsJoint = "mixamorig:Hips";
     private const string NeckJointName = "mixamorig:Neck";
     private const string HeadJointName = "mixamorig:Head";
+    private static readonly LegNames MixamoLeftLeg = new("mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot", "mixamorig:LeftToeBase");
+    private static readonly LegNames MixamoRightLeg = new("mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "mixamorig:RightToeBase");
     private const string AmbientBreatheLayerId = "additive-idle-breathe";
     private const string FlinchLayerId = "additive-flinch";
     private const string ClipProducer = "Studio Motion Builder Mixamo";
@@ -130,10 +145,19 @@ internal sealed class PeoplePresence : IDisposable
         internal float LookAtYawRad { get; set; }
         internal float LookAtPitchRad { get; set; }
         internal bool LookAtApplied { get; set; }
+        internal bool PoseApplied { get; set; }
         internal ActiveTownPersonSnapshot LastSnapshot { get; set; }
         internal PersonHeldPropBinding? HeldProp { get; set; }
         internal ulong? HeldPropObjectId { get; set; }
         internal bool PropHung { get; set; }
+        internal PlantedLegs? Legs { get; set; }
+        internal HipsInClip? StandHips { get; set; }
+        internal HipsInClip? WalkHips { get; set; }
+        internal CivilianFootworkState? Footwork { get; set; }
+        internal JointTwist[] Twists { get; set; } = [];
+        internal OfFeet<Vector3> CurrentHips { get; set; }
+        internal Transform GroundedTransform { get; set; } = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+        internal bool WasFallen { get; set; }
     }
 
     private sealed class RetiredResources
@@ -203,6 +227,8 @@ internal sealed class PeoplePresence : IDisposable
     internal FittedResidents Fittings { get; }
     internal FittedLook? FittedFor(PersonId id) => Fittings.Assigned.GetValueOrDefault(id);
     private readonly Func<Vector3, Vector3> toLocal;
+    private readonly Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt;
+    private readonly Action<PersonId, Footfall>? onFootfall;
     private readonly PersonHeldProps heldProps;
     private readonly ParahumanArchetypeCatalog? archetypes;
     private readonly PeopleAnimationsConfig animations;
@@ -210,11 +236,15 @@ internal sealed class PeoplePresence : IDisposable
     private readonly bool includeGarments;
     private readonly AppearanceIdPool idPool;
     private readonly Dictionary<PersonId, ResidentBody> residents = [];
+    private readonly Dictionary<PersonId, CivilianMotionTestOverride> motionOverrides = [];
     private readonly List<RetiredResources> retired = [];
     private readonly HashSet<PersonId> seenThisFrame = [];
-    private readonly JointOverride[] lookAtScratch = new JointOverride[2];
+    private readonly TwoBoneIk[] legIkScratch = new TwoBoneIk[PlantedLegs.Chains];
+    private readonly JointOverride[] poseOverrideScratch = new JointOverride[PlantedLegs.Turns + 2];
     private readonly AnimationClipLayer[] layerScratch = new AnimationClipLayer[1];
+    private readonly Footfall[] footfallScratch = new Footfall[4];
 
+    private CivilianMotionTestOverride? globalMotionOverride;
     private CharacterBundleHandle? bundle;
     private RenderResource? clipPack;
     private bool resourcesInitialized;
@@ -224,6 +254,7 @@ internal sealed class PeoplePresence : IDisposable
     private Vector3 lastPlayerWorldPos;
     private ClothingWeatherTier currentWeatherTier = ClothingWeatherTier.Fair;
     private double animClockSeconds;
+    private float pendingDeltaSeconds;
     private bool disposed;
 
     internal PeoplePresence(
@@ -233,13 +264,17 @@ internal sealed class PeoplePresence : IDisposable
         PeopleAnimationsConfig? animations = null,
         bool deferredBodies = true,
         bool includeGarments = true,
-        int slotLimit = ProductIds.PeopleAppearanceLimit)
+        int slotLimit = ProductIds.PeopleAppearanceLimit,
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
+        Action<PersonId, Footfall>? onFootfall = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
+        this.surfaceAt = surfaceAt;
+        this.onFootfall = onFootfall;
         heldProps = new PersonHeldProps(this.engine);
         Wardrobe = new FittedWardrobe(this.engine);
-        Fittings = new FittedResidents(Wardrobe, toLocal);
+        Fittings = new FittedResidents(Wardrobe, toLocal, this.engine, heldProps, surfaceAt, onFootfall);
         this.archetypes = archetypes;
         this.animations = animations ?? PeopleAnimationsConfig.Default;
         this.deferredBodies = deferredBodies;
@@ -256,14 +291,16 @@ internal sealed class PeoplePresence : IDisposable
     internal int ReadyBodyCount => residents.Values.Count(r => r.Ready) + Fittings.Count;
     internal int PreparingBodyCount => residents.Values.Count(r => !r.Ready && !r.Failed);
     internal int AnimatingCount => residents.Values.Count(r => r.Playing) + Fittings.Count;
-    internal int LayeredCount => residents.Values.Count(r => r.ActiveLayerId is not null);
-    internal int LookAtCount => residents.Values.Count(r => r.LookAtApplied);
+    internal int LayeredCount => residents.Values.Count(r => r.ActiveLayerId is not null) + Fittings.LayeredCount;
+    internal int LookAtCount => residents.Values.Count(r => r.LookAtApplied) + Fittings.LookAtCount;
+    internal int PlantedCount => residents.Values.Count(r => r.Footwork is { IsPlanted: true }) + Fittings.PlantedCount;
+    internal int TotalFootfalls => residents.Values.Sum(r => r.Footwork?.TotalFootfalls ?? 0) + Fittings.TotalFootfalls;
     internal int FailedBodyCount => residents.Values.Count(r => r.Failed);
     internal ClothingWeatherTier CurrentWeatherTier => currentWeatherTier;
     internal ClothingWeatherTier? FallbackWeatherTierFor(PersonId personId) =>
         residents.TryGetValue(personId, out ResidentBody? entry) ? entry.WeatherTier : null;
 
-    /// <summary>Looks up one resident's live runtime parahuman body and clip playback state for debug inspection (#11668, #11720).</summary>
+    /// <summary>Looks up one resident's live runtime body and clip playback state for debug inspection (#11668, #11720, #13421).</summary>
     internal bool TryGetDebugState(PersonId personId, out PersonPresenceDebugState state)
     {
         if (!disposed && Fittings.TryRead(personId, out state)) return true;
@@ -276,7 +313,12 @@ internal sealed class PeoplePresence : IDisposable
                 entry.PlayingClip,
                 entry.PlayingSpeed,
                 entry.ActiveLayerId,
-                entry.LookAtApplied);
+                entry.LookAtApplied,
+                MotionBankBacked: false,
+                PlantedFeet: entry.Footwork?.IsPlanted ?? false,
+                TwistCount: entry.Twists.Length,
+                FootfallCount: entry.Footwork?.TotalFootfalls ?? 0,
+                LastSurface: entry.Footwork?.LastFootfall?.Surface.Name);
             return true;
         }
 
@@ -290,7 +332,17 @@ internal sealed class PeoplePresence : IDisposable
     /// </summary>
     internal bool TrySetLayer(PersonId personId, string? layerId, float timeSeconds = 0f, float weightScale = 1f)
     {
-        if (disposed || !residents.TryGetValue(personId, out ResidentBody? entry))
+        if (disposed) return false;
+        if (Fittings.FigureFor(personId) is not null)
+        {
+            if (string.IsNullOrEmpty(layerId))
+                motionOverrides.Remove(personId);
+            else
+                motionOverrides[personId] = new CivilianMotionTestOverride(LayerId: layerId, LayerWeight: Math.Clamp(weightScale, 0f, 1f));
+            return true;
+        }
+
+        if (!residents.TryGetValue(personId, out ResidentBody? entry))
             return false;
 
         if (string.IsNullOrEmpty(layerId))
@@ -308,8 +360,37 @@ internal sealed class PeoplePresence : IDisposable
         return true;
     }
 
+    /// <summary>Sets or clears a live/headless civilian animation test override for one resident or all residents (#13421).</summary>
+    internal void SetMotionTestOverride(PersonId? target, CivilianMotionTestOverride? motionOverride)
+    {
+        if (target is PersonId id)
+        {
+            if (motionOverride is null) motionOverrides.Remove(id);
+            else motionOverrides[id] = motionOverride;
+        }
+        else
+        {
+            globalMotionOverride = motionOverride;
+            if (motionOverride is null) motionOverrides.Clear();
+        }
+    }
+
+    internal CivilianMotionTestOverride? GetMotionTestOverride(PersonId personId) =>
+        motionOverrides.TryGetValue(personId, out CivilianMotionTestOverride? specific)
+            ? specific
+            : globalMotionOverride;
+
+    /// <summary>Shifts foot tracking cleanly across a world-origin rebase without phantom footsteps (#13421).</summary>
+    internal void MoveOrigin(Vector3 delta)
+    {
+        if (disposed) return;
+        Fittings.MoveOrigin(delta);
+        foreach (ResidentBody entry in residents.Values)
+            entry.Footwork?.MoveOrigin(delta);
+    }
+
     /// <summary>
-    /// Synchronizes live parahuman bodies with <see cref="TownPeopleSim"/>'s visible snapshots for one frame.
+    /// Synchronizes live civilian bodies with <see cref="TownPeopleSim"/>'s visible snapshots for one frame.
     /// Does not touch Engine snapshots directly; call <see cref="Facts"/> before <c>PublishSnapshot</c> and
     /// <see cref="AfterAppearanceSnapshot"/> immediately after.
     /// </summary>
@@ -329,17 +410,22 @@ internal sealed class PeoplePresence : IDisposable
             if (residents.Count > 0 || Fittings.Count > 0 || activeTownKey is not null)
                 RetireAll();
             activeTownKey = townKey;
+            pendingDeltaSeconds = 0f;
             return;
         }
 
         // Whoever comes into town along with the player keeps their body (#12613); those left behind lose theirs below.
         activeTownKey = townKey;
+        Vector3 playerLocalPos = toLocal(playerWorldPos);
+        float stepDt = pendingDeltaSeconds;
+        pendingDeltaSeconds = 0f;
 
         Fittings.Begin();
         seenThisFrame.Clear();
         foreach (ActiveTownPersonSnapshot snap in visible)
         {
-            if (Fittings.TryPlace(snap)) continue;
+            CivilianMotionTestOverride? testOverride = GetMotionTestOverride(snap.Person.Id);
+            if (Fittings.TryPlace(snap, playerLocalPos, testOverride)) continue;
             if (!EnsureResourcesLoaded()) continue;
             seenThisFrame.Add(snap.Person.Id);
             EnvironmentChannels spotWeather = weatherAt is not null ? weatherAt(snap.WorldPos) : weather;
@@ -390,6 +476,8 @@ internal sealed class PeoplePresence : IDisposable
             entry.LastSnapshot = snap;
             if (!entry.Ready && !entry.Failed)
                 PollReady(entry);
+            if (entry.Ready)
+                UpdateParahumanGroundPlacement(entry, stepDt);
         }
 
         Fittings.End();
@@ -419,6 +507,7 @@ internal sealed class PeoplePresence : IDisposable
     internal void BeforeAppearanceSnapshot(bool drawn)
     {
         if (disposed) return;
+        Fittings.BeforeAppearanceSnapshot(drawn);
         if (!drawn)
         {
             foreach (ResidentBody entry in residents.Values)
@@ -435,9 +524,10 @@ internal sealed class PeoplePresence : IDisposable
             if (heldProps.TryGetAppearance(prop.ContentPath) is not Appearance propLook)
                 continue;
 
-            Vector3 localPos = toLocal(entry.LastSnapshot.WorldPos);
-            Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians);
-            AppearanceFact bodyFact = new(entry.ObjectId, false, 0, new Transform(localPos, rot, Vector3.One), bodyLook, true, RenderLayer.Scene);
+            Transform bodyTransform = entry.Footwork is { Initialized: true }
+                ? entry.GroundedTransform
+                : new Transform(toLocal(entry.LastSnapshot.WorldPos), Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians), Vector3.One);
+            AppearanceFact bodyFact = new(entry.ObjectId, false, 0, bodyTransform, bodyLook, true, RenderLayer.Scene);
             AppearanceFact propFact = new(propId, true, entry.ObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene);
             engine.Graphics.PublishChanges(new(
                 new[] { bodyFact, propFact },
@@ -460,7 +550,7 @@ internal sealed class PeoplePresence : IDisposable
             return [];
         }
 
-        List<AppearanceFact> facts = new(residents.Count * 2);
+        List<AppearanceFact> facts = new((residents.Count + Fittings.Count) * 2);
         Fittings.AddFacts(facts);
         foreach (ResidentBody entry in residents.Values)
         {
@@ -471,9 +561,10 @@ internal sealed class PeoplePresence : IDisposable
                 continue;
             }
 
-            Vector3 localPos = toLocal(entry.LastSnapshot.WorldPos);
-            Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians);
-            facts.Add(new AppearanceFact(entry.ObjectId, false, 0, new Transform(localPos, rot, Vector3.One), appearance, true, RenderLayer.Scene));
+            Transform bodyTransform = entry.Footwork is { Initialized: true }
+                ? entry.GroundedTransform
+                : new Transform(toLocal(entry.LastSnapshot.WorldPos), Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians), Vector3.One);
+            facts.Add(new AppearanceFact(entry.ObjectId, false, 0, bodyTransform, appearance, true, RenderLayer.Scene));
             if (entry.PropHung && entry.HeldProp is PersonHeldPropBinding prop && entry.HeldPropObjectId is ulong propId
                 && heldProps.TryGetAppearance(prop.ContentPath) is Appearance propLook)
             {
@@ -486,9 +577,9 @@ internal sealed class PeoplePresence : IDisposable
     }
 
     /// <summary>
-    /// Creates animation instances for newly published bodies, drives the 3-tier townsfolk animation stack
-    /// (declarative base crossfades + periodic idle variation, masked/additive layers, and distance-gated
-    /// head/neck look-at <c>SetPose</c>), and disposes retired resources safely after the snapshot (#11641, #11720).
+    /// Creates animation instances for newly published bodies, drives the 3-tier townsfolk animation stack +
+    /// <see cref="PlantedLegs"/> / <see cref="MotionBank"/> / <see cref="RigTwist"/> poses, and disposes retired
+    /// resources safely after the snapshot (#11641, #11720, #13421).
     /// </summary>
     internal void AfterAppearanceSnapshot(bool drawn, double deltaSeconds = 1d / 60d)
     {
@@ -498,6 +589,7 @@ internal sealed class PeoplePresence : IDisposable
         FlushRetired();
 
         double dt = Math.Clamp(deltaSeconds, 0d, 0.25d);
+        pendingDeltaSeconds = drawn ? (float)dt : 0f;
         Fittings.AfterSnapshot(drawn ? dt : 0);
         if (!ResourcesReady) return;
         if (drawn) animClockSeconds += dt;
@@ -549,8 +641,14 @@ internal sealed class PeoplePresence : IDisposable
             }
 
             // Tier 1: Declarative base full-body clip playback with smooth FadeSeconds crossfade.
+            CivilianMotionTestOverride? testOverride = GetMotionTestOverride(entry.PersonId);
             (string desiredClip, float desiredSpeed, float fadeSeconds) = SelectClip(
                 entry.LastSnapshot, animations, entry.IdleVariantEpoch, holdingProp: entry.HeldProp.HasValue);
+            if (!string.IsNullOrWhiteSpace(testOverride?.ActivityOrClip)
+                && animations.Clips.Contains(testOverride.ActivityOrClip, StringComparer.Ordinal))
+            {
+                desiredClip = testOverride.ActivityOrClip;
+            }
             float quantizedSpeed = MathF.Round(desiredSpeed / SpeedQuantizeStep) * SpeedQuantizeStep;
             bool changed = !entry.Playing
                 || !string.Equals(entry.PlayingClip, desiredClip, StringComparison.Ordinal)
@@ -577,10 +675,10 @@ internal sealed class PeoplePresence : IDisposable
             }
 
             // Tier 2: Masked upper-body override / additive posture layers via SetLayers.
-            UpdateLayers(entry, walking, distSq <= lookMaxDistSq);
+            UpdateLayers(entry, walking, distSq <= lookMaxDistSq, testOverride);
 
-            // Tier 3: Distance-gated head/neck look-at JointOverride via SetPose.
-            UpdateLookAt(entry, distSq, lookMaxDist, (float)dt);
+            // Tier 3: Grounded PlantedLegs IK + distance-gated head/neck look-at + RigTwist via SetPose.
+            UpdatePoseAndLookAt(entry, distSq, lookMaxDist, (float)dt);
         }
     }
 
@@ -639,7 +737,9 @@ internal sealed class PeoplePresence : IDisposable
     internal string Readout() => string.Create(CultureInfo.InvariantCulture,
         $"town={activeTownKey ?? "none"} ready={ReadyBodyCount}/{ActiveBodyCount} preparing={PreparingBodyCount} " +
         $"animating={AnimatingCount} clips={animations.Clips.Length} layered={LayeredCount} lookAt={LookAtCount} " +
-        $"failed={FailedBodyCount} overlay={overlayLoaded} fitted={Fittings.Count} bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
+        $"failed={FailedBodyCount} overlay={overlayLoaded} fitted={Fittings.Count} " +
+        $"motionBank={Wardrobe.MotionBankLoaded} planted={PlantedCount} footfalls={TotalFootfalls} " +
+        $"bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
 
     public void Dispose()
     {
@@ -650,6 +750,8 @@ internal sealed class PeoplePresence : IDisposable
         Wardrobe.Dispose();
         heldProps.Dispose();
         idPool.Clear();
+        motionOverrides.Clear();
+        globalMotionOverride = null;
         if (bundle is CharacterBundleHandle b)
         {
             engine.Characters.CloseBundle(b);
@@ -758,7 +860,7 @@ internal sealed class PeoplePresence : IDisposable
         foreach (string clip in animations.Clips)
             engine.Animation.FitAnimationClipTranslation(new(built.Mesh, clipPack!, clip, HipsJoint, hipsScale, Vector3.Zero));
 
-        // Cache clip and joint indices once per ready body so Tier 2 SetLayers & Tier 3 SetPose run with zero lookups.
+        // Cache clip, joint, PlantedLegs, and RigTwist data once per ready body so hot paths allocate nothing.
         CacheRigIndices(entry, built.Mesh);
 
         entry.Appearance = engine.Animation.CreateAnimatedMeshAppearance(new(built.Mesh));
@@ -775,12 +877,42 @@ internal sealed class PeoplePresence : IDisposable
         if (jointByName.TryGetValue(NeckJointName, out uint neck)) entry.NeckJoint = neck;
         if (jointByName.TryGetValue(HeadJointName, out uint head)) entry.HeadJoint = head;
 
-        if (animations.Layers.Count == 0) return;
+        entry.Twists = CivilianRigTwists.ResolvePresent(joints);
 
         Dictionary<string, uint> clipByName = new(StringComparer.Ordinal);
         ReadOnlySpan<AnimationClipInfo> clips = engine.Animation.ReadClips(mesh).Span;
         for (int i = 0; i < clips.Length; i++)
             clipByName[clips[i].Name] = (uint)i;
+
+        // Build PlantedLegs + Steps + Footwork.Footsteps when the Mixamo leg bones and walk/idle clips are present (#13421).
+        if (jointByName.ContainsKey(MixamoLeftLeg.Thigh) && jointByName.ContainsKey(MixamoLeftLeg.Calf)
+            && jointByName.ContainsKey(MixamoLeftLeg.Foot) && jointByName.ContainsKey(MixamoLeftLeg.Ball!)
+            && jointByName.ContainsKey(MixamoRightLeg.Thigh) && jointByName.ContainsKey(MixamoRightLeg.Calf)
+            && jointByName.ContainsKey(MixamoRightLeg.Foot) && jointByName.ContainsKey(MixamoRightLeg.Ball!)
+            && clipByName.ContainsKey(ClipIdle) && clipByName.ContainsKey(ClipWalk))
+        {
+            try
+            {
+                PlantedLegs legs = PlantedLegs.Of(engine.Animation, mesh, MixamoLeftLeg, MixamoRightLeg, ClipIdle, ClipWalk);
+                HipsInClip standHips = legs.HipsIn(engine.Animation, mesh, ClipIdle);
+                HipsInClip walkHips = legs.HipsIn(engine.Animation, mesh, ClipWalk);
+                Stride? runStride = clipByName.ContainsKey(ClipHurry)
+                    ? legs.RunIn(engine.Animation, mesh, ClipHurry)
+                    : null;
+                entry.Legs = legs;
+                entry.StandHips = standHips;
+                entry.WalkHips = walkHips;
+                entry.CurrentHips = legs.Hips;
+                entry.Footwork = new CivilianFootworkState(legs.Stride, new StepsTuning(), runStride, surfaceAt);
+            }
+            catch (Exception ex) when (ex is EngineCallException or InvalidOperationException or KeyNotFoundException)
+            {
+                entry.Legs = null;
+                entry.Footwork = null;
+            }
+        }
+
+        if (animations.Layers.Count == 0) return;
 
         Dictionary<string, ResolvedLayer> resolved = new(StringComparer.Ordinal);
         foreach (PeopleAnimationLayerSpec spec in animations.Layers.Values)
@@ -805,13 +937,79 @@ internal sealed class PeoplePresence : IDisposable
         entry.Layers = resolved;
     }
 
-    private void UpdateLayers(ResidentBody entry, bool walking, bool nearby)
+    private void UpdateParahumanGroundPlacement(ResidentBody entry, float deltaSeconds)
+    {
+        Vector3 localPos = toLocal(entry.LastSnapshot.WorldPos);
+        float yaw = entry.LastSnapshot.YawRadians;
+        bool fallen = entry.LastSnapshot.State is TownPersonState.Down or TownPersonState.Rising;
+
+        if (fallen || entry.Footwork is null || entry.Legs is null || entry.StandHips is null || entry.WalkHips is null)
+        {
+            if (fallen) entry.WasFallen = true;
+            entry.GroundedTransform = new Transform(localPos, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), Vector3.One);
+            return;
+        }
+
+        if (!entry.Footwork.Initialized || entry.WasFallen)
+        {
+            entry.Footwork.Appear(localPos, yaw);
+            entry.WasFallen = false;
+        }
+        else if (deltaSeconds > 0f)
+        {
+            FootstepPosture posture = new()
+            {
+                MoveSpeed = MathF.Max(0f, entry.LastSnapshot.Stride),
+                Encumbrance = entry.HeldProp.HasValue ? 0.15f : 0f,
+            };
+            int emitted = entry.Footwork.Step(localPos, yaw, deltaSeconds, posture, footfallScratch);
+            if (onFootfall is not null)
+            {
+                for (int i = 0; i < emitted; i++)
+                    onFootfall(entry.PersonId, footfallScratch[i]);
+            }
+        }
+
+        OfFeet<Vector3> hips = HipsInClip.Mix(
+            entry.StandHips.At((float)((animClockSeconds * 0.5) % 1.0)),
+            entry.WalkHips.At(entry.Footwork.Phase),
+            entry.Footwork.Walks);
+        entry.CurrentHips = hips;
+
+        Transform placed = new(
+            entry.Footwork.LocalFeet,
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.Footwork.ModelYaw),
+            Vector3.One);
+        float lower = entry.Legs.Lower(entry.Footwork.Steps, placed, hips);
+        if (!float.IsFinite(lower)) lower = 0f;
+        entry.GroundedTransform = placed with { Translation = placed.Translation - Vector3.UnitY * lower };
+    }
+
+    private void UpdateLayers(ResidentBody entry, bool walking, bool nearby, CivilianMotionTestOverride? testOverride)
     {
         if (entry.Instance is null || entry.Layers is null) return;
 
         string? desiredId = entry.RequestedLayerId;
         float weightScale = entry.RequestedLayerWeight;
         float timeSeconds = entry.RequestedLayerTime;
+
+        if (desiredId is null && testOverride is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(testOverride.LayerId) && entry.Layers.ContainsKey(testOverride.LayerId))
+            {
+                desiredId = testOverride.LayerId;
+                weightScale = Math.Clamp(testOverride.LayerWeight, 0f, 1f);
+                timeSeconds = (float)(animClockSeconds % 4.0);
+            }
+            else if (testOverride.State is CivilianMotionState forcedState
+                && CivilianMotionPolicy.ResolveParahumanLayerId(forcedState, animations) is string mappedLayer)
+            {
+                desiredId = mappedLayer;
+                weightScale = Math.Clamp(testOverride.LayerWeight, 0f, 1f);
+                timeSeconds = (float)(animClockSeconds % 4.0);
+            }
+        }
+
         if (entry.LastSnapshot.Flinch > 0f && entry.Layers.ContainsKey(FlinchLayerId))
         {
             desiredId = FlinchLayerId;
@@ -852,76 +1050,106 @@ internal sealed class PeoplePresence : IDisposable
         }
     }
 
-    private void UpdateLookAt(ResidentBody entry, float distSq, float maxDist, float dt)
+    private void UpdatePoseAndLookAt(ResidentBody entry, float distSq, float maxDist, float dt)
     {
-        if (entry.Instance is null || entry.HeadJoint is null) return;
+        if (entry.Instance is null) return;
 
-        PeoplePoseControlsSpec cfg = animations.PoseControls;
-        float targetWeight = 0f;
-        float targetYaw = 0f;
-        float targetPitch = 0f;
-
-        if (maxDist > 0f && distSq <= maxDist * maxDist && distSq > 0.04f)
+        int ikCount = 0;
+        int overrideCount = 0;
+        if (entry.Legs is not null && entry.Footwork is { Initialized: true })
         {
-            Vector3 toPlayer = lastPlayerWorldPos - entry.LastSnapshot.WorldPos;
-            float dist = MathF.Sqrt(distSq);
-            float sinY = MathF.Sin(entry.LastSnapshot.YawRadians);
-            float cosY = MathF.Cos(entry.LastSnapshot.YawRadians);
-            // Local +Z is forward (sinY, cosY); local +X is character-left (cosY, -sinY).
-            float fwdDot = (toPlayer.X * sinY) + (toPlayer.Z * cosY);
-            float leftDot = (toPlayer.X * cosY) - (toPlayer.Z * sinY);
-            float relYawRad = MathF.Atan2(leftDot, fwdDot);
-            float engageRad = LookAtEngageFovDegrees * (MathF.PI / 180f);
+            overrideCount = entry.Legs.Pose(
+                entry.Footwork.Steps,
+                entry.GroundedTransform,
+                entry.CurrentHips,
+                weight: 1f,
+                legIkScratch,
+                poseOverrideScratch,
+                out ikCount);
+        }
 
-            if (MathF.Abs(relYawRad) <= engageRad)
+        bool lookAtNow = false;
+        if (entry.HeadJoint is uint headJoint)
+        {
+            PeoplePoseControlsSpec cfg = animations.PoseControls;
+            float targetWeight = 0f;
+            float targetYaw = 0f;
+            float targetPitch = 0f;
+
+            if (maxDist > 0f && distSq <= maxDist * maxDist && distSq > 0.04f)
             {
-                float maxYawRad = cfg.LookAtMaxYawDegrees * (MathF.PI / 180f);
-                float maxPitchRad = cfg.LookAtMaxPitchDegrees * (MathF.PI / 180f);
-                float horiz = MathF.Sqrt((toPlayer.X * toPlayer.X) + (toPlayer.Z * toPlayer.Z));
-                float dy = (lastPlayerWorldPos.Y + cfg.LookAtEyeHeightMetres) - (entry.LastSnapshot.WorldPos.Y + cfg.LookAtEyeHeightMetres);
-                targetYaw = Math.Clamp(relYawRad, -maxYawRad, maxYawRad);
-                targetPitch = Math.Clamp(-MathF.Atan2(dy, MathF.Max(horiz, 0.25f)), -maxPitchRad, maxPitchRad);
+                Vector3 toPlayer = lastPlayerWorldPos - entry.LastSnapshot.WorldPos;
+                float dist = MathF.Sqrt(distSq);
+                float sinY = MathF.Sin(entry.LastSnapshot.YawRadians);
+                float cosY = MathF.Cos(entry.LastSnapshot.YawRadians);
+                // Local +Z is forward (sinY, cosY); local +X is character-left (cosY, -sinY).
+                float fwdDot = (toPlayer.X * sinY) + (toPlayer.Z * cosY);
+                float leftDot = (toPlayer.X * cosY) - (toPlayer.Z * sinY);
+                float relYawRad = MathF.Atan2(leftDot, fwdDot);
+                float engageRad = LookAtEngageFovDegrees * (MathF.PI / 180f);
 
-                float distFade = dist <= cfg.LookAtFadeStartMetres
-                    ? 1f
-                    : Math.Clamp((maxDist - dist) / MathF.Max(0.1f, maxDist - cfg.LookAtFadeStartMetres), 0f, 1f);
-                float fovFade = 1f - Math.Clamp((MathF.Abs(relYawRad) - maxYawRad) / MathF.Max(0.1f, engageRad - maxYawRad), 0f, 1f);
-                targetWeight = distFade * fovFade;
+                if (MathF.Abs(relYawRad) <= engageRad)
+                {
+                    float maxYawRad = cfg.LookAtMaxYawDegrees * (MathF.PI / 180f);
+                    float maxPitchRad = cfg.LookAtMaxPitchDegrees * (MathF.PI / 180f);
+                    float horiz = MathF.Sqrt((toPlayer.X * toPlayer.X) + (toPlayer.Z * toPlayer.Z));
+                    float dy = (lastPlayerWorldPos.Y + cfg.LookAtEyeHeightMetres) - (entry.LastSnapshot.WorldPos.Y + cfg.LookAtEyeHeightMetres);
+                    targetYaw = Math.Clamp(relYawRad, -maxYawRad, maxYawRad);
+                    targetPitch = Math.Clamp(-MathF.Atan2(dy, MathF.Max(horiz, 0.25f)), -maxPitchRad, maxPitchRad);
+
+                    float distFade = dist <= cfg.LookAtFadeStartMetres
+                        ? 1f
+                        : Math.Clamp((maxDist - dist) / MathF.Max(0.1f, maxDist - cfg.LookAtFadeStartMetres), 0f, 1f);
+                    float fovFade = 1f - Math.Clamp((MathF.Abs(relYawRad) - maxYawRad) / MathF.Max(0.1f, engageRad - maxYawRad), 0f, 1f);
+                    targetWeight = distFade * fovFade;
+                }
+            }
+
+            float alpha = dt <= 0f ? 1f : 1f - MathF.Exp(-LookAtSmoothRate * dt);
+            entry.LookAtWeight += (targetWeight - entry.LookAtWeight) * alpha;
+            entry.LookAtYawRad += (targetYaw - entry.LookAtYawRad) * alpha;
+            entry.LookAtPitchRad += (targetPitch - entry.LookAtPitchRad) * alpha;
+
+            if (entry.LookAtWeight > LookAtActiveEpsilon)
+            {
+                if (entry.NeckJoint is uint neck && cfg.LookAtNeckWeight > 0f && overrideCount < poseOverrideScratch.Length)
+                {
+                    Quaternion qNeck = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LookAtYawRad * cfg.LookAtNeckWeight)
+                        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, entry.LookAtPitchRad * cfg.LookAtNeckWeight);
+                    poseOverrideScratch[overrideCount++] = JointOverride.AddLocalRotation(neck, qNeck, entry.LookAtWeight);
+                }
+
+                if (cfg.LookAtHeadWeight > 0f && overrideCount < poseOverrideScratch.Length)
+                {
+                    Quaternion qHead = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LookAtYawRad * cfg.LookAtHeadWeight)
+                        * Quaternion.CreateFromAxisAngle(Vector3.UnitX, entry.LookAtPitchRad * cfg.LookAtHeadWeight);
+                    poseOverrideScratch[overrideCount++] = JointOverride.AddLocalRotation(headJoint, qHead, entry.LookAtWeight);
+                }
+
+                lookAtNow = true;
+            }
+            else
+            {
+                entry.LookAtWeight = 0f;
             }
         }
 
-        float alpha = dt <= 0f ? 1f : 1f - MathF.Exp(-LookAtSmoothRate * dt);
-        entry.LookAtWeight += (targetWeight - entry.LookAtWeight) * alpha;
-        entry.LookAtYawRad += (targetYaw - entry.LookAtYawRad) * alpha;
-        entry.LookAtPitchRad += (targetPitch - entry.LookAtPitchRad) * alpha;
+        entry.LookAtApplied = lookAtNow;
 
-        if (entry.LookAtWeight > LookAtActiveEpsilon)
+        if (ikCount > 0 || overrideCount > 0 || entry.Twists.Length > 0)
         {
-            int count = 0;
-            if (entry.NeckJoint is uint neck && cfg.LookAtNeckWeight > 0f)
-            {
-                Quaternion qNeck = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LookAtYawRad * cfg.LookAtNeckWeight)
-                    * Quaternion.CreateFromAxisAngle(Vector3.UnitX, entry.LookAtPitchRad * cfg.LookAtNeckWeight);
-                lookAtScratch[count++] = JointOverride.AddLocalRotation(neck, qNeck, entry.LookAtWeight);
-            }
-
-            if (cfg.LookAtHeadWeight > 0f)
-            {
-                Quaternion qHead = Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LookAtYawRad * cfg.LookAtHeadWeight)
-                    * Quaternion.CreateFromAxisAngle(Vector3.UnitX, entry.LookAtPitchRad * cfg.LookAtHeadWeight);
-                lookAtScratch[count++] = JointOverride.AddLocalRotation(entry.HeadJoint.Value, qHead, entry.LookAtWeight);
-            }
-
             engine.Animation.SetPose(new AnimationPoseRequest(
-                entry.Instance, ReadOnlyMemory<TwoBoneIk>.Empty, lookAtScratch.AsMemory(0, count)));
-            entry.LookAtApplied = true;
+                entry.Instance,
+                ikCount > 0 ? legIkScratch.AsMemory(0, ikCount) : ReadOnlyMemory<TwoBoneIk>.Empty,
+                overrideCount > 0 ? poseOverrideScratch.AsMemory(0, overrideCount) : ReadOnlyMemory<JointOverride>.Empty,
+                entry.Twists.Length > 0 ? entry.Twists : ReadOnlyMemory<JointTwist>.Empty));
+            entry.PoseApplied = true;
         }
-        else if (entry.LookAtApplied)
+        else if (entry.PoseApplied)
         {
             engine.Animation.SetPose(new AnimationPoseRequest(
                 entry.Instance, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty));
-            entry.LookAtWeight = 0f;
-            entry.LookAtApplied = false;
+            entry.PoseApplied = false;
         }
     }
 
@@ -985,12 +1213,13 @@ internal sealed class PeoplePresence : IDisposable
             entry.ActiveLayerId = null;
         }
 
-        if (entry.LookAtApplied)
+        if (entry.LookAtApplied || entry.PoseApplied)
         {
             engine.Animation.SetPose(new AnimationPoseRequest(
                 entry.Instance!, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty));
             entry.LookAtWeight = 0f;
             entry.LookAtApplied = false;
+            entry.PoseApplied = false;
         }
     }
 
@@ -1018,6 +1247,7 @@ internal sealed class PeoplePresence : IDisposable
         entry.Playing = false;
         entry.ActiveLayerId = null;
         entry.LookAtApplied = false;
+        entry.PoseApplied = false;
     }
 
     private void FlushRetired()

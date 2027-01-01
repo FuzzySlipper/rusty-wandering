@@ -248,6 +248,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     {
         // Living world-space particles move with the frame when the origin rebases; backdrop particles stay put (#12604).
         frame.Rebased += ShiftParticles;
+        frame.Rebased += ShiftPeoplePresenceOrigin;
         terrain = new TerrainWorld(context.Engine, context.Content, worlds.Current.Map.Configuration, frame, store, ui, worlds.Current.Map,
             TownPlanner.Laid(townContent));
         terrain.Edited += entities.ApplyTerrainEdits;
@@ -1317,6 +1318,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void ShiftParticles(System.Numerics.Vector3 offset) => engine.Presentation.ShiftParticles(offset);
 
+    private void ShiftPeoplePresenceOrigin(System.Numerics.Vector3 offset) => peoplePresence?.MoveOrigin(offset);
+
     private void OnWorldThingsRebased(System.Numerics.Vector3 _) => worldThings?.OnOriginRebased();
 
     private void OnWorldThingsOriginCommitted(WorldOriginCommitReceipt receipt) => worldThings?.OnOriginCommitted(receipt);
@@ -1929,6 +1932,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!worldBuilt) return;
         worldBuilt = false;
         frame.Rebased -= ShiftParticles;
+        frame.Rebased -= ShiftPeoplePresenceOrigin;
         frame.Rebased -= OnWorldThingsRebased;
         frame.Committed -= OnWorldThingsOriginCommitted;
         player.OnInputCleared -= OnPlayerInputClearedForThings;
@@ -2096,7 +2100,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 worldBuilt ? player.WorldFeetPosition : System.Numerics.Vector3.Zero,
                 metres,
                 label))));
-        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident, PeopleDaysReadout)));
+        RequireRegistration(registrar.Register(new Modules.People.PeopleDebugModule(PeopleCensusReadout, InspectPersonReadout, PeopleScheduleReadout, PeopleLiveReadout, PeoplePresenceReadout, PeopleNotablesReadout, HurtPerson, FitResident, PeopleDaysReadout, AnimateResident)));
         RequireRegistration(registrar.Register(new InteractionDebugModule(town.Interactions)));
         RequireRegistration(registrar.Register(entityDebug));
         RequireRegistration(registrar.Register(new OverlaysDebugModule(debugOverlays)));
@@ -2753,6 +2757,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (worldBuilt)
         {
             frame.Rebased -= ShiftParticles;
+        frame.Rebased -= ShiftPeoplePresenceOrigin;
             frame.Rebased -= OnWorldThingsRebased;
             frame.Committed -= OnWorldThingsOriginCommitted;
             player.OnInputCleared -= OnPlayerInputClearedForThings;

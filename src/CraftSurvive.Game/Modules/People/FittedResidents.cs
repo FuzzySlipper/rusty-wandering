@@ -2,17 +2,28 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
+using RustyWorlds.Footwork;
 
 namespace CraftSurvive.Game.Modules.People;
 
 /// <summary>Town fittings on live residents. Keep selection through trips indoors, modulate automatically
 /// from continuous <see cref="EnvironmentChannels"/> with hysteresis, preserve manual debug overrides,
-/// and release retired instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
-internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vector3> toLocal) : IDisposable
+/// drive <see cref="RustyWorlds.Presentation.MotionBank"/> + <see cref="RustyWorlds.Presentation.PlantedLegs"/> +
+/// <see cref="Footsteps"/> + <see cref="RustyWorlds.Presentation.MotionBankHandFrame"/> held props, and release
+/// retired instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
+internal sealed class FittedResidents(
+    FittedWardrobe wardrobe,
+    Func<Vector3, Vector3> toLocal,
+    IEngineContext? engine = null,
+    PersonHeldProps? heldProps = null,
+    Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
+    Action<PersonId, Footfall>? onFootfall = null) : IDisposable
 {
-    private sealed class Wearer(ulong index)
+    private sealed class Wearer(PersonId personId, ulong index)
     {
+        internal PersonId PersonId { get; } = personId;
         internal ulong Index { get; } = index;
+        internal ulong HeldPropObjectId { get; } = ProductIds.FittedHeldPropBase + index;
         internal FittedPlacement Model { get; } = new(ProductIds.FittedResidentBase + FittedFigure.Slots * index);
         internal bool Seen { get; set; }
         internal float Yaw { get; set; }
@@ -33,9 +44,14 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
 
     internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
     internal int Count => visible.Count;
+    internal int PlantedCount => visible.Values.Count(w => w.Model.Figure?.Footwork is { IsPlanted: true });
+    internal int LayeredCount => visible.Values.Count(w => w.Model.Motion.ActiveLayer is not null);
+    internal int LookAtCount => visible.Values.Count(w => w.Model.Motion.LookAtActive);
+    internal int TotalFootfalls => visible.Values.Sum(w => w.Model.Figure?.Footwork?.TotalFootfalls ?? 0);
 
     private TownRoster? current;
     private bool disabled;
+    private float pendingDeltaSeconds;
 
     /// <summary>Disables fitted wardrobe presentation until re-seeded or entering another town (<c>craft.people.fit off</c>).</summary>
     internal void Disable()
@@ -270,32 +286,60 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         return true;
     }
 
+    internal FittedFigure? FigureFor(PersonId id) =>
+        visible.TryGetValue(id, out Wearer? wearer) ? wearer.Model.Figure : null;
+
+    internal void MoveOrigin(Vector3 delta)
+    {
+        foreach (Wearer wearer in visible.Values)
+            wearer.Model.MoveOrigin(delta);
+    }
+
     internal void Begin()
     {
         foreach (var wearer in visible.Values) wearer.Seen = false;
     }
 
-    internal bool TryPlace(ActiveTownPersonSnapshot snap)
+    internal bool TryPlace(
+        ActiveTownPersonSnapshot snap,
+        Vector3? playerLocalPos = null,
+        CivilianMotionTestOverride? motionOverride = null)
     {
         if (!Assigned.TryGetValue(snap.Person.Id, out var look) || snap.State == TownPersonState.IndoorsOffStage) return false;
         if (!visible.TryGetValue(snap.Person.Id, out var wearer))
         {
             if (!slots.TryRent(out ulong index)) return false;
-            wearer = new Wearer(index);
+            wearer = new Wearer(snap.Person.Id, index);
             visible.Add(snap.Person.Id, wearer);
         }
 
         wearer.Seen = true;
         wearer.Yaw = snap.YawRadians;
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, snap.YawRadians);
-        wearer.Model.Set(wardrobe, look, new(toLocal(snap.WorldPos), rotation, new Vector3(look.Body.Scale)),
-            portrait: false, moving: snap.State == TownPersonState.Walking,
-            fallPhase: snap.State is TownPersonState.Down or TownPersonState.Rising ? snap.Fallen : null, hit: snap.Flinch);
+        Action<Footfall>? footfallCallback = onFootfall is not null
+            ? footfall => onFootfall(wearer.PersonId, footfall)
+            : null;
+        wearer.Model.Set(
+            wardrobe,
+            look,
+            new(toLocal(snap.WorldPos), rotation, new Vector3(look.Body.Scale)),
+            portrait: false,
+            moving: snap.State == TownPersonState.Walking,
+            fallPhase: snap.State is TownPersonState.Down or TownPersonState.Rising ? snap.Fallen : null,
+            hit: snap.Flinch,
+            yawRadians: snap.YawRadians,
+            deltaSeconds: pendingDeltaSeconds,
+            snap: snap,
+            playerPos: playerLocalPos,
+            surfaceAt: surfaceAt,
+            onFootfall: footfallCallback,
+            motionOverride: motionOverride);
         return true;
     }
 
     internal void End()
     {
+        pendingDeltaSeconds = 0f;
         foreach ((PersonId id, Wearer wearer) in visible)
         {
             if (wearer.Seen) continue;
@@ -310,13 +354,59 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         End();
     }
 
+    /// <summary>
+    /// Hangs each newly visible fitted resident's held tool/weapon/lantern onto its <c>ue5-core-82</c> hand joint
+    /// (<c>hand_r</c> / <c>hand_l</c>) using <see cref="RustyWorlds.Presentation.MotionBankHandFrame"/> orientation (#13421).
+    /// </summary>
+    internal void BeforeAppearanceSnapshot(bool drawn)
+    {
+        if (!drawn)
+        {
+            foreach (Wearer wearer in visible.Values)
+                wearer.Model.PropHung = false;
+            return;
+        }
+
+        if (engine is null || heldProps is null)
+            return;
+
+        foreach (Wearer wearer in visible.Values)
+        {
+            if (wearer.Model.PropHung || wearer.Model.Figure is not FittedFigure fig)
+                continue;
+            if (fig.HeldProp is not PersonHeldPropBinding prop)
+                continue;
+            if (heldProps.TryGetAppearance(prop.ContentPath) is not Appearance propLook)
+                continue;
+
+            AppearanceFact bodyFact = new(fig.PrimaryObjectId, false, 0, fig.GroundedPlacement, fig.PrimaryAppearance, true, RenderLayer.Scene, ShadowCasting.Cast);
+            AppearanceFact propFact = new(wearer.HeldPropObjectId, true, fig.PrimaryObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene);
+            engine.Graphics.PublishChanges(new(
+                new[] { bodyFact, propFact },
+                ReadOnlyMemory<ulong>.Empty,
+                new[] { new MeshJointAttachment(wearer.HeldPropObjectId, prop.JointName) }));
+            wearer.Model.PropHung = true;
+        }
+    }
+
     internal void AddFacts(List<AppearanceFact> facts)
     {
-        foreach (var wearer in visible.Values) facts.AddRange(wearer.Model.Facts());
+        foreach (var wearer in visible.Values)
+        {
+            facts.AddRange(wearer.Model.Facts());
+            if (wearer.Model.PropHung
+                && heldProps is not null
+                && wearer.Model.Figure is { HeldProp: PersonHeldPropBinding prop } fig
+                && heldProps.TryGetAppearance(prop.ContentPath) is Appearance propLook)
+            {
+                facts.Add(new AppearanceFact(wearer.HeldPropObjectId, true, fig.PrimaryObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene));
+            }
+        }
     }
 
     internal void AfterSnapshot(double dt)
     {
+        pendingDeltaSeconds = dt > 0d ? (float)Math.Clamp(dt, 0d, 0.25d) : 0f;
         foreach (var wearer in leaving)
         {
             wearer.Model.Dispose();
@@ -330,7 +420,7 @@ internal sealed class FittedResidents(FittedWardrobe wardrobe, Func<Vector3, Vec
         string.Join('\n', Assigned.Select(p =>
             $"person={p.Key.ShortHex} frame={p.Value.Frame} recipe={p.Value.Key} " +
             (visible.TryGetValue(p.Key, out var w) && w.Model.Look == p.Value
-                ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2}") : "visible=False") +
+                ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2} clip={w.Model.Motion.DescribeClip()}") : "visible=False") +
             $" eyes={p.Value.EyeColour} body={p.Value.Body.Key} heightCm={p.Value.Body.HeightCm}"));
 
     public void Dispose()

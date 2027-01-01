@@ -1,0 +1,1372 @@
+{
+  "schema": "motion-bank-runtime/1",
+  "bankId": "wandering-fitted-civilians",
+  "version": "1",
+  "builtAt": "2027-01-01T00:00:00Z",
+  "rig": "ue5-core-82",
+  "fps": 30,
+  "frames": {
+    "m_med_nrw": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "victor-town.glb",
+      "heightM": 1.7404,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "m_med_nrw.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "victor-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "victor-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "victor-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "m_med_nrw.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "m_med_nrw.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-trey": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-trey-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-trey.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-trey.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-trey.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-mateo": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-mateo-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-mateo.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-mateo-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-mateo-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-mateo-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-mateo.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-mateo.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-aoi": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-aoi-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-aoi.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-aoi-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-aoi-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-aoi-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-aoi.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-aoi.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-orlando": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-orlando-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-orlando.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-orlando-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-orlando-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-orlando-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-orlando.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-orlando.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-trey": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-trey-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-trey.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-trey.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-trey.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-victor": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-victor-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-victor.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-victor-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-victor-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-victor-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-victor.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-victor.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-jorge": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-jorge-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-jorge.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-jorge-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-jorge-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-jorge-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-jorge.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-jorge.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-trey": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-trey-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-trey.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-trey-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-trey.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-trey.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-kelvin": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-kelvin-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-kelvin.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-kelvin-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-kelvin-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-kelvin-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-kelvin.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-kelvin.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-mikel": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-mikel-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-mikel.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-mikel-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-mikel-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-mikel-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-mikel.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-mikel.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "f_med_nrw": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "vivian-town.glb",
+      "heightM": 1.5979,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "f_med_nrw.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "f_med_nrw.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "f_med_nrw.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-vivian": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-vivian-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-vivian.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-vivian.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-vivian.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-aera": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-aera-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-aera.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-aera-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-aera-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-aera-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-aera.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-aera.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-jelena": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-jelena-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-jelena.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-jelena-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-jelena-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-jelena-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-jelena.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-jelena.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-6-8-sunita": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-6-8-sunita-town.glb",
+      "heightM": 1.24,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-6-8-sunita.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-6-8-sunita-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-6-8-sunita-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-6-8-sunita-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-6-8-sunita.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-6-8-sunita.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-vivian": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-vivian-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-vivian.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-vivian.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-vivian.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-tuya": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-tuya-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-tuya.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-tuya-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-tuya-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-tuya-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-tuya.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-tuya.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-asha": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-asha-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-asha.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-asha-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-asha-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-asha-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-asha.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-asha.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-9-12-ada": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-9-12-ada-town.glb",
+      "heightM": 1.42,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-9-12-ada.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-9-12-ada-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-9-12-ada-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-9-12-ada-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-9-12-ada.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-9-12-ada.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-vivian": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-vivian-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-vivian.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-vivian-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-vivian.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-vivian.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-celeste": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-celeste-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-celeste.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-celeste-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-celeste-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-celeste-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-celeste.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-celeste.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-etta": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-etta-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-etta.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-etta-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-etta-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-etta-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-etta.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-etta.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    },
+    "child-13-15-zuri": {
+      "rigSignature": "ue5-core-82",
+      "referenceGlb": "child-13-15-zuri-town.glb",
+      "heightM": 1.6,
+      "bindByJointNames": true,
+      "clipPacks": [
+        {
+          "packId": "reactions",
+          "glb": "child-13-15-zuri.clips.glb",
+          "bindByJointNames": true,
+          "license": "UAL1 Standard",
+          "clips": [
+            "flinch",
+            "fall"
+          ]
+        }
+      ],
+      "clips": {
+        "Standing-Idle": {
+          "packId": "embedded",
+          "glb": "child-13-15-zuri-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "Walk": {
+          "packId": "embedded",
+          "glb": "child-13-15-zuri-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "LookAndTalk": {
+          "packId": "embedded",
+          "glb": "child-13-15-zuri-town.glb",
+          "durationSec": 0.0,
+          "loop": true
+        },
+        "flinch": {
+          "packId": "reactions",
+          "glb": "child-13-15-zuri.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        },
+        "fall": {
+          "packId": "reactions",
+          "glb": "child-13-15-zuri.clips.glb",
+          "durationSec": 0.0,
+          "loop": false
+        }
+      }
+    }
+  },
+  "bodies": {
+    "townsman-abel": {
+      "frame": "m_med_nrw",
+      "bindByJointNames": true,
+      "license": "UAL1 Standard",
+      "nearParts": [
+        {
+          "id": "head",
+          "slot": "head",
+          "glb": "abel-town.glb",
+          "primary": true,
+          "bindByJointNames": true
+        },
+        {
+          "id": "outfit",
+          "slot": "outfit",
+          "glb": "butcher.glb",
+          "bindByJointNames": true
+        },
+        {
+          "id": "hair",
+          "slot": "hair",
+          "glb": "groom/abel-short.glb",
+          "bindByJointNames": true
+        }
+      ]
+    },
+    "townswoman-aera": {
+      "frame": "f_med_nrw",
+      "bindByJointNames": true,
+      "license": "UAL1 Standard",
+      "nearParts": [
+        {
+          "id": "head",
+          "slot": "head",
+          "glb": "aera-town.glb",
+          "primary": true,
+          "bindByJointNames": true
+        },
+        {
+          "id": "outfit",
+          "slot": "outfit",
+          "glb": "skirt.glb",
+          "bindByJointNames": true
+        },
+        {
+          "id": "hair",
+          "slot": "hair",
+          "glb": "groom/aera-chignon.glb",
+          "bindByJointNames": true
+        }
+      ]
+    }
+  },
+  "cast": {
+    "townsman": "townsman-abel",
+    "townswoman": "townswoman-aera"
+  },
+  "activities": {
+    "stand": {
+      "description": "Grounded civilian standing idle.",
+      "mode": "loop",
+      "loopClip": "Standing-Idle",
+      "blendSec": 0.24
+    },
+    "walk": {
+      "description": "Grounded civilian walking locomotion.",
+      "mode": "locomotion",
+      "clip": "Walk",
+      "blendSec": 0.2,
+      "locomotion": {
+        "driveMode": "crowd_matched",
+        "plantFeet": true
+      }
+    },
+    "stroll": {
+      "description": "Unrushed street or quay stroll.",
+      "mode": "locomotion",
+      "clip": "Walk",
+      "blendSec": 0.24,
+      "locomotion": {
+        "driveMode": "crowd_matched",
+        "plantFeet": true
+      }
+    },
+    "hurry": {
+      "description": "Brisk pace when hurrying for shelter or errands.",
+      "mode": "locomotion",
+      "clip": "Walk",
+      "blendSec": 0.16,
+      "locomotion": {
+        "driveMode": "crowd_matched",
+        "plantFeet": true
+      }
+    },
+    "converse": {
+      "description": "Upper-body conversational gesturing layered over grounded stance or walk.",
+      "mode": "loop",
+      "loopClip": "LookAndTalk",
+      "blendSec": 0.24,
+      "tags": [
+        "upper-body",
+        "social"
+      ]
+    },
+    "greet": {
+      "description": "Neighbourly greeting gesture.",
+      "mode": "loop",
+      "loopClip": "LookAndTalk",
+      "blendSec": 0.22,
+      "tags": [
+        "upper-body",
+        "social"
+      ]
+    },
+    "work": {
+      "description": "Civilian bench/counter/yard work motion.",
+      "mode": "loop",
+      "loopClip": "LookAndTalk",
+      "blendSec": 0.24,
+      "tags": [
+        "upper-body",
+        "work"
+      ]
+    },
+    "carry": {
+      "description": "Carrying a tool, lantern, or parcel.",
+      "mode": "loop",
+      "loopClip": "Standing-Idle",
+      "blendSec": 0.22,
+      "handIntents": [
+        {
+          "side": "R",
+          "mode": "carry"
+        }
+      ],
+      "tags": [
+        "carry"
+      ]
+    },
+    "shelter": {
+      "description": "Sheltering under eaves or porches during rain and cold.",
+      "mode": "loop",
+      "loopClip": "Standing-Idle",
+      "blendSec": 0.26,
+      "tags": [
+        "shelter"
+      ]
+    },
+    "flinch": {
+      "description": "Hit reaction flinch overlay.",
+      "mode": "oneshot",
+      "clip": "flinch",
+      "blendSec": 0.08
+    },
+    "fall": {
+      "description": "Knockdown fall and rising recovery.",
+      "mode": "oneshot",
+      "clip": "fall",
+      "blendSec": 0.12
+    }
+  }
+}

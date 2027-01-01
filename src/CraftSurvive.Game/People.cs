@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using CraftSurvive.Game.Modules.Actors;
+using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
+using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Towns;
@@ -10,6 +12,7 @@ using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Footwork;
 using RustyWorlds.Land;
 
 namespace CraftSurvive.Game;
@@ -40,7 +43,92 @@ public sealed partial class CraftSurviveProduct
     private TownRoster? cachedKeeperRoster;
 
     private PersonId? portraitPreview;
+    private double lastCivilianFootfallCueAt = -1d;
     private readonly Dictionary<string, (Vector2 At, double Hours, int Revision, EnvironmentChannels Channels)> clothingWeatherCache = new(StringComparer.Ordinal);
+
+    private const float CivilianFootstepMaxRangeMetres = 14f;
+    private const double CivilianFootstepCueMinIntervalSeconds = 0.08d;
+
+    private SurfaceTag ClassifyCivilianFootstepSurface(Vector3 localAt, FootstepKind _)
+    {
+        if (!worldBuilt) return SurfaceTag.Default;
+        Vector3 world = frame.ToWorld(localAt);
+        Modules.Water.WaterSample water = terrain.Water.Sample((long)Math.Floor(world.X), (long)Math.Floor(world.Z));
+        bool onIce = water.Wet && water.Ice && Math.Abs(world.Y - water.Top) <= 0.45;
+        bool inWater = water.Wet && !water.Ice && world.Y <= water.Top + 0.2;
+        BlockId block = terrain.SurfaceBlockAt(world);
+        EnvironmentChannels local = weather.LocalChannelsAt(world.X, world.Z);
+        float snowShare = (float)(local.Cold * Math.Clamp(local.Precipitation, 0d, 1d));
+        return CivilianSurfaceTags.FromSurfaceCues(block, inWater, onIce, snowShare, (float)local.Precipitation);
+    }
+
+    private void OnCivilianFootfall(PersonId personId, Footfall footfall)
+    {
+        if (!worldBuilt || footfall.Loudness <= 0.1f || footfall.Carries <= 0f) return;
+        Vector3 playerLocal = frame.ToLocal(player.WorldFeetPosition);
+        float maxRange = MathF.Min(footfall.Carries, CivilianFootstepMaxRangeMetres);
+        if (Vector3.DistanceSquared(playerLocal, footfall.At) > maxRange * maxRange) return;
+        double now = conditions.Time.Day * 86400d + conditions.Time.DayFraction * 86400d;
+        if (lastCivilianFootfallCueAt >= 0d && Math.Abs(now - lastCivilianFootfallCueAt) < CivilianFootstepCueMinIntervalSeconds)
+            return;
+        lastCivilianFootfallCueAt = now;
+        cues.RaiseAt(Cue.Footstep, footfall.At, personId.Value);
+    }
+
+    private string AnimateResident(string action, string target)
+    {
+        if (!worldBuilt || peoplePresence is null) return "no world";
+        string verb = (action ?? "status").Trim();
+        string who = (target ?? "all").Trim();
+
+        if (verb.Length == 0 || verb.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            StringBuilder sb = new();
+            sb.AppendLine(peoplePresence.Readout());
+            if (peoplePresence.Wardrobe.Bank is { } bank)
+            {
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                    $"bank={bank.Manifest.BankId} rig={bank.Manifest.Rig} frames={bank.Manifest.Frames.Count} activities={bank.Manifest.Activities.Count} ({string.Join(", ", bank.Manifest.Activities.Keys)})"));
+            }
+            if (townPeople?.ActiveRoster is TownRoster activeRoster)
+            {
+                foreach (PersonRecord person in activeRoster.People)
+                {
+                    if (peoplePresence.TryGetDebugState(person.Id, out PersonPresenceDebugState st))
+                    {
+                        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                            $"  {person.Id.ShortHex[..8]} {person.FullName}: {st.DescribeClip()}"));
+                    }
+                }
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        PersonId? resolvedId = null;
+        string targetLabel = "all";
+        if (who.Length > 0 && !who.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            TownRoster? activeRoster = townPeople?.ActiveRoster;
+            PersonRecord? match = activeRoster?.FindByQuery(who);
+            if (match is null)
+                return $"No resident matching '{who}' in active town.";
+            resolvedId = match.Id;
+            targetLabel = $"{match.FullName} ({match.Id.ShortHex[..8]})";
+        }
+
+        if (verb.Equals("clear", StringComparison.OrdinalIgnoreCase) || verb.Equals("off", StringComparison.OrdinalIgnoreCase))
+        {
+            peoplePresence.SetMotionTestOverride(resolvedId, null);
+            return $"Cleared civilian animation test override on {targetLabel}.";
+        }
+
+        CivilianMotionTestOverride motionOverride = CivilianMotionPolicy.TryParseState(verb, out CivilianMotionState parsed)
+            ? new CivilianMotionTestOverride(State: parsed)
+            : new CivilianMotionTestOverride(ActivityOrClip: verb, LayerId: verb);
+
+        peoplePresence.SetMotionTestOverride(resolvedId, motionOverride);
+        return $"Applied civilian animation test '{verb}' to {targetLabel}.";
+    }
 
     private EnvironmentChannels ClothingWeatherForSpot(string cacheKey, double x, double z)
     {
@@ -246,7 +334,13 @@ public sealed partial class CraftSurviveProduct
             trail.Struck(one);
         });
         folk.Came = (one, actor) => townBlows.Attach(one, actor);
-        peoplePresence = new PeoplePresence(engine, world => frame.ToLocal(world), peopleCatalog.Archetypes, peopleCatalog.Animations);
+        peoplePresence = new PeoplePresence(
+            engine,
+            world => frame.ToLocal(world),
+            peopleCatalog.Archetypes,
+            peopleCatalog.Animations,
+            surfaceAt: ClassifyCivilianFootstepSurface,
+            onFootfall: OnCivilianFootfall);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;
         cachedKeeperSite = null;

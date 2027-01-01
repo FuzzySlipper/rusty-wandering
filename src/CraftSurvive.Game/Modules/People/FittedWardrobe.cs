@@ -2,6 +2,9 @@ using System.Numerics;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Footwork;
+using RustyWorlds.Motion;
+using RustyWorlds.Presentation;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -325,33 +328,124 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     };
 }
 
-/// <summary>Only the fitted pieces are resources. Each wearer owns its playback and material choices.</summary>
+/// <summary>Cached per-frame <see cref="PlantedLegs"/>, <see cref="HipsInClip"/>, twists, and safe upper-body masks shared across residents (#13421).</summary>
+internal sealed class FittedFrameMotionProfile
+{
+    internal FittedFrameMotionProfile(
+        AnimationJointInfo[] joints,
+        PlantedLegs legs,
+        Stride walkStride,
+        Stride? runStride,
+        HipsInClip standHips,
+        HipsInClip walkHips,
+        JointTwist[] twists,
+        AnimationJointWeight[] armsOnlyWeights)
+    {
+        Joints = joints;
+        Legs = legs;
+        WalkStride = walkStride;
+        RunStride = runStride;
+        StandHips = standHips;
+        WalkHips = walkHips;
+        Twists = twists;
+        ArmsOnlyWeights = armsOnlyWeights;
+    }
+
+    internal AnimationJointInfo[] Joints { get; }
+    internal PlantedLegs Legs { get; }
+    internal Stride WalkStride { get; }
+    internal Stride? RunStride { get; }
+    internal HipsInClip StandHips { get; }
+    internal HipsInClip WalkHips { get; }
+    internal JointTwist[] Twists { get; }
+    internal AnimationJointWeight[] ArmsOnlyWeights { get; }
+
+    internal bool MatchesJointLayout(ReadOnlySpan<AnimationJointInfo> other)
+    {
+        if (Joints.Length != other.Length) return false;
+        for (int i = 0; i < Joints.Length; i++)
+        {
+            if (!string.Equals(Joints[i].Id, other[i].Id, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>
+/// Shared <see cref="MotionBank"/>-backed multi-part asset cache for fitted civilians (#13421).
+/// Underlying part meshes, frame clip packs, <see cref="PlantedLegs"/>, and <see cref="HipsInClip"/> samples are
+/// cached across residents while each <see cref="FittedFigure"/> retains its own per-wearer dyed materials and morphs.
+/// </summary>
 internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
 {
     internal const string Root = "people/fitted/";
     internal const string Catalog = Root + "wardrobe.json";
     internal const string Bodies = Root + "bodies.json";
+    internal const string MotionBankPath = Root + "bank.runtime.json";
     private const float ClothRoughness = 0.9f, EyeRoughness = 0.69f, FaceRoughness = 0.88f;
     private const string MotionSource = "Wandering fitted reactions";
     private const string MotionCredit = "UAL1 Standard";
-    private readonly Dictionary<string, RenderResource> reactions = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, RenderResource> pieces = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (RenderResource Texture, Material Material)> paints = new(StringComparer.Ordinal);
 
-    private RenderResource Open(string name, string frame)
+    private readonly Dictionary<string, (RenderResource Texture, Material Material)> paints = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FittedFrameMotionProfile> frameProfiles = new(StringComparer.Ordinal);
+    private MotionBank? bank;
+    private bool disposed;
+
+    internal MotionBankPoseScratch Scratch { get; } = new();
+    internal MotionBank? Bank => bank;
+    internal bool MotionBankLoaded => bank is not null;
+
+    /// <summary>Opens (or returns cached) <see cref="MotionBank"/> for <c>content/game/people/fitted/bank.runtime.json</c>.</summary>
+    internal MotionBank EnsureMotionBank()
     {
-        if (!pieces.TryGetValue(name, out RenderResource? mesh))
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (bank is not null) return bank;
+        bank = MotionBank.Open(engine, MotionBankPath, contentPrefix: Root, producer: MotionSource);
+        return bank;
+    }
+
+    internal FittedFrameMotionProfile? GetOrBuildMotionProfile(MotionBankLoadedBody loaded)
+    {
+        MotionBankBodyLevel level = loaded.Near;
+        if (frameProfiles.TryGetValue(loaded.FrameId, out FittedFrameMotionProfile? cached)
+            && cached.MatchesJointLayout(level.Joints.Span))
         {
-            using ContentReference file = engine.Content.OpenReference(new(Root + name));
-            if (!reactions.TryGetValue(frame, out var pack))
-            {
-                using ContentReference clips = engine.Content.OpenReference(new(Root + frame + ".clips.glb"));
-                reactions[frame] = pack = engine.Animation.OpenAnimationClipPackFromContent(new(clips));
-            }
-            pieces[name] = mesh = engine.Animation.OpenAnimatedMeshFromContent(new(file));
-            engine.Animation.AssociateAnimationClipPackByJointNames(new(mesh, pack, MotionSource, MotionCredit));
+            return cached;
         }
-        return mesh;
+
+        if (!loaded.TryPlantedLegsOf(out PlantedLegs legs, out Stride walkStride, "stand", "walk"))
+            return null;
+
+        HipsInClip standHips = loaded.HipsIn(legs, "stand");
+        HipsInClip walkHips = loaded.HipsIn(legs, "walk");
+
+        Stride? runStride = null;
+        if (level.TryGetActivityClip("hurry", out MotionBankLoadedClip hurryClip)
+            && level.TryGetActivityClip("walk", out MotionBankLoadedClip walkClip)
+            && !string.Equals(hurryClip.Name, walkClip.Name, StringComparison.Ordinal))
+        {
+            runStride = loaded.RunStrideOf(legs, "hurry");
+        }
+
+        JointTwist[] twists = level.Rig.Twists.Count > 0
+            ? [.. level.Rig.Twists]
+            : CivilianRigTwists.ResolvePresent(level.Joints.Span);
+
+        AnimationJointWeight[] armsOnly = BuildArmsOnlyWeights(level.Joints.Span);
+        FittedFrameMotionProfile profile = new(
+            level.Joints.ToArray(),
+            legs,
+            walkStride,
+            runStride,
+            standHips,
+            walkHips,
+            twists,
+            armsOnly);
+
+        if (!frameProfiles.ContainsKey(loaded.FrameId))
+            frameProfiles[loaded.FrameId] = profile;
+        return profile;
     }
 
     private Material? Paint(string? path, float roughness)
@@ -365,21 +459,70 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         return material;
     }
 
-    internal FittedFigure Dress(FittedLook look, bool portrait, ulong firstId)
+    internal FittedFigure Dress(
+        FittedLook look,
+        bool portrait,
+        ulong firstId,
+        PersonRecord? person = null,
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null)
     {
-        RenderResource Piece(string name) => Open(name, look.Frame);
-        return new(engine, look, Piece(portrait ? look.Face.Portrait : look.Face.Town), Piece(look.Cut.Mesh),
-            Paint(look.Cut.Fabric, ClothRoughness), Paint(look.EyePaint, EyeRoughness), Paint(look.FacePaint(portrait), FaceRoughness),
-            Piece(look.HairMesh), look.BeardMesh is string file ? Piece(file) : null,
-            look.Accessories().Select(Piece), firstId);
+        MotionBank activeBank = EnsureMotionBank();
+        string headPath = portrait ? look.Face.Portrait : look.Face.Town;
+        string outfitPath = look.Cut.Mesh;
+        string hairPath = look.HairMesh;
+        string? beardPath = look.BeardMesh;
+        string[] gearPaths = [.. look.Accessories()];
+
+        List<MotionBankBodyPart> parts = new(4 + gearPaths.Length)
+        {
+            new("head", headPath, "head", BindByJointNames: true, MotionCredit, null),
+            new("outfit", outfitPath, "outfit", BindByJointNames: true, MotionCredit, null),
+            new("hair", hairPath, "hair", BindByJointNames: true, MotionCredit, null),
+        };
+        if (beardPath is not null)
+            parts.Add(new("beard", beardPath, "beard", BindByJointNames: true, MotionCredit, null));
+        for (int i = 0; i < gearPaths.Length; i++)
+            parts.Add(new($"gear_{i}", gearPaths[i], "gear", BindByJointNames: true, MotionCredit, null));
+
+        string bodyKey = string.Join('|',
+            portrait ? "p" : "t",
+            look.Frame,
+            headPath,
+            outfitPath,
+            hairPath,
+            beardPath ?? "-",
+            gearPaths.Length == 0 ? "-" : string.Join(',', gearPaths));
+
+        MotionBankLoadedBody loaded = activeBank.OpenAssembledBody(
+            bodyKey,
+            look.Frame,
+            parts.ToArray(),
+            primaryNearPartIndex: 0);
+
+        FittedFrameMotionProfile? profile = GetOrBuildMotionProfile(loaded);
+
+        return new FittedFigure(
+            engine,
+            this,
+            loaded,
+            profile,
+            look,
+            portrait,
+            Paint(look.Cut.Fabric, ClothRoughness),
+            Paint(look.EyePaint, EyeRoughness),
+            Paint(look.FacePaint(portrait), FaceRoughness),
+            firstId,
+            person,
+            surfaceAt);
     }
 
     public void Dispose()
     {
-        foreach (RenderResource mesh in pieces.Values) mesh.Dispose();
-        pieces.Clear();
-        foreach (var pack in reactions.Values) pack.Dispose();
-        reactions.Clear();
+        if (disposed) return;
+        disposed = true;
+        frameProfiles.Clear();
+        bank?.Dispose();
+        bank = null;
         foreach (var (texture, material) in paints.Values)
         {
             material.Dispose();
@@ -387,84 +530,186 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         }
         paints.Clear();
     }
+
+    private static AnimationJointWeight[] BuildArmsOnlyWeights(ReadOnlySpan<AnimationJointInfo> joints)
+    {
+        int leftClavicle = -1;
+        int rightClavicle = -1;
+        for (int i = 0; i < joints.Length; i++)
+        {
+            if (string.Equals(joints[i].Id, "clavicle_l", StringComparison.Ordinal)) leftClavicle = i;
+            else if (string.Equals(joints[i].Id, "clavicle_r", StringComparison.Ordinal)) rightClavicle = i;
+        }
+
+        if (leftClavicle < 0 && rightClavicle < 0)
+            return [];
+
+        List<AnimationJointWeight> list = [];
+        for (uint i = 0; i < (uint)joints.Length; i++)
+        {
+            if ((leftClavicle >= 0 && DescendsFrom(joints, i, (uint)leftClavicle))
+                || (rightClavicle >= 0 && DescendsFrom(joints, i, (uint)rightClavicle)))
+            {
+                list.Add(new AnimationJointWeight(i, 1f));
+            }
+        }
+        return [.. list];
+    }
+
+    private static bool DescendsFrom(ReadOnlySpan<AnimationJointInfo> joints, uint joint, uint ancestor)
+    {
+        int guard = joints.Length;
+        while (joint != ancestor && joint != uint.MaxValue && joint < (uint)joints.Length && guard-- > 0)
+            joint = joints[(int)joint].Parent;
+        return joint == ancestor;
+    }
 }
 
-/// <summary>The skinned pieces share a bind frame and clips. Start all on the same snapshot,
-/// and let the Engine evaluate the motion. Whiskers follow the face's expression channels.</summary>
+/// <summary>
+/// Multi-part <see cref="MotionBank"/>-backed fitted civilian figure (#13421).
+/// Preserves per-wearer dyed materials and body/facial morphs while submitting lockstep multi-part
+/// <c>SetLayers</c>, grounded <see cref="PlantedLegs"/> + <see cref="Steps"/> + <see cref="Footsteps"/>,
+/// distance-gated head/neck look-at, all 16 <see cref="Ue5HumanoidRig"/> <c>Follow</c>/<c>Counter</c> twists
+/// (<see cref="RigTwist.Resolve"/>), and rig-agnostic <see cref="MotionBankHandFrame"/> held props.
+/// </summary>
 internal sealed class FittedFigure : IDisposable
 {
     // Head, clothing, hair, optional facial hair and up to four accessories.
     internal const ulong Slots = 8;
-    private const int BeardIndex = 3;
-    private const string Idle = "Standing-Idle";
-    private const string Walk = "Walk";
-    private const string Flinch = "flinch";
+    private const string IdleClip = "Standing-Idle";
+    private const string WalkClip = "Walk";
+    private const string FlinchClip = "flinch";
     private const double BlinkInterval = 3.91;
     private const double BlinkLength = 0.22;
     private const double SyllableRate = 3.6;
     private const float MouthRange = 0.40f;
     private const float MouthRound = 0.23f;
+    private const float DefaultClipDuration = 2.0f;
+    private const float LookAtMaxDistanceMetres = 14f;
+    private const float LookAtFadeStartMetres = 10f;
+    private const float LookAtMaxYawRad = 38f * (MathF.PI / 180f);
+    private const float LookAtMaxPitchRad = 18f * (MathF.PI / 180f);
+    private const float LookAtEngageFovRad = 75f * (MathF.PI / 180f);
+    private const float LookAtNeckWeight = 0.35f;
+    private const float LookAtHeadWeight = 0.65f;
+    private const float LookAtEyeHeightMetres = 1.58f;
+    private const float LookAtSmoothRate = 5.5f;
+    private const float LookAtActiveEpsilon = 0.01f;
     private const uint Outer = 1, Shirt = 2, Legs = 3, Skin = 4;
     private const uint Face = 0, Eyes = 1;
+
     private readonly IEngineContext engine;
+    private readonly FittedWardrobe wardrobe;
+    private readonly MotionBankLoadedBody loadedBody;
+    private readonly MotionBankBodyLevel level;
+    private readonly FittedFrameMotionProfile? motionProfile;
     private readonly ulong id;
+    private readonly bool portrait;
     private readonly Appearance[] pieces;
-    private readonly List<(int Slot, string[] Targets, float[] Weights)> expressions = [];
-    private readonly List<(int Slot, float[] Weights)> shapes = [];
+    private readonly float[] unifiedMorphWeights;
+    private readonly int blinkLeftIdx;
+    private readonly int blinkRightIdx;
+    private readonly int mouthOpenIdx;
+    private readonly int mouthOhIdx;
+    private readonly TwoBoneIk[] ikScratch = new TwoBoneIk[PlantedLegs.Chains];
+    private readonly JointOverride[] overrideScratch = new JointOverride[PlantedLegs.Turns + 2];
+    private readonly AnimationClipLayer[] layerScratch = new AnimationClipLayer[4];
+    private readonly Footfall[] footfallScratch = new Footfall[4];
+    private readonly CivilianFootworkState? footwork;
+    private readonly JointTwist[] resolvedTwists;
+
     private AnimationInstance[]? instances;
-    private string? playing;
+    private string? activeClip;
+    private string? activeLayer;
+    private float activeSpeed = 1f;
     private double elapsed;
+    private float idlePhase;
+    private float gesturePhase;
+    private float lookAtWeight;
+    private float lookAtYawRad;
+    private float lookAtPitchRad;
+    private bool lookAtApplied;
+    private bool wasFallen;
+    private OfFeet<Vector3> currentHips;
+    private Transform groundedPlacement;
+    private float lastLowerMetres;
+    private bool disposed;
 
     internal FittedLook Look { get; }
-    internal PersonPresenceDebugState Motion => new(true, false, playing is not null, playing, 1f);
+    internal MotionBankLoadedBody LoadedBody => loadedBody;
+    internal MotionBankBodyLevel Level => level;
+    internal FittedFrameMotionProfile? MotionProfile => motionProfile;
+    internal CivilianFootworkState? Footwork => footwork;
+    internal PersonHeldPropBinding? HeldProp { get; }
+    internal IReadOnlyList<JointTwist> Twists => resolvedTwists;
+    internal ulong PrimaryObjectId => id;
+    internal Appearance PrimaryAppearance => pieces[0];
+    internal float LastLowerMetres => lastLowerMetres;
+    internal Transform GroundedPlacement => groundedPlacement;
+    internal ReadOnlySpan<AnimationInstance> Instances => instances is not null ? instances : ReadOnlySpan<AnimationInstance>.Empty;
 
-    internal FittedFigure(IEngineContext engine, FittedLook look, RenderResource identity, RenderResource outfit,
-        Material? fabric, Material? iris, Material? facePaint, RenderResource hair, RenderResource? beard,
-        IEnumerable<RenderResource> accessories, ulong firstId)
+    internal PersonPresenceDebugState Motion => new(
+        Ready: true,
+        Failed: false,
+        Playing: activeClip is not null,
+        Clip: activeClip,
+        Speed: activeSpeed,
+        ActiveLayer: activeLayer,
+        LookAtActive: lookAtApplied,
+        MotionBankBacked: true,
+        PlantedFeet: footwork?.IsPlanted ?? false,
+        TwistCount: resolvedTwists.Length,
+        FootfallCount: footwork?.TotalFootfalls ?? 0,
+        LastSurface: footwork?.LastFootfall?.Surface.Name);
+
+    internal FittedFigure(
+        IEngineContext engine,
+        FittedWardrobe wardrobe,
+        MotionBankLoadedBody loadedBody,
+        FittedFrameMotionProfile? motionProfile,
+        FittedLook look,
+        bool portrait,
+        Material? fabric,
+        Material? iris,
+        Material? facePaint,
+        ulong firstId,
+        PersonRecord? person = null,
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null)
     {
         this.engine = engine;
+        this.wardrobe = wardrobe;
+        this.loadedBody = loadedBody;
+        level = loadedBody.Near;
+        this.motionProfile = motionProfile;
         Look = look;
+        this.portrait = portrait;
         id = firstId;
-        // Beards share the speech channels. Only longer cuts also carry a
-        // collar shape, so each animated piece needs its own weight array.
-        void BindExpression(int slot, RenderResource mesh)
-        {
-            string[] targets = [.. engine.Animation.ReadMorphTargets(mesh).ToArray().Select(t => t.Name)];
-            expressions.Add((slot, targets, new float[targets.Length]));
-        }
-        BindExpression(0, identity);
-        if (beard != null) BindExpression(BeardIndex, beard);
-        Appearance Wear(RenderResource resource) => engine.Animation.CreateAnimatedMeshAppearance(new(resource));
-        var clothes = Wear(outfit);
-        var gear = accessories.ToArray();
-        pieces = beard is null
-            ? [Wear(identity), clothes, Wear(hair), .. gear.Select(Wear)]
-            : [Wear(identity), clothes, Wear(hair), Wear(beard), .. gear.Select(Wear)];
-        void BindShape(int slot, RenderResource mesh, string? layer = null)
-        {
-            var names = engine.Animation.ReadMorphTargets(mesh).Span;
-            if (names.Length == 0) return; // Hats and spectacles stay with the head.
-            float[] shape = new float[names.Length];
-            for (int i = 0; i < names.Length; i++)
-                if (names[i].Name == look.Body.Key || names[i].Name == layer) shape[i] = 1;
-            shapes.Add((slot, shape));
-        }
-        BindShape(1, outfit);
-        BindShape(2, hair, look.HairFit);
-        for (int i = 0; i < gear.Length; i++) BindShape(pieces.Length - gear.Length + i, gear[i]);
+
+        int partCount = level.Parts.Count;
+        pieces = new Appearance[partCount];
+        for (int i = 0; i < partCount; i++)
+            pieces[i] = engine.Animation.CreateAnimatedMeshAppearance(new(level.Parts[i].Mesh));
+
+        Appearance headLook = pieces[0];
+        Appearance clothes = pieces[1];
+
         if (facePaint != null || iris != null)
         {
             List<MeshMaterialBinding> paint = [];
             if (facePaint != null) paint.Add(new(Face, facePaint));
             if (iris != null) paint.Add(new(Eyes, iris));
-            engine.Animation.UpdateAnimatedMeshMaterials(new(pieces[0], paint.ToArray()));
+            engine.Animation.UpdateAnimatedMeshMaterials(new(headLook, paint.ToArray()));
         }
+
         // Exposed hands and neck share the face's complexion.
         if (fabric is not null)
+        {
             engine.Animation.UpdateAnimatedMeshMaterials(new(clothes, new MeshMaterialBinding[]
             {
                 new(Outer, fabric), new(Shirt, fabric), new(Legs, fabric),
             }));
+        }
+
         static MeshMaterialFactors Dye(uint slot, Color tint) =>
             new(slot, false, new Color(1, 1, 1, 1), false, Vector3.Zero, 0, true, tint);
         engine.Animation.UpdateAnimatedMeshMaterialFactors(new(clothes, new[]
@@ -472,60 +717,412 @@ internal sealed class FittedFigure : IDisposable
             Dye(Outer, look.Dye.Outer), Dye(Shirt, look.Dye.Shirt), Dye(Legs, look.Dye.Legs),
             Dye(Skin, look.Face.Skin),
         }));
+
+        // Unified morph array across head, outfit, hair, beard, and accessories (submitted via MotionBankBodyLevel.SetMorphWeights).
+        unifiedMorphWeights = new float[level.MorphTargets.Length];
+        if (level.TryGetMorphIndex(look.Body.Key, out int bodyIdx))
+            unifiedMorphWeights[bodyIdx] = 1f;
+        if (look.HairFit is string hairFit && level.TryGetMorphIndex(hairFit, out int hairFitIdx))
+            unifiedMorphWeights[hairFitIdx] = 1f;
+        if (level.TryGetMorphIndex("beard_drape", out int beardDrapeIdx))
+            unifiedMorphWeights[beardDrapeIdx] = look.Kit?.BeardDrape ?? 0f;
+
+        blinkLeftIdx = level.Rig.Face.BlinkLeft >= 0 ? level.Rig.Face.BlinkLeft
+            : level.TryGetMorphIndex("blink_L", out int bl) ? bl : -1;
+        blinkRightIdx = level.Rig.Face.BlinkRight >= 0 ? level.Rig.Face.BlinkRight
+            : level.TryGetMorphIndex("blink_R", out int br) ? br : -1;
+        mouthOpenIdx = level.Rig.Face.MouthOpen >= 0 ? level.Rig.Face.MouthOpen
+            : level.TryGetMorphIndex("mouth_open", out int mo) ? mo : -1;
+        mouthOhIdx = level.Rig.Face.MouthOh >= 0 ? level.Rig.Face.MouthOh
+            : level.TryGetMorphIndex("mouth_oh", out int mh) ? mh : -1;
+
+        resolvedTwists = motionProfile is not null
+            ? motionProfile.Twists
+            : level.Rig.Twists.Count > 0
+                ? [.. level.Rig.Twists]
+                : CivilianRigTwists.ResolvePresent(level.Joints.Span);
+
+        if (!portrait && motionProfile is not null)
+        {
+            float scale = look.Body.Scale > 0.1f ? look.Body.Scale : 1f;
+            footwork = new CivilianFootworkState(
+                motionProfile.WalkStride.Scaled(scale),
+                new StepsTuning(),
+                motionProfile.RunStride?.Scaled(scale),
+                surfaceAt);
+            currentHips = motionProfile.Legs.Hips;
+        }
+
+        if (!portrait && person is not null)
+            HeldProp = PersonHeldProps.AssignForRig(person, level.Rig);
+    }
+
+    internal void MoveOrigin(Vector3 delta)
+    {
+        footwork?.MoveOrigin(delta);
+        groundedPlacement = groundedPlacement with { Translation = groundedPlacement.Translation + delta };
+    }
+
+    /// <summary>
+    /// Advances <see cref="Steps"/> and <see cref="Footsteps"/> for this placement and computes the grounded
+    /// placement transform (with <see cref="PlantedLegs.Lower"/> applied) ahead of <see cref="Facts"/>.
+    /// </summary>
+    internal void UpdateGroundPlacement(
+        in Transform rawPlacement,
+        float modelYawRadians,
+        float deltaSeconds,
+        bool fallen,
+        float strideSpeed,
+        Action<Footfall>? onFootfall = null)
+    {
+        if (portrait || fallen || footwork is null || motionProfile is null)
+        {
+            if (fallen) wasFallen = true;
+            groundedPlacement = rawPlacement;
+            lastLowerMetres = 0f;
+            return;
+        }
+
+        if (!footwork.Initialized || wasFallen)
+        {
+            footwork.Appear(rawPlacement.Translation, modelYawRadians);
+            wasFallen = false;
+        }
+        else if (deltaSeconds > 0f)
+        {
+            FootstepPosture posture = new()
+            {
+                MoveSpeed = MathF.Max(0f, strideSpeed),
+                Encumbrance = HeldProp.HasValue ? 0.15f : 0f,
+            };
+            int emitted = footwork.Step(rawPlacement.Translation, modelYawRadians, deltaSeconds, posture, footfallScratch);
+            if (onFootfall is not null)
+            {
+                for (int i = 0; i < emitted; i++)
+                    onFootfall(footfallScratch[i]);
+            }
+        }
+
+        OfFeet<Vector3> hips = HipsInClip.Mix(
+            motionProfile.StandHips.At(idlePhase),
+            motionProfile.WalkHips.At(footwork.Phase),
+            footwork.Walks);
+        currentHips = hips;
+
+        Transform placed = new(
+            footwork.LocalFeet,
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, footwork.ModelYaw),
+            rawPlacement.Scale);
+        float lower = motionProfile.Legs.Lower(footwork.Steps, placed, hips);
+        if (!float.IsFinite(lower)) lower = 0f;
+        lastLowerMetres = lower;
+        groundedPlacement = placed with { Translation = placed.Translation - Vector3.UnitY * lower };
     }
 
     internal AppearanceFact[] Facts(Transform placement)
     {
+        Transform finalPlacement = !portrait && footwork is { Initialized: true } ? groundedPlacement : placement;
         var facts = new AppearanceFact[pieces.Length];
         for (int i = 0; i < facts.Length; i++)
-            facts[i] = new(id + (ulong)i, false, 0, placement, pieces[i], true, RenderLayer.Scene, ShadowCasting.Cast);
+            facts[i] = new(id + (ulong)i, false, 0, finalPlacement, pieces[i], true, RenderLayer.Scene, ShadowCasting.Cast);
         return facts;
     }
 
-    private float? sampled;
-
-    internal void Animate(double dt, bool walking, bool talking, float? fallen, float flinch)
+    internal void Animate(
+        double dt,
+        bool walking,
+        bool talking,
+        float? fallen,
+        float flinch,
+        in ActiveTownPersonSnapshot? snapshot = null,
+        Vector3? playerLocalPos = null,
+        CivilianMotionTestOverride? testOverride = null)
     {
-        instances ??= [.. pieces.Select((piece, i) => engine.Animation.CreateInstance(new(piece, id + (ulong)i)))];
-        string clip = fallen.HasValue ? PeoplePresence.ClipFall : flinch > 0 ? Flinch : walking ? Walk : Idle;
-        // Sample every layer at the same simulation phase, including recovery
-        // in reverse and re-entry into view while already on the ground.
-        float? phase = fallen ?? (flinch > 0 ? 1 - flinch : null);
-        if (playing != clip || phase != sampled)
+        if (disposed) return;
+
+        if (instances is null)
         {
-            foreach (var part in instances)
-                if (phase is float at)
-                    engine.Animation.SetPlayback(new(part, AnimationPlaybackKind.Sample, clip, AnimationLoopMode.Once, 0, 1, false, 0, false, at));
-                else
-                    engine.Animation.SetPlayback(new(part, AnimationPlaybackKind.Play, clip, AnimationLoopMode.Repeat, 1, 1, true, 0, false, 0));
-            foreach (var (slot, shape) in shapes) engine.Animation.SetMorphWeights(new(instances[slot], shape));
-            playing = clip;
-            sampled = phase;
+            instances = new AnimationInstance[pieces.Length];
+            for (int i = 0; i < pieces.Length; i++)
+                instances[i] = engine.Animation.CreateInstance(new(pieces[i], id + (ulong)i));
         }
 
-        elapsed += dt;
+        double stepDt = Math.Clamp(dt, 0d, 0.25d);
+        elapsed += stepDt;
+
+        // Resolve semantic motion state from snapshot + optional animation test override.
+        CivilianMotionState state = snapshot is { } snap
+            ? CivilianMotionPolicy.ResolveState(snap, HeldProp.HasValue, testOverride)
+            : fallen.HasValue ? CivilianMotionState.Fallen
+            : flinch > 0f ? CivilianMotionState.Flinching
+            : talking ? CivilianMotionState.Conversing
+            : walking ? CivilianMotionState.Walking
+            : testOverride?.State ?? CivilianMotionState.Idle;
+
+        // Advance normalized phases for idle & upper-body gestures.
+        float standDuration = level.TryGetActivityClip("stand", out MotionBankLoadedClip standClip) && standClip.DurationSeconds > 0.05f
+            ? standClip.DurationSeconds
+            : level.TryGetClip(IdleClip, out standClip) && standClip.DurationSeconds > 0.05f
+                ? standClip.DurationSeconds
+                : DefaultClipDuration;
+        idlePhase = (idlePhase + (float)(stepDt / standDuration)) % 1f;
+
+        // 1. Multi-part clip layering via MotionBankBodyLevel.SetLayers.
+        int layerCount = 0;
+        ReadOnlyMemory<AnimationJointWeight> activeWeights = ReadOnlyMemory<AnimationJointWeight>.Empty;
+        string? nextActiveLayer = null;
+        string? nextActiveClip = null;
+        float nextSpeed = 1f;
+
+        if (fallen.HasValue && TryResolveClip("fall", PeoplePresence.ClipFall, out MotionBankLoadedClip fallClip))
+        {
+            float clamped = Math.Clamp(fallen.Value, 0f, 1f);
+            layerScratch[layerCount++] = new AnimationClipLayer(fallClip.ClipIndex, clamped, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
+            nextActiveClip = fallClip.Name;
+        }
+        else
+        {
+            // Base layer: standing idle (or explicit test clip if requested).
+            MotionBankLoadedClip baseClip = standClip;
+            if (!string.IsNullOrWhiteSpace(testOverride?.ActivityOrClip)
+                && TryResolveClip(testOverride.ActivityOrClip, testOverride.ActivityOrClip, out MotionBankLoadedClip forcedBase))
+            {
+                baseClip = forcedBase;
+            }
+            else if (!level.Clips.ContainsKey(baseClip.Name) && level.TryGetClip(IdleClip, out MotionBankLoadedClip fallbackIdle))
+            {
+                baseClip = fallbackIdle;
+            }
+
+            if (level.Clips.Count > 0)
+            {
+                layerScratch[layerCount++] = new AnimationClipLayer(baseClip.ClipIndex, idlePhase, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
+                nextActiveClip = baseClip.Name;
+            }
+
+            // Locomotion layer synchronized with Steps.Phase and Steps.Walks (when grounded and moving).
+            bool wantsWalk = !portrait && (walking || state == CivilianMotionState.Walking || (footwork is { Walks: > 0.01f }));
+            if (wantsWalk && TryResolveClip("walk", WalkClip, out MotionBankLoadedClip walkClip))
+            {
+                float walkPhase = footwork is { Initialized: true }
+                    ? footwork.Phase
+                    : (float)((elapsed / MathF.Max(0.1f, walkClip.DurationSeconds)) % 1.0);
+                float walkWeight = footwork is { Initialized: true }
+                    ? Math.Clamp(footwork.Walks, walking ? 0.25f : 0f, 1f)
+                    : 1f;
+                if (walkWeight > 0.001f)
+                {
+                    layerScratch[layerCount++] = new AnimationClipLayer(walkClip.ClipIndex, walkPhase, Normalized: true, Weight: walkWeight, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
+                    if (walking || walkWeight >= 0.25f)
+                    {
+                        nextActiveClip = walkClip.Name;
+                        nextSpeed = snapshot is { } s && s.Stride > 0.1f ? Math.Clamp(s.Stride / 1.35f, 0.7f, 1.5f) : 1f;
+                    }
+                }
+            }
+
+            // Upper-body gesture / work / conversing / greeting / test-layer overlay via MotionBankBodyLevel.SetLayers.
+            string? upperActivity = !string.IsNullOrWhiteSpace(testOverride?.LayerId)
+                ? testOverride.LayerId
+                : talking
+                    ? "converse"
+                    : CivilianMotionPolicy.ResolveUpperLayerActivity(state);
+
+            if (upperActivity is not null
+                && TryResolveClip(upperActivity, upperActivity, out MotionBankLoadedClip upperClip)
+                && !string.Equals(upperClip.Name, baseClip.Name, StringComparison.Ordinal))
+            {
+                float upperDuration = upperClip.DurationSeconds > 0.05f ? upperClip.DurationSeconds : DefaultClipDuration;
+                gesturePhase = (gesturePhase + (float)(stepDt / upperDuration)) % 1f;
+                ReadOnlyMemory<AnimationJointWeight> mask = SelectSafeUpperMask(upperClip.Name);
+                float layerWeight = Math.Clamp(testOverride?.LayerWeight ?? 0.85f, 0f, 1f);
+                if (!mask.IsEmpty && layerWeight > 0.001f)
+                {
+                    activeWeights = mask;
+                    layerScratch[layerCount++] = new AnimationClipLayer(
+                        upperClip.ClipIndex,
+                        gesturePhase,
+                        Normalized: true,
+                        Weight: layerWeight,
+                        Additive: false,
+                        ReferenceTime: 0f,
+                        JointWeightsStart: 0U,
+                        JointWeightsLen: (uint)mask.Length);
+                    nextActiveLayer = upperActivity;
+                }
+            }
+
+            // Hit reaction flinch overlay.
+            if (flinch > 0f && TryResolveClip("flinch", FlinchClip, out MotionBankLoadedClip flinchClip))
+            {
+                float flinchPhase = Math.Clamp(1f - flinch, 0f, 1f);
+                float flinchWeight = MathF.Min(1f, flinch * 2f);
+                layerScratch[layerCount++] = new AnimationClipLayer(flinchClip.ClipIndex, flinchPhase, Normalized: true, Weight: flinchWeight, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
+                nextActiveLayer = FlinchClip;
+            }
+        }
+
+        if (layerCount > 0)
+            level.SetLayers(engine.Animation, instances, layerScratch.AsMemory(0, layerCount), activeWeights, wardrobe.Scratch);
+
+        activeClip = nextActiveClip;
+        activeLayer = nextActiveLayer;
+        activeSpeed = nextSpeed;
+
+        // 2. Grounded PlantedLegs IK + distance-gated Look-at + all 16 Ue5HumanoidRig Follow/Counter twists via MotionBankBodyLevel.SetPose.
+        int ikCount = 0;
+        int overrideCount = 0;
+        if (!portrait && !fallen.HasValue && footwork is { Initialized: true } && motionProfile is not null)
+        {
+            overrideCount = motionProfile.Legs.Pose(
+                footwork.Steps,
+                groundedPlacement,
+                currentHips,
+                weight: 1f,
+                ikScratch,
+                overrideScratch,
+                out ikCount);
+        }
+
+        if (!portrait && !fallen.HasValue && playerLocalPos is Vector3 playerPos)
+            overrideCount += AppendLookAtOverrides(playerPos, (float)stepDt, overrideScratch.AsSpan(overrideCount));
+        else
+        {
+            lookAtWeight = 0f;
+            lookAtApplied = false;
+        }
+
+        level.SetPose(
+            engine.Animation,
+            instances,
+            ikCount > 0 ? ikScratch.AsMemory(0, ikCount) : ReadOnlyMemory<TwoBoneIk>.Empty,
+            overrideCount > 0 ? overrideScratch.AsMemory(0, overrideCount) : ReadOnlyMemory<JointOverride>.Empty,
+            resolvedTwists.Length > 0 ? resolvedTwists : ReadOnlyMemory<JointTwist>.Empty,
+            wardrobe.Scratch);
+
+        // 3. Unified morphs (build shape + hair fit + beard drape + blink + speech) via MotionBankBodyLevel.SetMorphWeights.
         double blinkTime = elapsed % BlinkInterval;
         float shut = (float)Math.Max(0, 1 - Math.Abs(2 * blinkTime / BlinkLength - 1));
-        float speech = talking ? (float)Math.Max(0, Math.Sin(elapsed * Math.Tau * SyllableRate)) : 0;
-        foreach (var (slot, targets, weights) in expressions)
+        bool speaking = talking || state is CivilianMotionState.Conversing or CivilianMotionState.Greeting;
+        float speech = speaking ? (float)Math.Max(0, Math.Sin(elapsed * Math.Tau * SyllableRate)) : 0f;
+        if ((uint)blinkLeftIdx < (uint)unifiedMorphWeights.Length) unifiedMorphWeights[blinkLeftIdx] = shut;
+        if ((uint)blinkRightIdx < (uint)unifiedMorphWeights.Length) unifiedMorphWeights[blinkRightIdx] = shut;
+        if ((uint)mouthOpenIdx < (uint)unifiedMorphWeights.Length) unifiedMorphWeights[mouthOpenIdx] = speech * MouthRange;
+        if ((uint)mouthOhIdx < (uint)unifiedMorphWeights.Length) unifiedMorphWeights[mouthOhIdx] = speech * MouthRound;
+
+        if (unifiedMorphWeights.Length > 0)
+            level.SetMorphWeights(engine.Animation, instances, unifiedMorphWeights, scratch: wardrobe.Scratch);
+    }
+
+    private bool TryResolveClip(string activityId, string fallbackClipName, out MotionBankLoadedClip clip)
+    {
+        if (level.TryGetActivityClip(activityId, out clip)) return true;
+        if (level.TryGetClip(activityId, out clip)) return true;
+        if (!string.Equals(activityId, fallbackClipName, StringComparison.Ordinal) && level.TryGetClip(fallbackClipName, out clip)) return true;
+        clip = default;
+        return false;
+    }
+
+    private ReadOnlyMemory<AnimationJointWeight> SelectSafeUpperMask(string clipName)
+    {
+        bool allPartsHaveClip = true;
+        for (int i = 0; i < level.Parts.Count; i++)
         {
-            for (int i = 0; i < targets.Length; i++)
-                weights[i] = targets[i] switch
-                {
-                    "blink_L" or "blink_R" => shut,
-                    "mouth_open" => speech * MouthRange,
-                    "mouth_oh" => speech * MouthRound,
-                    "beard_drape" => Look.Kit?.BeardDrape ?? 0,
-                    _ => 0,
-                };
-            engine.Animation.SetMorphWeights(new(instances[slot], weights));
+            if (!level.Parts[i].TryGetClip(clipName, out _))
+            {
+                allPartsHaveClip = false;
+                break;
+            }
         }
+
+        if (allPartsHaveClip && !level.Rig.UpperBodyWeights.IsEmpty)
+            return level.Rig.UpperBodyWeights;
+        if (motionProfile is not null && motionProfile.ArmsOnlyWeights.Length > 0)
+            return motionProfile.ArmsOnlyWeights;
+        return level.Rig.UpperBodyWeights;
+    }
+
+    private int AppendLookAtOverrides(Vector3 playerLocalPos, float dt, Span<JointOverride> destination)
+    {
+        if (level.Rig.Head is not uint headJoint || destination.Length == 0)
+        {
+            lookAtWeight = 0f;
+            lookAtApplied = false;
+            return 0;
+        }
+
+        Vector3 myPos = groundedPlacement.Translation;
+        Vector3 toPlayer = playerLocalPos - myPos;
+        float distSq = toPlayer.LengthSquared();
+        float maxDistSq = LookAtMaxDistanceMetres * LookAtMaxDistanceMetres;
+        float targetWeight = 0f;
+        float targetYaw = 0f;
+        float targetPitch = 0f;
+
+        if (distSq <= maxDistSq && distSq > 0.04f)
+        {
+            float yaw = footwork is { Initialized: true } ? footwork.ModelYaw : 0f;
+            float dist = MathF.Sqrt(distSq);
+            float sinY = MathF.Sin(yaw);
+            float cosY = MathF.Cos(yaw);
+            float fwdDot = (toPlayer.X * sinY) + (toPlayer.Z * cosY);
+            float leftDot = (toPlayer.X * cosY) - (toPlayer.Z * sinY);
+            float relYawRad = MathF.Atan2(leftDot, fwdDot);
+
+            if (MathF.Abs(relYawRad) <= LookAtEngageFovRad)
+            {
+                float horiz = MathF.Sqrt((toPlayer.X * toPlayer.X) + (toPlayer.Z * toPlayer.Z));
+                float dy = (playerLocalPos.Y + LookAtEyeHeightMetres) - (myPos.Y + LookAtEyeHeightMetres);
+                targetYaw = Math.Clamp(relYawRad, -LookAtMaxYawRad, LookAtMaxYawRad);
+                targetPitch = Math.Clamp(-MathF.Atan2(dy, MathF.Max(horiz, 0.25f)), -LookAtMaxPitchRad, LookAtMaxPitchRad);
+
+                float distFade = dist <= LookAtFadeStartMetres
+                    ? 1f
+                    : Math.Clamp((LookAtMaxDistanceMetres - dist) / MathF.Max(0.1f, LookAtMaxDistanceMetres - LookAtFadeStartMetres), 0f, 1f);
+                float fovFade = 1f - Math.Clamp((MathF.Abs(relYawRad) - LookAtMaxYawRad) / MathF.Max(0.1f, LookAtEngageFovRad - LookAtMaxYawRad), 0f, 1f);
+                targetWeight = distFade * fovFade;
+            }
+        }
+
+        float alpha = dt <= 0f ? 1f : 1f - MathF.Exp(-LookAtSmoothRate * dt);
+        lookAtWeight += (targetWeight - lookAtWeight) * alpha;
+        lookAtYawRad += (targetYaw - lookAtYawRad) * alpha;
+        lookAtPitchRad += (targetPitch - lookAtPitchRad) * alpha;
+
+        if (lookAtWeight <= LookAtActiveEpsilon)
+        {
+            lookAtApplied = false;
+            return 0;
+        }
+
+        int written = 0;
+        if (level.Rig.Neck01 is uint neckJoint && written < destination.Length)
+        {
+            Quaternion qNeck = Quaternion.CreateFromAxisAngle(Vector3.UnitY, lookAtYawRad * LookAtNeckWeight)
+                * Quaternion.CreateFromAxisAngle(Vector3.UnitX, lookAtPitchRad * LookAtNeckWeight);
+            destination[written++] = JointOverride.AddLocalRotation(neckJoint, qNeck, lookAtWeight);
+        }
+
+        if (written < destination.Length)
+        {
+            Quaternion qHead = Quaternion.CreateFromAxisAngle(Vector3.UnitY, lookAtYawRad * LookAtHeadWeight)
+                * Quaternion.CreateFromAxisAngle(Vector3.UnitX, lookAtPitchRad * LookAtHeadWeight);
+            destination[written++] = JointOverride.AddLocalRotation(headJoint, qHead, lookAtWeight);
+        }
+
+        lookAtApplied = written > 0;
+        return written;
     }
 
     public void Dispose()
     {
+        if (disposed) return;
+        disposed = true;
         if (instances != null)
+        {
             foreach (var instance in instances) instance.Dispose();
+            instances = null;
+        }
         foreach (var piece in pieces) piece.Dispose();
     }
 }
@@ -537,32 +1134,60 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
     private FittedFigure? figure;
     private bool published;
     private Transform placement;
+    private float modelYaw;
     private bool walking;
     private float? fallen;
     private float flinch;
+    private ActiveTownPersonSnapshot? snapshot;
+    private Vector3? playerLocalPos;
+    private CivilianMotionTestOverride? testOverride;
 
     internal FittedLook? Look => figure?.Look;
+    internal FittedFigure? Figure => figure;
     internal PersonPresenceDebugState Motion => figure?.Motion ?? default;
+    internal bool PropHung { get; set; }
 
-    internal void Set(FittedWardrobe wardrobe, FittedLook look, Transform transform, bool portrait, bool moving,
-        float? fallPhase = null, float hit = 0)
+    internal void Set(
+        FittedWardrobe wardrobe,
+        FittedLook look,
+        Transform transform,
+        bool portrait,
+        bool moving,
+        float? fallPhase = null,
+        float hit = 0,
+        float yawRadians = 0f,
+        float deltaSeconds = 0f,
+        in ActiveTownPersonSnapshot? snap = null,
+        Vector3? playerPos = null,
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
+        Action<Footfall>? onFootfall = null,
+        CivilianMotionTestOverride? motionOverride = null)
     {
         if (Look != look)
         {
             Clear();
-            figure = wardrobe.Dress(look, portrait, firstId);
+            figure = wardrobe.Dress(look, portrait, firstId, snap?.Person, surfaceAt);
+            PropHung = false;
         }
         placement = transform;
+        modelYaw = yawRadians;
         walking = moving;
         fallen = fallPhase;
         flinch = hit;
+        snapshot = snap;
+        playerLocalPos = playerPos;
+        testOverride = motionOverride;
+        figure?.UpdateGroundPlacement(transform, yawRadians, deltaSeconds, fallPhase.HasValue, snap?.Stride ?? 0f, onFootfall);
     }
+
+    internal void MoveOrigin(Vector3 delta) => figure?.MoveOrigin(delta);
 
     internal void Clear()
     {
         if (figure is not null) retired.Add(figure);
         figure = null;
         published = false;
+        PropHung = false;
     }
 
     internal AppearanceFact[] Facts()
@@ -575,7 +1200,7 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
     {
         foreach (FittedFigure old in retired) old.Dispose();
         retired.Clear();
-        if (published) figure?.Animate(dt, walking, talking, fallen, flinch);
+        if (published) figure?.Animate(dt, walking, talking, fallen, flinch, snapshot, playerLocalPos, testOverride);
         published = false;
     }
 

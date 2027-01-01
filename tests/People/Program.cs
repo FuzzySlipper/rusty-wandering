@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Noticing;
@@ -22,7 +23,10 @@ using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
 using RustyWorlds.Days;
 using RustyWorlds.Developing;
+using RustyWorlds.Footwork;
 using RustyWorlds.Land;
+using RustyWorlds.Motion;
+using RustyWorlds.Presentation;
 using RustyWorlds.Settling;
 
 const ulong TestWorldSeed = 19UL;
@@ -5928,6 +5932,297 @@ Check.Section("Living-world Days & Settling routines: OpeningHours/DayOverrides,
         reloadedSim.Release();
         sim.Release();
     });
+});
+
+Check.Section("MotionBank manifest, Ue5HumanoidRig + RigTwist.Resolve, and MotionBankHandFrame across fitted adult/child & legacy Mixamo rigs (#13421)", () =>
+{
+    MotionBankManifest manifest = MotionBankManifest.Parse(content.ReadText(FittedWardrobe.MotionBankPath));
+    Check.Equal("wandering-fitted-civilians", manifest.BankId, "bank.runtime.json declares expected bankId");
+    Check.Equal("ue5-core-82", manifest.Rig, "bank.runtime.json targets canonical ue5-core-82 rig");
+    Check.That(manifest.Frames.ContainsKey("m_med_nrw") && manifest.Frames.ContainsKey("f_med_nrw"),
+        "bank.runtime.json declares adult fitted frames");
+    Check.That(manifest.Frames.Count >= 24,
+        $"bank.runtime.json declares adult + all child fitted frames (got {manifest.Frames.Count})");
+    foreach (string requiredActivity in new[] { "stand", "walk", "stroll", "hurry", "converse", "greet", "work", "carry", "shelter", "flinch", "fall" })
+        Check.That(manifest.Activities.ContainsKey(requiredActivity), $"bank.runtime.json declares activity '{requiredActivity}'");
+
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    FittedFrame maleFrame = frames.Single(f => f.Id == "m_med_nrw");
+    FittedFrame femaleFrame = frames.Single(f => f.Id == "f_med_nrw");
+    FittedLook maleLook = maleFrame.Resolve(42UL, "abel", "butcher", maleFrame.Outfits.First(o => o.Id == "butcher").Dyes[0].Id, "seed")
+        ?? throw new InvalidOperationException("Failed to resolve male fitted look.");
+    FittedLook femaleLook = femaleFrame.Resolve(84UL, "aera", femaleFrame.Outfits[0].Id, femaleFrame.Outfits[0].Dyes[0].Id, "seed")
+        ?? throw new InvalidOperationException("Failed to resolve female fitted look.");
+
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    PersonRecord adultMale = roster.People.First(p => p.Gender == PersonGender.Male && p.AgeBand != PersonAgeBand.Child);
+    PersonRecord childPerson = roster.People.First(p => p.AgeBand == PersonAgeBand.Child);
+    FittedLook childLook = FittedFrame.ForResident(frames, childPerson)
+        ?? throw new InvalidOperationException("Failed to resolve child fitted look.");
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        using FittedWardrobe wardrobe = new(engine);
+        using FittedFigure maleFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase, adultMale);
+        using FittedFigure femaleFig = wardrobe.Dress(femaleLook, portrait: false, ProductIds.FittedResidentBase + FittedFigure.Slots, adultMale);
+        using FittedFigure childFig = wardrobe.Dress(childLook, portrait: false, ProductIds.FittedResidentBase + FittedFigure.Slots * 2UL, childPerson);
+
+        Check.That(wardrobe.MotionBankLoaded && wardrobe.Bank is not null, "FittedWardrobe opens MotionBank cleanly");
+        foreach ((string label, FittedFigure fig) in new[] { ("male", maleFig), ("female", femaleFig), ("child", childFig) })
+        {
+            Check.That(fig.Level.IsMultiPart && fig.Level.Parts.Count >= 3,
+                $"{label} fitted figure composes multi-part MotionBank assembly (parts={fig.Level.Parts.Count})");
+            Check.Equal(16, fig.Twists.Count,
+                $"{label} ue5-core-82 rig resolves all 16 canonical Ue5HumanoidRig twists via RigTwist.Resolve");
+            int follow = CivilianRigTwists.CountByKind(fig.Twists.ToArray(), JointTwistKind.Follow);
+            int counter = CivilianRigTwists.CountByKind(fig.Twists.ToArray(), JointTwistKind.Counter);
+            Check.Equal(8, follow, $"{label} rig has 8 Follow twists (forearm/calf)");
+            Check.Equal(8, counter, $"{label} rig has 8 Counter twists (upperarm/thigh)");
+            foreach (JointTwist tw in fig.Twists)
+            {
+                bool expectedRange = tw.Kind == JointTwistKind.Follow
+                    ? float.IsFinite(tw.Share) && tw.Share > 0f && tw.Share <= 1f
+                    : float.IsFinite(tw.Share) && tw.Share < 0f && tw.Share >= -1f;
+                Check.That(expectedRange,
+                    $"{label} {tw.Kind} twist share finite in expected signed range (got {tw.Share})");
+            }
+
+            Check.That(fig.MotionProfile is not null && fig.Footwork is not null,
+                $"{label} fitted figure caches PlantedLegs + Steps + Footsteps");
+
+            Check.That(fig.Level.Rig.RightArm is { HandFrame: { } rightFrame } && fig.Level.Rig.LeftArm is { HandFrame: { } leftFrame },
+                $"{label} fitted rig derives MotionBankHandFrame from rest pose on both hands");
+            MotionBankHandFrame rf = fig.Level.Rig.RightArm!.Value.HandFrame!.Value;
+            MotionBankHandFrame lf = fig.Level.Rig.LeftArm!.Value.HandFrame!.Value;
+            Check.That(rf.IsRight && !lf.IsRight, $"{label} hand frame handedness matches right/left");
+            Check.That(MathF.Abs(rf.ThumbSide.Length() - 1f) < 1e-4f
+                && MathF.Abs(rf.Fingers.Length() - 1f) < 1e-4f
+                && MathF.Abs(rf.Palm.Length() - 1f) < 1e-4f,
+                $"{label} right MotionBankHandFrame axes are unit length");
+            Check.That(MathF.Abs(Vector3.Dot(rf.ThumbSide, rf.Fingers)) < 1e-4f
+                && MathF.Abs(Vector3.Dot(rf.ThumbSide, rf.Palm)) < 1e-4f
+                && MathF.Abs(Vector3.Dot(rf.Fingers, rf.Palm)) < 1e-4f,
+                $"{label} right MotionBankHandFrame axes are mutually orthogonal");
+            Check.That(Vector3.Dot(Vector3.Cross(rf.ThumbSide, rf.Fingers), rf.Palm) > 0.999f,
+                $"{label} right MotionBankHandFrame satisfies Cross(ThumbSide, Fingers) == Palm");
+            Check.That(Vector3.Dot(Vector3.Cross(lf.Fingers, lf.ThumbSide), lf.Palm) > 0.999f,
+                $"{label} left MotionBankHandFrame satisfies Cross(Fingers, ThumbSide) == Palm");
+
+            foreach (HeldPropGripKind grip in new[] { HeldPropGripKind.RightTool, HeldPropGripKind.RightStaff, HeldPropGripKind.LeftUtility })
+            {
+                MotionBankHandFrame frame = grip == HeldPropGripKind.LeftUtility ? lf : rf;
+                Transform tf = PersonHeldProps.TransformForGrip(grip, frame);
+                Check.That(float.IsFinite(tf.Translation.X) && float.IsFinite(tf.Translation.Y) && float.IsFinite(tf.Translation.Z)
+                    && float.IsFinite(tf.Rotation.X) && float.IsFinite(tf.Rotation.Y) && float.IsFinite(tf.Rotation.Z) && float.IsFinite(tf.Rotation.W)
+                    && MathF.Abs(tf.Rotation.Length() - 1f) < 1e-4f,
+                    $"{label} ue5-core-82 {grip} TransformForGrip produces finite unit-quaternion Transform");
+            }
+        }
+
+        // Verify PersonHeldProps.AssignForRig resolves hand_r/hand_l on ue5-core-82 and mixamorig:* on legacy rigs with 0 allocations.
+        PersonRecord workerWithProp = roster.People.First(p => PersonHeldProps.SelectSpec(p) is not null);
+        PersonHeldPropBinding? ue5Binding = PersonHeldProps.AssignForRig(workerWithProp, maleFig.Level.Rig);
+        PersonHeldPropBinding? mixamoBinding = PersonHeldProps.AssignForRig(workerWithProp, rig: null);
+        Check.That(ue5Binding is { } ub && (ub.JointName == PersonHeldProps.Ue5RightHandJoint || ub.JointName == PersonHeldProps.Ue5LeftHandJoint),
+            $"ue5-core-82 held prop binds to canonical hand_r/hand_l (got {ue5Binding?.JointName})");
+        Check.That(mixamoBinding is { } mb && (mb.JointName == PersonHeldProps.RightHandJoint || mb.JointName == PersonHeldProps.LeftHandJoint),
+            $"legacy Mixamo-22 held prop binds to mixamorig hand joint (got {mixamoBinding?.JointName})");
+
+        MotionBankHandFrame cachedRf = maleFig.Level.Rig.RightArm!.Value.HandFrame!.Value;
+        PersonHeldPropSpec propSpec = PersonHeldProps.SelectSpec(workerWithProp)!.Value;
+        _ = PersonHeldProps.ResolveBinding(propSpec, maleFig.Level.Rig);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            _ = PersonHeldProps.TransformForGrip(HeldPropGripKind.RightTool, cachedRf);
+            _ = PersonHeldProps.ResolveBinding(propSpec, maleFig.Level.Rig);
+        }
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        Check.Equal(0L, allocAfter - allocBefore,
+            $"MotionBankHandFrame held prop transform derivation allocates 0 bytes (allocated {allocAfter - allocBefore})");
+    });
+});
+
+Check.Section("Civilian MotionBank multi-part blending, PlantedLegs grounding, Footwork.Footsteps cadence, and zero NaN/explosions across routine states (#13421)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    Lazy<FittedFrame[]> lazyFrames = new(() => frames);
+
+    PersonRecord resident = roster.People.First(p => p.AgeBand != PersonAgeBand.Child && PersonHeldProps.SelectSpec(p) is not null);
+    TownAnchor anchor = new("test-anchor", TownAnchorKind.WorkPost, (origin.X, PadHeight, origin.Z), 0f, 0, 0, "workpost", null, false);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    List<Footfall> emittedFootfalls = [];
+    SurfaceTag activeSurface = CivilianSurfaceTags.Stone;
+    PeoplePresence? presence = null;
+    Vector3 pos = new(origin.X, (float)PadHeight, origin.Z);
+    float yaw = 0f;
+    Vector3 playerWorld = pos + new Vector3(0.4f, 0f, 3.0f);
+
+    try
+    {
+        host.Call(engine =>
+        {
+            presence = new PeoplePresence(
+                engine,
+                w => w - origin,
+                people.Archetypes,
+                people.Animations,
+                deferredBodies: false,
+                includeGarments: true,
+                surfaceAt: (_, _) => activeSurface,
+                onFootfall: (_, f) => emittedFootfalls.Add(f));
+            presence.Fittings.Cast(roster, lazyFrames, reset: true);
+            Check.That(presence.Fittings.Assigned.ContainsKey(resident.Id), "resident cast into fitted wardrobe");
+        });
+
+        void StepFrame(ActiveTownPersonSnapshot snap, double dt, bool hangProps = true)
+        {
+            host.Call(engine =>
+            {
+                presence!.Sync(site.Key, [snap], playerWorld);
+                if (hangProps) presence.BeforeAppearanceSnapshot(drawn: true);
+                AppearanceFact[] facts = presence.Facts(visible: true);
+                engine.Graphics.PublishSnapshot(facts);
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: dt);
+            });
+        }
+
+        void AssertFinitePoses(string stageLabel)
+        {
+            // Next host.Call evaluates the previously submitted SetLayers + SetPose + PlantedLegs IK + RigTwist solver.
+            host.Call(engine =>
+            {
+                FittedFigure? fig = presence!.Fittings.FigureFor(resident.Id);
+                Check.That(fig is not null, $"{stageLabel}: fitted figure present");
+                Check.That(float.IsFinite(fig!.LastLowerMetres) && fig.LastLowerMetres >= -0.05f && fig.LastLowerMetres <= 0.35f,
+                    $"{stageLabel}: PlantedLegs.Lower stays finite and bounded (got {fig.LastLowerMetres:F4})");
+                ReadOnlySpan<AnimationInstance> insts = fig.Instances;
+                Check.That(insts.Length == fig.Level.Parts.Count && insts.Length >= 3,
+                    $"{stageLabel}: every multi-part instance exists (got {insts.Length}/{fig.Level.Parts.Count})");
+                for (int p = 0; p < insts.Length; p++)
+                {
+                    AnimationJointPoseResult poseRes = engine.Animation.ReadJointPose(insts[p]);
+                    ReadOnlySpan<JointPose> joints = poseRes.Joints.Span;
+                    Check.That(joints.Length > 0, $"{stageLabel} part[{p}] returned non-empty joint pose");
+                    for (int j = 0; j < joints.Length; j++)
+                    {
+                        Transform m = joints[j].Model;
+                        Transform w = joints[j].World;
+                        bool finite = float.IsFinite(m.Translation.X) && float.IsFinite(m.Translation.Y) && float.IsFinite(m.Translation.Z)
+                            && float.IsFinite(m.Rotation.X) && float.IsFinite(m.Rotation.Y) && float.IsFinite(m.Rotation.Z) && float.IsFinite(m.Rotation.W)
+                            && float.IsFinite(w.Translation.X) && float.IsFinite(w.Translation.Y) && float.IsFinite(w.Translation.Z);
+                        Check.That(finite, $"{stageLabel} part[{p}] joint[{j}] pose must be finite");
+                        Check.That(m.Translation.Length() < 4.0f,
+                            $"{stageLabel} part[{p}] joint[{j}] model translation stayed within rig bounds (len={m.Translation.Length():F3})");
+                    }
+                }
+            });
+        }
+
+        // 1. Walking across stone surface: advances PlantedLegs + Steps + Footwork.Footsteps with held prop attached.
+        const double Dt = 1d / 30d;
+        for (int i = 0; i < 60; i++)
+        {
+            pos += new Vector3(0f, 0f, (float)(1.3 * Dt));
+            ActiveTownPersonSnapshot walkSnap = new(resident, TownPersonState.Walking, pos, yaw, 1.3f, "walk", "commute", anchor, anchor);
+            StepFrame(walkSnap, Dt);
+        }
+
+        FittedFigure? fig = presence!.Fittings.FigureFor(resident.Id);
+        Check.That(fig is not null, "fitted resident figure is active");
+        Check.That(fig!.HeldProp is not null, "fitted resident carries held prop resolved via MotionBankHandFrame");
+        Check.That(emittedFootfalls.Count >= 2, $"walking 2.6m emits multiple grounded footfalls (got {emittedFootfalls.Count})");
+        Check.That(emittedFootfalls.All(f => f.Surface.Name == "stone" && f.Loudness > 0f && f.Carries > 0f),
+            "stone walk footfalls carry stone SurfaceTag and positive loudness/carries");
+        Check.That(emittedFootfalls.Any(f => f.Side == FootstepSide.Left) && emittedFootfalls.Any(f => f.Side == FootstepSide.Right),
+            "grounded walking alternates left and right footfalls");
+        float stoneLoudness = emittedFootfalls[^1].Loudness;
+        AssertFinitePoses("walking-stone");
+
+        // 2. Switch underfoot surface to snow and continue walking: surface-aware loudness drops cleanly.
+        int beforeSnow = emittedFootfalls.Count;
+        activeSurface = CivilianSurfaceTags.Snow;
+        for (int i = 0; i < 45; i++)
+        {
+            pos += new Vector3(0f, 0f, (float)(1.3 * Dt));
+            ActiveTownPersonSnapshot walkSnap = new(resident, TownPersonState.Walking, pos, yaw, 1.3f, "walk", "commute", anchor, anchor);
+            StepFrame(walkSnap, Dt);
+        }
+        Check.That(emittedFootfalls.Count > beforeSnow, "walking on snow emits new footfalls");
+        Footfall snowStep = emittedFootfalls[^1];
+        Check.Equal("snow", snowStep.Surface.Name, "Footwork.Footsteps tracks live surface change to snow");
+        Check.That(snowStep.Loudness < stoneLoudness,
+            $"snow footfall loudness ({snowStep.Loudness:F3}) is quieter than stone ({stoneLoudness:F3})");
+
+        // 3. Stop and settle: 0.1.139-dev brisk trailing-foot recovery returns resident cleanly to IsPlanted == true.
+        for (int i = 0; i < 36; i++)
+        {
+            ActiveTownPersonSnapshot stopSnap = new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "arrived", anchor, anchor);
+            StepFrame(stopSnap, Dt);
+        }
+        Check.That(fig.Footwork!.IsPlanted, "brisk trailing-foot recovery settles stopped resident cleanly onto planted feet");
+
+        // 4. World origin rebase via MoveOrigin emits zero phantom footfalls.
+        int countBeforeRebase = emittedFootfalls.Count;
+        presence.MoveOrigin(new Vector3(-64f, 0f, -64f));
+        origin += new Vector3(64f, 0f, 64f);
+        ActiveTownPersonSnapshot afterRebaseSnap = new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "arrived", anchor, anchor);
+        StepFrame(afterRebaseSnap, Dt);
+        Check.Equal(countBeforeRebase, emittedFootfalls.Count, "MoveOrigin rebase emits zero phantom footfalls");
+
+        // 5. Cycle through all civilian routine states (carrying, working, sheltering, conversing, greeting, flinching, fallen) with zero NaN/rig explosions.
+        (string Label, ActiveTownPersonSnapshot Snap, CivilianMotionTestOverride? Override, string? ExpectedLayer)[] routineStates =
+        [
+            ("carrying", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "carry", anchor, anchor), new(CivilianMotionState.Carrying), null),
+            ("working", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "work", "workpost", anchor, anchor), new(CivilianMotionState.Working), "work"),
+            ("sheltering", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "shelter", "rain-shelter", anchor, anchor), new(CivilianMotionState.Sheltering), null),
+            ("conversing", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "talk", "converse", anchor, anchor), new(CivilianMotionState.Conversing), "converse"),
+            ("greeting", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "greet", anchor, anchor), new(CivilianMotionState.Greeting), "greet"),
+            ("flinching", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "work", "hit", anchor, anchor) { Flinch = 0.6f }, null, "flinch"),
+            ("fallen", new(resident, TownPersonState.Down, pos, yaw, 0f, "default", "down", anchor, anchor) { Fallen = 0.85f }, null, null),
+        ];
+
+        foreach ((string label, ActiveTownPersonSnapshot stateSnap, CivilianMotionTestOverride? ov, string? expectedLayer) in routineStates)
+        {
+            presence.SetMotionTestOverride(resident.Id, ov);
+            for (int tick = 0; tick < 6; tick++)
+                StepFrame(stateSnap, Dt);
+
+            Check.That(presence.TryGetDebugState(resident.Id, out PersonPresenceDebugState dbg) && dbg.Ready && dbg.MotionBankBacked && dbg.TwistCount == 16,
+                $"{label}: debug state reports ready MotionBank body with 16 twists ({dbg.DescribeClip()})");
+            if (expectedLayer is not null)
+                Check.Equal(expectedLayer, dbg.ActiveLayer, $"{label}: multi-part upper-body/overlay layer '{expectedLayer}' is active");
+            AssertFinitePoses(label);
+        }
+
+        // Recover from fallen back to standing idle cleanly.
+        presence.SetMotionTestOverride(resident.Id, null);
+        for (int tick = 0; tick < 6; tick++)
+            StepFrame(new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "recovered", anchor, anchor), Dt);
+        Check.That(fig.Footwork!.IsPlanted, "resident recovers from fallen back to grounded planted stance");
+        AssertFinitePoses("recovered");
+    }
+    finally
+    {
+        if (presence is not null)
+        {
+            host.Call(engine =>
+            {
+                presence.ReleaseTown();
+                engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+                presence.AfterAppearanceSnapshot(drawn: false);
+                presence.Dispose();
+            });
+        }
+    }
 });
 
 return Check.Finish("People");

@@ -1,7 +1,21 @@
 using System.Numerics;
 using Rusty.Engine;
+using RustyWorlds.Presentation;
 
 namespace CraftSurvive.Game.Modules.People;
+
+/// <summary>Anatomical grip posture for a held tool, staff, or off-hand utility (#13421).</summary>
+internal enum HeldPropGripKind
+{
+    RightTool,
+    RightStaff,
+    LeftUtility,
+}
+
+/// <summary>Rig-agnostic held prop selection before resolving onto a specific skeleton's hand joint and <see cref="MotionBankHandFrame"/>.</summary>
+internal readonly record struct PersonHeldPropSpec(
+    string ContentPath,
+    HeldPropGripKind Grip);
 
 /// <summary>Resolved hand-attached prop assignment for one town resident.</summary>
 internal readonly record struct PersonHeldPropBinding(
@@ -11,40 +25,55 @@ internal readonly record struct PersonHeldPropBinding(
 
 /// <summary>
 /// Shared catalog and lazy GLB loader for attaching Wandering Years' canonical <c>content/game/held/*.glb</c>
-/// tools, blades, and off-hand utilities onto Parahuman townsfolk (<c>mixamorig:RightHand</c> / <c>LeftHand</c>)
-/// via Engine <see cref="MeshJointAttachment"/>, using the exact same assets and canonical grip frame as first-person play.
+/// tools, blades, and off-hand utilities onto both canonical <c>ue5-core-82</c> fitted civilians (<c>hand_r</c>/<c>hand_l</c>,
+/// oriented via <see cref="MotionBankArm.HandFrame"/>) and legacy <c>mixamo-22</c> Parahuman townsfolk
+/// (<c>mixamorig:RightHand</c>/<c>LeftHand</c>) via <see cref="MotionBankHandFrame"/> and Engine <see cref="MeshJointAttachment"/>,
+/// with zero per-step allocations (#13421).
 /// </summary>
 internal sealed class PersonHeldProps : IDisposable
 {
     internal const string RightHandJoint = "mixamorig:RightHand";
     internal const string LeftHandJoint = "mixamorig:LeftHand";
+    internal static readonly string Ue5RightHandJoint = Ue5HumanoidRig.RightArm.End;
+    internal static readonly string Ue5LeftHandJoint = Ue5HumanoidRig.LeftArm.End;
 
     // Measured from content/game/people/parahuman/townsfolk.clips.glb (mixamo-22):
-    //   RightHand: +Y = wrist->fingertips (down when arm hangs), +X = forward, +Z = palm inward (-Z outward)
-    //   LeftHand : +Y = wrist->fingertips (down when arm hangs), +X = backward (-X forward), +Z = palm inward (-Z outward)
-    // Canonical sand3d held GLBs: origin = palm center, +Y = business end, +Z = cutting edge / lens forward, +X = right.
-    private static readonly Vector3 RightHandPalmOffset = new(0.016f, 0.088f, 0.018f);
-    private static readonly Vector3 LeftHandPalmOffset = new(-0.032f, 0.092f, -0.018f);
+    //   RightHand: +X = ThumbSide (forward), +Y = Fingers (wrist->fingertips), +Z = Palm (inward); Cross(ThumbSide, Fingers) == Palm.
+    //   LeftHand : -X = ThumbSide (forward), +Y = Fingers (wrist->fingertips), +Z = Palm (inward); Cross(Fingers, ThumbSide) == Palm.
+    internal static readonly MotionBankHandFrame MixamoRightHandFrame = new(
+        ThumbSide: Vector3.UnitX,
+        Fingers: Vector3.UnitY,
+        Palm: Vector3.UnitZ,
+        IsRight: true);
 
-    // Right-hand tool/blade carried naturally forward-down: +Y_prop -> +X_joint (forward), +Z_prop -> +Y_joint (edge down/out), +X_prop -> +Z_joint.
-    private static readonly Quaternion RightHandToolTurn = BasisRotation(
-        xCol: Vector3.UnitZ,
-        yCol: Vector3.UnitX,
-        zCol: Vector3.UnitY);
+    internal static readonly MotionBankHandFrame MixamoLeftHandFrame = new(
+        ThumbSide: -Vector3.UnitX,
+        Fingers: Vector3.UnitY,
+        Palm: Vector3.UnitZ,
+        IsRight: false);
+
+    // Canonical sand3d held GLBs: origin = palm center, +Y = business end, +Z = cutting edge / lens forward, +X = right.
+    // Expressed in anatomical (ThumbSide, Fingers, Palm) coordinates so TransformForGrip works across ue5-core-82,
+    // fp-view-68, mpfb-123, and mixamo-22 rigs without hardcoding bone-local axes.
+    private static readonly Vector3 AnatomicalRightPalmOffset = new(0.016f, 0.088f, 0.018f);
+    private static readonly Vector3 AnatomicalLeftPalmOffset = new(0.032f, 0.092f, -0.018f);
+
+    // Right-hand tool/blade carried naturally forward-down: business end (+Y_prop) along +ThumbSide, edge (+Z_prop) along +Fingers.
+    private static readonly Vector3 AnatomicalRightToolUp = Vector3.UnitX;
+    private static readonly Vector3 AnatomicalRightToolForward = Vector3.UnitY;
 
     // Right-hand walking staff / spear angled forward-up and slightly outward so the shaft clears the shoulder and coat sleeve.
-    private static readonly Quaternion RightHandStaffTurn = BuildFromUpAndForward(
-        up: Vector3.Normalize(new Vector3(0.74f, -0.62f, -0.26f)),
-        forwardHint: Vector3.Normalize(new Vector3(0.62f, 0.74f, 0f)));
+    private static readonly Vector3 AnatomicalRightStaffUp = Vector3.Normalize(new Vector3(0.74f, -0.62f, -0.26f));
+    private static readonly Vector3 AnatomicalRightStaffForward = Vector3.Normalize(new Vector3(0.62f, 0.74f, 0f));
 
     // Left-hand utility (bullseye lantern / pitch torch) held forward-up and slightly outward clear of the forearm and coat sleeve.
-    private static readonly Quaternion LeftHandUtilityTurn = BuildFromUpAndForward(
-        up: Vector3.Normalize(new Vector3(-0.78f, -0.58f, -0.24f)),
-        forwardHint: Vector3.Normalize(new Vector3(-0.58f, 0.78f, 0f)));
+    private static readonly Vector3 AnatomicalLeftUtilityUp = Vector3.Normalize(new Vector3(0.78f, -0.58f, -0.24f));
+    private static readonly Vector3 AnatomicalLeftUtilityForward = Vector3.Normalize(new Vector3(0.58f, 0.78f, 0f));
 
-    private static readonly Transform RightHandToolTransform = new(RightHandPalmOffset, RightHandToolTurn, Vector3.One);
-    private static readonly Transform RightHandStaffTransform = new(RightHandPalmOffset, RightHandStaffTurn, Vector3.One);
-    private static readonly Transform LeftHandUtilityTransform = new(LeftHandPalmOffset, LeftHandUtilityTurn, Vector3.One);
+    // Precomputed legacy Mixamo transforms (zero allocations on repeat lookups).
+    private static readonly Transform MixamoRightToolTransform = TransformForGrip(HeldPropGripKind.RightTool, MixamoRightHandFrame);
+    private static readonly Transform MixamoRightStaffTransform = TransformForGrip(HeldPropGripKind.RightStaff, MixamoRightHandFrame);
+    private static readonly Transform MixamoLeftUtilityTransform = TransformForGrip(HeldPropGripKind.LeftUtility, MixamoLeftHandFrame);
 
     private readonly IEngineContext engine;
     private readonly Dictionary<string, (RenderResource Source, Appearance Look)> loaded = new(StringComparer.Ordinal);
@@ -56,8 +85,29 @@ internal sealed class PersonHeldProps : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
     }
 
-    /// <summary>Deterministically assigns a role-appropriate held prop (or null) for an adult resident.</summary>
-    internal static PersonHeldPropBinding? AssignFor(PersonRecord person)
+    /// <summary>
+    /// Computes the hand-bone-local prop <see cref="Transform"/> for <paramref name="grip"/> in any skeleton's
+    /// <see cref="MotionBankHandFrame"/> (canonical <c>ue5-core-82</c>, <c>fp-view-68</c>, <c>mpfb-123</c>, or legacy
+    /// <c>mixamo-22</c>). Pure value-type math, zero heap allocations.
+    /// </summary>
+    internal static Transform TransformForGrip(HeldPropGripKind grip, in MotionBankHandFrame handFrame)
+    {
+        (Vector3 anatOffset, Vector3 anatUp, Vector3 anatForward) = grip switch
+        {
+            HeldPropGripKind.RightTool => (AnatomicalRightPalmOffset, AnatomicalRightToolUp, AnatomicalRightToolForward),
+            HeldPropGripKind.RightStaff => (AnatomicalRightPalmOffset, AnatomicalRightStaffUp, AnatomicalRightStaffForward),
+            _ => (AnatomicalLeftPalmOffset, AnatomicalLeftUtilityUp, AnatomicalLeftUtilityForward),
+        };
+
+        Vector3 offset = handFrame.ToBoneLocal(anatOffset);
+        Vector3 up = handFrame.ToBoneLocal(anatUp);
+        Vector3 forwardHint = handFrame.ToBoneLocal(anatForward);
+        Quaternion rot = BuildFromUpAndForward(up, forwardHint);
+        return new Transform(offset, rot, Vector3.One);
+    }
+
+    /// <summary>Deterministically selects the role-appropriate held prop asset and grip posture for an adult resident.</summary>
+    internal static PersonHeldPropSpec? SelectSpec(PersonRecord person)
     {
         if (person.AgeBand == PersonAgeBand.Child)
             return null;
@@ -71,106 +121,155 @@ internal sealed class PersonHeldProps : IDisposable
         {
             "carpenter" => (h % 3UL) switch
             {
-                0UL => RightTool("held/carpenters_handsaw.glb"),
-                1UL => RightTool("held/camp_hatchet.glb"),
-                _ => RightTool("held/wood_maul.glb"),
+                0UL => new("held/carpenters_handsaw.glb", HeldPropGripKind.RightTool),
+                1UL => new("held/camp_hatchet.glb", HeldPropGripKind.RightTool),
+                _ => new("held/wood_maul.glb", HeldPropGripKind.RightTool),
             },
             "millwright" => (h % 3UL) switch
             {
-                0UL => RightTool("held/blacksmith_hammer.glb"),
-                1UL => RightTool("held/wood_maul.glb"),
-                _ => RightTool("held/camp_hatchet.glb"),
+                0UL => new("held/blacksmith_hammer.glb", HeldPropGripKind.RightTool),
+                1UL => new("held/wood_maul.glb", HeldPropGripKind.RightTool),
+                _ => new("held/camp_hatchet.glb", HeldPropGripKind.RightTool),
             },
             "crofter" or "gardener" => (h % 4UL) switch
             {
-                0UL => RightTool("held/woodsman_billhook.glb"),
-                1UL => RightTool("held/felling_axe.glb"),
-                2UL => RightTool("held/trench_mattock.glb"),
-                _ => RightTool("held/trench_spade.glb"),
+                0UL => new("held/woodsman_billhook.glb", HeldPropGripKind.RightTool),
+                1UL => new("held/felling_axe.glb", HeldPropGripKind.RightTool),
+                2UL => new("held/trench_mattock.glb", HeldPropGripKind.RightTool),
+                _ => new("held/trench_spade.glb", HeldPropGripKind.RightTool),
             },
             "labourer" => (h % 6UL) switch
             {
-                0UL => RightTool("held/miners_pickaxe.glb"),
-                1UL => RightTool("held/geologists_rock_pick.glb"),
-                2UL => RightTool("held/blacksmith_hammer.glb"),
-                3UL => RightTool("held/iron_crowbar.glb"),
-                4UL => RightTool("held/trench_mattock.glb"),
-                _ => RightTool("held/trench_spade.glb"),
+                0UL => new("held/miners_pickaxe.glb", HeldPropGripKind.RightTool),
+                1UL => new("held/geologists_rock_pick.glb", HeldPropGripKind.RightTool),
+                2UL => new("held/blacksmith_hammer.glb", HeldPropGripKind.RightTool),
+                3UL => new("held/iron_crowbar.glb", HeldPropGripKind.RightTool),
+                4UL => new("held/trench_mattock.glb", HeldPropGripKind.RightTool),
+                _ => new("held/trench_spade.glb", HeldPropGripKind.RightTool),
             },
             "dockhand" => (h % 9UL) switch
             {
-                0UL => RightTool("held/naval_cutlass_1841.glb"),
-                1UL => LeftUtility("held/bullseye_lantern.glb"),
-                2UL => RightTool("held/sailors_dirk.glb"),
-                3UL => RightTool("held/iron_crowbar.glb"),
-                4UL => LeftUtility("held/brass_spyglass.glb"),
-                5UL => RightTool("held/percussion_pistol.glb"),
-                6UL => RightTool("held/brass_blunderbuss.glb"),
-                7UL => LeftUtility("held/fishing_creel.glb"),
-                _ => RightStaff("held/harbour_gaff.glb"),
+                0UL => new("held/naval_cutlass_1841.glb", HeldPropGripKind.RightTool),
+                1UL => new("held/bullseye_lantern.glb", HeldPropGripKind.LeftUtility),
+                2UL => new("held/sailors_dirk.glb", HeldPropGripKind.RightTool),
+                3UL => new("held/iron_crowbar.glb", HeldPropGripKind.RightTool),
+                4UL => new("held/brass_spyglass.glb", HeldPropGripKind.LeftUtility),
+                5UL => new("held/percussion_pistol.glb", HeldPropGripKind.RightTool),
+                6UL => new("held/brass_blunderbuss.glb", HeldPropGripKind.RightTool),
+                7UL => new("held/fishing_creel.glb", HeldPropGripKind.LeftUtility),
+                _ => new("held/harbour_gaff.glb", HeldPropGripKind.RightStaff),
             },
             "traveller" => (h % 29UL) switch
             {
-                0UL => RightStaff("held/alpenstock.glb"),
-                1UL => RightStaff("held/boar_spear.glb"),
-                2UL => RightTool("held/cavalry_sabre_1840.glb"),
-                3UL => LeftUtility("held/brass_spyglass.glb"),
-                4UL => LeftUtility("held/pocket_compass.glb"),
-                5UL => LeftUtility("held/brass_oil_flask.glb"),
-                6UL => RightTool("held/flintlock_pistol.glb"),
-                7UL => RightTool("held/percussion_rifle.glb"),
-                8UL => RightTool("held/flintlock_musket.glb"),
-                9UL => RightTool("held/double_barrel_fowler.glb"),
-                10UL => RightTool("held/percussion_revolver.glb"),
-                11UL => RightTool("held/rifled_musket.glb"),
-                12UL => RightTool("held/military_rifle.glb"),
-                13UL => RightTool("held/cavalry_carbine.glb"),
-                14UL => RightTool("held/kentucky_rifle.glb"),
-                15UL => RightTool("held/dragoon_revolver.glb"),
-                16UL => RightTool("held/coach_gun.glb"),
-                17UL => RightTool("held/breech_carbine.glb"),
-                18UL => RightTool("held/revolving_rifle.glb"),
-                19UL => LeftUtility("held/powder_horn.glb"),
-                20UL => LeftUtility("held/powder_flask.glb"),
-                21UL => LeftUtility("held/cap_pouch.glb"),
-                22UL => LeftUtility("held/cartridge_box.glb"),
-                23UL => LeftUtility("held/tin_canteen.glb"),
-                24UL => LeftUtility("held/tinderbox.glb"),
-                25UL => LeftUtility("held/map_case.glb"),
-                26UL => LeftUtility("held/medical_roll.glb"),
-                27UL => LeftUtility("held/ration_pack.glb"),
-                _ => LeftUtility("held/tin_coffee_pot.glb"),
+                0UL => new("held/alpenstock.glb", HeldPropGripKind.RightStaff),
+                1UL => new("held/boar_spear.glb", HeldPropGripKind.RightStaff),
+                2UL => new("held/cavalry_sabre_1840.glb", HeldPropGripKind.RightTool),
+                3UL => new("held/brass_spyglass.glb", HeldPropGripKind.LeftUtility),
+                4UL => new("held/pocket_compass.glb", HeldPropGripKind.LeftUtility),
+                5UL => new("held/brass_oil_flask.glb", HeldPropGripKind.LeftUtility),
+                6UL => new("held/flintlock_pistol.glb", HeldPropGripKind.RightTool),
+                7UL => new("held/percussion_rifle.glb", HeldPropGripKind.RightTool),
+                8UL => new("held/flintlock_musket.glb", HeldPropGripKind.RightTool),
+                9UL => new("held/double_barrel_fowler.glb", HeldPropGripKind.RightTool),
+                10UL => new("held/percussion_revolver.glb", HeldPropGripKind.RightTool),
+                11UL => new("held/rifled_musket.glb", HeldPropGripKind.RightTool),
+                12UL => new("held/military_rifle.glb", HeldPropGripKind.RightTool),
+                13UL => new("held/cavalry_carbine.glb", HeldPropGripKind.RightTool),
+                14UL => new("held/kentucky_rifle.glb", HeldPropGripKind.RightTool),
+                15UL => new("held/dragoon_revolver.glb", HeldPropGripKind.RightTool),
+                16UL => new("held/coach_gun.glb", HeldPropGripKind.RightTool),
+                17UL => new("held/breech_carbine.glb", HeldPropGripKind.RightTool),
+                18UL => new("held/revolving_rifle.glb", HeldPropGripKind.RightTool),
+                19UL => new("held/powder_horn.glb", HeldPropGripKind.LeftUtility),
+                20UL => new("held/powder_flask.glb", HeldPropGripKind.LeftUtility),
+                21UL => new("held/cap_pouch.glb", HeldPropGripKind.LeftUtility),
+                22UL => new("held/cartridge_box.glb", HeldPropGripKind.LeftUtility),
+                23UL => new("held/tin_canteen.glb", HeldPropGripKind.LeftUtility),
+                24UL => new("held/tinderbox.glb", HeldPropGripKind.LeftUtility),
+                25UL => new("held/map_case.glb", HeldPropGripKind.LeftUtility),
+                26UL => new("held/medical_roll.glb", HeldPropGripKind.LeftUtility),
+                27UL => new("held/ration_pack.glb", HeldPropGripKind.LeftUtility),
+                _ => new("held/tin_coffee_pot.glb", HeldPropGripKind.LeftUtility),
             },
-            "butcher" => RightTool("held/bowie_knife.glb"),
+            "butcher" => new("held/bowie_knife.glb", HeldPropGripKind.RightTool),
             "keeper" or "reckoner" or "trader" or "provisioner" or "innkeeper" => (h % 16UL) switch
             {
-                0UL => LeftUtility("held/bullseye_lantern.glb"),
-                1UL => LeftUtility("held/pitch_torch.glb"),
-                2UL => RightTool("held/officer_spadroon.glb"),
-                3UL => LeftUtility("held/brass_spyglass.glb"),
-                4UL => LeftUtility("held/pocket_compass.glb"),
-                5UL => LeftUtility("held/brass_oil_flask.glb"),
-                6UL => RightTool("held/pepperbox_revolver.glb"),
-                7UL => RightTool("held/pocket_derringer.glb"),
-                8UL => RightTool("held/dueling_pistol.glb"),
-                9UL => LeftUtility("held/bullet_mold.glb"),
-                10UL => LeftUtility("held/pocket_watch.glb"),
-                11UL => LeftUtility("held/map_case.glb"),
-                12UL => LeftUtility("held/apothecary_bottle.glb"),
-                13UL => LeftUtility("held/tin_coffee_pot.glb"),
-                14UL => LeftUtility("held/straight_razor.glb"),
+                0UL => new("held/bullseye_lantern.glb", HeldPropGripKind.LeftUtility),
+                1UL => new("held/pitch_torch.glb", HeldPropGripKind.LeftUtility),
+                2UL => new("held/officer_spadroon.glb", HeldPropGripKind.RightTool),
+                3UL => new("held/brass_spyglass.glb", HeldPropGripKind.LeftUtility),
+                4UL => new("held/pocket_compass.glb", HeldPropGripKind.LeftUtility),
+                5UL => new("held/brass_oil_flask.glb", HeldPropGripKind.LeftUtility),
+                6UL => new("held/pepperbox_revolver.glb", HeldPropGripKind.RightTool),
+                7UL => new("held/pocket_derringer.glb", HeldPropGripKind.RightTool),
+                8UL => new("held/dueling_pistol.glb", HeldPropGripKind.RightTool),
+                9UL => new("held/bullet_mold.glb", HeldPropGripKind.LeftUtility),
+                10UL => new("held/pocket_watch.glb", HeldPropGripKind.LeftUtility),
+                11UL => new("held/map_case.glb", HeldPropGripKind.LeftUtility),
+                12UL => new("held/apothecary_bottle.glb", HeldPropGripKind.LeftUtility),
+                13UL => new("held/tin_coffee_pot.glb", HeldPropGripKind.LeftUtility),
+                14UL => new("held/straight_razor.glb", HeldPropGripKind.RightTool),
                 _ => null,
             },
             "townsfolk" or "tavern-hand" => (h % 8UL) switch
             {
-                0UL => LeftUtility("held/bullseye_lantern.glb"),
-                1UL => RightStaff("held/alpenstock.glb"),
-                2UL => LeftUtility("held/fishing_creel.glb"),
-                3UL => LeftUtility("held/tin_coffee_pot.glb"),
-                4UL => LeftUtility("held/ration_pack.glb"),
+                0UL => new("held/bullseye_lantern.glb", HeldPropGripKind.LeftUtility),
+                1UL => new("held/alpenstock.glb", HeldPropGripKind.RightStaff),
+                2UL => new("held/fishing_creel.glb", HeldPropGripKind.LeftUtility),
+                3UL => new("held/tin_coffee_pot.glb", HeldPropGripKind.LeftUtility),
+                4UL => new("held/ration_pack.glb", HeldPropGripKind.LeftUtility),
                 _ => null,
             },
             _ => null,
+        };
+    }
+
+    /// <summary>Deterministically assigns a role-appropriate held prop (or null) for a legacy Mixamo-22 adult resident.</summary>
+    internal static PersonHeldPropBinding? AssignFor(PersonRecord person)
+    {
+        if (SelectSpec(person) is not PersonHeldPropSpec spec)
+            return null;
+
+        return spec.Grip switch
+        {
+            HeldPropGripKind.RightTool => new(spec.ContentPath, RightHandJoint, MixamoRightToolTransform),
+            HeldPropGripKind.RightStaff => new(spec.ContentPath, RightHandJoint, MixamoRightStaffTransform),
+            _ => new(spec.ContentPath, LeftHandJoint, MixamoLeftUtilityTransform),
+        };
+    }
+
+    /// <summary>
+    /// Resolves a rig-agnostic held prop binding for <paramref name="person"/> using the skeleton's
+    /// <see cref="MotionBankRigMap"/> (<see cref="MotionBankArm.HandFrame"/> on canonical <c>ue5-core-82</c> rigs),
+    /// falling back cleanly to the legacy <c>mixamo-22</c> anatomical frame when finger landmarks are absent (#13421).
+    /// </summary>
+    internal static PersonHeldPropBinding? AssignForRig(PersonRecord person, MotionBankRigMap? rig)
+    {
+        if (SelectSpec(person) is not PersonHeldPropSpec spec)
+            return null;
+
+        return ResolveBinding(spec, rig);
+    }
+
+    /// <summary>Resolves one <see cref="PersonHeldPropSpec"/> onto a rig's <see cref="MotionBankHandFrame"/> with zero allocations.</summary>
+    internal static PersonHeldPropBinding ResolveBinding(in PersonHeldPropSpec spec, MotionBankRigMap? rig)
+    {
+        bool isRight = spec.Grip is HeldPropGripKind.RightTool or HeldPropGripKind.RightStaff;
+        if (rig is not null)
+        {
+            MotionBankArm? arm = isRight ? rig.RightArm : rig.LeftArm;
+            if (arm is { HandFrame: { } frame })
+            {
+                string jointName = isRight ? Ue5RightHandJoint : Ue5LeftHandJoint;
+                return new PersonHeldPropBinding(spec.ContentPath, jointName, TransformForGrip(spec.Grip, frame));
+            }
+        }
+
+        return spec.Grip switch
+        {
+            HeldPropGripKind.RightTool => new(spec.ContentPath, RightHandJoint, MixamoRightToolTransform),
+            HeldPropGripKind.RightStaff => new(spec.ContentPath, RightHandJoint, MixamoRightStaffTransform),
+            _ => new(spec.ContentPath, LeftHandJoint, MixamoLeftUtilityTransform),
         };
     }
 
@@ -209,15 +308,6 @@ internal sealed class PersonHeldProps : IDisposable
         loaded.Clear();
         unavailable.Clear();
     }
-
-    private static PersonHeldPropBinding RightTool(string path) =>
-        new(path, RightHandJoint, RightHandToolTransform);
-
-    private static PersonHeldPropBinding RightStaff(string path) =>
-        new(path, RightHandJoint, RightHandStaffTransform);
-
-    private static PersonHeldPropBinding LeftUtility(string path) =>
-        new(path, LeftHandJoint, LeftHandUtilityTransform);
 
     /// <summary>Builds a right-handed orthonormal rotation mapping prop +Y to <paramref name="up"/> and prop +Z toward <paramref name="forwardHint"/>.</summary>
     private static Quaternion BuildFromUpAndForward(Vector3 up, Vector3 forwardHint)
