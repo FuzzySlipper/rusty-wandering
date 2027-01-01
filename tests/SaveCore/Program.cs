@@ -40,6 +40,7 @@ using RustyWorlds.Places;
 using RustyWorlds.Playing;
 using RustyWorlds.Questing;
 using RustyWorlds.Roads;
+using RustyWorlds.Saving;
 using RustyWorlds.Time;
 using RustyWorlds.Trading;
 using WorldsTravelState = RustyWorlds.Roads.TravelState;
@@ -302,6 +303,46 @@ SavedForm[] forms =
                 && pair.First.OwnerGroup == pair.Second.OwnerGroup
                 && pair.First.Items.SequenceEqual(pair.Second.Items)),
         seed => new WorldThingsCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.WorldUseBridge, new UseBridgeStateCodec(identity),
+        new UseBridgeState(
+            NextId: 5L,
+            Pending:
+            [
+                new PendingUseState(
+                    Id: 5L,
+                    Who: new ActorId(1UL),
+                    Thing: "stall:harbour",
+                    Verb: "take",
+                    Words: "Steal (Port Provisioner)",
+                    Minded: true,
+                    Into: 0.25f,
+                    Takes: 0.5f,
+                    Where: new Vector3(1.5f, 0.8f, -2.25f),
+                    Everything: false,
+                    Item: "ration",
+                    Many: 4UL,
+                    Onto: 3,
+                    Worn: null,
+                    Stack: "stack.1",
+                    IsUnique: false,
+                    FromOwnPack: false,
+                    LotIndex: 0,
+                    SameKindCount: 1),
+                new PendingUseState(
+                    Id: 4L,
+                    Who: new ActorId(2UL),
+                    Thing: "crate:inn",
+                    Verb: "take",
+                    Words: "Steal all (The Gull's Rest)",
+                    Minded: true,
+                    Into: 0.1f,
+                    Takes: 0.5f,
+                    Where: new Vector3(-4.0f, 1.0f, 6.5f),
+                    Everything: true),
+            ]),
+        UseBridgeStateCodec.RecordBytes,
+        (left, right) => left.NextId == right.NextId && left.Pending.SequenceEqual(right.Pending),
+        seed => new UseBridgeStateCodec(identity with { Seed = seed })),
     SavedForm.For(SaveManifest.WorldCarrying, new CarryStateCodec(identity),
         new CarryState(
             NextImpactId: 7UL,
@@ -2198,6 +2239,252 @@ Check.That(Throws(() =>
     locCodec.Encode(in empty, emptyWriter);
     LocationState decodedEmpty = locCodec.Decode(emptyWriter.WrittenSpan);
     Check.That(decodedEmpty.Returns.Count == 0, "LocationStateCodec round-trips empty LocationState cleanly (#13416)");
+}
+
+// --- UseBridgeStateCodec fail-closed validation & StateSnapshot round-trip fixtures (#13417) ------
+{
+    UseBridgeStateCodec bridgeCodec = new(identity);
+    PendingUseState validPending = new(
+        Id: 3L,
+        Who: new ActorId(11UL),
+        Thing: "stall:harbour",
+        Verb: "take",
+        Words: "Steal (Port Provisioner)",
+        Minded: true,
+        Into: 0.25f,
+        Takes: 0.5f,
+        Where: new Vector3(0.5f, 1.0f, -1.5f),
+        Item: "ration",
+        Many: 4UL,
+        Stack: "stack.1",
+        LotIndex: 0,
+        SameKindCount: 1);
+
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(-1L, []);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses negative NextId (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending, validPending]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses duplicate pending use ids (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending with { Id = 0L }]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses non-positive pending use id (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending with { Who = default }]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses zero ActorId (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending with { Thing = "  " }]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses blank Thing (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending with { Into = 0.75f, Takes = 0.5f }]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses Into > Takes (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending with { Where = new Vector3(float.NaN, 0f, 0f) }]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses non-finite Where (#13417)");
+    Check.That(Throws(() =>
+    {
+        ArrayBufferWriter<byte> w = new();
+        UseBridgeState bad = new(3L, [validPending with { Everything = true, Item = "ration" }]);
+        bridgeCodec.Encode(in bad, w);
+    }), "UseBridgeStateCodec refuses Everything combined with Item (#13417)");
+
+    UseBridgeState emptyBridge = new(0L, []);
+    ArrayBufferWriter<byte> emptyBridgeWriter = new();
+    bridgeCodec.Encode(in emptyBridge, emptyBridgeWriter);
+    UseBridgeState decodedEmptyBridge = bridgeCodec.Decode(emptyBridgeWriter.WrittenSpan);
+    Check.That(decodedEmptyBridge.NextId == 0L && decodedEmptyBridge.Pending.Count == 0,
+        "UseBridgeStateCodec round-trips empty UseBridgeState cleanly (#13417)");
+
+    // Canonical StateSnapshot JSON round-trip verification across all 10 Worlds state types (#13417).
+    ActorId snapAlice = new(11UL);
+    ActorId snapBob = new(22UL);
+
+    void VerifySnapshot<T>(string label, T canonical, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo, string legacyJson)
+    {
+        string json1 = StateSnapshot.Write(canonical, typeInfo);
+        T restored = StateSnapshot.RoundTrip(canonical, typeInfo);
+        string json2 = StateSnapshot.Write(restored, typeInfo);
+        Check.That(string.Equals(json1, json2, StringComparison.Ordinal),
+            $"StateSnapshot round-trip preserves exact JSON for {label} (#13417)");
+        T legacyRestored = StateSnapshot.Read(legacyJson, typeInfo);
+        Check.That(legacyRestored is not null && !string.IsNullOrWhiteSpace(StateSnapshot.Write(legacyRestored, typeInfo)),
+            $"StateSnapshot reads minimal legacy JSON for {label} (#13417)");
+    }
+
+    VerifySnapshot(nameof(QuestState),
+        new QuestState("deliver-dispatch#1", "deliver", 120.5d)
+        {
+            Waits = [new QuestWaits("hand-over", 125.0d, Asks: true)],
+            Limits = [new QuestRuns("by-dusk", 480.0d, 120.5d)],
+            Came = [new QuestCame("picked-up", 122.0d)],
+            Parts = [new QuestHolds("carrier", "player", 120.5d) { GivenBack = 310.25d, StillToDo = "none" }],
+            End = "kept",
+            EndedAt = 310.25d,
+            Fault = "late-notice",
+            Asker = "port-factor",
+            AskedAt = 119.0d,
+            Answer = QuestAnswer.Yes,
+            AnsweredAt = 120.5d,
+        },
+        WorldsSnapshotJson.Default.QuestState,
+        """{"Name":"deliver-dispatch#1","Kind":"deliver","Began":120.5}""");
+
+    VerifySnapshot(nameof(JourneyState),
+        new JourneyState("salt-wagon", "north-road", 420.5d, 100.0d, 2.4d, 2, [snapAlice, snapBob])
+        {
+            Held = new Held(Halt.Gate, "north-gate", Stays: true),
+            Across = new Across("fallen-oak", 510.0d),
+            Back = [new Vector3(12f, 1.5f, -8f), new Vector3(10f, 1.5f, -4f)],
+            Rejoins = 435.0d,
+        },
+        WorldsSnapshotJson.Default.JourneyState,
+        """{"Name":"salt-wagon","Road":"north-road","Metres":420.5,"Since":100,"Speed":2.4,"Passed":2,"People":[{"Value":11}]}""");
+
+    VerifySnapshot(nameof(ThreatState),
+        new ThreatState
+        {
+            SinceKnown = 1.25f,
+            HasShot = true,
+            WantsTurn = true,
+            Waited = 0.85f,
+            SinceAsked = 0.35f,
+        },
+        WorldsSnapshotJson.Default.ThreatState,
+        """{"SinceKnown":1.25,"HasShot":true}""");
+
+    VerifySnapshot(nameof(CarriedOffState),
+        new CarriedOffState(["11:crate:shop", "22:keg:inn"]),
+        WorldsSnapshotJson.Default.CarriedOffState,
+        """{"Keys":["11:crate:shop"]}""");
+
+    VerifySnapshot(nameof(CarryState),
+        new CarryState(
+            NextImpactId: 7UL,
+            Objects:
+            [
+                new CarriedObjectState(
+                    Id: "crate:snap-1",
+                    Phase: CarryPhase.Held,
+                    Spot: new Spot("overworld", new Vector3(1.5f, 0.8f, -2.25f), 0.75f),
+                    Rotation: Quaternion.CreateFromYawPitchRoll(0.5f, 0.1f, 0f),
+                    LinearVelocity: new Vector3(0.2f, 0.1f, -0.3f),
+                    AngularVelocity: new Vector3(0f, 0.4f, 0f),
+                    LastSafeSpot: new Spot("overworld", new Vector3(1.0f, 0f, -2.0f), 0.5f),
+                    Carrier: snapAlice,
+                    OccupiedHands: Hands.Both,
+                    ThrownBy: snapBob,
+                    SupportId: "bench-1",
+                    ReachedHold: true,
+                    ThrowImpactReported: true,
+                    ImpactCooldown: 0.25f,
+                    LiftedFrom: new Spot("overworld", new Vector3(0f, 0f, -1.5f), 0f),
+                    ThrowGrace: 0.15f,
+                    LastImpactTarget: "wall-1"),
+            ]),
+        WorldsSnapshotJson.Default.CarryState,
+        """{"NextImpactId":1,"Objects":[{"Id":"crate:snap-1","Phase":0,"Spot":{"Place":"overworld","Feet":{"X":1,"Y":0,"Z":-2},"Yaw":0},"Rotation":{"X":0,"Y":0,"Z":0,"W":1},"LinearVelocity":{"X":0,"Y":0,"Z":0},"AngularVelocity":{"X":0,"Y":0,"Z":0},"LastSafeSpot":{"Place":"overworld","Feet":{"X":1,"Y":0,"Z":-2},"Yaw":0}}]}""");
+
+    VerifySnapshot(nameof(UseBridgeState),
+        new UseBridgeState(
+            NextId: 5L,
+            Pending:
+            [
+                new PendingUseState(
+                    Id: 5L,
+                    Who: snapAlice,
+                    Thing: "stall:harbour",
+                    Verb: "take",
+                    Words: "Steal (Port Provisioner)",
+                    Minded: true,
+                    Into: 0.2f,
+                    Takes: 0.5f,
+                    Where: new Vector3(0f, 1f, -1f),
+                    Item: "ration",
+                    Many: 4UL,
+                    Onto: 2,
+                    Stack: "stack.1",
+                    LotIndex: 0,
+                    SameKindCount: 1),
+            ]),
+        WorldsSnapshotJson.Default.UseBridgeState,
+        """{"NextId":5,"Pending":[]}""");
+
+    VerifySnapshot(nameof(ThingsState),
+        new ThingsState(
+            PutDown: 3UL,
+            Changed:
+            [
+                new ThingState("stall:harbour", Found: true, Gone: false, new Dictionary<string, string> { ["holds"] = "10 ration:8:shop No" }),
+            ]),
+        WorldsSnapshotJson.Default.ThingsState,
+        """{"PutDown":3,"Changed":[]}""");
+
+    VerifySnapshot(nameof(KnowledgeState),
+        new KnowledgeState(
+            Count: 2L,
+            Holders:
+            [
+                new Knows("person:keeper", [new Learned(new Account("player", "stole from shop") { Number = 1L, Began = "person:keeper" }, How.Saw, Since: 42.0d) { From = "person:keeper" }]),
+            ]),
+        WorldsSnapshotJson.Default.KnowledgeState,
+        """{"Count":2,"Holders":[]}""");
+
+    VerifySnapshot(nameof(ClockState),
+        new ClockState(Now: 3600.5d, Played: 142.25d)
+        {
+            Passages = [new PassageState("sleep", 3600.5d, 4200.5d, 60.0d)],
+            StoppedBy = new Interruption("wolf", "A wolf howled."),
+        },
+        WorldsSnapshotJson.Default.ClockState,
+        """{"Now":3600.5}""");
+
+    VerifySnapshot(nameof(ConditionState),
+        new ConditionState(
+            Count: 2L,
+            Effects: [new EffectState("chill", 1, 1.5d, 10.0d, 10.0d, 60.0d, 3, true) { By = snapAlice, From = "storm" }],
+            Gauges: [new GaugeState("stamina", 0.65d, ["winded"])]),
+        WorldsSnapshotJson.Default.ConditionState,
+        """{"Count":2,"Effects":[]}""");
+
+    // Live TakingWitnesses.Read() / Restore(CarriedOffState) round-trip through StateSnapshot (#13417).
+    {
+        RustyWorlds.Between.Barriers snapBarriers = new(null!, default!);
+        using Rusty.Engine.Entities.EntityStore snapEntities = new();
+        snapEntities.Register(Rusty.Engine.Entities.EngineComponentTypes.Transform);
+        SnapshotWitnessRules snapRules = new();
+        Ledger<object, object> snapLedger = new(snapRules);
+        Roster snapRoster = new(snapEntities, snapLedger, snapRules, now: 0d);
+        Knowledge snapKnowledge = new(snapRules);
+        Uniforms snapUniforms = new(snapKnowledge, snapRules);
+        TakingWitnesses liveWitnesses = new(snapRoster, snapBarriers, snapUniforms, _ => "player", o => o.Group, () => 10d);
+        liveWitnesses.Restore(new CarriedOffState(["11:crate:harbour", "22:keg:inn"]));
+        CarriedOffState roundTrippedCarriedOff = StateSnapshot.RoundTrip(liveWitnesses.Read(), WorldsSnapshotJson.Default.CarriedOffState);
+        TakingWitnesses restoredWitnesses = new(snapRoster, snapBarriers, snapUniforms, _ => "player", o => o.Group, () => 10d);
+        restoredWitnesses.Restore(roundTrippedCarriedOff);
+        Check.That(restoredWitnesses.Read().Keys.SequenceEqual(["11:crate:harbour", "22:keg:inn"]),
+            "TakingWitnesses.Read()/Restore(CarriedOffState) round-trips cleanly via StateSnapshot (#13417)");
+    }
 }
 
 return Check.Finish("SaveCore");

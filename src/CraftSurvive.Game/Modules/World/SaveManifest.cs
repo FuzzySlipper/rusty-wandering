@@ -114,6 +114,10 @@ internal static class SaveManifest
     internal static SaveKey WorldCarrying { get; } =
         new("world/carrying", "world/carrying.backup", "WorldThingsModule", 0x5952_4357, 1);
 
+    /// <summary>Pending timed screen-to-world container uses (<see cref="RustyWorlds.Handling.UseBridgeState"/>, #13417) so active takes/puts survive save and reload cleanly.</summary>
+    internal static SaveKey WorldUseBridge { get; } =
+        new("world/use-bridge", "world/use-bridge.backup", "WorldThingsModule", 0x4253_5557, 1);
+
     /// <summary>Frontier town trade (#13113): player coin purse, pack ownership marks, opened shop tills/stock, and daily restock flows.</summary>
     internal static SaveKey TownTrade { get; } =
         new("towns/trade", "towns/trade.backup", "WanderingTradeModule", 0x4452_5457, 1);
@@ -148,5 +152,5 @@ internal static class SaveManifest
 
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, WorldCarrying, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests, PlayerLocations];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, WorldCarrying, WorldUseBridge, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests, PlayerLocations];
 }

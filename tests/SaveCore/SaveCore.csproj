@@ -93,6 +93,7 @@
     <Compile Include="$(ProductModules)Things/WorldThingsState.cs" LinkBase="Product/Things" />
     <Compile Include="$(ProductModules)Things/WorldThingsCodec.cs" LinkBase="Product/Things" />
     <Compile Include="$(ProductModules)Handling/CarryStateCodec.cs" LinkBase="Product/Handling" />
+    <Compile Include="$(ProductModules)Handling/UseBridgeStateCodec.cs" LinkBase="Product/Handling" />
     <Compile Include="$(ProductModules)Rpg/*.cs" LinkBase="Product/Rpg" />
     <Compile Include="$(ProductModules)Sky/WorldClock.cs" LinkBase="Product/Sky" />
     <Compile Include="$(ProductModules)Towns/TownDevelopmentCodec.cs" LinkBase="Product/Towns" />

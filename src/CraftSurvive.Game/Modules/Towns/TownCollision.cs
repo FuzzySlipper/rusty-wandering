@@ -10,7 +10,8 @@ namespace CraftSurvive.Game.Modules.Towns;
 /// size, a box of that size (<see cref="TownCollision.Box"/>) centred at its origin.
 /// </summary>
 /// <param name="Keeper">The service whose keeper this is, if it is one.</param>
-internal readonly record struct TownSolid(string Mesh, (double X, double Y, double Z) Origin, Quaternion Turn, Vector3? Size = null, string? Keeper = null);
+/// <param name="InstanceId">Optional explicit static-mesh instance id (e.g. stable per-service keeper solid id for <see cref="RustyWorlds.Between.EndpointCollider"/>, #13417).</param>
+internal readonly record struct TownSolid(string Mesh, (double X, double Y, double Z) Origin, Quaternion Turn, Vector3? Size = null, string? Keeper = null, ulong InstanceId = 0);
 
 /// <summary>
 /// A walked town's kit pieces as the walking session's static collision (#11405): each kit mesh collides as its own drawn
@@ -22,10 +23,6 @@ internal sealed class TownCollision(ProductContent content)
 {
     private const ulong AssetBase = 0x6800_0000UL, InstanceBase = 0x6800_0000UL;
     internal const ulong KeeperInstanceBase = 0x6880_0000UL, KeeperInstanceEnd = 0x6900_0000UL;
-
-    /// <summary>True when a static-mesh hit instance belongs to a town keeper's solid body proxy rather than a wall or building (#13273).</summary>
-    internal static bool IsKeeperSolidInstance(ulong instanceId) =>
-        instanceId >= KeeperInstanceBase && instanceId < KeeperInstanceEnd;
     private const int GlbHeaderBytes = 12, ChunkHeaderBytes = 8, TrianglesMode = 4;
     private const int UnsignedByte = 5121, UnsignedShort = 5123, UnsignedInt = 5125, Float = 5126;
 
@@ -66,7 +63,9 @@ internal sealed class TownCollision(ProductContent content)
             }
 
             Vector3 at = new((float)solid.Origin.X, (float)solid.Origin.Y, (float)solid.Origin.Z);
-            ulong solidId = solid.Keeper is not null ? keeperInstance++ : instance++;
+            ulong solidId = solid.InstanceId != 0UL
+                ? solid.InstanceId
+                : solid.Keeper is not null ? keeperInstance++ : instance++;
             instances.Add(new StaticMeshInstance(solidId, asset, new Transform(at, solid.Turn, solid.Size ?? Vector3.One)));
         }
     }

@@ -12,7 +12,7 @@ namespace CraftSurvive.Game.Modules.Towns;
 /// </summary>
 internal sealed record PlacedService(ulong Id, string Service, string Name, (double X, double Y, double Z) Entrance,
     (double X, double Y, double Z) Min, (double X, double Y, double Z) Max, (double X, double Y, double Z)? Keeper,
-    Quaternion Turn = default, bool Counter = false);
+    Quaternion Turn = default, bool Counter = false, ulong KeeperSolidId = 0);
 
 /// <summary>
 /// A town standing in the world (#9895, #11403): the nearest town's kit pieces on its blocks, each on its block's level, with
@@ -227,12 +227,15 @@ internal sealed class TownPresence : IDisposable
 
             if (service is not null && piece.Entrance is Vector3 entrance)
             {
+                ulong keeperSolidId = piece.Keeper is not null
+                    ? TownCollision.KeeperInstanceBase + (ulong)town.Services.Count
+                    : 0UL;
                 var box = Box(origin, turn, piece.SelectionCentre, piece.SelectionSize);
                 town.Services.Add(new(ProductIds.TownServiceBase + (ulong)town.Services.Count, service, site.ServiceNames[service],
                     stood.At(entrance), box.Min, box.Max, piece.Keeper is Vector3 standing ? stood.At(standing) : null,
-                    turn, piece.Counter));
+                    turn, piece.Counter, keeperSolidId));
                 if (piece.Keeper is Vector3 body)
-                    town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody, service));
+                    town.Solids.Add(new(TownCollision.Box, stood.At(body + new Vector3(0, KeeperBody.Y / 2, 0)), turn, KeeperBody, service, keeperSolidId));
             }
         }
     }

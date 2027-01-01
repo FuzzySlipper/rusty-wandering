@@ -1,5 +1,4 @@
 using System.Numerics;
-using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Between;
@@ -52,8 +51,6 @@ internal sealed class WorldBarriers
     /// <summary>Monotonic revision incremented whenever any door opens or shuts.</summary>
     internal ulong Revision => Shut.Revision;
 
-    private static readonly IBarrierRules WalkingRules = new TownKeeperBarrierRules();
-
     /// <summary>Stable overworld <see cref="Barriers"/> bound to the walking <see cref="SpatialSession"/>.</summary>
     internal Barriers Walking
     {
@@ -63,7 +60,7 @@ internal sealed class WorldBarriers
             if (cachedWalkingBarriers is null || !EqualityComparer<SpatialSession>.Default.Equals(walk, cachedWalkingSession))
             {
                 cachedWalkingSession = walk;
-                cachedWalkingBarriers = new Barriers(spatial, walk, Shut, rules: WalkingRules, audio: audio);
+                cachedWalkingBarriers = new Barriers(spatial, walk, Shut, rules: null, audio: audio);
             }
             return cachedWalkingBarriers;
         }
@@ -212,25 +209,20 @@ internal sealed class WorldBarriers
     /// <summary>Whether a wall, floor, or shut door stands between <paramref name="from"/> and <paramref name="to"/> in the active session.</summary>
     internal bool Stops(Reaching kind, Vector3 from, Vector3 to) => Current.Stops(kind, from, to);
 
+    /// <summary>
+    /// Whether a wall, floor, or shut door stands between <paramref name="from"/> and <paramref name="to"/> in the active session,
+    /// excluding only the specified endpoint collider(s) for non-<see cref="Reaching.Body"/> queries (#13417).
+    /// </summary>
+    internal bool Stops(Reaching kind, Vector3 from, Vector3 to, in EndpointCollider ignoreFrom, in EndpointCollider ignoreTo = default) =>
+        Current.Stops(kind, from, to, in ignoreFrom, in ignoreTo);
+
     /// <summary>How far from <paramref name="from"/> toward <paramref name="to"/> is clear before hitting a wall, floor, or shut door.</summary>
     internal float Clear(Reaching kind, Vector3 from, Vector3 to) => Current.Clear(kind, from, to);
 
     /// <summary>
-    /// Lets eye-level sight and hand rays pass through a town keeper's solid walking-body collision proxy
-    /// (<see cref="TownCollision.KeeperInstanceBase"/>) so counter keepers are never blinded by their own body
-    /// collider while walking collision, walls, buildings, and shut doors remain fully solid (#13273).
+    /// How far from <paramref name="from"/> toward <paramref name="to"/> is clear in the active session,
+    /// excluding only the specified endpoint collider(s) for non-<see cref="Reaching.Body"/> queries (#13417).
     /// </summary>
-    private sealed class TownKeeperBarrierRules : IBarrierRules
-    {
-        public bool Lets(Reaching what, in SpatialHit met) =>
-            what is Reaching.Look or Reaching.Hand
-            && met.Kind == SpatialHitKind.StaticMesh
-            && TownCollision.IsKeeperSolidInstance(met.Instance);
-
-        public float Left(in SpatialHit first, in SpatialHit last) =>
-            first.Kind == SpatialHitKind.StaticMesh && TownCollision.IsKeeperSolidInstance(first.Instance)
-            && last.Kind == SpatialHitKind.StaticMesh && TownCollision.IsKeeperSolidInstance(last.Instance)
-                ? 1f
-                : 0.5f;
-    }
+    internal float Clear(Reaching kind, Vector3 from, Vector3 to, in EndpointCollider ignoreFrom, in EndpointCollider ignoreTo = default) =>
+        Current.Clear(kind, from, to, in ignoreFrom, in ignoreTo);
 }

@@ -133,25 +133,51 @@ internal static class TakingRuns
                     Check.That(deeds.Any(l => Uniforms.IsDeed(l.Account) && l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
                         "CraftSurviveProduct recorded 'tried to steal' directly in WanderingNoticingModule.Knowledge");
 
-                    // 1b. R13273-4: Inspecting an owned SupplyCrate (same kind as inn crate) via PackScreen in full view
-                    //     MUST also stop single Take and Take All under DiscoveryPolicy.Prevented!
+                    // 1b. R13273-4 / #13417: Inspecting an owned SupplyCrate via PackScreen in full view submits through
+                    //     live LotRef + UseBridge without stepping Uses synchronously: immediate Pending + witness callout,
+                    //     then stopped under DiscoveryPolicy.Prevented once world time advances!
                     int bandagesBeforeCratePack = p.ProbeInventory.Count(ItemCatalog.Bandage);
                     int cratePackCalloutsBefore = productCallouts.Count;
                     Check.Equal(null, p.ProbePackScreen.OpenWorldContainer(CrateId),
                         "opened owned SupplyCrate in WanderingPackScreen while witnessed");
                     if (p.ProbePackScreen.Search.OnOwn)
                         p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
-                    string? crateSingleRefusal = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-                    Check.That(crateSingleRefusal is not null && crateSingleRefusal.Contains("stops your hand", StringComparison.Ordinal),
-                        $"PackScreen single Take from witnessed owned SupplyCrate was prevented (refusal='{crateSingleRefusal}')");
+                    string? crateSingleSubmit = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+                    Check.Equal(null, crateSingleSubmit, "PackScreen single Take submitted as live Pending use (not stepped synchronously, #13417)");
+                    Check.That(p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Pending },
+                        "PackScreen surfaced UseStatus.Pending immediately on owned SupplyCrate Take (#13417)");
                     Check.That(productCallouts.Count > cratePackCalloutsBefore,
-                        "PackScreen single Take on witnessed SupplyCrate triggered witness callout");
+                        "PackScreen single Take on witnessed SupplyCrate triggered immediate UsedHow.Began witness callout");
                     Check.Equal(bandagesBeforeCratePack, p.ProbeInventory.Count(ItemCatalog.Bandage),
-                        "player pack unchanged after prevented PackScreen Take on witnessed SupplyCrate (#13273 R13273-4)");
-                    (int crateAllMoved, string crateAllMsg) = p.ProbeThings.TransferAllFromContainer(CrateId);
-                    Check.Equal(0, crateAllMoved, $"TransferAllFromContainer prevented on witnessed SupplyCrate ({crateAllMsg})");
+                        "zero synchronous transfer before world ticks (#13417)");
+                });
+
+                for (int i = 0; i < 45; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    int bandagesBeforeCratePack = p.ProbeInventory.Count(ItemCatalog.Bandage);
+                    Check.That(!p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Refused }
+                        && p.ProbePackScreen.LastSaid.Contains("stops your hand", StringComparison.Ordinal),
+                        $"PackScreen single Take from witnessed owned SupplyCrate settled to Refused under DiscoveryPolicy.Prevented (outcome={p.ProbePackScreen.LastWorldUseOutcome}, lastSaid='{p.ProbePackScreen.LastSaid}')");
+
+                    UseOutcome crateAllSubmit = p.ProbeThings.SubmitContainerTakeAll(CrateId);
+                    Check.Equal(UseStatus.Pending, crateAllSubmit.Status,
+                        "SubmitContainerTakeAll on witnessed SupplyCrate enters live Pending without stepping time (#13417)");
                     Check.Equal(bandagesBeforeCratePack, p.ProbeInventory.Count(ItemCatalog.Bandage),
-                        "player pack unchanged after prevented Take All on witnessed SupplyCrate (#13273 R13273-4)");
+                        "player pack unchanged before Take All ticks complete (#13417)");
+                });
+
+                for (int i = 0; i < 45; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Check.That(!p.ProbeThings.Bridge.HasPending(p.ProbeThings.PlayerActor),
+                        "Take All on witnessed SupplyCrate settled after world ticks");
+                    Check.That(p.ProbeThings.LastOutcome is string allWhy && allWhy.Contains("stops your hand", StringComparison.Ordinal),
+                        $"Take All prevented on witnessed SupplyCrate ({p.ProbeThings.LastOutcome})");
                     p.ProbePackScreen.Close();
 
                     // 2. Lift owned crate and carry it > 3.5 m past lift spot in sight of witness -> "carried off" once!
@@ -402,8 +428,9 @@ internal static class TakingRuns
                     Check.That(anyWitnessRecorded,
                         $"live generated town witness recorded 'tried to steal' in WanderingNoticingModule.Knowledge (keeper={liveKeeperName})");
 
-                    // 2b. R13273-4: Inspecting the live shop counter in full view MUST NOT bypass minded taking/prevention
-                    //     through WanderingPackScreen (single Take, drag-to-pack, or bulk Take All)!
+                    // 2b. R13273-4 / #13417: Inspecting the live shop counter in full view submits through live
+                    //     LotRef + UseBridge (single Take, drag-to-pack, and bulk Take All) without stepping time
+                    //     synchronously: each begins Pending with an immediate witness callout and stops on completion!
                     int calloutsBeforePack = callouts.Count;
                     string inspectOutcome = p.ProbeThings.UseThing(shelfThingId, WorldThingsModule.InspectVerb.Name);
                     Check.That(p.ProbePackScreen.IsOpen && string.Equals(p.ProbePackScreen.OpenContainerId, shelfThingId, StringComparison.Ordinal),
@@ -414,11 +441,25 @@ internal static class TakingRuns
                         p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
                     Check.That(!p.ProbePackScreen.Search.OnOwn && p.ProbePackScreen.Search.Open.Places.Count > 0,
                         "PackScreen cursor is on live shop counter stock");
-                    string? singlePackRefusal = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-                    Check.That(singlePackRefusal is not null && singlePackRefusal.Contains("stops your hand", StringComparison.Ordinal),
-                        $"PackScreen single Take from witnessed shop counter was prevented (refusal='{singlePackRefusal}', lastSaid='{p.ProbePackScreen.LastSaid}')");
+                    string? singlePackSubmit = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+                    Check.Equal(null, singlePackSubmit, "PackScreen single Take submitted Pending via UseBridge (#13417)");
+                    Check.That(p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Pending },
+                        "PackScreen single Take is live Pending before world ticks (#13417)");
                     Check.That(callouts.Count > calloutsBeforePack,
-                        "PackScreen single Take triggered live witness callout");
+                        "PackScreen single Take triggered live witness callout on UsedHow.Began");
+                    Check.Equal(playerItemBefore, p.ProbeInventory.Count(boughtItem),
+                        "player pack unchanged while single Take is pending");
+                });
+
+                for (int i = 0; i < 45; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Check.That(!p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Refused }
+                        && p.ProbePackScreen.LastSaid.Contains("stops your hand", StringComparison.Ordinal),
+                        $"PackScreen single Take from witnessed shop counter settled Refused (outcome={p.ProbePackScreen.LastWorldUseOutcome}, lastSaid='{p.ProbePackScreen.LastSaid}')");
                     Check.Equal(playerItemBefore, p.ProbeInventory.Count(boughtItem),
                         "player pack unchanged after prevented PackScreen single Take (#13273 R13273-4)");
                     Check.Equal(shelfCountBefore,
@@ -436,36 +477,57 @@ internal static class TakingRuns
                         PackPayload(new { act = "pick", own = false, place = 0, key = counterLotKey }),
                         PackPayload(new { act = "put", own = true, place = emptySlot, key = (string?)null, carries = counterLotKey, dragged = true }),
                     ]);
-                    Check.That(p.ProbePackScreen.LastSaid.Contains("stops your hand", StringComparison.Ordinal),
-                        $"PackScreen drag from witnessed shop counter was prevented (lastSaid='{p.ProbePackScreen.LastSaid}')");
+                    Check.That(p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Pending },
+                        "PackScreen drag submitted live Pending via UseBridge (#13417)");
                     Check.That(callouts.Count > calloutsBeforeDrag,
-                        "PackScreen drag triggered live witness callout");
+                        "PackScreen drag triggered live witness callout on UsedHow.Began");
+                });
+
+                for (int i = 0; i < 45; i++) harness.Update();
+
+                int calloutsBeforeAll = 0;
+                harness.Call(p =>
+                {
+                    Check.That(!p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Refused }
+                        && p.ProbePackScreen.LastSaid.Contains("stops your hand", StringComparison.Ordinal),
+                        $"PackScreen drag from witnessed shop counter settled Refused (lastSaid='{p.ProbePackScreen.LastSaid}')");
                     Check.Equal(playerItemBefore, p.ProbeInventory.Count(boughtItem),
                         "player pack unchanged after prevented PackScreen drag (#13273 R13273-4)");
 
-                    // Bulk Take All via PackScreen ("another" -> Take all verb -> "use", plus direct TransferAllFromContainer)
+                    // Bulk Take All via PackScreen ("another" -> Take all verb -> "use", or SubmitContainerTakeAll)
                     if (p.ProbePackScreen.Search.OnOwn)
                         p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
                     int takeAllIdx = Enumerable.Range(0, p.ProbePackScreen.Search.Offered.Count)
                         .FirstOrDefault(i => p.ProbePackScreen.Search.Offered[i].Words.Contains("all", StringComparison.OrdinalIgnoreCase), -1);
-                    int calloutsBeforeAll = callouts.Count;
+                    calloutsBeforeAll = callouts.Count;
                     if (takeAllIdx >= 0)
                     {
                         while (p.ProbePackScreen.Search.Doing != takeAllIdx)
                             p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "another", Count: 1));
-                        string? takeAllRefusal = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-                        Check.That(takeAllRefusal is not null && takeAllRefusal.Contains("stops your hand", StringComparison.Ordinal),
-                            $"PackScreen Take All from witnessed shop counter was prevented (refusal='{takeAllRefusal}')");
+                        string? takeAllSubmit = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+                        Check.Equal(null, takeAllSubmit, "PackScreen Take All submitted Pending via UseBridge (#13417)");
+                        Check.That(p.ProbePackScreen.HasPendingWorldUse, "PackScreen Take All is live Pending (#13417)");
                     }
                     else
                     {
-                        (int bulkMoved, string bulkMsg) = p.ProbeThings.TransferAllFromContainer(shelfThingId);
-                        Check.Equal(0, bulkMoved, $"TransferAllFromContainer prevented on witnessed shop counter ({bulkMsg})");
-                        Check.That(bulkMsg.Contains("stops your hand", StringComparison.Ordinal),
-                            $"TransferAllFromContainer returned prevention refusal ({bulkMsg})");
+                        UseOutcome bulkSubmit = p.ProbeThings.SubmitContainerTakeAll(shelfThingId);
+                        Check.Equal(UseStatus.Pending, bulkSubmit.Status, "SubmitContainerTakeAll submitted Pending via UseBridge (#13417)");
                     }
                     Check.Equal(1, callouts.Count - calloutsBeforeAll,
                         "PackScreen Take All emitted exactly one witness callout (not one per item)");
+                });
+
+                for (int i = 0; i < 45; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Check.That(!p.ProbeThings.Bridge.HasPending(p.ProbeThings.PlayerActor),
+                        "PackScreen Take All settled after world ticks");
+                    Check.That((p.ProbePackScreen.LastSaid.Contains("stops your hand", StringComparison.Ordinal))
+                        || (p.ProbeThings.LastOutcome is string o && o.Contains("stops your hand", StringComparison.Ordinal)),
+                        $"PackScreen Take All from witnessed shop counter prevented (lastSaid='{p.ProbePackScreen.LastSaid}', lastOutcome='{p.ProbeThings.LastOutcome}')");
                     Check.Equal(playerItemBefore, p.ProbeInventory.Count(boughtItem),
                         "player pack unchanged after prevented PackScreen Take All (#13273 R13273-4)");
                     Check.Equal(shelfCountBefore,
@@ -595,8 +657,11 @@ internal static class TakingRuns
                             float gy = p.ProbeTerrain.GroundAt(pt.X, pt.Z);
                             Vector3 ptWorld = new(pt.X, gy, pt.Z);
                             Vector3 ptEyeLocal = p.ProbeFrame.ToLocal(ptWorld) + (Vector3.UnitY * 1.55f);
+                            Vector3 ptWaistLocal = p.ProbeFrame.ToLocal(ptWorld) + (Vector3.UnitY * 0.9f);
                             Vector3 ptMidLocal = p.ProbeFrame.ToLocal(ptWorld) + (Vector3.UnitY * 0.95f);
-                            if (p.ProbeBarriers.Stops(Reaching.Look, wEyeLocal, ptEyeLocal)) continue;
+                            EndpointCollider candCollider = p.ProbeThings.ColliderOfActor(p.ProbeThings.KnowOrigin(TownFolk.OriginOf(cand.Person)));
+                            if (p.ProbeBarriers.Stops(Reaching.Look, wEyeLocal, ptEyeLocal, in candCollider)) continue;
+                            if (p.ProbeBarriers.Stops(Reaching.Look, wEyeLocal, ptWaistLocal, in candCollider)) continue;
                             if (p.ProbeBarriers.Stops(Reaching.Body, startMidLocal, ptMidLocal)) continue;
                             if (p.ProbeBarriers.Stops(Reaching.Hand, startEyeLocal, ptEyeLocal)) continue;
 
@@ -794,7 +859,8 @@ internal static class TakingRuns
                     Check.That(p.ProbeThings.HasClaimedPackItemsFor(house2ResidentActor),
                         "player pack carries marked ration claimed by second household resident (#13273 R13273-3)");
 
-                    // Also test PackScreen unseen Take from thc:<tag>:1 applies stolen mark, then PackScreen Put returns it!
+                    // Also test PackScreen unseen Take from thc:<tag>:1 submits Pending, completes via world ticks
+                    // with household ownership mark, then PackScreen Put returns it cleanly!
                     int bandagesBeforeCrate = p.ProbeInventory.Count(ItemCatalog.Bandage);
                     Vector3 crate2Local = p.ProbeFrame.ToLocal(house2CratePos) + (Vector3.UnitY * 0.35f);
                     p.ProbeThings.RefreshGaze(p.ProbePlayer.LocalGaze.Eyes, Vector3.Normalize(crate2Local - p.ProbePlayer.LocalGaze.Eyes));
@@ -802,10 +868,20 @@ internal static class TakingRuns
                         $"opened second household porch crate '{house2CrateId}' in PackScreen");
                     if (p.ProbePackScreen.Search.OnOwn)
                         p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
-                    string? unseenTakeRefusal = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-                    Check.Equal(null, unseenTakeRefusal, "unseen PackScreen Take from household porch crate succeeded");
-                    Check.Equal(bandagesBeforeCrate + 1, p.ProbeInventory.Count(ItemCatalog.Bandage),
-                        "PackScreen unseen Take moved Bandage into player pack");
+                    string? unseenTakeSubmit = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+                    Check.Equal(null, unseenTakeSubmit, "unseen PackScreen Take from household porch crate submitted Pending (#13417)");
+                    Check.That(p.ProbePackScreen.HasPendingWorldUse, "unseen PackScreen Take is live Pending before world ticks (#13417)");
+                    Check.Equal(bandagesBeforeCrate, p.ProbeInventory.Count(ItemCatalog.Bandage),
+                        "zero synchronous transfer before world ticks (#13417)");
+                });
+
+                for (int i = 0; i < 45; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Check.That(!p.ProbePackScreen.HasPendingWorldUse
+                        && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Finished },
+                        $"unseen PackScreen Take from household porch crate settled Finished (outcome={p.ProbePackScreen.LastWorldUseOutcome})");
 
                     // Find the marked Bandage slot in pack (verifies PackScreen applied household ownership mark!)
                     int markedBandageSlot = p.ProbeInventory.Held()
@@ -816,10 +892,11 @@ internal static class TakingRuns
                             && string.Equals(p.ProbeHoldings.Marks.Of(new StackPlace(p.ProbeHoldings.Pack.Owner, InventorySlots.Stack(s.Slot))).Of.Group, house2Group, StringComparison.Ordinal)),
                         "unseen PackScreen Take applied household ownership mark to stolen Bandage (#13273 R13273-4)");
 
-                    // Put the marked Bandage back into house #1's porch crate via PackScreen Put -> clears mark and restores crate!
+                    int bandagesWithStolen = p.ProbeInventory.Count(ItemCatalog.Bandage);
+                    // Put the marked Bandage back into house #1's porch crate via TransferToContainer (UseBridge Put) -> clears mark and restores crate!
                     (int putMoved, string putMsg) = p.ProbeThings.TransferToContainer(house2CrateId, markedBandageSlot, ItemCatalog.Bandage, 1);
                     Check.Equal(1, putMoved, $"returned stolen Bandage to second household porch crate via TransferToContainer ({putMsg})");
-                    Check.Equal(bandagesBeforeCrate, p.ProbeInventory.Count(ItemCatalog.Bandage),
+                    Check.Equal(bandagesWithStolen - 1, p.ProbeInventory.Count(ItemCatalog.Bandage),
                         "Bandage returned from player pack into second household porch crate");
                     p.ProbePackScreen.Close();
 

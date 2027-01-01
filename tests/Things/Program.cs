@@ -15,6 +15,7 @@ using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
+using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
@@ -34,6 +35,7 @@ using RustyWorlds.Holding;
 using RustyWorlds.Noticing;
 using RustyWorlds.Places;
 using RustyWorlds.Playing;
+using RustyWorlds.Time;
 using RustyWorlds.Walking;
 using RustyWorlds.Weather;
 using VoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
@@ -2836,6 +2838,365 @@ Check.Section("Locations + Crossings atomic commit/rollback, cold landing, neste
             Check.Equal(entranceSpot, afterLand.ContinuationSpot, "cold landing preserves outermost ContinuationSpot");
             Check.That(savedLocations.Returns.SequenceEqual(coldLocations.Read().Returns),
                 "reloaded and cold-landed return stack matches saved LocationState identically");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 17. EndpointCollider exclusion & real-wall-behind-keeper occlusion (#13417).
+Check.Section("17. EndpointCollider excludes only target/watcher keeper collider while keeping real walls, other keepers, and Body solid (#13417)", () =>
+{
+    string dir = TempFolder("endpoint-collider");
+    try
+    {
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
+        using ProductStore store = new(host.Engine);
+        SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        {
+            const ulong CounterId = 0x6800_0010UL;
+            const ulong WallBehindKeeperId = 0x6800_0011UL;
+            const ulong KeeperAId = TownCollision.KeeperInstanceBase + 0UL;
+            const ulong GuardBId = TownCollision.KeeperInstanceBase + 1UL;
+            const ulong KeeperCId = TownCollision.KeeperInstanceBase + 2UL;
+
+            // Build real spatial collision geometry using TownCollision.Box:
+            // - Low counter at Z = -1.25 (0.9 m high)
+            // - Keeper A's 1.7 m walking box at (0, 0.85, -2.0)
+            // - Real solid wall behind Keeper A at (0, 1.5, -2.9) (3 m high, 8 m wide)
+            // - Guard B's 1.7 m walking box behind the real wall at (0, 0.85, -3.8)
+            // - Other Keeper C's 1.7 m walking box at (2.0, 0.85, -2.0)
+            TownCollision townCol = new(new ProductContent(ReadOnlyMemory<ProductContentFile>.Empty));
+            List<StaticMeshAsset> assets = [];
+            List<Vector3> verts = [];
+            List<Triangle> tris = [];
+            List<StaticMeshInstance> insts = [];
+            TownSolid[] solids =
+            [
+                new(TownCollision.Box, (0d, 0.45d, -1.25d), Quaternion.Identity, new Vector3(3.0f, 0.9f, 0.5f), Keeper: null, InstanceId: CounterId),
+                new(TownCollision.Box, (0d, 0.85d, -2.0d), Quaternion.Identity, new Vector3(0.7f, 1.7f, 0.7f), Keeper: "provisioner", InstanceId: KeeperAId),
+                new(TownCollision.Box, (0d, 1.5d, -2.9d), Quaternion.Identity, new Vector3(8.0f, 3.0f, 0.4f), Keeper: null, InstanceId: WallBehindKeeperId),
+                new(TownCollision.Box, (0d, 0.85d, -3.8d), Quaternion.Identity, new Vector3(0.7f, 1.7f, 0.7f), Keeper: "guard", InstanceId: GuardBId),
+                new(TownCollision.Box, (2.0d, 0.85d, -2.0d), Quaternion.Identity, new Vector3(0.7f, 1.7f, 0.7f), Keeper: "inn", InstanceId: KeeperCId),
+            ];
+            townCol.Add(solids, assets, verts, tris, insts);
+            host.Engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets.ToArray(), verts.ToArray(), tris.ToArray(), insts.ToArray()));
+
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WanderingTradeModule trade = new(host.Engine, store, identity, holdings, () => 12d);
+            trade.Start();
+            double clockSec = 100d;
+            using WanderingNoticingModule noticing = new(
+                barriers: barriers,
+                clockSeconds: () => clockSec,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame.ToLocal,
+                localToWorld: frame.ToWorld,
+                frame: frame,
+                engine: host.Engine,
+                store: store,
+                saveIdentity: identity);
+            noticing.Start();
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+            things.Start();
+            trade.BindWorldPlayer(things.PlayerActor);
+            things.BindWitnessing(noticing, () => clockSec);
+
+            EndpointCollider keeperACollider = EndpointCollider.StaticMesh(KeeperAId);
+            EndpointCollider guardBCollider = EndpointCollider.StaticMesh(GuardBId);
+            EndpointCollider keeperCCollider = EndpointCollider.StaticMesh(KeeperCId);
+
+            // 1. Direct WorldBarriers checks:
+            //    - Without EndpointCollider, Keeper A's box blocks Look/Hand (blanket TownKeeperBarrierRules is retired!).
+            Vector3 playerEyes = new(0f, 1.55f, 0f);
+            Vector3 keeperAEyes = new(0f, 1.55f, -2.0f);
+            Vector3 stallTop = new(0f, 1.15f, -1.0f);
+            Vector3 behindWall = new(0f, 1.55f, -3.5f);
+            Vector3 beyondKeeperC = new(2.0f, 1.55f, -3.5f);
+            Vector3 beforeKeeperC = new(2.0f, 1.55f, -0.5f);
+
+            Check.That(barriers.Stops(Reaching.Look, keeperAEyes, stallTop),
+                "without EndpointCollider, Keeper A's own solid box blocks Look (blanket TownKeeperBarrierRules retired)");
+            Check.That(!barriers.Stops(Reaching.Look, keeperAEyes, stallTop, in keeperACollider),
+                "with Keeper A EndpointCollider, Keeper A sees over the counter to the stall");
+            Check.That(barriers.Stops(Reaching.Body, playerEyes, keeperAEyes, default, in keeperACollider),
+                "Reaching.Body stays solid against Keeper A's walking box even when EndpointCollider is supplied");
+            Check.That(barriers.Stops(Reaching.Look, playerEyes, behindWall, default, in keeperACollider),
+                "real solid wall behind Keeper A still blocks Look even when Keeper A's collider is excluded");
+            Check.That(barriers.Stops(Reaching.Hand, playerEyes, behindWall, default, in keeperACollider),
+                "real solid wall behind Keeper A still blocks Hand even when Keeper A's collider is excluded");
+            Check.That(barriers.Stops(Reaching.Look, beforeKeeperC, beyondKeeperC, in keeperACollider),
+                "excluding Keeper A never makes another keeper's box (Keeper C) transparent");
+            Check.That(barriers.Clear(Reaching.Hand, playerEyes, keeperAEyes, default, in keeperACollider) >= Vector3.Distance(playerEyes, keeperAEyes) - 0.05f,
+                "WorldBarriers.Clear reaches Keeper A with target EndpointCollider excluded");
+            Check.That(!barriers.Stops(Reaching.Look, beforeKeeperC, new Vector3(2.0f, 1.55f, -2.0f), default, in keeperCCollider),
+                "WorldBarriers.Stops reaches Keeper C when Keeper C's own collider is excluded");
+
+            // 2. Live WorldThingsModule Uses.ColliderOf / ThingColliderOf + TakingWitnesses colliderOf:
+            const string ShopGroup = "town:endpoint-test/provisioner";
+            trade.RegisterGroupLabel(ShopGroup, "Harbour Provisioner");
+            ActorId keeperA = things.RegisterWitness(
+                ActorOrigin.Seeded("town:endpoint-test", "keeper-a"),
+                "person:keeper-a",
+                "Caleb Mercer",
+                ShopGroup,
+                new Vector3(0f, 0f, -2.0f),
+                facingYawRadians: MathF.PI, // faces +Z toward stall/player
+                keeperThingId: "keeper:provisioner",
+                collider: keeperACollider);
+            things.RegisterWitness(
+                ActorOrigin.Seeded("town:endpoint-test", "guard-b"),
+                "person:guard-b",
+                "Bram Hollis",
+                ShopGroup,
+                new Vector3(0f, 0f, -3.8f),
+                facingYawRadians: MathF.PI, // behind real wall facing +Z
+                collider: guardBCollider);
+            trade.RegisterGroupMember(keeperA, ShopGroup);
+
+            things.SyncDynamicThings(
+            [
+                new DynamicWorldThing(
+                    Id: "keeper:provisioner",
+                    Action: "talk",
+                    Label: "Talk to Caleb Mercer",
+                    Detail: "Harbour Provisioner",
+                    LocalPosition: new Vector3(0f, 0.95f, -2.0f),
+                    ReachMetres: 3.8f,
+                    HalfExtents: new Vector3(0.45f, 0.9f, 0.45f),
+                    Run: () => "Talked.",
+                    OwnerGroup: ShopGroup,
+                    KeeperActorId: keeperA,
+                    Collider: keeperACollider),
+            ]);
+            things.SpawnOwnedStall("stall:front", 0d, 0d, -1.0d, ShopGroup, [new SavedWorldItem(ItemCatalog.Ration.Code, 5)]);
+            things.SpawnOwnedStall("stall:behind-wall", 0d, 0d, -3.4d, ShopGroup, [new SavedWorldItem(ItemCatalog.Ration.Code, 2)]);
+
+            things.RefreshGaze(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+            Check.That(things.Uses.TryGet("keeper:provisioner", out Usable keeperUsable)
+                && things.Uses.Reaches(things.PlayerActor, keeperUsable) == InHand.Yes,
+                "Uses.Reaches reaches keeper across counter via ThingColliderOf despite 1.7 m solid walking box");
+            Check.That(things.Uses.TryGet("stall:behind-wall", out Usable walledUsable)
+                && things.Uses.Reaches(things.PlayerActor, walledUsable) != InHand.Yes,
+                "Uses.Reaches stays blocked by real wall behind keeper");
+
+            // Minded take at front stall: Keeper A witnesses & prevents under DiscoveryPolicy.Prevented; Guard B behind real wall sees NOTHING!
+            UseOutcome submit = things.SubmitContainerTake("stall:front", ItemCatalog.Ration, 1);
+            Check.Equal(UseStatus.Pending, submit.Status, "owned stall take entered Pending via UseBridge");
+            for (int step = 1; step <= 10; step++)
+                things.Update(MakeStep(step, 0.1d));
+
+            Check.That(things.Bridge.TryGet(submit.Id, out UseOutcome final) && final.Status == UseStatus.Refused,
+                $"witnessed stall take settled Refused under DiscoveryPolicy.Prevented ({final})");
+            string matter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+            List<Learned> keeperDeeds = [];
+            noticing.Knowledge.OfMatter("person:keeper-a", matter, clockSec, keeperDeeds);
+            List<Learned> guardDeeds = [];
+            noticing.Knowledge.OfMatter("person:guard-b", matter, clockSec, guardDeeds);
+            Check.That(keeperDeeds.Any(l => Uniforms.IsDeed(l.Account) && l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
+                "Keeper A behind counter saw through own EndpointCollider and recorded 'tried to steal'");
+            Check.Equal(0, guardDeeds.Count,
+                "Guard B behind real wall saw NOTHING (real wall still occluded Guard B despite EndpointCollider)");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
+// 18. Live UseBridge + LotRef + PlayTime + UseBridgeState save/reload mid-use (#13417).
+Check.Section("18. WorldThingsModule UseBridge + LotRef + PlayTime + UseBridgeState save/reload mid-action (#13417)", () =>
+{
+    string dir = TempFolder("use-bridge-save");
+    try
+    {
+        const string ShopGroup = "town:bridge-test/provisioner";
+        long pendingId = 0L;
+        int rationsBeforeSave = 0;
+
+        // Session 1: PlayTime policy (Behind.Waits / Behind.Held), stock capping, and save mid-use!
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WanderingTradeModule trade = new(host.Engine, store, identity, holdings, () => 12d);
+            trade.Start();
+            double clockSec = 50d;
+            using WanderingNoticingModule noticing = new(
+                barriers: barriers,
+                clockSeconds: () => clockSec,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame.ToLocal,
+                localToWorld: frame.ToWorld,
+                frame: frame,
+                engine: host.Engine,
+                store: store,
+                saveIdentity: identity);
+            noticing.Start();
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+                PlayTime play = new();
+                bool screenOpen = true;
+                Behind behindMode = Behind.Waits;
+                play.Screen("pack", () => screenOpen, () => behindMode);
+                things.BindPlayTime(play);
+                things.Start();
+                trade.BindWorldPlayer(things.PlayerActor);
+                things.BindWitnessing(noticing, () => clockSec);
+                things.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
+                trade.RegisterGroupLabel(ShopGroup, "Bridge Provisioner");
+
+                things.RegisterWitness(
+                    ActorOrigin.Seeded("town:bridge-test", "keeper"),
+                    "person:bridge-keeper",
+                    "Elias Crowe",
+                    ShopGroup,
+                    new Vector3(0f, 0f, -2.5f),
+                    facingYawRadians: MathF.PI);
+
+                things.SpawnOwnedStall("stall:cap", 0d, 0d, -1.2d, ShopGroup, [new SavedWorldItem(ItemCatalog.Ration.Code, 10)]);
+                things.SpawnOwnedStall("stall:save", 1.2d, 0d, -1.2d, ShopGroup, [new SavedWorldItem(ItemCatalog.Ration.Code, 8)]);
+                things.RefreshGaze(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+
+                // A. Behind.Held refuses upfront with QuestionWaiting!
+                behindMode = Behind.Held;
+                Check.That(!play.Goes, "PlayTime stands still under Behind.Held");
+                UseOutcome heldRefusal = things.SubmitContainerTake("stall:cap", ItemCatalog.Ration, 2);
+                Check.Equal(UseStatus.Refused, heldRefusal.Status, "Behind.Held refuses timed bridge take upfront");
+                Check.Equal(RefusalKind.QuestionWaiting, heldRefusal.Refusal!.Kind, "Behind.Held returns RefusalKind.QuestionWaiting");
+
+                // B. Behind.Waits: stock shrinks from 10 to 4 after LotRef projection -> capToAvailable caps 8 to 4 in ONE account!
+                behindMode = Behind.Waits;
+                Check.That(!play.Goes, "PlayTime waits while screen is open and idle");
+                Check.That(things.TryGetContainerLotRef("stall:cap", ItemCatalog.Ration, FollowedSelection.Any, out LotRef projectedLot),
+                    "built projected LotRef for stall:cap");
+                Check.That(things.TryGetContainerHolds("stall:cap", out HoldsThings? capHolds) && capHolds is not null, "found stall:cap HoldsThings");
+                using (ContainerEdit shrinkEdit = holdings.Containers.Edit())
+                {
+                    shrinkEdit.Use(capHolds!.Container, ItemCatalog.Ration.DefinitionId, 6UL);
+                    shrinkEdit.Publish();
+                }
+
+                UseOutcome uncapped = things.SubmitLotRef(in projectedLot, things.TakeVerbName, many: 8UL, capToAvailable: false);
+                Check.Equal(UseStatus.Refused, uncapped.Status, "uncapped SubmitLotRef refuses excess stock upfront");
+
+                List<UseOutcome> capCallbacks = [];
+                UseOutcome capped = things.SubmitLotRef(in projectedLot, things.TakeVerbName, many: 8UL, capToAvailable: true, onComplete: capCallbacks.Add);
+                Check.Equal(UseStatus.Pending, capped.Status, "capped SubmitLotRef enters Pending without stepping synchronously");
+                Check.That(play.Goes, "PlayTime.Goes flips true while bridge use is pending under Behind.Waits");
+                Check.Equal(0, capCallbacks.Count, "onComplete has not fired while pending");
+
+                for (int i = 1; i <= 8; i++)
+                {
+                    if (!play.Goes) break;
+                    things.Update(MakeStep(i, 0.1d));
+                    play.Passed(0.1f);
+                }
+                Check.That(!play.Goes, "PlayTime.Goes returns to false automatically after bridge use completes under Behind.Waits");
+                Check.Equal(1, capCallbacks.Count, "capped SubmitLotRef fired exactly one completion account");
+                Check.Equal(UseStatus.Finished, capCallbacks[0].Status, "capped SubmitLotRef finished cleanly");
+                Check.Equal(4, WorldThingsModule.CountOutcomeMoved(capCallbacks[0]), "capped SubmitLotRef moved exact available stock (4) in one Handover");
+
+                // C. Begin timed take on stall:save, step 0.2 s (still pending, 1 'reached for' deed), then SAVE!
+                rationsBeforeSave = holdings.Held().Where(s => s.Item == ItemCatalog.Ration).Sum(s => s.Count);
+                UseOutcome midSave = things.SubmitContainerTake("stall:save", ItemCatalog.Ration, 3);
+                Check.Equal(UseStatus.Pending, midSave.Status, "mid-save take entered Pending");
+                pendingId = midSave.Id;
+                things.Update(MakeStep(20, 0.2d));
+                Check.That(things.Bridge.TryGetProgress(pendingId, out float intoBefore, out float takesBefore)
+                    && intoBefore >= 0.15f && intoBefore <= 0.25f && MathF.Abs(takesBefore - WanderingTaking.MindedTakeDurationSeconds) < 0.01f,
+                    $"pending take recorded elapsed progress before save ({intoBefore}/{takesBefore})");
+
+                Check.That(things.SaveNow(), "WorldThingsModule.SaveNow persisted UseBridgeState mid-action");
+                noticing.SaveNow();
+                holdings.Save();
+                trade.SaveNow();
+        }
+
+        // Session 2: Reload into brand-new WorldThingsModule -> resumes at ~0.2 s with ZERO duplicate 'reached for', finishes ONCE!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession session2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => session2, () => session2, host2.Engine.Audio);
+            using WanderingTradeModule trade2 = new(host2.Engine, store2, identity, holdings2, () => 12d);
+            trade2.Start();
+            double clockSec2 = 50d;
+            using WanderingNoticingModule noticing2 = new(
+                barriers: barriers2,
+                clockSeconds: () => clockSec2,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame2.ToLocal,
+                localToWorld: frame2.ToWorld,
+                frame: frame2,
+                engine: host2.Engine,
+                store: store2,
+                saveIdentity: identity);
+            noticing2.Start();
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+                things2.Start();
+                trade2.BindWorldPlayer(things2.PlayerActor);
+                things2.BindWitnessing(noticing2, () => clockSec2);
+                things2.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
+                trade2.RegisterGroupLabel(ShopGroup, "Bridge Provisioner");
+                things2.RegisterWitness(
+                    ActorOrigin.Seeded("town:bridge-test", "keeper"),
+                    "person:bridge-keeper",
+                    "Elias Crowe",
+                    ShopGroup,
+                    new Vector3(0f, 0f, -2.5f),
+                    facingYawRadians: MathF.PI);
+
+                string matter = noticing2.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+                List<Learned> deedsBeforeResume = [];
+                noticing2.Knowledge.OfMatter("person:bridge-keeper", matter, clockSec2, deedsBeforeResume);
+                int beganBeforeResume = deedsBeforeResume.Count(l => l.Account.What.Contains("reached for", StringComparison.Ordinal));
+
+                things2.RefreshGaze(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+                Check.That(things2.Bridge.TryGet(pendingId, out UseOutcome resumed) && resumed.Status == UseStatus.Pending,
+                    $"reloaded UseBridge resumed pending id={pendingId} ({resumed})");
+                Check.That(things2.Bridge.TryGetProgress(pendingId, out float resumedInto, out float resumedTakes)
+                    && resumedInto >= 0.15f && resumedInto <= 0.25f && resumedTakes > 0f,
+                    $"reloaded UseBridge preserved progress ({resumedInto}/{resumedTakes})");
+
+                List<Learned> deedsAfterResume = [];
+                noticing2.Knowledge.OfMatter("person:bridge-keeper", matter, clockSec2, deedsAfterResume);
+                Check.Equal(beganBeforeResume, deedsAfterResume.Count(l => l.Account.What.Contains("reached for", StringComparison.Ordinal)),
+                    "reloaded UseBridge fired ZERO duplicate UsedHow.Began deeds on resume");
+
+                for (int i = 1; i <= 6; i++)
+                    things2.Update(MakeStep(i, 0.1d));
+
+                Check.That(things2.Bridge.TryGet(pendingId, out UseOutcome finished) && finished.Status == UseStatus.Finished,
+                    $"resumed pending take completed cleanly after remaining ticks ({finished})");
+                Check.Equal(3, WorldThingsModule.CountOutcomeMoved(finished), "resumed take moved 3 rations once");
+                int rationsAfterReload = holdings2.Held().Where(s => s.Item == ItemCatalog.Ration).Sum(s => s.Count);
+                Check.Equal(rationsBeforeSave + 3, rationsAfterReload, "player pack received exactly 3 rations across save/reload");
+
+                // D. Restore saved UseBridgeState when target container vanished -> settles cleanly to Refused (BrokeOff), 0 moved!
+                UseBridgeState vanishedState = new(9L,
+                [
+                    new PendingUseState(9L, things2.PlayerActor, "stall:vanished", "take", "Steal (Bridge Provisioner)", true, 0.2f, 0.5f, new Vector3(0f, 1f, -1f), Item: ItemCatalog.Ration.DefinitionId.Value, Many: 2UL, Stack: "stack.1", LotIndex: 0),
+                ]);
+                things2.RestoreUseBridge(vanishedState);
+                bool gotVanished = things2.Bridge.TryGet(9L, out UseOutcome vanished);
+                Check.That(!things2.Bridge.HasPending(things2.PlayerActor)
+                    && gotVanished
+                    && vanished.Status == UseStatus.Refused
+                    && vanished.Used is { How: UsedHow.BrokeOff },
+                    $"vanished target on UseBridge restore settles cleanly to Refused/BrokeOff ({vanished})");
         }
     }
     finally { Directory.Delete(dir, true); }

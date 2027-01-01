@@ -1243,6 +1243,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 module.Start();
             }
+            worldThings.BindPlayTime(actions.PlayTime);
 
             // Restore active combat & blast state AFTER ledger, roster, barriers, combat, and blast sink are started (#13157, #13182).
             combat.RestoreFightingNow(playerKeysReleased: true);
@@ -1466,7 +1467,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                         return TalkInTown() ? null : "Move closer to talk.";
                     },
                     OwnerGroup: shopGroup,
-                    KeeperActorId: keeperActorId));
+                    KeeperActorId: keeperActorId,
+                    Collider: place.KeeperSolidId != 0UL ? RustyWorlds.Between.EndpointCollider.StaticMesh(place.KeeperSolidId) : default));
             }
 
             // 2b. Live outdoors town residents who can receive returned goods belonging to their household or group (#13273 R13273-3).
@@ -1796,6 +1798,20 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             return;
         }
 
+        Dictionary<Modules.People.PersonId, RustyWorlds.Between.EndpointCollider>? keeperCollidersByPerson = null;
+        if (townPresence?.Site is TownSite activeTownSite)
+        {
+            IReadOnlyList<PlacedService> placedServices = townPresence.Services;
+            for (int s = 0; s < placedServices.Count; s++)
+            {
+                PlacedService svc = placedServices[s];
+                if (svc.KeeperSolidId == 0UL || !IsServiceKeeperAtCounter(activeTownSite, svc.Service))
+                    continue;
+                if (ResolveAttendingServiceKeeper(activeTownSite, svc.Service) is Modules.People.PersonRecord keeper)
+                    (keeperCollidersByPerson ??= [])[keeper.Id] = RustyWorlds.Between.EndpointCollider.StaticMesh(svc.KeeperSolidId);
+            }
+        }
+
         List<Modules.Handling.TownWitnessSnapshot> witnesses = new(peopleNow.Count);
         for (int i = 0; i < peopleNow.Count; i++)
         {
@@ -1814,6 +1830,9 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             if (!string.IsNullOrEmpty(person.Home.Key))
                 ownedGroups.Add(Modules.Trading.WanderingTradeModule.HouseholdGroupFor(person.SettlementKey, person.Home.Key));
             bool canWitness = snap.State is Modules.People.TownPersonState.Anchored or Modules.People.TownPersonState.Walking;
+            RustyWorlds.Between.EndpointCollider keeperCollider = default;
+            if (canWitness && keeperCollidersByPerson is not null)
+                keeperCollidersByPerson.TryGetValue(person.Id, out keeperCollider);
             witnesses.Add(new Modules.Handling.TownWitnessSnapshot(
                 Origin: Modules.People.TownFolk.OriginOf(person),
                 HolderId: Modules.Noticing.WanderingNoticingIds.PersonHolderId(person.Id),
@@ -1825,7 +1844,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                     Modules.People.TownPeopleNavigation.HumanCapsuleRadius,
                     (float)person.Look.HeightMetres),
                 CanSeeAndHear: canWitness,
-                OwnedGroups: ownedGroups));
+                OwnedGroups: ownedGroups,
+                Collider: keeperCollider));
         }
         worldThings.SyncTownWitnesses(witnesses);
     }

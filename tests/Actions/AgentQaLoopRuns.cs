@@ -389,9 +389,17 @@ internal static class AgentQaLoopRuns
             if (p.ProbePackScreen.Search.Many > 1UL)
                 p.ProbePackScreen.Search.More(-(int)(p.ProbePackScreen.Search.Many - 1UL));
             stallMinded = p.ProbePackScreen.IsOpenContainerMinded;
-            string? refusal = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-            preventedWitnessedTake = refusal is not null
-                && refusal.Contains("stops your hand", StringComparison.Ordinal)
+            string? submitStall = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+            Check.Equal(null, submitStall, "PackScreen watched stall take submitted Pending via UseBridge (#13417)");
+            Check.That(p.ProbePackScreen.HasPendingWorldUse, "PackScreen watched stall take is Pending before world ticks (#13417)");
+        });
+        for (int i = 0; i < 45; i++) harness.Update();
+
+        harness.Call(p =>
+        {
+            preventedWitnessedTake = !p.ProbePackScreen.HasPendingWorldUse
+                && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Refused }
+                && p.ProbePackScreen.LastSaid.Contains("stops your hand", StringComparison.Ordinal)
                 && p.ProbeInventory.Count(ItemCatalog.Ration) == packRationsBefore;
             p.ProbePackScreen.Close();
 
@@ -404,8 +412,17 @@ internal static class AgentQaLoopRuns
             if (p.ProbePackScreen.Search.Many > 1UL)
                 p.ProbePackScreen.Search.More(-(int)(p.ProbePackScreen.Search.Many - 1UL));
             ownedCrateMinded = p.ProbePackScreen.IsOpenContainerMinded;
-            string? takeOwnedRefusal = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-            Check.Equal(null, takeOwnedRefusal, "PackScreen unwitnessed owned take succeeded");
+            string? takeOwnedSubmit = p.ProbePackScreen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+            Check.Equal(null, takeOwnedSubmit, "PackScreen unwitnessed owned take submitted Pending via UseBridge (#13417)");
+            Check.That(p.ProbePackScreen.HasPendingWorldUse, "PackScreen unwitnessed owned take is Pending before world ticks (#13417)");
+        });
+        for (int i = 0; i < 45; i++) harness.Update();
+
+        harness.Call(p =>
+        {
+            Check.That(!p.ProbePackScreen.HasPendingWorldUse
+                && p.ProbePackScreen.LastWorldUseOutcome is { Status: UseStatus.Finished },
+                $"PackScreen unwitnessed owned take settled Finished (outcome={p.ProbePackScreen.LastWorldUseOutcome})");
             p.ProbePackScreen.Close();
 
             // 3. Open doorway via WorldThingsModule UseThing, wait for swing, cross into room, open interior crate via PackScreen and take 1 torch.

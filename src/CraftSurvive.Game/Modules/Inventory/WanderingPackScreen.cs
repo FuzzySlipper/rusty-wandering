@@ -164,6 +164,8 @@ internal sealed class WanderingPackScreen :
     private readonly Dictionary<EntityId, CatalogItem> uniqueToCatalog = [];
     private readonly Dictionary<EntityId, string> mirrorUniqueNames = [];
     private readonly Dictionary<StackPlace, string> mirrorStackNames = [];
+    private readonly Dictionary<StackPlace, LotRef> mirrorWorldStackRefs = [];
+    private readonly Dictionary<EntityId, LotRef> mirrorWorldUniqueRefs = [];
     private readonly List<string> warnings = [];
 
     private SpatialSession? boundSession;
@@ -180,6 +182,10 @@ internal sealed class WanderingPackScreen :
     private string? activeWorldContainerId;
     private string activeWorldContainerTitle = "Container";
     private bool activeWorldContainerTakesIn;
+    private LotRef? activeWorldContainerWholeRef;
+    private long pendingWorldUseId;
+    private UseOutcome? lastWorldUseOutcome;
+    private bool worldUseSubmittedInCall;
     private TownSite? activeShopSite;
     private string? activeShopService;
     private string activeShopTitle = "Counter";
@@ -330,6 +336,37 @@ internal sealed class WanderingPackScreen :
 
     /// <summary>Latest player-facing status or refusal sentence shown on the Pack screen.</summary>
     internal string LastSaid => lastSaid;
+
+    /// <summary>Active pending <see cref="UseBridge"/> request id submitted from the Pack screen, or 0 when idle (#13417).</summary>
+    internal long PendingWorldUseId => pendingWorldUseId;
+
+    /// <summary>True while a world-container transfer submitted from the Pack screen is pending in live <see cref="Uses"/> (#13417).</summary>
+    internal bool HasPendingWorldUse =>
+        pendingWorldUseId > 0
+        && worldThings is not null
+        && worldThings.Bridge.TryGet(pendingWorldUseId, out UseOutcome current)
+        && current.Status == UseStatus.Pending;
+
+    /// <summary>Most recent <see cref="UseOutcome"/> returned or settled by <see cref="WorldThingsModule.Bridge"/> for a Pack screen action (#13417).</summary>
+    internal UseOutcome? LastWorldUseOutcome => lastWorldUseOutcome;
+
+    /// <summary>Explicitly cancels any currently pending world-container use submitted from the Pack screen (#13417).</summary>
+    internal bool CancelPendingWorldUse()
+    {
+        if (pendingWorldUseId <= 0 || worldThings is null) return false;
+        return worldThings.Bridge.Cancel(pendingWorldUseId);
+    }
+
+    /// <summary>Resolves the projected live world <see cref="LotRef"/> bound to a displayed mirror container lot (#13417).</summary>
+    internal bool TryGetProjectedWorldLotRef(in Lot mirrorLot, out LotRef reference)
+    {
+        if (mirrorLot.Unique is EntityId uid && mirrorWorldUniqueRefs.TryGetValue(uid, out reference))
+            return true;
+        if (mirrorLot.Stack is InventoryStackId sid && mirrorWorldStackRefs.TryGetValue(new StackPlace(mirrorLot.In, sid), out reference))
+            return true;
+        reference = default;
+        return false;
+    }
 
     /// <summary>Opens the player's own Pack &amp; Worn Gear screen.</summary>
     internal Refusal? OpenPack()
@@ -520,6 +557,12 @@ internal sealed class WanderingPackScreen :
             }
         }
 
+        if (pendingWorldUseId > 0 && worldThings is not null
+            && worldThings.Bridge.TryGet(pendingWorldUseId, out UseOutcome polled) && polled.IsDone)
+        {
+            HandlePendingWorldUseComplete(polled);
+        }
+
         if (SyncFromTruth(force: false))
         {
             search.Update();
@@ -552,6 +595,7 @@ internal sealed class WanderingPackScreen :
                 List<SlotContents> beforeSlots = SnapshotMirrorPackSlots();
                 Dictionary<int, Mark> beforeMarks = SnapshotMirrorPackMarks();
                 truthMutatedInCall = false;
+                worldUseSubmittedInCall = false;
 
                 bool acted = packPage.Do(search, ev, out Refusal? refused);
                 if (!acted)
@@ -585,7 +629,7 @@ internal sealed class WanderingPackScreen :
                     {
                         CommitPackMirrorToHoldings("moved stack");
                     }
-                    else if (wasCarrying && search.Carried is null)
+                    else if (wasCarrying && search.Carried is null && !worldUseSubmittedInCall)
                     {
                         lastSaid = string.Empty;
                     }
@@ -748,6 +792,7 @@ internal sealed class WanderingPackScreen :
         List<SlotContents> packBefore = SnapshotMirrorPackSlots();
         Dictionary<int, Mark> marksBefore = SnapshotMirrorPackMarks();
         truthMutatedInCall = false;
+        worldUseSubmittedInCall = false;
 
         switch (op)
         {
@@ -1287,7 +1332,33 @@ internal sealed class WanderingPackScreen :
             int count = (int)Math.Clamp(search.Many, 1UL, (ulong)int.MaxValue);
             Mark sledLineMark = openThing == SledThingId ? MirrorMarkOf(takingLot) : RustyWorlds.Containers.Mark.None;
             FollowedSelection selection = FollowedSelection.FromLineName(MirrorFollowedNameOf(takingLot));
-            (int moved, string outcome) = openThing == SledThingId
+
+            // Owned world containers submit through live LotRef + UseBridge without stepping Uses synchronously (#13417).
+            if (IsWorldContainerShowing(openThing) && worldThings is not null && activeWorldContainerId is not null
+                && worldThings.IsOwnedContainer(activeWorldContainerId))
+            {
+                LotRef rowRef;
+                if (TryGetProjectedWorldLotRef(in takingLot, out LotRef projected))
+                {
+                    rowRef = projected with { Onto = InventorySlots.IsSlot(targetSlot) ? targetSlot : null };
+                }
+                else if (!worldThings.TryGetContainerLotRef(activeWorldContainerId, item, selection, out rowRef, targetSlot))
+                {
+                    lastSaid = "It isn't there any more.";
+                    return new Refusal(RefusalKind.Changed, lastSaid);
+                }
+
+                ulong wanted = selection.FollowedName is not null ? 1UL : (ulong)count;
+                UseOutcome outcome = worldThings.SubmitLotRef(
+                    in rowRef,
+                    worldThings.TakeVerbName,
+                    many: wanted,
+                    capToAvailable: true,
+                    onComplete: HandlePendingWorldUseComplete);
+                return ApplyWorldUseOutcome(in outcome);
+            }
+
+            (int moved, string outcomeText) = openThing == SledThingId
                 ? TakeFromSled(item, count, targetSlot, sledLineMark, selection)
                 : openThing == ShopCounterThingId
                     ? BuyFromShop(item, count, targetSlot, selection)
@@ -1295,9 +1366,9 @@ internal sealed class WanderingPackScreen :
                     ? worldThings.TransferFromContainer(activeWorldContainerId, item, count, targetSlot, followedSelection: selection)
                     : (0, "It isn't there any more.");
 
-            lastSaid = outcome;
+            lastSaid = outcomeText;
             if (moved <= 0)
-                return new Refusal(RefusalKind.AgainstTheRules, outcome);
+                return new Refusal(RefusalKind.AgainstTheRules, outcomeText);
 
             truthMutatedInCall = true;
             search.LetGo();
@@ -1336,7 +1407,20 @@ internal sealed class WanderingPackScreen :
                 return new Refusal(RefusalKind.Changed, "It isn't there any more.");
 
             FollowedSelection selection = FollowedSelection.FromLineName(MirrorFollowedNameOf(puttingLot));
-            (int moved, string outcome) = openThing == SledThingId
+            if (IsWorldContainerShowing(openThing) && worldThings is not null && activeWorldContainerId is not null
+                && worldThings.IsOwnedContainer(activeWorldContainerId))
+            {
+                UseOutcome putOutcome = worldThings.SubmitContainerPut(
+                    activeWorldContainerId,
+                    slot,
+                    item,
+                    count,
+                    selection,
+                    onComplete: HandlePendingWorldUseComplete);
+                return ApplyWorldUseOutcome(in putOutcome);
+            }
+
+            (int moved, string outcomeText) = openThing == SledThingId
                 ? PutToSled(slot, item, count, selection)
                 : openThing == ShopCounterThingId
                     ? SellToShop(slot, item, count, selection)
@@ -1344,9 +1428,9 @@ internal sealed class WanderingPackScreen :
                     ? worldThings.TransferToContainer(activeWorldContainerId, slot, item, count, selection)
                     : (0, "It isn't there any more.");
 
-            lastSaid = outcome;
+            lastSaid = outcomeText;
             if (moved <= 0)
-                return new Refusal(RefusalKind.AgainstTheRules, outcome);
+                return new Refusal(RefusalKind.AgainstTheRules, outcomeText);
 
             truthMutatedInCall = true;
             search.LetGo();
@@ -1407,6 +1491,25 @@ internal sealed class WanderingPackScreen :
         }
         else if (worldThings is not null && activeWorldContainerId is not null)
         {
+            if (worldThings.IsOwnedContainer(activeWorldContainerId))
+            {
+                LotRef wholeRef;
+                if (activeWorldContainerWholeRef is LotRef projectedWhole)
+                    wholeRef = projectedWhole;
+                else if (!worldThings.TryGetContainerWholeLotRef(activeWorldContainerId, out wholeRef))
+                {
+                    lastSaid = "It isn't there any more.";
+                    return new Refusal(RefusalKind.Changed, lastSaid);
+                }
+
+                UseOutcome allOutcome = worldThings.SubmitLotRef(
+                    in wholeRef,
+                    worldThings.TakeVerbName,
+                    everything: true,
+                    onComplete: HandlePendingWorldUseComplete);
+                return ApplyWorldUseOutcome(in allOutcome);
+            }
+
             (int moved, string msg) = worldThings.TransferAllFromContainer(activeWorldContainerId);
             totalMoved = moved;
             lastMessage = msg;
@@ -1518,6 +1621,62 @@ internal sealed class WanderingPackScreen :
         truthMutatedInCall = true;
         search.LetGo();
         return null;
+    }
+
+    private Refusal? ApplyWorldUseOutcome(in UseOutcome outcome)
+    {
+        lastWorldUseOutcome = outcome;
+        worldUseSubmittedInCall = true;
+
+        if (outcome.Status == UseStatus.Refused)
+        {
+            lastSaid = worldThings is not null
+                ? worldThings.DescribeUseOutcome(in outcome)
+                : outcome.Refusal?.Why ?? "Refused.";
+            return outcome.Refusal ?? new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+        }
+
+        if (outcome.Status == UseStatus.Pending)
+        {
+            pendingWorldUseId = outcome.Id;
+            lastSaid = worldThings is not null
+                ? worldThings.DescribeUseOutcome(in outcome)
+                : "Reaching...";
+            search.LetGo();
+            return null;
+        }
+
+        int moved = WorldThingsModule.CountOutcomeMoved(in outcome);
+        lastSaid = worldThings is not null
+            ? worldThings.DescribeUseOutcome(in outcome)
+            : (moved > 0 ? $"Moved {moved}." : "Nothing moved.");
+        if (moved <= 0)
+            return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
+
+        truthMutatedInCall = true;
+        search.LetGo();
+        return null;
+    }
+
+    private void HandlePendingWorldUseComplete(UseOutcome final)
+    {
+        if (pendingWorldUseId == final.Id)
+            pendingWorldUseId = 0L;
+        lastWorldUseOutcome = final;
+
+        lastSaid = worldThings is not null
+            ? worldThings.DescribeUseOutcome(in final)
+            : final.Status == UseStatus.Refused
+                ? (final.Refusal?.Why ?? "Stopped before finishing.")
+                : "Done.";
+
+        if (!disposed && search is { IsOpen: true })
+        {
+            SyncFromTruth(force: true);
+            search.Update();
+            EnsureOpenWorldContainerStillExists();
+        }
+        onChanged?.Invoke();
     }
 
     private bool SyncFromTruth(bool force)
@@ -1673,6 +1832,9 @@ internal sealed class WanderingPackScreen :
         // 3. Rebuild active world container mirror if a cache/chest/ground bag is open.
         List<InventoryStack> worldStacks = [];
         List<ItemState> worldUniques = [];
+        activeWorldContainerWholeRef = null;
+        mirrorWorldStackRefs.Clear();
+        mirrorWorldUniqueRefs.Clear();
         Container targetWorldContainer = activeWorldContainerTakesIn ? mirrorWorldWritable : mirrorWorldReadOnly;
         if (activeWorldContainerId is not null && worldThings is not null
             && worldThings.TryGetContainerInfo(activeWorldContainerId, out WorldThingsModule.WorldContainerInfo info))
@@ -1680,6 +1842,8 @@ internal sealed class WanderingPackScreen :
             activeWorldContainerTitle = info.Title;
             activeWorldContainerTakesIn = info.TakesIn;
             targetWorldContainer = activeWorldContainerTakesIn ? mirrorWorldWritable : mirrorWorldReadOnly;
+            if (worldThings.TryGetContainerWholeLotRef(activeWorldContainerId, out LotRef wholeRef))
+                activeWorldContainerWholeRef = wholeRef;
             IReadOnlyList<(CatalogItem Item, string Name)> followedWorld = worldThings.SnapshotFollowedContainerItems(activeWorldContainerId);
             Dictionary<int, Queue<string>> followedByCode = [];
             foreach ((CatalogItem fItem, string fName) in followedWorld)
@@ -1700,7 +1864,10 @@ internal sealed class WanderingPackScreen :
                         EntityId id = StablePackUniqueId(20_000 + (entry.Item.Code * 32) + i, entry.Item.Code);
                         worldUniques.Add(new ItemState(id, MirrorDefinitions[entry.Item.DefinitionId]));
                         uniqueToCatalog[id] = entry.Item;
-                        if (names is { Count: > 0 }) mirrorUniqueNames[id] = names.Dequeue();
+                        string? fName = names is { Count: > 0 } ? names.Dequeue() : null;
+                        if (fName is not null) mirrorUniqueNames[id] = fName;
+                        if (worldThings.TryGetContainerLotRef(activeWorldContainerId, entry.Item, FollowedSelection.FromLineName(fName), out LotRef uRef))
+                            mirrorWorldUniqueRefs[id] = uRef;
                     }
                 }
                 else
@@ -1708,13 +1875,26 @@ internal sealed class WanderingPackScreen :
                     int left = entry.Count;
                     while (names is { Count: > 0 } && left > 0)
                     {
+                        string fName = names.Dequeue();
                         InventoryStackId fid = InventoryStackId.Parse($"world.{entry.Item.Code}.{++seq}");
                         worldStacks.Add(new InventoryStack(fid, entry.Item.DefinitionId, 1UL));
-                        mirrorStackNames[new StackPlace(targetWorldContainer.Owner, fid)] = names.Dequeue();
+                        StackPlace fPlace = new(targetWorldContainer.Owner, fid);
+                        mirrorStackNames[fPlace] = fName;
+                        if (worldThings.TryGetContainerLotRef(activeWorldContainerId, entry.Item, FollowedSelection.Named(fName), out LotRef fRef))
+                            mirrorWorldStackRefs[fPlace] = fRef;
                         left--;
                     }
                     if (left > 0)
-                        worldStacks.Add(new InventoryStack(InventoryStackId.Parse($"world.{entry.Item.Code}.{++seq}"), entry.Item.DefinitionId, (ulong)left));
+                    {
+                        InventoryStackId sid = InventoryStackId.Parse($"world.{entry.Item.Code}.{++seq}");
+                        worldStacks.Add(new InventoryStack(sid, entry.Item.DefinitionId, (ulong)left));
+                        StackPlace sPlace = new(targetWorldContainer.Owner, sid);
+                        if (worldThings.TryGetContainerLotRef(activeWorldContainerId, entry.Item, FollowedSelection.UnnamedOnly, out LotRef sRef)
+                            || worldThings.TryGetContainerLotRef(activeWorldContainerId, entry.Item, FollowedSelection.Any, out sRef))
+                        {
+                            mirrorWorldStackRefs[sPlace] = sRef;
+                        }
+                    }
                 }
             }
         }

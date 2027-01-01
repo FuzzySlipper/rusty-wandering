@@ -1,5 +1,6 @@
 using System.Numerics;
 using RustyWorlds.Actors;
+using RustyWorlds.Between;
 using RustyWorlds.Containers;
 using RustyWorlds.Handling;
 using RustyWorlds.Walking;
@@ -20,7 +21,8 @@ internal readonly record struct TownWitnessSnapshot(
     BodySize Body,
     bool CanSeeAndHear,
     string? KeeperThingId = null,
-    IReadOnlyList<string>? OwnedGroups = null);
+    IReadOnlyList<string>? OwnedGroups = null,
+    EndpointCollider Collider = default);
 
 /// <summary>
 /// Named tuning, boundary checks, callout phrasing, and return-to-owner verb helpers for

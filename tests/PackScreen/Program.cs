@@ -7,8 +7,10 @@ using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
+using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
@@ -23,9 +25,12 @@ using CraftSurvive.Game.Modules.WorldGen;
 using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyWorlds.Actors;
 using RustyWorlds.Containers;
+using RustyWorlds.Handling;
 using RustyWorlds.Playing;
 using RustyWorlds.Presentation;
+using RustyWorlds.Time;
 using EngineUiValueBuilder = Rusty.Engine.UiValueBuilder;
 using ProductAction = CraftSurvive.Game.Modules.Actions.PlayerAction;
 using TerrainVoxelAddress = CraftSurvive.Game.Modules.Terrain.VoxelAddress;
@@ -1252,6 +1257,157 @@ host.Call(engine =>
             Check(bulkBuy.Succeeded && holdings.CarriesFollowed(NamedDispatch, includeSled: false)
                 && holdings.Held().Any(s => s.Item == ItemCatalog.MapCase && holdings.FollowedNameOfSlot(s.Slot) is null),
                 $"15C.10 Unrestricted bulk Buy (FollowedSelection.Any) buys both ordinary and named copies ({bulkBuy.Message})");
+            screen.Close();
+        }
+
+        // =========================================================================
+        // 16. Live LotRef + UseBridge + PlayTime parity on owned world containers (#13417)
+        // =========================================================================
+        {
+            const string BridgeShopGroup = "town:pack-bridge/provisioner";
+            double clockSec = 100d;
+            using WanderingNoticingModule bridgeNoticing = new(
+                barriers: barriers,
+                clockSeconds: () => clockSec,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame.ToLocal,
+                localToWorld: frame.ToWorld,
+                frame: frame,
+                engine: engine,
+                store: store,
+                saveIdentity: terrain.SaveIdentity);
+            bridgeNoticing.Start();
+            trade.BindWorldPlayer(worldThings.PlayerActor);
+            trade.RegisterGroupLabel(BridgeShopGroup, "Pack Bridge Stall");
+            worldThings.BindWitnessing(bridgeNoticing, () => clockSec);
+            worldThings.BindPlayTime(actions.PlayTime);
+
+            Vector3 feet = player.WorldFeetPosition;
+            playerFeet = feet;
+            Vector3 stallWorld = feet + new Vector3(0f, 0f, -1.2f);
+            string stallId = worldThings.SpawnOwnedStall(
+                "stall:pack-bridge",
+                stallWorld.X, stallWorld.Y, stallWorld.Z,
+                BridgeShopGroup,
+                [new SavedWorldItem(ItemCatalog.Bandage.Code, 8)],
+                saveNow: false);
+            worldThings.RefreshGaze(frame.ToLocal(feet) + new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+
+            // 16.1 Unseen timed take via PackScreen: returns Pending (0 moved synchronously), finishes after world ticks!
+            int bandages0 = inventory.Count(ItemCatalog.Bandage);
+            Check(screen.OpenWorldContainer(stallId) is null, "16.1 Open owned stall in PackScreen");
+            if (screen.Search.OnOwn)
+                screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
+            Check(screen.Search.Open.Places.Count > 0 && screen.TryGetProjectedWorldLotRef(screen.Search.Open.Places[0]!.Value.Lot, out LotRef projRef) && projRef.Thing == stallId,
+                "16.2 PackScreen projected live LotRef for owned stall row");
+            Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null,
+                "16.3 PackScreen Take submitted Pending without stepping Uses synchronously");
+            Check(screen.HasPendingWorldUse && screen.LastWorldUseOutcome is { Status: UseStatus.Pending },
+                "16.4 PackScreen surfaces UseStatus.Pending immediately");
+            Check(inventory.Count(ItemCatalog.Bandage) == bandages0,
+                "16.5 Zero items moved synchronously before world ticks");
+
+            for (int step = 1; step <= 8; step++)
+            {
+                worldThings.Update(new ProductStep(step, 1u, 0.1d));
+                screen.Update();
+            }
+            Check(!screen.HasPendingWorldUse && screen.LastWorldUseOutcome is { Status: UseStatus.Finished },
+                $"16.6 Unseen PackScreen Take settled to UseStatus.Finished after world ticks (outcome={screen.LastWorldUseOutcome})");
+            Check(inventory.Count(ItemCatalog.Bandage) > bandages0,
+                "16.7 Unseen PackScreen Take transferred bandages into pack on completion");
+
+            // 16.2 Closing PackScreen mid-use continues cleanly to ONE Finished outcome without crashing!
+            int bandagesBeforeClose = inventory.Count(ItemCatalog.Bandage);
+            string closeStallId = worldThings.SpawnOwnedStall(
+                "stall:pack-bridge-close",
+                stallWorld.X + 0.5d, stallWorld.Y, stallWorld.Z,
+                BridgeShopGroup,
+                [new SavedWorldItem(ItemCatalog.Bandage.Code, 6)],
+                saveNow: false);
+            Check(screen.OpenWorldContainer(closeStallId) is null, "16.8 Opened stall for close-mid-use check");
+            if (screen.Search.OnOwn)
+                screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
+            Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null && screen.HasPendingWorldUse,
+                "16.9 Started second timed Take via PackScreen");
+            worldThings.Update(new ProductStep(20, 1u, 0.15d));
+            screen.Close();
+            Check(!screen.IsOpen, "16.10 Closed PackScreen mid-use");
+            for (int step = 21; step <= 28; step++)
+                worldThings.Update(new ProductStep(step, 1u, 0.1d));
+            Check(!screen.HasPendingWorldUse && screen.LastWorldUseOutcome is { Status: UseStatus.Finished },
+                $"16.11 Closing PackScreen mid-use still settled cleanly to UseStatus.Finished (outcome={screen.LastWorldUseOutcome})");
+            Check(inventory.Count(ItemCatalog.Bandage) > bandagesBeforeClose,
+                "16.12 Closing PackScreen mid-use transferred goods once");
+
+            // 16.3 Explicit cancel mid-use (interrupted) -> single Refused (BrokeOff), 0 moved!
+            int bandagesBeforeCancel = inventory.Count(ItemCatalog.Bandage);
+            string cancelStallId = worldThings.SpawnOwnedStall(
+                "stall:pack-bridge-cancel",
+                stallWorld.X - 0.5d, stallWorld.Y, stallWorld.Z,
+                BridgeShopGroup,
+                [new SavedWorldItem(ItemCatalog.Bandage.Code, 5)],
+                saveNow: false);
+            Check(screen.OpenWorldContainer(cancelStallId) is null, "16.13 Opened stall for cancel-mid-use check");
+            if (screen.Search.OnOwn)
+                screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
+            Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null && screen.HasPendingWorldUse,
+                "16.14 Started timed Take for explicit cancel check");
+            worldThings.Update(new ProductStep(30, 1u, 0.15d));
+            Check(screen.CancelPendingWorldUse(), "16.15 CancelPendingWorldUse cancelled active pending transfer");
+            Check(!screen.HasPendingWorldUse
+                && screen.LastWorldUseOutcome is { Status: UseStatus.Refused, Used: { How: UsedHow.BrokeOff } },
+                $"16.16 Cancelled transfer settled to Refused/BrokeOff (outcome={screen.LastWorldUseOutcome})");
+            Check(inventory.Count(ItemCatalog.Bandage) == bandagesBeforeCancel,
+                "16.17 Cancelled transfer moved zero items");
+
+            // 16.4 Witnessed under DiscoveryPolicy.Prevented -> immediate Pending + callout, then Refused on completion!
+            List<string> packWitnessCallouts = [];
+            worldThings.OnWitnessCallout += (_, _, _, line) => packWitnessCallouts.Add(line);
+            worldThings.DiscoveryPolicy = DiscoveryPolicy.Prevented;
+            worldThings.RegisterWitness(
+                ActorOrigin.Seeded("town:pack-bridge", "watcher"),
+                "person:pack-watcher",
+                "Maren Holt",
+                BridgeShopGroup,
+                feet + new Vector3(0f, 0f, -2.6f),
+                facingYawRadians: MathF.PI);
+            int bandagesBeforePrevented = inventory.Count(ItemCatalog.Bandage);
+            Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null && screen.HasPendingWorldUse,
+                "16.18 Witnessed Take started Pending via PackScreen");
+            Check(packWitnessCallouts.Any(c => c.Contains("Maren Holt", StringComparison.Ordinal)),
+                "16.19 Witness emitted immediate callout on UsedHow.Began");
+            for (int step = 31; step <= 40; step++)
+            {
+                worldThings.Update(new ProductStep(step, 1u, 0.1d));
+                screen.Update();
+            }
+            Check(!screen.HasPendingWorldUse
+                && screen.LastWorldUseOutcome is { Status: UseStatus.Refused }
+                && screen.LastSaid.Contains("stops your hand", StringComparison.Ordinal),
+                $"16.20 Witnessed Take settled Refused under DiscoveryPolicy.Prevented (outcome={screen.LastWorldUseOutcome}, lastSaid='{screen.LastSaid}')");
+            Check(inventory.Count(ItemCatalog.Bandage) == bandagesBeforePrevented,
+                "16.21 Prevented Take moved zero items");
+
+            // 16.5 PlayTime.HeldFast refuses upfront with RefusalKind.QuestionWaiting, 0 moved!
+            bool hardHeld = true;
+            actions.PlayTime.Holds("pack-test-hold", () => hardHeld, alsoByHand: true);
+            string? heldWhy = screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
+            Check(heldWhy is not null
+                && screen.LastWorldUseOutcome is { Status: UseStatus.Refused, Refusal: { Kind: RefusalKind.QuestionWaiting } },
+                $"16.22 PlayTime.HeldFast refused PackScreen Take upfront (why='{heldWhy}', outcome={screen.LastWorldUseOutcome})");
+            hardHeld = false;
+
+            // 16.6 Stale LotRef (container entity Made mismatch) refuses upfront with RefusalKind.Changed!
+            LotRef staleLotRef = default;
+            Check(screen.Search.Open.Places.Count > 0 && screen.TryGetProjectedWorldLotRef(screen.Search.Open.Places[0]!.Value.Lot, out staleLotRef),
+                "16.23 Captured projected LotRef for cancelStallId");
+            LotRef mismatchedMade = staleLotRef with { Made = new Rusty.Engine.Entities.EntityId(staleLotRef.Made.Value + 9999UL) };
+            UseOutcome staleOutcome = worldThings.SubmitLotRef(in mismatchedMade, worldThings.TakeVerbName, many: 1UL);
+            Check(staleOutcome.Status == UseStatus.Refused && staleOutcome.Refusal is { Kind: RefusalKind.Changed },
+                $"16.24 Stale projected LotRef (Made mismatch) refused upfront (outcome={staleOutcome})");
             screen.Close();
         }
     }
