@@ -277,7 +277,9 @@ if (args is ["cost"])
 
 // The town-day recordings include children, their departures from home,
 // shared street space and return indoors. The explorer run below is independent.
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "C700F382E9F741AF"), ("H-port-lee", 0, "4AFFB5341C154027") })
+// #13411 (Engine 0.1.0-dev.8b14b121db16 crowd/body stepping fixes #13241/#13312/#13318/#13319):
+// H-port-lee 4AFFB5341C154027 -> 7E41E884CC347CFF (all 513k+ invariants & H-village unchanged).
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "C700F382E9F741AF"), ("H-port-lee", 0, "7E41E884CC347CFF") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {

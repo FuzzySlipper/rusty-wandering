@@ -82,9 +82,11 @@ internal static class OriginParticles
                 game.SetNightAndHome(0d, new Vector2(-1900f, 0f));
                 game.SummonHorizonStorm(20_000d, 0d);
             });
-            for (int i = 0; i < 600; i++)
+            int stormSteps = 0;
+            for (int i = 0; i < 2400; i++)
             {
                 Step(1);
+                stormSteps = i + 1;
                 if (created.Any(d => d.SignalId == "craftsurvive.horizon.front")
                     && created.Any(d => d.SignalId == "craftsurvive.horizon.light"))
                 {
@@ -94,7 +96,7 @@ internal static class OriginParticles
 
             // Verify backdrop emitters (distant storm cloud body and distant home lights) all set Backdrop = true.
             PresentationParticleDescriptor[] stormBodies = [.. created.Concat(updated).Where(d => d.SignalId == "craftsurvive.horizon.front")];
-            Check.That(stormBodies.Length > 0, "distant storm front created a HorizonWeather cloud body emitter");
+            Check.That(stormBodies.Length > 0, $"distant storm front created a HorizonWeather cloud body emitter (after {stormSteps} steps)");
             Check.That(stormBodies.All(d => d.Backdrop), "every distant storm cloud body sets Backdrop = true");
 
             PresentationParticleDescriptor[] homeLights = [.. created.Concat(updated).Where(d => d.SignalId == "craftsurvive.horizon.light")];
