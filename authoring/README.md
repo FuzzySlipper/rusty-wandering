@@ -1,15 +1,16 @@
 # Authoring
 
 Everything that makes the game's content and is not itself loaded by the game. The product stages only
-`content/game/`; nothing here is staged. Generic image, mesh and texture tooling stays in the asset-pipeline
-checkout (`../asset-pipeline`); what is specific to CraftSurvive is here. Each tool's usage is in its own header.
+`content/game/`; nothing here is staged. Generic image, mesh, texture, and character tooling lives in
+Asset Studio (`https://asset-studio.dragonden.stream/?p=rusty-wandering`); what is specific to Rusty Wandering
+is here. Each tool's usage is in its own header.
 
 ```
 authoring/
   tools/        tracked
     generators/   procedural content: textures, sky, flora, boats, sounds, decals, the terrain atlas
     creatures/    the wildlife pipeline: species specs to rigged, animated GLBs and ragdolls
-    people/       the town's people (2D parts rigs) and their palettes
+    people/       fitted character wardrobe, body publishing, and grooming tools (Asset Studio / Parahuman)
     towns/        the town kit: Blender recipes to the kit GLBs
     MapLab/       world maps offline from a seed, size and recipe (dotnet run --project authoring/tools/MapLab)
     WorldSketch/  a coarse planning sketch of the whole globe from a world design (dotnet run --project authoring/tools/WorldSketch)
@@ -34,7 +35,7 @@ authoring/
 - Binary files under `authoring/assets/` are not in git. Their text (prompts, specs, provenance, READMEs: `*.txt`,
   `*.json`, `*.md`) is, beside them.
 - After adding or changing assets, back them up: `authoring/tools/assets-sync.sh push` (adds and updates on
-  `/mnt/den-nas-backup/data/rusty-craftsurvive/assets`, deletes nothing).
+  the den NAS, deletes nothing).
 - A fresh checkout fills them with `authoring/tools/assets-sync.sh pull`.
 - A finished file the game loads goes to `content/game/`, which stays in git, with its provenance in the matching
   `content/*.sources.json`.
@@ -51,8 +52,8 @@ authoring/
 
 ## The CMS
 
-The content CMS is this project in Asset Studio: on the hub at `http://192.168.1.10:7860/?p=rusty-wandering`, from any
-machine on the LAN. `asset-studio.json` at the repository root declares it; `authoring/style.json` is its style (the
+The content CMS is this project in Asset Studio: on the hub at `https://asset-studio.dragonden.stream/?p=rusty-wandering`.
+`asset-studio.json` at the repository root declares it; `authoring/style.json` is its style (the
 palette ramps of `content/style/palette.json`, which stays the file the stylisers read). It reads files in place and
 writes nothing in git.
 
@@ -86,8 +87,7 @@ The project's own pages are Studio plugins, served by one backend Studio starts 
 
 A page's address is `?p=rusty-wandering&tab=plugin:<world|globe|towns>&view=/<page>`, where `<page>` is the old CMS's
 hash path (`atlas/…`, `relief/X,Z,KM`, `caves`, `cave/poi:CX:CZ`, `golden-towns/<slug>`, `town-blocks/<key>`, `globe`).
-A view opened in the wrong tab moves to its own, so an old `http://<host>:8790/#X` link becomes
-`http://192.168.1.10:7860/?p=rusty-wandering&tab=plugin:world&view=/X`.
+A view opened in the wrong tab moves to its own.
 
 A git worktree opens with `&wt=<worktree>`: Studio starts a second backend rooted there, reading the worktree's own
 golden-seed export (or main's, if the worktree has none) and the exporter build chosen in Studio's top bar. Reviews are

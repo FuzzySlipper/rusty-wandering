@@ -13,8 +13,9 @@ Design changes often, and old design lingers in task descriptions, Den documents
 and code comments. Where they disagree with the wiki about game design, the wiki
 is current; raise the conflict rather than following the older text. A design
 question still being decided is a thread on the crew board `wandering-years`
-(`crew-claude board`); once Patch settles it, the decision goes onto the wiki
-page, edited in place, and the thread settles into it.
+(`crew-<driver> board`, e.g. `crew-agy board` or `crew-claude board`); once Patch
+settles it, the decision goes onto the wiki page, edited in place, and the thread
+settles into it.
 
 Standing technical direction: the overworld terrain target is smooth, stylized
 dual contouring. Grid-based building is an independent usability choice. World
@@ -124,16 +125,16 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
 
 ## Work and evidence
 
-- **Commit, push to `main`, and submit for review continuously.** Ordinary
+- **Work in isolated worktrees; commit, push to `main`, and submit for review
+  continuously.** Do edits and test runs in a detached worktree under `~/build/`
+  (or `~/dev/`) rather than dirtying the shared main checkout. Ordinary verified
   work pushes directly to `main`; larger multi-step switches (such as time,
   places, screens, or fighting) use a short branch and land on `main` once
-  playable. Every turn or phase that lands code should end with a clean working
-  tree: commit verified changes, `git pull --rebase` (running `rusty install`
-  if a coordinated Engine pair move landed), push to `main` with no approval
-  gate, and call Den `submit_task_for_review` with `ref: "main"` so the
-  automated review pipeline picks it up without waiting on Patch. This is a
-  solo repository; err toward landing work and revising in follow-up commits
-  rather than holding dirty changes locally.
+  playable. Commit only your own verified changes, rebase onto `origin/main`
+  (running `rusty install` if a coordinated Engine pair move landed), push to
+  `main`, and call Den `submit_task_for_review` with `ref: "main"` so the
+  automated review pipeline picks it up without waiting on Patch. Clean up and
+  prune finished worktrees after landing.
 - Add capabilities as coherent Engine service families informed by real
   downstream needs. The SDK surface is not a claim that every Engine source API
   is available in C#.
@@ -162,9 +163,9 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
   `craft.cave.profile`, `craft.cave.slice`, `craft.cave.voxel`). A full walk
   proves streaming; a locomotion or geometry fault shows faster up close.
 - `content/animations/` and `content/voxels/` are user-owned local assets in
-  the working checkout: never modify, stage, or clean them. If another agent
-  left unrelated code dirty in the working tree, commit it cleanly rather than
-  leaving the worktree dirty.
+  the working checkout: never modify, stage, or clean them. Never commit or
+  discard unrelated dirty changes left by another session; isolate your own work
+  in a worktree and report unexpected dirt if it blocks you.
 
 ## Documentation status
 
@@ -182,11 +183,15 @@ Read the packaged SDK's C# guidance when changing the product/Engine boundary.
     do, and the limits a change respects); evidence; and history under
     `history/` slugs. If a repository document and a task disagree, the task
     wins.
-  - **The repository:** only narrow technical notes beside the code or tool
-    they describe, such as `README.md`, this file, `scripts/README.md` (CI and
-    the live lane), `src/ui/README.md` (the page's surfaces and input) and the
-    READMEs under `authoring/`. Do not add design, inventory, findings or
-    history documents here.
+  - **The repository:**
+    - `wiki/` is the approved in-repo lore and setting wiki (world fiction,
+      gazetteer, peoples/cultural visual references, and Asset Studio /
+      `studio imggen` reference hooks).
+    - Beside code and tools: only narrow technical notes describing the code or
+      tool itself (`README.md`, `AGENTS.md`, `scripts/README.md`,
+      `src/ui/README.md`, `src/ui/AGENTS.md`, and the READMEs under
+      `authoring/`). Do not scatter ad-hoc design, inventory, findings, or
+      history markdown files in random locations outside `wiki/`.
 - Markdown written to iterate through work in progress is fine while the work
   is live. Tidying up is part of finishing: settled design goes to the wiki,
   technical results to Den, open questions to the board, and the working notes

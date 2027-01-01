@@ -1,5 +1,5 @@
 # Retained live captures
 
-Captures taken through the playtest lane (see `scripts/README.md`) that a task keeps
-while it is live; the folder is ignored by git. Each capture's pair, machine and task are recorded in Den, not
-here. When the task is done, move its folder to `/data/rusty-craftsurvive-old/docs/evidence/`.
+Captures taken through the playtest lane (see `scripts/README.md`) while a task is live;
+the folder is ignored by git. Record each capture's pair, machine, and task in Den rather
+than in the working tree, and archive or clean up task folders once the task closes.

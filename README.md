@@ -33,6 +33,7 @@ src/
 content/game/                 the content the product loads (staged whole)
 content/                      content provenance (*.sources.json), the shared palette, preserved assets (not staged)
 authoring/                    making content: tools/ (tracked) and assets/ (ignored, NAS-backed); see authoring/README.md
+wiki/                         in-repo lore & setting reference for Asset Studio browsing and art prompts
 tests/                        managed check lanes and their shared harness (not product projects)
 scripts/                      CI's check, UI checks, the texture audit, the live-lane client; see scripts/README.md
 docs/evidence/                live task evidence while a task runs (ignored by git)
@@ -45,28 +46,6 @@ The SDK creates its CoreCLR and NativeAOT composition below ignored `obj/`.
 Those generated artifacts are not checked projects and must not be edited.
 Only `content/game/` is staged into the product. `content/animations/` and
 `content/voxels/` are preserved user-owned assets that the product does not load.
-
-Press **Esc** (or Start on a controller) to pause under the menu: Continue, New world
-(a fresh world from a seed and width), Load (waiting on save slots), Options and Quit
-(where the host has a window to close).
-
-Open **World** to inspect the generated geography or visit a representative region.
-The map pauses local gameplay;
-**Return to exploration** returns to the place you left. Region visits are a
-prototype inspection affordance, not the proposed overland travel system.
-
-For terrain appearance comparisons, open the developer tools (**`**), choose **Landscape study** on the **Craft** panel, and
-press **Visit landscape**. Ochre canyon, Sage uplands and Frost ridge are authored,
-separately loaded spaces with ordinary walking and collision.
-Their natural surfaces use the generated maps and exact prompts in
-[`content/game/textures/terrain-studies/`](content/game/textures/terrain-studies/).
-`materials.json` controls repeat scale; the Engine supplies DC and triplanar mapping.
-
-Towns stand beside their water on a designed continent. Walking up to one holds you at
-its edge and offers entry (Enter); a map journey to a town ends at its arrival view. In a
-town, click a building or use the door list for a conversation and its services, and
-**Leave town** to walk on. Kit sources and rebuild steps are in
-[authoring/tools/towns](authoring/tools/towns/README.md).
 
 ## Develop or use the Den service
 
@@ -100,11 +79,11 @@ second process.
 
 `<RustyEnginePackageVersion>` in `Directory.Build.props` is the one pin, read by
 the product project, the focused managed checks and CI; `rusty status` shows it
-and whether it is installed. Move it only with `rusty update`, which lists the
-release notes to read. `Directory.Build.props` also declares the pair's feed, so
-plain `dotnet run` of the focused checks resolves exactly the pinned SDK.
+and whether it is installed, and `rusty install` installs it. `Directory.Build.props`
+also declares the pair's feed, so plain `dotnet run` of the focused checks resolves
+exactly the pinned SDK.
 
-The Engine pin does not advance automatically by itself: on `main`, it moves
+The Engine pin does not advance independently: on `main`, it moves
 only together with Rusty Dagger and Rusty Worlds as part of a coordinated
 Rusty Worlds release. Larger switches use a short branch and land on `main`
 once playable (the `before-worlds` tag remains as the pre-Worlds anchor). After
@@ -172,14 +151,10 @@ This is a bounded slice, not a claim of complete gameplay. Its limits are Den
 
 The product restores its saved finite world map, or generates the default in
 `Modules/Terrain/TerrainConfiguration.cs` before creating local terrain. Dungeon
-interiors load separately.
-The overworld has a registered material set, water bodies,
-surface features, points of interest and crossings, an authored bedrock border, and a
-finite configured extent. World size is a generation setting, not a design quota.
-Local DC terrain samples coarse map geography, then adds bounded surface relief.
-Overland travel remains a design question. The generator lives in
-`Modules/WorldGen`; its output is pinned per version by a golden fingerprint (see
-`tests/TerrainResidency` and `Modules/Terrain/TerrainGenerationGoldens.cs`).
+interiors load separately. Local DC terrain samples coarse map geography and adds
+bounded surface relief. The generator lives in `Modules/WorldGen`; its output is
+pinned per version by a golden fingerprint (see `tests/TerrainResidency` and
+`Modules/Terrain/TerrainGenerationGoldens.cs`).
 
 ## Working on the product
 
