@@ -26,7 +26,7 @@
     <EmbeddedResource Include="$(ProductModules)WorldGen/Land/Designed/Designs/*.json" LogicalName="WorldGen.Designs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../content/game/flora/catalog.json" LogicalName="WorldGen.Flora.catalog.json" />
     <EmbeddedResource Include="../../content/game/settlements/names.json" LogicalName="WorldGen.Settlements.names.json" />
-    <Compile Include="$(ProductModules)Travel/*.cs" LinkBase="Product/Travel" />
+    <Compile Include="$(ProductModules)Travel/*.cs" Exclude="$(ProductModules)Travel/ExpeditionRoads.cs" LinkBase="Product/Travel" />
     <Compile Include="$(ProductModules)Water/ReachStage.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Water/BoatFloat.cs" LinkBase="Product/Water" />
     <Compile Include="$(ProductModules)Building/BuildMode.cs" LinkBase="Product/Building" />
