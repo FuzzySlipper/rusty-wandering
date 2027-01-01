@@ -52,6 +52,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("carrying-separate-space-save-reload", () => CarryingRuns.SeparateSpaceSaveAndReloadBeforeReturning()),
     ("carrying-separate-space-relift-flush", () => CarryingRuns.SeparateSpacePutDownAndReliftFlushBeforeReturning()),
     ("carrying-dungeon-place-and-throw-hit", () => CarryingRuns.DungeonCarryPlaceAndThrowHit()),
+    ("carrying-dungeon-teleport-and-rollback", () => CarryingRuns.DungeonTeleportWithHeldGoodsAndFailureRollback()),
     ("taking-witnesses-prevented-carryoff-and-reload", () => TakingRuns.ProductTakingWitnessesPreventedCarryOffAndReload()),
     ("taking-generated-town-goods-revisit-and-tellon", () => TakingRuns.GeneratedTownOwnedGoodsRevisitAndWitnessReporting()),
     ("taking-shop-shelf-pending-take-reload", () => TakingRuns.ShopShelfPendingTakeSurvivesFullProductReload()),

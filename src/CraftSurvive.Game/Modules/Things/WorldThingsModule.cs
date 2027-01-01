@@ -1273,6 +1273,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         locationsPlayer = authoritativePlayer;
         carrying?.BindLocations(locations, LocationsPlayerActor);
         RebuildRosterThings();
+        if (!HasLivePlayerBody)
+            ForgetCachedTarget();
     }
 
     /// <summary>Optional provider of map-only things (<see cref="RustyWorlds.Playing.Thing.OnMapOnly"/>) surfaced by <see cref="Sight"/> even while travelling off-scene (#13416).</summary>
@@ -2091,6 +2093,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!started || disposed) return;
         float dt = (float)Math.Clamp(step.ElapsedSeconds, 0d, 0.25d);
         EnsureSessionBound();
+        if (!HasLivePlayerBody)
+            ForgetCachedTarget();
         TryFlushRestoredUseBridge(forceMissing: false);
         if (liveOccupants is not null && !IsSeparateNow && HasLivePlayerBody)
             SyncLiveOccupants(liveOccupants());
@@ -2919,6 +2923,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal void SyncDynamicThings(IReadOnlyList<DynamicWorldThing> live)
     {
         unaimedFallback = null;
+        if (!HasLivePlayerBody)
+            ForgetCachedTarget();
         bool separate = inSeparateSpace();
         string activePlace = separate ? ActiveSeparatePlaceName() : PlaceName;
         RustyWorlds.Handling.Things targetRegistry = separate ? separateThings : things;
@@ -3142,9 +3148,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         if (!HasLivePlayerBody)
         {
-            pointing!.Forget();
-            if (carryRingOpen) CloseCarryRing();
-            CurrentPrompt = null;
+            ForgetCachedTarget();
             wasUseDown = isDown;
             return (false, null);
         }
@@ -3301,8 +3305,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
         if (!HasLivePlayerBody)
         {
-            pointing!.Forget();
-            CurrentPrompt = null;
+            ForgetCachedTarget();
             return;
         }
         roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
@@ -3338,9 +3341,43 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         return true;
     }
 
+    /// <summary>
+    /// Forgets any cached <see cref="Pointing"/> target, offers, open use/carry radial, and <see cref="CurrentPrompt"/>
+    /// whenever the player has no live body (such as during map travel or while away, #13416 R13416-1).
+    /// </summary>
+    internal void ClearTargetIfAway()
+    {
+        if (!HasLivePlayerBody)
+            ForgetCachedTarget();
+    }
+
+    /// <summary>Immediately forgets any cached <see cref="Pointing"/> target, offers, open use/carry radial, and <see cref="CurrentPrompt"/> (#13416 R13416-1).</summary>
+    internal void ForgetTarget() => ForgetCachedTarget();
+
+    private void ForgetCachedTarget()
+    {
+        wasUseDown = false;
+        carryUsePressed = false;
+        carryHoldSeconds = 0f;
+        lastUseSaid = string.Empty;
+        ringThingId = null;
+        unaimedFallback = null;
+        CloseCarryRing();
+        commandRing?.Close();
+        useKey?.LetGo();
+        useKey?.Close();
+        pointing?.Forget();
+        CurrentPrompt = null;
+    }
+
     /// <summary>Cancels any pending hold on focus loss or menu handoff without firing a tap; preserves an already-open use radial per <see cref="UseKey.LetGo"/> (#13195, #13243).</summary>
     internal void LetGo()
     {
+        if (!HasLivePlayerBody)
+        {
+            ForgetCachedTarget();
+            return;
+        }
         wasUseDown = false;
         carryUsePressed = false;
         carryHoldSeconds = 0f;
@@ -3357,6 +3394,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <summary>Closes any open multi-offer hold-Use or carry radial (e.g. when Pause, Title, Town, Map, or Pack opens).</summary>
     internal void CloseUseList()
     {
+        if (!HasLivePlayerBody)
+        {
+            ForgetCachedTarget();
+            return;
+        }
         wasUseDown = false;
         carryUsePressed = false;
         carryHoldSeconds = 0f;
@@ -4307,6 +4349,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     private void RefreshPrompt()
     {
+        if (!HasLivePlayerBody)
+        {
+            ForgetCachedTarget();
+            return;
+        }
         if (useKey is null || pointing is null)
         {
             CurrentPrompt = null;

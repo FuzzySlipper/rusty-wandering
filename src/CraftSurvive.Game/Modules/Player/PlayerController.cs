@@ -1325,6 +1325,15 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>Optional refusal override for separate-space crossings (used by regression tests, #13416).</summary>
     internal Func<Trip, string?>? SeparateSpaceRefuseOverride { get; set; }
 
+    /// <summary>
+    /// Optional owner-provided exit coordinator for externally owned separate spaces (such as <see cref="Dungeons.DungeonModule"/>)
+    /// so <see cref="Teleport"/> and <see cref="TeleportToGround"/> commit through <see cref="WorldLocations"/> before the space closes (#13416 R13416-2).
+    /// </summary>
+    internal Func<PlayerWorldPosition, Spot, (bool Handled, bool Succeeded, string? Refusal)>? ExternalSeparateSpaceTeleport { get; set; }
+
+    /// <summary>Last crossing refusal reported by <see cref="Teleport"/> or <see cref="TeleportToGround"/>, or null when not refused by a crossing (#13416 R13416-2).</summary>
+    internal string? LastTeleportRefusal { get; private set; }
+
     /// <summary>Whether the player is in a separate space (a dungeon) rather than the open world.</summary>
     internal bool InSeparateSpace => away is not null;
 
@@ -1423,6 +1432,26 @@ internal sealed partial class PlayerController : IDisposable
                 Place(space.Return);
                 return;
             }
+        }
+
+        Place(StandingAt(landedOverworldSpot.Feet.X, landedOverworldSpot.Feet.Y, landedOverworldSpot.Feet.Z));
+    }
+
+    /// <summary>
+    /// Commits a teleport exit from a separate spatial session to a validated overworld destination from inside
+    /// <see cref="ICrossingRules.Moved"/> (#13416 R13416-2), keeping the old session alive until
+    /// <see cref="IGetsReady.Arrived"/> closes it after carried goods transfer.
+    /// </summary>
+    internal void CommitTeleportReturnFromSeparateSpace(PlayerWorldPosition requestedPlace, in Spot landedOverworldSpot, in Spot requestedSpot)
+    {
+        EnsureStarted();
+        away = null;
+        climbsNaturalRock = false;
+        currentPlace = PlayerRecovery.OverworldPlace;
+        if (Vector3.DistanceSquared(landedOverworldSpot.Feet, requestedSpot.Feet) < 1e-4f)
+        {
+            Place(requestedPlace);
+            return;
         }
 
         Place(StandingAt(landedOverworldSpot.Feet.X, landedOverworldSpot.Feet.Y, landedOverworldSpot.Feet.Z));
@@ -1592,25 +1621,36 @@ internal sealed partial class PlayerController : IDisposable
     /// Moves the live player through the ordinary product state and Engine publication lane. The
     /// player goes where asked if a standing body fits there, else onto the ground of that column
     /// if it fits there; a body placed inside the world would stop the character controller, so
-    /// otherwise nothing moves and the answer is null.
+    /// otherwise nothing moves and the answer is null. Exiting any separate space (including a
+    /// dungeon) routes atomically through <see cref="WorldLocations"/> so carried goods transfer
+    /// before closure and any failure leaves the current session intact (#13416 R13416-2).
     /// </summary>
     internal PlayerRuntimeComponent? Teleport(double x, double y, double z)
     {
         EnsureStarted();
-        if (landscapeSpace is not null || debugRoom is not null) ReturnFromSeparateSpace();
+        LastTeleportRefusal = null;
         PlayerWorldPosition asked = PlayerWorldPosition.FromWorld(x, y, z);
-        PlayerWorldPosition onGround = StandingAt(x, terrain.GroundAt(x, z), z);
-        PlayerWorldPosition? target = Fits(asked) ? asked : Fits(onGround) ? onGround : null;
-        if (target is not PlayerWorldPosition place)
+        double groundY = terrain.GroundAt(x, z);
+        PlayerWorldPosition onGround = StandingAt(x, groundY, z);
+        PlayerWorldPosition place;
+        Spot targetSpot;
+        if (Fits(asked))
+        {
+            place = asked;
+            float halfHeight = PlayerBody.Height(CharacterStance.Standing) / 2f;
+            targetSpot = new Spot(PlayerRecovery.OverworldPlace, new Vector3((float)asked.WorldX, (float)(asked.WorldY - halfHeight), (float)asked.WorldZ), YawRadians);
+        }
+        else if (Fits(onGround))
+        {
+            place = onGround;
+            targetSpot = new Spot(PlayerRecovery.OverworldPlace, new Vector3((float)x, (float)groundY, (float)z), YawRadians);
+        }
+        else
         {
             return null;
         }
 
-        // A teleport is in the open world: a player in a separate space is brought out first.
-        away = null;
-        currentPlace = PlayerRecovery.OverworldPlace;
-        Place(place);
-        return entityWorld.Get(playerEntity, RuntimeComponent);
+        return TeleportValidated(place, targetSpot);
     }
 
     /// <summary>
@@ -1666,12 +1706,67 @@ internal sealed partial class PlayerController : IDisposable
     internal PlayerRuntimeComponent? TeleportToGround(double x, double z)
     {
         EnsureStarted();
-        if (landscapeSpace is not null || debugRoom is not null) ReturnFromSeparateSpace();
-        PlayerWorldPosition onGround = StandingAt(x, terrain.GroundAt(x, z), z);
+        LastTeleportRefusal = null;
+        double groundY = terrain.GroundAt(x, z);
+        PlayerWorldPosition onGround = StandingAt(x, groundY, z);
         if (!Fits(onGround)) return null;
+        Spot targetSpot = new(PlayerRecovery.OverworldPlace, new Vector3((float)x, (float)groundY, (float)z), YawRadians);
+        return TeleportValidated(onGround, targetSpot);
+    }
+
+    private PlayerRuntimeComponent? TeleportValidated(PlayerWorldPosition place, Spot targetSpot)
+    {
+        bool inApart = away is not null || landscapeSpace is not null || debugRoom is not null || WorldLocations?.IsPlayerInApartPlace == true;
+        if (!inApart)
+        {
+            away = null;
+            currentPlace = PlayerRecovery.OverworldPlace;
+            Place(place);
+            return entityWorld.Get(playerEntity, RuntimeComponent);
+        }
+
+        if (landscapeSpace is null && debugRoom is null && ExternalSeparateSpaceTeleport is { } exitExternal)
+        {
+            (bool handled, bool succeeded, string? refusal) = exitExternal(place, targetSpot);
+            if (handled)
+            {
+                if (!succeeded)
+                {
+                    LastTeleportRefusal = refusal;
+                    return null;
+                }
+
+                return entityWorld.Get(playerEntity, RuntimeComponent);
+            }
+        }
+
+        bool wasDebugRoom = debugRoom is not null;
+        if (WorldLocations is WorldLocations loc)
+        {
+            TripEnd end = loc.CrossOutOfApartPlace(
+                why: "separate-teleport",
+                explicitTarget: targetSpot,
+                refuses: SeparateSpaceRefuseOverride,
+                findRoom: SeparateSpaceRoomOverride,
+                applyMoved: (_, arrivals) => CommitTeleportReturnFromSeparateSpace(place, arrivals[0].At, targetSpot),
+                onArrived: () => FinalizeSeparateSpaceReturn(wasDebugRoom));
+            if (!end.Arrived)
+            {
+                LastTeleportRefusal = end.Why ?? end.How.ToString();
+                return null;
+            }
+
+            return entityWorld.Get(playerEntity, RuntimeComponent);
+        }
+
+        bool wasAway = away is not null;
         away = null;
+        climbsNaturalRock = false;
         currentPlace = PlayerRecovery.OverworldPlace;
-        Place(onGround);
+        Place(place);
+        if (wasAway)
+            SpaceChanged?.Invoke(false);
+        FinalizeSeparateSpaceReturn(wasDebugRoom);
         return entityWorld.Get(playerEntity, RuntimeComponent);
     }
 

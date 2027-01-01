@@ -2702,7 +2702,23 @@ Check.Section("Locations + Crossings atomic commit/rollback, cold landing, neste
                 initialItems: [new SavedWorldItem(ItemCatalog.Ration.Code, 3)]);
             Vector3 owEye = frame.ToLocal(entranceSpot.Feet) + new Vector3(0f, 1.62f, 0f);
             things.RefreshGaze(owEye, Vector3.Normalize(frame.ToLocal(entranceSpot.Feet.X, 0.35d, entranceSpot.Feet.Z - 1.2d) - owEye));
-            Check.That(things.Pointing.At is not null, "Pointing sees overworld crate while resident on foot");
+            Check.That(things.Pointing.At is not null && things.Pointing.Offered.Count > 0 && things.CurrentPrompt is not null,
+                "Pointing sees overworld crate with offers and prompt while resident on foot");
+
+            // R13416-1: Losing live body (e.g. going Away on map travel) clears populated Pointing.At, Pointing.Offered,
+            // and CurrentPrompt on LetGo/ClearTargetIfAway WITHOUT manually calling RefreshGaze.
+            rig.Roster.Send(playerId, Whereabouts.Nowhere("on a map"));
+            rig.Roster.Step(0d);
+            Check.That(!locations.HasLivePlayerBody, "player loses live body when sent Away");
+            things.LetGo();
+            Check.That(things.Pointing.At is null && things.Pointing.Offered.Count == 0 && things.CurrentPrompt is null,
+                "LetGo while player has no live body forgets cached Pointing target, offers, and CurrentPrompt without manual RefreshGaze (#13416 R13416-1)");
+            rig.Roster.Send(playerId, Whereabouts.At(entranceSpot));
+            rig.Roster.Step(0d);
+            things.RefreshGaze(owEye, Vector3.Normalize(frame.ToLocal(entranceSpot.Feet.X, 0.35d, entranceSpot.Feet.Z - 1.2d) - owEye));
+            Check.That(things.Pointing.At is not null && things.CurrentPrompt is not null,
+                "Pointing and CurrentPrompt repopulate cleanly once player returns to live ground");
+
             things.UseThing(CrateId, Carryable.LiftVerb.Name);
             Check.Equal(CrateId, things.CarriedByPlayer, "lifted overworld SupplyCrate before dungeon crossing");
             Check.That(locations.Authority.ShareLiveGround(playerId, bystanderId), "player and bystander share live ground on overworld");

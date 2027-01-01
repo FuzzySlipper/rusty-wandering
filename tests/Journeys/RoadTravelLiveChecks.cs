@@ -1,5 +1,6 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Player;
+using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Travel;
 using Rusty.Engine;
 using RustyWorlds.Actors;
@@ -117,6 +118,37 @@ internal static class RoadTravelLiveChecks
         });
         Check.That(trip.Ask(game => game.TeleportTo(interceptFrom.X, interceptFrom.Y)), "player moves onto production wayfarer road");
         Check.That(trip.Wait(20, until: () => trip.Game.SeenGrounded, asPlayed: true), "player grounded on wayfarer road");
+
+        // R13416-1: Face a real usable overworld object until Pointing.At, Pointing.Offered, and CurrentPrompt
+        // are populated by live walking updates, then open the map and start travel WITHOUT manually calling RefreshGaze.
+        const string roadTargetCrateId = "crate:road-travel-pointing-r13416";
+        trip.Ask(game =>
+        {
+            Vector3 feet = game.SeenFeet;
+            double crateX = feet.X;
+            double crateZ = feet.Z - 1.35d;
+            double crateY = game.GroundAt(crateX, crateZ);
+            game.SeenThings.SpawnLooseObject(
+                roadTargetCrateId,
+                WorldContainerKind.SupplyCrate,
+                crateX,
+                crateY,
+                crateZ,
+                ephemeral: false,
+                saveNow: false);
+            Vector3 crateLocal = game.SeenFrame.ToLocal(crateX, crateY + 0.35d, crateZ);
+            Vector3 toCrate = Vector3.Normalize(crateLocal - game.SeenPlayer.LocalGaze.Eyes);
+            double yawRad = Math.Atan2(toCrate.X, -toCrate.Z);
+            double pitchRad = Math.Asin(Math.Clamp(toCrate.Y, -0.99f, 0.99f));
+            game.SeenPlayer.LookTo(yawRad, pitchRad);
+            return true;
+        });
+        Check.That(trip.Wait(2, until: () =>
+                trip.Game.SeenThings.Pointing.At is not null
+                && trip.Game.SeenThings.Pointing.Offered.Count > 0
+                && trip.Game.SeenThings.CurrentPrompt is not null),
+            "live walking update populated Pointing.At, Pointing.Offered, and CurrentPrompt before opening map (#13416 R13416-1)");
+
         trip.Press("open");
         _ = trip.Ask(game => game.Plan(interceptTo.X, interceptTo.Y));
         trip.Press("go");
@@ -126,8 +158,15 @@ internal static class RoadTravelLiveChecks
             && locWhileTravelling.PlayerLocation.Kind == LocationKind.Travelling
             && locWhileTravelling.PlayerLocation.IsTravelling,
             "WorldLocations reports Travelling with HasLiveBody == false during live map travel (#13416)");
-        Check.That(trip.Game.SeenThings.Pointing.At is null && trip.Game.SeenThings.CurrentPrompt is null,
-            "WorldThingsModule Pointing & CurrentPrompt emit zero overworld leaks during live map travel (#13416)");
+        Check.That(trip.Game.SeenThings.Pointing.At is null
+            && trip.Game.SeenThings.Pointing.Offered.Count == 0
+            && trip.Game.SeenThings.CurrentPrompt is null,
+            "starting map travel from a populated overworld target clears Pointing.At, Pointing.Offered, and CurrentPrompt without manual RefreshGaze (#13416 R13416-1)");
+        trip.Ask(game => { game.SeenThings.LetGo(); return true; });
+        Check.That(trip.Game.SeenThings.Pointing.At is null
+            && trip.Game.SeenThings.Pointing.Offered.Count == 0
+            && trip.Game.SeenThings.CurrentPrompt is null,
+            "LetGo while away during map travel does not rebuild stale Pointing target or prompt (#13416 R13416-1)");
         Check.That(trip.Ask(g => g.SeenInspector()?.Find(RustyWorlds.Developing.Inspector.Nearest)) is null,
             "Inspector.Find(Nearest) returns null with zero abandoned-body leaks during live map travel (#13416)");
 

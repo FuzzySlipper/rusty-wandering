@@ -166,6 +166,7 @@ internal sealed partial class DungeonModule : IProductModule
     private long refused;
     private string last = "none";
     private DungeonUiFacts? published;
+    private readonly Func<PlayerWorldPosition, Spot, (bool Handled, bool Succeeded, string? Refusal)> externalTeleportExit;
 
     internal DungeonModule(IEngineContext engine, TerrainWorld terrain, PlayerController player,
         WorldConditionsModule conditions, DayNightSky sky, ProductUiPublisher ui)
@@ -177,6 +178,8 @@ internal sealed partial class DungeonModule : IProductModule
         this.sky = sky ?? throw new ArgumentNullException(nameof(sky));
         this.ui = ui ?? throw new ArgumentNullException(nameof(ui));
         fires = new FireEmitters(engine, ProductIds.DungeonFireBase, "craftsurvive.torch", MaximumLights);
+        externalTeleportExit = TryTeleportOutTo;
+        this.player.ExternalSeparateSpaceTeleport = externalTeleportExit;
     }
 
     internal DungeonState State => state;
@@ -335,6 +338,8 @@ internal sealed partial class DungeonModule : IProductModule
     /// </summary>
     public void Dispose()
     {
+        if (ReferenceEquals(player.ExternalSeparateSpaceTeleport, externalTeleportExit))
+            player.ExternalSeparateSpaceTeleport = null;
         DisposeCaves();
         if (space is not null)
         {
@@ -2149,6 +2154,41 @@ internal sealed partial class DungeonModule : IProductModule
         }
         player.ReturnFromSeparateSpace();
         Close(reason);
+    }
+
+    /// <summary>
+    /// Routes a validated overworld <see cref="PlayerController.Teleport"/> or <see cref="PlayerController.TeleportToGround"/>
+    /// out of an active dungeon through <see cref="Crossings"/> so carried goods move in <see cref="ICrossingRules.Moved"/>
+    /// before <see cref="Close"/> retires the dungeon space, and any refusal or <see cref="TripOutcome.NoRoom"/> preserves
+    /// the active dungeon session and return stack intact (#13416 R13416-2).
+    /// </summary>
+    private (bool Handled, bool Succeeded, string? Refusal) TryTeleportOutTo(PlayerWorldPosition targetPlace, Spot targetSpot)
+    {
+        if (state != DungeonState.Inside)
+            return (false, false, null);
+
+        if (WorldLocations is WorldLocations loc)
+        {
+            TripEnd end = loc.CrossOutOfApartPlace(
+                why: "dungeon-teleport",
+                explicitTarget: targetSpot,
+                refuses: trip => CrossingRefuseOverride?.Invoke(trip) ?? player.SeparateSpaceRefuseOverride?.Invoke(trip),
+                findRoom: (who, near, taken) =>
+                    CrossingRoomOverride is not null
+                        ? CrossingRoomOverride(who, near, taken)
+                        : player.SeparateSpaceRoomOverride is not null
+                            ? player.SeparateSpaceRoomOverride(who, near, taken)
+                            : near,
+                applyMoved: (_, arrivals) => player.CommitTeleportReturnFromSeparateSpace(targetPlace, arrivals[0].At, targetSpot),
+                onArrived: () => Close("teleported out of the dungeon"));
+            if (!end.Arrived)
+                return (true, false, end.Why ?? end.How.ToString());
+            return (true, true, null);
+        }
+
+        player.CommitTeleportReturnFromSeparateSpace(targetPlace, targetSpot, targetSpot);
+        Close("teleported out of the dungeon");
+        return (true, true, null);
     }
 
     /// <summary>Non-mutating eligibility check shared by <see cref="Leave"/> and hotbar/action previews (#12729 R12729-6).</summary>

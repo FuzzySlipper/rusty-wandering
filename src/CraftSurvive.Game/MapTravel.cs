@@ -1029,6 +1029,7 @@ public sealed partial class CraftSurviveProduct
                     {
                         throw new FormatException(resumeRefusal ?? "Plan a route first.");
                     }
+                    ClearThingsWhenAway();
                 }
                 else if (TravelRefusalWhenSettingOut() is string fallbackRefusal)
                 {

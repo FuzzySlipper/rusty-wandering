@@ -48,7 +48,9 @@ public sealed class CraftDebugModule : IDebugCommandModule
             return FormattableString.Invariant($"refused: {x:F3},{z:F3} lies past the world's bounds ({side})");
         return Arrive(x, z, () => player.Teleport(x, y, z) is PlayerRuntimeComponent state
             ? FormattableString.Invariant($"player={state.X:F3},{state.Y:F3},{state.Z:F3}")
-            : FormattableString.Invariant($"refused: a standing body fits neither at {x:F3},{y:F3},{z:F3} nor on the ground below it"));
+            : player.LastTeleportRefusal is { Length: > 0 } refusal
+                ? $"refused: {refusal}"
+                : FormattableString.Invariant($"refused: a standing body fits neither at {x:F3},{y:F3},{z:F3} nor on the ground below it"));
     }
 
     /// <summary>
@@ -86,7 +88,9 @@ public sealed class CraftDebugModule : IDebugCommandModule
             return FormattableString.Invariant($"refused: {GridReference.Format(cell)} lies past the world's bounds ({side})");
         return Arrive(x, z, () => player.TeleportToGround(x, z) is PlayerRuntimeComponent state
             ? FormattableString.Invariant($"grid={GridReference.Format(cell)} player={state.X:F3},{state.Y:F3},{state.Z:F3}")
-            : FormattableString.Invariant($"refused: a standing body does not fit on the ground at {GridReference.Format(cell)} ({x:F1},{z:F1})"));
+            : player.LastTeleportRefusal is { Length: > 0 } refusal
+                ? $"refused: {refusal}"
+                : FormattableString.Invariant($"refused: a standing body does not fit on the ground at {GridReference.Format(cell)} ({x:F1},{z:F1})"));
     }
 
     [DebugCommand("craft.grid.ref", Description = "A world point's grid reference (#11266) at a number of digits (0 the 16 km square, 3 a 16 m cell, at most 4).")]

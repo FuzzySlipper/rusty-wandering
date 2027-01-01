@@ -1279,7 +1279,25 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         dungeons.WorldLocations = worldLocations;
         worldLocations.CrossingCommitted += OnWorldCrossingCommitted;
         worldLocations.AuthorityChanged += OnLocationsAuthorityChanged;
+        actors.Left += OnPlayerOrActorLeft;
         worldThings.BindLocations(worldLocations.Authority, actors.Player);
+    }
+
+    private void OnPlayerOrActorLeft(RustyWorlds.Actors.ActorId who, Rusty.Engine.Entities.Actor _)
+    {
+        if (!worldBuilt || who != actors.Player) return;
+        worldThings.ForgetTarget();
+        ui.PublishThingsPrompt(null);
+    }
+
+    private void ClearThingsWhenAway()
+    {
+        if (!worldBuilt) return;
+        if (worldLocations is not null && !worldLocations.HasLivePlayerBody)
+        {
+            worldThings.ClearTargetIfAway();
+            ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+        }
     }
 
     private void OnLocationsAuthorityChanged(RustyWorlds.Places.Locations authority)
@@ -1949,6 +1967,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             worldLocations.AuthorityChanged -= OnLocationsAuthorityChanged;
             worldLocations = null;
         }
+        actors.Left -= OnPlayerOrActorLeft;
         actors.Atlas = null;
         actors.WorldLocations = null;
         player.WorldLocations = null;
@@ -2372,6 +2391,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             if (packScreen.IsOpen) packScreen.Close();
             if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
+            ClearThingsWhenAway();
             player.SetMenuContext(true);
             player.SetControlFocus(ControlFocus.Screen, actions.Unified.Presses, explicitScreenFocusOwner ?? "map");
             player.ConsumeNonWorldInput(update.Input, (float)Math.Max(0d, update.Facts.HostElapsedSeconds), worldHeld: true);

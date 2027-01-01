@@ -1030,6 +1030,295 @@ internal static class CarryingRuns
         }
     }
 
+    /// <summary>
+    /// Regression coverage for #13416 R13416-2: exiting a live dungeon via <c>craft.player.teleport</c>
+    /// (<see cref="PlayerController.Teleport"/>) and <c>craft.player.goto</c>
+    /// (<see cref="PlayerController.TeleportToGround"/>) while carrying a populated crate commits through
+    /// <see cref="RustyWorlds.Places.Crossings"/> so the crate transfers into the overworld before the dungeon
+    /// closes, the return stack clears, the player lands at the requested destination, and crossing failures
+    /// preserve the dungeon session, return stack, and carried crate intact.
+    /// </summary>
+    internal static void DungeonTeleportWithHeldGoodsAndFailureRollback()
+    {
+        string saveDir = Directory.CreateTempSubdirectory("actions-dungeon-teleport-").FullName;
+        try
+        {
+            const string crateId = "crate:dungeon-teleport-r13416";
+            using ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false, worldMetres: 2048);
+
+            // 1. Locate the nearest dungeon entrance, teleport there, and wait for ground residency.
+            Vector2 entrancePos = Vector2.Zero;
+            harness.Call(p =>
+            {
+                if (!p.ProbeCombat.IsRightStowed) p.ProbeCombat.ToggleWeaponReady();
+                Vector3 origin = p.ProbePlayer.WorldFeetPosition;
+                List<PoiSite> sites = [];
+                p.ProbeTerrain.Recipe.Placement.CollectSitesNear((long)Math.Floor(origin.X), (long)Math.Floor(origin.Z), 4096L, sites);
+                PoiSite entrance = sites
+                    .Where(s => s.Kind == PoiKind.DungeonEntrance)
+                    .OrderBy(s => Math.Pow(s.X - origin.X, 2) + Math.Pow(s.Z - origin.Z, 2))
+                    .First();
+                double ex = entrance.X + 0.5d;
+                double ez = entrance.Z + 0.5d;
+                entrancePos = new Vector2((float)ex, (float)ez);
+                float ey = p.ProbeTerrain.GroundAt(ex, ez);
+                p.ProbePlayer.Teleport(ex, ey, ez);
+            });
+            WaitForResidentFeet(harness);
+
+            static void EnterLiveDungeon(ProductHarness h)
+            {
+                h.Call(p =>
+                {
+                    string entered = p.ProbeDungeons.Enter();
+                    Check.Equal(DungeonState.Loading, p.ProbeDungeons.State, $"DungeonModule.Enter started loading ({entered})");
+                });
+                Stopwatch deadline = Stopwatch.StartNew();
+                while (deadline.Elapsed < TimeSpan.FromSeconds(30))
+                {
+                    h.Update();
+                    DungeonState st = DungeonState.Outside;
+                    h.Call(p => st = p.ProbeDungeons.State);
+                    if (st == DungeonState.Inside || st == DungeonState.Outside) break;
+                    Thread.Sleep(5);
+                }
+                h.Call(p => Check.Equal(DungeonState.Inside, p.ProbeDungeons.State, "entered live dungeon"));
+            }
+
+            static void WaitForResidentFeet(ProductHarness h)
+            {
+                for (int i = 0; i < 160; i++)
+                {
+                    h.Update();
+                    bool ready = false;
+                    h.Call(p =>
+                    {
+                        Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                        ready = p.ProbeTerrain.IsResident(new Modules.Terrain.VoxelAddress(
+                            (long)Math.Floor(feet.X), (long)Math.Floor(feet.Y), (long)Math.Floor(feet.Z)));
+                    });
+                    if (ready && i >= 12) break;
+                }
+            }
+
+            // Pick a fitting overworld destination 10-20 m away from the dungeon entrance and wait for ground arrival readiness.
+            double destX = entrancePos.X;
+            double destZ = entrancePos.Y;
+            double destY = 0d;
+            double gotoDestX = entrancePos.X;
+            double gotoDestZ = entrancePos.Y;
+            string gotoRef = string.Empty;
+            harness.Call(p =>
+            {
+                bool found = false;
+                GridReference grid = GridReference.For(p.ProbeTerrain.Recipe.Configuration);
+                for (int r = 10; r <= 24 && !found; r += 2)
+                {
+                    for (int dir = 0; dir < 8 && !found; dir++)
+                    {
+                        double angle = dir * (Math.PI * 2d / 8d);
+                        double cx = entrancePos.X + (Math.Sin(angle) * r);
+                        double cz = entrancePos.Y - (Math.Cos(angle) * r);
+                        float cy = p.ProbeTerrain.GroundAt(cx, cz);
+                        if (!p.ProbePlayer.CanTeleport(cx, cy + 1.0d, cz)) continue;
+                        GridCell? cell = grid.CellAt(cx, cz, GridReference.ReadoutDigits);
+                        if (cell is not GridCell gCell) continue;
+                        (double gx, double gz) = grid.Centre(gCell);
+                        float gy = p.ProbeTerrain.GroundAt(gx, gz);
+                        if (!p.ProbePlayer.CanTeleport(gx, gy + 1.0d, gz)) continue;
+                        destX = cx;
+                        destY = cy + 1.0d;
+                        destZ = cz;
+                        gotoDestX = gx;
+                        gotoDestZ = gz;
+                        gotoRef = GridReference.Format(gCell);
+                        found = true;
+                    }
+                }
+                Check.That(found, "found fitting overworld teleport and goto destinations distinct from dungeon entrance");
+                _ = p.ProbePlayer.ArrivalReady(destX, destZ);
+                _ = p.ProbePlayer.ArrivalReady(gotoDestX, gotoDestZ);
+            });
+            for (int i = 0; i < 200; i++)
+            {
+                bool bothReady = false;
+                harness.Call(p => bothReady = p.ProbePlayer.ArrivalReady(destX, destZ) && p.ProbePlayer.ArrivalReady(gotoDestX, gotoDestZ));
+                if (bothReady) break;
+                harness.Update();
+                Thread.Sleep(5);
+            }
+
+            // 2. Enter the live dungeon, spawn a SupplyCrate with Ration x3 and Bandage x2 inside it, and lift it.
+            EnterLiveDungeon(harness);
+            harness.Call(p =>
+            {
+                Check.Equal(1, p.ProbeLocations!.Crossings.Returns.Count, "dungeon entry populated apart-place return stack");
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                p.ProbeThings.SpawnLooseObject(
+                    crateId,
+                    WorldContainerKind.SupplyCrate,
+                    feet.X,
+                    feet.Y,
+                    feet.Z - 1.0d,
+                    initialItems:
+                    [
+                        new SavedWorldItem(ItemCatalog.Ration.Code, 3),
+                        new SavedWorldItem(ItemCatalog.Bandage.Code, 2),
+                    ]);
+                string lifted = p.ProbeThings.UseThing(crateId, Carryable.LiftVerb.Name);
+                Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, $"lifted SupplyCrate inside dungeon ({lifted})");
+                Check.That(p.ProbeThings.Carrying.Contains(crateId, inSeparate: true),
+                    "carried SupplyCrate starts in separate dungeon carrying registry");
+            });
+            for (int i = 0; i < 4; i++) harness.Update();
+
+            // 3. Failure rollback checks via craft.player.teleport & craft.player.goto:
+            //    Refused crossing, NoRoom crossing, and out-of-bounds destination MUST keep dungeon, return stack, and crate intact!
+            harness.Call(p =>
+            {
+                CraftDebugModule debug = new(() => p.ProbePlayer, () => string.Empty, () => p.ProbeTerrain, null!);
+
+                // 3a. Refused crossing on craft.player.teleport
+                p.ProbeDungeons.CrossingRefuseOverride = _ => "Dungeon ward bars teleport.";
+                string refusedTeleport = debug.Teleport(destX, destY, destZ);
+                Check.That(refusedTeleport.Contains("refused:", StringComparison.OrdinalIgnoreCase)
+                    && refusedTeleport.Contains("Dungeon ward bars teleport", StringComparison.Ordinal),
+                    $"refused craft.player.teleport reports crossing refusal ({refusedTeleport})");
+                Check.Equal(DungeonState.Inside, p.ProbeDungeons.State, "refused teleport keeps dungeon state Inside");
+                Check.That(p.ProbeDungeons.ActiveSpace is not null && p.ProbePlayer.InSeparateSpace,
+                    "refused teleport preserves active dungeon session and player separate-space state");
+                Check.Equal(1, p.ProbeLocations!.Crossings.Returns.Count, "refused teleport preserves apart-place return stack");
+                Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "refused teleport keeps SupplyCrate held in dungeon");
+                Check.That(p.ProbeThings.TryGetContainerInfo(crateId, out WorldThingsModule.WorldContainerInfo refusedInfo)
+                    && refusedInfo.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 3)
+                    && refusedInfo.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 2),
+                    "refused teleport preserves crate contents");
+
+                // 3b. NoRoom crossing on craft.player.goto
+                p.ProbeDungeons.CrossingRefuseOverride = null;
+                p.ProbeDungeons.CrossingRoomOverride = (_, _, _) => null;
+                string noRoomGoto = debug.GoTo(gotoRef);
+                Check.That(noRoomGoto.Contains("refused:", StringComparison.OrdinalIgnoreCase),
+                    $"NoRoom craft.player.goto refuses cleanly ({noRoomGoto})");
+                Check.Equal(DungeonState.Inside, p.ProbeDungeons.State, "NoRoom goto keeps dungeon state Inside");
+                Check.That(p.ProbeDungeons.ActiveSpace is not null && p.ProbePlayer.InSeparateSpace,
+                    "NoRoom goto preserves active dungeon session");
+                Check.Equal(1, p.ProbeLocations.Crossings.Returns.Count, "NoRoom goto preserves apart-place return stack");
+                Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "NoRoom goto keeps SupplyCrate held in dungeon");
+
+                // 3c. Out-of-bounds destination on Teleport
+                p.ProbeDungeons.CrossingRoomOverride = null;
+                double outOfBounds = p.ProbeTerrain.Recipe.Radius + 100d;
+                Check.That(p.ProbePlayer.Teleport(outOfBounds, 10d, outOfBounds) is null,
+                    "out-of-bounds Teleport returns null");
+                Check.Equal(DungeonState.Inside, p.ProbeDungeons.State, "out-of-bounds Teleport preserves dungeon state Inside");
+                Check.Equal(1, p.ProbeLocations.Crossings.Returns.Count, "out-of-bounds Teleport preserves return stack");
+                Check.Equal(crateId, p.ProbeThings.CarriedByPlayer, "out-of-bounds Teleport keeps SupplyCrate held");
+
+                // 4. Valid craft.player.teleport out of dungeon with held SupplyCrate!
+                string teleported = debug.Teleport(destX, destY, destZ);
+                Check.That(teleported.StartsWith("player=", StringComparison.Ordinal),
+                    $"craft.player.teleport succeeded out of dungeon ({teleported})");
+            });
+
+            // Pump several updates so DungeonModule.Update and GameActors.FollowPlayer run after teleport.
+            for (int i = 0; i < 8; i++) harness.Update();
+
+            harness.Call(p =>
+            {
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                float distToDest = Vector2.Distance(new Vector2(feet.X, feet.Z), new Vector2((float)destX, (float)destZ));
+                Check.That(distToDest < 1.5f,
+                    $"craft.player.teleport landed at requested overworld destination (dist={distToDest:F2}m, feet={feet})");
+                Check.Equal(DungeonState.Outside, p.ProbeDungeons.State, "dungeon closed cleanly after atomic teleport crossing");
+                Check.That(p.ProbeDungeons.ActiveSpace is null && !p.ProbePlayer.InSeparateSpace,
+                    "player is in overworld and dungeon space is retired after teleport");
+                Check.That(p.ProbeLocations is { IsPlayerInApartPlace: false, Crossings.Returns.Count: 0 },
+                    "apart-place return stack is empty after dungeon teleport (#13416 R13416-2)");
+                Check.Equal(crateId, p.ProbeThings.CarriedByPlayer,
+                    "held SupplyCrate transferred atomically to overworld before dungeon closed (#13416 R13416-2)");
+                bool hasOverworldPose = p.ProbeThings.Carrying.TryGetPose(crateId, out CarryPose owPose);
+                Check.That(p.ProbeThings.Carrying.Contains(crateId, inSeparate: false)
+                    && hasOverworldPose
+                    && owPose.Spot.Place == WorldThingsModule.PlaceName,
+                    $"carried SupplyCrate lives in overworld carrying registry with place '{WorldThingsModule.PlaceName}' (got '{owPose.Spot.Place}')");
+                Check.That(p.ProbeThings.Things.TryGet(crateId, out Usable _),
+                    "carried SupplyCrate transferred to overworld Things registry");
+                Check.That(p.ProbeThings.TryGetContainerInfo(crateId, out WorldThingsModule.WorldContainerInfo owInfo)
+                    && owInfo.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 3)
+                    && owInfo.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 2),
+                    "carried SupplyCrate contents (3 rations, 2 bandages) survived dungeon teleport intact");
+            });
+
+            // 5. Return to the dungeon entrance, lift an overworld crate into the dungeon, and verify craft.player.goto (TeleportToGround)!
+            const string gotoCrateId = "crate:dungeon-goto-r13416";
+            harness.Call(p =>
+            {
+                _ = p.ProbeThings.ReleaseCarried();
+                float ey = p.ProbeTerrain.GroundAt(entrancePos.X, entrancePos.Y);
+                Check.That(p.ProbePlayer.Teleport(entrancePos.X, ey, entrancePos.Y) is not null, "returned to dungeon entrance");
+            });
+            WaitForResidentFeet(harness);
+            harness.Call(p =>
+            {
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                double cx = feet.X;
+                double cz = feet.Z - 1.0d;
+                float cy = p.ProbeTerrain.GroundAt(cx, cz);
+                p.ProbeThings.SpawnLooseObject(
+                    gotoCrateId,
+                    WorldContainerKind.SupplyCrate,
+                    cx,
+                    cy,
+                    cz,
+                    initialItems:
+                    [
+                        new SavedWorldItem(ItemCatalog.Ration.Code, 3),
+                        new SavedWorldItem(ItemCatalog.Bandage.Code, 2),
+                    ]);
+                string lifted = p.ProbeThings.UseThing(gotoCrateId, Carryable.LiftVerb.Name);
+                Check.Equal(gotoCrateId, p.ProbeThings.CarriedByPlayer, $"lifted overworld SupplyCrate before second dungeon entry ({lifted})");
+                Check.That(p.ProbePlayer.ArrivalReady(gotoDestX, gotoDestZ), "goto target cell ground is resident");
+            });
+            EnterLiveDungeon(harness);
+
+            harness.Call(p =>
+            {
+                Check.Equal(1, p.ProbeLocations!.Crossings.Returns.Count, "second dungeon entry populated return stack");
+                Check.Equal(gotoCrateId, p.ProbeThings.CarriedByPlayer, "SupplyCrate carried back into dungeon before craft.player.goto");
+                CraftDebugModule debug = new(() => p.ProbePlayer, () => string.Empty, () => p.ProbeTerrain, null!);
+                string went = debug.GoTo(gotoRef);
+                Check.That(went.StartsWith("grid=", StringComparison.Ordinal),
+                    $"craft.player.goto succeeded out of dungeon ({went})");
+            });
+
+            for (int i = 0; i < 8; i++) harness.Update();
+
+            harness.Call(p =>
+            {
+                Vector3 feet = p.ProbePlayer.WorldFeetPosition;
+                float distToGoto = Vector2.Distance(new Vector2(feet.X, feet.Z), new Vector2((float)gotoDestX, (float)gotoDestZ));
+                Check.That(distToGoto < 1.5f,
+                    $"craft.player.goto landed at grid cell centre (dist={distToGoto:F2}m, feet={feet})");
+                Check.Equal(DungeonState.Outside, p.ProbeDungeons.State, "dungeon closed cleanly after craft.player.goto");
+                Check.That(p.ProbeLocations is { IsPlayerInApartPlace: false, Crossings.Returns.Count: 0 },
+                    "apart-place return stack is empty after craft.player.goto (#13416 R13416-2)");
+                Check.Equal(gotoCrateId, p.ProbeThings.CarriedByPlayer,
+                    "held SupplyCrate transferred atomically to overworld on craft.player.goto (#13416 R13416-2)");
+                Check.That(p.ProbeThings.Carrying.Contains(gotoCrateId, inSeparate: false)
+                    && p.ProbeThings.Things.TryGet(gotoCrateId, out Usable _)
+                    && p.ProbeThings.TryGetContainerInfo(gotoCrateId, out WorldThingsModule.WorldContainerInfo gotoInfo)
+                    && gotoInfo.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 3)
+                    && gotoInfo.Items.Any(i => i.Item == ItemCatalog.Bandage && i.Count == 2),
+                    "carried SupplyCrate and its contents survived craft.player.goto intact");
+            });
+        }
+        finally
+        {
+            Directory.Delete(saveDir, recursive: true);
+        }
+    }
+
     private static void AimAt(CraftSurviveProduct product, Vector3 localTarget)
     {
         Vector3 toTarget = Vector3.Normalize(localTarget - product.ProbePlayer.LocalGaze.Eyes);
