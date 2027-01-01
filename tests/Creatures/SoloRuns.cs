@@ -5,9 +5,11 @@ internal static class SoloRuns
 {
     /// <summary>
     /// Every hunting kind, with what its run always came to.
-    /// Updated for #13246 R13246-1 (post-DecideMinds waypoint resolution and Flank/Ring gating) and #13266
+    /// Updated for #13246 R13246-1 (post-DecideMinds waypoint resolution and Flank/Ring gating), #13266
     /// (living wildlife &amp; cave predators adopt RustyWorlds Courage; axe-beak and stalk-bill waver under heavy wounds
-    /// during the closing fight, while all 20 steadfast ruin/fixture/tender/fog kinds remain unchanged).
+    /// during the closing fight), and #13421 R13421-2 (PlayerController.Hear moved from legacy PlayerFootfalls to
+    /// RustyWorlds.Footwork.Footsteps stride-cycle footfalls, shifting the exact footstep-hearing wake tick for
+    /// mist-sump predators needle-mouth and fade-ribbon while all 33 other kinds remain unchanged).
     /// </summary>
     internal static readonly (string Kind, string Always)[] All =
     [
@@ -15,8 +17,8 @@ internal static class SoloRuns
         ("drift-runner", "A6C55958FA3FBC05"),
         ("gaunt", "8396C6434884974B"),
         ("root-adder", "2C99967F638E933B"),
-        ("needle-mouth", "CC9B83433FD8C3E5"),
-        ("fade-ribbon", "F22964BC21EDB259"),
+        ("needle-mouth", "FBB0CC63EC2FB395"),
+        ("fade-ribbon", "88BB1FE7B0EDADD6"),
         ("gulper", "1E536B8F0B20CC51"),
         ("mouldback", "EDD85053E18FC4E7"),
         ("drowner", "C7D27C0C20921EB2"),
