@@ -2,29 +2,40 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using CraftSurvive.Game.Modules.Sky;
+using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Weather;
 using RustyWorlds.Actors;
 using RustyWorlds.Days;
 using RustyWorlds.Developing;
 using RustyWorlds.Towns;
 using WorldsBuilding = RustyWorlds.Towns.Building;
+using WorldsTownPlan = RustyWorlds.Towns.TownPlan;
 using WorldsTowns = RustyWorlds.Towns.Towns;
 
 namespace CraftSurvive.Game.Modules.People;
 
 /// <summary>
-/// Per-resident analytical breakdown of usual day vs weather shelter produced by <see cref="PeopleSchedulePolicy"/>
-/// and arbitrated by <see cref="WanderingPeopleDays"/> through <see cref="RustyWorlds.Days.Reasons"/> (#13114).
+/// Per-resident analytical breakdown of usual day, weather shelter eligibility, and evening social eligibility
+/// produced by <see cref="PeopleSchedulePolicy"/> and arbitrated by <see cref="WanderingPeopleDays"/> through
+/// <see cref="RustyWorlds.Days.Reasons"/>, <see cref="WeatherShelter"/>, and <see cref="SocialVisits"/> (#13114, #13422).
 /// </summary>
 internal readonly record struct ScheduleEvaluationComponents(
     ScheduledActivity UsualDay,
     ScheduledActivity? WeatherShelter,
-    double BlockEndSeconds);
+    double BlockEndSeconds,
+    bool UsualBlockIndoors = false,
+    bool UsualBlockSheltersInWeather = false,
+    bool WeatherShelterNeeded = false,
+    bool WeatherShelterSevere = false,
+    bool IsEveningSocialBlock = false,
+    double EveningSocialChance = 0.0,
+    double SocialRoll = 1.0);
 
 /// <summary>
-/// Owns Rusty Worlds' shared People's Days (<see cref="RustyWorlds.Days.Reasons"/>, <see cref="SetOut"/>,
+/// Owns Rusty Worlds' shared living-world Days (<see cref="RustyWorlds.Days.Reasons"/>, <see cref="SetOut"/>,
+/// <see cref="DayOverrides"/>, <see cref="WeatherShelter"/>, <see cref="SocialVisits"/>, <see cref="OpeningHours"/>,
 /// <see cref="Stay"/>, <see cref="Being"/>, <see cref="InTown"/>) and town seating (<see cref="WorldsTowns"/>)
-/// for one settlement (#13114, <c>docs/people.md</c>).
+/// for one settlement (#13114, #13422).
 /// <para>
 /// Resolves priority order cleanly through one shared <see cref="Reasons"/> stack:
 /// <list type="number">
@@ -33,12 +44,14 @@ internal readonly record struct ScheduleEvaluationComponents(
 /// <item><c>something they have set out to do</c> (<see cref="SetOut.AsReason"/> — live errands &amp; quests)</item>
 /// <item><c>afraid</c> — sheltering indoors until fright passes (<see cref="Townsperson.AfraidUntil"/>)</item>
 /// <item><c>hurt</c> — recovering at home while below half health (<see cref="Townsperson.KeepsToTheHouse"/>)</item>
-/// <item><c>weather</c> (<c>IsUsual = true</c>) — continuous <see cref="EnvironmentChannels"/> staggered sheltering</item>
-/// <item><c>their day</c> (<c>IsUsual = true</c>) — deterministic Ultima-7 daily schedule blocks</item>
+/// <item><c>special day</c> (<see cref="DayOverrides.AsReason"/> — holidays, market days, and curfews)</item>
+/// <item><c>weather</c> (<see cref="RustyWorlds.Days.WeatherShelter.AsReason"/> — continuous weather sheltering with active-spell retention &amp; leave linger)</item>
+/// <item><c>evening social visit</c> (<see cref="RustyWorlds.Days.SocialVisits.AsReason"/> — off-duty tavern/inn gatherings with deterministic attendance, jitter, &amp; capacity sharing)</item>
+/// <item><c>their day</c> (<c>IsUsual = true</c>) — deterministic daily schedule blocks coordinated with <see cref="TownOpeningHours"/></item>
 /// </list>
 /// </para>
 /// </summary>
-internal sealed class WanderingPeopleDays : ITownSource, ITownRules
+internal sealed class WanderingPeopleDays : ITownSource, ITownRules, IWeatherShelterRules, ISocialVisitRules
 {
     internal static readonly GoodFor InnSeat = new("inn");
     internal static readonly GoodFor HomeSeat = new("home");
@@ -48,12 +61,19 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
     internal const string ReasonErrand = "something they have set out to do";
     internal const string ReasonAfraid = "afraid";
     internal const string ReasonHurt = "hurt";
+    internal const string ReasonSpecialDay = "special day";
     internal const string ReasonWeather = "weather";
+    internal const string ReasonSocialVisit = "evening social visit";
     internal const string ReasonUsualDay = "their day";
 
     private const int HomeBuildingCapacity = 64;
     private const double MinBlockRemainingSeconds = 1.0;
     private const string LandPlace = "land";
+
+    // Post-rain indoor linger and social visit stagger in world clock seconds (1 in-game minute = 5/6 real seconds).
+    internal const double WeatherLeaveLingerSeconds = 3.0 * TownOpeningHours.SecondsPerMinute;
+    internal const double SocialArrivalJitterSeconds = 10.0 * TownOpeningHours.SecondsPerMinute;
+    internal const double SocialDepartureJitterSeconds = 10.0 * TownOpeningHours.SecondsPerMinute;
 
     private readonly ulong worldSeed;
     private readonly string townKey;
@@ -65,9 +85,13 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
     private readonly Dictionary<int, TownAnchor> buildingAnchors = [];
     private readonly Dictionary<int, GoodFor> buildingSeats = [];
     private readonly Dictionary<string, int> doorIdToBuilding = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TownAnchor> anchorById = new(StringComparer.Ordinal);
 
     private readonly WorldsTowns worldsTowns;
     private readonly SetOut setOut;
+    private readonly DayOverrides dayOverrides;
+    private readonly WeatherShelter weatherShelter;
+    private readonly SocialVisits socialVisits;
     private readonly Reasons reasons;
 
     private readonly Dictionary<ActorId, PersonRecord> recordByActor = [];
@@ -85,7 +109,8 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         ulong worldSeed,
         TownAnchorSet anchors,
         PeopleCatalog catalog,
-        Ledger? ledger = null)
+        Ledger? ledger = null,
+        DayOverrides? overrides = null)
     {
         ArgumentNullException.ThrowIfNull(anchors);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -100,6 +125,26 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
 
         worldsTowns = new WorldsTowns(this, this);
         setOut = new SetOut(OnSetOutOver);
+        dayOverrides = overrides ?? new DayOverrides { Name = ReasonSpecialDay };
+
+        weatherShelter = new WeatherShelter(this, ReadWeather)
+        {
+            Threshold = PeopleWeatherShelterClock.LightRainThreshold,
+            MaxEnterJitter = 0, // per-channel continuous onset delay is enforced in NeedsShelter
+            MaxLeaveJitter = WeatherLeaveLingerSeconds,
+            DayLength = WorldClock.DaySeconds,
+            UntilCleared = "the weather clears",
+            IsUsual = true,
+        };
+
+        socialVisits = new SocialVisits(TownOpeningHours.EveningSocialWindow, this)
+        {
+            Overrides = dayOverrides,
+            HubId = TownOpeningHours.InnService,
+            MaxArrivalJitter = SocialArrivalJitterSeconds,
+            MaxDepartureJitter = SocialDepartureJitterSeconds,
+            IsUsual = true,
+        };
 
         List<Reason> lines = [];
         if (ledger is not null)
@@ -111,7 +156,9 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         lines.Add(setOut.AsReason(ReasonErrand));
         lines.Add(new Reason(ReasonAfraid, AskAfraid));
         lines.Add(new Reason(ReasonHurt, AskHurt));
-        lines.Add(new Reason(ReasonWeather, AskWeather) { IsUsual = true });
+        lines.Add(dayOverrides.AsReason(ReasonSpecialDay, WorldClock.DaySeconds, isUsual: true));
+        lines.Add(weatherShelter.AsReason(ReasonWeather));
+        lines.Add(socialVisits.AsReason(ReasonSocialVisit));
         lines.Add(new Reason(ReasonUsualDay, AskUsualDay) { IsUsual = true });
 
         reasons = new Reasons(worldsTowns, lines);
@@ -119,15 +166,45 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
 
     internal WorldsTowns Towns => worldsTowns;
     internal SetOut SetOut => setOut;
+    internal DayOverrides Overrides => dayOverrides;
+    internal WeatherShelter WeatherShelter => weatherShelter;
+    internal SocialVisits SocialVisits => socialVisits;
     internal Reasons Reasons => reasons;
     internal double? NextErrandAt => setOut.NextAt;
 
     /// <summary>Raised when one or more <see cref="SetOut"/> errands complete or expire.</summary>
     internal event Action<IReadOnlyList<SetOutOver>>? ErrandsEnded;
 
+    /// <summary>Returns whether <paramref name="service"/> is open at <paramref name="atSeconds"/> under <see cref="TownOpeningHours"/> and <see cref="Overrides"/> (#13422).</summary>
+    internal bool IsServiceOpen(string service, double atSeconds, out string? whyClosed)
+    {
+        bool open = TownOpeningHours.IsServiceOpen(service, atSeconds, dayOverrides, out OpeningHours effective, out string? overrideWhy);
+        if (open)
+        {
+            whyClosed = null;
+            return true;
+        }
+
+        whyClosed = !string.IsNullOrWhiteSpace(overrideWhy)
+            ? overrideWhy
+            : effective.IsAlwaysClosed
+                ? TownOpeningHours.ClosedAllDayMessage
+                : $"Closed — opens at {OpeningHours.FormatTime(effective.Opens, effective.DayLength)}.";
+        return false;
+    }
+
+    /// <summary>Returns the closure message for <paramref name="service"/> at <paramref name="atSeconds"/>, or null if open (#13422).</summary>
+    internal string? DescribeServiceClosed(string service, double atSeconds) =>
+        TownOpeningHours.DescribeClosed(service, atSeconds, dayOverrides);
+
+    /// <summary>Earliest pending weather-shelter leave/enter transition strictly after <paramref name="atSeconds"/> across <paramref name="people"/> (#13422).</summary>
+    internal double? NextShelterChangeAt(IReadOnlyList<ActorId> people, double atSeconds) =>
+        weatherShelter.NextChange(people, atSeconds);
+
     /// <summary>
-    /// Evaluates every resident in an analytical town through shared <see cref="RustyWorlds.Days.Reasons"/>
-    /// and <see cref="RustyWorlds.Towns.Towns"/> (enforcing per-inn capacity natively via <see cref="Town.Share"/>, #13114).
+    /// Evaluates every resident in an analytical town through shared <see cref="RustyWorlds.Days.Reasons"/>,
+    /// <see cref="RustyWorlds.Days.WeatherShelter"/>, <see cref="RustyWorlds.Days.SocialVisits"/>,
+    /// and <see cref="RustyWorlds.Towns.Towns"/> (enforcing per-inn capacity natively via <see cref="Town.Share"/>, #13114, #13422).
     /// </summary>
     internal static ScheduledActivity[] EvaluateAnalyticalTown(
         TownRoster roster,
@@ -135,9 +212,10 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         PeopleCatalog catalog,
         WorldTime time,
         EnvironmentChannels weather,
-        PeopleShelterElapsed shelterElapsed)
+        PeopleShelterElapsed shelterElapsed,
+        DayOverrides? overrides = null)
     {
-        WanderingPeopleDays days = new(roster.WorldSeed, anchors, catalog, ledger: null);
+        WanderingPeopleDays days = new(roster.WorldSeed, anchors, catalog, ledger: null, overrides: overrides);
         return days.EvaluateRecords(roster.People, time, weather, shelterElapsed);
     }
 
@@ -183,7 +261,7 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
 
     /// <summary>
     /// Evaluates every live resident in the active town through shared <see cref="Reasons.Begin"/>,
-    /// <see cref="SetOut"/>, and <see cref="WorldsTowns"/> seating (#13114).
+    /// <see cref="SetOut"/>, <see cref="WeatherShelter"/>, <see cref="SocialVisits"/>, and <see cref="WorldsTowns"/> seating (#13114, #13422).
     /// </summary>
     internal ScheduledActivity[] EvaluateLiveTown(
         IReadOnlyList<Townsperson> people,
@@ -231,6 +309,68 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
     /// <summary>Looks up a resident's current <see cref="Being"/> from <see cref="Reasons.Now"/> without mutating state.</summary>
     internal Being? Now(ActorId who, double atSeconds) =>
         settledOnce ? reasons.Now(who, atSeconds) : null;
+
+    /// <summary>Captures active <see cref="WeatherShelterState"/> and <see cref="SetOut"/> errands for <see cref="World.SaveManifest.TownRoutines"/> (#13422).</summary>
+    internal TownRoutinesSnapshot ReadSnapshot(double? lastBadWeatherEndedSeconds)
+    {
+        WeatherShelterState shelterState = weatherShelter.Read();
+        IReadOnlyList<SetOutEntry> active = setOut.Read();
+        List<SavedErrandEntry> savedErrands = new(active.Count);
+        for (int i = 0; i < active.Count; i++)
+        {
+            SetOutEntry entry = active[i];
+            if (entry.Stay.Until.At is not double until || !double.IsFinite(until) || until <= entry.Since)
+                continue;
+            if (!errandTargets.TryGetValue((entry.Who, entry.What), out var target))
+                continue;
+            savedErrands.Add(new SavedErrandEntry(
+                entry.Who,
+                entry.What,
+                entry.Since,
+                entry.Stay.Does,
+                until,
+                target.Anchor.Id,
+                target.Indoors,
+                target.ReasonTag));
+        }
+
+        if (shelterState.SpellSince is null
+            && shelterState.Sheltering.Count == 0
+            && lastBadWeatherEndedSeconds is null
+            && savedErrands.Count == 0)
+        {
+            return TownRoutinesSnapshot.Empty;
+        }
+
+        return new TownRoutinesSnapshot(townKey, shelterState, lastBadWeatherEndedSeconds, savedErrands);
+    }
+
+    /// <summary>Restores saved <see cref="WeatherShelterState"/> and active <see cref="SetOut"/> errands for this settlement (#13422).</summary>
+    internal void RestoreSnapshot(TownRoutinesSnapshot snapshot, double nowSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!string.Equals(snapshot.TownKey, townKey, StringComparison.Ordinal))
+            return;
+
+        currentAtSeconds = nowSeconds;
+        weatherShelter.Restore(snapshot.WeatherShelter);
+
+        errandTargets.Clear();
+        List<SetOutEntry> restoredEntries = new(snapshot.Errands.Count);
+        for (int i = 0; i < snapshot.Errands.Count; i++)
+        {
+            SavedErrandEntry saved = snapshot.Errands[i];
+            if (saved.UntilSeconds <= nowSeconds) continue;
+            TownAnchor destination = anchorById.TryGetValue(saved.DestinationAnchorId, out TownAnchor? found)
+                ? found
+                : anchors.FallbackArrival;
+            Stay stay = BuildStayForAnchor(saved.Activity, Ends.On(saved.UntilSeconds), destination, saved.Indoors, allowInnOverflowToHome: false);
+            errandTargets[(saved.Who, saved.What)] = (destination, saved.Indoors, saved.ReasonTag);
+            restoredEntries.Add(new SetOutEntry(saved.Who, saved.What, saved.SinceSeconds, stay));
+        }
+
+        setOut.Restore(restoredEntries);
+    }
 
     /// <summary>Starts a live <see cref="SetOut"/> errand for <paramref name="who"/> and settles their town seat (#13114).</summary>
     internal void BeginErrand(
@@ -339,11 +479,13 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         return inspected.ToString();
     }
 
-    /// <summary>Multi-line summary of the active town's <see cref="Reasons"/> distribution, active errands, and inn seating.</summary>
+    /// <summary>Multi-line summary of the active town's <see cref="Reasons"/> distribution, opening hours, weather shelter, social visits, errands, and inn seating (#13114, #13422).</summary>
     internal string Summary(IReadOnlyList<Townsperson> people, double atSeconds)
     {
         Dictionary<string, int> byReason = new(StringComparer.Ordinal);
         int innSeated = 0;
+        int sheltering = 0;
+        int visiting = 0;
         int innCapacity = anchors.ByKind(TownAnchorKind.InnDoor).Count * catalog.Schedules.InnCapacity;
         int activeErrands = setOut.Read().Count;
 
@@ -355,11 +497,20 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
             byReason[key] = byReason.TryGetValue(key, out int prev) ? prev + 1 : 1;
             if (being?.Seat is Seat seat && seat.For == InnSeat)
                 innSeated++;
+            if (string.Equals(key, ReasonWeather, StringComparison.Ordinal))
+                sheltering++;
+            if (string.Equals(key, ReasonSocialVisit, StringComparison.Ordinal))
+                visiting++;
         }
+
+        bool shopsOpen = IsServiceOpen(TownOpeningHours.ProvisionerService, atSeconds, out _);
+        bool innOpen = IsServiceOpen(TownOpeningHours.InnService, atSeconds, out _);
 
         StringBuilder sb = new();
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
             $"Town: {townKey} ({people.Count} residents) · Clock: {FormatWorldClockTime(atSeconds)}"));
+        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+            $"OpeningHours: shops={(shopsOpen ? "open" : "closed")}, inn={(innOpen ? "open" : "closed")} · WeatherShelter={sheltering} · SocialVisits={visiting}"));
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
             $"Inn seats: {innSeated}/{innCapacity} · Active errands (SetOut): {activeErrands}"));
         string breakdown = byReason.Count == 0
@@ -401,9 +552,9 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
     public IReadOnlyList<WorldsBuilding> Buildings(string town) =>
         string.Equals(town, townKey, StringComparison.Ordinal) ? buildings : [];
 
-    public TownPlan Plan(string town) => TownPlan.Empty;
+    public WorldsTownPlan Plan(string town) => WorldsTownPlan.Empty;
 
-    public Site SiteOf(string town, BuildingChange change, TownPlan plan) => null!;
+    public Site SiteOf(string town, BuildingChange change, WorldsTownPlan plan) => null!;
 
     public IReadOnlyList<TownSpot> Spots(string town, int building)
     {
@@ -420,6 +571,78 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
     public void ReliedOn(ActorId who, Town town, TownChange change) { }
     public void Shared(Town town) { }
     public void Moved(ActorId who, Town town, Seat? was, Seat? now) { }
+
+    // --- IWeatherShelterRules (owned by RustyWorlds.Days.WeatherShelter, #13422) ---
+
+    public bool NeedsShelter(ActorId who, double at) =>
+        componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp) && comp.WeatherShelterNeeded;
+
+    public bool RemainsSheltered(ActorId who, double at) =>
+        componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp)
+        && !comp.UsualBlockIndoors
+        && comp.UsualBlockSheltersInWeather;
+
+    public InTown? ShelterFor(ActorId who, double at)
+    {
+        if (!recordByActor.TryGetValue(who, out PersonRecord? person))
+            return null;
+
+        componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp);
+        TownAnchor door = comp.WeatherShelter?.DoorAnchor
+            ?? PeopleSchedulePolicy.ShelteredFor(
+                worldSeed, person, anchors, catalog,
+                comp.WeatherShelterSevere ? "severe" : "rain",
+                comp.UsualDay.JitterMinutes,
+                comp.UsualDay.ShelterDelayMinutes,
+                comp.SocialRoll).DoorAnchor;
+        return BuildInTownChoices(door, allowInnOverflowToHome: true, person);
+    }
+
+    public string Does(ActorId who, double at) => "shelter";
+
+    private WeatherReading ReadWeather(double at)
+    {
+        double severity = PeopleWeatherShelterClock.ShelterSeverity(currentWeather);
+        return severity >= PeopleWeatherShelterClock.LightRainThreshold
+            ? new WeatherReading(severity, Since: currentElapsed.SpellSinceSeconds, Until: null, LastEnded: null)
+            : new WeatherReading(0d, Since: null, Until: null, LastEnded: currentElapsed.LastBadWeatherEndedSeconds);
+    }
+
+    // --- ISocialVisitRules (owned by RustyWorlds.Days.SocialVisits, #13422) ---
+
+    public bool MayVisit(ActorId who, double at)
+    {
+        if (anchors.ByKind(TownAnchorKind.InnDoor).Count == 0)
+            return false;
+        if (!componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp) || !comp.IsEveningSocialBlock || comp.EveningSocialChance <= 0d)
+            return false;
+        if (!recordByActor.TryGetValue(who, out PersonRecord? person))
+            return false;
+
+        // Verify the resident is off-duty using RustyWorlds' shared OpeningHours + DayOverrides check (#13422).
+        PeopleScheduleProfile profile = catalog.Schedules.Profiles[person.ScheduleId];
+        OpeningHours workHours = PeopleSchedulePolicy.WorkHoursFor(profile, comp.UsualDay.JitterMinutes);
+        return SocialVisits.IsOffDuty(workHours, at, dayOverrides, person.Work?.Service);
+    }
+
+    public InTown? HubFor(ActorId who, double at)
+    {
+        if (!recordByActor.TryGetValue(who, out PersonRecord? person))
+            return null;
+        IReadOnlyList<TownAnchor> inns = anchors.ByKind(TownAnchorKind.InnDoor);
+        if (inns.Count == 0)
+            return null;
+
+        long sessionDay = OpeningHours.DayOf(at, WorldClock.DaySeconds);
+        ulong pickSeed = TownPopulation.Hash($"social-inn|{worldSeed}|{person.Id.Value}|{sessionDay}");
+        TownAnchor preferredInn = inns[(int)(pickSeed % (ulong)inns.Count)];
+        return BuildInTownChoices(preferredInn, allowInnOverflowToHome: true, person);
+    }
+
+    public double ChanceOf(ActorId who, long sessionDay) =>
+        componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp) ? comp.EveningSocialChance : 0d;
+
+    string ISocialVisitRules.Does(ActorId who, double at) => "evening-social";
 
     // --- Reason callbacks (asked by RustyWorlds.Days.Reasons in priority order) ---
 
@@ -438,14 +661,6 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         return BuildStayForAnchor("recover", Ends.When("healed enough"), home, indoors: true, allowInnOverflowToHome: false, person: live.Person);
     }
 
-    private Stay? AskWeather(ActorId who, double at)
-    {
-        if (!componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp) || comp.WeatherShelter is not ScheduledActivity shelter)
-            return null;
-        recordByActor.TryGetValue(who, out PersonRecord? person);
-        return BuildStayForAnchor(shelter.Activity, Ends.When("the weather clears"), shelter.DoorAnchor, indoors: true, allowInnOverflowToHome: true, person: person);
-    }
-
     private Stay? AskUsualDay(ActorId who, double at)
     {
         if (!componentsByActor.TryGetValue(who, out ScheduleEvaluationComponents comp))
@@ -453,6 +668,32 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         recordByActor.TryGetValue(who, out PersonRecord? person);
         ScheduledActivity usual = comp.UsualDay;
         double safeUntil = Math.Max(comp.BlockEndSeconds, at + MinBlockRemainingSeconds);
+
+        // Coordinate shopkeeper / service keeper work blocks with active DayOverrides on service OpeningHours (#13422).
+        if (person?.Work?.Service is string service)
+        {
+            long day = OpeningHours.DayOf(at, WorldClock.DaySeconds);
+            if (dayOverrides.HoursFor(service, at, day) is HoursOverride over)
+            {
+                bool openByOverride = over.Hours.IsOpen(at);
+                if (!openByOverride && string.Equals(usual.Activity, "work", StringComparison.Ordinal))
+                {
+                    // Service closed by holiday/curfew override: keeper takes the time off instead of manning the counter.
+                    TownAnchor offDutyAnchor = anchors.HomeDoorFor(person.Home);
+                    return BuildStayForAnchor("off-duty", Ends.On(safeUntil), offDutyAnchor, indoors: false, allowInnOverflowToHome: false, person: person);
+                }
+
+                if (openByOverride
+                    && !string.Equals(usual.Activity, "work", StringComparison.Ordinal)
+                    && !string.Equals(usual.Activity, "sleep", StringComparison.Ordinal)
+                    && anchors.WorkAnchorFor(person.Work, person.Id.Value) is TownAnchor workAnchor)
+                {
+                    // Service kept open by extended-hours override: keeper stays on duty at their post.
+                    return BuildStayForAnchor("work", Ends.On(safeUntil), workAnchor, indoors: false, allowInnOverflowToHome: false, person: person);
+                }
+            }
+        }
+
         bool indoors = usual.Presence == PersonPresenceMode.IndoorsOffStage;
         TownAnchor target = indoors ? usual.DoorAnchor : usual.Anchor;
         return BuildStayForAnchor(usual.Activity, Ends.On(safeUntil), target, indoors, allowInnOverflowToHome: target.Kind == TownAnchorKind.InnDoor, person: person);
@@ -468,6 +709,36 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         ErrandsEnded?.Invoke(over);
     }
 
+    private InTown? BuildInTownChoices(TownAnchor anchor, bool allowInnOverflowToHome, PersonRecord? person)
+    {
+        List<Choice> choices = [];
+        if (anchor.Kind == TownAnchorKind.InnDoor && doorIdToBuilding.TryGetValue(anchor.Id, out int innBldg))
+        {
+            choices.Add(new Choice(InnSeat, In: innBldg));
+            if (allowInnOverflowToHome)
+            {
+                // If their preferred inn is full, try another inn in town before overflowing home (#13114).
+                choices.Add(new Choice(InnSeat));
+                if (person is not null)
+                {
+                    TownAnchor home = anchors.HomeDoorFor(person.Home);
+                    if (doorIdToBuilding.TryGetValue(home.Id, out int homeBldg))
+                        choices.Add(new Choice(HomeSeat, In: homeBldg));
+                }
+            }
+        }
+        else if (doorIdToBuilding.TryGetValue(anchor.Id, out int doorBldg))
+        {
+            choices.Add(new Choice(buildingSeats[doorBldg], In: doorBldg));
+        }
+        else if (person is not null && doorIdToBuilding.TryGetValue(anchors.HomeDoorFor(person.Home).Id, out int fallbackHome))
+        {
+            choices.Add(new Choice(HomeSeat, In: fallbackHome));
+        }
+
+        return choices.Count > 0 ? new InTown(townKey, choices) : null;
+    }
+
     private Stay BuildStayForAnchor(
         string activity,
         Ends until,
@@ -476,36 +747,8 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
         bool allowInnOverflowToHome,
         PersonRecord? person = null)
     {
-        if (indoors)
-        {
-            List<Choice> choices = [];
-            if (anchor.Kind == TownAnchorKind.InnDoor && doorIdToBuilding.TryGetValue(anchor.Id, out int innBldg))
-            {
-                choices.Add(new Choice(InnSeat, In: innBldg));
-                if (allowInnOverflowToHome)
-                {
-                    // If their preferred inn is full, try another inn in town before overflowing home (#13114).
-                    choices.Add(new Choice(InnSeat));
-                    if (person is not null)
-                    {
-                        TownAnchor home = anchors.HomeDoorFor(person.Home);
-                        if (doorIdToBuilding.TryGetValue(home.Id, out int homeBldg))
-                            choices.Add(new Choice(HomeSeat, In: homeBldg));
-                    }
-                }
-            }
-            else if (doorIdToBuilding.TryGetValue(anchor.Id, out int doorBldg))
-            {
-                choices.Add(new Choice(buildingSeats[doorBldg], In: doorBldg));
-            }
-            else if (person is not null && doorIdToBuilding.TryGetValue(anchors.HomeDoorFor(person.Home).Id, out int fallbackHome))
-            {
-                choices.Add(new Choice(HomeSeat, In: fallbackHome));
-            }
-
-            if (choices.Count > 0)
-                return new Stay(activity, until) { InTown = new InTown(townKey, choices) };
-        }
+        if (indoors && BuildInTownChoices(anchor, allowInnOverflowToHome, person) is InTown inTown)
+            return new Stay(activity, until) { InTown = inTown };
 
         return new Stay(activity, until)
         {
@@ -589,13 +832,98 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
             };
         }
 
-        // 5. Weather sheltering (inn capacity enforced by Towns!).
-        if (string.Equals(being.Reason, ReasonWeather, StringComparison.Ordinal) && comp.WeatherShelter is ScheduledActivity weatherShelter)
+        // 5. Special day override (holiday, festival, market day, or curfew via DayOverrides, #13422).
+        if (string.Equals(being.Reason, ReasonSpecialDay, StringComparison.Ordinal))
         {
-            return ApplySeatChoice(weatherShelter, being, homeDoor);
+            if (being.Stay.InTown is not null)
+            {
+                ScheduledActivity specialIndoors = comp.UsualDay with
+                {
+                    Presence = PersonPresenceMode.IndoorsOffStage,
+                    Activity = being.Stay.Does,
+                    Reason = "special-day",
+                    Anchor = homeDoor,
+                    DoorAnchor = homeDoor,
+                };
+                return ApplySeatChoice(specialIndoors, being, homeDoor);
+            }
+
+            TownAnchor outdoorTarget = being.Stay.Where?.Why is string anchorId && anchorById.TryGetValue(anchorId, out TownAnchor? resolved)
+                ? resolved
+                : homeDoor;
+            return comp.UsualDay with
+            {
+                Presence = PersonPresenceMode.Outdoors,
+                Activity = being.Stay.Does,
+                Reason = "special-day",
+                Anchor = outdoorTarget,
+                DoorAnchor = homeDoor,
+            };
         }
 
-        // 6. Usual day (evening/midday inn capacity enforced by Towns!).
+        // 6. Weather sheltering (owned by RustyWorlds.Days.WeatherShelter, including active-spell retention & post-rain linger, #13422).
+        if (string.Equals(being.Reason, ReasonWeather, StringComparison.Ordinal))
+        {
+            ScheduledActivity shelter = comp.WeatherShelter
+                ?? PeopleSchedulePolicy.ShelteredFor(
+                    worldSeed,
+                    person,
+                    anchors,
+                    catalog,
+                    comp.WeatherShelterSevere ? "severe" : "rain",
+                    comp.UsualDay.JitterMinutes,
+                    comp.UsualDay.ShelterDelayMinutes,
+                    comp.SocialRoll);
+            return ApplySeatChoice(shelter, being, homeDoor);
+        }
+
+        // 7. Evening social visit (owned by RustyWorlds.Days.SocialVisits, inn capacity enforced by Towns, #13422).
+        if (string.Equals(being.Reason, ReasonSocialVisit, StringComparison.Ordinal))
+        {
+            ScheduledActivity social = comp.UsualDay with
+            {
+                Presence = PersonPresenceMode.IndoorsOffStage,
+                Activity = being.Stay.Does,
+                Reason = "evening-inn",
+                Anchor = homeDoor,
+                DoorAnchor = homeDoor,
+            };
+            return ApplySeatChoice(social, being, homeDoor);
+        }
+
+        // 8. Usual day (honoring DayOverrides on shop/service OpeningHours, #13422).
+        if (being.Stay.InTown is null && being.Stay.Where?.Why is string whereAnchorId)
+        {
+            if (string.Equals(being.Stay.Does, "off-duty", StringComparison.Ordinal))
+            {
+                TownAnchor target = anchorById.TryGetValue(whereAnchorId, out TownAnchor? a) ? a : homeDoor;
+                return comp.UsualDay with
+                {
+                    Presence = PersonPresenceMode.Outdoors,
+                    Activity = "off-duty",
+                    Reason = "shop-closed-override",
+                    Anchor = target,
+                    DoorAnchor = homeDoor,
+                };
+            }
+
+            if (string.Equals(being.Stay.Does, "work", StringComparison.Ordinal)
+                && !string.Equals(comp.UsualDay.Activity, "work", StringComparison.Ordinal))
+            {
+                TownAnchor target = anchorById.TryGetValue(whereAnchorId, out TownAnchor? a)
+                    ? a
+                    : anchors.WorkAnchorFor(person.Work, person.Id.Value) ?? homeDoor;
+                return comp.UsualDay with
+                {
+                    Presence = PersonPresenceMode.Outdoors,
+                    Activity = "work",
+                    Reason = "extended-hours",
+                    Anchor = target,
+                    DoorAnchor = homeDoor,
+                };
+            }
+        }
+
         return ApplySeatChoice(comp.UsualDay, being, homeDoor);
     }
 
@@ -643,6 +971,10 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules
 
     private void BuildTownBuildings()
     {
+        foreach (TownAnchor anchor in anchors.All)
+            anchorById.TryAdd(anchor.Id, anchor);
+        anchorById.TryAdd(anchors.FallbackArrival.Id, anchors.FallbackArrival);
+
         int nextNumber = 1;
         int innCapacity = Math.Max(0, catalog.Schedules.InnCapacity);
 

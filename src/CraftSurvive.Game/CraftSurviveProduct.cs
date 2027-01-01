@@ -846,6 +846,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (worldLocations is not null) ok &= worldLocations.SaveIfUnsaved();
         ok &= conditions.SaveNow();
         ok &= actors.Save();
+        ok &= SaveTownRoutinesIfUnsaved();
         if (combat.Armory.IsDirty) ok &= combat.SaveArmoryNow();
         ok &= combat.SaveFightingNow();
         if (sledWithParty) sled.Save();
@@ -2699,6 +2700,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         worldLocations?.Restart();
+        RestartTownRoutines();
         encounter.Set(Modules.Travel.TravelEncounter.None);
         ResetExpeditionRoads(clearSave: true);
         StartExpeditionRoads();

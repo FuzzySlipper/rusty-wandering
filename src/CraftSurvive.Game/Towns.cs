@@ -159,6 +159,7 @@ public sealed partial class CraftSurviveProduct
         town.ConditionsNow = TownConditionsNow;
         town.KeeperName = (site, service) => (ResolveAttendingServiceKeeper(site, service) ?? ResolveServiceKeeper(site, service))?.FullName;
         town.IsServiceAttended = IsServiceKeeperAtCounter;
+        town.ServiceClosedReason = ServiceClosedReason;
         town.HasPortrait = true;
         creatures.Sanctuary = (x, z) => townSites.Any(site =>
             ((site.Frame.X - x) * (site.Frame.X - x)) + ((site.Frame.Z - z) * (site.Frame.Z - z)) < SanctuaryMetres * SanctuaryMetres);
@@ -349,7 +350,7 @@ public sealed partial class CraftSurviveProduct
             {
                 string tradeService = request.Service;
                 town.Back();
-                if (packScreen.OpenShop(tradeSite, tradeService, () => IsServiceKeeperAtCounter(tradeSite, tradeService)) is null)
+                if (packScreen.OpenShop(tradeSite, tradeService, () => IsServiceKeeperAtCounter(tradeSite, tradeService), () => ServiceClosedReason(tradeSite, tradeService)) is null)
                 {
                     RequestScreenOpen("pack");
                     return new(true, "");
@@ -602,10 +603,11 @@ public sealed partial class CraftSurviveProduct
             (double kx, double ky, double kz) = place.Keeper ?? place.Entrance;
             double distance = Math.Sqrt(Math.Pow(kx - eye.X, 2) + Math.Pow(ky - eye.Y, 2) + Math.Pow(kz - eye.Z, 2));
             bool attending = place.Keeper is null || IsServiceKeeperAtCounter(site, place.Service);
+            bool open = ServiceClosedReason(site, place.Service) is null;
             string keeperName = (ResolveAttendingServiceKeeper(site, place.Service) ?? ResolveServiceKeeper(site, place.Service))?.FullName
                 ?? townContent.Services[place.Service].Role;
             return string.Create(CultureInfo.InvariantCulture,
-                $"{place.Service} '{place.Name}' keeper={keeperName}@{kx:F1},{ky:F1},{kz:F1} attending={attending} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
+                $"{place.Service} '{place.Name}' keeper={keeperName}@{kx:F1},{ky:F1},{kz:F1} open={open} attending={attending} door={place.Entrance.X:F1},{place.Entrance.Y:F1},{place.Entrance.Z:F1} eyeDistance={distance:F1}");
         }));
     }
 
@@ -687,7 +689,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (TradeSiteNow() is not TownSite site) return "no town stands near";
         if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
-        TradeOutcome result = trade.Buy(site, service, item, (int)Math.Clamp(count, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service));
+        TradeOutcome result = trade.Buy(site, service, item, (int)Math.Clamp(count, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service), closedReason: () => ServiceClosedReason(site, service));
         return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
     }
 
@@ -695,7 +697,7 @@ public sealed partial class CraftSurviveProduct
     {
         if (TradeSiteNow() is not TownSite site) return "no town stands near";
         if (!ItemCatalog.TryFind(itemId, out CatalogItem item)) return $"unknown item '{itemId}'";
-        TradeOutcome result = trade.Sell(site, service, item, (int)Math.Clamp(count, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service));
+        TradeOutcome result = trade.Sell(site, service, item, (int)Math.Clamp(count, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service), closedReason: () => ServiceClosedReason(site, service));
         return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
     }
 
@@ -704,7 +706,7 @@ public sealed partial class CraftSurviveProduct
         if (TradeSiteNow() is not TownSite site) return "no town stands near";
         if (!ItemCatalog.TryFind(buyId, out CatalogItem buyItem)) return $"unknown item '{buyId}'";
         if (!ItemCatalog.TryFind(offerId, out CatalogItem offerItem)) return $"unknown item '{offerId}'";
-        TradeOutcome result = trade.Swap(site, service, buyItem, (int)Math.Clamp(buyCount, 1L, 99L), offerItem, (int)Math.Clamp(offerCount, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service));
+        TradeOutcome result = trade.Swap(site, service, buyItem, (int)Math.Clamp(buyCount, 1L, 99L), offerItem, (int)Math.Clamp(offerCount, 1L, 99L), keeperAtCounter: () => IsServiceKeeperAtCounter(site, service), closedReason: () => ServiceClosedReason(site, service));
         return $"{(result.Succeeded ? "ok" : "refused")}: {result.Message} | purse={trade.PurseText}";
     }
 

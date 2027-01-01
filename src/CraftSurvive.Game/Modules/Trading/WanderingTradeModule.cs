@@ -451,7 +451,8 @@ internal sealed class WanderingTradeModule :
         int targetPackSlot = -1,
         Func<bool>? keeperAtCounter = null,
         string? preferredFollowedName = null,
-        FollowedSelection? followedSelection = null)
+        FollowedSelection? followedSelection = null,
+        Func<string?>? closedReason = null)
     {
         EnsureStarted();
         if (!TradeCatalog.IsShopService(service))
@@ -463,7 +464,7 @@ internal sealed class WanderingTradeModule :
         SettleFlows(clockHours());
 
         if (keeperAtCounter is not null && !keeperAtCounter())
-            return new TradeOutcome(false, "Nobody is at the counter just now.");
+            return new TradeOutcome(false, UnattendedMessage(closedReason));
 
         FollowedSelection effective = FollowedSelection.Resolve(followedSelection, preferredFollowedName);
         List<Goes> goodsMoves = [];
@@ -556,7 +557,7 @@ internal sealed class WanderingTradeModule :
         Deal deal = new([.. goodsMoves, .. coinMoves])
         {
             Cause = new Cause("bought", playerActor, shop.PlaceName),
-            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
+            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : UnattendedMessage(closedReason),
         };
 
         if (contents.Do(deal, out Refused? refused) is null)
@@ -583,7 +584,8 @@ internal sealed class WanderingTradeModule :
         int count,
         int sourcePackSlot = -1,
         Func<bool>? keeperAtCounter = null,
-        FollowedSelection? followedSelection = null)
+        FollowedSelection? followedSelection = null,
+        Func<string?>? closedReason = null)
     {
         EnsureStarted();
         if (!TradeCatalog.IsShopService(service))
@@ -595,7 +597,7 @@ internal sealed class WanderingTradeModule :
         SettleFlows(clockHours());
 
         if (keeperAtCounter is not null && !keeperAtCounter())
-            return new TradeOutcome(false, "Nobody is at the counter just now.");
+            return new TradeOutcome(false, UnattendedMessage(closedReason));
 
         FollowedSelection effective = followedSelection ?? FollowedSelection.Any;
 
@@ -647,7 +649,7 @@ internal sealed class WanderingTradeModule :
         Deal deal = new([.. goodsMoves, .. coinMoves])
         {
             Cause = new Cause("sold", playerActor, shop.PlaceName),
-            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
+            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : UnattendedMessage(closedReason),
         };
 
         if (contents.Do(deal, out Refused? refused) is null)
@@ -676,7 +678,8 @@ internal sealed class WanderingTradeModule :
         CatalogItem offerItem,
         int offerCount,
         int offerPackSlot = -1,
-        Func<bool>? keeperAtCounter = null)
+        Func<bool>? keeperAtCounter = null,
+        Func<string?>? closedReason = null)
     {
         EnsureStarted();
         if (!TradeCatalog.IsShopService(service))
@@ -688,7 +691,7 @@ internal sealed class WanderingTradeModule :
         SettleFlows(clockHours());
 
         if (keeperAtCounter is not null && !keeperAtCounter())
-            return new TradeOutcome(false, "Nobody is at the counter just now.");
+            return new TradeOutcome(false, UnattendedMessage(closedReason));
 
         if (ShelfItemCount(shop, buyItem) < buyCount)
             return new TradeOutcome(false, $"The counter doesn't have {buyCount} {buyItem.Name.ToLowerInvariant()}.");
@@ -757,7 +760,7 @@ internal sealed class WanderingTradeModule :
         Deal deal = new([.. parts])
         {
             Cause = new Cause("swapped", playerActor, shop.PlaceName),
-            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : "Nobody is at the counter just now.",
+            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : UnattendedMessage(closedReason),
         };
 
         if (contents.Do(deal, out Refused? refused) is null)
@@ -1131,6 +1134,9 @@ internal sealed class WanderingTradeModule :
         if (thingToShopKey.TryGetValue(thing, out string? shopKey)) return Owner.Of(shopKey);
         return Owner.Nobody;
     }
+
+    private static string UnattendedMessage(Func<string?>? closedReason) =>
+        closedReason?.Invoke() is { Length: > 0 } reason ? reason : "Nobody is at the counter just now.";
 
     private ShopCounter EnsureShop(TownSite site, string service)
     {

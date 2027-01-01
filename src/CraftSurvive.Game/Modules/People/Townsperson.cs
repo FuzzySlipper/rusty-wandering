@@ -2,6 +2,7 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Towns;
 using Rusty.Engine.Mechanics;
 using RustyWorlds.Actors;
+using RustyWorlds.Settling;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -64,6 +65,18 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
     internal float IdleLookOffset { get; set; }
     internal int IdlePhase { get; set; }
 
+    /// <summary>Live <see cref="RustyWorlds.Settling.AtWork"/> state while anchored at a workpost or counter (#13422).</summary>
+    internal AtWork WorkRoutine;
+
+    /// <summary>Live <see cref="RustyWorlds.Settling.Settled"/> state while anchored at a non-work spot (#13422).</summary>
+    internal Settled SettledRoutine;
+
+    /// <summary>Active two-person outdoor social turn from <see cref="RustyWorlds.Settling.Exchange"/> (#13422).</summary>
+    internal SocialExchangeTurn SocialTurn { get; set; }
+
+    /// <summary>Neighbour resident id paired in the current outdoor <see cref="RustyWorlds.Settling.Exchange"/>, if any (#13422).</summary>
+    internal PersonId? SocialPartnerId { get; set; }
+
     /// <summary>They stand in the town where they have got to on the trail, and their day says at once where they go from there.</summary>
     internal void ComeOnFootAs(Townsperson onTrail)
     {
@@ -88,6 +101,10 @@ internal sealed class Townsperson(PersonRecord person, TownAnchor door)
         Waypoints = [];
         WaypointIndex = 0;
         EnteringIndoors = false;
+        WorkRoutine.Put(isThere: false);
+        SettledRoutine.Put(Settles.Out);
+        SocialTurn = SocialExchangeTurn.None;
+        SocialPartnerId = null;
     }
 
     /// <summary>Their body goes on for a moment: starting at a blow, falling, or getting up.</summary>

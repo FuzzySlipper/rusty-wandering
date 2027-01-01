@@ -85,6 +85,12 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     /// </summary>
     internal Func<TownSite, string, bool>? IsServiceAttended { get; set; }
 
+    /// <summary>
+    /// Optional <see cref="TownOpeningHours"/> closure reason for a service when it is currently closed (#13422).
+    /// Returns null when open or when opening-hours gating is unset.
+    /// </summary>
+    internal Func<TownSite, string, string?>? ServiceClosedReason { get; set; }
+
     /// <summary>Whether a live 3D portrait view is attached to <see cref="PortraitAnchor"/> during conversations (#11642).</summary>
     internal bool HasPortrait { get; set; }
 
@@ -376,9 +382,13 @@ internal sealed class TownModule : IWorldInteractionScene, IDisposable
     public InteractionActionResult UseInteraction(InteractionTarget target)
     {
         if (Open || site is null || services is null || target.Revision != standing
-            || presence?.Services.FirstOrDefault(s => s.Id == target.Id) is not PlacedService place
-            || !IsPlaceAttended(place))
+            || presence?.Services.FirstOrDefault(s => s.Id == target.Id) is not PlacedService place)
             return new(false, "No keeper is there to talk to.");
+        if (!IsPlaceAttended(place))
+        {
+            string? closed = ServiceClosedReason?.Invoke(site, place.Service);
+            return new(false, !string.IsNullOrWhiteSpace(closed) ? closed : "No keeper is there to talk to.");
+        }
         conditions = ConditionsNow(site);
         visit++;
         Selected = place;

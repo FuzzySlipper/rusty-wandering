@@ -12,6 +12,7 @@ using CraftSurvive.Game.Modules.Discovery;
 using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Noticing;
+using CraftSurvive.Game.Modules.People;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Places;
@@ -30,6 +31,7 @@ using CharacterStance = Rusty.Engine.CharacterStance;
 using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
+using RustyWorlds.Days;
 using RustyWorlds.Handling;
 using RustyWorlds.Holding;
 using RustyWorlds.Hotbars;
@@ -1129,6 +1131,30 @@ SavedForm[] forms =
         LocationStateCodec.RecordBytes,
         (left, right) => left.Returns.SequenceEqual(right.Returns),
         seed => new LocationStateCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.TownRoutines, new TownRoutinesCodec(identity),
+        new TownRoutinesSnapshot(
+            TownKey: "town:Port Lee",
+            WeatherShelter: new WeatherShelterState(SpellSince: 425.0d, Sheltering: [new ActorId(11UL), new ActorId(22UL)]),
+            LastBadWeatherEndedSeconds: 510.5d,
+            Errands:
+            [
+                new SavedErrandEntry(
+                    Who: new ActorId(22UL),
+                    What: "fetch-watch",
+                    SinceSeconds: 480.0d,
+                    Activity: "fetch-watch",
+                    UntilSeconds: 540.0d,
+                    DestinationAnchorId: "market:1,1:1,1",
+                    Indoors: false,
+                    ReasonTag: "errand-fetch-watch"),
+            ]),
+        TownRoutinesCodec.RecordBytes,
+        (left, right) => string.Equals(left.TownKey, right.TownKey, StringComparison.Ordinal)
+            && left.WeatherShelter.SpellSince == right.WeatherShelter.SpellSince
+            && left.WeatherShelter.Sheltering.SequenceEqual(right.WeatherShelter.Sheltering)
+            && left.LastBadWeatherEndedSeconds == right.LastBadWeatherEndedSeconds
+            && left.Errands.SequenceEqual(right.Errands),
+        seed => new TownRoutinesCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -2485,6 +2511,68 @@ Check.That(Throws(() =>
         Check.That(restoredWitnesses.Read().Keys.SequenceEqual(["11:crate:harbour", "22:keg:inn"]),
             "TakingWitnesses.Read()/Restore(CarriedOffState) round-trips cleanly via StateSnapshot (#13417)");
     }
+
+    // Living-world Days routine state round-trips via StateSnapshot & TownRoutinesCodec (#13422).
+    VerifySnapshot(nameof(WeatherShelterState),
+        new WeatherShelterState(SpellSince: 425.0d, Sheltering: [snapAlice, snapBob]),
+        WorldsSnapshotJson.Default.WeatherShelterState,
+        """{"SpellSince":null,"Sheltering":[]}""");
+
+    VerifySnapshot(nameof(SetOutEntry),
+        new SetOutEntry(
+            snapAlice,
+            "fetch-lantern",
+            480.0d,
+            new RustyWorlds.Days.Stay("fetch-lantern", Ends.On(540.0d))
+            {
+                Where = Whereabouts.At(new Spot("land", new Vector3(12f, 10f, -8f), 0.5f)),
+            }),
+        WorldsSnapshotJson.Default.SetOutEntry,
+        """{"Who":{"Value":11},"What":"fetch-lantern","Since":480,"Stay":{"Does":"fetch-lantern","Until":{"At":540,"With":null}}}""");
+
+    {
+        WeatherShelter liveShelter = new(
+            new SnapshotWeatherRules(),
+            _ => new WeatherReading(0.8d, Since: 425.0d))
+        {
+            Threshold = 0.25d,
+        };
+        liveShelter.Advance(430.0d, [snapAlice, snapBob]);
+        WeatherShelterState rtShelter = StateSnapshot.RoundTrip(liveShelter.Read(), WorldsSnapshotJson.Default.WeatherShelterState);
+        WeatherShelter restoredShelter = new(
+            new SnapshotWeatherRules(),
+            _ => new WeatherReading(0.8d, Since: 425.0d))
+        {
+            Threshold = 0.25d,
+        };
+        restoredShelter.Restore(rtShelter);
+        Check.That(restoredShelter.Read().SpellSince == 425.0d
+            && restoredShelter.Read().Sheltering.SequenceEqual([snapAlice, snapBob])
+            && restoredShelter.IsActivelySheltering(snapAlice)
+            && restoredShelter.IsActivelySheltering(snapBob),
+            "WeatherShelter.Read()/Restore(WeatherShelterState) round-trips cleanly via StateSnapshot (#13422)");
+    }
+
+    TownRoutinesCodec routinesCodec = new(identity);
+    Check.That(Throws(() => routinesCodec.Encode(new TownRoutinesSnapshot(
+        "town:Port Lee",
+        new WeatherShelterState(425.0d, [snapBob, snapAlice]),
+        null,
+        []))), "TownRoutinesCodec refuses unsorted sheltering ActorIds (#13422)");
+    Check.That(Throws(() => routinesCodec.Encode(new TownRoutinesSnapshot(
+        "town:Port Lee",
+        new WeatherShelterState(double.NaN, [snapAlice]),
+        null,
+        []))), "TownRoutinesCodec refuses non-finite SpellSince (#13422)");
+    Check.That(Throws(() => routinesCodec.Encode(new TownRoutinesSnapshot(
+        "town:Port Lee",
+        new WeatherShelterState(null, []),
+        null,
+        [new SavedErrandEntry(snapAlice, "bad", 500d, "errand", 450d, "arrival", false, "errand-bad")]))),
+        "TownRoutinesCodec refuses errand with UntilSeconds <= SinceSeconds (#13422)");
+    byte[] emptyRoutinesBytes = routinesCodec.Encode(TownRoutinesSnapshot.Empty);
+    TownRoutinesSnapshot decodedEmptyRoutines = routinesCodec.Decode(emptyRoutinesBytes);
+    Check.That(decodedEmptyRoutines.IsEmpty, "TownRoutinesCodec round-trips empty TownRoutinesSnapshot cleanly (#13422)");
 }
 
 return Check.Finish("SaveCore");

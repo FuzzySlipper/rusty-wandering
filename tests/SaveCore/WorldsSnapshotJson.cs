@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Rusty.Engine.Entities;
 using RustyWorlds.Actors;
 using RustyWorlds.Containers;
+using RustyWorlds.Days;
 using RustyWorlds.Handling;
 using RustyWorlds.Living;
 using RustyWorlds.Noticing;
@@ -27,6 +28,8 @@ namespace CraftSurvive.Game.Tests;
 [JsonSerializable(typeof(KnowledgeState))]
 [JsonSerializable(typeof(ClockState))]
 [JsonSerializable(typeof(ConditionState))]
+[JsonSerializable(typeof(WeatherShelterState))]
+[JsonSerializable(typeof(SetOutEntry))]
 internal sealed partial class WorldsSnapshotJson : JsonSerializerContext;
 
 internal sealed class SnapshotWitnessRules : IActorMaker<object, object>, IRosterRules, IKnowingRules, IUniformRules
@@ -50,4 +53,10 @@ internal sealed class SnapshotWitnessRules : IActorMaker<object, object>, IRoste
     public IReadOnlyList<Worn> WornBy(string subject) => [];
     public string? TrueSideOf(string subject) => null;
     public Attitude? AgainstDeed(string watcher, string? watcherSide, string victimSide, ReadOnlySpan<char> deed) => null;
+}
+
+internal sealed class SnapshotWeatherRules : IWeatherShelterRules
+{
+    public bool NeedsShelter(ActorId who, double at) => true;
+    public InTown? ShelterFor(ActorId who, double at) => null;
 }

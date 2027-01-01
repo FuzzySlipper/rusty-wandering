@@ -29,6 +29,8 @@ public sealed partial class CraftSurviveProduct
     private readonly Lazy<FittedFrame[]> fittedFrames;
 
     private TownPeopleSim? townPeople;
+    private ProductSaveSlot<TownRoutinesSnapshot>? townRoutinesSlot;
+    private TownRoutinesSnapshot? savedTownRoutines;
     private TrailFolk? trailFolk;
     private Modules.Combat.TownBlows? townBlows;
     private PeoplePresence? peoplePresence;
@@ -216,6 +218,20 @@ public sealed partial class CraftSurviveProduct
             Noticing = noticing,
             WorldToLocal = world => frame.ToLocal(world),
         };
+        townRoutinesSlot = new ProductSaveSlot<TownRoutinesSnapshot>(
+            engine, store, SaveManifest.TownRoutines, new TownRoutinesCodec(terrain.SaveIdentity));
+        SaveRestoreDecision<TownRoutinesSnapshot> routinesDecision = townRoutinesSlot.Restore();
+        if (routinesDecision.Outcome == SaveRestoreOutcome.Restored
+            && routinesDecision.State is TownRoutinesSnapshot restoredRoutines
+            && !restoredRoutines.IsEmpty)
+        {
+            savedTownRoutines = restoredRoutines;
+            people.RestoreRoutinesSnapshot(restoredRoutines, conditions.Time.Seconds);
+        }
+        else
+        {
+            savedTownRoutines = TownRoutinesSnapshot.Empty;
+        }
         townPeople = people;
         TrailFolk trail = new(
             folk,
@@ -405,6 +421,8 @@ public sealed partial class CraftSurviveProduct
         peoplePortrait = null;
         townPeople?.Release();
         townPeople = null;
+        townRoutinesSlot = null;
+        savedTownRoutines = null;
         trailFolk?.Release();
         trailFolk = null;
         peoplePresence?.Dispose();
@@ -630,6 +648,53 @@ public sealed partial class CraftSurviveProduct
     /// </summary>
     private bool IsServiceKeeperAtCounter(TownSite site, string service) =>
         ResolveAttendingServiceKeeper(site, service) is not null;
+
+    /// <summary>
+    /// Returns the <see cref="TownOpeningHours"/> closure reason for <paramref name="service"/> at the current world clock
+    /// (honoring active <see cref="RustyWorlds.Days.DayOverrides"/>), or null when open (#13422).
+    /// </summary>
+    private string? ServiceClosedReason(TownSite site, string service)
+    {
+        double atSeconds = conditions.Time.Seconds;
+        if (townPeople is not null && ReferenceEquals(townPeople.ActiveSite, site) && townPeople.Days is WanderingPeopleDays activeDays)
+            return activeDays.DescribeServiceClosed(service, atSeconds);
+        return TownOpeningHours.DescribeClosed(service, atSeconds);
+    }
+
+    /// <summary>Persists active living-world town routines (<see cref="SaveManifest.TownRoutines"/>) when changed (#13422).</summary>
+    private bool SaveTownRoutinesIfUnsaved()
+    {
+        if (townPeople is null || townRoutinesSlot is null)
+            return true;
+        TownRoutinesSnapshot current = townPeople.ReadRoutinesSnapshot();
+        if (RoutinesSnapshotEqual(savedTownRoutines, current))
+            return true;
+
+        if (!townRoutinesSlot.Save(current))
+            return false;
+        savedTownRoutines = current;
+        return true;
+    }
+
+    /// <summary>Clears persisted living-world town routines on world restart (#13422).</summary>
+    private void RestartTownRoutines()
+    {
+        townPeople?.RestoreRoutinesSnapshot(TownRoutinesSnapshot.Empty);
+        if (townRoutinesSlot is not null && savedTownRoutines is { IsEmpty: false })
+            townRoutinesSlot.Save(TownRoutinesSnapshot.Empty);
+        savedTownRoutines = TownRoutinesSnapshot.Empty;
+    }
+
+    private static bool RoutinesSnapshotEqual(TownRoutinesSnapshot? left, TownRoutinesSnapshot? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        return string.Equals(left.TownKey, right.TownKey, StringComparison.Ordinal)
+            && left.WeatherShelter.SpellSince == right.WeatherShelter.SpellSince
+            && left.WeatherShelter.Sheltering.SequenceEqual(right.WeatherShelter.Sheltering)
+            && left.LastBadWeatherEndedSeconds == right.LastBadWeatherEndedSeconds
+            && left.Errands.SequenceEqual(right.Errands);
+    }
 
     /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident plus live sim/doorway/clip state and <see cref="RustyWorlds.Days.Reasons.Explain"/> (#13114).</summary>
     private string InspectPersonReadout(string query, string townName)

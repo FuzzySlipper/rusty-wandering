@@ -6,14 +6,16 @@ namespace CraftSurvive.Game.Modules.People;
 /// <summary>One monotonic onset point on a continuous weather channel: <see cref="Value"/> has held continuously since <see cref="SinceMinute"/> (#11639).</summary>
 internal readonly record struct ChannelOnsetPoint(double Value, long SinceMinute);
 
-/// <summary>Elapsed in-game minutes since the onset of light rain and severe rain/cold conditions (#11639).</summary>
+/// <summary>Elapsed in-game minutes since the onset of light rain and severe rain/cold conditions (#11639, #13422).</summary>
 internal readonly record struct PeopleShelterElapsed(
     int RainElapsedMinutes,
     int SevereElapsedMinutes,
     long CurrentMinute = 0,
     ChannelOnsetPoint[]? PrecipitationOnsets = null,
     ChannelOnsetPoint[]? ColdOnsets = null,
-    ChannelOnsetPoint[]? WindOnsets = null)
+    ChannelOnsetPoint[]? WindOnsets = null,
+    double? SpellSinceSeconds = null,
+    double? LastBadWeatherEndedSeconds = null)
 {
     /// <summary>Initial load, arrival, or post-time-jump state: weather sheltering settles immediately.</summary>
     internal static PeopleShelterElapsed Settled { get; } = new(int.MaxValue, int.MaxValue);
@@ -77,6 +79,9 @@ internal sealed class PeopleWeatherShelterClock
 
     private const long SettledSentinel = long.MinValue;
     private bool initialized;
+    private bool wasBadWeather;
+    private double? spellSinceSeconds;
+    private double? lastBadWeatherEndedSeconds;
     private readonly List<ChannelOnsetPoint> precipitation = [];
     private readonly List<ChannelOnsetPoint> cold = [];
     private readonly List<ChannelOnsetPoint> wind = [];
@@ -88,9 +93,31 @@ internal sealed class PeopleWeatherShelterClock
         || channels.Cold >= SevereColdThreshold
         || channels.Wind >= SevereWindThreshold;
 
+    internal static bool IsBadWeather(EnvironmentChannels channels) => IsRaining(channels) || IsSevere(channels);
+
+    /// <summary>Normalized severity feeding <see cref="RustyWorlds.Days.WeatherShelter"/> (>= <see cref="LightRainThreshold"/> whenever any rain/cold/wind channel is active).</summary>
+    internal static double ShelterSeverity(EnvironmentChannels channels)
+    {
+        double severity = channels.Precipitation;
+        if (channels.Cold >= SevereColdThreshold)
+            severity = Math.Max(severity, channels.Cold);
+        if (channels.Wind >= SevereWindThreshold)
+            severity = Math.Max(severity, channels.Wind);
+        return severity;
+    }
+
+    internal double? LastBadWeatherEndedSeconds => lastBadWeatherEndedSeconds;
+
+    /// <summary>Restores the most recent bad-weather end timestamp from a save so post-rain linger survives reload (#13422).</summary>
+    internal void RestoreLastBadWeatherEnded(double? endedSeconds) =>
+        lastBadWeatherEndedSeconds = endedSeconds is double d && double.IsFinite(d) ? d : null;
+
     internal void Reset()
     {
         initialized = false;
+        wasBadWeather = false;
+        spellSinceSeconds = null;
+        lastBadWeatherEndedSeconds = null;
         precipitation.Clear();
         cold.Clear();
         wind.Clear();
@@ -99,9 +126,14 @@ internal sealed class PeopleWeatherShelterClock
     internal PeopleShelterElapsed Observe(EnvironmentChannels channels, WorldTime time)
     {
         long currentMinute = TotalMinutes(time);
+        bool badNow = IsBadWeather(channels);
         if (!initialized)
         {
             initialized = true;
+            wasBadWeather = badNow;
+            spellSinceSeconds = null; // Initial load / arrival / time jump settles immediately without enter delay.
+            if (badNow || (lastBadWeatherEndedSeconds is double prevEnded && prevEnded > time.Seconds))
+                lastBadWeatherEndedSeconds = null;
             precipitation.Clear();
             cold.Clear();
             wind.Clear();
@@ -111,6 +143,18 @@ internal sealed class PeopleWeatherShelterClock
         }
         else
         {
+            if (badNow && !wasBadWeather)
+            {
+                spellSinceSeconds = time.Seconds;
+                lastBadWeatherEndedSeconds = null;
+            }
+            else if (!badNow && wasBadWeather)
+            {
+                spellSinceSeconds = null;
+                lastBadWeatherEndedSeconds = time.Seconds;
+            }
+            wasBadWeather = badNow;
+
             UpdateStack(precipitation, channels.Precipitation, currentMinute);
             UpdateStack(cold, channels.Cold, currentMinute);
             UpdateStack(wind, channels.Wind, currentMinute);
@@ -127,7 +171,15 @@ internal sealed class PeopleWeatherShelterClock
                 ElapsedAtLeast(coldSnapshot, SevereColdThreshold, currentMinute),
                 ElapsedAtLeast(windSnapshot, SevereWindThreshold, currentMinute)));
 
-        return new(rainElapsed, severeElapsed, currentMinute, precipSnapshot, coldSnapshot, windSnapshot);
+        return new(
+            rainElapsed,
+            severeElapsed,
+            currentMinute,
+            precipSnapshot,
+            coldSnapshot,
+            windSnapshot,
+            spellSinceSeconds,
+            lastBadWeatherEndedSeconds);
     }
 
     internal static int ElapsedAtLeast(ChannelOnsetPoint[]? stack, double threshold, long currentMinute)
@@ -426,7 +478,9 @@ internal static class PeopleSchedulePolicy
         TownAnchor anchor = ResolveTargetAnchor(worldSeed, person, block, anchors, time, socialRoll, devotionalRoll,
             profile.EveningSocialShare, profile.DevotionalShare, ref indoors, ref activity, ref reason);
 
-        // 3. Continuous weather-channel sheltering (rain & cold — never a weather enum), staggered by per-person delay.
+        // 3. Continuous weather-channel sheltering inputs for RustyWorlds.Days.WeatherShelter (#11639, #13422).
+        bool weatherShelterNeeded = false;
+        bool weatherShelterSevere = false;
         ScheduledActivity? weatherShelter = null;
         if (!indoors && block.SheltersInWeather)
         {
@@ -444,6 +498,8 @@ internal static class PeopleSchedulePolicy
                     anchor.Covered);
                 if (elapsed >= shelterDelay)
                 {
+                    weatherShelterNeeded = true;
+                    weatherShelterSevere = severeExceeded;
                     weatherShelter = Sheltered(worldSeed, person, anchors, profile, severeExceeded ? "severe" : "rain", jitter, shelterDelay, socialRoll);
                 }
                 else
@@ -452,6 +508,9 @@ internal static class PeopleSchedulePolicy
                 }
             }
         }
+
+        bool isEveningSocial = string.Equals(block.Activity, "evening-social", StringComparison.Ordinal);
+        double eveningSocialChance = Math.Clamp(profile.EveningSocialShare + person.EveningSocialNudge, 0, 1);
 
         PersonPresenceMode mode = indoors ? PersonPresenceMode.IndoorsOffStage : PersonPresenceMode.Outdoors;
         TownAnchor doorAnchor = indoors ? (anchor.Kind is TownAnchorKind.HomeDoor or TownAnchorKind.InnDoor ? anchor : homeDoor) : homeDoor;
@@ -465,7 +524,56 @@ internal static class PeopleSchedulePolicy
             reason,
             jitter,
             shelterDelay);
-        return new ScheduleEvaluationComponents(usualDay, weatherShelter, blockEndSeconds);
+        return new ScheduleEvaluationComponents(
+            usualDay,
+            weatherShelter,
+            blockEndSeconds,
+            UsualBlockIndoors: block.Indoors,
+            UsualBlockSheltersInWeather: block.SheltersInWeather,
+            WeatherShelterNeeded: weatherShelterNeeded,
+            WeatherShelterSevere: weatherShelterSevere,
+            IsEveningSocialBlock: isEveningSocial,
+            EveningSocialChance: eveningSocialChance,
+            SocialRoll: socialRoll);
+    }
+
+    /// <summary>Builds a resident's deterministic shelter activity using <paramref name="why"/> (used by <see cref="WanderingPeopleDays"/> and <see cref="RustyWorlds.Days.WeatherShelter"/>).</summary>
+    internal static ScheduledActivity ShelteredFor(
+        ulong worldSeed,
+        PersonRecord person,
+        TownAnchorSet anchors,
+        PeopleCatalog catalog,
+        string why,
+        int jitter,
+        int shelterDelay,
+        double socialRoll)
+    {
+        PeopleScheduleProfile profile = catalog.Schedules.Profiles[person.ScheduleId];
+        return Sheltered(worldSeed, person, anchors, profile, why, jitter, shelterDelay, socialRoll);
+    }
+
+    /// <summary>Computes the work-shift <see cref="RustyWorlds.Days.OpeningHours"/> for a schedule profile (used by <see cref="RustyWorlds.Days.SocialVisits.IsOffDuty"/>).</summary>
+    internal static RustyWorlds.Days.OpeningHours WorkHoursFor(PeopleScheduleProfile profile, int jitterMinutes = 0)
+    {
+        int? firstStart = null;
+        int? lastEnd = null;
+        foreach (ScheduleBlockSpec block in profile.Blocks)
+        {
+            if (!string.Equals(block.Activity, "work", StringComparison.Ordinal))
+                continue;
+            firstStart = firstStart is null ? block.StartMinute : Math.Min(firstStart.Value, block.StartMinute);
+            lastEnd = lastEnd is null ? block.EndMinute : Math.Max(lastEnd.Value, block.EndMinute);
+        }
+
+        if (firstStart is null || lastEnd is null || firstStart.Value == lastEnd.Value)
+            return RustyWorlds.Days.OpeningHours.Closed(WorldClock.DaySeconds);
+
+        int shiftedStart = NormalizeMinute(firstStart.Value + jitterMinutes);
+        int shiftedEnd = NormalizeMinute(lastEnd.Value + jitterMinutes);
+        if (shiftedStart == shiftedEnd)
+            return RustyWorlds.Days.OpeningHours.Closed(WorldClock.DaySeconds);
+
+        return Towns.TownOpeningHours.FromMinutes(shiftedStart, shiftedEnd);
     }
 
     /// <summary>Has a resident go indoors now, where they would shelter from rain, whatever their day has for them.</summary>
@@ -534,17 +642,25 @@ internal static class PeopleSchedulePolicy
 
             case ScheduleTargetKind.Inn:
             {
-                double effectiveShare = Math.Clamp(baseEveningShare + person.EveningSocialNudge, 0, 1);
-                IReadOnlyList<TownAnchor> inns = anchors.ByKind(TownAnchorKind.InnDoor);
-                if (inns.Count > 0 && (block.Activity != "evening-social" || socialRoll < effectiveShare))
+                // Evening social inn visits are owned by RustyWorlds.Days.SocialVisits in WanderingPeopleDays (#13422);
+                // their usual-day fallback when not visiting is home indoors. Midday inn blocks remain in usual day.
+                if (block.Activity == "evening-social")
                 {
                     indoors = true;
-                    reason = block.Activity == "evening-social" ? "evening-inn" : "midday-inn";
+                    reason = "evening-home";
+                    return homeDoor;
+                }
+
+                IReadOnlyList<TownAnchor> inns = anchors.ByKind(TownAnchorKind.InnDoor);
+                if (inns.Count > 0)
+                {
+                    indoors = true;
+                    reason = "midday-inn";
                     return Pick(inns, seed);
                 }
 
                 indoors = true;
-                reason = "evening-home";
+                reason = "midday-home";
                 return homeDoor;
             }
 

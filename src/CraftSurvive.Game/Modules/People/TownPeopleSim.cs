@@ -9,6 +9,7 @@ using Rusty.Engine;
 using RustyWorlds.Actors;
 using RustyWorlds.Days;
 using RustyWorlds.Developing;
+using RustyWorlds.Settling;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.People;
@@ -44,6 +45,24 @@ internal readonly record struct ActiveTownPersonSnapshot(
 
     /// <summary>How much is still to come of a start at a blow: 1 as it lands, 0 when it is over.</summary>
     internal float Flinch { get; init; }
+
+    /// <summary>Live <see cref="RustyWorlds.Settling.Settles"/> stage for workpost or anchored routine (#13422).</summary>
+    internal Settles SettlingStage { get; init; }
+
+    /// <summary>Progress (0..1) inside the active <see cref="RustyWorlds.Settling"/> stage or work move (#13422).</summary>
+    internal float SettlingInto { get; init; }
+
+    /// <summary>Active <see cref="RustyWorlds.Settling.AtWork.Does"/> move ID while working, or 0 (#13422).</summary>
+    internal int WorkMove { get; init; }
+
+    /// <summary>Whether <see cref="RustyWorlds.Settling.AtWork"/> is paused at a safe stop point (for example while spoken to, #13422).</summary>
+    internal bool WorkPaused { get; init; }
+
+    /// <summary>Outdoor neighbour conversation turn from <see cref="RustyWorlds.Settling.Exchange"/> (#13422).</summary>
+    internal SocialExchangeTurn SocialTurn { get; init; }
+
+    /// <summary>Neighbour resident id paired in the active outdoor social <see cref="RustyWorlds.Settling.Exchange"/>, if any (#13422).</summary>
+    internal PersonId? SocialPartnerId { get; init; }
 }
 
 /// <summary>Read-only live walking route snapshot for one resident in transit (#11668).</summary>
@@ -119,12 +138,16 @@ internal sealed class TownPeopleSim
     private readonly int maxRoutePlansPerUpdate;
     private readonly PeopleWeatherShelterClock shelterClock = new();
     private readonly List<Townsperson> people = [];
+    private readonly List<ActorId> actorIdScratch = [];
+    private readonly List<IDayOverride> pendingOverrides = [];
 
     private TownSite? activeSite;
     private TownRoster? activeRoster;
     private TownRoster? baseRoster;
     private TownAnchorSet? activeAnchors;
     private WanderingPeopleDays? days;
+    private TownRoutinesSnapshot? pendingRoutinesRestore;
+    private double? nextShelterChangeAt;
     private long visitorsDay = long.MinValue;
     private int? trailChanges;
     private long lastObservedMinute = long.MinValue;
@@ -261,7 +284,9 @@ internal sealed class TownPeopleSim
                     || string.Equals(being.Reason, WanderingPeopleDays.ReasonErrand, StringComparison.Ordinal)
                     || string.Equals(being.Reason, WanderingPeopleDays.ReasonAfraid, StringComparison.Ordinal)
                     || string.Equals(being.Reason, WanderingPeopleDays.ReasonHurt, StringComparison.Ordinal)
-                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonWeather, StringComparison.Ordinal))
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonSpecialDay, StringComparison.Ordinal)
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonWeather, StringComparison.Ordinal)
+                    || string.Equals(being.Reason, WanderingPeopleDays.ReasonSocialVisit, StringComparison.Ordinal))
                     return false;
                 if (!string.Equals(being.Stay.Does, "work", StringComparison.Ordinal))
                     return false;
@@ -376,6 +401,63 @@ internal sealed class TownPeopleSim
         days is not null && activeSite is not null
             ? days.Summary(people, nowSeconds)
             : "No active town (People's Days idle).";
+
+    /// <summary>Adds or replaces a composable <see cref="IDayOverride"/> (holiday, market day, curfew) on the active town and marks schedules dirty (#13422).</summary>
+    internal void AddDayOverride(IDayOverride dayOverride)
+    {
+        ArgumentNullException.ThrowIfNull(dayOverride);
+        pendingOverrides.RemoveAll(o => string.Equals(o.Name, dayOverride.Name, StringComparison.Ordinal));
+        pendingOverrides.Add(dayOverride);
+        if (days is not null)
+        {
+            days.Overrides.Add(dayOverride);
+            stirred = true;
+        }
+    }
+
+    /// <summary>Removes a named <see cref="IDayOverride"/> from the active town and marks schedules dirty (#13422).</summary>
+    internal bool RemoveDayOverride(string name)
+    {
+        bool removed = pendingOverrides.RemoveAll(o => string.Equals(o.Name, name, StringComparison.Ordinal)) > 0;
+        if (days is not null && days.Overrides.Remove(name))
+        {
+            removed = true;
+            stirred = true;
+        }
+        return removed;
+    }
+
+    /// <summary>Reads the active town's persistable <see cref="TownRoutinesSnapshot"/> (or any deferred unactivated snapshot, #13422).</summary>
+    internal TownRoutinesSnapshot ReadRoutinesSnapshot()
+    {
+        if (days is not null && activeSite is not null)
+            return days.ReadSnapshot(shelterClock.LastBadWeatherEndedSeconds);
+        return pendingRoutinesRestore ?? TownRoutinesSnapshot.Empty;
+    }
+
+    /// <summary>Restores a persisted <see cref="TownRoutinesSnapshot"/> into the active town (or defers until that town activates, #13422).</summary>
+    internal void RestoreRoutinesSnapshot(TownRoutinesSnapshot snapshot, double atSeconds = 0d)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.IsEmpty)
+        {
+            pendingRoutinesRestore = null;
+            return;
+        }
+
+        if (days is not null && activeSite is not null && string.Equals(snapshot.TownKey, activeSite.Key, StringComparison.Ordinal))
+        {
+            double restoreAt = nowSeconds > 0d ? nowSeconds : atSeconds;
+            days.RestoreSnapshot(snapshot, restoreAt);
+            shelterClock.RestoreLastBadWeatherEnded(snapshot.LastBadWeatherEndedSeconds);
+            pendingRoutinesRestore = null;
+            stirred = true;
+        }
+        else
+        {
+            pendingRoutinesRestore = snapshot;
+        }
+    }
 
     private string NameOfActor(ActorId id)
     {
@@ -523,6 +605,7 @@ internal sealed class TownPeopleSim
         talkingTo = null;
         pendingSchedule = null;
         pendingScheduleCursor = 0;
+        nextShelterChangeAt = null;
         attendanceSignature = 0;
         AttendanceRevision++;
         shelterClock.Reset();
@@ -593,9 +676,18 @@ internal sealed class TownPeopleSim
         {
             pendingSchedule = null;
             pendingScheduleCursor = 0;
+            bool hadPendingRestore = !reconciled && pendingRoutinesRestore is not null;
+            double? preservedEnded = hadPendingRestore ? shelterClock.LastBadWeatherEndedSeconds : null;
             shelterClock.Reset();
+            if (preservedEnded is double restoredEnded)
+                shelterClock.RestoreLastBadWeatherEnded(restoredEnded);
+            if (!hadPendingRestore)
+                days?.WeatherShelter.Clear();
+            else
+                pendingRoutinesRestore = null;
             PeopleShelterElapsed settled = shelterClock.Observe(weather, time);
             ReconcileAnalytical(time, weather, settled);
+            UpdateNextShelterChange(nowSeconds);
             lastObservedMinute = nowMinute;
             lastRainFlag = PeopleWeatherShelterClock.IsRaining(weather);
             lastSevereFlag = PeopleWeatherShelterClock.IsSevere(weather);
@@ -608,6 +700,11 @@ internal sealed class TownPeopleSim
         PeopleShelterElapsed elapsed = shelterClock.Observe(weather, time);
         if (days is not null && days.StepErrands(nowSeconds))
             stirred = true;
+        if (nextShelterChangeAt is double shelterWake && nowSeconds >= shelterWake)
+        {
+            nextShelterChangeAt = null;
+            stirred = true;
+        }
         for (int i = 0; i < people.Count; i++)
         {
             if (people[i].AfraidUntil > double.NegativeInfinity && nowSeconds >= people[i].AfraidUntil)
@@ -622,6 +719,7 @@ internal sealed class TownPeopleSim
         {
             stirred = false;
             QueueLiveScheduleTransitions(time, weather, elapsed);
+            UpdateNextShelterChange(nowSeconds);
             lastObservedMinute = nowMinute;
             lastRainFlag = rainNow;
             lastSevereFlag = severeNow;
@@ -686,9 +784,34 @@ internal sealed class TownPeopleSim
         activeRoster = roster;
         activeAnchors = TownAnchors.Build(site, townContent, TownStanding.Drawn(site.Settlement.Ground, groundAt));
         days = new WanderingPeopleDays(roster.WorldSeed, activeAnchors, peopleCatalog, folk.Ledger);
+        for (int i = 0; i < pendingOverrides.Count; i++)
+            days.Overrides.Add(pendingOverrides[i]);
+        if (pendingRoutinesRestore is TownRoutinesSnapshot saved && string.Equals(saved.TownKey, site.Key, StringComparison.Ordinal))
+        {
+            days.RestoreSnapshot(saved, nowSeconds);
+            shelterClock.RestoreLastBadWeatherEnded(saved.LastBadWeatherEndedSeconds);
+        }
         days.ErrandsEnded += OnDaysErrandsEnded;
         folk.OnFateChanged += OnFolkFateChanged;
         people.AddRange(Come(roster.People));
+    }
+
+    private void UpdateNextShelterChange(double atSeconds)
+    {
+        if (days is null || people.Count == 0)
+        {
+            nextShelterChangeAt = null;
+            return;
+        }
+
+        actorIdScratch.Clear();
+        for (int i = 0; i < people.Count; i++)
+        {
+            ActorId who = people[i].Who.Value != 0 ? people[i].Who : new ActorId(people[i].Person.Id.Value);
+            actorIdScratch.Add(who);
+        }
+
+        nextShelterChangeAt = days.NextShelterChangeAt(actorIdScratch, atSeconds);
     }
 
     private void OnDaysErrandsEnded(IReadOnlyList<SetOutOver> _) => stirred = true;
@@ -804,6 +927,10 @@ internal sealed class TownPeopleSim
             live.OccupiedDoorAnchor = act.DoorAnchor;
             live.WorldPos = Grounded((float)act.DoorAnchor.WorldPos.X, (float)act.DoorAnchor.WorldPos.Z);
             live.YawRadians = act.DoorAnchor.YawRadians;
+            live.WorkRoutine.Put(isThere: false);
+            live.SettledRoutine.Put(Settles.Out);
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
             return;
         }
 
@@ -816,6 +943,10 @@ internal sealed class TownPeopleSim
             live.WorldPos = Grounded((float)act.DoorAnchor.WorldPos.X, (float)act.DoorAnchor.WorldPos.Z);
             live.YawRadians = act.DoorAnchor.YawRadians;
             live.SnappedToNav = false;
+            live.WorkRoutine.Put(isThere: false);
+            live.SettledRoutine.Put(Settles.Out);
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
             return;
         }
 
@@ -824,6 +955,11 @@ internal sealed class TownPeopleSim
         live.WorldPos = anchorPos;
         live.GoalWorldPos = anchorPos;
         live.SnappedToNav = navigation.Published;
+        bool isWorkAnchored = WanderingSettling.WorkFor(act.Activity, act.Anchor.Kind) is not null;
+        live.WorkRoutine.Put(isThere: isWorkAnchored);
+        live.SettledRoutine.Put(isWorkAnchored ? Settles.Out : Settles.In);
+        live.SocialTurn = SocialExchangeTurn.None;
+        live.SocialPartnerId = null;
         if (act.Anchor.Kind == TownAnchorKind.Counter)
         {
             live.YawRadians = act.Anchor.YawRadians;
@@ -1058,6 +1194,11 @@ internal sealed class TownPeopleSim
         live.WorldPos = anchorPos;
         live.GoalWorldPos = anchorPos;
         live.SnappedToNav = navigation.Published;
+        bool isWorkAnchored = WanderingSettling.WorkFor(act.Activity, act.Anchor.Kind) is not null;
+        live.WorkRoutine.Put(isThere: isWorkAnchored);
+        live.SettledRoutine.Put(isWorkAnchored ? Settles.Out : Settles.In);
+        live.SocialTurn = SocialExchangeTurn.None;
+        live.SocialPartnerId = null;
         if (act.Anchor.Kind == TownAnchorKind.Counter)
         {
             live.YawRadians = act.Anchor.YawRadians;
@@ -1121,6 +1262,10 @@ internal sealed class TownPeopleSim
             live.RoutePublishRevision = navigation.GraphRevision;
             live.RouteSolidRevision = navigation.SolidGraphRevision;
             live.State = TownPersonState.Walking;
+            live.WorkRoutine.Put(isThere: false);
+            live.SettledRoutine.Put(Settles.Out);
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
             return;
         }
 
@@ -1142,6 +1287,13 @@ internal sealed class TownPeopleSim
                 if (TryYawToward(live.WorldPos, playerWorldPos, out float towardPlayer))
                     live.YawRadians = towardPlayer;
                 live.WorldPos = Grounded(live.WorldPos.X, live.WorldPos.Z);
+                if (live.State == TownPersonState.Anchored && WanderingSettling.WorkFor(live.Activity, live.TargetAnchor.Kind) is Work talkedWork)
+                {
+                    ulong whoId = live.Who.Value != 0 ? live.Who.Value : live.Person.Id.Value;
+                    live.WorkRoutine.Step(talkedWork, wants: true, ready: true, kept: true, whoId, dt);
+                }
+                live.SocialTurn = SocialExchangeTurn.None;
+                live.SocialPartnerId = null;
                 continue;
             }
 
@@ -1385,11 +1537,20 @@ internal sealed class TownPeopleSim
             live.DoorAnchor = live.TargetAnchor;
             live.WorldPos = Grounded((float)live.TargetAnchor.WorldPos.X, (float)live.TargetAnchor.WorldPos.Z);
             live.YawRadians = live.TargetAnchor.YawRadians;
+            live.WorkRoutine.Put(isThere: false);
+            live.SettledRoutine.Put(Settles.Out);
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
         }
         else
         {
             live.State = TownPersonState.Anchored;
             live.OccupiedDoorAnchor = null;
+            // Arrival starts settling smoothly into work or anchored rest via RustyWorlds.Settling (#13422).
+            live.WorkRoutine.Put(isThere: false);
+            live.SettledRoutine.Put(Settles.Out);
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
             // If an unreachable goal became flooded, settle dry where the resident stands rather than snapping into water (#12696 R12696-2).
             Vector3 settlePos = navigation.IsWaterClosedAt(live.GoalWorldPos)
                 ? Grounded(live.WorldPos.X, live.WorldPos.Z)
@@ -1470,6 +1631,85 @@ internal sealed class TownPeopleSim
         float desiredYaw = NormalizeRadians(live.TargetAnchor.YawRadians + live.IdleLookOffset);
         live.YawRadians = TurnToward(live.YawRadians, desiredYaw, TurnRadiansPerSecond * 0.5f * dt);
         live.WorldPos = Grounded(live.WorldPos.X, live.WorldPos.Z);
+
+        // Step RustyWorlds.Settling work repertoire, anchored rest, and symmetric outdoor social Exchange (#13422).
+        ulong whoId = live.Who.Value != 0 ? live.Who.Value : live.Person.Id.Value;
+        bool ready = live.Stride <= 0.05f;
+        if (WanderingSettling.WorkFor(live.Activity, live.TargetAnchor.Kind) is Work work)
+        {
+            live.WorkRoutine.Step(work, wants: true, ready: ready, kept: false, whoId, dt);
+            live.SettledRoutine.Step(wants: false, ready: false, WanderingSettling.AnchorRestPassage, dt);
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
+        }
+        else
+        {
+            if (live.WorkRoutine.IsAt)
+                live.WorkRoutine.Step(WanderingSettling.CraftWork, wants: false, ready: false, kept: false, whoId, dt);
+            live.SettledRoutine.Step(wants: true, ready: ready, WanderingSettling.AnchorRestPassage, dt);
+            UpdateOutdoorSocialExchange(live, selfIndex);
+        }
+    }
+
+    private void UpdateOutdoorSocialExchange(Townsperson live, int selfIndex)
+    {
+        if (!WanderingSettling.IsSociableActivity(live.Activity))
+        {
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
+            return;
+        }
+
+        int nearest = FindNearestSociableNeighbour(live, selfIndex);
+        if (nearest < 0)
+        {
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
+            return;
+        }
+
+        Townsperson partner = people[nearest];
+        // Mutual nearest-neighbour pairing so nobody talks to someone already conversing with a third person.
+        if (FindNearestSociableNeighbour(partner, nearest) != selfIndex)
+        {
+            live.SocialTurn = SocialExchangeTurn.None;
+            live.SocialPartnerId = null;
+            return;
+        }
+
+        ulong selfId = live.Who.Value != 0 ? live.Who.Value : live.Person.Id.Value;
+        ulong partnerId = partner.Who.Value != 0 ? partner.Who.Value : partner.Person.Id.Value;
+        (bool speaks, bool listens) = WanderingSettling.SocialExchange.At(selfId, partnerId, nowSeconds);
+        live.SocialTurn = speaks ? SocialExchangeTurn.Speaking
+            : listens ? SocialExchangeTurn.Listening
+            : SocialExchangeTurn.None;
+        live.SocialPartnerId = partner.Person.Id;
+    }
+
+    private int FindNearestSociableNeighbour(Townsperson live, int selfIndex)
+    {
+        int best = -1;
+        float bestDistSq = WanderingSettling.SocialExchangeRangeSq;
+        for (int j = 0; j < people.Count; j++)
+        {
+            if (j == selfIndex) continue;
+            Townsperson other = people[j];
+            if (other.State != TownPersonState.Anchored || talkingTo == other.Person.Id)
+                continue;
+            if (!WanderingSettling.IsSociableActivity(other.Activity))
+                continue;
+
+            float dx = other.WorldPos.X - live.WorldPos.X;
+            float dz = other.WorldPos.Z - live.WorldPos.Z;
+            float distSq = (dx * dx) + (dz * dz);
+            if (distSq <= bestDistSq)
+            {
+                bestDistSq = distSq;
+                best = j;
+            }
+        }
+
+        return best;
     }
 
     private float ResolveStandingYaw(TownAnchor anchor, Vector3 standWorldPos) =>
@@ -1629,13 +1869,23 @@ internal sealed class TownPeopleSim
         : live.Person.Look.Childhood?.WalkSpeed ?? WalkSpeedMetresPerSecond;
 
     /// <summary>Someone as they are shown. A stride of 1 is a walk, and a run is as much more as it is faster.</summary>
-    internal static ActiveTownPersonSnapshot ToSnapshot(Townsperson p, double nowSeconds) => new(
-        p.Person, p.State, p.WorldPos, p.YawRadians, nowSeconds < p.AfraidUntil ? p.Stride * (RunSpeedMetresPerSecond / WalkSpeedMetresPerSecond) : p.Stride,
-        p.Activity, p.Reason, p.TargetAnchor, p.OccupiedDoorAnchor ?? p.DoorAnchor)
+    internal static ActiveTownPersonSnapshot ToSnapshot(Townsperson p, double nowSeconds)
     {
-        Fallen = p.Fallen,
-        Flinch = p.Flinch,
-    };
+        bool workActive = p.WorkRoutine.IsAt;
+        return new ActiveTownPersonSnapshot(
+            p.Person, p.State, p.WorldPos, p.YawRadians, nowSeconds < p.AfraidUntil ? p.Stride * (RunSpeedMetresPerSecond / WalkSpeedMetresPerSecond) : p.Stride,
+            p.Activity, p.Reason, p.TargetAnchor, p.OccupiedDoorAnchor ?? p.DoorAnchor)
+        {
+            Fallen = p.Fallen,
+            Flinch = p.Flinch,
+            SettlingStage = workActive ? p.WorkRoutine.Stage : p.SettledRoutine.Stage,
+            SettlingInto = workActive ? p.WorkRoutine.Into : p.SettledRoutine.Into,
+            WorkMove = workActive && p.WorkRoutine.Stage == Settles.In && !p.WorkRoutine.Pauses ? p.WorkRoutine.Does : SettlingWorkMoves.None,
+            WorkPaused = workActive && p.WorkRoutine.Pauses,
+            SocialTurn = p.SocialTurn,
+            SocialPartnerId = p.SocialPartnerId,
+        };
+    }
 
     private static double NextIdlePauseSeconds(PersonId id, int phase) =>
         4.0 + (TownPopulation.Unit($"idle-pause|{id.Value}|{phase}") * 5.0);

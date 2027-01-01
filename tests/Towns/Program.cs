@@ -14,6 +14,7 @@ using CraftSurvive.Game.Tests;
 using Rusty.Engine;
 using Rusty.Engine.Interaction;
 using Rusty.Engine.Testing;
+using RustyWorlds.Days;
 using RustyWorlds.Noticing;
 using RustyWorlds.Questing;
 using RustyWorlds.Trading;
@@ -2793,6 +2794,121 @@ Check.Section("WanderingTradeModule IOwnerRules: owned shop/house goods minded, 
             Check.That(stealLine.StartsWith("Steal", StringComparison.Ordinal) && stealLine.Contains("the provisioner's", StringComparison.Ordinal),
                 $"minded take renders Steal wording (got '{stealLine}')");
             return true;
+        });
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
+});
+
+Check.Section("Living-world OpeningHours, DayOverrides, and shop closed vs open access (#13422)", () =>
+{
+    // 1. Daytime shops (07:30-18:00) and inns (10:30-23:30) on WorldClock.DaySeconds.
+    double AtHour(long day, double hour) => (day + (hour / 24.0)) * WorldClock.DaySeconds;
+
+    Check.That(!TownOpeningHours.IsServiceOpen(TownOpeningHours.ProvisionerService, AtHour(2, 6.0), null, out _, out _),
+        "provisioner is closed at 06:00 (#13422)");
+    Check.Equal("Closed — opens at 07:30.", TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, AtHour(2, 6.0)),
+        "closed shop formats next opening time via OpeningHours.FormatTime (#13422)");
+    Check.That(TownOpeningHours.IsServiceOpen(TownOpeningHours.ProvisionerService, AtHour(2, 7.5), null, out _, out _),
+        "provisioner opens at 07:30 (#13422)");
+    Check.That(TownOpeningHours.IsServiceOpen(TownOpeningHours.ProvisionerService, AtHour(2, 17.9), null, out _, out _),
+        "provisioner remains open before 18:00 (#13422)");
+    Check.That(!TownOpeningHours.IsServiceOpen(TownOpeningHours.ProvisionerService, AtHour(2, 18.0), null, out _, out _),
+        "provisioner closes at 18:00 (#13422)");
+
+    Check.That(!TownOpeningHours.IsServiceOpen(TownOpeningHours.InnService, AtHour(2, 9.0), null, out _, out _),
+        "inn is closed at 09:00 (#13422)");
+    Check.That(TownOpeningHours.IsServiceOpen(TownOpeningHours.InnService, AtHour(2, 22.0), null, out _, out _),
+        "inn is open at 22:00 (#13422)");
+    Check.Equal("Closed — opens at 10:30.", TownOpeningHours.DescribeClosed(TownOpeningHours.InnService, AtHour(2, 9.0)),
+        "closed inn reports 10:30 opening (#13422)");
+
+    // 2. Composable DayOverrides: holiday all-day closure, intraday curfew, and overnight tavern wrap-around!
+    DayOverrides overrides = new(
+        new DayOverride(
+            "harvest-holiday",
+            hoursFor: (service, _, day) => day == 5 && service == TownOpeningHours.ProvisionerService
+                ? new HoursOverride(OpeningHours.Closed(WorldClock.DaySeconds), "Closed for Harvest Day.")
+                : null),
+        new DayOverride(
+            "festival-tavern",
+            hoursFor: (service, _, day) => day is 5 or 6 && service == TownOpeningHours.InnService
+                ? new HoursOverride(TownOpeningHours.FromMinutes(18 * 60, 2 * 60))
+                : null));
+
+    Check.Equal("Closed for Harvest Day.", TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, AtHour(5, 11.0), overrides),
+        "DayOverride holiday closes shop all day with custom reason (#13422)");
+    Check.That(TownOpeningHours.IsServiceOpen(TownOpeningHours.InnService, AtHour(5, 23.5), overrides, out OpeningHours nightInn, out _)
+        && nightInn.WrapsOvernight
+        && TownOpeningHours.IsServiceOpen(TownOpeningHours.InnService, AtHour(6, 1.5), overrides, out _, out _)
+        && !TownOpeningHours.IsServiceOpen(TownOpeningHours.InnService, AtHour(6, 2.0), overrides, out _, out _),
+        "overnight OpeningHours override stays open across midnight 18:00..02:00 and closes at 02:00 (#13422)");
+
+    // 3. TownModule & WanderingTradeModule surface OpeningHours closure messages vs open-hours absence!
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, 0), towns, Flat)!;
+    string tempDir = Path.Combine(Path.GetTempPath(), $"rw-town-hours-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files, PersistenceRoot = tempDir });
+        host.Call(engine =>
+        {
+            using ProductStore store = new(engine);
+            SaveIdentity id = new(1, 0x13422UL);
+            Holdings holdings = new(engine, store, id);
+            holdings.Start();
+            double clockHours = 6.0;
+            using WanderingTradeModule trade = new(engine, store, id, holdings, () => clockHours);
+            trade.Start();
+
+            double atClosed = AtHour(2, 6.0);
+            TradeOutcome closedBuy = trade.Buy(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => false,
+                closedReason: () => TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, atClosed));
+            Check.That(!closedBuy.Succeeded && closedBuy.Message == "Closed — opens at 07:30.",
+                $"Buy refused during closed hours surfaces OpeningHours message (got '{closedBuy.Message}', #13422)");
+
+            double atOpen = AtHour(2, 11.0);
+            TradeOutcome absentBuy = trade.Buy(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => false,
+                closedReason: () => TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, atOpen));
+            Check.That(!absentBuy.Succeeded && absentBuy.Message == "Nobody is at the counter just now.",
+                $"Buy refused during open hours with absent keeper keeps absent message (got '{absentBuy.Message}', #13422)");
+
+            TradeOutcome holidayBuy = trade.Buy(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => false,
+                closedReason: () => TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, AtHour(5, 11.0), overrides));
+            Check.That(!holidayBuy.Succeeded && holidayBuy.Message == "Closed for Harvest Day.",
+                $"Buy refused under Harvest Day override surfaces override message (got '{holidayBuy.Message}', #13422)");
+
+            WorldFrame frame = new();
+            frame.Commit((long)portSite.Frame.X, (long)PadHeight, (long)portSite.Frame.Z);
+            using TownPresence presence = new(engine, towns, frame, Flat);
+            presence.Follow([portSite], portSite.Frame.X, portSite.Frame.Z);
+            using TownModule module = new(engine, towns, _ => { })
+            {
+                IsServiceAttended = (_, _) => false,
+                ServiceClosedReason = (_, svc) => TownOpeningHours.DescribeClosed(svc, AtHour(5, 11.0), overrides),
+            };
+            module.Stand(presence, frame);
+            PlacedService prov = presence.Services.First(s => s.Service == TradeCatalog.ProvisionerService);
+            InteractionActionResult closedTalk = module.UseInteraction(new InteractionTarget(prov.Id, 1));
+            Check.That(!closedTalk.Performed && closedTalk.Message == "Closed for Harvest Day.",
+                $"TownModule.UseInteraction reports OpeningHours/DayOverride closure reason (got '{closedTalk.Message}', #13422)");
         });
     }
     finally

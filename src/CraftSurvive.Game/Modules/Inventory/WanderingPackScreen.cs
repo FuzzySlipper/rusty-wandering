@@ -190,6 +190,7 @@ internal sealed class WanderingPackScreen :
     private string? activeShopService;
     private string activeShopTitle = "Counter";
     private Func<bool>? activeShopKeeperAtCounter;
+    private Func<string?>? activeShopClosedReason;
     private string lastSaid = string.Empty;
     private bool truthMutatedInCall;
     private bool disposed;
@@ -406,8 +407,8 @@ internal sealed class WanderingPackScreen :
         return refusal;
     }
 
-    /// <summary>Opens the two-sided Pack screen with a town shop counter on the left side (#13113).</summary>
-    internal Refusal? OpenShop(TownSite site, string service, Func<bool>? keeperAtCounter = null)
+    /// <summary>Opens the two-sided Pack screen with a town shop counter on the left side (#13113, #13422).</summary>
+    internal Refusal? OpenShop(TownSite site, string service, Func<bool>? keeperAtCounter = null, Func<string?>? closedReason = null)
     {
         EnsureReady();
         lastSaid = string.Empty;
@@ -419,7 +420,7 @@ internal sealed class WanderingPackScreen :
 
         if (keeperAtCounter is not null && !keeperAtCounter())
         {
-            lastSaid = "Nobody is at the counter just now.";
+            lastSaid = closedReason?.Invoke() is { Length: > 0 } why ? why : "Nobody is at the counter just now.";
             return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
         }
 
@@ -428,6 +429,7 @@ internal sealed class WanderingPackScreen :
         activeShopService = service;
         activeShopTitle = $"{info.PlaceName} — Counter";
         activeShopKeeperAtCounter = keeperAtCounter;
+        activeShopClosedReason = closedReason;
         SyncFromTruth(force: true);
         Refusal? refusal = screenUses.Begin(playerActor, ShopCounterThingId, SearchVerb.Name);
         if (refusal is not null)
@@ -509,6 +511,7 @@ internal sealed class WanderingPackScreen :
         activeShopService = null;
         activeShopTitle = "Counter";
         activeShopKeeperAtCounter = null;
+        activeShopClosedReason = null;
     }
 
     /// <summary>
@@ -551,7 +554,7 @@ internal sealed class WanderingPackScreen :
             }
             if (activeShopKeeperAtCounter is not null && !activeShopKeeperAtCounter())
             {
-                lastSaid = "Nobody is at the counter just now.";
+                lastSaid = activeShopClosedReason?.Invoke() is { Length: > 0 } why ? why : "Nobody is at the counter just now.";
                 CloseOpenSide();
                 return;
             }
@@ -1454,7 +1457,7 @@ internal sealed class WanderingPackScreen :
     {
         if (trade is null || activeShopSite is null || activeShopService is null)
             return (0, "The counter is closed.");
-        TradeOutcome result = trade.Buy(activeShopSite, activeShopService, item, count, targetSlot, activeShopKeeperAtCounter, followedSelection: selection);
+        TradeOutcome result = trade.Buy(activeShopSite, activeShopService, item, count, targetSlot, activeShopKeeperAtCounter, followedSelection: selection, closedReason: activeShopClosedReason);
         return (result.Moved, result.Message);
     }
 
@@ -1462,7 +1465,7 @@ internal sealed class WanderingPackScreen :
     {
         if (trade is null || activeShopSite is null || activeShopService is null)
             return (0, "The counter is closed.");
-        TradeOutcome result = trade.Sell(activeShopSite, activeShopService, item, count, slot, activeShopKeeperAtCounter, selection);
+        TradeOutcome result = trade.Sell(activeShopSite, activeShopService, item, count, slot, activeShopKeeperAtCounter, selection, closedReason: activeShopClosedReason);
         return (result.Moved, result.Message);
     }
 

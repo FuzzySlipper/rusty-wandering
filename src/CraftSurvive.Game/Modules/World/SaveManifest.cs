@@ -150,7 +150,11 @@ internal static class SaveManifest
     internal static SaveKey PlayerLocations { get; } =
         new("player/locations", "player/locations.backup", "WorldLocations", 0x434F_4C50, 1);
 
+    /// <summary>Living-world town routines (<see cref="RustyWorlds.Days.WeatherShelterState"/>, post-rain linger, and active <see cref="RustyWorlds.Days.SetOut"/> errands, #13422).</summary>
+    internal static SaveKey TownRoutines { get; } =
+        new("towns/routines", "towns/routines.backup", "TownPeopleSim", 0x5452_4E54, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, WorldCarrying, WorldUseBridge, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests, PlayerLocations];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, WorldCarrying, WorldUseBridge, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests, PlayerLocations, TownRoutines];
 }

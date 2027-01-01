@@ -20,8 +20,10 @@ using Rusty.Engine.Debugging;
 using Rusty.Engine.Interaction;
 using Rusty.Engine.Testing;
 using RustyWorlds.Actors;
+using RustyWorlds.Days;
 using RustyWorlds.Developing;
 using RustyWorlds.Land;
+using RustyWorlds.Settling;
 
 const ulong TestWorldSeed = 19UL;
 const double PadHeight = 10;
@@ -279,7 +281,9 @@ if (args is ["cost"])
 // shared street space and return indoors. The explorer run below is independent.
 // #13411 (Engine 0.1.0-dev.8b14b121db16 crowd/body stepping fixes #13241/#13312/#13318/#13319):
 // H-port-lee 4AFFB5341C154027 -> 7E41E884CC347CFF (all 513k+ invariants & H-village unchanged).
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "C700F382E9F741AF"), ("H-port-lee", 0, "7E41E884CC347CFF") })
+// #13422 (adopt RustyWorlds.Days WeatherShelter post-rain leave jitter & SocialVisits DayDraw attendance/jitter):
+// H-village C700F382E9F741AF -> 09EDD863A8769FCE, H-port-lee 7E41E884CC347CFF -> 91D9CC67158FDDE8 (all invariants intact).
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "09EDD863A8769FCE"), ("H-port-lee", 0, "91D9CC67158FDDE8") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -2037,12 +2041,17 @@ Check.Section("TownPeopleSim preserves occupied indoor doorway across inn shelte
             TownAnchor homeDoor = portAnchors.HomeDoorFor(sheltered.Person.Home);
             Vector3 innWalkable = nav.ResolveWalkableAnchor(innDoor);
 
-            // Clear the rain on the very next minute with dt=0 so we inspect the exact emergence position before walking steps.
-            minute++;
-            shelterSim.Update(portSite, _ => portRoster, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
-            Check.Equal(1, shelterSim.Reconciliations, "clearing rain one minute later must stay on live transition path");
+            // Clear the rain on the very next minute and step clear minutes with dt=0 until WeatherShelter's
+            // staggered post-rain leave jitter elapses, inspecting the exact emergence position before walking steps (#11640, #13422).
+            ActiveTownPersonSnapshot emerged = sheltered;
+            for (int clearStep = 0; clearStep < 6 && emerged.State == TownPersonState.IndoorsOffStage; clearStep++)
+            {
+                minute++;
+                shelterSim.Update(portSite, _ => portRoster, new WorldTime(3, minute / 1440.0), EnvironmentChannels.Clear, arrival, 1, 0.0, enforceRange: false);
+                emerged = shelterSim.AllPeople().Single(p => p.Person.Id == sheltered.Person.Id);
+            }
+            Check.Equal(1, shelterSim.Reconciliations, "clearing rain minutes later must stay on live transition path");
 
-            ActiveTownPersonSnapshot emerged = shelterSim.AllPeople().Single(p => p.Person.Id == sheltered.Person.Id);
             Check.Equal(TownPersonState.Walking, emerged.State,
                 $"inn-sheltered resident {sheltered.Person.FullName} must emerge walking when rain clears");
             double distFromInn = double.Hypot(emerged.WorldPos.X - innWalkable.X, emerged.WorldPos.Z - innWalkable.Z);
@@ -5730,6 +5739,194 @@ Check.Section("Weather & seasonal clothing modulation: fitted adults/children/no
         {
             mainCamera.Dispose();
         }
+    });
+});
+
+Check.Section("Living-world Days & Settling routines: OpeningHours/DayOverrides, WeatherShelter retention & leave-linger, SocialVisits, Settling AtWork/Exchange, and TownRoutines save/reload (#13422)", () =>
+{
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite site = TownSite.For(port, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Port Lee", culture, people);
+    PersonRecord provRecord = WorldNotables.ResolveServiceKeeper(roster, "provisioner")!;
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    Vector3 arrival = new((float)site.Arrival.X, (float)PadHeight, (float)site.Arrival.Z);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    host.Call(engine =>
+    {
+        SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+        UploadTownCollision(engine, session, site, towns, content, origin);
+
+        TownPeopleNavigation nav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownActors actors = new();
+        TownPeopleSim sim = new(towns, people, nav, Flat, actors.Folk);
+
+        // 1. Midday clear: shopkeeper anchored at counter settles into RustyWorlds.Settling.AtWork (Settles.In, WorkMove > 0),
+        //    pauses cleanly during BeginTalk (kept: true -> WorkPaused == true), and resumes after EndTalk!
+        WorldTime midday = new(Day: 3, DayFraction: 11.0 / 24.0);
+        sim.Update(site, _ => roster, midday, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Townsperson provLive = actors.Townspeople().Single(p => p.Person.Id == provRecord.Id);
+        Check.That(sim.IsKeeperAttending(provRecord.Id), "provisioner is attending counter at 11:00 clear (#13422)");
+
+        WorldTime t = midday;
+        for (int s = 0; s < 10; s++)
+        {
+            t = WorldClock.Advance(t, 0.2);
+            sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        }
+        ActiveTownPersonSnapshot workSnap = sim.AllPeople().Single(p => p.Person.Id == provRecord.Id);
+        Check.That(workSnap.SettlingStage == Settles.In && workSnap.WorkMove != SettlingWorkMoves.None && !workSnap.WorkPaused,
+            $"anchored counter keeper runs AtWork repertoire (stage={workSnap.SettlingStage}, move={workSnap.WorkMove}, paused={workSnap.WorkPaused}, #13422)");
+
+        // Speak to keeper -> AtWork reaches safe stop point and sets WorkPaused = true.
+        Check.That(sim.BeginTalk(provRecord.Id, provLive.WorldPos + new Vector3(0f, 0f, 2f)), "BeginTalk succeeds for counter keeper (#13422)");
+        for (int s = 0; s < 25; s++)
+        {
+            t = WorldClock.Advance(t, 0.2);
+            sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, provLive.WorldPos + new Vector3(0f, 0f, 2f), collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        }
+        ActiveTownPersonSnapshot pausedSnap = sim.AllPeople().Single(p => p.Person.Id == provRecord.Id);
+        Check.That(pausedSnap.SettlingStage == Settles.In && pausedSnap.WorkPaused,
+            $"AtWork pauses cleanly while talking to player (stage={pausedSnap.SettlingStage}, paused={pausedSnap.WorkPaused}, #13422)");
+
+        // EndTalk -> after Work.Rests (1.5s), keeper resumes work repertoire automatically!
+        sim.EndTalk();
+        for (int s = 0; s < 15; s++)
+        {
+            t = WorldClock.Advance(t, 0.2);
+            sim.Update(site, _ => roster, t, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.2, enforceRange: false);
+        }
+        ActiveTownPersonSnapshot resumedSnap = sim.AllPeople().Single(p => p.Person.Id == provRecord.Id);
+        Check.That(resumedSnap.SettlingStage == Settles.In && !resumedSnap.WorkPaused && resumedSnap.WorkMove != SettlingWorkMoves.None,
+            $"AtWork resumes after EndTalk + Rests delay (stage={resumedSnap.SettlingStage}, paused={resumedSnap.WorkPaused}, move={resumedSnap.WorkMove}, #13422)");
+
+        // 2. DayOverride holiday closing provisioner takes keeper off-duty cleanly; removing restores attendance!
+        sim.AddDayOverride(new DayOverride(
+            "harvest-day",
+            hoursFor: (svc, _, day) => day == 3 && svc == TownOpeningHours.ProvisionerService
+                ? new HoursOverride(OpeningHours.Closed(WorldClock.DaySeconds), "Closed for Harvest Day.")
+                : null));
+        WorldTime holidayTime = new(Day: 3, DayFraction: 13.0 / 24.0);
+        sim.Update(site, _ => roster, holidayTime, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.Equal("Closed for Harvest Day.", sim.Days!.DescribeServiceClosed(TownOpeningHours.ProvisionerService, holidayTime.Seconds),
+            "WanderingPeopleDays surfaces DayOverride closure message (#13422)");
+        Check.That(!sim.IsKeeperAttending(provRecord.Id),
+            "provisioner is NOT attending counter when Harvest Day override closes the shop (#13422)");
+        Check.Equal("off-duty", sim.BeingOf(provRecord.Id)?.Stay.Does,
+            "provisioner transitions to off-duty under holiday closure (#13422)");
+        Check.That(sim.RemoveDayOverride("harvest-day"), "RemoveDayOverride removes harvest-day (#13422)");
+
+        // 3. SocialVisits evening gathering (19:30): governed by ReasonSocialVisit, respects curfew override & extended shop hours!
+        WorldTime evening = new(Day: 3, DayFraction: 19.5 / 24.0);
+        actors.Roster.Step(evening.Seconds);
+        sim.Update(site, _ => roster, evening, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        List<Townsperson> visitors = [.. actors.Townspeople().Where(p =>
+            string.Equals(sim.BeingOf(p.Person.Id)?.Reason, WanderingPeopleDays.ReasonSocialVisit, StringComparison.Ordinal))];
+        Check.That(visitors.Count > 0, $"at 19:30 SocialVisits governs evening inn visitors (count={visitors.Count}, #13422)");
+        string visitorExplain = sim.ExplainPerson(visitors[0].Person.Id);
+        Check.That(visitorExplain.Contains(WanderingPeopleDays.ReasonSocialVisit, StringComparison.OrdinalIgnoreCase)
+            && visitorExplain.Contains(WanderingPeopleDays.ReasonUsualDay, StringComparison.OrdinalIgnoreCase),
+            $"Reasons.Explain lists '{WanderingPeopleDays.ReasonSocialVisit}' above '{WanderingPeopleDays.ReasonUsualDay}' (#13422):\n{visitorExplain}");
+
+        // Curfew DayOverride closing "inn" halts SocialVisits immediately!
+        sim.AddDayOverride(new DayOverride(
+            "evening-curfew",
+            hoursFor: (svc, _, _) => svc == TownOpeningHours.InnService
+                ? new HoursOverride(OpeningHours.Closed(WorldClock.DaySeconds), "Closed under curfew.")
+                : null));
+        WorldTime curfewEvening = new(Day: 3, DayFraction: 19.75 / 24.0);
+        sim.Update(site, _ => roster, curfewEvening, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        int curfewVisitors = actors.Townspeople().Count(p =>
+            string.Equals(sim.BeingOf(p.Person.Id)?.Reason, WanderingPeopleDays.ReasonSocialVisit, StringComparison.Ordinal));
+        Check.Equal(0, curfewVisitors, "curfew closing inn halts all SocialVisits (#13422)");
+        sim.RemoveDayOverride("evening-curfew");
+
+        // Extended shop hours override at 19:30 keeps provisioner on duty (SocialVisits.IsOffDuty == false)!
+        sim.AddDayOverride(new DayOverride(
+            "night-market",
+            hoursFor: (svc, _, day) => day == 3 && svc == TownOpeningHours.ProvisionerService
+                ? new HoursOverride(TownOpeningHours.FromMinutes(450, 1260))
+                : null));
+        WorldTime extendedEvening = new(Day: 3, DayFraction: 19.9 / 24.0);
+        sim.Update(site, _ => roster, extendedEvening, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.That(sim.IsKeeperAttending(provRecord.Id) && sim.BeingOf(provRecord.Id)?.Stay.Does == "work",
+            $"extended shop OpeningHours override keeps provisioner on duty at 19:54 instead of visiting inn (does={sim.BeingOf(provRecord.Id)?.Stay.Does}, #13422)");
+        sim.RemoveDayOverride("night-market");
+
+        // 4. WeatherShelter active-spell retention, post-rain leave jitter, and TownRoutines save/reload continuity!
+        WorldTime stormStart = new(Day: 4, DayFraction: 10.0 / 24.0);
+        EnvironmentChannels storm = new(Precipitation: 0.80, Cloud: 0.95, Wind: 0.55, Cold: 0.40, Murk: 0.25, Arcane: 0);
+        sim.Update(site, _ => roster, stormStart, storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        WeatherShelterState activeShelterState = sim.Days!.WeatherShelter.Read();
+        Check.That(activeShelterState.Sheltering.Count > 0,
+            $"storm admits residents into RustyWorlds.Days.WeatherShelter (sheltering={activeShelterState.Sheltering.Count}, #13422)");
+
+        // Start a live errand too so TownRoutinesSnapshot persists BOTH WeatherShelterState AND SetOut errands!
+        TownAnchor errandTarget = sim.ActiveAnchors!.ByKind(TownAnchorKind.MarketSpot).FirstOrDefault() ?? sim.ActiveAnchors.FallbackArrival;
+        Townsperson runner = actors.Townspeople().First(p => p.Person.Id != provRecord.Id);
+        Check.That(sim.BeginErrand(runner.Person.Id, "storm-check", "storm-check", errandTarget, indoors: false, durationSeconds: 120d),
+            "BeginErrand registers errand before save (#13422)");
+
+        TownRoutinesSnapshot saved = sim.ReadRoutinesSnapshot();
+        SaveIdentity saveId = new(1, TestWorldSeed);
+        TownRoutinesCodec codec = new(saveId);
+        TownRoutinesSnapshot roundTripped = codec.Decode(codec.Encode(saved));
+        Check.That(roundTripped.TownKey == site.Key
+            && roundTripped.WeatherShelter.Sheltering.SequenceEqual(activeShelterState.Sheltering)
+            && roundTripped.Errands.Count == 1
+            && roundTripped.Errands[0].What == "storm-check",
+            "TownRoutinesCodec round-trips WeatherShelterState and active SetOut errands cleanly (#13422)");
+
+        // Reload into a fresh TownPeopleSim mid-storm: restored residents stay retained in WeatherShelter and errand survives!
+        TownActors reloadedActors = new();
+        TownPeopleNavigation reloadedNav = new(engine, session, w => w - origin, l => l + origin, Flat);
+        TownPeopleSim reloadedSim = new(towns, people, reloadedNav, Flat, reloadedActors.Folk);
+        reloadedSim.RestoreRoutinesSnapshot(roundTripped, stormStart.Seconds);
+        reloadedSim.Update(site, _ => roster, stormStart, storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+        Check.That(reloadedSim.Days!.WeatherShelter.Read().Sheltering.Count == activeShelterState.Sheltering.Count,
+            "reloaded TownPeopleSim restores WeatherShelter retention count cleanly (#13422)");
+        Check.Equal(1, reloadedSim.Days.ReadErrands().Count, "reloaded TownPeopleSim restores active SetOut errand (#13422)");
+
+        // Rain clears live on sim -> WeatherShelter MaxLeaveJitter keeps at least one resident lingering briefly before clearing!
+        WorldTime rainCleared = WorldClock.Advance(stormStart, 0.5);
+        sim.Update(site, _ => roster, rainCleared, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        int lingeringRightAfterRain = sim.Days!.WeatherShelter.Read().Sheltering.Count;
+        Check.That(lingeringRightAfterRain > 0,
+            $"WeatherShelter post-rain leave jitter retains residents right after rain stops (lingering={lingeringRightAfterRain}, #13422)");
+
+        // Advance past MaxLeaveJitter (3 in-game minutes = 2.5s real) -> WeatherShelter clears completely!
+        WorldTime afterLeaveJitter = WorldClock.Advance(rainCleared, WanderingPeopleDays.WeatherLeaveLingerSeconds + 1.0);
+        sim.Update(site, _ => roster, afterLeaveJitter, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+        Check.Equal(0, sim.Days.WeatherShelter.Read().Sheltering.Count,
+            "WeatherShelter clears all lingering residents once MaxLeaveJitter expires (#13422)");
+
+        // 5. Outdoor social Exchange: two nearby anchored sociable residents take symmetric Speaking/Listening turns!
+        Townsperson[] sociable = [.. actors.Townspeople().Where(p =>
+            p.State == TownPersonState.Anchored && WanderingSettling.IsSociableActivity(p.Activity))];
+        if (sociable.Length >= 2)
+        {
+            // Place two sociable residents 1.8m apart and step across a few seconds to verify symmetric Exchange turns.
+            sociable[1].WorldPos = sociable[0].WorldPos + new Vector3(1.8f, 0f, 0f);
+            bool sawSymmetricExchange = false;
+            WorldTime exT = afterLeaveJitter;
+            for (int step = 0; step < 30 && !sawSymmetricExchange; step++)
+            {
+                exT = WorldClock.Advance(exT, 0.5);
+                sim.Update(site, _ => roster, exT, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.25, enforceRange: false);
+                ActiveTownPersonSnapshot a = sim.AllPeople().Single(p => p.Person.Id == sociable[0].Person.Id);
+                ActiveTownPersonSnapshot b = sim.AllPeople().Single(p => p.Person.Id == sociable[1].Person.Id);
+                if (a.SocialPartnerId == b.Person.Id && b.SocialPartnerId == a.Person.Id
+                    && ((a.SocialTurn == SocialExchangeTurn.Speaking && b.SocialTurn == SocialExchangeTurn.Listening)
+                        || (a.SocialTurn == SocialExchangeTurn.Listening && b.SocialTurn == SocialExchangeTurn.Speaking)))
+                {
+                    sawSymmetricExchange = true;
+                }
+            }
+            Check.That(sawSymmetricExchange, "RustyWorlds.Settling.Exchange produces symmetric Speaking/Listening turns between nearby sociable residents (#13422)");
+        }
+
+        reloadedSim.Release();
+        sim.Release();
     });
 });
 
