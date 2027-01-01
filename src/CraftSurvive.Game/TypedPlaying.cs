@@ -30,7 +30,7 @@ public sealed partial class CraftSurviveProduct
             Noticing: () => noticing,
             Roads: () => expeditionRoads,
             SceneName: ResolveTypedSceneName,
-            FeetLocal: () => frame.ToLocal(player.WorldFeetPosition),
+            FeetLocal: () => player.LocalFeetPosition,
             EyesLocal: () => player.LocalEyePosition,
             FeetWorld: () => player.WorldFeetPosition,
             YawRadians: () => player.YawRadians,
@@ -41,6 +41,8 @@ public sealed partial class CraftSurviveProduct
                 : expeditionRoads?.HoldsLoading == true ? "Landing on ground"
                 : null,
             ResolveFocus: ResolveTypedFocus,
+            IsPaused: () => paused,
+            IsHardHeld: () => OnTitle || town.Open || mapOpen || awaitingWeatherReveal || simulationTime.Paused,
             ClockSeconds: () => noticing?.ClockNow ?? conditions.Time.Seconds,
             BusyPackUse: () => actions.PlayTime.BusyWith,
             TurnTowardLocal: TurnPlayerTowardLocal,
@@ -111,20 +113,19 @@ public sealed partial class CraftSurviveProduct
 
     private void StepPlayerToLocal(Vector3 localFeet, float yawRadians)
     {
-        Vector3 worldFeet = frame.ToWorld(localFeet);
-        double feetY;
         if (player.InSeparateSpace)
         {
-            feetY = worldFeet.Y;
+            player.MoveWithinSeparateSpace(localFeet);
+            player.LookTo(yawRadians, 0d);
+            RustyWorlds.Playing.Gaze separateGaze = player.LocalGaze;
+            worldThings.RefreshGaze(separateGaze.Eyes, separateGaze.Forward);
+            return;
         }
-        else if (worldBarriers.CastSupportDown(localFeet + (Vector3.UnitY * SupportCastOriginHeightMetres), SupportCastMaxDistanceMetres) is float supportLocalY)
-        {
-            feetY = frame.ToWorld(localFeet with { Y = supportLocalY }).Y;
-        }
-        else
-        {
-            feetY = terrain.GroundAt(worldFeet.X, worldFeet.Z);
-        }
+
+        Vector3 worldFeet = frame.ToWorld(localFeet);
+        double feetY = worldBarriers.CastSupportDown(localFeet + (Vector3.UnitY * SupportCastOriginHeightMetres), SupportCastMaxDistanceMetres) is float supportLocalY
+            ? frame.ToWorld(localFeet with { Y = supportLocalY }).Y
+            : terrain.GroundAt(worldFeet.X, worldFeet.Z);
         player.Teleport(worldFeet.X, feetY + PlayerStandingCenterOffsetMetres, worldFeet.Z);
         player.LookTo(yawRadians, 0d);
         RustyWorlds.Playing.Gaze gaze = player.LocalGaze;

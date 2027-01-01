@@ -648,7 +648,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             result.Add((WanderingNoticingIds.PlayerId, pack));
         foreach (TrackedContainer entry in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
         {
-            if (entry.Ephemeral != separate || entry.Holds is null) continue;
+            if ((entry.Ephemeral && !separate) || entry.Holds is null) continue;
             result.Add((entry.Id, entry.Holds));
         }
         return result;

@@ -35,6 +35,8 @@ internal sealed record WanderingTypedGameBindings(
     Func<bool> IsLoading,
     Func<string?> LoadingMessage,
     Func<FocusState> ResolveFocus,
+    Func<bool> IsPaused,
+    Func<bool> IsHardHeld,
     Func<double> ClockSeconds,
     Func<string?> BusyPackUse,
     Action<Vector3> TurnTowardLocal,
@@ -90,49 +92,50 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     }
 
     private readonly WanderingTypedGameBindings bindings;
-    private readonly Sight sight;
     private readonly PlayTime playTime;
-    private readonly Search search;
-    private readonly WorldActions playingActions;
-    private readonly UseActions useActions;
     private readonly WanderingSightRules sightRules;
     private readonly List<Happening> happenings = [];
     private readonly List<WorldThingsModule.WorldThingSightSnapshot> snapshotScratch = [];
     private readonly Dictionary<string, WorldThingsModule.WorldThingSightSnapshot> snapshotsById = new(StringComparer.Ordinal);
     private readonly HashSet<long> seenReportAccounts = [];
 
+    private Barriers boundBarriers = null!;
+    private Uses boundUses = null!;
+    private UseKey boundUseKey = null!;
+    private Contents boundContents = null!;
+    private Sight sight = null!;
+    private Search search = null!;
+    private WorldActions playingActions = null!;
+    private UseActions useActions = null!;
+
     private long nextHappeningNumber;
+    private long stepCount;
     private double played;
     private string? lastAsked;
     private string? lastOutcome;
     private ActiveWalk? activeWalk;
+    private bool rebindingSpace;
     private bool disposed;
 
     internal WanderingTypedGame(WanderingTypedGameBindings bindings)
     {
         this.bindings = bindings ?? throw new ArgumentNullException(nameof(bindings));
         sightRules = new WanderingSightRules(this);
-        sight = new Sight(sightRules, new WalkGround(bindings.Barriers.Current));
 
         playTime = new PlayTime { Waits = true };
         playTime.Takes("using", () => bindings.Things.Uses.Busy(bindings.Things.PlayerActor));
         playTime.Takes("door", () => bindings.Things.AnyDoorTransitioning(), canAct: true);
         playTime.Takes("walking", () => activeWalk is not null, canAct: true);
         playTime.Takes("pack-use", () => bindings.BusyPackUse() is not null);
-        playTime.Holds("paused", () => bindings.ResolveFocus().Mode == InputFocusMode.Modal, alsoByHand: false);
+        playTime.Holds("loading", () => Loads || Loading is not null, alsoByHand: true);
+        playTime.Holds("world-held", () => bindings.IsHardHeld(), alsoByHand: true);
+        playTime.Holds("paused", () => bindings.IsPaused() || bindings.ResolveFocus().Mode == InputFocusMode.Modal, alsoByHand: false);
 
-        search = new Search(bindings.Things.Uses, bindings.Things.ActiveContents, bindings.Things.PlayerActor, AskInternal);
-        playingActions = new WorldActions(sight, bindings.TurnTowardLocal, LookAbout)
-        {
-            Held = () => playTime.HeldBy,
-            Time = playTime,
-        };
-        useActions = new UseActions(playingActions, sight, bindings.Things.Uses, bindings.Things.UseKey, bindings.Things.PlayerActor, search)
-        {
-            Held = () => playTime.HeldBy,
-        };
-
-        RegisterAdapterActions();
+        BindSpace(
+            bindings.Barriers.Current,
+            bindings.Things.Uses,
+            bindings.Things.UseKey,
+            bindings.Things.ActiveContents);
 
         bindings.Things.OnUsed += HandleWorldThingUsed;
         bindings.Things.OnWitnessCallout += HandleWitnessCallout;
@@ -140,10 +143,27 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     }
 
     /// <summary>Live <see cref="Search"/> screen state mirrored for Channel 1 typed portion verbs (#13418).</summary>
-    internal Search Search => search;
+    internal Search Search
+    {
+        get
+        {
+            EnsureSpaceBound();
+            return search;
+        }
+    }
 
     /// <summary>Underlying <see cref="UseActions"/> wired into this typed adapter (#13418).</summary>
-    internal UseActions UseActions => useActions;
+    internal UseActions UseActions
+    {
+        get
+        {
+            EnsureSpaceBound();
+            return useActions;
+        }
+    }
+
+    /// <summary>Monotonic count of live product steps actually delivered to <see cref="OnProductStepped"/> (#13418 R13418-2).</summary>
+    internal long StepCount => stepCount;
 
     /// <inheritdoc />
     public string Scene => bindings.SceneName();
@@ -152,10 +172,24 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     public double Played => played;
 
     /// <inheritdoc />
-    public Sight Sight => sight;
+    public Sight Sight
+    {
+        get
+        {
+            EnsureSpaceBound();
+            return sight;
+        }
+    }
 
     /// <inheritdoc />
-    public WorldActions Actions => playingActions;
+    public WorldActions Actions
+    {
+        get
+        {
+            EnsureSpaceBound();
+            return playingActions;
+        }
+    }
 
     /// <inheritdoc />
     public PlayTime Time => playTime;
@@ -189,6 +223,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     {
         get
         {
+            EnsureSpaceBound();
             if (Loads || Loading is not null)
                 return FocusState.Loading(Loading ?? "Loading");
             FocusState productFocus = bindings.ResolveFocus();
@@ -250,13 +285,24 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     }
 
     /// <inheritdoc />
-    public string? Outcome =>
-        lastOutcome
-        ?? (IsOfHands ? useActions.Came : null);
+    public string? Outcome
+    {
+        get
+        {
+            EnsureSpaceBound();
+            return lastOutcome ?? (IsOfHands ? useActions.Came : null);
+        }
+    }
 
     /// <inheritdoc />
-    public IReadOnlyList<Offer>? Offered =>
-        IsOfHands ? useActions.Offered : null;
+    public IReadOnlyList<Offer>? Offered
+    {
+        get
+        {
+            EnsureSpaceBound();
+            return IsOfHands ? useActions.Offered : null;
+        }
+    }
 
     /// <inheritdoc />
     public Refusal? Ask(Asked asked) => AskInternal(asked);
@@ -271,6 +317,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     /// <inheritdoc />
     public string Everything()
     {
+        EnsureSpaceBound();
         Vector3 feet = Feet;
         FocusState focus = Focus ?? FocusState.World;
         return string.Create(
@@ -296,6 +343,8 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     internal void OnProductStepped(double elapsedSeconds)
     {
         if (disposed || elapsedSeconds <= 0d) return;
+        EnsureSpaceBound();
+        stepCount++;
         played += elapsedSeconds;
         playTime.Passed(elapsedSeconds);
         StepWalk(elapsedSeconds);
@@ -312,11 +361,118 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
         activeWalk = null;
     }
 
+    private void EnsureSpaceBound()
+    {
+        if (disposed || rebindingSpace) return;
+        Barriers liveBarriers = bindings.Barriers.Current;
+        Uses liveUses = bindings.Things.Uses;
+        UseKey liveUseKey = bindings.Things.UseKey;
+        Contents liveContents = bindings.Things.ActiveContents;
+        if (ReferenceEquals(liveBarriers, boundBarriers)
+            && ReferenceEquals(liveUses, boundUses)
+            && ReferenceEquals(liveUseKey, boundUseKey)
+            && ReferenceEquals(liveContents, boundContents))
+        {
+            return;
+        }
+
+        rebindingSpace = true;
+        try
+        {
+            activeWalk = null;
+            lastAsked = null;
+            lastOutcome = null;
+            snapshotsById.Clear();
+            snapshotScratch.Clear();
+            BindSpace(liveBarriers, liveUses, liveUseKey, liveContents);
+            LookAbout();
+        }
+        finally
+        {
+            rebindingSpace = false;
+        }
+    }
+
+    private void BindSpace(Barriers liveBarriers, Uses liveUses, UseKey liveUseKey, Contents liveContents)
+    {
+        boundBarriers = liveBarriers;
+        boundUses = liveUses;
+        boundUseKey = liveUseKey;
+        boundContents = liveContents;
+
+        sight = new Sight(sightRules, new WalkGround(liveBarriers));
+        search = new Search(liveUses, liveContents, bindings.Things.PlayerActor, AskInternal);
+        playingActions = new WorldActions(sight, bindings.TurnTowardLocal, LookAbout)
+        {
+            Held = ResolveWorldActionHold,
+            Time = playTime,
+        };
+        useActions = new UseActions(playingActions, sight, liveUses, liveUseKey, bindings.Things.PlayerActor, search)
+        {
+            Held = ResolveUseActionHold,
+            HeldFromPack = ResolvePackActionHold,
+        };
+        RegisterAdapterActions();
+    }
+
+    private bool IsPausedNow =>
+        bindings.IsPaused() || bindings.ResolveFocus().Mode == InputFocusMode.Modal;
+
+    private string? ResolveWorldActionHold()
+    {
+        if (Loads || Loading is not null)
+            return Loading ?? "Loading.";
+        FocusState focus = Focus ?? FocusState.World;
+        if (bindings.IsHardHeld())
+            return FormatScreenOrHoldReason(focus, "World is held.");
+        if (IsPausedNow)
+            return "Game is paused.";
+        if (!focus.AcceptsWorldActions)
+            return FormatScreenOrHoldReason(focus, "Close the open screen before acting in the world.");
+        return null;
+    }
+
+    private string? ResolveUseActionHold()
+    {
+        if (Loads || Loading is not null)
+            return Loading ?? "Loading.";
+        FocusState focus = Focus ?? FocusState.World;
+        if (bindings.IsHardHeld())
+            return FormatScreenOrHoldReason(focus, "World is held.");
+        if (IsPausedNow)
+            return "Game is paused.";
+        if (!focus.AcceptsWorldActions && !IsPackScreenFocus(focus))
+            return FormatScreenOrHoldReason(focus, "Close the open screen first.");
+        return null;
+    }
+
+    private string? ResolvePackActionHold()
+    {
+        if (Loads || Loading is not null)
+            return Loading ?? "Loading.";
+        FocusState focus = Focus ?? FocusState.World;
+        if (bindings.IsHardHeld())
+            return FormatScreenOrHoldReason(focus, "World is held.");
+        if (focus.Mode == InputFocusMode.Screen && !IsPackScreenFocus(focus))
+            return FormatScreenOrHoldReason(focus, "Close the open screen first.");
+        return null;
+    }
+
+    private static bool IsPackScreenFocus(FocusState focus) =>
+        focus.Mode == InputFocusMode.Screen
+        && string.Equals(focus.Screen, "pack", StringComparison.Ordinal);
+
+    private static string FormatScreenOrHoldReason(FocusState focus, string fallback) =>
+        focus.Screen is { Length: > 0 } screen
+            ? $"Cannot act while {screen} is open."
+            : fallback;
+
     private bool IsOfHands =>
         lastAsked is string cmd && (cmd == "deal" || useActions.Names.Contains(cmd));
 
     private Refusal? AskInternal(Asked asked)
     {
+        EnsureSpaceBound();
         lastOutcome = null;
         lastAsked = asked.Do;
         Refusal? refusal = playingActions.Ask(asked);
@@ -341,13 +497,17 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
         playingActions.Add(new WorldPlayerAction("wait", "Let play time pass for the given seconds.", asked =>
         {
             double seconds = asked.Much ?? 1d;
-            playTime.LetPass(seconds);
-            lastOutcome = string.Create(CultureInfo.InvariantCulture, $"Waited {seconds:0.##} s.");
+            lastOutcome = playTime.LetPass(seconds)
+                ? string.Create(CultureInfo.InvariantCulture, $"Waited {seconds:0.##} s.")
+                : "Cannot wait while the world is held.";
         })
         {
             On = ActsOn.Nothing,
             Much = new("seconds", MinimumWaitSeconds, MaximumWaitSeconds),
             NeedsMuch = true,
+            Refuses = _ => playTime.HeldFast is not null
+                ? new Refusal(RefusalKind.NotReady, ResolveWorldActionHold() ?? "Cannot wait while the world is held.")
+                : null,
         });
 
         playingActions.Add(new WorldPlayerAction("turn", "Turn to face a cardinal direction.", asked =>
@@ -378,9 +538,11 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
         {
             On = ActsOn.Nothing,
             WhileHeld = true,
-            Refuses = _ => (!search.IsOpen && !bindings.PackScreen.IsOpen)
-                ? new Refusal(RefusalKind.AgainstTheRules, "No screen is open to close.")
-                : null,
+            Refuses = _ => bindings.IsHardHeld()
+                ? new Refusal(RefusalKind.NotReady, ResolveWorldActionHold() ?? "Cannot close that screen here.")
+                : (!search.IsOpen && !bindings.PackScreen.IsOpen)
+                    ? new Refusal(RefusalKind.AgainstTheRules, "No screen is open to close.")
+                    : null,
         });
     }
 
@@ -532,6 +694,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     private void HandleWorldThingUsed(in Used used)
     {
         if (disposed) return;
+        EnsureSpaceBound();
         search.Told(in used);
 
         if (used.Who != bindings.Things.PlayerActor) return;

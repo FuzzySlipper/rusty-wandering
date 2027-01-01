@@ -118,6 +118,8 @@ public sealed partial class CraftSurviveProduct
 
     internal void ProbeEnterPlay() => EnterPlay();
 
+    internal void ProbeReturnToTitle() => ReturnToTitle();
+
     internal void ProbeEnterObserverOverhead(Vector3 focusWorld, float altitudeMetres) =>
         observerCamera.EnterOverheadTown(focusWorld, altitudeMetres);
 

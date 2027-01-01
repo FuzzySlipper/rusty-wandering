@@ -70,11 +70,17 @@ internal sealed class WanderingQaRunner : IDisposable
     internal void RecordStockCause(string item, long delta, string cause) =>
         pendingCauses.Add(new QaStockCause(item, delta, cause));
 
-    /// <summary>Advances the real <see cref="CraftSurviveProduct"/> by one fixed headless step inside an active Engine call.</summary>
+    /// <summary>
+    /// Advances the real <see cref="CraftSurviveProduct"/> by one fixed headless step inside an active Engine call.
+    /// Returns <see langword="false"/> when <see cref="CraftSurviveProduct.Update"/> returned early without advancing
+    /// <see cref="WanderingTypedGame"/> (e.g. title, paused, map, or town screen holds) so <see cref="Typist"/>
+    /// ends stalled commands cleanly instead of looping forever (#13418 R13418-2).
+    /// </summary>
     internal bool StepOnceInCall()
     {
+        long before = typedGame.StepCount;
         harness.UpdateInCall();
-        return true;
+        return typedGame.StepCount > before;
     }
 
     /// <summary>Zero-time player-blind observation via Channel 1.</summary>

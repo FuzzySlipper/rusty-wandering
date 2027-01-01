@@ -58,6 +58,8 @@ Lazy<Stage> stage = new(() => new Stage());
     ("taking-shop-shelf-pending-take-reload", () => TakingRuns.ShopShelfPendingTakeSurvivesFullProductReload()),
     ("agent-qa-owned-item-doorway-parity", () => AgentQaLoopRuns.OwnedItemAndDoorwayParityWithRepro()),
     ("agent-qa-stale-report-no-leak", () => AgentQaLoopRuns.StaleReportBlindAgentWithoutGroundTruthLeakage()),
+    ("agent-qa-space-transition", () => AgentQaLoopRuns.SpaceTransitionRefreshesOcclusionAndUseBindings()),
+    ("agent-qa-focus-holds-stalled", () => AgentQaLoopRuns.ScreenFocusHoldsAndStalledTimedCommands()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))
