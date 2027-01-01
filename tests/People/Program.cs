@@ -6030,6 +6030,130 @@ Check.Section("Living-world Days & Settling routines: OpeningHours/DayOverrides,
             unintSim.Release();
         }
 
+        // 6b. R13422-3: A continuously strengthening weather front across >128 rising samples (both rapid sub-minute
+        //     steps and multi-hour slow rises, including sub-threshold increases) keeps the onset stack bounded for
+        //     TownRoutinesCodec while preserving exact shelter entry timing across reload!
+        {
+            static WorldTime TimeAtSeconds(double seconds)
+            {
+                long day = (long)Math.Floor(seconds / WorldClock.DaySeconds);
+                double frac = (seconds - (day * WorldClock.DaySeconds)) / WorldClock.DaySeconds;
+                return new WorldTime(day, frac);
+            }
+            const double gameMinuteSeconds = WorldClock.DaySeconds / 1440.0;
+
+            // (a) Reviewer repro: 150 rising precipitation samples i/160.0 at 1/30 s intervals (5+ game minutes)
+            //     starting from clear weather at 11:00 — previously hit 129+ points and threw on Encode.
+            WorldTime frontBase = new(Day: 5, DayFraction: 11.0 / 24.0);
+            PeopleWeatherShelterClock rapidClock = new();
+            rapidClock.Observe(EnvironmentChannels.Clear, frontBase);
+            for (int i = 1; i <= 150; i++)
+            {
+                WorldTime sampleTime = TimeAtSeconds(frontBase.Seconds + (i / 30.0));
+                rapidClock.Observe(EnvironmentChannels.Clear with { Precipitation = i / 160.0, Cold = 0.1, Wind = i / 320.0 }, sampleTime);
+            }
+            WeatherShelterClockState? rapidState = rapidClock.ReadState();
+            Check.That(rapidState is not null
+                && rapidState.Precipitation.Count <= PeopleWeatherShelterClock.MaxOnsetWindowMinutes + 1
+                && rapidState.Wind.Count <= PeopleWeatherShelterClock.MaxOnsetWindowMinutes + 1,
+                $"150 rapid rising front samples stay bounded (precip={rapidState?.Precipitation.Count}, wind={rapidState?.Wind.Count}, #13422 R13422-3)");
+            TownRoutinesSnapshot rapidSnap = new("town:Port Lee", new WeatherShelterState(rapidState!.SpellSinceSeconds, []), null, [], rapidState);
+            TownRoutinesSnapshot rapidDecoded = codec.Decode(codec.Encode(rapidSnap));
+            Check.That(TownRoutinesSnapshot.ContentEquals(rapidSnap, rapidDecoded),
+                "TownRoutinesCodec round-trips >128 rapid rising front samples cleanly without throwing (#13422 R13422-3)");
+
+            // (b) Live sim comparison: strengthen precipitation across 150 steps at 1/30 s, save/reload, then compare
+            //     minute-by-minute shelter membership & entry minutes against uninterrupted play!
+            using SpatialSession frontUnintSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            using SpatialSession frontReloadSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, frontUnintSession, site, towns, content, origin);
+            UploadTownCollision(engine, frontReloadSession, site, towns, content, origin);
+            TownActors frontUnintActors = new();
+            TownActors frontReloadActors = new();
+            TownPeopleNavigation frontUnintNav = new(engine, frontUnintSession, w => w - origin, l => l + origin, Flat);
+            TownPeopleNavigation frontReloadNav = new(engine, frontReloadSession, w => w - origin, l => l + origin, Flat);
+            TownPeopleSim frontUnintSim = new(towns, people, frontUnintNav, Flat, frontUnintActors.Folk);
+            TownPeopleSim frontReloadSim = new(towns, people, frontReloadNav, Flat, frontReloadActors.Folk);
+
+            frontUnintSim.Update(site, _ => roster, frontBase, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+            WorldTime frontAtSave = frontBase;
+            EnvironmentChannels frontWeatherAtSave = EnvironmentChannels.Clear;
+            for (int i = 1; i <= 150; i++)
+            {
+                frontAtSave = TimeAtSeconds(frontBase.Seconds + (i / 30.0));
+                frontWeatherAtSave = EnvironmentChannels.Clear with { Precipitation = i / 160.0, Cold = 0.1, Wind = i / 320.0 };
+                frontUnintSim.Update(site, _ => roster, frontAtSave, frontWeatherAtSave, arrival, collisionRevision: 1, deltaSeconds: 1.0 / 30.0, enforceRange: false);
+            }
+            TownRoutinesSnapshot frontSaved = frontUnintSim.ReadRoutinesSnapshot();
+            Check.That(frontSaved.WeatherClock is not null && frontSaved.WeatherClock.Precipitation.Count <= 16,
+                $"live sim 150-sample rising front compresses into compact minute-level stack (count={frontSaved.WeatherClock?.Precipitation.Count}, #13422 R13422-3)");
+            TownRoutinesSnapshot frontRt = codec.Decode(codec.Encode(frontSaved));
+            frontReloadSim.RestoreRoutinesSnapshot(frontRt, frontAtSave.Seconds);
+            frontReloadSim.Update(site, _ => roster, frontAtSave, frontWeatherAtSave, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+            Dictionary<ActorId, int> frontUnintEntries = [];
+            Dictionary<ActorId, int> frontReloadEntries = [];
+            for (int m = 0; m <= 14; m++)
+            {
+                WorldTime stepTime = TimeAtSeconds(frontAtSave.Seconds + (m * gameMinuteSeconds));
+                if (m > 0)
+                {
+                    frontUnintSim.Update(site, _ => roster, stepTime, frontWeatherAtSave, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+                    frontReloadSim.Update(site, _ => roster, stepTime, frontWeatherAtSave, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+                }
+                ActorId[] unintNow = [.. frontUnintSim.Days!.WeatherShelter.Read().Sheltering];
+                ActorId[] reloadNow = [.. frontReloadSim.Days!.WeatherShelter.Read().Sheltering];
+                Check.That(reloadNow.SequenceEqual(unintNow),
+                    $"rising-front minute +{m}: reloaded shelter membership ({reloadNow.Length}) matches uninterrupted ({unintNow.Length}) (#13422 R13422-3)");
+                foreach (ActorId who in unintNow) frontUnintEntries.TryAdd(who, m);
+                foreach (ActorId who in reloadNow) frontReloadEntries.TryAdd(who, m);
+            }
+            Check.That(frontUnintEntries.Count > 0 && frontUnintEntries.Count == frontReloadEntries.Count
+                && frontUnintEntries.All(kv => frontReloadEntries.TryGetValue(kv.Key, out int rm) && rm == kv.Value),
+                $"rising-front (>128 samples) reload preserves exact shelter entry minute for all {frontUnintEntries.Count} sheltering residents (#13422 R13422-3)");
+
+            frontReloadSim.Release();
+            frontUnintSim.Release();
+
+            // (c) Multi-hour slow rising front across 200 distinct game minutes (1 rising sample/minute) + sub-threshold
+            //     150-sample gradual rise: stack collapses history >= MaxOnsetWindowMinutes to SettledSentinel while
+            //     keeping exact recent-threshold crossing minutes.
+            PeopleWeatherShelterClock slowClock = new();
+            WorldTime slowBase = new(Day: 6, DayFraction: 6.0 / 24.0);
+            slowClock.Observe(EnvironmentChannels.Clear, slowBase);
+            for (int m = 1; m <= 200; m++)
+            {
+                WorldTime slowTime = TimeAtSeconds(slowBase.Seconds + (m * gameMinuteSeconds));
+                slowClock.Observe(EnvironmentChannels.Clear with { Precipitation = m * 0.003, Cold = 0.1, Wind = 0.1 }, slowTime);
+            }
+            WeatherShelterClockState? slowState = slowClock.ReadState();
+            Check.That(slowState is not null && slowState.Precipitation.Count <= PeopleWeatherShelterClock.MaxOnsetWindowMinutes + 1,
+                $"200-minute slow rising front stays capped at <= {PeopleWeatherShelterClock.MaxOnsetWindowMinutes + 1} points (actual={slowState?.Precipitation.Count}, #13422 R13422-3)");
+            TownRoutinesSnapshot slowSnap = new("town:Port Lee", new WeatherShelterState(slowState!.SpellSinceSeconds, []), null, [], slowState);
+            Check.That(TownRoutinesSnapshot.ContentEquals(slowSnap, codec.Decode(codec.Encode(slowSnap))),
+                "TownRoutinesCodec round-trips 200-minute slow rising front cleanly (#13422 R13422-3)");
+            PeopleShelterElapsed slowElapsed = slowClock.Observe(
+                EnvironmentChannels.Clear with { Precipitation = 0.60, Cold = 0.1, Wind = 0.1 },
+                TimeAtSeconds(slowBase.Seconds + (200 * gameMinuteSeconds)));
+            // Light rain (0.20) crossed at m=67 (133m ago >= 60m -> settled int.MaxValue); severe rain (0.50) crossed at m=167 (33m ago -> exact 33m)!
+            Check.That(slowElapsed.RainElapsedMinutes == int.MaxValue && slowElapsed.SevereElapsedMinutes == 33,
+                $"200-minute slow rise settles old light rain ({slowElapsed.RainElapsedMinutes}) while keeping exact recent severe crossing ({slowElapsed.SevereElapsedMinutes} == 33, #13422 R13422-3)");
+
+            PeopleWeatherShelterClock subThreshClock = new();
+            subThreshClock.Observe(EnvironmentChannels.Clear, slowBase);
+            for (int i = 1; i <= 150; i++)
+            {
+                WorldTime subTime = TimeAtSeconds(slowBase.Seconds + (i / 30.0));
+                subThreshClock.Observe(EnvironmentChannels.Clear with { Precipitation = i * 0.001, Cold = 0.1, Wind = 0.0 }, subTime);
+            }
+            WeatherShelterClockState? subState = subThreshClock.ReadState();
+            Check.That(subState is not null && subState.Precipitation.Count <= 16,
+                $"150 sub-threshold rising samples stay compact (count={subState?.Precipitation.Count}, #13422 R13422-3)");
+            TownRoutinesSnapshot subSnap = new("town:Port Lee", new WeatherShelterState(null, []), null, [], subState);
+            Check.That(TownRoutinesSnapshot.ContentEquals(subSnap, codec.Decode(codec.Encode(subSnap))),
+                "TownRoutinesCodec encodes sub-threshold rising front without throwing (#13422 R13422-3)");
+        }
+
         // 7. R13422-1: With positive shift jitter past 18:00, a shopkeeper can remain physically anchored at their counter
         //    (preserving physical presence for TakingWitnesses) while OpeningHours reports the service closed!
         {

@@ -75,6 +75,9 @@ internal sealed class PeopleWeatherShelterClock
     internal const double SevereWindThreshold = 0.70;
 
     internal const long SettledSentinel = WeatherShelterClockState.SettledSentinel;
+    // Matches PeopleCatalog.MaxShelterDelayMinutes (60): any onset point at least this old already satisfies
+    // every possible shelter delay and collapses into a single SettledSentinel prefix point (#13422 R13422-3).
+    internal const int MaxOnsetWindowMinutes = 60;
     private bool initialized;
     private bool wasBadWeather;
     private double? spellSinceSeconds;
@@ -167,6 +170,12 @@ internal sealed class PeopleWeatherShelterClock
         precipitation.AddRange(state.Precipitation);
         cold.AddRange(state.Cold);
         wind.AddRange(state.Wind);
+        if (lastObservedMinute != SettledSentinel)
+        {
+            CollapseSettledHistory(precipitation, lastObservedMinute);
+            CollapseSettledHistory(cold, lastObservedMinute);
+            CollapseSettledHistory(wind, lastObservedMinute);
+        }
     }
 
     internal void Reset()
@@ -274,8 +283,42 @@ internal sealed class PeopleWeatherShelterClock
             stack.RemoveAt(stack.Count - 1);
         }
 
-        if (stack.Count == 0 || stack[^1].Value < value)
+        if (stack.Count == 0)
+        {
             stack.Add(new(value, since));
+        }
+        else if (stack[^1].Value < value)
+        {
+            // Two rising points sharing the same SinceMinute are equivalent to keeping the higher value:
+            // ElapsedAtLeast returns the first point >= threshold, so same-minute dominance loses zero precision (#13422 R13422-3).
+            if (stack[^1].SinceMinute == since)
+                stack[^1] = new(value, since);
+            else
+                stack.Add(new(value, since));
+        }
+
+        CollapseSettledHistory(stack, currentMinute);
+    }
+
+    private static void CollapseSettledHistory(List<ChannelOnsetPoint> stack, long currentMinute)
+    {
+        int settledCount = 0;
+        while (settledCount < stack.Count)
+        {
+            long s = stack[settledCount].SinceMinute;
+            if (s == SettledSentinel || (currentMinute - s) >= MaxOnsetWindowMinutes)
+                settledCount++;
+            else
+                break;
+        }
+
+        if (settledCount > 1 || (settledCount == 1 && stack[0].SinceMinute != SettledSentinel))
+        {
+            double highestSettled = stack[settledCount - 1].Value;
+            stack[0] = new(highestSettled, SettledSentinel);
+            if (settledCount > 1)
+                stack.RemoveRange(1, settledCount - 1);
+        }
     }
 
     internal static long TotalMinutes(WorldTime time) =>
