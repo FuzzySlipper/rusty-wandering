@@ -437,7 +437,8 @@ internal static class AgentQaLoopRuns
         harness.Call(p =>
         {
             p.ProbePlayer.Teleport(baseFeet.X, baseFeet.Y + 0.95d, baseFeet.Z);
-            p.ProbePlayer.LookTo(0d, 0d);
+            // Angle slightly east of crate-1 (still in view) so any illicit turn-toward-target on `deal crate-1` measurably changes yaw.
+            p.ProbePlayer.LookTo(0.35d, 0d);
             p.ProbeThings.SpawnLooseObject(
                 FocusCrateId,
                 WorldContainerKind.SupplyCrate,
@@ -449,19 +450,53 @@ internal static class AgentQaLoopRuns
 
         using WanderingQaRunner runner = new(harness, seed: "qa-focus-holds-1");
 
-        // 1. World map focus: AcceptsWorldActions == false -> turn east & wait MUST be unavailable/refused and never rotate player!
+        // 1. World map focus: AcceptsWorldActions == false -> turn east, wait, deal crate-1, and world-targeted verbs
+        //    MUST be unavailable/refused and leave player facing AND use-menu state completely unchanged (#13418 R13418-2, R13418-5)!
         harness.Call(p => p.ProbeSetMapOpen(true));
         Observation mapObs = runner.Observe();
         Check.Equal((InputFocusMode.Screen, "map", false), (mapObs.Focus.Mode, mapObs.Focus.Screen, mapObs.Focus.AcceptsWorldActions),
             "map focus reports Screen('map') with AcceptsWorldActions=false");
+        Check.That(mapObs.Sees.Any(s => s.Name == "crate-1"), "crate-1 is in view at a non-zero yaw offset before map tests");
         AvailableAction? turnEastOnMap = mapObs.Actions.FirstOrDefault(a => a.Command == "turn east");
         Check.That(turnEastOnMap is null || !turnEastOnMap.Available,
             $"turn east must NOT be available under map focus (found={turnEastOnMap})");
         AvailableAction? inspectOnMap = mapObs.Actions.FirstOrDefault(a => a.Command == "inspect crate-1");
         Check.That(inspectOnMap is null || !inspectOnMap.Available,
             $"inspect crate-1 must NOT be available under map focus (found={inspectOnMap})");
+        AvailableAction? dealOnMap = mapObs.Actions.FirstOrDefault(a => a.Command == "deal crate-1");
+        Check.That(dealOnMap is null || !dealOnMap.Available,
+            $"deal crate-1 must NOT be offered as available under map focus (found={dealOnMap})");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("deal", "crate-1")) is not null),
+            "Actions.WouldRefuse refuses 'deal crate-1' under map focus");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("use", "crate-1")) is not null),
+            "Actions.WouldRefuse refuses 'use crate-1' under map focus");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("pack")) is not null),
+            "Actions.WouldRefuse refuses 'pack' under map focus");
 
         float yawBeforeMap = harness.Call(p => p.ProbePlayer.YawRadians);
+        Check.That(MathF.Abs(yawBeforeMap) > 0.2f, $"player starts angled off crate-1 (yaw={yawBeforeMap:F4})");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing is null),
+            "use-menu is closed before map-focus commands");
+
+        QaStepResult mapDeal = runner.Run("deal crate-1", "req-map-deal");
+        Check.Equal(RequestOutcome.Refused, mapDeal.Action.Request.Outcome, "deal crate-1 refused while map is open");
+        float yawAfterMapDeal = harness.Call(p => p.ProbePlayer.YawRadians);
+        Check.That(MathF.Abs(yawAfterMapDeal - yawBeforeMap) < 1e-4f,
+            $"deal crate-1 did NOT change player yaw while map is open (before={yawBeforeMap:F4}, after={yawAfterMapDeal:F4})");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing is null && p.ProbeThings.UseKey.Shown.Count == 0),
+            "deal crate-1 left use-menu state completely unchanged while map is open");
+        Check.Equal(null, runner.Game.Offered, "refused deal crate-1 under map focus left Game.Offered null");
+
+        QaStepResult mapUse = runner.Run("use crate-1", "req-map-use");
+        Check.Equal(RequestOutcome.Refused, mapUse.Action.Request.Outcome, "use crate-1 refused while map is open");
+        QaStepResult mapInspect = runner.Run("inspect crate-1", "req-map-inspect");
+        Check.Equal(RequestOutcome.Refused, mapInspect.Action.Request.Outcome, "inspect crate-1 refused while map is open");
+        QaStepResult mapPack = runner.Run("pack", "req-map-pack");
+        Check.Equal(RequestOutcome.Refused, mapPack.Action.Request.Outcome, "pack refused while map is open");
+        Check.That(!runner.Game.Search.IsOpen, "refused pack/inspect left Search closed while map is open");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing is null),
+            "world-targeted verbs left use-menu closed while map is open");
+
         QaStepResult mapTurn = runner.Run("turn east", "req-map-turn");
         Check.Equal(RequestOutcome.Refused, mapTurn.Action.Request.Outcome, "turn east refused while map is open");
         float yawAfterMap = harness.Call(p => p.ProbePlayer.YawRadians);
@@ -472,7 +507,7 @@ internal static class AgentQaLoopRuns
         Check.That(!harness.Call(_ => runner.StepOnceInCall()), "StepOnceInCall signals stalled (false) while map is open");
         harness.Call(p => p.ProbeSetMapOpen(false));
 
-        // 2. Built title screen: timed commands like wait 1 MUST return cleanly without hanging!
+        // 2. Built title screen: timed commands like wait 1 MUST return cleanly without hanging, and deal/world verbs stay refused!
         harness.Call(p => p.ProbeReturnToTitle());
         Check.That(harness.Call(p => p.ProbeWorldBuilt && p.ProbeOnTitle), "product is on built title screen");
         Observation titleObs = runner.Observe();
@@ -484,10 +519,14 @@ internal static class AgentQaLoopRuns
         Check.Equal(playedBeforeTitle, runner.Game.Played, "wait 1 on built title screen spent zero game time");
         QaStepResult titleTurn = runner.Run("turn east", "req-title-turn");
         Check.Equal(RequestOutcome.Refused, titleTurn.Action.Request.Outcome, "turn east refused on built title screen");
+        QaStepResult titleDeal = runner.Run("deal crate-1", "req-title-deal");
+        Check.Equal(RequestOutcome.Refused, titleDeal.Action.Request.Outcome, "deal crate-1 refused on built title screen");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing is null),
+            "deal crate-1 left use-menu closed on built title screen");
         Check.That(!harness.Call(_ => runner.StepOnceInCall()), "StepOnceInCall signals stalled (false) on built title screen");
         harness.Call(p => p.ProbeEnterPlay());
 
-        // 3. Paused screen: timed commands like wait 1 and world commands return cleanly without hanging!
+        // 3. Paused screen: timed commands like wait 1, world commands, and deal return cleanly without hanging or mutating state!
         harness.Call(p => p.ProbeSetPaused(true));
         Observation pauseObs = runner.Observe();
         Check.Equal((InputFocusMode.Modal, "paused", false), (pauseObs.Focus.Mode, pauseObs.Focus.Screen, pauseObs.Focus.AcceptsWorldActions),
@@ -498,6 +537,10 @@ internal static class AgentQaLoopRuns
         Check.Equal(playedBeforePause, runner.Game.Played, "wait 1 while paused spent zero game time");
         QaStepResult pauseTurn = runner.Run("turn east", "req-pause-turn");
         Check.Equal(RequestOutcome.Refused, pauseTurn.Action.Request.Outcome, "turn east refused while paused");
+        QaStepResult pauseDeal = runner.Run("deal crate-1", "req-pause-deal");
+        Check.Equal(RequestOutcome.Refused, pauseDeal.Action.Request.Outcome, "deal crate-1 refused while paused");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing is null),
+            "deal crate-1 left use-menu closed while paused");
         Check.That(!harness.Call(_ => runner.StepOnceInCall()), "StepOnceInCall signals stalled (false) while paused");
         harness.Call(p => p.ProbeSetPaused(false));
 
@@ -518,16 +561,20 @@ internal static class AgentQaLoopRuns
         _ = harness.Call(_ => runner.Agent.Finish());
         harness.Call(p => p.ProbeEnterPlay());
 
-        // 5. Pack screen focus: preserves valid pack/container actions while blocking world actions like turn east!
+        // 5. Pack screen focus: preserves valid pack/container actions while blocking world actions like turn east & world-targeted uses!
         Check.Equal(RequestOutcome.Completed, runner.Run("inspect crate-1", "req-focus-inspect").Action.Request.Outcome, "opened crate-1");
         Observation packObs = runner.Observe();
         Check.Equal((InputFocusMode.Screen, "pack", false), (packObs.Focus.Mode, packObs.Focus.Screen, packObs.Focus.AcceptsWorldActions),
             "open crate reports Screen('pack') with AcceptsWorldActions=false");
         AvailableAction? turnEastOnPack = packObs.Actions.FirstOrDefault(a => a.Command == "turn east");
         Check.That(turnEastOnPack is null || !turnEastOnPack.Available, "turn east is unavailable while pack screen is open");
+        AvailableAction? inspectOnPack = packObs.Actions.FirstOrDefault(a => a.Command == "inspect crate-1");
+        Check.That(inspectOnPack is null || !inspectOnPack.Available, "world-targeted inspect crate-1 is unavailable while pack screen is open");
         float yawBeforePack = harness.Call(p => p.ProbePlayer.YawRadians);
         Check.Equal(RequestOutcome.Refused, runner.Run("turn east", "req-pack-turn").Action.Request.Outcome, "turn east refused while pack screen is open");
+        Check.Equal(RequestOutcome.Refused, runner.Run("deal crate-1", "req-pack-deal").Action.Request.Outcome, "deal crate-1 refused while pack screen is open");
         Check.That(MathF.Abs(harness.Call(p => p.ProbePlayer.YawRadians) - yawBeforePack) < 1e-4f, "player yaw unchanged under pack screen");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen), "deal crate-1 did not open use-menu under pack screen");
 
         AvailableAction? takeRationOnPack = packObs.Actions.FirstOrDefault(a => a.Command.Equals("take ration", StringComparison.OrdinalIgnoreCase));
         Check.That(takeRationOnPack is { Available: true }, "valid pack/container action 'take ration' remains available under pack screen");
@@ -536,12 +583,117 @@ internal static class AgentQaLoopRuns
         Check.Equal(rationsBefore + 1, harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Ration)), "player pack received ration");
         Check.Equal(RequestOutcome.Completed, runner.Run("close", "req-pack-close").Action.Request.Outcome, "close screen succeeded");
 
-        // 6. Back in World focus: turn east now succeeds and rotates the player!
+        // 6. Back in World focus: deal crate-1 works normally and opens use-menu, close returns to World, and turn east rotates the player!
         Check.Equal(InputFocusMode.World, runner.Observe().Focus.Mode, "returned to World focus");
+        Check.Equal(RequestOutcome.Completed, runner.Run("deal crate-1", "req-world-deal").Action.Request.Outcome, "deal crate-1 succeeds in World focus");
+        Check.That(harness.Call(p => p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing == FocusCrateId),
+            "deal crate-1 opened use-menu in World focus");
+        Check.Equal((InputFocusMode.Screen, "use-menu", false),
+            (runner.Observe().Focus.Mode, runner.Observe().Focus.Screen, runner.Observe().Focus.AcceptsWorldActions),
+            "deal crate-1 switches Focus to Screen('use-menu')");
+        Check.Equal(RequestOutcome.Refused, runner.Run("turn east", "req-usemenu-turn").Action.Request.Outcome, "turn east refused while use-menu is open");
+        Check.Equal(RequestOutcome.Completed, runner.Run("close", "req-usemenu-close").Action.Request.Outcome, "close closes use-menu cleanly");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen), "use-menu closed after close");
+        Check.Equal(InputFocusMode.World, runner.Observe().Focus.Mode, "returned to World focus after closing use-menu");
+
         Check.Equal(RequestOutcome.Completed, runner.Run("turn east", "req-world-turn").Action.Request.Outcome, "turn east succeeds in World focus");
         Check.That(MathF.Abs(harness.Call(p => p.ProbePlayer.YawRadians) - (MathF.PI * 0.5f)) < 0.05f, "player rotated east in World focus");
         Check.Equal(0, runner.Violations.Count,
             $"focus/holds run passed all QaOracles.Standard (violations={string.Join(" | ", runner.Violations.Select(v => v.Message))})");
+
+        // 7. Courtyard regression proof (#13418 R13418-2, R13418-5): after `go door-1`, `pack` -> `open door-1`
+        //    must be unavailable/refused and keep door-1 shut while own-pack, open-container, and `close` still work.
+        VerifyCourtyardPackFocusBlocksWorldUses();
+    }
+
+    private static void VerifyCourtyardPackFocusBlocksWorldUses()
+    {
+        using ProductHarness harness = new(enterClimbHall: false);
+        _ = SetupCourtyardScenario(harness);
+        Check.That(harness.Call(p => p.ProbeInventory.Held().Count > 0), "player starts with items in own pack");
+
+        using WanderingQaRunner runner = new(harness, seed: "qa-courtyard-pack-focus-1");
+
+        // Walk to door-1 and confirm open door-1 IS offered in World focus while door is shut.
+        Check.Equal(RequestOutcome.Completed, runner.Run("go door-1", "req-pf-go-door").Action.Request.Outcome, "walked to door-1");
+        Observation atDoorWorld = runner.Observe();
+        Check.Equal(InputFocusMode.World, atDoorWorld.Focus.Mode, "at door-1 in World focus");
+        Check.That(atDoorWorld.Actions.Any(a => a.Command == "open door-1" && a.Available),
+            "open door-1 is available in World focus before opening pack");
+        Check.That(harness.Call(p => !p.ProbeThings.IsDoorOpen(DoorId)), "door-1 starts shut");
+
+        // Open own pack -> Focus becomes Screen('pack') with AcceptsWorldActions=false.
+        Check.Equal(RequestOutcome.Completed, runner.Run("pack", "req-pf-open-pack").Action.Request.Outcome, "pack command succeeded");
+        Observation atDoorPack = runner.Observe();
+        Check.Equal((InputFocusMode.Screen, "pack", false),
+            (atDoorPack.Focus.Mode, atDoorPack.Focus.Screen, atDoorPack.Focus.AcceptsWorldActions),
+            "pack command switches Focus to Screen('pack') with AcceptsWorldActions=false");
+
+        // World-targeted uses MUST NOT be available under pack focus!
+        AvailableAction? openDoorOnPack = atDoorPack.Actions.FirstOrDefault(a => a.Command == "open door-1");
+        Check.That(openDoorOnPack is null || !openDoorOnPack.Available,
+            $"open door-1 must NOT be offered as available under pack focus (found={openDoorOnPack})");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("open", "door-1")) is not null),
+            "Actions.WouldRefuse refuses 'open door-1' under pack focus");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("deal", "door-1")) is not null),
+            "Actions.WouldRefuse refuses 'deal door-1' under pack focus");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("use", "door-1")) is not null),
+            "Actions.WouldRefuse refuses 'use door-1' under pack focus");
+
+        // Issuing `open door-1` (and `deal door-1`) under pack focus MUST be refused and leave door-1 shut!
+        QaStepResult openUnderPack = runner.Run("open door-1", "req-pf-open-door-refused");
+        Check.Equal(RequestOutcome.Refused, openUnderPack.Action.Request.Outcome, "open door-1 refused under pack focus");
+        Check.That(harness.Call(p => !p.ProbeThings.IsDoorOpen(DoorId)), "door-1 stayed shut after refused open under pack focus");
+        QaStepResult dealUnderPack = runner.Run("deal door-1", "req-pf-deal-door-refused");
+        Check.Equal(RequestOutcome.Refused, dealUnderPack.Action.Request.Outcome, "deal door-1 refused under pack focus");
+        Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen), "use-menu stayed closed after refused deal under pack focus");
+
+        // Own-pack screen operations (`pack` and `close`) MUST remain offered and functional under pack focus!
+        AvailableAction? closeOffer = atDoorPack.Actions.FirstOrDefault(a => a.Command == "close");
+        Check.That(closeOffer is { Available: true }, "close remains available under pack focus");
+        Check.That(harness.Call(_ => runner.Game.Actions.WouldRefuse(new Asked("pack")) is null),
+            "Actions.WouldRefuse permits 'pack' under pack focus");
+        Check.Equal(RequestOutcome.Completed, runner.Run("pack", "req-pf-pack-again").Action.Request.Outcome, "pack remains usable under pack focus");
+        Check.That(runner.Game.Search.IsOpen && runner.Game.Search.Own.Count > 0, "own pack remains open with carried items visible");
+        Check.Equal(RequestOutcome.Completed, runner.Run("close", "req-pf-close-pack").Action.Request.Outcome, "close exits pack focus cleanly");
+        Check.Equal(InputFocusMode.World, runner.Observe().Focus.Mode, "Focus returned to World after close");
+
+        // Walk to crate-1, inspect it (open-container pack focus): world-targeted uses stay refused while open-container `take`, own-pack `put`, & `close` work!
+        Check.Equal(RequestOutcome.Completed, runner.Run("go crate-1", "req-pf-go-crate").Action.Request.Outcome, "walked to crate-1");
+        Check.Equal(RequestOutcome.Completed, runner.Run("inspect crate-1", "req-pf-inspect-crate").Action.Request.Outcome, "inspected crate-1");
+        Observation containerPack = runner.Observe();
+        Check.Equal((InputFocusMode.Screen, "pack", false),
+            (containerPack.Focus.Mode, containerPack.Focus.Screen, containerPack.Focus.AcceptsWorldActions),
+            "inspect crate-1 enters Screen('pack')");
+        AvailableAction? inspectAgain = containerPack.Actions.FirstOrDefault(a => a.Command == "inspect crate-1");
+        Check.That(inspectAgain is null || !inspectAgain.Available, "world-targeted inspect crate-1 is unavailable while container pack screen is open");
+        Check.Equal(RequestOutcome.Refused, runner.Run("inspect crate-1", "req-pf-re-inspect-refused").Action.Request.Outcome,
+            "world-targeted inspect crate-1 is refused while container pack screen is open");
+        AvailableAction? takeBandageOffer = containerPack.Actions.FirstOrDefault(a =>
+            a.Command.Equals("take bandage", StringComparison.OrdinalIgnoreCase));
+        Check.That(takeBandageOffer is { Available: true }, "open-container portion action 'take bandage' remains available under pack focus");
+        int bandagesBefore = harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Bandage));
+        Check.Equal(RequestOutcome.Completed, runner.Run("take bandage 1", "req-pf-take-bandage").Action.Request.Outcome,
+            "open-container portion action 'take bandage 1' succeeds under pack focus");
+        Check.Equal(bandagesBefore + 1, harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Bandage)), "player pack received bandage");
+
+        Observation afterTakePack = runner.Observe();
+        AvailableAction? putOwnOffer = afterTakePack.Actions.FirstOrDefault(a =>
+            a.Available && string.Equals(a.Verb, "put", StringComparison.OrdinalIgnoreCase) && a.Choice is not null);
+        Check.That(putOwnOffer is not null,
+            $"own-pack portion action 'put <item>' remains available under pack focus (actions=[{string.Join(", ", afterTakePack.Actions.Where(a => a.Available).Select(a => a.Command))}])");
+        Check.Equal(RequestOutcome.Completed, runner.Run($"put {putOwnOffer!.Choice} 1", "req-pf-put-own").Action.Request.Outcome,
+            $"own-pack portion action 'put {putOwnOffer.Choice} 1' succeeds under pack focus");
+        Check.Equal(RequestOutcome.Completed, runner.Run("close", "req-pf-close-crate").Action.Request.Outcome, "close exits container pack screen");
+
+        // Back in World focus, walking back to door-1 and opening it succeeds!
+        Check.Equal(RequestOutcome.Completed, runner.Run("go door-1", "req-pf-return-door").Action.Request.Outcome, "returned to door-1");
+        Check.Equal(RequestOutcome.Completed, runner.Run("open door-1", "req-pf-open-door-world").Action.Request.Outcome, "open door-1 succeeds in World focus");
+        Check.Equal(RequestOutcome.Completed, runner.Run(string.Create(CultureInfo.InvariantCulture, $"wait {DoorWaitSeconds:0.0}"), "req-pf-wait-door").Action.Request.Outcome,
+            "waited for door swing");
+        Check.That(harness.Call(p => p.ProbeThings.IsDoorOpen(DoorId)), "door-1 opened once back in World focus");
+        Check.Equal(0, runner.Violations.Count,
+            $"courtyard pack-focus run passed all QaOracles.Standard (violations={string.Join(" | ", runner.Violations.Select(v => v.Message))})");
     }
 
     private static ParityOutcome RunWorldUsePath()

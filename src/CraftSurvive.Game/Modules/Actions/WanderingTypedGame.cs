@@ -98,6 +98,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     private readonly List<WorldThingsModule.WorldThingSightSnapshot> snapshotScratch = [];
     private readonly Dictionary<string, WorldThingsModule.WorldThingSightSnapshot> snapshotsById = new(StringComparer.Ordinal);
     private readonly HashSet<long> seenReportAccounts = [];
+    private readonly HashSet<string> wrappedUseActionNames = new(StringComparer.Ordinal);
 
     private Barriers boundBarriers = null!;
     private Uses boundUses = null!;
@@ -106,6 +107,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     private Sight sight = null!;
     private Search search = null!;
     private WorldActions playingActions = null!;
+    private WorldActions backingUseActions = null!;
     private UseActions useActions = null!;
 
     private long nextHappeningNumber;
@@ -399,6 +401,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
         boundUses = liveUses;
         boundUseKey = liveUseKey;
         boundContents = liveContents;
+        wrappedUseActionNames.Clear();
 
         sight = new Sight(sightRules, new WalkGround(liveBarriers));
         search = new Search(liveUses, liveContents, bindings.Things.PlayerActor, AskInternal);
@@ -407,12 +410,122 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
             Held = ResolveWorldActionHold,
             Time = playTime,
         };
-        useActions = new UseActions(playingActions, sight, liveUses, liveUseKey, bindings.Things.PlayerActor, search)
+
+        // Keep UseActions on a private backing Actions instance and project every use verb onto playingActions
+        // with product focus gating so WhileHeld=true verbs (world-targeted uses under pack focus, `deal` and
+        // `pack` under map/title/paused/modal focus) are refused for both offers and execution (#13418 R13418-2, R13418-5).
+        backingUseActions = new WorldActions(sight, static _ => { }, look: null);
+        RegisterAdapterActions();
+        ReserveAdapterActionNamesOnBacking();
+
+        useActions = new UseActions(backingUseActions, sight, liveUses, liveUseKey, bindings.Things.PlayerActor, search)
         {
             Held = ResolveUseActionHold,
             HeldFromPack = ResolvePackActionHold,
         };
-        RegisterAdapterActions();
+        playingActions.Also(ProjectWrappedUseActions);
+    }
+
+    private void ReserveAdapterActionNamesOnBacking()
+    {
+        IReadOnlyList<WorldPlayerAction> adapterActions = playingActions.All;
+        for (int i = 0; i < adapterActions.Count; i++)
+        {
+            WorldPlayerAction action = adapterActions[i];
+            wrappedUseActionNames.Add(action.Name);
+            backingUseActions.Add(new WorldPlayerAction(action.Name, action.Says, static _ => { }));
+        }
+    }
+
+    private IEnumerable<WorldPlayerAction> ProjectWrappedUseActions()
+    {
+        List<WorldPlayerAction> projected = [];
+        IReadOnlyList<WorldPlayerAction> rawAll = backingUseActions.All;
+        for (int i = 0; i < rawAll.Count; i++)
+        {
+            WorldPlayerAction raw = rawAll[i];
+            if (!wrappedUseActionNames.Add(raw.Name))
+                continue;
+            projected.Add(WrapUseAction(raw));
+        }
+        return projected;
+    }
+
+    private WorldPlayerAction WrapUseAction(WorldPlayerAction raw) =>
+        new(raw.Name, raw.Says, ExecuteWrappedUseAction)
+        {
+            On = raw.On,
+            NeedsOne = raw.NeedsOne,
+            Nearest = raw.Nearest,
+            Fits = raw.Fits,
+            Unfit = raw.Unfit,
+            Unknown = raw.Unknown,
+            Choices = raw.Choices,
+            Plain = raw.Plain,
+            Reach = raw.Reach,
+            Much = raw.Much,
+            NeedsMuch = raw.NeedsMuch,
+            Takes = raw.Takes,
+            WhileHeld = true,
+            Refuses = asked => ResolveFocusRefusalForUseAction(raw, in asked) ?? raw.Refuses?.Invoke(asked),
+            Minded = raw.Minded,
+            Radial = raw.Radial,
+        };
+
+    private void ExecuteWrappedUseAction(Asked asked)
+    {
+        // When playingActions already resolved a world Thing.Id, pass { To = null } so backingUseActions
+        // binds directly to that Thing.Id without re-running Point() or colliding with Choices.
+        Asked forwarded = asked.Id is not null ? asked with { To = null } : asked;
+        _ = backingUseActions.Ask(forwarded);
+    }
+
+    private Refusal? ResolveFocusRefusalForUseAction(WorldPlayerAction raw, in Asked asked)
+    {
+        if (Loads || Loading is not null)
+            return new Refusal(RefusalKind.QuestionWaiting, Loading ?? "Loading.");
+
+        FocusState focus = Focus ?? FocusState.World;
+
+        if (bindings.IsHardHeld())
+            return new Refusal(RefusalKind.QuestionWaiting, FormatScreenOrHoldReason(focus, "World is held."));
+
+        if (IsPausedNow)
+            return new Refusal(RefusalKind.QuestionWaiting, "Game is paused.");
+
+        if (focus.AcceptsWorldActions)
+            return null;
+
+        // Under pack focus (own pack or open container), allow ONLY pack-screen operations:
+        // - `pack` (showing own pack)
+        // - portion verbs acting on open-container or own-pack choices (Id == null, Choices != null)
+        // World-targeted uses (e.g. `open door-1`, `inspect crate-1`, `take crate-1`, `use`, `deal`) are refused.
+        if (IsPackScreenFocus(focus))
+        {
+            if (string.Equals(raw.Name, "pack", StringComparison.Ordinal))
+                return null;
+
+            if (raw.Choices is not null && asked.Id is null)
+                return null;
+
+            return new Refusal(RefusalKind.QuestionWaiting, FormatScreenOrHoldReason(focus, "Close pack before acting in the world."));
+        }
+
+        // Under use-menu focus (opened via `deal <thing>` in World focus), allow ONLY verbs targeting that shown thing.
+        if (IsUseMenuFocus(focus))
+        {
+            if (asked.Id is string targetId
+                && string.Equals(targetId, boundUseKey.Showing, StringComparison.Ordinal)
+                && !string.Equals(raw.Name, "deal", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return new Refusal(RefusalKind.QuestionWaiting, FormatScreenOrHoldReason(focus, "Close the use menu before acting elsewhere."));
+        }
+
+        // Any other screen or modal focus (map, title, town, etc.) refuses all use verbs, `deal`, and `pack`.
+        return new Refusal(RefusalKind.QuestionWaiting, FormatScreenOrHoldReason(focus, "Close the open screen first."));
     }
 
     private bool IsPausedNow =>
@@ -441,7 +554,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
             return FormatScreenOrHoldReason(focus, "World is held.");
         if (IsPausedNow)
             return "Game is paused.";
-        if (!focus.AcceptsWorldActions && !IsPackScreenFocus(focus))
+        if (!focus.AcceptsWorldActions && !IsPackScreenFocus(focus) && !IsUseMenuFocus(focus))
             return FormatScreenOrHoldReason(focus, "Close the open screen first.");
         return null;
     }
@@ -453,14 +566,36 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
         FocusState focus = Focus ?? FocusState.World;
         if (bindings.IsHardHeld())
             return FormatScreenOrHoldReason(focus, "World is held.");
-        if (focus.Mode == InputFocusMode.Screen && !IsPackScreenFocus(focus))
+        if (IsPausedNow)
+            return "Game is paused.";
+        if (focus.Mode != InputFocusMode.World && !IsPackScreenFocus(focus))
             return FormatScreenOrHoldReason(focus, "Close the open screen first.");
         return null;
+    }
+
+    private Refusal? ResolveCloseRefusal()
+    {
+        if (Loads || Loading is not null)
+            return new Refusal(RefusalKind.NotReady, Loading ?? "Loading.");
+        FocusState focus = Focus ?? FocusState.World;
+        if (bindings.IsHardHeld())
+            return new Refusal(RefusalKind.NotReady, FormatScreenOrHoldReason(focus, "Cannot close that screen here."));
+        if (IsPausedNow)
+            return new Refusal(RefusalKind.NotReady, "Game is paused.");
+        if (IsPackScreenFocus(focus) && (search.IsOpen || bindings.PackScreen.IsOpen))
+            return null;
+        if (IsUseMenuFocus(focus) && boundUseKey.Showing is not null)
+            return null;
+        return new Refusal(RefusalKind.AgainstTheRules, "No screen is open to close.");
     }
 
     private static bool IsPackScreenFocus(FocusState focus) =>
         focus.Mode == InputFocusMode.Screen
         && string.Equals(focus.Screen, "pack", StringComparison.Ordinal);
+
+    private static bool IsUseMenuFocus(FocusState focus) =>
+        focus.Mode == InputFocusMode.Screen
+        && string.Equals(focus.Screen, "use-menu", StringComparison.Ordinal);
 
     private static string FormatScreenOrHoldReason(FocusState focus, string fallback) =>
         focus.Screen is { Length: > 0 } screen
@@ -474,8 +609,8 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     {
         EnsureSpaceBound();
         lastOutcome = null;
-        lastAsked = asked.Do;
         Refusal? refusal = playingActions.Ask(asked);
+        lastAsked = refusal is null ? asked.Do : null;
         // When a Typist is attached, Typist.Begin invokes Sight.Look + Notice immediately after Ask();
         // calling LookAbout here would consume synchronous Sight.News (such as witness callouts) before Typist reads them.
         if (refusal is null && Typist is null)
@@ -530,7 +665,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
             NeedsOne = true,
         });
 
-        playingActions.Add(new WorldPlayerAction("close", "Close the open pack or container screen.", _ =>
+        playingActions.Add(new WorldPlayerAction("close", "Close the open pack, container, or use-menu screen.", _ =>
         {
             CloseOpenScreens();
             lastOutcome = "Closed screen.";
@@ -538,11 +673,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
         {
             On = ActsOn.Nothing,
             WhileHeld = true,
-            Refuses = _ => bindings.IsHardHeld()
-                ? new Refusal(RefusalKind.NotReady, ResolveWorldActionHold() ?? "Cannot close that screen here.")
-                : (!search.IsOpen && !bindings.PackScreen.IsOpen)
-                    ? new Refusal(RefusalKind.AgainstTheRules, "No screen is open to close.")
-                    : null,
+            Refuses = _ => ResolveCloseRefusal(),
         });
     }
 
@@ -550,6 +681,7 @@ internal sealed class WanderingTypedGame : ITypedGame, IDisposable
     {
         if (search.IsOpen) search.Close();
         if (bindings.PackScreen.IsOpen) bindings.PackScreen.Close();
+        if (boundUseKey.Showing is not null) boundUseKey.Close();
         bindings.OnCloseScreen?.Invoke();
     }
 
