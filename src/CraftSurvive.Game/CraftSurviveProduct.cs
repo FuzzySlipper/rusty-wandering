@@ -2567,6 +2567,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             SyncLivePlace();
             PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);
         }
+        activeTypedGame?.OnProductStepped(step.ElapsedSeconds);
         DrawDebugOverlays((int)update.Facts.AdmittedStepCount);
         walkingUpdates.Mark("snapshot");
         walkingUpdates.End(step.Step);
@@ -2671,6 +2672,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
 
         // The snapshot lets go of the map's appearances before they are disposed.
+        activeTypedGame?.Dispose();
+        activeTypedGame = null;
         town.Back();
         observerCamera.Dispose();
         debugOverlays.Are();

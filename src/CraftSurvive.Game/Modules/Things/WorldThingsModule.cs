@@ -254,6 +254,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private bool capturedContainerUseCompleted;
     private Action<ActorId, string, UsedHow, string>? onWitnessCallout;
     private Action<ActorId, ActorId>? onWitnessToldOwner;
+    private WorldThingUsedHandler? onUsed;
     private Action? onExternalTradeShelfMutated;
 
     // Persisted door open flags (survive even when the piece/tower is outside active radius).
@@ -469,6 +470,224 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         add => onCarriedMoved += value;
         remove => onCarriedMoved -= value;
+    }
+
+    /// <summary>Callback invoked whenever <see cref="Told(in Used)"/> observes a live use event (#13418).</summary>
+    internal delegate void WorldThingUsedHandler(in Used used);
+
+    /// <summary>Raised from <see cref="Told(in Used)"/> so player-blind adapters and screens share the single <see cref="Uses"/> stream (#13418).</summary>
+    internal event WorldThingUsedHandler? OnUsed
+    {
+        add => onUsed += value;
+        remove => onUsed -= value;
+    }
+
+    /// <summary>Snapshot of one world thing or active witness for player-blind <see cref="Sight"/> projection (#13418).</summary>
+    internal readonly record struct WorldThingSightSnapshot(
+        string Id,
+        ThingKind Kind,
+        string Sort,
+        Vector3 FeetLocal,
+        BodySize Body,
+        Placed? Stands,
+        bool IsDoor,
+        bool DoorOpen,
+        bool DoorWaits,
+        string? Label,
+        bool IsOwned);
+
+    /// <summary>Active <see cref="Contents"/> owner for the current space (overworld or separate, #13418).</summary>
+    internal Contents ActiveContents => inSeparateSpace() ? separateContents : contents;
+
+    /// <summary>Scene-aligned witness &amp; player <see cref="Roster"/> owned by this module (#13418).</summary>
+    internal Roster WitnessRoster => roster;
+
+    /// <summary>Whether any tracked door is currently swinging open or shutting (#13418).</summary>
+    internal bool AnyDoorTransitioning()
+    {
+        foreach (TrackedDoor door in doorsById.Values)
+        {
+            if (door.Openable.State is Opened.Opening or Opened.Shutting)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Returns the canonical Channel 2 runner name for an actor in <see cref="WitnessRoster"/> (#13418).</summary>
+    internal string WitnessNameOf(ActorId id)
+    {
+        if (id == playerActor) return WanderingNoticingIds.PlayerId;
+        return witnessMetaByActor.TryGetValue(id, out TownWitnessSnapshot meta)
+            ? meta.HolderId
+            : id.ToString();
+    }
+
+    /// <summary>Returns all registered witness holder identifiers in deterministic order for Channel 2 truth inspection (#13418).</summary>
+    internal IReadOnlyList<string> WitnessHolderIds() =>
+        [.. witnessMetaByActor.Values.Select(m => m.HolderId).Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal)];
+
+    /// <summary>True when <paramref name="containerId"/> is an owned world container whose contents require minded taking (#13418).</summary>
+    internal bool IsContainerOwned(string? containerId) =>
+        !string.IsNullOrWhiteSpace(containerId)
+        && containersById.TryGetValue(containerId, out TrackedContainer? entry)
+        && !string.IsNullOrWhiteSpace(entry.OwnerGroup);
+
+    /// <summary>Returns all live stock containers (player pack + active space containers) in deterministic order for Channel 2 <see cref="QaTruth.ReadStock"/> (#13418).</summary>
+    internal IReadOnlyList<(string Holder, HoldsThings Container)> SnapshotStockContainers()
+    {
+        EnsureSessionBound();
+        bool separate = inSeparateSpace();
+        List<(string Holder, HoldsThings Container)> result = [];
+        if (PlayerPackHolds is HoldsThings pack)
+            result.Add((WanderingNoticingIds.PlayerId, pack));
+        foreach (TrackedContainer entry in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
+        {
+            if (entry.Ephemeral != separate || entry.Holds is null) continue;
+            result.Add((entry.Id, entry.Holds));
+        }
+        return result;
+    }
+
+    private static readonly BodySize ContainerSightBody = new(0.55f, 0.95f);
+
+    /// <summary>Gathers deterministic local-space snapshots of active doors, containers, and witnesses for player-blind <see cref="Sight"/> (#13418).</summary>
+    internal void GatherSightSnapshots(List<WorldThingSightSnapshot> into)
+    {
+        ArgumentNullException.ThrowIfNull(into);
+        EnsureSessionBound();
+        bool separate = inSeparateSpace();
+
+        if (!separate)
+        {
+            foreach (TrackedDoor door in doorsById.Values.OrderBy(d => d.Id, StringComparer.Ordinal))
+            {
+                if (!things.TryGet(door.Id, out Usable usable)) continue;
+                Vector3 centerLocal = WorldToLocal(door.WorldX, door.WorldY, door.WorldZ);
+                Vector3 feetLocal = centerLocal - new Vector3(0f, door.Height * 0.5f, 0f);
+                into.Add(new WorldThingSightSnapshot(
+                    door.Id,
+                    ThingKind.Place,
+                    door.Kind == DoorKind.TowerGate ? "gate" : "door",
+                    feetLocal,
+                    new BodySize(door.Width * 0.5f, door.Height),
+                    usable.Placed,
+                    IsDoor: true,
+                    DoorOpen: !door.Openable.Shut,
+                    DoorWaits: door.Openable.Waits,
+                    Label: door.Kind == DoorKind.TowerGate ? "gate" : "door",
+                    IsOwned: false));
+            }
+        }
+
+        RustyWorlds.Handling.Things active = ActiveThings;
+        foreach (TrackedContainer container in containersById.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
+        {
+            if (container.Ephemeral != separate) continue;
+            if (!active.TryGet(container.Id, out Usable usable)) continue;
+            Vector3 feetLocal = WorldToLocal(container.WorldX, container.WorldY, container.WorldZ);
+            into.Add(new WorldThingSightSnapshot(
+                container.Id,
+                ThingKind.Something,
+                SightSortFor(container.Kind),
+                feetLocal,
+                ContainerSightBody,
+                usable.Placed,
+                IsDoor: false,
+                DoorOpen: container.Opened,
+                DoorWaits: false,
+                Label: container.DisplayLabel ?? ContainerDisplayName(container.Kind),
+                IsOwned: !string.IsNullOrWhiteSpace(container.OwnerGroup)));
+        }
+
+        if (!separate)
+        {
+            foreach (ActorId id in roster.Here.OrderBy(WitnessNameOf, StringComparer.Ordinal))
+            {
+                if (id == playerActor) continue;
+                Standing standing = roster.StandingOf(id);
+                string sort = witnessMetaByActor.TryGetValue(id, out TownWitnessSnapshot meta) && !string.IsNullOrWhiteSpace(meta.Side)
+                    ? "keeper"
+                    : "person";
+                string? label = witnessMetaByActor.TryGetValue(id, out TownWitnessSnapshot m) ? m.DisplayName : null;
+                into.Add(new WorldThingSightSnapshot(
+                    WitnessNameOf(id),
+                    ThingKind.Someone,
+                    sort,
+                    standing.Feet,
+                    standing.Body,
+                    Stands: null,
+                    IsDoor: false,
+                    DoorOpen: false,
+                    DoorWaits: false,
+                    Label: label,
+                    IsOwned: false));
+            }
+        }
+    }
+
+    private static string SightSortFor(WorldContainerKind kind) => kind switch
+    {
+        WorldContainerKind.MarketStall => "stall",
+        WorldContainerKind.SupplyCrate or WorldContainerKind.HeavyCrate => "crate",
+        WorldContainerKind.PlacedContainer => "chest",
+        WorldContainerKind.GroundBag => "bag",
+        WorldContainerKind.Keg => "keg",
+        WorldContainerKind.SmallParcel => "parcel",
+        WorldContainerKind.LooseGoods => "goods",
+        WorldContainerKind.CampSupplies => "supplies",
+        _ => "cache",
+    };
+
+    /// <summary>Produces a deterministic fingerprint of active doors, containers, player pack, and carried objects for <see cref="ITypedGame.Everything"/> (#13418).</summary>
+    internal string FingerprintState()
+    {
+        EnsureSessionBound();
+        bool separate = inSeparateSpace();
+        System.Text.StringBuilder sb = new();
+        sb.Append(separate ? "sep" : "over");
+        if (!separate)
+        {
+            foreach (TrackedDoor door in doorsById.Values.OrderBy(d => d.Id, StringComparer.Ordinal))
+                sb.Append("|d:").Append(door.Id).Append('=').Append(door.Openable.State).Append(':').Append(MathF.Round(door.Openable.Far, 2).ToString("0.00", CultureInfo.InvariantCulture));
+        }
+        if (PlayerPackHolds is HoldsThings pack)
+        {
+            sb.Append("|p:");
+            foreach (Lot lot in pack.Lots.OrderBy(l => l.Item.Value, StringComparer.Ordinal).ThenBy(l => l.Key, StringComparer.Ordinal))
+            {
+                Mark m = lot.Unique is EntityId uid
+                    ? holdings.Marks.Of(uid)
+                    : lot.Stack is InventoryStackId sid
+                        ? holdings.Marks.Of(new StackPlace(holdings.Pack.Owner, sid))
+                        : Mark.None;
+                sb.Append(lot.Item.Value).Append('x').Append(lot.Count).Append(':').Append(m.Of.Group ?? "").Append(',');
+            }
+        }
+        foreach (TrackedContainer c in containersById.Values.OrderBy(x => x.Id, StringComparer.Ordinal))
+        {
+            if (c.Ephemeral != separate) continue;
+            sb.Append("|c:").Append(c.Id).Append('=').Append(c.Opened ? '1' : '0').Append(':').Append(c.OwnerGroup ?? "");
+            if (c.Holds is HoldsThings holds)
+            {
+                sb.Append('[');
+                foreach (Lot lot in holds.Lots.OrderBy(l => l.Item.Value, StringComparer.Ordinal).ThenBy(l => l.Key, StringComparer.Ordinal))
+                    sb.Append(lot.Item.Value).Append('x').Append(lot.Count).Append(',');
+                sb.Append(']');
+            }
+        }
+        if (carrying is not null)
+        {
+            List<CarryPose> poses = [];
+            carrying.Active.ReadAll(poses);
+            foreach (CarryPose pose in poses.OrderBy(p => p.Id, StringComparer.Ordinal))
+            {
+                sb.Append("|k:").Append(pose.Id).Append('=').Append(pose.Phase).Append(':')
+                    .Append(MathF.Round(pose.Centre.X, 2).ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(MathF.Round(pose.Centre.Y, 2).ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(MathF.Round(pose.Centre.Z, 2).ToString("0.00", CultureInfo.InvariantCulture));
+            }
+        }
+        return sb.ToString();
     }
 
     /// <summary>Raised immediately when a town witness speaks up about a minded reach or carry-off (#13273).</summary>
@@ -1914,6 +2133,40 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     /// <summary>
+    /// Spawns a standalone swinging doorway (<see cref="Openable"/> + <see cref="ClosesWay"/>) at the given
+    /// world floor position so overworld scenes and headless QA runs exercise real shut-door barriers (#13418).
+    /// </summary>
+    internal string SpawnDoor(
+        string id,
+        double worldX,
+        double worldFloorY,
+        double worldZ,
+        float yawRadians = 0f,
+        float width = WorldThingsPresenter.PieceDoorWidth,
+        float height = WorldThingsPresenter.PieceDoorHeight)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        EnsureSessionBound();
+        if (doorsById.Remove(id))
+        {
+            if (things.TryGet(id, out Usable _))
+                things.Remove(id);
+        }
+        RegisterSwingingDoor(
+            id,
+            DoorKind.StandaloneDoor,
+            worldX,
+            worldFloorY + (height * 0.5d),
+            worldZ,
+            yawRadians,
+            width,
+            height,
+            oneWayInsideNormal: null,
+            tower: null);
+        return id;
+    }
+
+    /// <summary>
     /// Spawns an owned town market stall (<see cref="WorldContainerKind.MarketStall"/>) whose stacks require minded taking
     /// (<see cref="Leave.No"/>) and accept genuine returns (<c>"put"</c>, #13273).
     /// </summary>
@@ -3354,6 +3607,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 activeToldHappening = -1L;
             }
         }
+
+        onUsed?.Invoke(in used);
 
         if (capturingContainerUse
             && string.Equals(used.Thing, capturedContainerUseThingId, StringComparison.Ordinal)
@@ -5147,6 +5402,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         PieceDoor,
         BlockDoor,
         TowerGate,
+        StandaloneDoor,
     }
 
     private sealed class TrackedDoor(

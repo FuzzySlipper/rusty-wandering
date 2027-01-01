@@ -223,24 +223,23 @@ internal sealed class ProductHarness : IDisposable
 
     internal T Call<T>(Func<CraftSurviveProduct, T> action) => host.Call(_ => action(Product));
 
-    internal void Update(params ProductInputEvent[] events)
+    internal void Update(params ProductInputEvent[] events) => host.Call(_ => UpdateInCall(events));
+
+    internal void UpdateInCall(params ProductInputEvent[] events)
     {
-        host.Call(_ =>
-        {
-            uint admitted = (Product.ProbePaused && !Product.ProbeActions.PlayTime.Goes) ? 0U : 1U;
-            ProductUpdate update = new(new ProductUpdateFacts(
-                ProductLifecycleState.Running,
-                1,
-                1,
-                0,
-                (ulong)Step,
-                StepsPerSecond,
-                admitted,
-                0,
-                FixedDeltaSeconds), events);
-            Product.Update(update);
-            Step++;
-        });
+        uint admitted = (Product.ProbePaused && !Product.ProbeActions.PlayTime.Goes) ? 0U : 1U;
+        ProductUpdate update = new(new ProductUpdateFacts(
+            ProductLifecycleState.Running,
+            1,
+            1,
+            0,
+            (ulong)Step,
+            StepsPerSecond,
+            admitted,
+            0,
+            FixedDeltaSeconds), events);
+        Product.Update(update);
+        Step++;
     }
 
     internal void UpdateWithHostTime(double hostElapsedSeconds, uint admittedSteps, params ProductInputEvent[] events)

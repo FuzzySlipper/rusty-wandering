@@ -54,6 +54,8 @@ Lazy<Stage> stage = new(() => new Stage());
     ("carrying-dungeon-place-and-throw-hit", () => CarryingRuns.DungeonCarryPlaceAndThrowHit()),
     ("taking-witnesses-prevented-carryoff-and-reload", () => TakingRuns.ProductTakingWitnessesPreventedCarryOffAndReload()),
     ("taking-generated-town-goods-revisit-and-tellon", () => TakingRuns.GeneratedTownOwnedGoodsRevisitAndWitnessReporting()),
+    ("agent-qa-owned-item-doorway-parity", () => AgentQaLoopRuns.OwnedItemAndDoorwayParityWithRepro()),
+    ("agent-qa-stale-report-no-leak", () => AgentQaLoopRuns.StaleReportBlindAgentWithoutGroundTruthLeakage()),
 ];
 
 foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || args.Any(asked => run.Name.StartsWith(asked, StringComparison.Ordinal))))

@@ -437,6 +437,9 @@ internal sealed class WanderingPackScreen :
         return refusal;
     }
 
+    /// <summary>True when the currently open world container belongs to someone else and taking from it is minded (#13418).</summary>
+    internal bool IsOpenContainerMinded => worldThings?.IsContainerOwned(activeWorldContainerId) == true;
+
     /// <summary>Closes any open secondary side (Sled, shop counter, or world container) while keeping the Pack open.</summary>
     internal void CloseOpenSide()
     {

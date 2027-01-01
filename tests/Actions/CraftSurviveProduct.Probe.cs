@@ -14,9 +14,11 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Trading;
+using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Moving;
+using RustyWorlds.Playing;
 
 namespace CraftSurvive.Game;
 
@@ -138,6 +140,13 @@ public sealed partial class CraftSurviveProduct
     internal string? ProbeScreenFocusOwner => explicitScreenFocusOwner;
 
     internal void ProbeSetMapOpen(bool open) => mapOpen = open;
+
+    internal void ProbeSetPaused(bool hold) => SetPaused(hold);
+
+    internal ExpeditionRoads? ProbeRoads => expeditionRoads;
+
+    internal WanderingTypedGame ProbeCreateTypedGame(Action<List<Thing>>? extraThings = null) =>
+        CreateTypedGame(extraThings);
 
     internal ViewDebugModule ProbeCreateViewDebug() => new(
         () => worldBuilt ? player.Camera : null,
