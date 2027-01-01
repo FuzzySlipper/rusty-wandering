@@ -1154,6 +1154,13 @@ internal static class TakingRuns
 
                 Check.That(resumedVerified, "reloaded trade-backed shop-shelf:* take resumed Pending once town shelf bound");
 
+                // Establish a clean FlushExpeditionSaves baseline while the resumed take is still pending (#13417 R13417-2).
+                reloaded.Call(p =>
+                {
+                    Check.That(p.ProbeFlushExpeditionSaves(),
+                        "FlushExpeditionSaves succeeded while resumed shop-shelf:* take is still pending (#13417 R13417-2)");
+                });
+
                 // Advance remaining frames for the resumed take to complete once.
                 for (int i = 0; i < 45; i++) reloaded.Update();
 
@@ -1177,6 +1184,42 @@ internal static class TakingRuns
                             ? shopAfter.Items.Where(i => i.Item == takenItem).Sum(i => i.Count)
                             : -1,
                         "WanderingTradeModule shop stock matches world shelf deduction with zero duplication");
+
+                    // FlushExpeditionSaves after completion with no unrelated world-thing edits must clear WorldUseBridge on disk (#13417 R13417-2).
+                    Check.Equal(0, p.ProbeThings.Bridge.PendingCount,
+                        "Bridge.PendingCount returned to 0 after restored shop-shelf:* take finished");
+                    Check.That(p.ProbeFlushExpeditionSaves(),
+                        "FlushExpeditionSaves persists cleared WorldUseBridge after restored shop-shelf:* take finishes (#13417 R13417-2)");
+                });
+            }
+
+            // Second reload at the same stocked counter must NOT repeat the completed take (#13417 R13417-2).
+            using (ProductHarness secondReload = new(persistenceFolder: saveDir, enterClimbHall: false, includePeopleMeshes: true))
+            {
+                secondReload.Call(p =>
+                {
+                    Check.That(!p.ProbeThings.HasPendingRestoredUseBridge,
+                        "second reload after completion + FlushExpeditionSaves has NO deferred pending UseBridge entry (#13417 R13417-2)");
+                    Check.Equal(0, p.ProbeThings.Bridge.PendingCount,
+                        "second reload starts with zero pending bridge entries (#13417 R13417-2)");
+                });
+
+                for (int i = 0; i < 45; i++) secondReload.Update();
+
+                secondReload.Call(p =>
+                {
+                    Check.Equal(0, p.ProbeThings.Bridge.PendingCount,
+                        "second reload keeps zero pending bridge entries after stepping at same counter (#13417 R13417-2)");
+                    Check.That(!p.ProbeThings.Bridge.TryGet(pendingId, out _),
+                        "completed shop-shelf:* take id is not resurrected on second reload (#13417 R13417-2)");
+                    Check.Equal(playerBefore + 1, p.ProbeInventory.Count(takenItem),
+                        "second reload at same stocked counter does NOT repeat the completed take (#13417 R13417-2)");
+                    TownSite? liveSite = p.ProbeTownPresence?.Site;
+                    Check.Equal(shelfBefore - 1,
+                        liveSite is not null && p.ProbeTrade.TryGetShopInfo(liveSite, shopService, out ShopCounterInfo shopAfter)
+                            ? shopAfter.Items.Where(i => i.Item == takenItem).Sum(i => i.Count)
+                            : -1,
+                        "second reload keeps WanderingTradeModule shop stock untouched (#13417 R13417-2)");
                 });
             }
         }

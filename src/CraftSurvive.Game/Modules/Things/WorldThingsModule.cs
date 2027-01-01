@@ -205,6 +205,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private PlayTime? registeredPlayTime;
     private UseBridgeState? pendingRestoredUseBridge;
     private bool useBridgeDirty;
+    private int savedUseBridgePendingCount;
     private bool hasLivePlayerPose;
     private Pointing? pointing;
     private Search? worldSearch;
@@ -275,6 +276,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Action<ActorId, ActorId>? onWitnessToldOwner;
     private WorldThingUsedHandler? onUsed;
     private Action? onExternalTradeShelfMutated;
+    private Action? onUseBridgeSettled;
 
     // Persisted door open flags (survive even when the piece/tower is outside active radius).
     private readonly Dictionary<string, bool> savedDoorOpen = new(StringComparer.Ordinal);
@@ -486,7 +488,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     /// <summary>Whether restored <see cref="UseBridgeState"/> is still awaiting live player pose or trade shelf binding (#13417).</summary>
-    internal bool HasPendingRestoredUseBridge => pendingRestoredUseBridge is not null;
+    internal bool HasPendingRestoredUseBridge => pendingRestoredUseBridge is { Pending.Count: > 0 };
 
     /// <summary>Reads current pending screen-to-world uses as plain-value <see cref="UseBridgeState"/> (#13417).</summary>
     internal UseBridgeState ReadUseBridge() =>
@@ -498,6 +500,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         EnsureSessionBound();
         pendingRestoredUseBridge = null;
         useBridge!.Restore(ToLocalUseBridgeState(saved));
+        useBridgeDirty = true;
     }
 
     /// <summary>
@@ -2045,6 +2048,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     internal Action? OnInventoryMutated { get => onInventoryMutated; set => onInventoryMutated = value; }
     internal Action? OnExternalTradeShelfMutated { get => onExternalTradeShelfMutated; set => onExternalTradeShelfMutated = value; }
+    internal Action? OnUseBridgeSettled { get => onUseBridgeSettled; set => onUseBridgeSettled = value; }
     internal event Action<ActorId, ActorId>? OnWitnessToldOwner { add => onWitnessToldOwner += value; remove => onWitnessToldOwner -= value; }
     internal Action<string>? OnNotice { get => onNotice; set => onNotice = value; }
     internal Action<string>? OnRefused { get => onRefused; set => onRefused = value; }
@@ -2105,8 +2109,17 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         SettleDeferredGroundBags();
         carrying?.Step(dt, ResolvePlayerCarryHand(), ResolveCollisionRevision());
         SyncCarryableContainers();
+        int pendingBeforeStep = useBridge?.PendingCount ?? 0;
         uses!.Step(dt);
+        int pendingAfterStep = useBridge?.PendingCount ?? 0;
         SyncSavedDoorStates();
+        if (pendingAfterStep != pendingBeforeStep)
+        {
+            useBridgeDirty = true;
+            RefreshPrompt();
+            if (pendingAfterStep < pendingBeforeStep)
+                onUseBridgeSettled?.Invoke();
+        }
         SyncCommandRing();
         if (commandRing is { IsOpen: true } && commandRing.Update() is Refusal gone)
         {
@@ -3731,6 +3744,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         _ => TotalItemCount(container) > 0 ? DrawnWorldThingKind.CacheStocked : DrawnWorldThingKind.CacheEmpty,
     };
 
+    private int CurrentUseBridgePendingCount =>
+        pendingRestoredUseBridge?.Pending.Count ?? useBridge?.PendingCount ?? 0;
+
+    private bool HasUnsavedUseBridge =>
+        useBridgeDirty
+        || (useBridge is { PendingCount: > 0 })
+        || savedUseBridgePendingCount != CurrentUseBridgePendingCount;
+
     /// <summary>Saves current doors, caches, chests, ground bags, physical carry state, and pending <see cref="UseBridgeState"/> under <see cref="SaveManifest.WorldThings"/>, <see cref="SaveManifest.WorldCarrying"/>, and <see cref="SaveManifest.WorldUseBridge"/>.</summary>
     internal bool SaveNow()
     {
@@ -3749,13 +3770,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         {
             dirty = false;
             useBridgeDirty = false;
+            savedUseBridgePendingCount = bridgeSnapshot.Pending.Count;
         }
         return ok;
     }
 
     /// <summary>Saves only when world-thing, carry, or pending use-bridge state has changed since the last save.</summary>
     internal bool SaveIfUnsaved() =>
-        (!dirty && !useBridgeDirty && (useBridge is null || useBridge.PendingCount == 0) && (carrying is null || !carrying.Unsaved)) || SaveNow();
+        (!dirty && !HasUnsavedUseBridge && (carrying is null || !carrying.Unsaved)) || SaveNow();
 
     /// <summary>Current persisted snapshot for inspection or testing.</summary>
     internal WorldThingsSnapshot BuildSnapshot() =>
@@ -3900,14 +3922,17 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         onUsed?.Invoke(in used);
 
-        if (used.How is UsedHow.Failed or UsedHow.BrokeOff && !string.IsNullOrEmpty(used.Why))
+        if (used.How is UsedHow.Failed or UsedHow.BrokeOff)
         {
             useBridgeDirty = true;
-            lastOutcome = used.Why;
-            lastUseSaid = used.Why;
-            onRefused?.Invoke(used.Why);
-            onNotice?.Invoke(used.Why);
-            return;
+            if (!string.IsNullOrEmpty(used.Why))
+            {
+                lastOutcome = used.Why;
+                lastUseSaid = used.Why;
+                onRefused?.Invoke(used.Why);
+                onNotice?.Invoke(used.Why);
+                return;
+            }
         }
 
         if (used.How == UsedHow.Done && string.Equals(used.Verb.Name, WanderingTaking.GiveBackVerb.Name, StringComparison.OrdinalIgnoreCase))
@@ -4201,7 +4226,14 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         };
         useBridge = new UseBridge(uses);
         if (carriedBridge is { Pending.Count: > 0 } || carriedBridge is { NextId: > 0 })
+        {
             useBridge.Restore(carriedBridge);
+            if (useBridge.PendingCount != carriedBridge.Pending.Count)
+            {
+                useBridgeDirty = true;
+                onUseBridgeSettled?.Invoke();
+            }
+        }
         pointing = new Pointing(uses, playerActor, new PointingTuning { Far = DefaultReachMetres });
         worldSearch = new Search(uses, activeContents, playerActor, DispatchAsked);
         useKey = new UseKey(uses, pointing, playerActor, DispatchAsked)
@@ -4905,14 +4937,22 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (EnsureCarrying().RestoreFromSave() == SaveRestoreOutcome.Restored)
             SyncCarryableContainers();
 
-        // Restore saved UseBridgeState into pendingRestoredUseBridge; flushes into live UseBridge as soon
-        // as player pose and targets are ready (without firing a duplicate UsedHow.Began, #13417).
-        if (useBridgeSlot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: UseBridgeState savedBridge }
-            && (savedBridge.NextId > 0 || savedBridge.Pending.Count > 0))
+        // Restore saved UseBridgeState: NextId-only empty states restore immediately; pending entries defer into
+        // pendingRestoredUseBridge until player pose and targets are ready (without firing a duplicate UsedHow.Began, #13417).
+        savedUseBridgePendingCount = 0;
+        if (useBridgeSlot.Restore() is { Outcome: SaveRestoreOutcome.Restored, State: UseBridgeState savedBridge })
         {
-            pendingRestoredUseBridge = savedBridge;
-            if (hasLivePlayerPose)
-                TryFlushRestoredUseBridge(forceMissing: false);
+            savedUseBridgePendingCount = savedBridge.Pending.Count;
+            if (savedBridge.Pending.Count > 0)
+            {
+                pendingRestoredUseBridge = savedBridge;
+                if (hasLivePlayerPose)
+                    TryFlushRestoredUseBridge(forceMissing: false);
+            }
+            else if (savedBridge.NextId > 0)
+            {
+                useBridge?.Restore(ToLocalUseBridgeState(savedBridge));
+            }
         }
     }
 
@@ -4936,6 +4976,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         UseBridgeState toRestore = pendingRestoredUseBridge;
         pendingRestoredUseBridge = null;
         useBridge.Restore(ToLocalUseBridgeState(toRestore));
+        if (useBridge.PendingCount != toRestore.Pending.Count)
+        {
+            useBridgeDirty = true;
+            RefreshPrompt();
+            onUseBridgeSettled?.Invoke();
+        }
     }
 
     private bool HasPendingRestoredBridgeForPlayer()

@@ -695,6 +695,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         trade.ResolveOwnerName = ResolveActorOwnerName;
         worldThings.BindWitnessing(noticing);
         worldThings.OnExternalTradeShelfMutated = trade.MarkExternalStockMutated;
+        worldThings.OnUseBridgeSettled = () => autosave?.Ask(ExpeditionAutosave.Provisions);
         worldThings.OnWitnessCallout += (_, _, _, line) => player.PublishNotice(line);
         blast.ChargeDetonated += (localPos, radius) =>
         {
