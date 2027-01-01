@@ -1147,13 +1147,28 @@ SavedForm[] forms =
                     DestinationAnchorId: "market:1,1:1,1",
                     Indoors: false,
                     ReasonTag: "errand-fetch-watch"),
-            ]),
+            ],
+            WeatherClock: new WeatherShelterClockState(
+                WasBadWeather: true,
+                SpellSinceSeconds: 425.0d,
+                LastObservedMinute: 6362L,
+                Precipitation:
+                [
+                    new ChannelOnsetPoint(0.0d, WeatherShelterClockState.SettledSentinel),
+                    new ChannelOnsetPoint(0.80d, 6361L),
+                ],
+                Cold:
+                [
+                    new ChannelOnsetPoint(0.0d, WeatherShelterClockState.SettledSentinel),
+                    new ChannelOnsetPoint(0.40d, 6361L),
+                ],
+                Wind:
+                [
+                    new ChannelOnsetPoint(0.0d, WeatherShelterClockState.SettledSentinel),
+                    new ChannelOnsetPoint(0.55d, 6361L),
+                ])),
         TownRoutinesCodec.RecordBytes,
-        (left, right) => string.Equals(left.TownKey, right.TownKey, StringComparison.Ordinal)
-            && left.WeatherShelter.SpellSince == right.WeatherShelter.SpellSince
-            && left.WeatherShelter.Sheltering.SequenceEqual(right.WeatherShelter.Sheltering)
-            && left.LastBadWeatherEndedSeconds == right.LastBadWeatherEndedSeconds
-            && left.Errands.SequenceEqual(right.Errands),
+        TownRoutinesSnapshot.ContentEquals,
         seed => new TownRoutinesCodec(identity with { Seed = seed })),
 ];
 
@@ -2573,6 +2588,56 @@ Check.That(Throws(() =>
     byte[] emptyRoutinesBytes = routinesCodec.Encode(TownRoutinesSnapshot.Empty);
     TownRoutinesSnapshot decodedEmptyRoutines = routinesCodec.Decode(emptyRoutinesBytes);
     Check.That(decodedEmptyRoutines.IsEmpty, "TownRoutinesCodec round-trips empty TownRoutinesSnapshot cleanly (#13422)");
+
+    // WeatherShelterClockState onset-stack persistence & fail-closed validation (#13422 R13422-2).
+    TownRoutinesSnapshot onsetSnapshot = new(
+        "town:Port Lee",
+        new WeatherShelterState(null, []),
+        null,
+        [],
+        new WeatherShelterClockState(
+            WasBadWeather: true,
+            SpellSinceSeconds: 1850.0d,
+            LastObservedMinute: 6362L,
+            Precipitation: [new ChannelOnsetPoint(0.0d, WeatherShelterClockState.SettledSentinel), new ChannelOnsetPoint(0.80d, 6361L)],
+            Cold: [new ChannelOnsetPoint(0.0d, WeatherShelterClockState.SettledSentinel), new ChannelOnsetPoint(0.40d, 6361L)],
+            Wind: [new ChannelOnsetPoint(0.0d, WeatherShelterClockState.SettledSentinel), new ChannelOnsetPoint(0.55d, 6361L)]));
+    Check.That(!onsetSnapshot.IsEmpty, "TownRoutinesSnapshot with active WeatherClock onset is non-empty (#13422 R13422-2)");
+    TownRoutinesSnapshot decodedOnset = routinesCodec.Decode(routinesCodec.Encode(onsetSnapshot));
+    Check.That(TownRoutinesSnapshot.ContentEquals(onsetSnapshot, decodedOnset),
+        "TownRoutinesCodec round-trips WeatherShelterClockState onset stacks accurately (#13422 R13422-2)");
+    Check.That(Throws(() => routinesCodec.Encode(onsetSnapshot with
+        {
+            WeatherClock = onsetSnapshot.WeatherClock! with { LastObservedMinute = WeatherShelterClockState.SettledSentinel },
+        })), "TownRoutinesCodec refuses unset WeatherClock LastObservedMinute (#13422 R13422-2)");
+    Check.That(Throws(() => routinesCodec.Encode(onsetSnapshot with
+        {
+            WeatherClock = onsetSnapshot.WeatherClock! with
+            {
+                Precipitation = [new ChannelOnsetPoint(0.50d, 6360L), new ChannelOnsetPoint(0.50d, 6361L)],
+            },
+        })), "TownRoutinesCodec refuses non-ascending WeatherClock onset values (#13422 R13422-2)");
+    Check.That(Throws(() => routinesCodec.Encode(onsetSnapshot with
+        {
+            WeatherClock = onsetSnapshot.WeatherClock! with
+            {
+                Precipitation = [new ChannelOnsetPoint(0.20d, 6361L), new ChannelOnsetPoint(0.80d, 6360L)],
+            },
+        })), "TownRoutinesCodec refuses decreasing WeatherClock onset timestamps (#13422 R13422-2)");
+    Check.That(Throws(() => routinesCodec.Encode(onsetSnapshot with
+        {
+            WeatherClock = onsetSnapshot.WeatherClock! with
+            {
+                Precipitation = [new ChannelOnsetPoint(0.80d, 6363L)],
+            },
+        })), "TownRoutinesCodec refuses future WeatherClock SinceMinute > LastObservedMinute (#13422 R13422-2)");
+    Check.That(Throws(() => routinesCodec.Encode(onsetSnapshot with
+        {
+            WeatherClock = onsetSnapshot.WeatherClock! with
+            {
+                Cold = [new ChannelOnsetPoint(-0.1d, 6361L)],
+            },
+        })), "TownRoutinesCodec refuses negative WeatherClock channel value (#13422 R13422-2)");
 }
 
 return Check.Finish("SaveCore");

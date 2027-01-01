@@ -1457,7 +1457,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             System.Numerics.Vector3 eyeLocal = player.LocalEyePosition;
             foreach (PlacedService place in townPresence.Services)
             {
-                if (place.Keeper is not null && !IsServiceKeeperAtCounter(keeperSite, place.Service))
+                if ((place.Keeper is not null && !IsServiceKeeperAtCounter(keeperSite, place.Service))
+                    || ServiceClosedReason(keeperSite, place.Service) is not null)
                     continue;
                 System.Numerics.Vector3 pos = town.KeeperLocalPosition(place);
                 if (System.Numerics.Vector3.DistanceSquared(eyeLocal, pos) > 12f * 12f) continue;

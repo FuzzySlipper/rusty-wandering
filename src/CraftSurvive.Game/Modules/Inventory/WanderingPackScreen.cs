@@ -418,9 +418,9 @@ internal sealed class WanderingPackScreen :
             return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
         }
 
-        if (keeperAtCounter is not null && !keeperAtCounter())
+        if (ShopUnavailableReason(keeperAtCounter, closedReason) is string unavailable)
         {
-            lastSaid = closedReason?.Invoke() is { Length: > 0 } why ? why : "Nobody is at the counter just now.";
+            lastSaid = unavailable;
             return new Refusal(RefusalKind.AgainstTheRules, lastSaid);
         }
 
@@ -552,9 +552,9 @@ internal sealed class WanderingPackScreen :
                 CloseOpenSide();
                 return;
             }
-            if (activeShopKeeperAtCounter is not null && !activeShopKeeperAtCounter())
+            if (ShopUnavailableReason(activeShopKeeperAtCounter, activeShopClosedReason) is string unavailable)
             {
-                lastSaid = activeShopClosedReason?.Invoke() is { Length: > 0 } why ? why : "Nobody is at the counter just now.";
+                lastSaid = unavailable;
                 CloseOpenSide();
                 return;
             }
@@ -611,6 +611,12 @@ internal sealed class WanderingPackScreen :
                 if (refused is not null)
                 {
                     lastSaid = refused.Why;
+                    if (search.Showing == ShopCounterThingId
+                        && ShopUnavailableReason(activeShopKeeperAtCounter, activeShopClosedReason) is string closedNow)
+                    {
+                        lastSaid = closedNow;
+                        CloseOpenSide();
+                    }
                 }
                 else if (!truthMutatedInCall)
                 {
@@ -665,6 +671,12 @@ internal sealed class WanderingPackScreen :
                 if (refused is not null)
                 {
                     lastSaid = refused.Why;
+                    if (search.Showing == ShopCounterThingId
+                        && ShopUnavailableReason(activeShopKeeperAtCounter, activeShopClosedReason) is string closedNow)
+                    {
+                        lastSaid = closedNow;
+                        CloseOpenSide();
+                    }
                 }
                 else
                 {
@@ -1451,6 +1463,15 @@ internal sealed class WanderingPackScreen :
     {
         string outcome = inventory.TransferSlotToSled(slot, item, count, out int moved, selection);
         return (moved, outcome);
+    }
+
+    private static string? ShopUnavailableReason(Func<bool>? keeperAtCounter, Func<string?>? closedReason)
+    {
+        if (closedReason?.Invoke() is { Length: > 0 } closedWhy)
+            return closedWhy;
+        if (keeperAtCounter is not null && !keeperAtCounter())
+            return "Nobody is at the counter just now.";
+        return null;
     }
 
     private (int Moved, string Outcome) BuyFromShop(CatalogItem item, int count, int targetSlot, FollowedSelection selection)

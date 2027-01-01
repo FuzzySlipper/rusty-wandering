@@ -5929,8 +5929,147 @@ Check.Section("Living-world Days & Settling routines: OpeningHours/DayOverrides,
             Check.That(sawSymmetricExchange, "RustyWorlds.Settling.Exchange produces symmetric Speaking/Listening turns between nearby sociable residents (#13422)");
         }
 
+        TownAnchorSet sharedAnchors = sim.ActiveAnchors!;
         reloadedSim.Release();
         sim.Release();
+
+        // 6. R13422-2: Save/reload during a live rain onset delay (1 game minute after clear->heavy rain)
+        //    must NOT send waiting residents into shelter early; shelter membership and per-resident entry minutes
+        //    must match uninterrupted play across the entire onset window!
+        {
+            using SpatialSession unintSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, unintSession, site, towns, content, origin);
+            TownActors unintActors = new();
+            TownPeopleNavigation unintNav = new(engine, unintSession, w => w - origin, l => l + origin, Flat);
+            TownPeopleSim unintSim = new(towns, people, unintNav, Flat, unintActors.Folk);
+
+            WorldTime OnsetMinute(int minuteOffset) => new(Day: 4, DayFraction: (10 * 60 + minuteOffset) / 1440.0);
+            unintSim.Update(site, _ => roster, OnsetMinute(0), EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+            unintSim.Update(site, _ => roster, OnsetMinute(1), storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+            unintSim.Update(site, _ => roster, OnsetMinute(2), storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+            ActorId[] unintAtSave = [.. unintSim.Days!.WeatherShelter.Read().Sheltering];
+            Check.Equal(0, unintAtSave.Length,
+                $"1 minute after rain onset, residents are still waiting out their 3-10m shelter delay (sheltering={unintAtSave.Length}, #13422 R13422-2)");
+
+            TownRoutinesSnapshot onsetSaved = unintSim.ReadRoutinesSnapshot();
+            Check.That(!onsetSaved.IsEmpty && onsetSaved.WeatherClock is not null,
+                "ReadRoutinesSnapshot persists active per-channel weather onset timing during rain onset delay (#13422 R13422-2)");
+            TownRoutinesSnapshot onsetRoundTripped = codec.Decode(codec.Encode(onsetSaved));
+            Check.That(TownRoutinesSnapshot.ContentEquals(onsetSaved, onsetRoundTripped),
+                "TownRoutinesCodec round-trips WeatherShelterClockState faithfully (#13422 R13422-2)");
+
+            using SpatialSession reloadSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, reloadSession, site, towns, content, origin);
+            TownActors reloadOnsetActors = new();
+            TownPeopleNavigation reloadOnsetNav = new(engine, reloadSession, w => w - origin, l => l + origin, Flat);
+            TownPeopleSim reloadOnsetSim = new(towns, people, reloadOnsetNav, Flat, reloadOnsetActors.Folk);
+            reloadOnsetSim.RestoreRoutinesSnapshot(onsetRoundTripped, OnsetMinute(2).Seconds);
+            reloadOnsetSim.Update(site, _ => roster, OnsetMinute(2), storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+            ActorId[] reloadAtSave = [.. reloadOnsetSim.Days!.WeatherShelter.Read().Sheltering];
+            Check.That(reloadAtSave.SequenceEqual(unintAtSave),
+                $"reloading 1 minute into rain onset does NOT shelter residents early (reloaded={reloadAtSave.Length}, uninterrupted={unintAtSave.Length}, #13422 R13422-2)");
+
+            Dictionary<ActorId, int> unintEntryMinute = [];
+            Dictionary<ActorId, int> reloadEntryMinute = [];
+            Dictionary<ActorId, int> midReloadEntryMinute = [];
+            using SpatialSession midSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            UploadTownCollision(engine, midSession, site, towns, content, origin);
+            TownPeopleSim? midReloadSim = null;
+
+            for (int m = 3; m <= 15; m++)
+            {
+                WorldTime stepTime = OnsetMinute(m);
+                unintSim.Update(site, _ => roster, stepTime, storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+                reloadOnsetSim.Update(site, _ => roster, stepTime, storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+                ActorId[] unintNow = [.. unintSim.Days.WeatherShelter.Read().Sheltering];
+                ActorId[] reloadNow = [.. reloadOnsetSim.Days.WeatherShelter.Read().Sheltering];
+                Check.That(reloadNow.SequenceEqual(unintNow),
+                    $"minute +{m - 1} after onset: reloaded shelter membership ({reloadNow.Length}) matches uninterrupted ({unintNow.Length}) (#13422 R13422-2)");
+
+                foreach (ActorId who in unintNow) unintEntryMinute.TryAdd(who, m);
+                foreach (ActorId who in reloadNow) reloadEntryMinute.TryAdd(who, m);
+
+                // Mid-onset reload at m=6 (+5m into rain, when shorter delays have sheltered and longer delays still wait)!
+                if (m == 6)
+                {
+                    TownRoutinesSnapshot midSaved = codec.Decode(codec.Encode(unintSim.ReadRoutinesSnapshot()));
+                    TownActors midActors = new();
+                    TownPeopleNavigation midNav = new(engine, midSession, w => w - origin, l => l + origin, Flat);
+                    midReloadSim = new TownPeopleSim(towns, people, midNav, Flat, midActors.Folk);
+                    midReloadSim.RestoreRoutinesSnapshot(midSaved, stepTime.Seconds);
+                    midReloadSim.Update(site, _ => roster, stepTime, storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+                    ActorId[] midNow = [.. midReloadSim.Days!.WeatherShelter.Read().Sheltering];
+                    Check.That(midNow.SequenceEqual(unintNow),
+                        $"mid-onset reload at +5m preserves exact partial shelter membership ({midNow.Length} vs {unintNow.Length}, #13422 R13422-2)");
+                    foreach (ActorId who in midNow) midReloadEntryMinute.TryAdd(who, m);
+                }
+                else if (midReloadSim is not null)
+                {
+                    midReloadSim.Update(site, _ => roster, stepTime, storm, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+                    ActorId[] midNow = [.. midReloadSim.Days!.WeatherShelter.Read().Sheltering];
+                    Check.That(midNow.SequenceEqual(unintNow),
+                        $"minute +{m - 1} after onset: mid-onset reloaded shelter membership ({midNow.Length}) matches uninterrupted ({unintNow.Length}) (#13422 R13422-2)");
+                    foreach (ActorId who in midNow) midReloadEntryMinute.TryAdd(who, m);
+                }
+            }
+
+            Check.That(unintEntryMinute.Count > 0 && unintEntryMinute.Values.Distinct().Count() >= 2,
+                $"uninterrupted rain onset staggers residents across multiple entry minutes (count={unintEntryMinute.Count}, distinct={unintEntryMinute.Values.Distinct().Count()}, #13422 R13422-2)");
+            Check.That(unintEntryMinute.Count == reloadEntryMinute.Count
+                && unintEntryMinute.All(kv => reloadEntryMinute.TryGetValue(kv.Key, out int rm) && rm == kv.Value),
+                "every resident's shelter entry minute after save/reload during live onset matches uninterrupted play identically (#13422 R13422-2)");
+            Check.That(midReloadEntryMinute.Count == unintEntryMinute.Count
+                && unintEntryMinute.Where(kv => kv.Value > 6).All(kv => midReloadEntryMinute.TryGetValue(kv.Key, out int rm) && rm == kv.Value),
+                "every waiting resident's shelter entry minute after mid-onset reload (+5m) matches uninterrupted play identically (#13422 R13422-2)");
+
+            midReloadSim?.Release();
+            reloadOnsetSim.Release();
+            unintSim.Release();
+        }
+
+        // 7. R13422-1: With positive shift jitter past 18:00, a shopkeeper can remain physically anchored at their counter
+        //    (preserving physical presence for TakingWitnesses) while OpeningHours reports the service closed!
+        {
+            PersonRecord? positiveJitterKeeper = null;
+            int keeperJitter = 0;
+            for (ulong seedOffset = 0; seedOffset < 64 && positiveJitterKeeper is null; seedOffset++)
+            {
+                TownRoster candidateRoster = seedOffset == 0
+                    ? roster
+                    : TownPopulation.Resolve(TestWorldSeed + seedOffset, site, towns, "valley:Port Lee", culture, people);
+                foreach (PersonRecord person in candidateRoster.People)
+                {
+                    if (person.Work?.Service is not string svc || svc == TownOpeningHours.InnService) continue;
+                    ScheduledActivity eval = PeopleSchedulePolicy.Evaluate(
+                        candidateRoster.WorldSeed, person, sharedAnchors, people, new WorldTime(Day: 2, DayFraction: 12.0 / 24.0), EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+                    if (eval.JitterMinutes >= 5)
+                    {
+                        positiveJitterKeeper = person;
+                        keeperJitter = eval.JitterMinutes;
+
+                        using SpatialSession jitterSession = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+                        UploadTownCollision(engine, jitterSession, site, towns, content, origin);
+                        TownActors jitterActors = new();
+                        TownPeopleNavigation jitterNav = new(engine, jitterSession, w => w - origin, l => l + origin, Flat);
+                        TownPeopleSim jitterSim = new(towns, people, jitterNav, Flat, jitterActors.Folk);
+                        WorldTime afterClose = new(Day: 2, DayFraction: (18 * 60 + Math.Min(5, keeperJitter - 1)) / 1440.0);
+                        jitterSim.Update(site, _ => candidateRoster, afterClose, EnvironmentChannels.Clear, arrival, collisionRevision: 1, deltaSeconds: 0.1, enforceRange: false);
+
+                        Check.That(jitterSim.IsKeeperAttending(person.Id),
+                            $"keeper with +{keeperJitter}m jitter remains physically at counter at 18:0{Math.Min(5, keeperJitter - 1)} for physical witness accuracy (#13422 R13422-1)");
+                        Check.Equal("Closed — opens at 07:30.", jitterSim.Days!.DescribeServiceClosed(svc, afterClose.Seconds),
+                            $"OpeningHours reports {svc} closed at 18:0{Math.Min(5, keeperJitter - 1)} despite keeper's +{keeperJitter}m shift jitter (#13422 R13422-1)");
+
+                        jitterSim.Release();
+                        break;
+                    }
+                }
+            }
+            Check.That(positiveJitterKeeper is not null, "located shopkeeper with positive schedule jitter for post-18:00 overlap verification (#13422 R13422-1)");
+        }
     });
 });
 

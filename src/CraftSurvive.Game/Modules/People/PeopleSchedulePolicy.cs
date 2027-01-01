@@ -3,9 +3,6 @@ using CraftSurvive.Game.Modules.Weather;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>One monotonic onset point on a continuous weather channel: <see cref="Value"/> has held continuously since <see cref="SinceMinute"/> (#11639).</summary>
-internal readonly record struct ChannelOnsetPoint(double Value, long SinceMinute);
-
 /// <summary>Elapsed in-game minutes since the onset of light rain and severe rain/cold conditions (#11639, #13422).</summary>
 internal readonly record struct PeopleShelterElapsed(
     int RainElapsedMinutes,
@@ -77,11 +74,12 @@ internal sealed class PeopleWeatherShelterClock
     internal const double SevereColdThreshold = 0.65;
     internal const double SevereWindThreshold = 0.70;
 
-    private const long SettledSentinel = long.MinValue;
+    internal const long SettledSentinel = WeatherShelterClockState.SettledSentinel;
     private bool initialized;
     private bool wasBadWeather;
     private double? spellSinceSeconds;
     private double? lastBadWeatherEndedSeconds;
+    private long lastObservedMinute = SettledSentinel;
     private readonly List<ChannelOnsetPoint> precipitation = [];
     private readonly List<ChannelOnsetPoint> cold = [];
     private readonly List<ChannelOnsetPoint> wind = [];
@@ -112,15 +110,86 @@ internal sealed class PeopleWeatherShelterClock
     internal void RestoreLastBadWeatherEnded(double? endedSeconds) =>
         lastBadWeatherEndedSeconds = endedSeconds is double d && double.IsFinite(d) ? d : null;
 
+    /// <summary>
+    /// Captures active per-channel onset stacks, spell start, and last observed minute for <see cref="World.SaveManifest.TownRoutines"/>
+    /// whenever bad weather or any non-settled onset point is live (#13422 R13422-2). Returns null when settled and clear.
+    /// </summary>
+    internal WeatherShelterClockState? ReadState()
+    {
+        if (!initialized || lastObservedMinute == SettledSentinel)
+            return null;
+        if (!wasBadWeather
+            && spellSinceSeconds is null
+            && !HasNonSettledPoint(precipitation)
+            && !HasNonSettledPoint(cold)
+            && !HasNonSettledPoint(wind))
+        {
+            return null;
+        }
+
+        return new WeatherShelterClockState(
+            wasBadWeather,
+            spellSinceSeconds,
+            lastObservedMinute,
+            [.. precipitation],
+            [.. cold],
+            [.. wind]);
+    }
+
+    /// <summary>True when a restored clock state can continue seamlessly at <paramref name="nowMinute"/> without a time-jump settle (#13422 R13422-2).</summary>
+    internal bool CanContinueAt(long nowMinute, long maxJumpMinutes) =>
+        initialized
+        && lastObservedMinute != SettledSentinel
+        && nowMinute >= lastObservedMinute
+        && (nowMinute - lastObservedMinute) <= maxJumpMinutes;
+
+    /// <summary>Restores saved per-channel onset stacks and last bad-weather end timestamp before reconciliation (#13422 R13422-2).</summary>
+    internal void RestoreState(WeatherShelterClockState? state, double? endedSeconds)
+    {
+        RestoreLastBadWeatherEnded(endedSeconds);
+        precipitation.Clear();
+        cold.Clear();
+        wind.Clear();
+
+        if (state is null)
+        {
+            initialized = false;
+            wasBadWeather = false;
+            spellSinceSeconds = null;
+            lastObservedMinute = SettledSentinel;
+            return;
+        }
+
+        initialized = true;
+        wasBadWeather = state.WasBadWeather;
+        spellSinceSeconds = state.SpellSinceSeconds is double s && double.IsFinite(s) ? s : null;
+        lastObservedMinute = state.LastObservedMinute;
+        precipitation.AddRange(state.Precipitation);
+        cold.AddRange(state.Cold);
+        wind.AddRange(state.Wind);
+    }
+
     internal void Reset()
     {
         initialized = false;
         wasBadWeather = false;
         spellSinceSeconds = null;
         lastBadWeatherEndedSeconds = null;
+        lastObservedMinute = SettledSentinel;
         precipitation.Clear();
         cold.Clear();
         wind.Clear();
+    }
+
+    private static bool HasNonSettledPoint(List<ChannelOnsetPoint> stack)
+    {
+        for (int i = 0; i < stack.Count; i++)
+        {
+            if (stack[i].SinceMinute != SettledSentinel)
+                return true;
+        }
+
+        return false;
     }
 
     internal PeopleShelterElapsed Observe(EnvironmentChannels channels, WorldTime time)
@@ -159,6 +228,8 @@ internal sealed class PeopleWeatherShelterClock
             UpdateStack(cold, channels.Cold, currentMinute);
             UpdateStack(wind, channels.Wind, currentMinute);
         }
+
+        lastObservedMinute = currentMinute;
 
         ChannelOnsetPoint[] precipSnapshot = [.. precipitation];
         ChannelOnsetPoint[] coldSnapshot = [.. cold];

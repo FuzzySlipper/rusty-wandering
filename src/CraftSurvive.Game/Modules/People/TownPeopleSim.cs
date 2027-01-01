@@ -431,7 +431,7 @@ internal sealed class TownPeopleSim
     internal TownRoutinesSnapshot ReadRoutinesSnapshot()
     {
         if (days is not null && activeSite is not null)
-            return days.ReadSnapshot(shelterClock.LastBadWeatherEndedSeconds);
+            return days.ReadSnapshot(shelterClock.LastBadWeatherEndedSeconds, shelterClock.ReadState());
         return pendingRoutinesRestore ?? TownRoutinesSnapshot.Empty;
     }
 
@@ -449,7 +449,7 @@ internal sealed class TownPeopleSim
         {
             double restoreAt = nowSeconds > 0d ? nowSeconds : atSeconds;
             days.RestoreSnapshot(snapshot, restoreAt);
-            shelterClock.RestoreLastBadWeatherEnded(snapshot.LastBadWeatherEndedSeconds);
+            shelterClock.RestoreState(snapshot.WeatherClock, snapshot.LastBadWeatherEndedSeconds);
             pendingRoutinesRestore = null;
             stirred = true;
         }
@@ -640,7 +640,7 @@ internal sealed class TownPeopleSim
         }
 
         // Activate or re-activate when entering a town or after a TownDevelopment block swap.
-        if (!ReferenceEquals(site, activeSite)) Activate(site, resolveRoster(site));
+        if (!ReferenceEquals(site, activeSite)) Activate(site, resolveRoster(site), time.Seconds);
         // An explorer who has just walked in is the town's now, and one who sets out is the trail's.
         trail?.HandOver(this, site.Key, baseRoster!.WorldSeed, time);
         if (time.Day != visitorsDay || trail?.Changes != trailChanges) ChangeVisitors(notables, time.Day, trail);
@@ -676,15 +676,25 @@ internal sealed class TownPeopleSim
         {
             pendingSchedule = null;
             pendingScheduleCursor = 0;
-            bool hadPendingRestore = !reconciled && pendingRoutinesRestore is not null;
-            double? preservedEnded = hadPendingRestore ? shelterClock.LastBadWeatherEndedSeconds : null;
-            shelterClock.Reset();
-            if (preservedEnded is double restoredEnded)
-                shelterClock.RestoreLastBadWeatherEnded(restoredEnded);
-            if (!hadPendingRestore)
-                days?.WeatherShelter.Clear();
-            else
+            bool hadPendingRestore = !reconciled
+                && pendingRoutinesRestore is not null
+                && string.Equals(pendingRoutinesRestore.TownKey, site.Key, StringComparison.Ordinal);
+            if (hadPendingRestore)
+            {
                 pendingRoutinesRestore = null;
+                if (!shelterClock.CanContinueAt(nowMinute, TimeJumpThresholdMinutes))
+                {
+                    double? preservedEnded = shelterClock.LastBadWeatherEndedSeconds;
+                    shelterClock.Reset();
+                    if (preservedEnded is double restoredEnded)
+                        shelterClock.RestoreLastBadWeatherEnded(restoredEnded);
+                }
+            }
+            else
+            {
+                shelterClock.Reset();
+                days?.WeatherShelter.Clear();
+            }
             PeopleShelterElapsed settled = shelterClock.Observe(weather, time);
             ReconcileAnalytical(time, weather, settled);
             UpdateNextShelterChange(nowSeconds);
@@ -776,7 +786,7 @@ internal sealed class TownPeopleSim
         return sb.ToString().TrimEnd();
     }
 
-    private void Activate(TownSite site, TownRoster roster)
+    private void Activate(TownSite site, TownRoster roster, double atSeconds)
     {
         Release();
         activeSite = site;
@@ -788,8 +798,8 @@ internal sealed class TownPeopleSim
             days.Overrides.Add(pendingOverrides[i]);
         if (pendingRoutinesRestore is TownRoutinesSnapshot saved && string.Equals(saved.TownKey, site.Key, StringComparison.Ordinal))
         {
-            days.RestoreSnapshot(saved, nowSeconds);
-            shelterClock.RestoreLastBadWeatherEnded(saved.LastBadWeatherEndedSeconds);
+            days.RestoreSnapshot(saved, atSeconds);
+            shelterClock.RestoreState(saved.WeatherClock, saved.LastBadWeatherEndedSeconds);
         }
         days.ErrandsEnded += OnDaysErrandsEnded;
         folk.OnFateChanged += OnFolkFateChanged;

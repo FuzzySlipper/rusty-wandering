@@ -944,6 +944,25 @@ host.Call(engine =>
             Check(!shutDoor.StartsWith("refused:", StringComparison.Ordinal) && !worldThings.IsDoorOpen(doorId),
                 $"12.17 Independent swinging door shuts cleanly while shopkeeper sleeps ({shutDoor}, #13114 R13114-1)");
 
+            // 12e. Attended-but-closed counter & live closing transition (17:59 -> 18:05 while keeper still attending, #13422 R13422-1):
+            double shopHoursSeconds = (2d + ((18d * 60d + 5d) / 1440d)) * WorldClock.DaySeconds;
+            Func<string?> provClosedReason = () => TownOpeningHours.DescribeClosed(TradeCatalog.ProvisionerService, shopHoursSeconds);
+            Refusal? closedOpenRefusal = screen.OpenShop(liveSite, TradeCatalog.ProvisionerService, () => true, provClosedReason);
+            Check(closedOpenRefusal is not null && closedOpenRefusal.Why == "Closed — opens at 07:30.",
+                $"12.18 OpenShop refuses attended-but-closed counter at 18:05 (why='{closedOpenRefusal?.Why}', #13422 R13422-1)");
+
+            // Open at 17:59 while open & attended, then cross 18:00 while keeper stays attending -> Update closes open side!
+            shopHoursSeconds = (2d + ((17d * 60d + 59d) / 1440d)) * WorldClock.DaySeconds;
+            Check(screen.OpenShop(liveSite, TradeCatalog.ProvisionerService, () => true, provClosedReason) is null
+                && screen.Search.Showing == WanderingPackScreen.ShopCounterThingId,
+                "12.19 OpenShop succeeds at 17:59 when open and attended (#13422 R13422-1)");
+            shopHoursSeconds = (2d + ((18d * 60d + 5d) / 1440d)) * WorldClock.DaySeconds;
+            screen.Update();
+            Check(screen.Search.Showing != WanderingPackScreen.ShopCounterThingId
+                && screen.LastSaid == "Closed — opens at 07:30.",
+                $"12.20 PackScreen.Update closes ongoing shop counter after 18:00 closing transition even while attended (showing='{screen.Search.Showing}', lastSaid='{screen.LastSaid}', #13422 R13422-1)");
+            screen.Close();
+
             liveTown.Dispose();
             townPresence.Dispose();
             townSession.Dispose();

@@ -779,16 +779,8 @@ public sealed partial class CraftSurviveProduct
         savedTownRoutines = TownRoutinesSnapshot.Empty;
     }
 
-    private static bool RoutinesSnapshotEqual(TownRoutinesSnapshot? left, TownRoutinesSnapshot? right)
-    {
-        if (ReferenceEquals(left, right)) return true;
-        if (left is null || right is null) return false;
-        return string.Equals(left.TownKey, right.TownKey, StringComparison.Ordinal)
-            && left.WeatherShelter.SpellSince == right.WeatherShelter.SpellSince
-            && left.WeatherShelter.Sheltering.SequenceEqual(right.WeatherShelter.Sheltering)
-            && left.LastBadWeatherEndedSeconds == right.LastBadWeatherEndedSeconds
-            && left.Errands.SequenceEqual(right.Errands);
-    }
+    private static bool RoutinesSnapshotEqual(TownRoutinesSnapshot? left, TownRoutinesSnapshot? right) =>
+        TownRoutinesSnapshot.ContentEquals(left, right);
 
     /// <summary>Live readout for <c>craft.people.inspect</c>: full breakdown of one resolved resident plus live sim/doorway/clip state and <see cref="RustyWorlds.Days.Reasons.Explain"/> (#13114).</summary>
     private string InspectPersonReadout(string query, string townName)

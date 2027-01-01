@@ -7,6 +7,26 @@ using RustyWorlds.Days;
 
 namespace CraftSurvive.Game.Modules.People;
 
+/// <summary>One monotonic onset point on a continuous weather channel: <see cref="Value"/> has held continuously since <see cref="SinceMinute"/> (#11639).</summary>
+internal readonly record struct ChannelOnsetPoint(double Value, long SinceMinute);
+
+/// <summary>
+/// Persisted monotonic per-channel onset state of <see cref="PeopleWeatherShelterClock"/> (#13422 R13422-2):
+/// preserves active rain/cold/wind onset stacks, bad-weather spell start, and last observed minute across save/reload
+/// so residents mid-delay do not jump into shelter early on reconciliation.
+/// </summary>
+internal sealed record WeatherShelterClockState(
+    bool WasBadWeather,
+    double? SpellSinceSeconds,
+    long LastObservedMinute,
+    IReadOnlyList<ChannelOnsetPoint> Precipitation,
+    IReadOnlyList<ChannelOnsetPoint> Cold,
+    IReadOnlyList<ChannelOnsetPoint> Wind)
+{
+    /// <summary>Sentinel <see cref="ChannelOnsetPoint.SinceMinute"/> meaning the value held since initial load/arrival/time-jump.</summary>
+    internal const long SettledSentinel = long.MinValue;
+}
+
 /// <summary>Persisted live <see cref="SetOut"/> errand record for one resident in the active settlement (#13422).</summary>
 internal sealed record SavedErrandEntry(
     ActorId Who,
@@ -20,24 +40,51 @@ internal sealed record SavedErrandEntry(
 
 /// <summary>
 /// Persisted living-world routine snapshot for <see cref="SaveManifest.TownRoutines"/> (#13422):
-/// preserves <see cref="WeatherShelterState"/> (active-spell shelter retention), post-rain linger end timestamp,
+/// preserves <see cref="WeatherShelterState"/> (active-spell shelter retention), per-channel
+/// <see cref="WeatherShelterClockState"/> onset timing, post-rain linger end timestamp,
 /// and active <see cref="SetOut"/> errands cleanly across save/reload.
 /// </summary>
 internal sealed record TownRoutinesSnapshot(
     string? TownKey,
     WeatherShelterState WeatherShelter,
     double? LastBadWeatherEndedSeconds,
-    IReadOnlyList<SavedErrandEntry> Errands)
+    IReadOnlyList<SavedErrandEntry> Errands,
+    WeatherShelterClockState? WeatherClock = null)
 {
     internal static TownRoutinesSnapshot Empty { get; } =
-        new(null, new WeatherShelterState(null, []), null, []);
+        new(null, new WeatherShelterState(null, []), null, [], null);
 
     internal bool IsEmpty =>
         string.IsNullOrEmpty(TownKey)
         && WeatherShelter.SpellSince is null
         && WeatherShelter.Sheltering.Count == 0
         && LastBadWeatherEndedSeconds is null
-        && Errands.Count == 0;
+        && Errands.Count == 0
+        && WeatherClock is null;
+
+    internal static bool ContentEquals(TownRoutinesSnapshot? left, TownRoutinesSnapshot? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        return string.Equals(left.TownKey, right.TownKey, StringComparison.Ordinal)
+            && left.WeatherShelter.SpellSince == right.WeatherShelter.SpellSince
+            && left.WeatherShelter.Sheltering.SequenceEqual(right.WeatherShelter.Sheltering)
+            && left.LastBadWeatherEndedSeconds == right.LastBadWeatherEndedSeconds
+            && left.Errands.SequenceEqual(right.Errands)
+            && WeatherClockEquals(left.WeatherClock, right.WeatherClock);
+    }
+
+    private static bool WeatherClockEquals(WeatherShelterClockState? left, WeatherShelterClockState? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        return left.WasBadWeather == right.WasBadWeather
+            && left.SpellSinceSeconds == right.SpellSinceSeconds
+            && left.LastObservedMinute == right.LastObservedMinute
+            && left.Precipitation.SequenceEqual(right.Precipitation)
+            && left.Cold.SequenceEqual(right.Cold)
+            && left.Wind.SequenceEqual(right.Wind);
+    }
 }
 
 /// <summary>
@@ -51,6 +98,7 @@ internal sealed class TownRoutinesCodec(SaveIdentity identity) : IProductStateCo
     private const int MaxPayloadBytes = 64 * 1024;
     private const int MaxShelteringActors = 512;
     private const int MaxErrands = 256;
+    private const int MaxOnsetPointsPerChannel = 128;
     private const int MaxStringBytes = 256;
 
     internal static SaveBounds Bounds { get; } = new(MaximumRecords: MaxPayloadBytes, RecordBytes: 1);
@@ -91,6 +139,21 @@ internal sealed class TownRoutinesCodec(SaveIdentity identity) : IProductStateCo
                 WriteRequiredString(w, e.DestinationAnchorId);
                 w.Write(e.Indoors);
                 WriteRequiredString(w, e.ReasonTag);
+            }
+
+            if (state.WeatherClock is WeatherShelterClockState clock)
+            {
+                w.Write((byte)1);
+                w.Write(clock.WasBadWeather);
+                WriteOptionalDouble(w, clock.SpellSinceSeconds);
+                w.Write(clock.LastObservedMinute);
+                WriteOnsetPoints(w, clock.Precipitation);
+                WriteOnsetPoints(w, clock.Cold);
+                WriteOnsetPoints(w, clock.Wind);
+            }
+            else
+            {
+                w.Write((byte)0);
             }
         }
 
@@ -134,6 +197,18 @@ internal sealed class TownRoutinesCodec(SaveIdentity identity) : IProductStateCo
             errands[i] = new SavedErrandEntry(who, what, since, activity, until, destId, indoors, reasonTag);
         }
 
+        WeatherShelterClockState? weatherClock = null;
+        if (ReadBool(r, "weather clock presence"))
+        {
+            bool wasBadWeather = ReadBool(r, "weather clock wasBadWeather");
+            double? clockSpellSince = ReadOptionalDouble(r, "weather clock spellSinceSeconds");
+            long lastObservedMinute = r.ReadInt64();
+            ChannelOnsetPoint[] precip = ReadOnsetPoints(r, "precipitation onsets");
+            ChannelOnsetPoint[] cold = ReadOnsetPoints(r, "cold onsets");
+            ChannelOnsetPoint[] wind = ReadOnsetPoints(r, "wind onsets");
+            weatherClock = new WeatherShelterClockState(wasBadWeather, clockSpellSince, lastObservedMinute, precip, cold, wind);
+        }
+
         if (ms.Position != ms.Length)
             throw new InvalidOperationException($"{Key.Key} has {ms.Length - ms.Position} unexpected trailing bytes.");
 
@@ -141,7 +216,8 @@ internal sealed class TownRoutinesCodec(SaveIdentity identity) : IProductStateCo
             townKey,
             new WeatherShelterState(spellSince, sheltering),
             lastEnded,
-            errands);
+            errands,
+            weatherClock);
         Validate(snapshot);
         return snapshot;
     }
@@ -195,6 +271,65 @@ internal sealed class TownRoutinesCodec(SaveIdentity identity) : IProductStateCo
             if (!seenErrands.Add((e.Who.Value, e.What)))
                 throw new InvalidOperationException($"{Key.Key} holds duplicate errand '{e.What}' for actor {e.Who.Value}.");
         }
+
+        if (state.WeatherClock is WeatherShelterClockState clock)
+        {
+            if (clock.SpellSinceSeconds is double clockSince && !double.IsFinite(clockSince))
+                throw new InvalidOperationException($"{Key.Key} holds a non-finite weather clock SpellSinceSeconds.");
+            if (clock.LastObservedMinute == WeatherShelterClockState.SettledSentinel)
+                throw new InvalidOperationException($"{Key.Key} holds an unset weather clock LastObservedMinute.");
+            ValidateOnsetPoints(clock.Precipitation, clock.LastObservedMinute, "precipitation onsets");
+            ValidateOnsetPoints(clock.Cold, clock.LastObservedMinute, "cold onsets");
+            ValidateOnsetPoints(clock.Wind, clock.LastObservedMinute, "wind onsets");
+        }
+    }
+
+    private static void ValidateOnsetPoints(IReadOnlyList<ChannelOnsetPoint>? points, long lastObservedMinute, string label)
+    {
+        if (points is null)
+            throw new InvalidOperationException($"{Key.Key} holds a null {label} list.");
+        if (points.Count > MaxOnsetPointsPerChannel)
+            throw new InvalidOperationException($"{Key.Key} holds {points.Count} {label} (max {MaxOnsetPointsPerChannel}).");
+
+        for (int i = 0; i < points.Count; i++)
+        {
+            ChannelOnsetPoint p = points[i];
+            if (!double.IsFinite(p.Value) || p.Value < 0d)
+                throw new InvalidOperationException($"{Key.Key} holds invalid value {p.Value} in {label}.");
+            if (p.SinceMinute > lastObservedMinute)
+                throw new InvalidOperationException($"{Key.Key} holds future SinceMinute {p.SinceMinute} > {lastObservedMinute} in {label}.");
+            if (i > 0)
+            {
+                if (p.Value <= points[i - 1].Value)
+                    throw new InvalidOperationException($"{Key.Key} {label} values must be strictly ascending.");
+                if (p.SinceMinute < points[i - 1].SinceMinute)
+                    throw new InvalidOperationException($"{Key.Key} {label} timestamps must be non-decreasing.");
+            }
+        }
+    }
+
+    private static void WriteOnsetPoints(BinaryWriter w, IReadOnlyList<ChannelOnsetPoint> points)
+    {
+        w.Write(points.Count);
+        for (int i = 0; i < points.Count; i++)
+        {
+            w.Write(points[i].Value);
+            w.Write(points[i].SinceMinute);
+        }
+    }
+
+    private static ChannelOnsetPoint[] ReadOnsetPoints(BinaryReader r, string label)
+    {
+        int count = ReadCount(r, MaxOnsetPointsPerChannel, label);
+        ChannelOnsetPoint[] points = new ChannelOnsetPoint[count];
+        for (int i = 0; i < count; i++)
+        {
+            double value = r.ReadDouble();
+            long sinceMinute = r.ReadInt64();
+            points[i] = new ChannelOnsetPoint(value, sinceMinute);
+        }
+
+        return points;
     }
 
     private static void ValidateRequiredString(string value, string label)

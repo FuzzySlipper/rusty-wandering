@@ -2874,6 +2874,58 @@ Check.Section("Living-world OpeningHours, DayOverrides, and shop closed vs open 
             Check.That(!closedBuy.Succeeded && closedBuy.Message == "Closed — opens at 07:30.",
                 $"Buy refused during closed hours surfaces OpeningHours message (got '{closedBuy.Message}', #13422)");
 
+            // Attended-but-closed counter (e.g., +10m keeper shift jitter at 18:05 after 18:00 close, #13422 R13422-1):
+            // Buy, Sell, and Swap must all refuse with the OpeningHours reason even when keeperAtCounter returns true!
+            trade.SetPurseCoins(crowns: 5UL, silvers: 0UL, coppers: 0UL);
+            holdings.Change(edit => { holdings.Add(edit, ItemCatalog.Ration, 2); return null; });
+            double atAttendedClosed = AtHour(2, 18.0 + (5.0 / 60.0));
+            Func<string?> attendedClosedReason = () => TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, atAttendedClosed);
+            TradeOutcome attendedClosedBuy = trade.Buy(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => true,
+                closedReason: attendedClosedReason);
+            Check.That(!attendedClosedBuy.Succeeded && attendedClosedBuy.Message == "Closed — opens at 07:30.",
+                $"Buy refused at attended-but-closed counter at 18:05 (got '{attendedClosedBuy.Message}', #13422 R13422-1)");
+
+            TradeOutcome attendedClosedSell = trade.Sell(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => true,
+                closedReason: attendedClosedReason);
+            Check.That(!attendedClosedSell.Succeeded && attendedClosedSell.Message == "Closed — opens at 07:30.",
+                $"Sell refused at attended-but-closed counter at 18:05 (got '{attendedClosedSell.Message}', #13422 R13422-1)");
+
+            TradeOutcome attendedClosedSwap = trade.Swap(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => true,
+                closedReason: attendedClosedReason);
+            Check.That(!attendedClosedSwap.Succeeded && attendedClosedSwap.Message == "Closed — opens at 07:30.",
+                $"Swap refused at attended-but-closed counter at 18:05 (got '{attendedClosedSwap.Message}', #13422 R13422-1)");
+
+            // Ongoing trade closing transition inside Deal.Asks: pre-check sees open, Deal.Asks sees 18:05 closed -> refuses atomically!
+            int closedChecks = 0;
+            TradeOutcome midDealCloseBuy = trade.Buy(
+                portSite,
+                TradeCatalog.ProvisionerService,
+                ItemCatalog.Ration,
+                1,
+                keeperAtCounter: () => true,
+                closedReason: () => ++closedChecks == 1
+                    ? null
+                    : TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, atAttendedClosed));
+            Check.That(!midDealCloseBuy.Succeeded && midDealCloseBuy.Message == "Closed — opens at 07:30." && closedChecks >= 2,
+                $"Ongoing Buy Deal.Asks refuses if shop closes mid-transaction while keeper still present (got '{midDealCloseBuy.Message}', checks={closedChecks}, #13422 R13422-1)");
+
             double atOpen = AtHour(2, 11.0);
             TradeOutcome absentBuy = trade.Buy(
                 portSite,
@@ -2890,25 +2942,69 @@ Check.Section("Living-world OpeningHours, DayOverrides, and shop closed vs open 
                 TradeCatalog.ProvisionerService,
                 ItemCatalog.Ration,
                 1,
-                keeperAtCounter: () => false,
+                keeperAtCounter: () => true,
                 closedReason: () => TownOpeningHours.DescribeClosed(TownOpeningHours.ProvisionerService, AtHour(5, 11.0), overrides));
             Check.That(!holidayBuy.Succeeded && holidayBuy.Message == "Closed for Harvest Day.",
-                $"Buy refused under Harvest Day override surfaces override message (got '{holidayBuy.Message}', #13422)");
+                $"Buy refused under Harvest Day override even while attended surfaces override message (got '{holidayBuy.Message}', #13422 R13422-1)");
 
+            // TownModule: attended-but-closed counter is excluded from interaction candidates, cannot be Selected/Used,
+            // AND an already-open conversation closes & refuses on live closing transition (17:59 -> 18:05, #13422 R13422-1)!
             WorldFrame frame = new();
             frame.Commit((long)portSite.Frame.X, (long)PadHeight, (long)portSite.Frame.Z);
             using TownPresence presence = new(engine, towns, frame, Flat);
             presence.Follow([portSite], portSite.Frame.X, portSite.Frame.Z);
+            double moduleClockSeconds = AtHour(2, 18.0 + (5.0 / 60.0));
+            bool moduleUseOverrides = false;
             using TownModule module = new(engine, towns, _ => { })
             {
-                IsServiceAttended = (_, _) => false,
-                ServiceClosedReason = (_, svc) => TownOpeningHours.DescribeClosed(svc, AtHour(5, 11.0), overrides),
+                IsServiceAttended = (_, _) => true,
+                ServiceClosedReason = (_, svc) => TownOpeningHours.DescribeClosed(svc, moduleClockSeconds, moduleUseOverrides ? overrides : null),
             };
             module.Stand(presence, frame);
             PlacedService prov = presence.Services.First(s => s.Service == TradeCatalog.ProvisionerService);
+            (double px, double py, double pz) = prov.Keeper ?? prov.Entrance;
+            Vector3 keeperLocal = frame.ToLocal(px, py, pz) + (Vector3.UnitY * 1.5f);
+            module.Aim(keeperLocal + new Vector3(0f, 0f, 1.5f), -Vector3.UnitZ);
+
+            Check.That(module.ReadInteraction().Candidates.Span.ToArray().All(c => c.Target.Id != prov.Id),
+                "TownModule.ReadInteraction omits attended-but-closed provisioner at 18:05 (#13422 R13422-1)");
+            Check.That(!module.Select(TradeCatalog.ProvisionerService),
+                "TownModule.Select refuses attended-but-closed provisioner at 18:05 (#13422 R13422-1)");
             InteractionActionResult closedTalk = module.UseInteraction(new InteractionTarget(prov.Id, 1));
-            Check.That(!closedTalk.Performed && closedTalk.Message == "Closed for Harvest Day.",
-                $"TownModule.UseInteraction reports OpeningHours/DayOverride closure reason (got '{closedTalk.Message}', #13422)");
+            Check.That(!closedTalk.Performed && closedTalk.Message == "Closed — opens at 07:30.",
+                $"TownModule.UseInteraction refuses attended-but-closed counter at 18:05 (got '{closedTalk.Message}', #13422 R13422-1)");
+
+            // Live closing transition in TownModule: open at 17:59, then advance clock to 18:05 while keeper still attending!
+            moduleClockSeconds = AtHour(2, 17.0 + (59.0 / 60.0));
+            InteractionActionResult openedBeforeClose = module.UseInteraction(new InteractionTarget(prov.Id, 1));
+            Check.That(openedBeforeClose.Performed && module.Open,
+                "TownModule.UseInteraction opens attended provisioner at 17:59 (#13422 R13422-1)");
+            moduleClockSeconds = AtHour(2, 18.0 + (5.0 / 60.0));
+            string? afterCloseReply = module.AskTopic(
+                "trade",
+                _ => new TownServiceOutcome(true, "opened"),
+                _ => new TownConditions(false, false, true),
+                out string? afterCloseRefusal,
+                out bool afterCloseEnded);
+            Check.That(afterCloseReply is null && afterCloseEnded && !module.Open && afterCloseRefusal == "Closed — opens at 07:30.",
+                $"TownModule.AskTopic closes & refuses ongoing conversation after 18:00 closing transition (refusal='{afterCloseRefusal}', ended={afterCloseEnded}, open={module.Open}, #13422 R13422-1)");
+
+            // Verify Choose also refuses & closes on live closing transition!
+            moduleClockSeconds = AtHour(2, 17.0 + (59.0 / 60.0));
+            Check.That(module.UseInteraction(new InteractionTarget(prov.Id, 1)).Performed && module.Open,
+                "TownModule re-opens at 17:59 for Choose closing-transition check (#13422 R13422-1)");
+            ulong openVisit = module.Visit;
+            moduleClockSeconds = AtHour(2, 18.0 + (5.0 / 60.0));
+            TownServiceRequest? closedChoose = module.Choose(TradeCatalog.ProvisionerService, "trade", openVisit);
+            Check.That(closedChoose is null && !module.Open,
+                "TownModule.Choose refuses & closes ongoing conversation after 18:00 closing transition (#13422 R13422-1)");
+
+            // DayOverride holiday also refuses attended counter with override message!
+            moduleUseOverrides = true;
+            moduleClockSeconds = AtHour(5, 11.0);
+            InteractionActionResult holidayTalk = module.UseInteraction(new InteractionTarget(prov.Id, 1));
+            Check.That(!holidayTalk.Performed && holidayTalk.Message == "Closed for Harvest Day.",
+                $"TownModule.UseInteraction reports Harvest Day override closure even while attended (got '{holidayTalk.Message}', #13422 R13422-1)");
         });
     }
     finally

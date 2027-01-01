@@ -310,8 +310,10 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules, IWeatherShe
     internal Being? Now(ActorId who, double atSeconds) =>
         settledOnce ? reasons.Now(who, atSeconds) : null;
 
-    /// <summary>Captures active <see cref="WeatherShelterState"/> and <see cref="SetOut"/> errands for <see cref="World.SaveManifest.TownRoutines"/> (#13422).</summary>
-    internal TownRoutinesSnapshot ReadSnapshot(double? lastBadWeatherEndedSeconds)
+    /// <summary>Captures active <see cref="WeatherShelterState"/>, per-channel weather clock onset state, and <see cref="SetOut"/> errands for <see cref="World.SaveManifest.TownRoutines"/> (#13422).</summary>
+    internal TownRoutinesSnapshot ReadSnapshot(
+        double? lastBadWeatherEndedSeconds,
+        WeatherShelterClockState? weatherClock = null)
     {
         WeatherShelterState shelterState = weatherShelter.Read();
         IReadOnlyList<SetOutEntry> active = setOut.Read();
@@ -337,12 +339,13 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules, IWeatherShe
         if (shelterState.SpellSince is null
             && shelterState.Sheltering.Count == 0
             && lastBadWeatherEndedSeconds is null
-            && savedErrands.Count == 0)
+            && savedErrands.Count == 0
+            && weatherClock is null)
         {
             return TownRoutinesSnapshot.Empty;
         }
 
-        return new TownRoutinesSnapshot(townKey, shelterState, lastBadWeatherEndedSeconds, savedErrands);
+        return new TownRoutinesSnapshot(townKey, shelterState, lastBadWeatherEndedSeconds, savedErrands, weatherClock);
     }
 
     /// <summary>Restores saved <see cref="WeatherShelterState"/> and active <see cref="SetOut"/> errands for this settlement (#13422).</summary>

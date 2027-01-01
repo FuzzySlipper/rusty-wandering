@@ -463,8 +463,8 @@ internal sealed class WanderingTradeModule :
         ShopCounter shop = EnsureShop(site, service);
         SettleFlows(clockHours());
 
-        if (keeperAtCounter is not null && !keeperAtCounter())
-            return new TradeOutcome(false, UnattendedMessage(closedReason));
+        if (CounterUnavailableMessage(keeperAtCounter, closedReason) is string unavailable)
+            return new TradeOutcome(false, unavailable);
 
         FollowedSelection effective = FollowedSelection.Resolve(followedSelection, preferredFollowedName);
         List<Goes> goodsMoves = [];
@@ -557,7 +557,9 @@ internal sealed class WanderingTradeModule :
         Deal deal = new([.. goodsMoves, .. coinMoves])
         {
             Cause = new Cause("bought", playerActor, shop.PlaceName),
-            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : UnattendedMessage(closedReason),
+            Asks = (keeperAtCounter is null && closedReason is null)
+                ? null
+                : () => CounterUnavailableMessage(keeperAtCounter, closedReason),
         };
 
         if (contents.Do(deal, out Refused? refused) is null)
@@ -596,8 +598,8 @@ internal sealed class WanderingTradeModule :
         ShopCounter shop = EnsureShop(site, service);
         SettleFlows(clockHours());
 
-        if (keeperAtCounter is not null && !keeperAtCounter())
-            return new TradeOutcome(false, UnattendedMessage(closedReason));
+        if (CounterUnavailableMessage(keeperAtCounter, closedReason) is string unavailable)
+            return new TradeOutcome(false, unavailable);
 
         FollowedSelection effective = followedSelection ?? FollowedSelection.Any;
 
@@ -649,7 +651,9 @@ internal sealed class WanderingTradeModule :
         Deal deal = new([.. goodsMoves, .. coinMoves])
         {
             Cause = new Cause("sold", playerActor, shop.PlaceName),
-            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : UnattendedMessage(closedReason),
+            Asks = (keeperAtCounter is null && closedReason is null)
+                ? null
+                : () => CounterUnavailableMessage(keeperAtCounter, closedReason),
         };
 
         if (contents.Do(deal, out Refused? refused) is null)
@@ -690,8 +694,8 @@ internal sealed class WanderingTradeModule :
         ShopCounter shop = EnsureShop(site, service);
         SettleFlows(clockHours());
 
-        if (keeperAtCounter is not null && !keeperAtCounter())
-            return new TradeOutcome(false, UnattendedMessage(closedReason));
+        if (CounterUnavailableMessage(keeperAtCounter, closedReason) is string unavailable)
+            return new TradeOutcome(false, unavailable);
 
         if (ShelfItemCount(shop, buyItem) < buyCount)
             return new TradeOutcome(false, $"The counter doesn't have {buyCount} {buyItem.Name.ToLowerInvariant()}.");
@@ -760,7 +764,9 @@ internal sealed class WanderingTradeModule :
         Deal deal = new([.. parts])
         {
             Cause = new Cause("swapped", playerActor, shop.PlaceName),
-            Asks = keeperAtCounter is null ? null : () => keeperAtCounter() ? null : UnattendedMessage(closedReason),
+            Asks = (keeperAtCounter is null && closedReason is null)
+                ? null
+                : () => CounterUnavailableMessage(keeperAtCounter, closedReason),
         };
 
         if (contents.Do(deal, out Refused? refused) is null)
@@ -1135,8 +1141,14 @@ internal sealed class WanderingTradeModule :
         return Owner.Nobody;
     }
 
-    private static string UnattendedMessage(Func<string?>? closedReason) =>
-        closedReason?.Invoke() is { Length: > 0 } reason ? reason : "Nobody is at the counter just now.";
+    private static string? CounterUnavailableMessage(Func<bool>? keeperAtCounter, Func<string?>? closedReason)
+    {
+        if (closedReason?.Invoke() is { Length: > 0 } reason)
+            return reason;
+        if (keeperAtCounter is not null && !keeperAtCounter())
+            return "Nobody is at the counter just now.";
+        return null;
+    }
 
     private ShopCounter EnsureShop(TownSite site, string service)
     {
