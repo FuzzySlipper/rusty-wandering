@@ -1,0 +1,44 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_firearm_equip",
+  "name": "FPS_Firearm_Equip",
+  "description": "Brisk shoulder/draw presentation bringing firearm cleanly into crosshair ready aim.",
+  "weapon": "flintlock_musket",
+  "hold": {
+    "clip": "FPS_Rifle_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.45,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.28,
+    "recover": 0.38,
+    "end": 0.45
+  },
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [90.66, -38.63, 0.3401], "aim": [-2.16, -16.97], "edgeDir": [0.028, -0.9563, -0.291], "forearm": [0.728, 0.04, -0.685], "offForearm": [-0.415, -0.33, -0.848], "ease": "inOut"},
+        {"t": 0.033, "pos": [61.3, -42.54, 0.2687], "aim": [0.14, -11.93], "edgeDir": [-0.4959, -0.8498, -0.1784], "forearm": [0.61, -0.393, -0.688], "offForearm": [-0.365, -0.31, -0.878], "ease": "inOut"},
+        {"t": 0.067, "pos": [80.16, -40, 0.3106], "aim": [-3.55, -10.5], "edgeDir": [-0.0879, -0.9784, -0.1871], "forearm": [0.608, -0.118, -0.785], "offForearm": [-0.372, -0.358, -0.856], "ease": "inOut"},
+        {"t": 0.1, "pos": [71.1, -39.82, 0.2876], "aim": [-3.12, -7.95], "edgeDir": [-0.2518, -0.9565, -0.1474], "forearm": [0.606, -0.249, -0.756], "offForearm": [-0.386, -0.36, -0.849], "ease": "inOut"},
+        {"t": 0.167, "pos": [71.54, -39.15, 0.289], "aim": [-4.6, -7.43], "edgeDir": [-0.2232, -0.9641, -0.1441], "forearm": [0.596, -0.237, -0.767], "offForearm": [-0.362, -0.344, -0.866], "ease": "inOut"},
+        {"t": 0.2, "pos": [62.56, -38.02, 0.3038], "aim": [-5.23, -4.51], "edgeDir": [-0.2734, -0.9566, -0.1008], "forearm": [0.461, -0.276, -0.843], "offForearm": [-0.295, -0.387, -0.874], "ease": "inOut"},
+        {"t": 0.233, "pos": [74.49, -38.34, 0.2966], "aim": [-5.57, -8.12], "edgeDir": [-0.1626, -0.9744, -0.1556], "forearm": [0.613, -0.195, -0.766], "offForearm": [-0.293, -0.445, -0.846], "ease": "inOut"},
+        {"t": 0.28, "pos": [60.54, -40.95, 0.3222], "aim": [-5.34, -2.49], "edgeDir": [-0.2091, -0.9759, -0.0621], "forearm": [0.428, -0.257, -0.867], "offForearm": [-0.293, -0.41, -0.864], "ease": "backOut"},
+        {"t": 0.45, "pos": [71.26, -38.9, 0.2866], "aim": [-5.26, -6.95], "edgeDir": [-0.2192, -0.9658, -0.1383], "forearm": [0.589, -0.24, -0.771], "offForearm": [-0.281, -0.491, -0.825]}
+      ]
+    }
+  ]
+}

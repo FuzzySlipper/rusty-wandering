@@ -15,8 +15,8 @@
     ],
     "thumb": ["thumb_01_r", "thumb_02_r", "thumb_03_r"],
     "twist": [
-      { "joint": "lowerarm_twist_01_r", "share": 0.45 },
-      { "joint": "lowerarm_twist_02_r", "share": 0.85 }
+      { "joint": "lowerarm_twist_01_r", "share": 0.8 },
+      { "joint": "lowerarm_twist_02_r", "share": 0.2 }
     ]
   },
   "off": {
@@ -31,8 +31,8 @@
     ],
     "thumb": ["thumb_01_l", "thumb_02_l", "thumb_03_l"],
     "twist": [
-      { "joint": "lowerarm_twist_01_l", "share": 0.45 },
-      { "joint": "lowerarm_twist_02_l", "share": 0.85 }
+      { "joint": "lowerarm_twist_01_l", "share": 0.8 },
+      { "joint": "lowerarm_twist_02_l", "share": 0.2 }
     ]
   },
   "digits": "Measured",

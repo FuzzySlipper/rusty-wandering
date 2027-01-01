@@ -4,112 +4,45 @@
   "id": "fps_spear_thrust",
   "name": "FPS_Spear_Thrust",
   "description": "Pull back, then a fast thrust up the frame towards the centre and a clean return to rest.",
+  "weapon": "boar_spear",
+  "hold": {
+    "clip": "FPS_Spear_Idle",
+    "keys": "ends"
+  },
   "fps": 60,
   "duration": 0.62,
   "loop": false,
   "stance": "relaxed",
-  "anchor": "./fps_spear_ready.pose.json",
   "marks": {
-    "start": 0.0,
+    "start": 0,
     "strike": 0.22,
     "recover": 0.38,
     "end": 0.62
   },
   "events": [
-    {
-      "time": 0.11,
-      "name": "SwingStart"
-    },
-    {
-      "time": 0.22,
-      "name": "Hit"
-    }
+    {"time": 0.11, "name": "SwingStart"},
+    {"time": 0.22, "name": "Hit"}
   ],
   "cameraImpulses": [
-    {
-      "time": 0.22,
-      "pitchDeg": -0.9,
-      "yawDeg": 0.5,
-      "rollDeg": 0.8,
-      "fovKickDeg": 1.3,
-      "decaySec": 0.14
-    }
+    {"time": 0.22, "pitchDeg": -0.9, "yawDeg": 0.5, "rollDeg": 0.8, "fovKickDeg": 1.3, "decaySec": 0.14}
   ],
   "layers": [
     {
       "weaponIk": "R",
       "mode": "set",
-      "elbowDrop": 0.94,
-      "lockOffHand": false,
+      "curve": "flow",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
       "keys": [
-        {
-          "t": 0,
-          "pos": [
-            31,
-            -24,
-            0.44
-          ],
-          "aim": [
-            2,
-            36
-          ],
-          "rollDeg": -35
-        },
-        {
-          "t": 0.12,
-          "pos": [
-            42,
-            -34,
-            0.3
-          ],
-          "aim": [
-            4,
-            46
-          ],
-          "rollDeg": -35
-        },
-        {
-          "t": 0.22,
-          "pos": [
-            26,
-            -23,
-            0.52
-          ],
-          "aim": [
-            -20,
-            6
-          ],
-          "rollDeg": -35,
-          "speed": 1.4
-        },
-        {
-          "t": 0.3,
-          "pos": [
-            28,
-            -27,
-            0.5
-          ],
-          "aim": [
-            -22,
-            4
-          ],
-          "rollDeg": -35
-        },
-        {
-          "t": 0.62,
-          "pos": [
-            31,
-            -24,
-            0.44
-          ],
-          "aim": [
-            2,
-            36
-          ],
-          "rollDeg": -35
-        }
-      ],
-      "curve": "flow"
+        {"t": 0, "pos": [40.19, -33.25, 0.4246], "aim": [1.72, 44.17], "edgeDir": [-0.5035, -0.612, 0.6099], "forearm": [0.541, -0.133, -0.83], "offForearm": [-0.063, 0.945, -0.32]},
+        {"t": 0.12, "pos": [60.98, -40.44, 0.2934], "aim": [3.81, 46.93], "edgeDir": [-0.5238, -0.5634, 0.639], "forearm": [0.701, -0.286, -0.653], "offForearm": [-0.063, 0.945, -0.32]},
+        {"t": 0.183, "pos": [43.67, -40.32, 0.4583], "aim": [-19.92, 33.61], "edgeDir": [-0.55, -0.7629, 0.3399], "forearm": [0.538, 0.188, -0.821], "offForearm": [-0.063, 0.945, -0.32]},
+        {"t": 0.22, "pos": [41, -36.73, 0.5057], "aim": [-23.99, 33.76], "edgeDir": [-0.5419, -0.7748, 0.3257], "forearm": [0.404, 0.241, -0.882], "offForearm": [-0.063, 0.945, -0.32]},
+        {"t": 0.3, "pos": [44.66, -40.84, 0.4942], "aim": [-24.21, 29.7], "edgeDir": [-0.5519, -0.7957, 0.2496], "forearm": [0.451, 0.302, -0.84], "offForearm": [-0.063, 0.945, -0.32]},
+        {"t": 0.62, "pos": [40.18, -33.25, 0.4247], "aim": [1.72, 44.17], "edgeDir": [-0.5034, -0.612, 0.6099], "forearm": [0.541, -0.133, -0.831], "offForearm": [-0.063, 0.945, -0.32]}
+      ]
     }
   ]
 }

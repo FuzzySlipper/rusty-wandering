@@ -10,10 +10,12 @@ using RustyWorlds.Holding;
 namespace CraftSurvive.Game.Modules.Combat;
 
 /// <summary>
-/// First-person viewmodel presentation for Wandering Years: headless 57-joint Parahuman arms driven by
-/// Engine <see cref="FirstPersonArms"/> (playing baked UAL sword idle and attack clips from
-/// <c>content/game/held/parahuman-traveler.glb</c>), plus crafted 3D melee weapon meshes riding the
-/// right hand grip on <see cref="RenderLayer.Viewmodel"/> with walk sway, impact recoil punch, and smooth swap dip.
+/// First-person viewmodel presentation for Wandering Years: the Traveler's arms on the eye-rooted
+/// <c>fp-view-68</c> rig, driven by Engine <see cref="FirstPersonArms"/>, with the held weapon riding the right
+/// hand's grip on <see cref="RenderLayer.Viewmodel"/>. The clips in <c>content/game/held/parahuman-traveler.glb</c>
+/// say where the weapon is in the view, all of it; the code adds only what moves with play: walk sway, recoil,
+/// guard and the swap dip. They are baked from the weapon keys in <c>authoring/motion/fps</c>, edited in the
+/// Studio's FPS tab or by hand, by <c>authoring/tools/held/fps_clips.py</c>.
 /// </summary>
 internal sealed class FirstPersonHeldView : IDisposable
 {
@@ -90,32 +92,18 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const string MeleeEquipClipName = "FPS_Melee_Equip";
     private const string FirearmEquipClipName = "FPS_Firearm_Equip";
 
-    // Framing carry tuned to the 57-joint MPFB2 first-person Parahuman rig (wy-traveler villager recipe):
-    // keeps crosshair clear while framing the right forearm sleeve cuff, closed fist, and weapon silhouette cleanly.
-    private static readonly Vector3 ClipCarry = new(0.032f, -0.012f, 0.012f);
     // Raised melee/unarmed guard posture blended by shared RustyWorlds Guard.Height (#13109).
     private static readonly Vector3 GuardRaiseCarry = new(-0.08f, 0.06f, -0.05f);
     private static readonly Vector3 GuardRaiseTurn = new(14f, 26f, 34f);
-    // Firearm presentation offsets bring 19th-century stocks, lockplates, flintlock cocks, and hammers
-    // prominently into view with minimal arm dominance: STALKER/Silverballer lower-right at rest and
-    // Red Orchestra cheek-weld in rifle ADS (paired with spine.bend -26..-30 in the baked poses so the
-    // torso/collar stay safely behind the camera). An aimed pistol is posed at arm's length and carried back
-    // toward the eye. Keep authoring/motion/fps-context.json's clipOffsets equal to ClipCarry plus these.
-    private static readonly Vector3 RifleIdleCarryOffset = new(0.052f, -0.030f, 0.072f);
-    private static readonly Vector3 RifleAdsCarryOffset = new(-0.219f, -0.028f, 0.114f);
-    private static readonly Vector3 PistolIdleCarryOffset = new(0.056f, 0.154f, 0.288f);
-    private static readonly Vector3 PistolAdsCarryOffset = new(-0.064f, 0.061f, 0.108f);
-    // A gun at the hip points loosely ahead with its muzzle low, never at the crosshair: the shot is a raycast, and a
-    // level barrel hides the gun's side behind a line to the middle of the screen. Its clips are baked level, so the
-    // arms tilt about the shoulder until the gun is aimed. The same tilt is in authoring/motion/fps-context.json's clipTilts.
-    private const float HipGunPitchDegrees = -12f;
     // An aimed pistol is drawn through a narrower view, so its sights are large and the arm falls below the frame.
     // Keep it equal to fovDeg in authoring/motion/fps-context-pistol-aim.json.
     private const float PistolAdsFieldOfViewDegrees = 45f;
     // Ready and aimed holds are still poses, played at one time. A looped one starts its fade again each time round, so
     // the arms never reach it and a gun's sights stay off the centre.
     private const float HoldTime = 0f;
-    private static readonly Vector3 ShoulderRest = new(0.1789f, -0.2547f, 0.1031f);
+    // The arms are rooted at the eye (fp-view-68) and their clips hold everything where the camera sees it. The Engine
+    // places arms by the right shoulder, so this is where the `grip` clip has it, which puts the model's root on the eye.
+    private static readonly Vector3 ShoulderRest = new(0.2109f, -0.2667f, 0.1151f);
     private static readonly Vector3 ElbowPole = new(0.76f, -0.40f, -0.02f);
     private static readonly Vector3 DefaultHold = new(0f, -90f, 12f);
     private static readonly Vector3 OffHandRestGrip = new(-0.30f, -0.70f, -0.15f);
@@ -165,9 +153,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         string? AdsIdleClip = null,
         ArmClip? AdsAttackClip = null,
         float AdsTransitionSeconds = 0.30f,
-        Vector3 IdleCarryOffset = default,
-        Vector3 AdsCarryOffset = default,
-        float IdlePitchDegrees = 0f,
         float AdsFieldOfViewDegrees = 0f);
 
     private static readonly TwoHandOffGrip HeavyToolTwoHand = new(
@@ -247,9 +232,6 @@ internal sealed class FirstPersonHeldView : IDisposable
         AdsIdleClip: "FPS_Pistol_Ads",
         AdsAttackClip: new ArmClip("FPS_Pistol_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.125f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
         AdsTransitionSeconds: 0.24f,
-        IdleCarryOffset: PistolIdleCarryOffset,
-        IdlePitchDegrees: HipGunPitchDegrees,
-        AdsCarryOffset: PistolAdsCarryOffset,
         AdsFieldOfViewDegrees: PistolAdsFieldOfViewDegrees);
 
     private static readonly MeleeAnimProfile RifleProfile = new(
@@ -262,26 +244,20 @@ internal sealed class FirstPersonHeldView : IDisposable
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Rifle_Ads",
         AdsAttackClip: new ArmClip("FPS_Rifle_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.34f,
-        IdleCarryOffset: RifleIdleCarryOffset,
-        IdlePitchDegrees: HipGunPitchDegrees,
-        AdsCarryOffset: RifleAdsCarryOffset);
+        AdsTransitionSeconds: 0.34f);
 
     private static readonly MeleeAnimProfile StockedRevolverProfile = new(
         IdleClip: "FPS_Rifle_Idle",
         AttackClip: new ArmClip("FPS_Rifle_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
         HandHold: new Vector3(0f, 90f, -94f),
         TwoHand: StockedRevolverTwoHand,
-        ReloadClip: "FPS_Pistol_Reload",
+        ReloadClip: "FPS_Stocked_Reload",
         ReloadSeconds: 1.80f,
         UsesClipLeftHandOnReload: true,
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Rifle_Ads",
         AdsAttackClip: new ArmClip("FPS_Rifle_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.121f, Recover: 0.483f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.30f,
-        IdleCarryOffset: RifleIdleCarryOffset,
-        IdlePitchDegrees: HipGunPitchDegrees,
-        AdsCarryOffset: RifleAdsCarryOffset);
+        AdsTransitionSeconds: 0.30f);
 
     private static readonly MeleeAnimProfile HeavyLongarmProfile = new(
         IdleClip: "FPS_Rifle_Idle",
@@ -293,10 +269,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         EquipClip: FirearmEquipClipName,
         AdsIdleClip: "FPS_Rifle_Ads",
         AdsAttackClip: new ArmClip("FPS_HeavyLongarm_Ads_Fire", new ClipMarks(Start: 0f, Strike: 0.097f, Recover: 0.500f, End: 1.0f)) { Fade = 0.05f },
-        AdsTransitionSeconds: 0.38f,
-        IdleCarryOffset: RifleIdleCarryOffset,
-        IdlePitchDegrees: HipGunPitchDegrees,
-        AdsCarryOffset: RifleAdsCarryOffset);
+        AdsTransitionSeconds: 0.38f);
 
     private MeleeAnimProfile ProfileForWeapon(string weaponId)
     {
@@ -838,16 +811,6 @@ internal sealed class FirstPersonHeldView : IDisposable
             frame = new ArmClipFrame(profile.IdleClip, HoldTime, Fade: idleFade);
         }
 
-        float adsSmooth = adsBlend * adsBlend * (3f - (2f * adsBlend));
-        // Quadratic ease-in on Z so the baked spine lean-back leads before Carry.Z pulls the breech to the cheek.
-        float adsDepthBlend = adsBlend * adsBlend;
-        Vector3 profileCarry = new(
-            profile.IdleCarryOffset.X + ((profile.AdsCarryOffset.X - profile.IdleCarryOffset.X) * adsSmooth),
-            profile.IdleCarryOffset.Y + ((profile.AdsCarryOffset.Y - profile.IdleCarryOffset.Y) * adsSmooth),
-            profile.IdleCarryOffset.Z + ((profile.AdsCarryOffset.Z - profile.IdleCarryOffset.Z) * adsDepthBlend));
-
-        Vector3 hipTurn = new(profile.IdlePitchDegrees * (1f - adsSmooth), 0f, 0f);
-
         float guardFactor = !WeaponCatalog.IsFirearm(shownWeaponId) ? Math.Clamp(fighting.GuardHeight, 0f, 1f) : 0f;
         float guardSmooth = guardFactor * guardFactor * (3f - (2f * guardFactor));
         Vector3 guardMove = GuardRaiseCarry * guardSmooth;
@@ -859,14 +822,14 @@ internal sealed class FirstPersonHeldView : IDisposable
         {
             arms.Lead(frame with { Clip = FittedClip(arms, shownWeaponId, frame.Clip) }, leadDt);
             HandOffset rightMotion = AppliedRightOffset;
-            arms.Carry = ClipCarry + profileCarry + rightMotion.Position + transitionMove + guardMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + rightMotion.Rotation + transitionTurn + guardTurn);
+            arms.Carry = rightMotion.Position + transitionMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(rightMotion.Rotation + transitionTurn + guardTurn);
             ridden = arms.Clip.Led > 0f ? arms.Ride(MainAim(shownWeaponId)) : null;
         }
         else
         {
-            arms.Carry = ClipCarry + profileCarry + transitionMove + guardMove;
-            arms.CarryTurn = HeldFrames.Turn(hipTurn + transitionTurn + guardTurn);
+            arms.Carry = transitionMove + guardMove;
+            arms.CarryTurn = HeldFrames.Turn(transitionTurn + guardTurn);
             ridden = null;
         }
 
@@ -1205,7 +1168,7 @@ internal sealed class FirstPersonHeldView : IDisposable
         }
 
         // All 1H/2H melee, tools, polearms, fists, pistols, and shouldered longarms are solved offline
-        // via asset-studio weaponIk + lockOffHand directly into the baked FPS_* clips in parahuman-traveler.glb,
+        // into the baked FPS_* clips in parahuman-traveler.glb,
         // so Reach: 0f + ShapeClip: false lets the baked left arm & finger curl drive cleanly with zero runtime IK drift.
         return new HandAim(OffHandRestGrip, Quaternion.Identity, null, 0f, leftPole, Reach: 0f, ShapeClip: false);
     }

@@ -110,6 +110,18 @@
   ],
   "toolJobs": [
     {
+      "id": "fps-clip-save",
+      "label": "FPS Studio · Save one clip",
+      "command": ["python3", "authoring/tools/held/fps_clips.py", "save"],
+      "lockKey": "fps-clips",
+      "lockMode": "queue",
+      "timeoutSeconds": 300,
+      "args": [
+        {"key": "clip", "kind": "string", "required": true, "pattern": "^[A-Za-z0-9_]+$"},
+        {"key": "spec", "kind": "string", "required": true, "flag": "--spec", "pattern": "^\\{"}
+      ]
+    },
+    {
       "id": "wardrobe-index",
       "label": "Wardrobe · Refresh catalog",
       "command": ["node", "authoring/tools/people/wardrobe/hub-job.mjs", "index"],
@@ -550,13 +562,7 @@
       "slots": ["tab"],
       "config": {
         "defaultTab": "fps",
-        "viewportMode": "split",
-        "animations": {
-          "specDir": "authoring/motion/fps",
-          "includeEmbedded": true,
-          "embeddedPrefix": "FPS_",
-          "default": "FPS_Sword_Idle"
-        }
+        "viewportMode": "split"
       }
     },
     {

@@ -4,10 +4,22 @@
   "id": "fps_pistol_ads",
   "name": "FPS_Pistol_Ads",
   "description": "Static 19th-century pistol iron-sight pose, sights centred (zero IK jitter).",
+  "weapon": "flintlock_pistol",
   "fps": 30,
   "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
-  "anchor": "./fps_pistol_ads.pose.json",
-  "layers": []
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [0.03, -23.67, 0.1712], "aim": [-0.01, -1.42], "edgeDir": [-0.0003, -0.9997, -0.0247], "forearm": [0.362, -0.576, -0.733]}
+      ]
+    }
+  ]
 }

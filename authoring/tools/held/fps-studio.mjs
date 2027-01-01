@@ -1,15 +1,13 @@
-// Wandering Years — Dedicated FPS Animation Studio Plugin for Asset Studio Hub.
-//
-// Uses Asset Studio's prefab `ctx.mountMotionWorkspace(container, config)` to provide a
-// focused first-person viewmodel & animation workspace pre-wired with:
-//   - Our headless 57-joint Parahuman FP arms (`content/game/held/parahuman-traveler.glb`)
-//     and full Traveler Parahuman recipe (`authoring/assets/held/parahuman-traveler.json`)
-//   - Project FPS context (`authoring/motion/fps-context.json`)
-//   - All 58 canonical 19th-century melee weapons, field tools, firearms, off-hand utilities,
-//     and fieldcraft items with solved `asset-studio.weapon-rig/1` metadata sidecars
-//     (`content/game/held/rigs/<id>.weapon-rig.json`)
-//   - Tracked `weaponIk` FPS motion specs & shared ready poses under `authoring/motion/fps/`
-//   - Game-matched 70° FOV / 1.66 m eye-height FPS lens
+// Wandering Years: the first-person tab in Asset Studio. It shows the Traveler's own arms as the game draws them, with every held
+// item in the hold of its weapon rig, and edits the weapon keys of the clips they play. Save runs
+// `authoring/tools/held/fps_clips.py save`, which writes the spec and bakes the arms the game loads.
+
+const SPECS = 'authoring/motion/fps';
+const RIGS = 'content/game/held/rigs';
+// The Traveler's wrist range is the game's own.
+const ARMS_RIG = 'content/game/held/parahuman-traveler.rig.json';
+// Bare hands are moved by a grip across the right knuckles.
+const FISTS = { id: 'fists', label: 'Bare fists', glb: null, defaultAnimation: 'FPS_Fists_Idle' };
 
 function item(id, label, glbStem, opts) {
   return {
@@ -18,6 +16,8 @@ function item(id, label, glbStem, opts) {
     glb: `content/game/held/${glbStem}.glb`,
     weaponRig: `content/game/held/rigs/${glbStem}.weapon-rig.json`,
     muzzleAxis: '+Y',
+    // The hold is the game's own, so nothing is fitted again.
+    autoGrip: false,
     ...opts,
   };
 }
@@ -96,60 +96,68 @@ const OFFHAND_UTILITIES = [
   item('straight_razor', 'Straight Razor (Off)', 'straight_razor', { side: 'L', recipe: 'dagger' }),
 ];
 
+const stem = (weapon) => weapon.glb?.split('/').pop().replace('.glb', '');
+
 export async function mount(container, ctx) {
-  const baseCfg = ctx.config || {};
-  const characters = Array.isArray(baseCfg.characters) && baseCfg.characters.length > 0
-    ? baseCfg.characters
-    : [
-        {
-          id: 'traveler-fp-arms',
-          label: 'Traveler FP Arms (57-joint)',
-          glb: 'content/game/held/parahuman-traveler.glb',
-          camera: {
-            fovDeg: 70,
-            eyeAnchorM: [-0.003, 1.66, 0.075],
-            fpsOffset: [0, 0, 0],
-          },
-          default: true,
-        },
-        {
-          id: 'traveler-parahuman',
-          label: 'Traveler Full Parahuman',
-          recipe: 'authoring/assets/held/parahuman-traveler.json',
-          camera: {
-            fovDeg: 70,
-            eyeAnchorM: [-0.003, 1.66, 0.075],
-            fpsOffset: [0, 0, 0],
-          },
-        },
-      ];
+  const file = async (path) => {
+    const got = await fetch(`${ctx.apiBase}/plugin-assets/${encodeURIComponent(ctx.pluginId)}/${path}`, { cache: 'no-store' });
+    if (!got.ok) throw new Error(`HTTP ${got.status} reading ${path}`);
+    return got.text();
+  };
+  const ask = async (path, body) => {
+    const got = await fetch(`${ctx.apiBase}/${path}`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const said = await got.json().catch(() => ({}));
+    if (!got.ok) throw new Error(said.error ?? `HTTP ${got.status}`);
+    return said;
+  };
 
-  const weapons = Array.isArray(baseCfg.weapons) && baseCfg.weapons.length > 0
-    ? baseCfg.weapons
-    : [...MELEE_AND_TOOLS, ...FIREARMS, ...OFFHAND_UTILITIES];
+  const weapons = [...MELEE_AND_TOOLS, ...FIREARMS, FISTS, ...OFFHAND_UTILITIES];
+  const { wrist } = JSON.parse(await file(ARMS_RIG));
+  const files = (await ask(`motions?dir=${encodeURIComponent(SPECS)}`)).motions.map((m) => m.id);
+  const specs = await Promise.all(files.map(async (id) => ({ path: `${SPECS}/${id}.motion.json`, spec: JSON.parse(await file(`${SPECS}/${id}.motion.json`)) })));
+  const pathOf = new Map(specs.map(({ path, spec }) => [spec.name, path]));
+  const family = (clip) => clip.split('@')[0];
 
+  // A weapon plays its own copy of a clip, `<clip>@<weapon>`, or else the plain one. Names the arms do not have are never listed.
+  const items = specs.flatMap(({ spec }) => {
+    const rig = (weapon) => (weapon === 'right_fist' ? `${SPECS}/source` : RIGS) + `/${weapon}.weapon-rig.json`;
+    const entry = (name, weapon, ids) => ({ id: name, kind: 'embedded', clipName: name, weaponId: ids[0], sharedWith: ids, edit: { weaponRig: rig(weapon), wrist } });
+    const made = weapons.find((w) => stem(w) === spec.weapon) ?? FISTS;
+    const plays = made.defaultAnimation === 'FPS_Rifle_Idle' ? FIREARMS.filter((w) => w.defaultAnimation === made.defaultAnimation) : [made];
+    return [entry(spec.name, spec.weapon, [made.id, ...plays.map((w) => w.id)]),
+      ...weapons.filter((w) => w.glb).map((w) => entry(`${spec.name}@${stem(w)}`, stem(w), [w.id]))];
+  });
+
+  /** What each open clip's file said, to notice when somebody else changes it. */
+  const opened = new Map();
+  const clipSpecs = {
+    async open({ id }) {
+      const text = await file(pathOf.get(family(id)));
+      opened.set(id, text);
+      return JSON.parse(text);
+    },
+    async save({ id }, spec) {
+      const clip = family(id);
+      if ((await file(pathOf.get(clip))) !== opened.get(id)) throw new Error(`the spec of ${clip} has changed on disk since you opened it. Reload the page to start from it.`);
+      let { job } = await ask('tools/fps-clip-save/run', { args: { clip, spec: JSON.stringify(spec) } });
+      while (job.status === 'queued' || job.status === 'running') {
+        await new Promise((r) => setTimeout(r, 400));
+        ({ job } = await ask(`jobs/${job.id}`));
+      }
+      if (job.status !== 'done') throw new Error(job.error || job.status);
+      opened.set(id, await file(pathOf.get(clip)));
+    },
+  };
+  const camera = { fovDeg: 70, nearM: 0.05, aspect: 16 / 9, eyeAnchorM: [0, 0, 0], fpsOffset: [0, 0, 0], crosshair: true, safeZone: true };
   return ctx.mountMotionWorkspace(container, {
     title: 'Wandering Years FPS Studio',
     defaultTab: 'fps',
     viewportMode: 'split',
+    ...ctx.config,
     fpsContext: 'authoring/motion/fps-context.json',
-    camera: {
-      fovDeg: 70,
-      nearM: 0.05,
-      aspect: 16 / 9,
-      eyeAnchorM: [-0.003, 1.66, 0.075],
-      fpsOffset: [0, 0, 0],
-      crosshair: true,
-      safeZone: true,
-    },
-    animations: {
-      specDir: 'authoring/motion/fps',
-      includeEmbedded: true,
-      embeddedPrefix: 'FPS_',
-      default: 'FPS_Sword_Idle',
-    },
-    ...baseCfg,
-    characters,
+    camera,
+    characters: [{ id: 'traveler-fp-arms', label: 'Traveler', glb: 'content/game/held/parahuman-traveler.glb', camera, default: true }],
     weapons,
+    animations: { includeEmbedded: true, embeddedPrefix: 'FPS_', default: 'FPS_Sword_Idle@cavalry_sabre_1840', items, clipSpecs },
   });
 }

@@ -1,0 +1,45 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pistol_reload",
+  "name": "FPS_Pistol_Reload",
+  "description": "19th-century pistol/revolver reload cant: tilts 3/4 inward to display hammer, cylinder/lever, and ramrod.",
+  "weapon": "flintlock_pistol",
+  "hold": {
+    "clip": "FPS_Pistol_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 1.8,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.9,
+    "recover": 1.45,
+    "end": 1.8
+  },
+  "events": [
+    {"time": 0.3, "name": "HalfCock"},
+    {"time": 0.9, "name": "RamOrCap"},
+    {"time": 1.5, "name": "Ready"}
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [53.15, -24.03, 0.3061], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [-0.001, 0.107, -0.994], "ease": "inOut"},
+        {"t": 0.34, "pos": [51.8, -18.72, 0.2409], "aim": [-15.34, 20.45], "edgeDir": [-0.5581, -0.8139, 0.1616], "forearm": [0.194, -0.022, -0.981], "ease": "inOut"},
+        {"t": 0.9, "pos": [52.21, -15.73, 0.2291], "aim": [-16.83, 24.58], "edgeDir": [-0.6385, -0.7516, 0.1659], "forearm": [0.225, -0.069, -0.972], "ease": "inOut"},
+        {"t": 1.38, "pos": [50.79, -21.97, 0.2615], "aim": [-11.89, 11.48], "edgeDir": [-0.404, -0.9089, 0.1035], "forearm": [0.142, 0.04, -0.989], "ease": "backOut"},
+        {"t": 1.8, "pos": [53.15, -24.03, 0.3061], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [-0.001, 0.107, -0.994]}
+      ]
+    }
+  ]
+}

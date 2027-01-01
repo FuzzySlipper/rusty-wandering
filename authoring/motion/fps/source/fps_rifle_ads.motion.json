@@ -1,0 +1,25 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_ads",
+  "name": "FPS_Rifle_Ads",
+  "description": "Static cheek-welded 19th-century longarm iron-sight ADS pose (zero IK jitter).",
+  "weapon": "flintlock_musket",
+  "fps": 30,
+  "duration": 0.1,
+  "loop": true,
+  "stance": "relaxed",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [-167.02, -73.9, 0.1439], "aim": [0, 1.28], "edgeDir": [-0.0817, -0.9964, 0.0222], "forearm": [0.675, -0.285, -0.681], "offForearm": [-0.313, -0.514, -0.799]}
+      ]
+    }
+  ]
+}

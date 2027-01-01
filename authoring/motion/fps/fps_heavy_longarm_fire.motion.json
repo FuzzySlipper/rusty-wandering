@@ -4,117 +4,42 @@
   "id": "fps_heavy_longarm_fire",
   "name": "FPS_HeavyLongarm_Fire",
   "description": "Heavy black-powder musket, fowler, coach gun, and blunderbuss shoulder blast with deep kick and climb.",
+  "weapon": "flintlock_musket",
+  "hold": {
+    "clip": "FPS_Rifle_Idle",
+    "keys": "all"
+  },
   "fps": 30,
   "duration": 0.72,
   "loop": false,
   "stance": "relaxed",
-  "anchor": "./fps_rifle_ready.pose.json",
   "marks": {
-    "start": 0.0,
+    "start": 0,
     "strike": 0.07,
     "recover": 0.36,
     "end": 0.72
   },
   "events": [
-    {
-      "time": 0.07,
-      "name": "Fire"
-    }
+    {"time": 0.07, "name": "Fire"}
   ],
   "cameraImpulses": [
-    {
-      "time": 0.07,
-      "pitchDeg": 3.0,
-      "yawDeg": -0.6,
-      "rollDeg": -1.2,
-      "fovKickDeg": 1.6,
-      "decaySec": 0.22
-    }
+    {"time": 0.07, "pitchDeg": 3, "yawDeg": -0.6, "rollDeg": -1.2, "fovKickDeg": 1.6, "decaySec": 0.22}
   ],
   "layers": [
     {
       "weaponIk": "R",
-      "mode": "add",
-      "lockOffHand": true,
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "snapOut"
-        },
-        {
-          "t": 0.07,
-          "pos": [
-            0.8,
-            4.2,
-            -0.062
-          ],
-          "aim": [
-            -1.2,
-            10.5
-          ],
-          "rollDeg": -3.8,
-          "ease": "backOut"
-        },
-        {
-          "t": 0.36,
-          "pos": [
-            -0.2,
-            -0.6,
-            0.005
-          ],
-          "aim": [
-            0.2,
-            -1.2
-          ],
-          "rollDeg": 0.4,
-          "ease": "out"
-        },
-        {
-          "t": 0.72,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0
-        }
-      ]
-    },
-    {
-      "track": "R.hand.trigger",
       "mode": "set",
-      "ease": "snapOut",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
       "keys": [
-        [
-          0.0,
-          0.2
-        ],
-        [
-          0.05,
-          0.98
-        ],
-        [
-          0.24,
-          0.2
-        ],
-        [
-          0.72,
-          0.2
-        ]
+        {"t": 0, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939], "ease": "snapOut"},
+        {"t": 0.07, "pos": [93.33, -34.19, 0.2861], "aim": [-6.38, -0.15], "edgeDir": [-0.0618, -0.998, -0.0095], "forearm": [0.767, -0.241, -0.594], "offForearm": [-0.094, -0.669, -0.738], "ease": "inOut"},
+        {"t": 0.15, "pos": [90.54, -35.24, 0.2888], "aim": [-6.11, -2.3], "edgeDir": [-0.0742, -0.9961, -0.0483], "forearm": [0.762, -0.22, -0.609], "offForearm": [-0.099, -0.605, -0.79], "ease": "inOut"},
+        {"t": 0.36, "pos": [78.8, -38.67, 0.3057], "aim": [-4.99, -11.45], "edgeDir": [-0.1306, -0.9693, -0.2085], "forearm": [0.725, -0.141, -0.674], "offForearm": [-0.141, -0.275, -0.951], "ease": "out"},
+        {"t": 0.72, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939]}
       ]
     }
   ]

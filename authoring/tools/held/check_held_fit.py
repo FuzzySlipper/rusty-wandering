@@ -25,6 +25,8 @@ import json
 import math
 import struct
 from array import array
+from bisect import bisect_left
+from functools import lru_cache
 from pathlib import Path
 
 from held_families import FAMILIES, LONG_GUNS, STOCKED
@@ -44,6 +46,7 @@ RIFLE_CLIPS = ("FPS_Rifle_Idle", "FPS_Rifle_Fire", "FPS_Rifle_Ads", "FPS_Rifle_A
 
 # The guns FirstPersonHeldView gives its HeavyLongarmProfile.
 HEAVY_SHOTS = ("flintlock_musket", "rifled_musket", "double_barrel_fowler", "coach_gun", "brass_blunderbuss")
+FPS = 60
 FINGER_DEG = 3.0  # The index finger is left out: it works the trigger.
 SHAFT_MM = 30.0  # From the middle of the closed fingers to the shaft's axis. The shafts' radius is about 22.
 CRADLE_MM = 115.0  # An open hand under a fore-end: its knuckles hang below the wood.
@@ -110,39 +113,51 @@ class Rig:
         self.nodes = self.gltf["nodes"]
         self.by_name = {n["name"]: i for i, n in enumerate(self.nodes) if "name" in n}
         self.parent = {c: i for i, n in enumerate(self.nodes) for c in n.get("children", [])}
-        self.clips = {}
+        self.clips, self.length = {}, {}
         for a in self.gltf["animations"]:
-            self.clips[a["name"]] = {
-                c["target"]["node"]: self.read(a["samplers"][c["sampler"]]["output"])
-                for c in a["channels"] if c["target"]["path"] == "rotation"
-            }
+            tracks = [(c["target"], *(self.read(a["samplers"][c["sampler"]][k]) for k in ("input", "output"))) for c in a["channels"]]
+            self.length[a["name"]] = max((times[-1] for _, times, _ in tracks), default=0.0)
+            self.clips[a["name"]] = {(t["node"], t["path"]): (times, values) for t, times, values in tracks}
 
     def read(self, index):
         acc = self.gltf["accessors"][index]
         view = self.gltf["bufferViews"][acc["bufferView"]]
         start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
-        width = {"VEC3": 3, "VEC4": 4, "MAT4": 16}[acc["type"]]
+        width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "MAT4": 16}[acc["type"]]
         values = array({5121: "B", 5123: "H", 5126: "f"}[acc["componentType"]])
         values.frombytes(self.data[start:start + values.itemsize * width * acc["count"]])
         return values
 
     def frames(self, clip):
-        return max(len(t) // 4 for t in self.clips[clip].values())
+        """How many frames the clip has at FPS. Its tracks have keys only where they bend, so frames are sampled."""
+        return round(self.length[clip] * FPS) + 1
+
+    def sample(self, clip, frame, node, path, rest):
+        track = self.clips[clip].get((node, path))
+        if track is None:
+            return self.nodes[node].get(path, rest)
+        times, values = track
+        width, at = len(rest), min(frame / FPS, times[-1])
+        i = max(1, min(bisect_left(times, at), len(times) - 1))
+        if len(times) == 1:
+            return values[:width]
+        one, two = values[width * (i - 1):width * i], values[width * i:width * (i + 1)]
+        share = min(1.0, max(0.0, (at - times[i - 1]) / (times[i] - times[i - 1])))
+        if width == 4 and dot(one, two) < 0:
+            two = [-c for c in two]
+        return [p + (q - p) * share for p, q in zip(one, two)]
 
     def turn(self, clip, frame, node):
-        track = self.clips[clip].get(node)
-        if track is None:
-            return self.nodes[node].get("rotation", (0, 0, 0, 1))
-        at = 4 * min(frame, len(track) // 4 - 1)
-        return track[at:at + 4]
+        return self.sample(clip, frame, node, "rotation", (0, 0, 0, 1))
 
     def place(self, clip, frame, name):
-        node, out = self.by_name[name], Place()
-        while node is not None:
-            n = self.nodes[node]
-            out = Place(n.get("translation", (0, 0, 0)), self.turn(clip, frame, node), n.get("scale", (1, 1, 1))).then(out)
-            node = self.parent.get(node)
-        return out
+        return self.world(clip, frame, self.by_name[name])
+
+    @lru_cache(maxsize=4096)
+    def world(self, clip, frame, node):
+        here = Place(self.sample(clip, frame, node, "translation", (0, 0, 0)), self.turn(clip, frame, node),
+                     self.sample(clip, frame, node, "scale", (1, 1, 1)))
+        return self.world(clip, frame, self.parent[node]).then(here) if node in self.parent else here
 
 
 def degrees_apart(a, b):
@@ -243,13 +258,13 @@ def sliced(corners, half, wide):
     return False
 
 
-def sleeve_top(view, clip, elbow, wrist):
+def sleeve_top(view, elbow, wrist):
     """How far up the lower half of the aimed view the sleeve reaches: 0 at its bottom edge, 1 at its middle."""
     half = math.tan(math.radians(AIM_FOV_DEG / 2))
     length, top = math.dist(elbow, wrist), 0.0
     for step in range(int((length - CUFF_M) / 0.01)):
         t = (CUFF_M + 0.01 * step) / length
-        right, up, ahead = view(clip, [w + (e - w) * t for w, e in zip(wrist, elbow)])
+        right, up, ahead = view([w + (e - w) * t for w, e in zip(wrist, elbow)])
         if ahead > 0.05 and abs(right) < 1.7778 * half * ahead:
             top = max(top, 1 + (up + SLEEVE_RADIUS_M) / (ahead * half))
     return top
@@ -260,20 +275,12 @@ def main():
     ap.add_argument("--arms", type=Path, default=HELD / "parahuman-traveler.glb")
     arms = Rig(ap.parse_args().arms)
     context = json.loads((ROOT / "authoring/motion/fps-context.json").read_text())
-    eye, offsets, tilts = context["camera"]["eyeAnchorM"], context["clipOffsets"], context["clipTilts"]
     rigs = {p.name.removesuffix(".weapon-rig.json"): json.loads(p.read_text()) for p in (HELD / "rigs").glob("*.weapon-rig.json")}
     problems = []
 
-    def view(clip, p):
-        """A model point as the game's camera sees it: metres right, up and ahead."""
-        entry = lambda table: table.get(max((k for k in table if clip.startswith(k)), key=len, default=None))
-        seen, move, tilt = [eye[0] - p[0], p[1] - eye[1], p[2] - eye[2]], entry(offsets), entry(tilts)
-        if tilt:
-            turn, about = math.radians(tilt["pitchDeg"]), tilt["about"]
-            _, up, ahead = sub(seen, about)
-            seen[1] = about[1] + up * math.cos(turn) + ahead * math.sin(turn)
-            seen[2] = about[2] - up * math.sin(turn) + ahead * math.cos(turn)
-        return [a + b for a, b in zip(seen, move)]
+    def view(p):
+        """A model point as the game's camera sees it: metres right, up and ahead. The arms are rooted at the eye."""
+        return [-p[0], p[1], p[2]]
 
     def check(weapon, clip, support):
         played = f"{clip}@{weapon}" if f"{clip}@{weapon}" in arms.clips else clip
@@ -334,13 +341,13 @@ def main():
                 problems.append(f"{weapon} in {played}: the support hand is {off:.0f} mm off the shaft at frame {at}")
         if clip in ("FPS_Pistol_Idle", "FPS_Rifle_Idle"):
             muzzle, held = rig["parts"]["muzzle"], arms.place(played, 0, "hand_r").then(socket)
-            barrel = sub(view(clip, held.point([p + d for p, d in zip(muzzle["point"], muzzle["dir"])])), view(clip, held.point(muzzle["point"])))
+            barrel = sub(view(held.point([p + d for p, d in zip(muzzle["point"], muzzle["dir"])])), view(held.point(muzzle["point"])))
             off = math.degrees(math.acos(barrel[2] / math.sqrt(dot(barrel, barrel))))
             if off < HIP_OFF_AXIS_DEG:
                 problems.append(f"{weapon} in {played}: the gun points at the crosshair ({off:.0f}° off it); drop its muzzle")
         if clip.endswith("_Ads"):
             held = arms.place(played, 0, "hand_r").then(socket)
-            rear, front = (view(clip, held.point(rig["parts"]["sights"][k])) for k in ("rear", "front"))
+            rear, front = (view(held.point(rig["parts"]["sights"][k])) for k in ("rear", "front"))
             line = sub(front, rear)
             pitch, yaw = (math.degrees(math.atan2(line[i], line[2])) for i in (1, 0))
             # A long gun tips up a little to bring its front sight to the centre from under the eye.
@@ -350,7 +357,7 @@ def main():
             if max(abs(right), abs(up)) > FRONT_SIGHT_DEG:
                 problems.append(f"{weapon} in {played}: the front sight is {right:.1f}° right, {up:.1f}° up of the view's centre")
             if clip.startswith("FPS_Pistol"):
-                top = sleeve_top(view, clip, *(arms.place(played, 0, j).move for j in ("lowerarm_r", "hand_r")))
+                top = sleeve_top(view, *(arms.place(played, 0, j).move for j in ("lowerarm_r", "hand_r")))
                 if top > SLEEVE_TOP:
                     problems.append(f"{weapon} in {played}: the sleeve stands {100 * top:.0f}% up the lower half of the view")
                 for name, p in (("rear", rear), ("front", front)):
@@ -420,8 +427,8 @@ def main():
         if "Pistol" not in shot:
             ready_played = f"{ready_clip}@{weapon}" if f"{ready_clip}@{weapon}" in arms.clips else ready_clip
             ads_played = f"{ads_clip}@{weapon}" if f"{ads_clip}@{weapon}" in arms.clips else ads_clip
-            rear_ready_z = view(ready_clip, arms.place(ready_played, 0, "hand_r").then(socket).point(rig["parts"]["sights"]["rear"]))[2]
-            rear_ads_z = view(ads_clip, arms.place(ads_played, 0, "hand_r").then(socket).point(rig["parts"]["sights"]["rear"]))[2]
+            rear_ready_z = view(arms.place(ready_played, 0, "hand_r").then(socket).point(rig["parts"]["sights"]["rear"]))[2]
+            rear_ads_z = view(arms.place(ads_played, 0, "hand_r").then(socket).point(rig["parts"]["sights"]["rear"]))[2]
             if rear_ads_z >= rear_ready_z - 0.01:
                 problems.append(f"{weapon}: ADS does not draw cheekward from ready (rear sight {1000 * rear_ready_z:.0f} mm -> {1000 * rear_ads_z:.0f} mm)")
         half = NEAR_M * math.tan(math.radians((AIM_FOV_DEG if "Pistol" in shot else context["camera"]["fovDeg"]) / 2))
@@ -429,15 +436,15 @@ def main():
             played = f"{clip}@{weapon}" if f"{clip}@{weapon}" in arms.clips else clip
             for frame in range(arms.frames(played)):
                 held = arms.place(played, frame, "hand_r").then(socket)
-                # Check moving hammer vertices across idle, cock, and fire poses using exact view() (respecting clipTilts).
-                closest = min(((min(view(clip, held.point(p))[2] for p in points), name, action, key)
+                # Check moving hammer vertices across idle, cock, and fire poses.
+                closest = min(((min(view(held.point(p))[2] for p in points), name, action, key)
                                for name, action, key, points in hammers), default=None)
                 if closest and closest[0] < NEAR_M:
                     depth, name, action, key = closest
                     problems.append(f"{weapon} in {played} frame {frame}: {name} reaches {1000 * depth:.0f} mm "
                                     f"during {action} key {key}, inside the {1000 * NEAR_M:.0f} mm near plane")
                     break
-                seen = {p: view(clip, held.point(p)) for p in vertices}
+                seen = {p: view(held.point(p)) for p in vertices}
                 if any(sliced([seen[p] for p in t], half, half * context["camera"]["aspect"]) for t in gun):
                     problems.append(f"{weapon} in {played}: the camera's near plane slices the gun open in view at frame {frame}")
                     break

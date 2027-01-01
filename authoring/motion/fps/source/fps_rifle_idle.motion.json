@@ -1,0 +1,25 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_idle",
+  "name": "FPS_Rifle_Idle",
+  "description": "Static relaxed low-carry 2H longarm rest pose (zero idle jitter).",
+  "weapon": "flintlock_musket",
+  "fps": 30,
+  "duration": 0.1,
+  "loop": true,
+  "stance": "relaxed",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939]}
+      ]
+    }
+  ]
+}

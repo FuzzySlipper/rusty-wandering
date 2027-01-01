@@ -1,0 +1,46 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_fire",
+  "name": "FPS_Rifle_Fire",
+  "description": "Crisp shouldered rifle/carbine recoil impulse with locked 2H forend, snapOut kick, and backOut settle.",
+  "weapon": "flintlock_musket",
+  "hold": {
+    "clip": "FPS_Rifle_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.58,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.07,
+    "recover": 0.28,
+    "end": 0.58
+  },
+  "events": [
+    {"time": 0.07, "name": "Fire"}
+  ],
+  "cameraImpulses": [
+    {"time": 0.07, "pitchDeg": 1.9, "yawDeg": -0.3, "rollDeg": -0.6, "fovKickDeg": 1, "decaySec": 0.16}
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939], "ease": "snapOut"},
+        {"t": 0.07, "pos": [90.37, -35.58, 0.2899], "aim": [-5.77, -3.72], "edgeDir": [-0.0834, -0.9938, -0.0733], "forearm": [0.762, -0.215, -0.611], "offForearm": [-0.102, -0.581, -0.807], "ease": "inOut"},
+        {"t": 0.133, "pos": [87.94, -36.34, 0.2924], "aim": [-5.62, -5.31], "edgeDir": [-0.093, -0.9905, -0.1016], "forearm": [0.756, -0.198, -0.624], "offForearm": [-0.105, -0.524, -0.845], "ease": "inOut"},
+        {"t": 0.28, "pos": [79.23, -38.53, 0.3049], "aim": [-5.09, -11.06], "edgeDir": [-0.1289, -0.9709, -0.202], "forearm": [0.726, -0.144, -0.672], "offForearm": [-0.137, -0.291, -0.947], "ease": "out"},
+        {"t": 0.58, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939]}
+      ]
+    }
+  ]
+}

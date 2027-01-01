@@ -4,10 +4,22 @@
   "id": "fps_knife_idle",
   "name": "FPS_Knife_Idle",
   "description": "Static knife rest: large blade leaning in from the lower right (zero idle jitter).",
+  "weapon": "bowie_knife",
   "fps": 30,
   "duration": 0.1,
   "loop": true,
   "stance": "relaxed",
-  "anchor": "./fps_knife_ready.pose.json",
-  "layers": []
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [49.17, -30.12, 0.3557], "aim": [-11.98, 58.02], "edgeDir": [-0.7494, -0.4131, 0.5174], "forearm": [0.368, -0.455, -0.811]}
+      ]
+    }
+  ]
 }

@@ -1,0 +1,34 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_melee_walk",
+  "name": "FPS_Melee_Walk",
+  "description": "Loop-exact figure-8 stride bob keeping melee cutting edge forward and crosshair clear.",
+  "weapon": "cavalry_sabre_1840",
+  "hold": {
+    "clip": "FPS_Sword_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.8,
+  "loop": true,
+  "stance": "relaxed",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [48.68, -33.02, 0.3762], "aim": [-7.79, 63.6], "edgeDir": [0.0279, -0.4396, 0.8978], "forearm": [0.386, -0.432, -0.815], "ease": "inOut"},
+        {"t": 0.2, "pos": [51.03, -34.63, 0.3874], "aim": [-8.78, 62.07], "edgeDir": [0.0347, -0.4617, 0.8864], "forearm": [0.356, -0.411, -0.839], "ease": "inOut"},
+        {"t": 0.4, "pos": [48.56, -31.95, 0.3756], "aim": [-7.93, 64.6], "edgeDir": [0.0267, -0.424, 0.9053], "forearm": [0.374, -0.449, -0.812], "ease": "inOut"},
+        {"t": 0.6, "pos": [46.71, -35.22, 0.3692], "aim": [-6.42, 62.15], "edgeDir": [0.0246, -0.4637, 0.8857], "forearm": [0.445, -0.402, -0.801], "ease": "inOut"},
+        {"t": 0.8, "pos": [48.68, -33.02, 0.3762], "aim": [-7.79, 63.6], "edgeDir": [0.0279, -0.4396, 0.8978], "forearm": [0.386, -0.432, -0.815]}
+      ]
+    }
+  ]
+}

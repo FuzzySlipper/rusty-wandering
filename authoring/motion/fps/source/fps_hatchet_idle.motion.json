@@ -1,0 +1,25 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_hatchet_idle",
+  "name": "FPS_Hatchet_Idle",
+  "description": "Static hatchet/tool rest: oversized head leaning in from the right edge, hand cropped low (zero idle jitter).",
+  "weapon": "camp_hatchet",
+  "fps": 30,
+  "duration": 0.1,
+  "loop": true,
+  "stance": "relaxed",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [50.18, -32.12, 0.3806], "aim": [-11.04, 61.2], "edgeDir": [-0.8613, -0.3085, 0.4037], "forearm": [0.399, -0.252, -0.882]}
+      ]
+    }
+  ]
+}

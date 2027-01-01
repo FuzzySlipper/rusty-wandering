@@ -1,0 +1,25 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_sword_idle",
+  "name": "FPS_Sword_Idle",
+  "description": "Static sabre rest: large blade leaning in from the lower right (zero sway; the runtime walk bob adds motion).",
+  "weapon": "cavalry_sabre_1840",
+  "fps": 30,
+  "duration": 0.1,
+  "loop": true,
+  "stance": "relaxed",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [49.91, -32.99, 0.378], "aim": [-3.98, 64.02], "edgeDir": [-0.7527, -0.3083, 0.5817], "forearm": [0.256, -0.525, -0.811]}
+      ]
+    }
+  ]
+}

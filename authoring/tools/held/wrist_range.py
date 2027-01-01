@@ -10,6 +10,8 @@ from pathlib import Path
 RIG = Path(__file__).resolve().parents[3] / "content/game/held/parahuman-traveler.rig.json"
 FLEXION, EXTENSION, RADIAL, ULNAR, ROLL, ELBOW = (
     json.loads(RIG.read_text())["wrist"][k] for k in ("flexion", "extension", "radial", "ulnar", "roll", "elbow"))
+# An elbow nearer than this to the line from shoulder to wrist, in metres, bends no way in particular, so the forearm's roll says nothing.
+STRAIGHT = 0.0005
 
 
 def _sub(a, b):
@@ -57,6 +59,8 @@ def turned_back(shoulder, elbow, wrist, index, middle, little, left=False, swing
         ulnar = -math.degrees(math.asin(max(-1.0, min(1.0, fx * side))))
         inside, thumb = _off([-p for p in b], fore), _off([-side * p for p in x], fore)
         roll = math.degrees(math.atan2(_dot(_cross(inside, thumb), fore) * side, _dot(inside, thumb)))
+        if radius < STRAIGHT:
+            roll = 0.0
         return math.hypot(max(0, flexion - FLEXION) + max(0, -flexion - EXTENSION),
                           max(0, ulnar - ULNAR) + max(0, -ulnar - RADIAL), max(0, abs(roll) - ROLL))
 

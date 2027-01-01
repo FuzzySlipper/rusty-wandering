@@ -1,0 +1,45 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_rifle_ads_fire",
+  "name": "FPS_Rifle_Ads_Fire",
+  "description": "Sighted 19th-century rifle shot kicking straight back into the shoulder with crisp muzzle climb.",
+  "weapon": "flintlock_musket",
+  "hold": {
+    "clip": "FPS_Rifle_Ads",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.58,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.07,
+    "recover": 0.28,
+    "end": 0.58
+  },
+  "events": [
+    {"time": 0.07, "name": "Fire"}
+  ],
+  "cameraImpulses": [
+    {"time": 0.07, "pitchDeg": 2.2, "yawDeg": 0.25, "rollDeg": -0.8, "fovKickDeg": -0.9, "decaySec": 0.18}
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [-167.02, -73.9, 0.1439], "aim": [0, 1.28], "edgeDir": [-0.0817, -0.9964, 0.0222], "forearm": [0.675, -0.285, -0.681], "offForearm": [-0.313, -0.514, -0.799], "ease": "snapOut"},
+        {"t": 0.07, "pos": [-166.64, -75.48, 0.141], "aim": [-0.23, 3.44], "edgeDir": [-0.0498, -0.997, 0.0598], "forearm": [0.67, -0.286, -0.685], "offForearm": [-0.333, -0.514, -0.791], "ease": "backOut"},
+        {"t": 0.28, "pos": [-166.11, -74.69, 0.1444], "aim": [0.09, 0.7], "edgeDir": [-0.0862, -0.9962, 0.0122], "forearm": [0.674, -0.281, -0.683], "offForearm": [-0.316, -0.499, -0.807], "ease": "out"},
+        {"t": 0.58, "pos": [-167.02, -73.9, 0.1439], "aim": [0, 1.28], "edgeDir": [-0.0817, -0.9964, 0.0222], "forearm": [0.675, -0.285, -0.681], "offForearm": [-0.313, -0.514, -0.799]}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pickaxe_swing",
+  "name": "FPS_Pickaxe_Swing",
+  "description": "Heavy cleave sweeping down through the frame on the tool head, off the bottom edge, with an unhurried return to rest.",
+  "weapon": "miners_pickaxe",
+  "hold": {
+    "clip": "FPS_Pickaxe_Idle",
+    "keys": "ends"
+  },
+  "fps": 60,
+  "duration": 0.78,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.25,
+    "recover": 0.38,
+    "end": 0.78
+  },
+  "events": [
+    {"time": 0.16, "name": "SwingStart"},
+    {"time": 0.25, "name": "Hit"}
+  ],
+  "cameraImpulses": [
+    {"time": 0.25, "pitchDeg": -2.4, "yawDeg": -0.9, "rollDeg": 1.6, "fovKickDeg": 1.3, "decaySec": 0.17}
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "flow",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [59.8, -34.29, 0.4108], "aim": [9.77, 62.48], "edgeDir": [-0.873, -0.1594, 0.4609], "forearm": [0.23, -0.276, -0.933], "offForearm": [-0.982, 0.057, -0.18]},
+        {"t": 0.16, "pos": [46.52, -3.95, 0.3851], "aim": [24.07, 80.02], "edgeDir": [-0.3958, -0.1179, 0.9107], "forearm": [0.201, -0.612, -0.765], "offForearm": [-0.824, -0.247, -0.51]},
+        {"t": 0.217, "pos": [48.05, -21.81, 0.3632], "aim": [-55.45, 63.93], "edgeDir": [-0.5976, -0.4287, 0.6775], "forearm": [0.318, -0.357, -0.878], "offForearm": [-0.884, -0.152, -0.442]},
+        {"t": 0.25, "pos": [45.68, -36.95, 0.3549], "aim": [-60.03, 42.03], "edgeDir": [-0.5384, -0.7404, 0.4025], "forearm": [0.5, -0.001, -0.866], "offForearm": [-0.935, -0.084, -0.346]},
+        {"t": 0.31, "pos": [66.85, -36.88, 0.3227], "aim": [-54.35, 6.29], "edgeDir": [-0.0964, -0.9939, 0.0536], "forearm": [0.577, 0.595, -0.559], "offForearm": [-0.994, -0.104, 0.012]},
+        {"t": 0.41, "pos": [85.99, -38.45, 0.3155], "aim": [-38.59, -8.77], "edgeDir": [0.0489, -0.9866, -0.1557], "forearm": [0.426, 0.785, -0.449], "offForearm": [-0.903, -0.229, 0.363]},
+        {"t": 0.467, "pos": [76.39, -49.32, 0.3659], "aim": [-20.8, 7.65], "edgeDir": [-0.3763, -0.9265, -0.0098], "forearm": [0.68, 0.449, -0.579], "offForearm": [-0.76, -0.411, 0.504]},
+        {"t": 0.5, "pos": [56.87, -58.94, 0.3925], "aim": [-14.27, 14.05], "edgeDir": [-0.6487, -0.7604, 0.0314], "forearm": [0.786, 0.167, -0.596], "offForearm": [-0.788, -0.312, 0.53]},
+        {"t": 0.58, "pos": [53.95, -56.43, 0.4115], "aim": [0.02, 42.01], "edgeDir": [-0.8955, -0.3305, 0.298], "forearm": [0.532, -0.116, -0.839], "offForearm": [-0.912, 0.182, 0.368]},
+        {"t": 0.78, "pos": [59.8, -34.29, 0.4108], "aim": [9.77, 62.48], "edgeDir": [-0.873, -0.1594, 0.4609], "forearm": [0.23, -0.276, -0.933], "offForearm": [-0.982, 0.054, -0.179]}
+      ]
+    }
+  ]
+}

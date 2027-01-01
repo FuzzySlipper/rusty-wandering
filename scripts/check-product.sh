@@ -116,6 +116,8 @@ managed_checks() {
     # The CMS's block editor saves through it (#11517): it builds, and finds every authored block sound.
     run_lane "town block check" bash -c 'dotnet build authoring/tools/towns/BlockCheck -c Release && dotnet authoring/tools/towns/BlockCheck/bin/Release/net10.0/BlockCheck.dll content/game | grep -q "\"problems\":\[\]"'
     run_lane "held weapon fit" python3 authoring/tools/held/check_held_fit.py
+    # The first-person arms were baked from the specs that are here, and the game strikes when they do.
+    run_lane "first-person clips" python3 authoring/tools/held/fps_clips.py bake --check
     if ((${#failed[@]})); then
         printf 'FAILED managed check: %s\n' "${failed[@]}"
         return 1

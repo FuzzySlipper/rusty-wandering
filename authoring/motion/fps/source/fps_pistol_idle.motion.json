@@ -1,0 +1,25 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pistol_idle",
+  "name": "FPS_Pistol_Idle",
+  "description": "Static low-right pistol rest: the gun fills the corner, the trigger hand is mostly cropped (zero idle jitter).",
+  "weapon": "flintlock_pistol",
+  "fps": 30,
+  "duration": 0.1,
+  "loop": true,
+  "stance": "relaxed",
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Hold",
+      "keys": [
+        {"t": 0, "pos": [53.15, -24.03, 0.3061], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [-0.001, 0.107, -0.994]}
+      ]
+    }
+  ]
+}

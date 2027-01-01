@@ -4,116 +4,41 @@
   "id": "fps_pistol_fire",
   "name": "FPS_Pistol_Fire",
   "description": "Black-powder pistol/revolver shot: trigger squeeze, sharp snapOut muzzle whip-kick, backOut settle, camera kick.",
+  "weapon": "flintlock_pistol",
+  "hold": {
+    "clip": "FPS_Pistol_Idle",
+    "keys": "all"
+  },
   "fps": 30,
   "duration": 0.56,
   "loop": false,
   "stance": "relaxed",
-  "anchor": "./fps_pistol_ready.pose.json",
   "marks": {
-    "start": 0.0,
+    "start": 0,
     "strike": 0.07,
     "recover": 0.28,
     "end": 0.56
   },
   "events": [
-    {
-      "time": 0.07,
-      "name": "Fire"
-    }
+    {"time": 0.07, "name": "Fire"}
   ],
   "cameraImpulses": [
-    {
-      "time": 0.07,
-      "pitchDeg": 2.1,
-      "yawDeg": -0.4,
-      "rollDeg": -0.8,
-      "fovKickDeg": 1.1,
-      "decaySec": 0.17
-    }
+    {"time": 0.07, "pitchDeg": 2.1, "yawDeg": -0.4, "rollDeg": -0.8, "fovKickDeg": 1.1, "decaySec": 0.17}
   ],
   "layers": [
     {
       "weaponIk": "R",
-      "mode": "add",
-      "keys": [
-        {
-          "t": 0.0,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0,
-          "ease": "snapOut"
-        },
-        {
-          "t": 0.07,
-          "pos": [
-            1.0,
-            4.5,
-            -0.045
-          ],
-          "aim": [
-            -1.2,
-            16.0
-          ],
-          "rollDeg": -4.0,
-          "ease": "backOut"
-        },
-        {
-          "t": 0.28,
-          "pos": [
-            -0.2,
-            -0.6,
-            0.004
-          ],
-          "aim": [
-            0.2,
-            -1.2
-          ],
-          "rollDeg": 0.5,
-          "ease": "out"
-        },
-        {
-          "t": 0.56,
-          "pos": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "aim": [
-            0.0,
-            0.0
-          ],
-          "rollDeg": 0.0
-        }
-      ]
-    },
-    {
-      "track": "R.hand.trigger",
       "mode": "set",
-      "ease": "snapOut",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Weapon path",
       "keys": [
-        [
-          0.0,
-          0.18
-        ],
-        [
-          0.05,
-          0.96
-        ],
-        [
-          0.2,
-          0.18
-        ],
-        [
-          0.56,
-          0.18
-        ]
+        {"t": 0, "pos": [53.15, -24.03, 0.3061], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [-0.001, 0.107, -0.994], "ease": "snapOut"},
+        {"t": 0.07, "pos": [56.68, -15.74, 0.2755], "aim": [-3.98, 4.84], "edgeDir": [-0.0852, -0.9933, 0.0784], "forearm": [0.059, -0.215, -0.975], "ease": "backOut"},
+        {"t": 0.28, "pos": [52.82, -25.14, 0.3088], "aim": [-2.85, -11.18], "edgeDir": [0.008, -0.981, -0.1937], "forearm": [-0.035, 0.224, -0.974], "ease": "out"},
+        {"t": 0.56, "pos": [53.15, -24.03, 0.3061], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [-0.001, 0.107, -0.994]}
       ]
     }
   ]

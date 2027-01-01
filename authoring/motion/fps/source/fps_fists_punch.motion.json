@@ -1,0 +1,50 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_fists_punch",
+  "name": "FPS_Fists_Punch",
+  "description": "Crisp bare-knuckle right cross punch driving forward from vertical guard with full knuckle rotation.",
+  "weapon": "right_fist",
+  "hold": {
+    "clip": "FPS_Fists_Idle",
+    "keys": "ends"
+  },
+  "fps": 30,
+  "duration": 0.48,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.16,
+    "recover": 0.28,
+    "end": 0.48
+  },
+  "events": [
+    {"time": 0.08, "name": "SwingStart"},
+    {"time": 0.16, "name": "Hit"}
+  ],
+  "cameraImpulses": [
+    {"time": 0.16, "pitchDeg": -0.8, "yawDeg": -1.4, "rollDeg": 1.4, "fovKickDeg": 1.1, "decaySec": 0.14}
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "flow",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [30.18, -23.1, 0.4373], "aim": [-50.15, 27.82], "edgeDir": [-0.6885, -0.1368, -0.7122], "forearm": [0.515, -0.502, -0.695]},
+        {"t": 0.08, "pos": [41.71, -29.85, 0.4247], "aim": [-48.53, 21.93], "edgeDir": [-0.7107, -0.4854, -0.5092], "forearm": [0.508, -0.446, -0.737]},
+        {"t": 0.133, "pos": [15.43, -26.54, 0.4451], "aim": [-60.76, 21.27], "edgeDir": [-0.5653, -0.6784, -0.4692], "forearm": [0.644, -0.453, -0.616]},
+        {"t": 0.16, "pos": [10.88, -13.58, 0.6186], "aim": [-29.81, 19.77], "edgeDir": [-0.8678, -0.351, -0.3518], "forearm": [0.236, -0.324, -0.916]},
+        {"t": 0.2, "pos": [24.78, -16.7, 0.5129], "aim": [-40.65, 26.42], "edgeDir": [-0.8076, -0.2291, -0.5434], "forearm": [0.388, -0.474, -0.79]},
+        {"t": 0.28, "pos": [31.11, -18.62, 0.5185], "aim": [-36.83, 23.94], "edgeDir": [-0.8267, -0.129, -0.5476], "forearm": [0.357, -0.435, -0.827]},
+        {"t": 0.333, "pos": [29.45, -22.54, 0.4411], "aim": [-49.89, 27.88], "edgeDir": [-0.6955, -0.1499, -0.7027], "forearm": [0.51, -0.503, -0.698]},
+        {"t": 0.48, "pos": [30.18, -23.1, 0.4373], "aim": [-50.15, 27.82], "edgeDir": [-0.6885, -0.1368, -0.7122], "forearm": [0.515, -0.502, -0.695]}
+      ]
+    }
+  ]
+}

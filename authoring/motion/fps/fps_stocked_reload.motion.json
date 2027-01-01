@@ -1,0 +1,45 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_stocked_reload",
+  "name": "FPS_Stocked_Reload",
+  "description": "The pistol reload for a revolver with its shoulder stock on, from the long guns' hold.",
+  "weapon": "dragoon_revolver",
+  "hold": {
+    "clip": "FPS_Rifle_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 1.8,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.9,
+    "recover": 1.45,
+    "end": 1.8
+  },
+  "events": [
+    {"time": 0.3, "name": "HalfCock"},
+    {"time": 0.9, "name": "RamOrCap"},
+    {"time": 1.5, "name": "Ready"}
+  ],
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [32.97, -37, 0.5097], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [0.042, 0.046, -0.998], "offForearm": [-0.095, 0.819, -0.566], "ease": "inOut"},
+        {"t": 0.34, "pos": [29.01, -35.22, 0.4526], "aim": [-15.34, 20.49], "edgeDir": [-0.5585, -0.8136, 0.1619], "forearm": [0.111, 0.033, -0.993], "offForearm": [-0.156, -0.292, -0.943], "ease": "inOut"},
+        {"t": 0.9, "pos": [28.66, -34.21, 0.4399], "aim": [-16.83, 24.58], "edgeDir": [-0.6385, -0.7515, 0.1659], "forearm": [0.124, 0.018, -0.992], "offForearm": [-0.137, -0.301, -0.944], "ease": "inOut"},
+        {"t": 1.38, "pos": [29.49, -36.36, 0.4711], "aim": [-12.14, 12.28], "edgeDir": [-0.4191, -0.9012, 0.1105], "forearm": [0.097, 0.048, -0.994], "offForearm": [-0.152, -0.265, -0.952], "ease": "backOut"},
+        {"t": 1.8, "pos": [32.97, -37, 0.5097], "aim": [-3.05, -9.98], "edgeDir": [-0.0019, -0.9848, -0.1736], "forearm": [0.043, 0.046, -0.998], "offForearm": [-0.095, 0.819, -0.566]}
+      ]
+    }
+  ]
+}

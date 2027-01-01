@@ -1,0 +1,64 @@
+{
+  "schema": "asset-studio.weapon-rig/1",
+  "id": "right_fist",
+  "recipe": "sword",
+  "side": "R",
+  "handAxes": "ue5",
+  "handBone": "hand_r",
+  "socket": {
+    "position": [
+      -0.086822,
+      -0.0105,
+      0.012005
+    ],
+    "quaternion": [
+      -0.507715,
+      0.513036,
+      0.54927,
+      0.421097
+    ]
+  },
+  "aim": {
+    "origin": [
+      0,
+      0,
+      0
+    ],
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "up": [
+      0,
+      0,
+      1
+    ],
+    "muzzle": [
+      0,
+      0.05,
+      0
+    ]
+  },
+  "parts": {
+    "primaryGrip": {
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "facing": [
+        0,
+        0,
+        -1
+      ],
+      "lengthM": 0.05,
+      "point": [
+        0,
+        0,
+        0
+      ],
+      "radiusM": 0.02
+    }
+  }
+}
