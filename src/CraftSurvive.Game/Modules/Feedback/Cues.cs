@@ -49,9 +49,14 @@ internal enum Cue
 /// <summary>
 /// One cue raised in an update: where it happened, in the session's local frame, or nowhere in
 /// particular; and, when the same event should always look the same, its identity (zero when it
-/// has none).
+/// has none), optional volume scale (e.g. surface-aware footfall loudness), and optional surface name.
 /// </summary>
-internal readonly record struct RaisedCue(Cue Cue, Vector3? At, ulong Identity = 0UL);
+internal readonly record struct RaisedCue(
+    Cue Cue,
+    Vector3? At,
+    ulong Identity = 0UL,
+    float VolumeScale = 1f,
+    string? Surface = null);
 
 /// <summary>
 /// The cues raised this update, for the feedback module to present. Gameplay owners raise a cue
@@ -69,7 +74,8 @@ internal sealed class Cues
 
     internal void Raise(Cue cue) => Add(new RaisedCue(cue, null));
 
-    internal void RaiseAt(Cue cue, Vector3 at, ulong identity = 0UL) => Add(new RaisedCue(cue, at, identity));
+    internal void RaiseAt(Cue cue, Vector3 at, ulong identity = 0UL, float volumeScale = 1f, string? surface = null) =>
+        Add(new RaisedCue(cue, at, identity, volumeScale, surface));
 
     /// <summary>Hands over this update's cues and starts the next update empty.</summary>
     internal RaisedCue[] Take()

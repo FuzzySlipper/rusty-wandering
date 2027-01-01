@@ -38,7 +38,7 @@ internal sealed class BurstEmitter
         }
 
         ulong identity = raised.Identity != 0UL ? raised.Identity : unchecked(++sequence * SequenceMix);
-        PresentationParticleDescriptor[] descriptors = Bursts.DescribeCue(raised.Cue, at, identity);
+        PresentationParticleDescriptor[] descriptors = Bursts.DescribeCue(raised.Cue, at, identity, raised.Surface);
         for (int index = 0; index < descriptors.Length; index++)
         {
             try

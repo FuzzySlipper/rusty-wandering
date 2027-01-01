@@ -6320,9 +6320,9 @@ Check.Section("Civilian MotionBank multi-part blending, PlantedLegs grounding, F
         // 5. Cycle through all civilian routine states (carrying, working, sheltering, conversing, greeting, flinching, fallen) with zero NaN/rig explosions.
         (string Label, ActiveTownPersonSnapshot Snap, CivilianMotionTestOverride? Override, string? ExpectedLayer)[] routineStates =
         [
-            ("carrying", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "carry", anchor, anchor), new(CivilianMotionState.Carrying), null),
+            ("carrying", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "carry", anchor, anchor), new(CivilianMotionState.Carrying), "carry"),
             ("working", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "work", "workpost", anchor, anchor), new(CivilianMotionState.Working), "work"),
-            ("sheltering", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "shelter", "rain-shelter", anchor, anchor), new(CivilianMotionState.Sheltering), null),
+            ("sheltering", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "shelter", "rain-shelter", anchor, anchor), new(CivilianMotionState.Sheltering), "shelter"),
             ("conversing", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "talk", "converse", anchor, anchor), new(CivilianMotionState.Conversing), "converse"),
             ("greeting", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "greet", anchor, anchor), new(CivilianMotionState.Greeting), "greet"),
             ("flinching", new(resident, TownPersonState.Anchored, pos, yaw, 0f, "work", "hit", anchor, anchor) { Flinch = 0.6f }, null, "flinch"),
@@ -6348,6 +6348,81 @@ Check.Section("Civilian MotionBank multi-part blending, PlantedLegs grounding, F
             StepFrame(new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "recovered", anchor, anchor), Dt);
         Check.That(fig.Footwork!.IsPlanted, "resident recovers from fallen back to grounded planted stance");
         AssertFinitePoses("recovered");
+
+        // 6. R13421-3: craft.people.anim walking on a settled stationary resident drives Walk weight, advancing phase, and moving legs until cleared.
+        for (int tick = 0; tick < 18; tick++)
+            StepFrame(new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "settled", anchor, anchor), Dt);
+        Check.That(fig.Footwork!.IsPlanted && fig.Footwork.Walks < 0.05f,
+            $"resident is settled before walking override (planted={fig.Footwork.IsPlanted}, walks={fig.Footwork.Walks:F3})");
+
+        presence.SetMotionTestOverride(resident.Id, new CivilianMotionTestOverride(State: CivilianMotionState.Walking));
+        Vector3 footEarly = Vector3.Zero;
+        Vector3 footLater = Vector3.Zero;
+        float walkPhaseEarly = 0f;
+        float walkPhaseLater = 0f;
+        uint footLeftIdx = 0;
+        Check.That(fig.Level.TryJoint("foot_l", out footLeftIdx), "fitted rig resolves foot_l joint index");
+
+        for (int tick = 0; tick < 12; tick++)
+        {
+            StepFrame(new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "settled", anchor, anchor), Dt);
+            if (tick == 2)
+            {
+                walkPhaseEarly = fig.ActiveWalkPhase;
+                host.Call(engine => footEarly = engine.Animation.ReadJointPose(fig.Instances[0]).Joints.Span[(int)footLeftIdx].Model.Translation);
+            }
+            else if (tick == 10)
+            {
+                walkPhaseLater = fig.ActiveWalkPhase;
+                host.Call(engine => footLater = engine.Animation.ReadJointPose(fig.Instances[0]).Joints.Span[(int)footLeftIdx].Model.Translation);
+            }
+        }
+        Check.That(presence.TryGetDebugState(resident.Id, out PersonPresenceDebugState walkOvDbg) && walkOvDbg.Clip == "Walk",
+            $"walking override on settled resident reports Clip=Walk (got {walkOvDbg.Clip})");
+        Check.That(fig.ActiveWalkWeight > 0.9f,
+            $"walking override on settled resident drives full Walk weight independently of live movement (got {fig.ActiveWalkWeight:F3})");
+        Check.That(MathF.Abs(walkPhaseLater - walkPhaseEarly) > 0.05f,
+            $"walking override advances walk phase across ticks ({walkPhaseEarly:F3} -> {walkPhaseLater:F3})");
+        Check.That(Vector3.Distance(footEarly, footLater) > 0.05f,
+            $"walking override moves evaluated foot_l pose on stationary resident (delta={Vector3.Distance(footEarly, footLater):F4}m)");
+
+        // Clear walking override: returns cleanly to Standing-Idle and planted stance.
+        presence.SetMotionTestOverride(resident.Id, null);
+        for (int tick = 0; tick < 4; tick++)
+            StepFrame(new(resident, TownPersonState.Anchored, pos, yaw, 0f, "default", "settled", anchor, anchor), Dt);
+        Check.That(presence.TryGetDebugState(resident.Id, out PersonPresenceDebugState clearedIdleDbg)
+            && clearedIdleDbg.Clip == "Standing-Idle" && fig.ActiveWalkWeight < 0.05f && fig.Footwork.IsPlanted,
+            $"clearing walking override returns stationary resident to Standing-Idle & planted stance (clip={clearedIdleDbg.Clip}, w={fig.ActiveWalkWeight:F3})");
+
+        // 7. R13421-3: craft.people.anim idle on an actively moving walker suppresses Walk until cleared.
+        for (int tick = 0; tick < 24; tick++)
+        {
+            pos += new Vector3(0f, 0f, (float)(1.3 * Dt));
+            StepFrame(new(resident, TownPersonState.Walking, pos, yaw, 1.3f, "walk", "commute", anchor, anchor), Dt);
+        }
+        Check.That(presence.TryGetDebugState(resident.Id, out PersonPresenceDebugState liveWalkDbg) && fig.ActiveWalkWeight > 0.5f && liveWalkDbg.Clip == "Walk",
+            $"walker is actively walking before idle override (clip={liveWalkDbg.Clip}, w={fig.ActiveWalkWeight:F3})");
+
+        presence.SetMotionTestOverride(resident.Id, new CivilianMotionTestOverride(State: CivilianMotionState.Idle));
+        for (int tick = 0; tick < 8; tick++)
+        {
+            pos += new Vector3(0f, 0f, (float)(1.3 * Dt));
+            StepFrame(new(resident, TownPersonState.Walking, pos, yaw, 1.3f, "walk", "commute", anchor, anchor), Dt);
+        }
+        Check.That(presence.TryGetDebugState(resident.Id, out PersonPresenceDebugState idleOvDbg)
+            && idleOvDbg.Clip == "Standing-Idle" && idleOvDbg.ActiveLayer is null && fig.ActiveWalkWeight == 0f,
+            $"idle override on moving walker suppresses Walk & upper layers (clip={idleOvDbg.Clip}, layer={idleOvDbg.ActiveLayer}, w={fig.ActiveWalkWeight:F3})");
+
+        // Clear idle override while still walking: resumes live Walk + carry layer immediately.
+        presence.SetMotionTestOverride(resident.Id, null);
+        for (int tick = 0; tick < 8; tick++)
+        {
+            pos += new Vector3(0f, 0f, (float)(1.3 * Dt));
+            StepFrame(new(resident, TownPersonState.Walking, pos, yaw, 1.3f, "walk", "commute", anchor, anchor), Dt);
+        }
+        Check.That(presence.TryGetDebugState(resident.Id, out PersonPresenceDebugState resumedWalkDbg)
+            && resumedWalkDbg.Clip == "Walk" && resumedWalkDbg.ActiveLayer == "carry" && fig.ActiveWalkWeight > 0.25f,
+            $"clearing idle override on moving prop holder resumes Walk+carry (clip={resumedWalkDbg.Clip}, layer={resumedWalkDbg.ActiveLayer}, w={fig.ActiveWalkWeight:F3})");
     }
     finally
     {
@@ -6361,6 +6436,368 @@ Check.Section("Civilian MotionBank multi-part blending, PlantedLegs grounding, F
                 presence.Dispose();
             });
         }
+    }
+});
+
+Check.Section("Fitted multipart blending, distinct carry/work/shelter/greet/converse poses, and PlantedLegs foot IK grounding fail if bypassed (#13421 R13421-1, R13421-4)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    FittedFrame maleFrame = frames.Single(f => f.Id == "m_med_nrw");
+    FittedLook maleLook = maleFrame.Resolve(42UL, "abel", "butcher", maleFrame.Outfits.First(o => o.Id == "butcher").Dyes[0].Id, "seed")
+        ?? throw new InvalidOperationException("Failed to resolve male fitted look.");
+
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    PersonRecord rightPropPerson = roster.People.First(p => PersonHeldProps.SelectSpec(p) is { Grip: HeldPropGripKind.RightTool or HeldPropGripKind.RightStaff });
+    PersonRecord leftPropPerson = roster.People.First(p => PersonHeldProps.SelectSpec(p) is { Grip: HeldPropGripKind.LeftUtility });
+    PersonRecord childPerson = roster.People.First(p => p.AgeBand == PersonAgeBand.Child);
+    FittedLook childLook = FittedFrame.ForResident(frames, childPerson)
+        ?? throw new InvalidOperationException("Failed to resolve child fitted look.");
+
+    TownAnchor anchor = new("pose-anchor", TownAnchorKind.WorkPost, (0d, 0d, 0d), 0f, 0, 0, "workpost", null, false);
+    const double Dt = 1d / 30d;
+    string[] armJointNames = ["upperarm_r", "lowerarm_r", "hand_r", "upperarm_l", "lowerarm_l", "hand_l"];
+    string[] legJointNames = ["thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r"];
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    FittedWardrobe? wardrobe = null;
+    FittedFigure? baseFig = null;
+    FittedFigure? converseFig = null;
+    FittedFigure? carryRightFig = null;
+    FittedFigure? carryLeftFig = null;
+    FittedFigure? noIkFig = null;
+    FittedFigure? childFig = null;
+    FittedFigure? routineFig = null;
+
+    static Dictionary<string, JointPose> SamplePart(IEngineContext eng, FittedFigure f, int partIdx)
+    {
+        AnimationJointPoseResult pose = eng.Animation.ReadJointPose(f.Instances[partIdx]);
+        ReadOnlySpan<AnimationJointInfo> info = f.Level.Parts[partIdx].Joints.Span;
+        ReadOnlySpan<JointPose> joints = pose.Joints.Span;
+        Dictionary<string, JointPose> map = new(info.Length, StringComparer.Ordinal);
+        for (int i = 0; i < info.Length && i < joints.Length; i++)
+            map[info[i].Id] = joints[i];
+        return map;
+    }
+
+    static float MaxModelDelta(Dictionary<string, JointPose> a, Dictionary<string, JointPose> b, string[] names)
+    {
+        float max = 0f;
+        foreach (string name in names)
+        {
+            if (a.TryGetValue(name, out JointPose pa) && b.TryGetValue(name, out JointPose pb))
+                max = MathF.Max(max, Vector3.Distance(pa.Model.Translation, pb.Model.Translation));
+        }
+        return max;
+    }
+
+    try
+    {
+        uint walkClipIdx = 0u;
+        uint idleClipIdx = 0u;
+        float restBallY = 0f;
+
+        host.Call(engine =>
+        {
+            wardrobe = new FittedWardrobe(engine);
+            baseFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 100UL, person: null);
+            converseFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 120UL, person: null);
+            carryRightFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 140UL, person: rightPropPerson);
+            carryLeftFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 160UL, person: leftPropPerson);
+            noIkFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 180UL, person: null);
+            childFig = wardrobe.Dress(childLook, portrait: false, ProductIds.FittedResidentBase + 200UL, person: childPerson);
+            routineFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 220UL, person: rightPropPerson);
+
+            walkClipIdx = baseFig.Level.TryGetClip("Walk", out MotionBankLoadedClip wc) ? wc.ClipIndex : 0u;
+            idleClipIdx = baseFig.Level.TryGetClip("Standing-Idle", out MotionBankLoadedClip ic) ? ic.ClipIndex : 0u;
+
+            JointPose[] restPoses = new JointPose[baseFig.Level.Joints.Length];
+            _ = engine.Animation.SampleModelJointPose(
+                AnimationModelPoseSampleRequest.OfClip(baseFig.Level.Mesh, "Standing-Idle", 0f, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), true),
+                restPoses);
+            uint ballLJoint = baseFig.Level.TryJoint("ball_l", out uint bl) ? bl : 0u;
+            uint ballRJoint = baseFig.Level.TryJoint("ball_r", out uint br) ? br : 0u;
+            restBallY = 0.5f * (restPoses[ballLJoint].Model.Translation.Y + restPoses[ballRJoint].Model.Translation.Y) * maleLook.Body.Scale;
+        });
+
+        // --- A. Walk baseFig, converseFig, carryRightFig, carryLeftFig, and noIkFig identically along +Z ---
+        Vector3 walkPos = Vector3.Zero;
+        float walkYaw = 0f;
+        Quaternion walkRot = Quaternion.Identity;
+        Vector3 scale = new(maleLook.Body.Scale);
+
+        FittedFigure[] allWalkFigs = [baseFig!, converseFig!, carryRightFig!, carryLeftFig!, noIkFig!];
+        float maxIkAnkleErr = 0f;
+        float maxNoIkAnkleErr = 0f;
+        float maxIkVsNoIkFootDiff = 0f;
+        float maxBallGroundYErr = 0f;
+        float maxFlatStanceSkate = 0f;
+        float maxRootAdvanceDuringFlatStance = 0f;
+        int stanceSamples = 0;
+        int flatStanceSamples = 0;
+        Vector3? prevFlatFootWorld = null;
+        Vector3? prevFlatRootWorld = null;
+        int prevFlatSide = -1;
+        Foot? pendingStanceFoot = null;
+        Vector3 pendingAnkleTargetWorld = Vector3.Zero;
+        Vector3 pendingRootWorld = Vector3.Zero;
+        int pendingStanceSide = -1;
+        TwoBoneIk[] probeIk = new TwoBoneIk[PlantedLegs.Chains];
+        JointOverride[] probeTurns = new JointOverride[PlantedLegs.Turns];
+
+        for (int step = 0; step < 54; step++)
+        {
+            walkPos += new Vector3(0f, 0f, (float)(1.3 * Dt));
+            Transform tf = new(walkPos, walkRot, scale);
+            ActiveTownPersonSnapshot plainWalk = new(rightPropPerson, TownPersonState.Walking, walkPos, walkYaw, 1.3f, "walk", "commute", anchor, anchor);
+            ActiveTownPersonSnapshot leftWalk = new(leftPropPerson, TownPersonState.Walking, walkPos, walkYaw, 1.3f, "walk", "commute", anchor, anchor);
+
+            host.Call(engine =>
+            {
+                // First evaluate the previous tick's submitted poses!
+                if (pendingStanceFoot is Foot prevFoot && pendingStanceSide >= 0)
+                {
+                    string footName = pendingStanceSide == 0 ? "foot_l" : "foot_r";
+                    string ballName = pendingStanceSide == 0 ? "ball_l" : "ball_r";
+                    Dictionary<string, JointPose> ikHead = SamplePart(engine, baseFig!, 0);
+                    Dictionary<string, JointPose> noIkHead = SamplePart(engine, noIkFig!, 0);
+
+                    Vector3 ikAnkleWorld = ikHead[footName].World.Translation;
+                    Vector3 noIkAnkleWorld = noIkHead[footName].World.Translation;
+                    Vector3 ikBallWorld = ikHead[ballName].World.Translation;
+
+                    float ikErr = Vector3.Distance(ikAnkleWorld, pendingAnkleTargetWorld);
+                    float noIkErr = Vector3.Distance(noIkAnkleWorld, pendingAnkleTargetWorld);
+
+                    maxIkAnkleErr = MathF.Max(maxIkAnkleErr, ikErr);
+                    maxNoIkAnkleErr = MathF.Max(maxNoIkAnkleErr, noIkErr);
+                    maxIkVsNoIkFootDiff = MathF.Max(maxIkVsNoIkFootDiff, Vector3.Distance(ikAnkleWorld, noIkAnkleWorld));
+                    stanceSamples++;
+
+                    if (MathF.Abs(prevFoot.Roll) <= 0.02f)
+                    {
+                        flatStanceSamples++;
+                        maxBallGroundYErr = MathF.Max(maxBallGroundYErr, MathF.Abs(ikBallWorld.Y - (prevFoot.Sole.At.Y + restBallY)));
+                        if (prevFlatSide == pendingStanceSide && prevFlatFootWorld is Vector3 prevF && prevFlatRootWorld is Vector3 prevR)
+                        {
+                            float skate = Vector2.Distance(new(ikAnkleWorld.X, ikAnkleWorld.Z), new(prevF.X, prevF.Z));
+                            float rootAdv = Vector2.Distance(new(pendingRootWorld.X, pendingRootWorld.Z), new(prevR.X, prevR.Z));
+                            maxFlatStanceSkate = MathF.Max(maxFlatStanceSkate, skate);
+                            maxRootAdvanceDuringFlatStance = MathF.Max(maxRootAdvanceDuringFlatStance, rootAdv);
+                        }
+                        prevFlatSide = pendingStanceSide;
+                        prevFlatFootWorld = ikAnkleWorld;
+                        prevFlatRootWorld = pendingRootWorld;
+                    }
+                    else if (prevFlatSide == pendingStanceSide)
+                    {
+                        prevFlatSide = -1;
+                        prevFlatFootWorld = null;
+                        prevFlatRootWorld = null;
+                    }
+                }
+
+                for (int f = 0; f < allWalkFigs.Length; f++)
+                    allWalkFigs[f].UpdateGroundPlacement(tf, walkYaw, (float)Dt, fallen: false, strideSpeed: 1.3f);
+
+                List<AppearanceFact> facts = [];
+                for (int f = 0; f < allWalkFigs.Length; f++)
+                    facts.AddRange(allWalkFigs[f].Facts(tf));
+                engine.Graphics.PublishSnapshot(facts.ToArray());
+
+                baseFig!.Animate(Dt, walking: true, talking: false, fallen: null, flinch: 0f, snapshot: plainWalk);
+                converseFig!.Animate(Dt, walking: true, talking: true, fallen: null, flinch: 0f, snapshot: plainWalk);
+                carryRightFig!.Animate(Dt, walking: true, talking: false, fallen: null, flinch: 0f, snapshot: plainWalk);
+                carryLeftFig!.Animate(Dt, walking: true, talking: false, fallen: null, flinch: 0f, snapshot: leftWalk);
+
+                // Drive noIkFig with identical SetLayers & placement, but ZERO TwoBoneIk chains and ZERO JointOverrides!
+                noIkFig!.Animate(Dt, walking: true, talking: false, fallen: null, flinch: 0f, snapshot: plainWalk);
+                AnimationClipLayer[] rawLayers =
+                [
+                    new AnimationClipLayer(idleClipIdx, 0f, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U),
+                    new AnimationClipLayer(walkClipIdx, noIkFig.ActiveWalkPhase, Normalized: true, Weight: noIkFig.ActiveWalkWeight, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U),
+                ];
+                noIkFig.Level.SetLayers(engine.Animation, noIkFig.Instances, rawLayers, ReadOnlyMemory<AnimationJointWeight>.Empty, wardrobe!.Scratch);
+                noIkFig.Level.SetPose(engine.Animation, noIkFig.Instances, ReadOnlyMemory<TwoBoneIk>.Empty, ReadOnlyMemory<JointOverride>.Empty, noIkFig.Twists.ToArray(), wardrobe.Scratch);
+
+                pendingStanceFoot = null;
+                pendingStanceSide = -1;
+                if (step >= 20)
+                {
+                    Steps st = baseFig.Footwork!.Steps;
+                    Transform placed = baseFig.GroundedPlacement;
+                    OfFeet<Vector3> hips = HipsInClip.Mix(
+                        baseFig.MotionProfile!.StandHips.At(0f),
+                        baseFig.MotionProfile.WalkHips.At(st.Phase),
+                        st.Walks);
+                    _ = baseFig.MotionProfile.Legs.Pose(st, placed, hips, weight: 1f, probeIk, probeTurns, out int probeCount);
+
+                    for (int side = 0; side < 2 && side < probeCount; side++)
+                    {
+                        Foot foot = st.Of(side);
+                        if (foot.Down && foot.Lift <= 0.005f)
+                        {
+                            TwoBoneIk chain = probeIk[side];
+                            Vector3 targetWorld = chain.Space == PoseSpace.World
+                                ? chain.Target
+                                : placed.Translation + Vector3.Transform(chain.Target * placed.Scale, placed.Rotation);
+                            pendingStanceFoot = foot;
+                            pendingStanceSide = side;
+                            pendingAnkleTargetWorld = targetWorld;
+                            pendingRootWorld = placed.Translation;
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+
+        // Verify R13421-4 PlantedLegs foot IK grounding through stance (fails if IK chains are omitted!).
+        Check.That(stanceSamples >= 10 && flatStanceSamples >= 4,
+            $"captured planted-foot stance samples (total={stanceSamples}, flat={flatStanceSamples})");
+        Check.That(maxIkAnkleErr < 0.025f,
+            $"PlantedLegs IK pins planted ankle tightly to its exact IK ground target (max err={maxIkAnkleErr:F4}m)");
+        Check.That(maxBallGroundYErr < 0.03f,
+            $"PlantedLegs IK keeps planted ball on ground plane through stance (max Y err={maxBallGroundYErr:F4}m)");
+        Check.That(maxFlatStanceSkate < 0.015f && maxRootAdvanceDuringFlatStance > 0.03f,
+            $"PlantedLegs IK pins planted foot in XZ during flat stance (skate={maxFlatStanceSkate:F4}m vs rootAdvance={maxRootAdvanceDuringFlatStance:F4}m)");
+        Check.That(maxNoIkAnkleErr > maxIkAnkleErr + 0.04f && maxIkVsNoIkFootDiff > 0.04f,
+            $"zero-IK control deviates significantly from ground target vs PlantedLegs (ikErr={maxIkAnkleErr:F4}m, noIkErr={maxNoIkAnkleErr:F4}m, diff={maxIkVsNoIkFootDiff:F4}m)");
+
+        // Verify R13421-4 Multipart SetLayers upper-body blending vs matched base-only Walk across parts (fails if SetLayers upper layer is omitted!).
+        Dictionary<string, JointPose> baseP0 = [], baseP1 = [], convP0 = [], convP1 = [];
+        Dictionary<string, JointPose> carryRP0 = [], carryRP1 = [], carryLP0 = [], carryLP1 = [];
+        host.Call(engine =>
+        {
+            baseP0 = SamplePart(engine, baseFig!, 0);
+            baseP1 = SamplePart(engine, baseFig!, 1);
+            convP0 = SamplePart(engine, converseFig!, 0);
+            convP1 = SamplePart(engine, converseFig!, 1);
+            carryRP0 = SamplePart(engine, carryRightFig!, 0);
+            carryRP1 = SamplePart(engine, carryRightFig!, 1);
+            carryLP0 = SamplePart(engine, carryLeftFig!, 0);
+            carryLP1 = SamplePart(engine, carryLeftFig!, 1);
+        });
+
+        float convArmDeltaP0 = MaxModelDelta(baseP0, convP0, armJointNames);
+        float convArmDeltaP1 = MaxModelDelta(baseP1, convP1, armJointNames);
+        float convLegDeltaP0 = MaxModelDelta(baseP0, convP0, legJointNames);
+        float convPartSync = Vector3.Distance(convP0["hand_r"].Model.Translation, convP1["hand_r"].Model.Translation);
+
+        Check.That(convArmDeltaP0 > 0.03f && convArmDeltaP1 > 0.03f,
+            $"SetLayers upper-body converse blend moves arms across BOTH part[0] ({convArmDeltaP0:F4}m) and part[1] ({convArmDeltaP1:F4}m) vs base-only Walk");
+        Check.That(convLegDeltaP0 < 0.005f,
+            $"SetLayers upper-body converse blend leaves lower-body Walk locomotion intact (legDelta={convLegDeltaP0:F4}m)");
+        Check.That(convPartSync < 0.005f,
+            $"multipart converse arm pose stays locked in sync across head and outfit parts (diff={convPartSync:F5}m)");
+
+        // Verify R13421-1 Carry layered over locomotion for BOTH right-handed and left-handed prop holders across parts!
+        Check.Equal("Walk", carryRightFig!.Motion.Clip, "walking right-prop carrier plays Walk locomotion");
+        Check.Equal("carry", carryRightFig.Motion.ActiveLayer, "walking right-prop carrier activates carry layer");
+        Check.Equal("Walk", carryLeftFig!.Motion.Clip, "walking left-prop carrier plays Walk locomotion");
+        Check.Equal("carry", carryLeftFig.Motion.ActiveLayer, "walking left-prop carrier activates carry layer");
+
+        float carryRHandP0 = Vector3.Distance(baseP0["hand_r"].Model.Translation, carryRP0["hand_r"].Model.Translation);
+        float carryRHandP1 = Vector3.Distance(baseP1["hand_r"].Model.Translation, carryRP1["hand_r"].Model.Translation);
+        float carryRLegDelta = MaxModelDelta(baseP0, carryRP0, legJointNames);
+        float carryRPartSync = Vector3.Distance(carryRP0["hand_r"].Model.Translation, carryRP1["hand_r"].Model.Translation);
+        Check.That(carryRHandP0 > 0.08f && carryRHandP1 > 0.08f,
+            $"walking right-prop carry moves hand_r across BOTH part[0] ({carryRHandP0:F4}m) and part[1] ({carryRHandP1:F4}m) vs plain Walk");
+        Check.That(carryRLegDelta < 0.005f && carryRPartSync < 0.005f,
+            $"walking right-prop carry preserves legs ({carryRLegDelta:F4}m) and part sync ({carryRPartSync:F5}m)");
+
+        float carryLHandP0 = Vector3.Distance(baseP0["hand_l"].Model.Translation, carryLP0["hand_l"].Model.Translation);
+        float carryLHandP1 = Vector3.Distance(baseP1["hand_l"].Model.Translation, carryLP1["hand_l"].Model.Translation);
+        Check.That(carryLHandP0 > 0.08f && carryLHandP1 > 0.08f,
+            $"walking left-prop carry moves hand_l across BOTH part[0] ({carryLHandP0:F4}m) and part[1] ({carryLHandP1:F4}m) vs plain Walk");
+
+        // --- B. Pairwise distinctness of stationary routine states (idle, carry, work, converse, greet, shelter) + work motion progression ---
+        Dictionary<string, (Dictionary<string, JointPose> P0, Dictionary<string, JointPose> P1)> EvalState(
+            FittedFigure fig,
+            CivilianMotionState st,
+            int ticks = 8)
+        {
+            Transform idleTf = new(Vector3.Zero, Quaternion.Identity, new Vector3(fig.Look.Body.Scale));
+            ActiveTownPersonSnapshot snap = new(rightPropPerson, TownPersonState.Anchored, Vector3.Zero, 0f, 0f, "default", "routine", anchor, anchor);
+            CivilianMotionTestOverride ov = new(State: st);
+            Dictionary<string, (Dictionary<string, JointPose> P0, Dictionary<string, JointPose> P1)> snaps = [];
+            for (int t = 0; t < ticks; t++)
+            {
+                host.Call(engine =>
+                {
+                    fig.UpdateGroundPlacement(idleTf, 0f, (float)Dt, fallen: false, strideSpeed: 0f);
+                    engine.Graphics.PublishSnapshot(fig.Facts(idleTf));
+                    fig.Animate(Dt, walking: false, talking: false, fallen: null, flinch: 0f, snapshot: snap, testOverride: ov);
+                });
+                if (t == 2)
+                {
+                    host.Call(engine => snaps["early"] = (SamplePart(engine, fig, 0), SamplePart(engine, fig, 1)));
+                }
+                if (t == ticks - 1)
+                {
+                    host.Call(engine => snaps["late"] = (SamplePart(engine, fig, 0), SamplePart(engine, fig, 1)));
+                }
+            }
+            return snaps;
+        }
+
+        var idlePose = EvalState(routineFig!, CivilianMotionState.Idle)["late"];
+        var carryPose = EvalState(routineFig!, CivilianMotionState.Carrying)["late"];
+        var workRun = EvalState(routineFig!, CivilianMotionState.Working, ticks: 12);
+        var workPose = workRun["late"];
+        var conversePose = EvalState(routineFig!, CivilianMotionState.Conversing)["late"];
+        var greetPose = EvalState(routineFig!, CivilianMotionState.Greeting)["late"];
+        var shelterPose = EvalState(routineFig!, CivilianMotionState.Sheltering)["late"];
+
+        void AssertDistinct(
+            string labelA,
+            (Dictionary<string, JointPose> P0, Dictionary<string, JointPose> P1) a,
+            string labelB,
+            (Dictionary<string, JointPose> P0, Dictionary<string, JointPose> P1) b,
+            float minDelta = 0.05f)
+        {
+            float d0 = MaxModelDelta(a.P0, b.P0, armJointNames);
+            float d1 = MaxModelDelta(a.P1, b.P1, armJointNames);
+            Check.That(d0 > minDelta && d1 > minDelta,
+                $"{labelA} vs {labelB} produce distinct arm poses across part[0] ({d0:F4}m) and part[1] ({d1:F4}m)");
+        }
+
+        AssertDistinct("carry", carryPose, "idle", idlePose, 0.08f);
+        AssertDistinct("work", workPose, "idle", idlePose, 0.08f);
+        AssertDistinct("work", workPose, "converse", conversePose, 0.05f);
+        AssertDistinct("work", workPose, "carry", carryPose, 0.05f);
+        AssertDistinct("carry", carryPose, "converse", conversePose, 0.05f);
+        AssertDistinct("greet", greetPose, "converse", conversePose, 0.08f);
+        AssertDistinct("shelter", shelterPose, "idle", idlePose, 0.05f);
+        AssertDistinct("shelter", shelterPose, "carry", carryPose, 0.05f);
+        AssertDistinct("shelter", shelterPose, "work", workPose, 0.05f);
+
+        float workMotionProgress = MaxModelDelta(workRun["early"].P0, workRun["late"].P0, armJointNames);
+        Check.That(workMotionProgress > 0.04f,
+            $"work pose advances rhythmic arm motion across ticks (delta={workMotionProgress:F4}m)");
+
+        // Verify child frame shoulder-relative IK scaling across routine states with zero NaN/overextension.
+        var childIdle = EvalState(childFig!, CivilianMotionState.Idle)["late"];
+        var childWork = EvalState(childFig!, CivilianMotionState.Working)["late"];
+        var childShelter = EvalState(childFig!, CivilianMotionState.Sheltering)["late"];
+        AssertDistinct("child-work", childWork, "child-idle", childIdle, 0.05f);
+        AssertDistinct("child-shelter", childShelter, "child-idle", childIdle, 0.04f);
+    }
+    finally
+    {
+        host.Call(engine =>
+        {
+            engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+            routineFig?.Dispose();
+            childFig?.Dispose();
+            noIkFig?.Dispose();
+            carryLeftFig?.Dispose();
+            carryRightFig?.Dispose();
+            converseFig?.Dispose();
+            baseFig?.Dispose();
+            wardrobe?.Dispose();
+        });
     }
 });
 

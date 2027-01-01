@@ -72,7 +72,7 @@ public sealed partial class CraftSurviveProduct
         if (lastCivilianFootfallCueAt >= 0d && Math.Abs(now - lastCivilianFootfallCueAt) < CivilianFootstepCueMinIntervalSeconds)
             return;
         lastCivilianFootfallCueAt = now;
-        cues.RaiseAt(Cue.Footstep, footfall.At, personId.Value);
+        cues.RaiseAt(Cue.Footstep, footfall.At, personId.Value, volumeScale: footfall.Loudness, surface: footfall.Surface.Name);
     }
 
     private string AnimateResident(string action, string target)

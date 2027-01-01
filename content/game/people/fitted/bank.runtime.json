@@ -1317,6 +1317,12 @@
       "mode": "loop",
       "loopClip": "LookAndTalk",
       "blendSec": 0.22,
+      "handIntents": [
+        {
+          "side": "R",
+          "mode": "greet"
+        }
+      ],
       "tags": [
         "upper-body",
         "social"
@@ -1325,8 +1331,18 @@
     "work": {
       "description": "Civilian bench/counter/yard work motion.",
       "mode": "loop",
-      "loopClip": "LookAndTalk",
+      "loopClip": "Standing-Idle",
       "blendSec": 0.24,
+      "handIntents": [
+        {
+          "side": "R",
+          "mode": "work"
+        },
+        {
+          "side": "L",
+          "mode": "steady"
+        }
+      ],
       "tags": [
         "upper-body",
         "work"
@@ -1344,6 +1360,7 @@
         }
       ],
       "tags": [
+        "upper-body",
         "carry"
       ]
     },
@@ -1352,7 +1369,18 @@
       "mode": "loop",
       "loopClip": "Standing-Idle",
       "blendSec": 0.26,
+      "handIntents": [
+        {
+          "side": "R",
+          "mode": "shelter"
+        },
+        {
+          "side": "L",
+          "mode": "shelter"
+        }
+      ],
       "tags": [
+        "upper-body",
         "shelter"
       ]
     },

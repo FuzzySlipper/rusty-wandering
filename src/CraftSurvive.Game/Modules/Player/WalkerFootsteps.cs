@@ -1,6 +1,8 @@
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
+using CraftSurvive.Game.Modules.Feedback;
 using RustyWorlds.Footwork;
+using RustyWorlds.Moving;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Player;
@@ -116,5 +118,137 @@ internal sealed class WalkerFootsteps
         TotalFootfalls++;
         LastFootfall = fall;
         return fall;
+    }
+}
+
+/// <summary>
+/// Live player footstep &amp; body-sound feedback path pairing <see cref="PlayerFootfalls"/> (jump/land/splash/grip)
+/// with <see cref="WalkerFootsteps"/> (<see cref="Footsteps"/> surface-aware cadence, loudness, and carry distance)
+/// under strict <see cref="OnFoot"/> deliberate-movement gating with zero duplicate cues and zero per-step allocations (#13421).
+/// </summary>
+internal sealed class PlayerFootstepFeedback
+{
+    private const float DeliberateTravelEpsilon = 1e-5f;
+    private const float ReanchorDistanceSq = 0.01f;
+
+    private static readonly (BodySound Sound, Cue Cue)[] NonFootstepBodyCues =
+    [
+        (BodySound.Jump, Cue.Jump),
+        (BodySound.Splash, Cue.Splash),
+        (BodySound.Grip, Cue.Grip),
+    ];
+
+    private readonly PlayerFootfalls bodySounds = new();
+    private readonly WalkerFootsteps walker;
+    private readonly Footfall[] scratch = new Footfall[4];
+
+    internal PlayerFootstepFeedback(
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
+        Stride? walkStride = null,
+        StepsTuning? stepsTuning = null,
+        Stride? runStride = null,
+        FootstepTuning? footstepTuning = null)
+    {
+        walker = new WalkerFootsteps(surfaceAt, walkStride, stepsTuning, runStride, footstepTuning);
+    }
+
+    internal WalkerFootsteps Walker => walker;
+    internal Footfall? LastFootfall => walker.LastFootfall;
+    internal int TotalFootfalls => walker.TotalFootfalls;
+
+    /// <summary>Resets stride &amp; anchors foot tracking cleanly at <paramref name="localFeet"/> (spawn, teleport, restart).</summary>
+    internal void Appear(Vector3 localFeet, float facingYawRadians)
+    {
+        bodySounds.Reset();
+        walker.Appear(localFeet, facingYawRadians);
+    }
+
+    /// <summary>Shifts foot tracking across a world-origin rebase without emitting phantom footfalls.</summary>
+    internal void MoveOrigin(Vector3 delta) => walker.MoveOrigin(delta);
+
+    /// <summary>
+    /// Evaluates one fixed controller step through <see cref="WalkerFootsteps"/> (<see cref="Footsteps"/>) and
+    /// <see cref="PlayerFootfalls"/>, raising at most one surface-classified <see cref="Cue.Footstep"/> or
+    /// <see cref="Cue.Land"/>/<see cref="Cue.HardLanding"/> onto <paramref name="cues"/> while preserving
+    /// <see cref="OnFoot"/> deliberate-movement gating (zero footfalls when blocked, shoved, knocked back, or carried).
+    /// </summary>
+    internal BodySound HearStep(
+        in BodyStep bodyStep,
+        in MoveStep moveStep,
+        float facingYawRadians,
+        float deltaSeconds,
+        bool aboard,
+        bool crouched,
+        float encumbrance,
+        Cues cues,
+        out Footfall? emittedFootfall)
+    {
+        emittedFootfall = null;
+
+        // PlayerFootfalls handles jump, landing, splash, and climb grip; DeliberateSteps: 0 prevents duplicate Cue.Footstep.
+        BodySound heard = bodySounds.Hear(bodyStep with { DeliberateSteps = 0 });
+        Vector3 feet = moveStep.Feet;
+        float dt = float.IsFinite(deltaSeconds) && deltaSeconds > 0f ? deltaSeconds : 0f;
+        float clampedEncumbrance = float.IsFinite(encumbrance) ? Math.Clamp(encumbrance, 0f, 1f) : 0f;
+        bool landed = heard.HasFlag(BodySound.Land) || heard.HasFlag(BodySound.HardLanding);
+
+        if (landed)
+        {
+            FootstepPosture landPosture = new()
+            {
+                Crouched = crouched,
+                Encumbrance = clampedEncumbrance,
+                MoveSpeed = dt > 0f ? moveStep.Travelled / dt : 0f,
+            };
+            Footfall landFall = walker.Land(feet, bodyStep.FallSpeedBefore, landPosture);
+            walker.Appear(feet, facingYawRadians);
+            emittedFootfall = landFall;
+            Cue landCue = heard.HasFlag(BodySound.HardLanding) ? Cue.HardLanding : Cue.Land;
+            cues.RaiseAt(landCue, landFall.At, volumeScale: landFall.Loudness, surface: landFall.Surface.Name);
+        }
+        else
+        {
+            bool groundedWalk = bodyStep.Grounded
+                && bodyStep.GroundedBefore
+                && bodyStep.Immersion < PlayerFootfalls.SplashImmersion
+                && !aboard
+                && !bodyStep.Held
+                && !moveStep.SteppedAside;
+
+            if (groundedWalk && moveStep.Travelled > DeliberateTravelEpsilon && dt > 0f)
+            {
+                FootstepPosture walkPosture = new()
+                {
+                    Crouched = crouched,
+                    Encumbrance = clampedEncumbrance,
+                    MoveSpeed = moveStep.Travelled / dt,
+                };
+                int written = walker.Step(feet, facingYawRadians, dt, walkPosture, scratch);
+                if (written > 0)
+                {
+                    Footfall stepFall = scratch[written - 1];
+                    emittedFootfall = stepFall;
+                    heard |= BodySound.Footstep;
+                    cues.RaiseAt(Cue.Footstep, stepFall.At, volumeScale: stepFall.Loudness, surface: stepFall.Surface.Name);
+                }
+            }
+            else if (!groundedWalk
+                || moveStep.Shoved > DeliberateTravelEpsilon
+                || moveStep.Carried > DeliberateTravelEpsilon
+                || Vector3.DistanceSquared(feet, walker.Steps.Feet) > ReanchorDistanceSq)
+            {
+                // Re-anchor cleanly on airborne/swim/climb/shove/knockback/platform-carry so non-deliberate displacement never earns footsteps.
+                walker.Appear(feet, facingYawRadians);
+            }
+        }
+
+        for (int i = 0; i < NonFootstepBodyCues.Length; i++)
+        {
+            (BodySound sound, Cue cue) = NonFootstepBodyCues[i];
+            if (heard.HasFlag(sound))
+                cues.RaiseAt(cue, feet);
+        }
+
+        return heard;
     }
 }

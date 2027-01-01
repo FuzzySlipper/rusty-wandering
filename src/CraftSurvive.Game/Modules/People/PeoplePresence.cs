@@ -649,6 +649,18 @@ internal sealed class PeoplePresence : IDisposable
             {
                 desiredClip = testOverride.ActivityOrClip;
             }
+            else if (testOverride?.State is CivilianMotionState forcedState)
+            {
+                desiredClip = forcedState switch
+                {
+                    CivilianMotionState.Walking => ClipWalk,
+                    CivilianMotionState.Working => ClipWork,
+                    CivilianMotionState.Sheltering => ClipCrossedArms,
+                    CivilianMotionState.Fallen => ClipFall,
+                    _ => ClipIdle,
+                };
+                desiredSpeed = 1f;
+            }
             float quantizedSpeed = MathF.Round(desiredSpeed / SpeedQuantizeStep) * SpeedQuantizeStep;
             bool changed = !entry.Playing
                 || !string.Equals(entry.PlayingClip, desiredClip, StringComparison.Ordinal)
@@ -678,7 +690,7 @@ internal sealed class PeoplePresence : IDisposable
             UpdateLayers(entry, walking, distSq <= lookMaxDistSq, testOverride);
 
             // Tier 3: Grounded PlantedLegs IK + distance-gated head/neck look-at + RigTwist via SetPose.
-            UpdatePoseAndLookAt(entry, distSq, lookMaxDist, (float)dt);
+            UpdatePoseAndLookAt(entry, distSq, lookMaxDist, (float)dt, testOverride);
         }
     }
 
@@ -1050,13 +1062,15 @@ internal sealed class PeoplePresence : IDisposable
         }
     }
 
-    private void UpdatePoseAndLookAt(ResidentBody entry, float distSq, float maxDist, float dt)
+    private void UpdatePoseAndLookAt(ResidentBody entry, float distSq, float maxDist, float dt, CivilianMotionTestOverride? testOverride = null)
     {
         if (entry.Instance is null) return;
 
         int ikCount = 0;
         int overrideCount = 0;
-        if (entry.Legs is not null && entry.Footwork is { Initialized: true })
+        bool bypassStationaryLegIk = testOverride?.State == CivilianMotionState.Walking
+            && (entry.Footwork is null || entry.Footwork.Walks < 0.05f);
+        if (!bypassStationaryLegIk && entry.Legs is not null && entry.Footwork is { Initialized: true })
         {
             overrideCount = entry.Legs.Pose(
                 entry.Footwork.Steps,

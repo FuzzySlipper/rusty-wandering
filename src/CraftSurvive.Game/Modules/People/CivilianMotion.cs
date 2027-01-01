@@ -96,10 +96,27 @@ internal static class CivilianMotionPolicy
             _ => "stand",
         };
 
+    /// <summary>Maps a <see cref="CivilianMotionState"/> without snapshot context to its semantic <c>MotionBank</c> activity identifier.</summary>
+    internal static string ResolveActivityId(CivilianMotionState state) =>
+        state switch
+        {
+            CivilianMotionState.Fallen => "fall",
+            CivilianMotionState.Flinching => "flinch",
+            CivilianMotionState.Walking => "walk",
+            CivilianMotionState.Carrying => "carry",
+            CivilianMotionState.Working => "work",
+            CivilianMotionState.Sheltering => "shelter",
+            CivilianMotionState.Conversing => "converse",
+            CivilianMotionState.Greeting => "greet",
+            _ => "stand",
+        };
+
     /// <summary>Returns the semantic <c>MotionBank</c> upper-body layer activity for a state, or null when full-body base suffices.</summary>
     internal static string? ResolveUpperLayerActivity(CivilianMotionState state) => state switch
     {
+        CivilianMotionState.Carrying => "carry",
         CivilianMotionState.Working => "work",
+        CivilianMotionState.Sheltering => "shelter",
         CivilianMotionState.Conversing => "converse",
         CivilianMotionState.Greeting => "greet",
         _ => null,

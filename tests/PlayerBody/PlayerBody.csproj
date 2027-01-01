@@ -20,6 +20,7 @@
     <Compile Include="$(ProductModules)Player/PlayerMovement.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/PlayerFootfalls.cs" LinkBase="Product/Player" />
     <Compile Include="$(ProductModules)Player/WalkerFootsteps.cs" LinkBase="Product/Player" />
+    <Compile Include="$(ProductModules)Feedback/Cues.cs" LinkBase="Product/Feedback" />
     <Compile Include="$(ProductModules)Creatures/WaterAvoidance.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Creatures/CreatureBody.cs" LinkBase="Product/Creatures" />
     <Compile Include="$(ProductModules)Player/PlayerSwimming.cs" LinkBase="Product/Player" />

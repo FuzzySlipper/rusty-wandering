@@ -2,6 +2,7 @@ using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.Dungeons;
+using CraftSurvive.Game.Modules.Feedback;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Survival;
@@ -2116,6 +2117,239 @@ Check.Section("WalkerFootsteps adopts Footwork.Steps + Footsteps with surface-aw
     long wAllocAfter = GC.GetAllocatedBytesForCurrentThread();
     Check.Equal(0L, wAllocAfter - wAllocBefore,
         $"steady-state WalkerFootsteps.Step allocates 0 bytes (allocated {wAllocAfter - wAllocBefore})");
+});
+
+Check.Section("Live player footstep feedback path (PlayerFootstepFeedback -> Footwork.Footsteps + Cues) tracks paving-to-snow surface transitions, deliberate movement gating, and zero duplicate cues (#13421)", () =>
+{
+    host.Call(engine =>
+    {
+        using SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(
+            TerrainConstants.VoxelSize, TerrainConstants.VoxelChunkSize, VoxelSurfaceMode.GreedyCubes));
+        List<Vector3> walkVerts = [];
+        List<Triangle> walkTris = [];
+        static void WalkBox(List<Vector3> v, List<Triangle> t, Vector3 min, Vector3 max)
+        {
+            uint b = (uint)v.Count;
+            v.AddRange([
+                new(min.X, min.Y, min.Z), new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
+                new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), new(max.X, max.Y, max.Z), new(min.X, max.Y, max.Z),
+            ]);
+            int[][] faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
+            foreach (int[] f in faces) t.Add(new(b + (uint)f[0], b + (uint)f[1], b + (uint)f[2]));
+        }
+        // Flat walkway from z = +8 to z = -8 with a solid wall at z = -6.0: z > 0 is paving, z <= 0 is snow.
+        WalkBox(walkVerts, walkTris, new(-6f, -1f, -8f), new(6f, 0f, 8f));
+        WalkBox(walkVerts, walkTris, new(-6f, 0f, -6.5f), new(6f, 4f, -6f));
+        engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(
+            session,
+            new[] { new StaticMeshAsset(201UL, 0u, (uint)walkVerts.Count, 0u, (uint)walkTris.Count) },
+            walkVerts.ToArray(), walkTris.ToArray(),
+            new[] { new StaticMeshInstance(201UL, 201UL, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)) }));
+        CharacterObstacle[] obstacles = [];
+
+        CharacterControllerConfig body = PlayerBody.Configure(engine.Spatial.DefaultCharacterControllerConfig());
+        float height = PlayerConstants.StandingHeight;
+        const float Dt = (float)PlayerConstants.ControllerStepSeconds;
+        ulong seq = 0;
+
+        OnFoot onFoot = PlayerMovement.Create(() => true);
+        Cues cues = new();
+        PlayerFootstepFeedback feedback = new((at, _) =>
+        {
+            BlockId block = at.Z > 0f ? BlockId.Paving : BlockId.Snow;
+            return WalkerFootsteps.ClassifySurface(block, FootingKind.Normal);
+        });
+
+        Vector3 startFeet = new(0f, 0f, 4.5f);
+        Vector3 pos = PlayerRecovery.ToCapsuleCentre(startFeet, height, body.Shape.ContactSkin);
+        CharacterMotion mot = PlayerBody.AtRest(pos);
+        onFoot.Place(CharacterStance.Standing);
+        feedback.Appear(startFeet, 0f);
+
+        (CharacterStepReceipt Receipt, MoveStep Move, BodySound Heard, Footfall? Footfall, RaisedCue[] Raised) StepPlayer(
+            Vector2 intent,
+            Vector3 shove = default,
+            Vector3 impulse = default,
+            bool aside = false,
+            bool aboard = false,
+            CharacterSupport support = default,
+            CharacterObstacle[]? customObstacles = null,
+            CharacterControllerConfig? customCfg = null)
+        {
+            CharacterMotion before = mot;
+            CharacterControllerConfig cfg = customCfg ?? body;
+            MovePlan plan = onFoot.Prepare(cfg, before, intent, SurfaceGrip.Normal, Dt, shove, impulse, aside);
+            CharacterStepReceipt receipt = engine.Spatial.ProposeCharacterStep(new CharacterStepRequest(
+                session, pos, before, support, customObstacles ?? obstacles,
+                ReadOnlyMemory<CharacterMeshInstance>.Empty, plan.Config,
+                new CharacterControllerCommand(plan.Wish, 0f, false, false, plan.CrouchRequested, plan.ExternalVelocity, plan.ExternalImpulse, Dt, ++seq)));
+            MoveStep move = onFoot.Settle(plan, before, receipt, Dt);
+            BodyStep bodyStep = new(
+                before.Grounded,
+                receipt.Motion.Grounded,
+                -before.ControlledVelocity.Y,
+                receipt.Motion.ControlledVelocity.Y,
+                move.Travelled,
+                0f,
+                0f,
+                false,
+                false,
+                before.Wedged,
+                DeliberateSteps: move.StepsEarned);
+            BodySound heard = feedback.HearStep(
+                in bodyStep,
+                in move,
+                facingYawRadians: 0f,
+                deltaSeconds: Dt,
+                aboard: aboard,
+                crouched: move.Stance == CharacterStance.Crouched,
+                encumbrance: 0f,
+                cues,
+                out Footfall? emitted);
+            pos = receipt.Transform.Translation;
+            mot = move.Motion;
+            return (receipt, move, heard, emitted, cues.Take());
+        }
+
+        // Settle cleanly on paving before walking.
+        for (int i = 0; i < 12; i++)
+            _ = StepPlayer(Vector2.Zero);
+
+        // 1. Walk across paving (z > 0) onto snow (z <= 0): verify surface classification, loudness/carries drop, and zero duplicate cues.
+        List<(Footfall Fall, RaisedCue Cue)> stoneSteps = [];
+        List<(Footfall Fall, RaisedCue Cue)> snowSteps = [];
+        for (int i = 0; i < 180; i++)
+        {
+            var (_, move, heard, fall, raised) = StepPlayer(new Vector2(0f, 1f));
+            int stepCues = raised.Count(r => r.Cue == Cue.Footstep);
+            Check.That(stepCues <= 1, $"live player step emits at most 1 Cue.Footstep (zero duplicates, got {stepCues})");
+            Check.Equal(stepCues == 1, heard.HasFlag(BodySound.Footstep),
+                "Cue.Footstep matches BodySound.Footstep 1:1 on every step");
+            if (stepCues == 1)
+            {
+                RaisedCue rc = raised.Single(r => r.Cue == Cue.Footstep);
+                Check.That(fall is not null, "Cue.Footstep is backed by a Footwork.Footsteps Footfall");
+                Check.Equal(fall!.Value.Surface.Name, rc.Surface, "RaisedCue surface matches Footfall.Surface.Name");
+                Check.That(MathF.Abs(rc.VolumeScale - fall.Value.Loudness) < 1e-4f,
+                    "RaisedCue VolumeScale matches Footfall.Loudness");
+                if (rc.Surface == "stone") stoneSteps.Add((fall.Value, rc));
+                else if (rc.Surface == "snow") snowSteps.Add((fall.Value, rc));
+            }
+
+            if (move.Feet.Z <= -5.2f)
+                break;
+        }
+
+        Check.That(stoneSteps.Count >= 2, $"walking across paving emits multiple stone cues (got {stoneSteps.Count}, endZ={pos.Z:F2}, walks={feedback.Walker.Steps.Walks:F2}, runs={feedback.Walker.Steps.Runs:F2}, total={feedback.TotalFootfalls})");
+        Check.That(snowSteps.Count >= 2, $"walking across snow emits multiple snow cues (got {snowSteps.Count}, endZ={pos.Z:F2}, total={feedback.TotalFootfalls})");
+        if (stoneSteps.Count > 0 && snowSteps.Count > 0)
+        {
+            Check.That(snowSteps[^1].Cue.VolumeScale < stoneSteps[^1].Cue.VolumeScale,
+                $"snow Cue.Footstep VolumeScale ({snowSteps[^1].Cue.VolumeScale:F3}) is quieter than paving ({stoneSteps[^1].Cue.VolumeScale:F3})");
+            Check.That(snowSteps[^1].Fall.Carries < stoneSteps[^1].Fall.Carries,
+                $"snow Footfall.Carries ({snowSteps[^1].Fall.Carries:F2}m) is shorter than paving ({stoneSteps[^1].Fall.Carries:F2}m)");
+        }
+
+        // 2. Deliberate movement gating: pushing into solid wall emits ZERO Footstep cues/sounds.
+        for (int i = 0; i < 60; i++) _ = StepPlayer(new Vector2(0f, 1f)); // arrive at wall
+        int wallStepCues = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            var (_, _, heard, _, raised) = StepPlayer(new Vector2(0f, 1f));
+            if (heard.HasFlag(BodySound.Footstep) || raised.Any(r => r.Cue == Cue.Footstep))
+                wallStepCues++;
+        }
+        Check.Equal(0, wallStepCues, "pushing into solid wall emits 0 Footstep cues through live feedback path");
+
+        // 3. Deliberate movement gating: combat shove, knockback impulse, MoveOrigin, and Appear emit ZERO Footstep cues/sounds.
+        pos = PlayerRecovery.ToCapsuleCentre(new Vector3(0f, 0f, 3.0f), height, body.Shape.ContactSkin);
+        mot = PlayerBody.AtRest(pos);
+        onFoot.Place(CharacterStance.Standing);
+        feedback.Appear(new Vector3(0f, 0f, 3.0f), 0f);
+        for (int i = 0; i < 10; i++) _ = StepPlayer(Vector2.Zero);
+
+        var (_, _, shoveHeard, _, shoveRaised) = StepPlayer(Vector2.Zero, shove: new Vector3(0.08f, 0f, 0f));
+        Check.That(!shoveHeard.HasFlag(BodySound.Footstep) && !shoveRaised.Any(r => r.Cue == Cue.Footstep),
+            "combat shove emits 0 Footstep cues through live feedback path");
+
+        int knockStepCues = 0;
+        for (int i = 0; i < 20; i++)
+        {
+            var (_, _, kh, _, kr) = StepPlayer(Vector2.Zero, impulse: i == 0 ? new Vector3(5.5f, 0f, 0f) : Vector3.Zero);
+            if (kh.HasFlag(BodySound.Footstep) || kr.Any(r => r.Cue == Cue.Footstep))
+                knockStepCues++;
+        }
+        Check.Equal(0, knockStepCues, "knockback impulse emits 0 Footstep cues through live feedback path");
+
+        // 4. Moving platform carry emits ZERO Footstep cues/sounds.
+        Vector3 platPos = new(0f, 0.5f, 3.0f);
+        Vector3 platVel = new(2.8f, 0f, 0f);
+        pos = PlayerRecovery.ToCapsuleCentre(new Vector3(0f, 1.0f, 3.0f), height, body.Shape.ContactSkin);
+        mot = PlayerBody.AtRest(pos);
+        onFoot.Place(CharacterStance.Standing);
+        feedback.Appear(new Vector3(0f, 1.0f, 3.0f), 0f);
+        bool onPlat = false;
+        int carryStepCues = 0;
+        CharacterControllerConfig carryCfg = body with { Platform = body.Platform with { CarryTranslation = true } };
+        for (int i = 0; i < 45; i++)
+        {
+            platPos += platVel * Dt;
+            CharacterObstacle deck = new(99, new Transform(platPos, Quaternion.Identity, Vector3.One),
+                new(-2f, -0.5f, -2f), new(2f, 0.5f, 2f), true, platVel, Vector3.Zero);
+            CharacterSupport sup = onPlat ? new CharacterSupport(true, CharacterSupportLifecycle.Active, 99, deck.Transform) : default;
+            var (r, _, ch, _, cr) = StepPlayer(Vector2.Zero, aboard: onPlat, support: sup, customObstacles: [deck], customCfg: carryCfg);
+            onPlat = (r.Platform.Present && r.Platform.Entity == 99) || (r.Ground.Present && r.Ground.SourceEntity == 99);
+            if (ch.HasFlag(BodySound.Footstep) || cr.Any(c => c.Cue == Cue.Footstep))
+                carryStepCues++;
+        }
+        Check.Equal(0, carryStepCues, "moving platform carry emits 0 Footstep cues through live feedback path");
+
+        // 5. MoveOrigin emits ZERO phantom cues.
+        int beforeRebase = feedback.TotalFootfalls;
+        Vector3 shift = new(128f, 0f, -128f);
+        onFoot.MoveOrigin(shift);
+        feedback.MoveOrigin(shift);
+        Check.Equal(beforeRebase, feedback.TotalFootfalls, "MoveOrigin rebase emits 0 phantom footfalls");
+
+        // 6. Surface-aware landing on stone vs snow emits exactly 1 Cue.Land (zero duplicates, zero simultaneous Cue.Footstep).
+        BodyStep landBodyStep = new(
+            GroundedBefore: false,
+            Grounded: true,
+            FallSpeedBefore: 5.0f,
+            RiseSpeed: 0f,
+            PlanarMetres: 0f,
+            ImmersionBefore: 0f,
+            Immersion: 0f,
+            HeldBefore: false,
+            Held: false);
+        MoveStep stoneLandMove = new()
+        {
+            Motion = mot,
+            Feet = new Vector3(0f, 0f, 2.0f),
+            Body = new BodySize(body.Shape.Radius, height),
+            Stance = CharacterStance.Standing,
+            Grounded = true,
+            Landed = true,
+            LandingSpeed = 5.0f,
+        };
+        BodySound stoneLandHeard = feedback.HearStep(in landBodyStep, in stoneLandMove, 0f, Dt, false, false, 0f, cues, out Footfall? stoneLandFall);
+        RaisedCue[] stoneLandCues = cues.Take();
+        Check.That(stoneLandHeard.HasFlag(BodySound.Land) && !stoneLandHeard.HasFlag(BodySound.Footstep),
+            "stone landing raises BodySound.Land without duplicate BodySound.Footstep");
+        Check.Equal(1, stoneLandCues.Length, "stone landing emits exactly 1 cue");
+        Check.Equal(Cue.Land, stoneLandCues[0].Cue, "stone landing emits Cue.Land");
+        Check.Equal("stone", stoneLandCues[0].Surface, "stone landing classifies as stone");
+
+        MoveStep snowLandMove = stoneLandMove with { Feet = new Vector3(0f, 0f, -2.0f) };
+        BodySound snowLandHeard = feedback.HearStep(in landBodyStep, in snowLandMove, 0f, Dt, false, false, 0f, cues, out Footfall? snowLandFall);
+        RaisedCue[] snowLandCues = cues.Take();
+        Check.That(snowLandHeard.HasFlag(BodySound.Land) && !snowLandHeard.HasFlag(BodySound.Footstep),
+            "snow landing raises BodySound.Land without duplicate BodySound.Footstep");
+        Check.Equal(1, snowLandCues.Length, "snow landing emits exactly 1 cue");
+        Check.Equal("snow", snowLandCues[0].Surface, "snow landing classifies as snow");
+        Check.That(snowLandFall is not null && stoneLandFall is not null && snowLandFall.Value.Loudness < stoneLandFall.Value.Loudness,
+            $"snow landing loudness ({snowLandFall?.Loudness:F3}) is quieter than stone landing ({stoneLandFall?.Loudness:F3})");
+    });
 });
 
 return Check.Finish("PlayerBody");

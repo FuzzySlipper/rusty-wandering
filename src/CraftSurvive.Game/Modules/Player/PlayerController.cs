@@ -12,6 +12,7 @@ using Rusty.Engine;
 using Rusty.Engine.Entities;
 using Rusty.Engine.Interaction;
 using RustyWorlds.Actors;
+using RustyWorlds.Footwork;
 using RustyWorlds.Holding;
 using RustyWorlds.Moving;
 using RustyWorlds.Places;
@@ -42,7 +43,7 @@ internal sealed partial class PlayerController : IDisposable
     private readonly WorldFrame frame;
     private readonly ProductUiPublisher ui;
     private readonly Cues cues;
-    private readonly PlayerFootfalls footfalls = new();
+    private readonly PlayerFootstepFeedback footstepFeedback;
     private readonly PlayerInputState input;
     private readonly bool ownsInput;
     private readonly PlayerInputDiagnostics diagnostics = new();
@@ -381,6 +382,15 @@ internal sealed partial class PlayerController : IDisposable
     /// <summary>External footing cues (caves, weather, chemistry) evaluated at world feet coordinates (#11275).</summary>
     internal Func<Vector3, bool, FootingSample>? ExternalFooting { get; set; }
 
+    /// <summary>Optional reader supplying overworld weather snow-cover share (0..1) at a world position for <see cref="WalkerFootsteps"/> (#13421).</summary>
+    internal Func<Vector3, float>? ExternalSnowShare { get; set; }
+
+    /// <summary>Most recent surface-aware <see cref="Footfall"/> recorded on the live player footstep feedback path (#13421).</summary>
+    internal Footfall? LastFootfall => footstepFeedback.LastFootfall;
+
+    /// <summary>Total surface-aware footfalls recorded by <see cref="WalkerFootsteps"/> on the live player (#13421).</summary>
+    internal int TotalFootfalls => footstepFeedback.TotalFootfalls;
+
     /// <summary>Player-facing notice from the most recent refused edit (e.g. Ancient masonry / hardness, #11289).</summary>
     internal string LastEditNotice { get; private set; } = string.Empty;
 
@@ -446,6 +456,8 @@ internal sealed partial class PlayerController : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.terrain = terrain ?? throw new ArgumentNullException(nameof(terrain));
         ArgumentNullException.ThrowIfNull(frame);
+        this.frame = frame;
+        footstepFeedback = new PlayerFootstepFeedback(ClassifyPlayerFootstepSurface);
         ownsInput = sharedInput is null;
         input = sharedInput ?? new PlayerInputState(engine);
         input.Reset();
@@ -478,7 +490,6 @@ internal sealed partial class PlayerController : IDisposable
         playerGlobal = PlayerWorldPosition.FromWorld(startColumn.X, 0d, startColumn.Y);
         playerEntity = entityWorld.Create();
         PublishRuntimeComponent();
-        this.frame = frame;
     }
 
     private static LookState StartingLook => new(
@@ -861,6 +872,7 @@ internal sealed partial class PlayerController : IDisposable
             };
             onFoot.MoveOrigin(shift);
             inWater.MoveOrigin(shift);
+            footstepFeedback.MoveOrigin(shift);
             camera.MoveOrigin();
             bodyMotion.MoveOrigin();
         }
@@ -1878,7 +1890,7 @@ internal sealed partial class PlayerController : IDisposable
         recovery.Invalidate();
         lastMoveStep = default;
         lastRecoveryResult = null;
-        footfalls.Reset();
+        footstepFeedback.Appear(PlayerRecovery.ToFeet(playerLocal, PlayerBody.Height(motion.Stance)), camera.Look.YawRadians);
         climbHeld = false;
         headSubmerged = false;
         headInNativeOcean = false;
@@ -1915,7 +1927,7 @@ internal sealed partial class PlayerController : IDisposable
         Progress.Reset();
         Stamina.Refill(Sheet.Derived.MaximumStamina);
         Hazards.Clear(Stamina);
-        footfalls.Reset();
+        footstepFeedback.Appear(PlayerRecovery.ToFeet(playerLocal, PlayerBody.Height(motion.Stance)), camera.Look.YawRadians);
         hitsHeard = Vitals.HitsTaken;
         // Clear pre-restart edit notice before MoveHome() publishes so Restart never replays a stale refusal (#11785 R11785-15).
         LastEditNotice = string.Empty;
@@ -2224,10 +2236,10 @@ internal sealed partial class PlayerController : IDisposable
         input.SyncSwitchedSprint(onFoot.SprintSwitched || seizedSprintSwitched);
     }
 
-    /// <summary>Raises what the body did in one controller step that can be heard, from before the step, its receipt, and <see cref="OnFoot"/>'s deliberate steps.</summary>
+    /// <summary>Raises surface-aware footfalls and body cues through <see cref="PlayerFootstepFeedback"/> (<see cref="WalkerFootsteps"/> + <see cref="Footsteps"/>) while preserving deliberate movement gating (#13421).</summary>
     private void Hear(CharacterStepReceipt receipt, MoveStep moveStep)
     {
-        BodySound heard = footfalls.Hear(new BodyStep(
+        BodyStep bodyStep = new(
             motion.Grounded,
             receipt.Motion.Grounded,
             -motion.ControlledVelocity.Y,
@@ -2238,28 +2250,53 @@ internal sealed partial class PlayerController : IDisposable
             climbHeld,
             receipt.Movement.ClimbAttached,
             motion.Wedged,
-            DeliberateSteps: moveStep.StepsEarned));
+            DeliberateSteps: moveStep.StepsEarned);
+        BodySound heard = footstepFeedback.HearStep(
+            in bodyStep,
+            in moveStep,
+            camera.Look.YawRadians,
+            (float)PlayerConstants.ControllerStepSeconds,
+            aboard,
+            crouched: moveStep.Stance == CharacterStance.Crouched,
+            encumbrance: 0f,
+            cues,
+            out _);
         heardSinceTaken |= heard;
-        // Body sounds are heard as the player's own, but a landing or a splash is seen at the feet.
-        Vector3 feet = moveStep.Feet;
-        foreach ((BodySound sound, Cue cue) in BodyCues)
-        {
-            if (heard.HasFlag(sound))
-            {
-                cues.RaiseAt(cue, feet);
-            }
-        }
     }
 
-    private static readonly (BodySound Sound, Cue Cue)[] BodyCues =
-    [
-        (BodySound.Footstep, Cue.Footstep),
-        (BodySound.Jump, Cue.Jump),
-        (BodySound.Land, Cue.Land),
-        (BodySound.HardLanding, Cue.HardLanding),
-        (BodySound.Splash, Cue.Splash),
-        (BodySound.Grip, Cue.Grip),
-    ];
+    private SurfaceTag ClassifyPlayerFootstepSurface(Vector3 localAt, FootstepKind _)
+    {
+        Vector3 world = away is null ? frame.ToWorld(localAt) : localAt;
+        bool inWaterNow = immersion >= PlayerFootfalls.SplashImmersion || lastSwimStep.FeetWet;
+        bool snowy = false;
+        BlockId block;
+
+        if (debugRoom is not null)
+        {
+            block = BlockId.Stone;
+        }
+        else if (away is null)
+        {
+            Water.WaterSample sample = water.LastSample ?? terrain.Water.Sample(world.X, world.Z);
+            if (sample.Wet && !sample.Ice && world.Y <= sample.Top + 0.2d)
+                inWaterNow = true;
+
+            (long ux, long uy, long uz) = PlayerFooting.UnderfootCell(world);
+            block = (BlockId)terrain.MaterialAt(new TerrainVoxelAddress(ux, uy, uz));
+            if (block == BlockId.Air)
+                block = terrain.SurfaceBlockAt(world);
+            if (ExternalSnowShare is not null)
+                snowy = ExternalSnowShare(world) >= 0.45f;
+        }
+        else
+        {
+            (long ux, long uy, long uz) = PlayerFooting.UnderfootCell(world);
+            VoxelReadout read = engine.Voxel.Read(new VoxelReadRequest(Session, new Rusty.Engine.VoxelAddress(ux, uy, uz)));
+            block = read.Present ? (BlockId)read.MaterialSlot : BlockId.Stone;
+        }
+
+        return WalkerFootsteps.ClassifySurface(block, Footing.Kind, inWaterNow, snowy);
+    }
 
     /// <summary>
     /// Runs shared <see cref="BodyRecovery"/> when the Engine refuses a step with unresolved penetration:

@@ -61,6 +61,7 @@ internal static class Bursts
 
     // Wandering linear palette tints for Engine GPU ParticleEffects (linear light, matching ParticleEffects.Earth).
     private static readonly Color EarthDust = new(0.42f, 0.33f, 0.23f, 1f);
+    private static readonly Color SnowPuff = new(0.86f, 0.90f, 0.95f, 1f);
     private static readonly Color MortarDust = new(0.55f, 0.51f, 0.45f, 1f);
     private static readonly Color WoodSplinter = new(0.36f, 0.20f, 0.09f, 1f);
     private static readonly Color CraterDebris = new(0.28f, 0.18f, 0.11f, 1f);
@@ -96,19 +97,25 @@ internal static class Bursts
     /// Builds the Engine GPU <see cref="ParticleEffects"/> descriptor(s) for <paramref name="cue"/> at
     /// <paramref name="at"/> in the session's local frame, deterministically seeded from <paramref name="identity"/>.
     /// </summary>
-    internal static PresentationParticleDescriptor[] DescribeCue(Cue cue, Vector3 at, ulong identity)
+    internal static PresentationParticleDescriptor[] DescribeCue(Cue cue, Vector3 at, ulong identity, string? surface = null)
     {
         ulong s0 = Seed(identity);
         ulong s1 = Seed(unchecked(identity ^ LayerSalt));
         ulong s2 = Seed(unchecked(identity ^ (LayerSalt * 2UL)));
         ulong s3 = Seed(unchecked(identity ^ (LayerSalt * 3UL)));
+        Color footColour = surface switch
+        {
+            "snow" or "ice" => SnowPuff,
+            "stone" or "gravel" => MortarDust,
+            _ => EarthDust,
+        };
 
         return cue switch
         {
             // Subtle footfall dust kick-up that rides the wind.
             Cue.Footstep =>
             [
-                ParticleEffects.Footfall(at, s0, size: 0.18f, colour: EarthDust) with
+                ParticleEffects.Footfall(at, s0, size: 0.18f, colour: footColour) with
                 {
                     SignalId = "craftsurvive.footstep",
                     BurstCount = 4u,
@@ -119,7 +126,7 @@ internal static class Bursts
             // Normal landing: lit soft footfall ring.
             Cue.Land =>
             [
-                ParticleEffects.Footfall(at, s0, size: 0.36f, colour: EarthDust) with
+                ParticleEffects.Footfall(at, s0, size: 0.36f, colour: footColour) with
                 {
                     SignalId = "craftsurvive.land",
                     BurstCount = 12u,
@@ -130,13 +137,13 @@ internal static class Bursts
             // Hard landing: wider dust plume plus pebbles that bounce on the ground.
             Cue.HardLanding =>
             [
-                ParticleEffects.Footfall(at, s0, size: 0.62f, colour: EarthDust) with
+                ParticleEffects.Footfall(at, s0, size: 0.62f, colour: footColour) with
                 {
                     SignalId = "craftsurvive.land.hard",
                     BurstCount = 24u,
                     MaxParticles = 24u,
                 },
-                ParticleEffects.Chips(at, Vector3.UnitY, s1, size: 0.028f, count: 14u, colour: EarthDust) with
+                ParticleEffects.Chips(at, Vector3.UnitY, s1, size: 0.028f, count: 14u, colour: footColour) with
                 {
                     SignalId = "craftsurvive.land.pebbles",
                 },

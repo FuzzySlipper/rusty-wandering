@@ -434,6 +434,11 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             weather.FrozenPuddleShare,
             weather.Exposure.Sheltered,
             chemistry.PlayerGroundMoisture);
+        player.ExternalSnowShare = world =>
+        {
+            Modules.Weather.EnvironmentChannels local = weather.LocalChannelsAt(world.X, world.Z);
+            return (float)(local.Cold * Math.Clamp(local.Precipitation, 0d, 1d));
+        };
         // The caves under the world hold their own animals (#10876): wildlife places them from what each cave offers.
         wildlife.CavesNear = dungeons.CaveSitesNear;
         // Their ruins' doorways are what a mender there seals (#11097).

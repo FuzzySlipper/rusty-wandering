@@ -328,7 +328,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     };
 }
 
-/// <summary>Cached per-frame <see cref="PlantedLegs"/>, <see cref="HipsInClip"/>, twists, and safe upper-body masks shared across residents (#13421).</summary>
+/// <summary>Cached per-frame <see cref="PlantedLegs"/>, <see cref="HipsInClip"/>, twists, shoulder anchors, and safe upper-body masks shared across residents (#13421).</summary>
 internal sealed class FittedFrameMotionProfile
 {
     internal FittedFrameMotionProfile(
@@ -339,7 +339,11 @@ internal sealed class FittedFrameMotionProfile
         HipsInClip standHips,
         HipsInClip walkHips,
         JointTwist[] twists,
-        AnimationJointWeight[] armsOnlyWeights)
+        AnimationJointWeight[] armsOnlyWeights,
+        AnimationJointWeight[] leftArmWeights,
+        AnimationJointWeight[] rightArmWeights,
+        Vector3? leftShoulderModel,
+        Vector3? rightShoulderModel)
     {
         Joints = joints;
         Legs = legs;
@@ -349,6 +353,10 @@ internal sealed class FittedFrameMotionProfile
         WalkHips = walkHips;
         Twists = twists;
         ArmsOnlyWeights = armsOnlyWeights;
+        LeftArmWeights = leftArmWeights;
+        RightArmWeights = rightArmWeights;
+        LeftShoulderModel = leftShoulderModel;
+        RightShoulderModel = rightShoulderModel;
     }
 
     internal AnimationJointInfo[] Joints { get; }
@@ -359,6 +367,10 @@ internal sealed class FittedFrameMotionProfile
     internal HipsInClip WalkHips { get; }
     internal JointTwist[] Twists { get; }
     internal AnimationJointWeight[] ArmsOnlyWeights { get; }
+    internal AnimationJointWeight[] LeftArmWeights { get; }
+    internal AnimationJointWeight[] RightArmWeights { get; }
+    internal Vector3? LeftShoulderModel { get; }
+    internal Vector3? RightShoulderModel { get; }
 
     internal bool MatchesJointLayout(ReadOnlySpan<AnimationJointInfo> other)
     {
@@ -432,7 +444,10 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
             ? [.. level.Rig.Twists]
             : CivilianRigTwists.ResolvePresent(level.Joints.Span);
 
+        AnimationJointWeight[] leftArm = BuildSingleArmWeights(level.Joints.Span, "clavicle_l");
+        AnimationJointWeight[] rightArm = BuildSingleArmWeights(level.Joints.Span, "clavicle_r");
         AnimationJointWeight[] armsOnly = BuildArmsOnlyWeights(level.Joints.Span);
+        (Vector3? leftShoulder, Vector3? rightShoulder) = SampleRestShoulders(level);
         FittedFrameMotionProfile profile = new(
             level.Joints.ToArray(),
             legs,
@@ -441,7 +456,11 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
             standHips,
             walkHips,
             twists,
-            armsOnly);
+            armsOnly,
+            leftArm,
+            rightArm,
+            leftShoulder,
+            rightShoulder);
 
         if (!frameProfiles.ContainsKey(loaded.FrameId))
             frameProfiles[loaded.FrameId] = profile;
@@ -531,6 +550,54 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         paints.Clear();
     }
 
+    private (Vector3? Left, Vector3? Right) SampleRestShoulders(MotionBankBodyLevel level)
+    {
+        string clipName = level.TryGetActivityClip("stand", out MotionBankLoadedClip standClip)
+            ? standClip.Name
+            : "Standing-Idle";
+        if (!level.Clips.ContainsKey(clipName))
+            return (null, null);
+
+        JointPose[] rest = new JointPose[level.Joints.Length];
+        ReadOnlySpan<JointPose> sampled = engine.Animation.SampleModelJointPose(
+            AnimationModelPoseSampleRequest.OfClip(level.Mesh, clipName, 0f, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One), true),
+            rest).Span;
+        if (sampled.IsEmpty)
+            return (null, null);
+
+        Vector3? left = level.Rig.LeftArm is { } la && la.Upper < (uint)sampled.Length
+            ? sampled[(int)la.Upper].Model.Translation
+            : null;
+        Vector3? right = level.Rig.RightArm is { } ra && ra.Upper < (uint)sampled.Length
+            ? sampled[(int)ra.Upper].Model.Translation
+            : null;
+        return (left, right);
+    }
+
+    private static AnimationJointWeight[] BuildSingleArmWeights(ReadOnlySpan<AnimationJointInfo> joints, string clavicleName)
+    {
+        int clavicle = -1;
+        for (int i = 0; i < joints.Length; i++)
+        {
+            if (string.Equals(joints[i].Id, clavicleName, StringComparison.Ordinal))
+            {
+                clavicle = i;
+                break;
+            }
+        }
+
+        if (clavicle < 0)
+            return [];
+
+        List<AnimationJointWeight> list = [];
+        for (uint i = 0; i < (uint)joints.Length; i++)
+        {
+            if (DescendsFrom(joints, i, (uint)clavicle))
+                list.Add(new AnimationJointWeight(i, 1f));
+        }
+        return [.. list];
+    }
+
     private static AnimationJointWeight[] BuildArmsOnlyWeights(ReadOnlySpan<AnimationJointInfo> joints)
     {
         int leftClavicle = -1;
@@ -585,6 +652,10 @@ internal sealed class FittedFigure : IDisposable
     private const float MouthRange = 0.40f;
     private const float MouthRound = 0.23f;
     private const float DefaultClipDuration = 2.0f;
+    private const float WorkCycleSeconds = 1.15f;
+    private const float GreetCycleSeconds = 1.10f;
+    private const float GreetClipRate = 1.35f;
+    private const float DefaultUpperLayerWeight = 0.85f;
     private const float LookAtMaxDistanceMetres = 14f;
     private const float LookAtFadeStartMetres = 10f;
     private const float LookAtMaxYawRad = 38f * (MathF.PI / 180f);
@@ -611,7 +682,7 @@ internal sealed class FittedFigure : IDisposable
     private readonly int blinkRightIdx;
     private readonly int mouthOpenIdx;
     private readonly int mouthOhIdx;
-    private readonly TwoBoneIk[] ikScratch = new TwoBoneIk[PlantedLegs.Chains];
+    private readonly TwoBoneIk[] ikScratch = new TwoBoneIk[PlantedLegs.Chains + 2];
     private readonly JointOverride[] overrideScratch = new JointOverride[PlantedLegs.Turns + 2];
     private readonly AnimationClipLayer[] layerScratch = new AnimationClipLayer[4];
     private readonly Footfall[] footfallScratch = new Footfall[4];
@@ -622,9 +693,14 @@ internal sealed class FittedFigure : IDisposable
     private string? activeClip;
     private string? activeLayer;
     private float activeSpeed = 1f;
+    private float activeWalkWeight;
+    private float activeWalkPhase;
     private double elapsed;
     private float idlePhase;
+    private float overrideWalkPhase;
     private float gesturePhase;
+    private float workPhase;
+    private float greetPhase;
     private float lookAtWeight;
     private float lookAtYawRad;
     private float lookAtPitchRad;
@@ -646,6 +722,8 @@ internal sealed class FittedFigure : IDisposable
     internal Appearance PrimaryAppearance => pieces[0];
     internal float LastLowerMetres => lastLowerMetres;
     internal Transform GroundedPlacement => groundedPlacement;
+    internal float ActiveWalkWeight => activeWalkWeight;
+    internal float ActiveWalkPhase => activeWalkPhase;
     internal ReadOnlySpan<AnimationInstance> Instances => instances is not null ? instances : ReadOnlySpan<AnimationInstance>.Empty;
 
     internal PersonPresenceDebugState Motion => new(
@@ -850,7 +928,7 @@ internal sealed class FittedFigure : IDisposable
         double stepDt = Math.Clamp(dt, 0d, 0.25d);
         elapsed += stepDt;
 
-        // Resolve semantic motion state from snapshot + optional animation test override.
+        // Resolve semantic motion state and MotionBank activity id from snapshot + optional animation test override.
         CivilianMotionState state = snapshot is { } snap
             ? CivilianMotionPolicy.ResolveState(snap, HeldProp.HasValue, testOverride)
             : fallen.HasValue ? CivilianMotionState.Fallen
@@ -859,13 +937,23 @@ internal sealed class FittedFigure : IDisposable
             : walking ? CivilianMotionState.Walking
             : testOverride?.State ?? CivilianMotionState.Idle;
 
-        // Advance normalized phases for idle & upper-body gestures.
+        string resolvedActivityId = snapshot is { } activitySnap
+            ? CivilianMotionPolicy.ResolveActivityId(state, activitySnap)
+            : CivilianMotionPolicy.ResolveActivityId(state);
+
+        // Advance normalized phases for idle & routine cycles.
         float standDuration = level.TryGetActivityClip("stand", out MotionBankLoadedClip standClip) && standClip.DurationSeconds > 0.05f
             ? standClip.DurationSeconds
             : level.TryGetClip(IdleClip, out standClip) && standClip.DurationSeconds > 0.05f
                 ? standClip.DurationSeconds
                 : DefaultClipDuration;
         idlePhase = (idlePhase + (float)(stepDt / standDuration)) % 1f;
+        workPhase = (workPhase + (float)(stepDt / WorkCycleSeconds)) % 1f;
+        greetPhase = (greetPhase + (float)(stepDt / GreetCycleSeconds)) % 1f;
+
+        bool hasStateOverride = testOverride?.State is not null;
+        bool forcedWalkOverride = testOverride?.State == CivilianMotionState.Walking;
+        bool suppressWalkOverride = hasStateOverride && !forcedWalkOverride;
 
         // 1. Multi-part clip layering via MotionBankBodyLevel.SetLayers.
         int layerCount = 0;
@@ -873,10 +961,15 @@ internal sealed class FittedFigure : IDisposable
         string? nextActiveLayer = null;
         string? nextActiveClip = null;
         float nextSpeed = 1f;
+        float submittedWalkWeight = 0f;
+        float submittedWalkPhase = 0f;
+        string? activeArmPoseActivity = null;
+        float activeArmPoseWeight = 0f;
+        bool activeFall = state == CivilianMotionState.Fallen || fallen.HasValue;
 
-        if (fallen.HasValue && TryResolveClip("fall", PeoplePresence.ClipFall, out MotionBankLoadedClip fallClip))
+        if (activeFall && TryResolveClip("fall", PeoplePresence.ClipFall, out MotionBankLoadedClip fallClip))
         {
-            float clamped = Math.Clamp(fallen.Value, 0f, 1f);
+            float clamped = Math.Clamp(fallen ?? 1f, 0f, 1f);
             layerScratch[layerCount++] = new AnimationClipLayer(fallClip.ClipIndex, clamped, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
             nextActiveClip = fallClip.Name;
         }
@@ -900,63 +993,105 @@ internal sealed class FittedFigure : IDisposable
                 nextActiveClip = baseClip.Name;
             }
 
-            // Locomotion layer synchronized with Steps.Phase and Steps.Walks (when grounded and moving).
-            bool wantsWalk = !portrait && (walking || state == CivilianMotionState.Walking || (footwork is { Walks: > 0.01f }));
-            if (wantsWalk && TryResolveClip("walk", WalkClip, out MotionBankLoadedClip walkClip))
+            // Locomotion layer: test override drives playback weight & phase independently of live movement until cleared (#13421 R13421-3).
+            string locoActivity = resolvedActivityId is "walk" or "stroll" or "hurry" ? resolvedActivityId : "walk";
+            bool wantsWalk = !portrait && !suppressWalkOverride && (forcedWalkOverride || walking || state == CivilianMotionState.Walking || (footwork is { Walks: > 0.01f }));
+            if (wantsWalk && TryResolveClip(locoActivity, WalkClip, out MotionBankLoadedClip walkClip))
             {
-                float walkPhase = footwork is { Initialized: true }
-                    ? footwork.Phase
-                    : (float)((elapsed / MathF.Max(0.1f, walkClip.DurationSeconds)) % 1.0);
-                float walkWeight = footwork is { Initialized: true }
-                    ? Math.Clamp(footwork.Walks, walking ? 0.25f : 0f, 1f)
-                    : 1f;
+                float walkDuration = walkClip.DurationSeconds > 0.05f ? walkClip.DurationSeconds : DefaultClipDuration;
+                float walkPhase;
+                float walkWeight;
+                if (forcedWalkOverride)
+                {
+                    overrideWalkPhase = (overrideWalkPhase + (float)(stepDt / walkDuration)) % 1f;
+                    walkPhase = overrideWalkPhase;
+                    walkWeight = 1f;
+                }
+                else if (footwork is { Initialized: true })
+                {
+                    walkPhase = footwork.Phase;
+                    walkWeight = Math.Clamp(footwork.Walks, walking ? 0.25f : 0f, 1f);
+                }
+                else
+                {
+                    overrideWalkPhase = (overrideWalkPhase + (float)(stepDt / walkDuration)) % 1f;
+                    walkPhase = overrideWalkPhase;
+                    walkWeight = 1f;
+                }
+
                 if (walkWeight > 0.001f)
                 {
+                    submittedWalkWeight = walkWeight;
+                    submittedWalkPhase = walkPhase;
                     layerScratch[layerCount++] = new AnimationClipLayer(walkClip.ClipIndex, walkPhase, Normalized: true, Weight: walkWeight, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
-                    if (walking || walkWeight >= 0.25f)
+                    if (forcedWalkOverride || walking || walkWeight >= 0.25f)
                     {
                         nextActiveClip = walkClip.Name;
-                        nextSpeed = snapshot is { } s && s.Stride > 0.1f ? Math.Clamp(s.Stride / 1.35f, 0.7f, 1.5f) : 1f;
+                        nextSpeed = !forcedWalkOverride && snapshot is { } s && s.Stride > 0.1f ? Math.Clamp(s.Stride / 1.35f, 0.7f, 1.5f) : 1f;
                     }
                 }
             }
 
-            // Upper-body gesture / work / conversing / greeting / test-layer overlay via MotionBankBodyLevel.SetLayers.
+            // Upper-body carry / work / shelter / converse / greet / test-layer overlay via MotionBankBodyLevel.SetLayers + arm IK (#13421 R13421-1).
             string? upperActivity = !string.IsNullOrWhiteSpace(testOverride?.LayerId)
                 ? testOverride.LayerId
-                : talking
-                    ? "converse"
-                    : CivilianMotionPolicy.ResolveUpperLayerActivity(state);
+                : hasStateOverride
+                    ? CivilianMotionPolicy.ResolveUpperLayerActivity(state)
+                    : talking
+                        ? "converse"
+                        : CivilianMotionPolicy.ResolveUpperLayerActivity(state);
 
-            if (upperActivity is not null
-                && TryResolveClip(upperActivity, upperActivity, out MotionBankLoadedClip upperClip)
-                && !string.Equals(upperClip.Name, baseClip.Name, StringComparison.Ordinal))
+            if (upperActivity is not null)
             {
-                float upperDuration = upperClip.DurationSeconds > 0.05f ? upperClip.DurationSeconds : DefaultClipDuration;
-                gesturePhase = (gesturePhase + (float)(stepDt / upperDuration)) % 1f;
-                ReadOnlyMemory<AnimationJointWeight> mask = SelectSafeUpperMask(upperClip.Name);
-                float layerWeight = Math.Clamp(testOverride?.LayerWeight ?? 0.85f, 0f, 1f);
-                if (!mask.IsEmpty && layerWeight > 0.001f)
+                bool isBuiltInPoseActivity = upperActivity is "carry" or "work" or "shelter" or "greet";
+                float defaultWeight = upperActivity is "carry" or "work" or "shelter" ? 1f : DefaultUpperLayerWeight;
+                float layerWeight = Math.Clamp(testOverride is not null ? testOverride.LayerWeight : defaultWeight, 0f, 1f);
+
+                if (layerWeight > 0.001f)
                 {
-                    activeWeights = mask;
-                    layerScratch[layerCount++] = new AnimationClipLayer(
-                        upperClip.ClipIndex,
-                        gesturePhase,
-                        Normalized: true,
-                        Weight: layerWeight,
-                        Additive: false,
-                        ReferenceTime: 0f,
-                        JointWeightsStart: 0U,
-                        JointWeightsLen: (uint)mask.Length);
-                    nextActiveLayer = upperActivity;
+                    if (TryResolveClip(upperActivity, upperActivity, out MotionBankLoadedClip upperClip))
+                    {
+                        bool needsClipLayer = submittedWalkWeight > 0.001f
+                            || !string.Equals(upperClip.Name, baseClip.Name, StringComparison.Ordinal);
+                        if (needsClipLayer)
+                        {
+                            float upperDuration = upperClip.DurationSeconds > 0.05f ? upperClip.DurationSeconds : DefaultClipDuration;
+                            float rate = string.Equals(upperActivity, "greet", StringComparison.Ordinal) ? GreetClipRate : 1f;
+                            gesturePhase = (gesturePhase + (float)(stepDt * rate / upperDuration)) % 1f;
+                            float layerPhase = string.Equals(upperClip.Name, baseClip.Name, StringComparison.Ordinal) ? idlePhase : gesturePhase;
+                            ReadOnlyMemory<AnimationJointWeight> mask = SelectMaskForUpperActivity(upperActivity, upperClip.Name);
+                            if (!mask.IsEmpty)
+                            {
+                                activeWeights = mask;
+                                layerScratch[layerCount++] = new AnimationClipLayer(
+                                    upperClip.ClipIndex,
+                                    layerPhase,
+                                    Normalized: true,
+                                    Weight: layerWeight,
+                                    Additive: false,
+                                    ReferenceTime: 0f,
+                                    JointWeightsStart: 0U,
+                                    JointWeightsLen: (uint)mask.Length);
+                                nextActiveLayer = upperActivity;
+                            }
+                        }
+                    }
+
+                    if (isBuiltInPoseActivity)
+                    {
+                        activeArmPoseActivity = upperActivity;
+                        activeArmPoseWeight = layerWeight;
+                        nextActiveLayer = upperActivity;
+                    }
                 }
             }
 
             // Hit reaction flinch overlay.
-            if (flinch > 0f && TryResolveClip("flinch", FlinchClip, out MotionBankLoadedClip flinchClip))
+            float effectiveFlinch = flinch > 0f ? flinch : state == CivilianMotionState.Flinching ? 0.5f : 0f;
+            if (effectiveFlinch > 0f && TryResolveClip("flinch", FlinchClip, out MotionBankLoadedClip flinchClip))
             {
-                float flinchPhase = Math.Clamp(1f - flinch, 0f, 1f);
-                float flinchWeight = MathF.Min(1f, flinch * 2f);
+                float flinchPhase = Math.Clamp(1f - effectiveFlinch, 0f, 1f);
+                float flinchWeight = MathF.Min(1f, effectiveFlinch * 2f);
                 layerScratch[layerCount++] = new AnimationClipLayer(flinchClip.ClipIndex, flinchPhase, Normalized: true, Weight: flinchWeight, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
                 nextActiveLayer = FlinchClip;
             }
@@ -968,11 +1103,14 @@ internal sealed class FittedFigure : IDisposable
         activeClip = nextActiveClip;
         activeLayer = nextActiveLayer;
         activeSpeed = nextSpeed;
+        activeWalkWeight = submittedWalkWeight;
+        activeWalkPhase = submittedWalkPhase;
 
-        // 2. Grounded PlantedLegs IK + distance-gated Look-at + all 16 Ue5HumanoidRig Follow/Counter twists via MotionBankBodyLevel.SetPose.
+        // 2. Grounded PlantedLegs IK + distinct carry/work/shelter/greet arm IK + distance-gated Look-at + all 16 Ue5HumanoidRig twists via MotionBankBodyLevel.SetPose.
         int ikCount = 0;
         int overrideCount = 0;
-        if (!portrait && !fallen.HasValue && footwork is { Initialized: true } && motionProfile is not null)
+        bool bypassStationaryLegIk = forcedWalkOverride && (footwork is null || footwork.Walks < 0.05f);
+        if (!portrait && !activeFall && !bypassStationaryLegIk && footwork is { Initialized: true } && motionProfile is not null)
         {
             overrideCount = motionProfile.Legs.Pose(
                 footwork.Steps,
@@ -984,7 +1122,17 @@ internal sealed class FittedFigure : IDisposable
                 out ikCount);
         }
 
-        if (!portrait && !fallen.HasValue && playerLocalPos is Vector3 playerPos)
+        if (!portrait && !activeFall && activeArmPoseActivity is not null && activeArmPoseWeight > 0.001f)
+        {
+            ikCount += AppendRoutineArmIk(
+                activeArmPoseActivity,
+                activeArmPoseWeight,
+                submittedWalkWeight,
+                submittedWalkPhase,
+                ikScratch.AsSpan(ikCount));
+        }
+
+        if (!portrait && !activeFall && playerLocalPos is Vector3 playerPos)
             overrideCount += AppendLookAtOverrides(playerPos, (float)stepDt, overrideScratch.AsSpan(overrideCount));
         else
         {
@@ -1021,6 +1169,204 @@ internal sealed class FittedFigure : IDisposable
         if (!string.Equals(activityId, fallbackClipName, StringComparison.Ordinal) && level.TryGetClip(fallbackClipName, out clip)) return true;
         clip = default;
         return false;
+    }
+
+    private bool ResolvePrimaryHandIsLeft(string activityId)
+    {
+        if (HeldProp is PersonHeldPropBinding prop)
+            return string.Equals(prop.JointName, PersonHeldProps.Ue5LeftHandJoint, StringComparison.Ordinal);
+
+        if (wardrobe.Bank is { } bank
+            && bank.Manifest.Activities.TryGetValue(activityId, out MotionBankActivity? meta)
+            && meta.HandIntents is { Count: > 0 })
+        {
+            for (int i = 0; i < meta.HandIntents.Count; i++)
+            {
+                if (string.Equals(meta.HandIntents[i].Mode, activityId, StringComparison.OrdinalIgnoreCase))
+                    return string.Equals(meta.HandIntents[i].Side, "L", StringComparison.OrdinalIgnoreCase);
+            }
+            return string.Equals(meta.HandIntents[0].Side, "L", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private ReadOnlyMemory<AnimationJointWeight> SelectMaskForUpperActivity(string activityId, string clipName)
+    {
+        if (motionProfile is not null)
+        {
+            if (string.Equals(activityId, "carry", StringComparison.Ordinal))
+            {
+                AnimationJointWeight[] carryMask = ResolvePrimaryHandIsLeft(activityId)
+                    ? motionProfile.LeftArmWeights
+                    : motionProfile.RightArmWeights;
+                if (carryMask.Length > 0) return carryMask;
+            }
+            else if (string.Equals(activityId, "greet", StringComparison.Ordinal))
+            {
+                if (motionProfile.RightArmWeights.Length > 0) return motionProfile.RightArmWeights;
+            }
+            else if (string.Equals(activityId, "work", StringComparison.Ordinal)
+                || string.Equals(activityId, "shelter", StringComparison.Ordinal))
+            {
+                if (motionProfile.ArmsOnlyWeights.Length > 0) return motionProfile.ArmsOnlyWeights;
+            }
+        }
+
+        return SelectSafeUpperMask(clipName);
+    }
+
+    private int AppendRoutineArmIk(
+        string activityId,
+        float weight,
+        float walkWeight,
+        float walkPhase,
+        Span<TwoBoneIk> destination)
+    {
+        if (motionProfile is null || destination.Length == 0 || weight <= 0.001f)
+            return 0;
+
+        int written = 0;
+        bool leftPrimary = ResolvePrimaryHandIsLeft(activityId);
+
+        if (string.Equals(activityId, "carry", StringComparison.Ordinal))
+        {
+            float bob = walkWeight > 0.01f ? 0.025f * walkWeight * MathF.Sin(walkPhase * MathF.Tau * 2f) : 0f;
+            if (TryBuildArmIk(
+                isLeft: leftPrimary,
+                lateralReach: 0.08f,
+                upReach: -0.48f + bob,
+                forwardReach: 0.56f,
+                poleLateral: 0.35f,
+                poleUp: -0.55f,
+                poleForward: -0.35f,
+                weight,
+                out TwoBoneIk carryChain))
+            {
+                destination[written++] = carryChain;
+            }
+            return written;
+        }
+
+        if (string.Equals(activityId, "work", StringComparison.Ordinal))
+        {
+            float stroke = MathF.Sin(workPhase * MathF.Tau);
+            float sweep = MathF.Cos(workPhase * MathF.Tau);
+            if (written < destination.Length && TryBuildArmIk(
+                isLeft: leftPrimary,
+                lateralReach: -0.22f,
+                upReach: -0.34f + (0.14f * stroke),
+                forwardReach: 0.62f + (0.10f * sweep),
+                poleLateral: 0.55f,
+                poleUp: -0.45f,
+                poleForward: -0.20f,
+                weight,
+                out TwoBoneIk dominantWork))
+            {
+                destination[written++] = dominantWork;
+            }
+            if (written < destination.Length && TryBuildArmIk(
+                isLeft: !leftPrimary,
+                lateralReach: -0.28f,
+                upReach: -0.42f - (0.04f * stroke),
+                forwardReach: 0.52f + (0.04f * sweep),
+                poleLateral: 0.45f,
+                poleUp: -0.50f,
+                poleForward: -0.25f,
+                weight,
+                out TwoBoneIk steadyWork))
+            {
+                destination[written++] = steadyWork;
+            }
+            return written;
+        }
+
+        if (string.Equals(activityId, "shelter", StringComparison.Ordinal))
+        {
+            if (written < destination.Length && TryBuildArmIk(
+                isLeft: false,
+                lateralReach: -0.34f,
+                upReach: -0.24f,
+                forwardReach: 0.38f,
+                poleLateral: 0.35f,
+                poleUp: -0.60f,
+                poleForward: 0.10f,
+                weight,
+                out TwoBoneIk rightShelter))
+            {
+                destination[written++] = rightShelter;
+            }
+            if (written < destination.Length && TryBuildArmIk(
+                isLeft: true,
+                lateralReach: -0.34f,
+                upReach: -0.30f,
+                forwardReach: 0.42f,
+                poleLateral: 0.35f,
+                poleUp: -0.60f,
+                poleForward: 0.10f,
+                weight,
+                out TwoBoneIk leftShelter))
+            {
+                destination[written++] = leftShelter;
+            }
+            return written;
+        }
+
+        if (string.Equals(activityId, "greet", StringComparison.Ordinal))
+        {
+            float sway = 0.10f * MathF.Sin(greetPhase * MathF.Tau);
+            if (TryBuildArmIk(
+                isLeft: false,
+                lateralReach: 0.24f + sway,
+                upReach: 0.08f,
+                forwardReach: 0.46f,
+                poleLateral: 0.45f,
+                poleUp: -0.35f,
+                poleForward: 0.12f,
+                weight,
+                out TwoBoneIk greetWave))
+            {
+                destination[written++] = greetWave;
+            }
+            return written;
+        }
+
+        return 0;
+    }
+
+    private bool TryBuildArmIk(
+        bool isLeft,
+        float lateralReach,
+        float upReach,
+        float forwardReach,
+        float poleLateral,
+        float poleUp,
+        float poleForward,
+        float weight,
+        out TwoBoneIk chain)
+    {
+        MotionBankArm? arm = isLeft ? level.Rig.LeftArm : level.Rig.RightArm;
+        Vector3? shoulderOpt = isLeft ? motionProfile?.LeftShoulderModel : motionProfile?.RightShoulderModel;
+        if (arm is not { ReachLength: > 0.05f } resolvedArm || shoulderOpt is not Vector3 shoulder)
+        {
+            chain = default;
+            return false;
+        }
+
+        // Model space: +X is left, -X is right, +Y is up, +Z is forward.
+        float sideSign = isLeft ? 1f : -1f;
+        float r = resolvedArm.ReachLength;
+        Vector3 target = shoulder + new Vector3(lateralReach * sideSign * r, upReach * r, forwardReach * r);
+        Vector3 pole = shoulder + new Vector3(poleLateral * sideSign * r, poleUp * r, poleForward * r);
+        chain = new TwoBoneIk(
+            resolvedArm.Upper,
+            resolvedArm.Lower,
+            resolvedArm.Hand,
+            PoseSpace.Model,
+            target,
+            pole,
+            Math.Clamp(weight, 0f, 1f));
+        return true;
     }
 
     private ReadOnlyMemory<AnimationJointWeight> SelectSafeUpperMask(string clipName)

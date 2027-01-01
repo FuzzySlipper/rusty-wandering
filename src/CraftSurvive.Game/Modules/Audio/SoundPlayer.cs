@@ -149,10 +149,12 @@ internal sealed class SoundPlayer : IDisposable
             return;
         }
 
+        float scale = float.IsFinite(raised.VolumeScale) && raised.VolumeScale >= 0f ? raised.VolumeScale : 1f;
+        float volume = Math.Clamp(sound.Volume * scale, 0f, 1.5f);
         AudioSourceDescriptor descriptor = sound.Placed && raised.At is Vector3 at
-            ? new(clip, sound.Bus, sound.Volume, NormalPitch, false, 1f, sound.RangeMetres, AudioRolloff.LinearDecibels, 0f,
+            ? new(clip, sound.Bus, volume, NormalPitch, false, 1f, sound.RangeMetres, AudioRolloff.LinearDecibels, 0f,
                 AudioEmitterKind.World3d, at, 0UL, Vector3.Zero)
-            : Unplaced(clip, sound.Bus, sound.Volume);
+            : Unplaced(clip, sound.Bus, volume);
         string id = string.Create(CultureInfo.InvariantCulture, $"cue-{signal++}");
         Attempt(() =>
         {
