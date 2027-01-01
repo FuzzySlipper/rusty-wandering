@@ -800,8 +800,9 @@ internal sealed class FirstPersonHeldView : IDisposable
                 : Math.Clamp((weaponReloadFrozenSample ?? weaponReloadClock) / profile.ReloadSeconds, 0f, 1f);
             frame = new ArmClipFrame(relClip, relNorm, Fade: 0.12f);
         }
-        else if (inAds && profile.AdsIdleClip is string adsIdle)
+        else if (inAds && aimingDownSights && profile.AdsIdleClip is string adsIdle)
         {
+            // The clips carry the gun between hip and eye, so it starts down as soon as the aim is let go.
             float adsFade = MathF.Max(0.12f, profile.AdsTransitionSeconds * 0.85f);
             frame = new ArmClipFrame(adsIdle, HoldTime, Fade: adsFade);
         }
