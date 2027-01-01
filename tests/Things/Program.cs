@@ -3202,6 +3202,262 @@ Check.Section("18. WorldThingsModule UseBridge + LotRef + PlayTime + UseBridgeSt
     finally { Directory.Delete(dir, true); }
 });
 
+// 19. Trade-backed shop-shelf:* UseBridge reload order defers until SyncTownShopCounter binds (#13417 R13417-1).
+Check.Section("19. Trade-backed shop-shelf:* UseBridge reload order retains progress and completes once (#13417 R13417-1)", () =>
+{
+    string dir = TempFolder("use-bridge-shop-shelf-reload");
+    try
+    {
+        const string ShopGroup = "town:shelf-reload/provisioner";
+        const string ShelfThingId = $"shop-shelf:{ShopGroup}";
+        const int InitialStock = 6;
+        const int TakeAmount = 2;
+        long pendingId = 0L;
+        float progressBeforeSave = 0f;
+        int rationsBeforeSave = 0;
+
+        // Session 1: Bind an external trade-backed shop-shelf:* container (excluded from BuildSnapshot),
+        // start a witnessed pending take, advance 0.2 s, and save mid-action.
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession session = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => session, () => session, host.Engine.Audio);
+            using WanderingTradeModule trade = new(host.Engine, store, identity, holdings, () => 12d);
+            trade.Start();
+            double clockSec = 50d;
+            using WanderingNoticingModule noticing = new(
+                barriers: barriers,
+                clockSeconds: () => clockSec,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame.ToLocal,
+                localToWorld: frame.ToWorld,
+                frame: frame,
+                engine: host.Engine,
+                store: store,
+                saveIdentity: identity);
+            noticing.Start();
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => false);
+            things.Start();
+            trade.BindWorldPlayer(things.PlayerActor);
+            things.BindWitnessing(noticing, () => clockSec);
+            things.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
+            trade.RegisterGroupLabel(ShopGroup, "Harbor Provisioner");
+            things.RegisterWitness(
+                ActorOrigin.Seeded("town:shelf-reload", "keeper"),
+                "person:shelf-keeper",
+                "Maren Holt",
+                ShopGroup,
+                new Vector3(0f, 0f, -2.5f),
+                facingYawRadians: MathF.PI);
+
+            Container shelfContainer = new(new EntityId(ProductIds.TradeShopContainerBase));
+            holdings.Provenance.RegisterContainer(
+                ShelfThingId,
+                shelfContainer,
+                "Harbor Provisioner counter",
+                new Spot(WorldThingsModule.PlaceName, new Vector3(1.2f, 0f, -1.2f)),
+                FollowedBindingLocation.ShopShelf,
+                takesIn: true,
+                isList: true,
+                owner: Owner.Of(ShopGroup));
+            holdings.Provenance.RestoreContainerWithFollowedNames(
+                ShelfThingId,
+                shelfContainer,
+                [new InventoryStack(InventoryStackId.Parse("shelf.1"), ItemCatalog.Ration.DefinitionId, (ulong)InitialStock)],
+                []);
+
+            things.SyncTownShopCounter(ShelfThingId, ShopGroup, "Harbor Provisioner", shelfContainer, 1.2d, 0d, -1.2d);
+            Check.That(things.BuildSnapshot().Containers.All(c => !string.Equals(c.Id, ShelfThingId, StringComparison.Ordinal)),
+                "external trade-backed shop-shelf:* counter is excluded from WorldThingsSnapshot");
+
+            things.RefreshGaze(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+            rationsBeforeSave = holdings.Held().Where(s => s.Item == ItemCatalog.Ration).Sum(s => s.Count);
+
+            UseOutcome started = things.SubmitContainerTake(ShelfThingId, ItemCatalog.Ration, TakeAmount);
+            Check.Equal(UseStatus.Pending, started.Status, "trade-backed shop-shelf:* take entered Pending");
+            pendingId = started.Id;
+            things.Update(MakeStep(1, 0.2d));
+            Check.That(things.Bridge.TryGetProgress(pendingId, out progressBeforeSave, out float takesBefore)
+                && progressBeforeSave >= 0.15f && progressBeforeSave <= 0.25f
+                && MathF.Abs(takesBefore - WanderingTaking.MindedTakeDurationSeconds) < 0.01f,
+                $"shop-shelf:* pending take recorded elapsed progress before save ({progressBeforeSave}/{takesBefore})");
+
+            Check.That(things.SaveNow(), "WorldThingsModule.SaveNow persisted UseBridgeState mid-take on shop-shelf:*");
+            noticing.SaveNow();
+            holdings.Save();
+            trade.SaveNow();
+        }
+
+        // Session 2: Reproduce exact production reload order:
+        //   Start() -> early StepUseKey (before FollowTowns) -> WorldThingsModule.Update() -> post-placement SyncTownShopCounter -> RefreshGaze -> CompleteRestoredUseBridgeSync!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            SpatialSession session2 = host2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            WorldFrame frame2 = new();
+            Holdings holdings2 = new(host2.Engine, store2, identity);
+            holdings2.Start();
+            WorldBarriers barriers2 = new(host2.Engine.Spatial, () => session2, () => session2, host2.Engine.Audio);
+            using WanderingTradeModule trade2 = new(host2.Engine, store2, identity, holdings2, () => 12d);
+            trade2.Start();
+            double clockSec2 = 50d;
+            using WanderingNoticingModule noticing2 = new(
+                barriers: barriers2,
+                clockSeconds: () => clockSec2,
+                isOverworld: () => true,
+                isNight: () => false,
+                weatherAir: () => default,
+                worldToLocal: frame2.ToLocal,
+                localToWorld: frame2.ToWorld,
+                frame: frame2,
+                engine: host2.Engine,
+                store: store2,
+                saveIdentity: identity);
+            noticing2.Start();
+            using WorldThingsModule things2 = new(host2.Engine, store2, identity, holdings2, barriers2, frame2, (_, _) => 0d, () => false);
+            things2.Start();
+            trade2.BindWorldPlayer(things2.PlayerActor);
+            things2.BindWitnessing(noticing2, () => clockSec2);
+            things2.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
+            trade2.RegisterGroupLabel(ShopGroup, "Harbor Provisioner");
+            things2.RegisterWitness(
+                ActorOrigin.Seeded("town:shelf-reload", "keeper"),
+                "person:shelf-keeper",
+                "Maren Holt",
+                ShopGroup,
+                new Vector3(0f, 0f, -2.5f),
+                facingYawRadians: MathF.PI);
+
+            string matter = noticing2.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+            List<Learned> deedsBeforeResume = [];
+            noticing2.Knowledge.OfMatter("person:shelf-keeper", matter, clockSec2, deedsBeforeResume);
+            int beganBeforeResume = deedsBeforeResume.Count(l => l.Account.What.Contains("reached for", StringComparison.Ordinal));
+            Check.Equal(1, beganBeforeResume, "saved noticing knowledge holds exactly one 'reached for' deed before reload");
+
+            // 1. Early use-key sync runs before FollowTowns has placed the town and bound shop-shelf:*
+            Check.That(things2.HasPendingRestoredUseBridge, "restored shop-shelf:* bridge state starts deferred");
+            _ = things2.StepUseKey(false, 0.016f, new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+            Check.That(things2.HasPendingRestoredUseBridge,
+                "early StepUseKey before shop-shelf:* binding keeps restored bridge state deferred");
+
+            // 2. WorldThingsModule.Update runs before post-placement SyncLiveWorldThings binds the trade shelf
+            things2.Update(MakeStep(1, 0.05d));
+            Check.That(things2.HasPendingRestoredUseBridge,
+                "WorldThingsModule.Update before trade shelf binding does NOT discard deferred shop-shelf:* state");
+            Check.That(!things2.Bridge.TryGet(pendingId, out _),
+                "deferred shop-shelf:* take was NOT prematurely flushed as BrokeOff during pre-placement Update");
+
+            // 3. Post-placement SyncLiveWorldThings binds the live trade shelf container from WanderingTradeModule
+            Container shelfContainer2 = new(new EntityId(ProductIds.TradeShopContainerBase));
+            holdings2.Provenance.RegisterContainer(
+                ShelfThingId,
+                shelfContainer2,
+                "Harbor Provisioner counter",
+                new Spot(WorldThingsModule.PlaceName, new Vector3(1.2f, 0f, -1.2f)),
+                FollowedBindingLocation.ShopShelf,
+                takesIn: true,
+                isList: true,
+                owner: Owner.Of(ShopGroup));
+            holdings2.Provenance.RestoreContainerWithFollowedNames(
+                ShelfThingId,
+                shelfContainer2,
+                [new InventoryStack(InventoryStackId.Parse("shelf.1"), ItemCatalog.Ration.DefinitionId, (ulong)InitialStock)],
+                []);
+
+            things2.SyncTownShopCounter(ShelfThingId, ShopGroup, "Harbor Provisioner", shelfContainer2, 1.2d, 0d, -1.2d);
+            things2.RefreshGaze(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+            things2.CompleteRestoredUseBridgeSync();
+
+            Check.That(!things2.HasPendingRestoredUseBridge,
+                "restored shop-shelf:* bridge state flushed once trade shelf and player pose were ready");
+            Check.That(things2.Bridge.TryGet(pendingId, out UseOutcome resumed) && resumed.Status == UseStatus.Pending,
+                $"reloaded shop-shelf:* take resumed Pending ({resumed})");
+            Check.That(things2.Bridge.TryGetProgress(pendingId, out float resumedInto, out float resumedTakes)
+                && MathF.Abs(resumedInto - progressBeforeSave) < 0.02f && resumedTakes > 0f,
+                $"reloaded shop-shelf:* take preserved elapsed progress ({resumedInto}/{resumedTakes} vs {progressBeforeSave})");
+
+            List<Learned> deedsAfterResume = [];
+            noticing2.Knowledge.OfMatter("person:shelf-keeper", matter, clockSec2, deedsAfterResume);
+            Check.Equal(beganBeforeResume, deedsAfterResume.Count(l => l.Account.What.Contains("reached for", StringComparison.Ordinal)),
+                "reloaded shop-shelf:* take fired ZERO duplicate UsedHow.Began deeds");
+
+            // 4. Step remaining ticks -> completes ONCE, moves exact count, and leaves exact remaining shelf stock!
+            for (int i = 2; i <= 7; i++)
+                things2.Update(MakeStep(i, 0.1d));
+
+            Check.That(things2.Bridge.TryGet(pendingId, out UseOutcome finished) && finished.Status == UseStatus.Finished,
+                $"reloaded shop-shelf:* take completed cleanly ({finished})");
+            Check.Equal(TakeAmount, WorldThingsModule.CountOutcomeMoved(finished),
+                "reloaded shop-shelf:* take moved exact requested amount once");
+            Check.Equal(rationsBeforeSave + TakeAmount,
+                holdings2.Held().Where(s => s.Item == ItemCatalog.Ration).Sum(s => s.Count),
+                "player pack gained exact taken rations once across trade-backed reload");
+            Check.That(things2.TryGetContainerInfo(ShelfThingId, out WorldThingsModule.WorldContainerInfo shelfAfter)
+                && shelfAfter.Items.Where(i => i.Item == ItemCatalog.Ration).Sum(i => i.Count) == InitialStock - TakeAmount,
+                "trade-backed shop-shelf:* stock decreased once with zero duplication");
+            ulong liveShelfUnits = holdings2.Store.View(shelfContainer2.Owner).Stacks
+                .Where(s => s.Definition == ItemCatalog.Ration.DefinitionId)
+                .Aggregate(0UL, (acc, s) => acc + s.Quantity);
+            Check.Equal((ulong)(InitialStock - TakeAmount), liveShelfUnits,
+                "underlying authoritative trade ShelfContainer holds exact remaining stock");
+
+            // 5. Genuinely missing shop-shelf:* stays deferred through pre-placement Update and settles to Refused/BrokeOff
+            //    ONLY after CompleteRestoredUseBridgeSync() runs with live player pose!
+            string missingDir = TempFolder("use-bridge-missing-shelf");
+            try
+            {
+                using (EngineTestHost mHost1 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = missingDir }))
+                using (ProductStore mStore1 = new(mHost1.Engine))
+                {
+                    ProductSaveSlot<UseBridgeState> rawSlot = new(mHost1.Engine, mStore1, SaveManifest.WorldUseBridge, new UseBridgeStateCodec(identity));
+                    Check.That(rawSlot.Save(new UseBridgeState(11L,
+                    [
+                        new PendingUseState(11L, things2.PlayerActor, "shop-shelf:town:gone/provisioner", "take", "Steal (Gone Shop)", true, 0.2f, 0.5f, new Vector3(1.2f, 0f, -1.2f), Item: ItemCatalog.Ration.DefinitionId.Value, Many: 1UL, Stack: "shelf.1", LotIndex: 0),
+                    ])), "persisted missing shop-shelf:* UseBridgeState fixture");
+                }
+
+                using (EngineTestHost mHost2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = missingDir }))
+                using (ProductStore mStore2 = new(mHost2.Engine))
+                {
+                    SpatialSession mSession = mHost2.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+                    WorldFrame mFrame = new();
+                    Holdings mHoldings = new(mHost2.Engine, mStore2, identity);
+                    mHoldings.Start();
+                    WorldBarriers mBarriers = new(mHost2.Engine.Spatial, () => mSession, () => mSession, mHost2.Engine.Audio);
+                    using WorldThingsModule mThings = new(mHost2.Engine, mStore2, identity, mHoldings, mBarriers, mFrame, (_, _) => 0d, () => false);
+                    mThings.Start();
+
+                    // Before player pose is ready, even CompleteRestoredUseBridgeSync defers!
+                    mThings.CompleteRestoredUseBridgeSync();
+                    Check.That(mThings.HasPendingRestoredUseBridge,
+                        "missing shop-shelf:* stays deferred before player pose is ready");
+
+                    _ = mThings.StepUseKey(false, 0.016f, new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+                    mThings.Update(MakeStep(1, 0.05d));
+                    Check.That(mThings.HasPendingRestoredUseBridge,
+                        "missing shop-shelf:* stays deferred through pre-placement Update");
+
+                    mThings.CompleteRestoredUseBridgeSync();
+                    bool gotGone = mThings.Bridge.TryGet(11L, out UseOutcome goneOutcome);
+                    Check.That(!mThings.HasPendingRestoredUseBridge
+                        && gotGone
+                        && goneOutcome.Status == UseStatus.Refused
+                        && goneOutcome.Used is { How: UsedHow.BrokeOff },
+                        $"genuinely missing shop-shelf:* settles cleanly to Refused/BrokeOff after town sync readiness ({goneOutcome})");
+                }
+            }
+            finally { Directory.Delete(missingDir, true); }
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
 return Check.Finish("Things");
 
 sealed class TestHarmRig : IActorMaker<object, object>, IRosterRules, IHarmRules

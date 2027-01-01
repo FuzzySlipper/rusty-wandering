@@ -1025,6 +1025,168 @@ internal static class TakingRuns
         }
     }
 
+    /// <summary>
+    /// End-to-end product reload regression for <c>#13417 R13417-1</c>: saving mid-take against a live
+    /// trade-backed <c>shop-shelf:*</c> counter in a generated town and continuing in a fresh
+    /// <see cref="CraftSurviveProduct"/> session must defer UseBridge restore past the early pre-placement
+    /// use-key sync and <c>WorldThingsModule.Update</c> until <c>FollowTowns</c> and post-placement
+    /// <c>SyncLiveWorldThings</c> bind the trade shelf, retaining progress and completing once without
+    /// duplicating stock or firing duplicate witness <c>Began</c> deeds.
+    /// </summary>
+    internal static void ShopShelfPendingTakeSurvivesFullProductReload()
+    {
+        string saveDir = Directory.CreateTempSubdirectory("actions-taking-shelf-reload-").FullName;
+        try
+        {
+            string targetTownKey = string.Empty;
+            string shopService = string.Empty;
+            string shelfThingId = string.Empty;
+            CatalogItem takenItem = ItemCatalog.Ration;
+            int playerBefore = 0;
+            int shelfBefore = 0;
+            long pendingId = 0L;
+            float progressBeforeSave = 0f;
+            string keeperHolderId = string.Empty;
+            int beganDeedsBeforeSave = 0;
+
+            using (ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false, prebuiltMap: ContinentalWorld.Value, includePeopleMeshes: true))
+            {
+                TownSite site = StandGeneratedTownAtMidday(harness, out PlacedService shopPlace);
+                targetTownKey = site.Key;
+                shopService = shopPlace.Service;
+                string shopGroup = WanderingTradeModule.ShopKeyFor(site.Key, shopService);
+                shelfThingId = $"shop-shelf:{shopGroup}";
+
+                harness.Call(p =>
+                {
+                    Check.That(p.ProbeThings.TryGetContainerInfo(shelfThingId, out WorldThingsModule.WorldContainerInfo shelfInfo)
+                        && shelfInfo.Items.Count > 0,
+                        $"generated town bound trade-backed counter '{shelfThingId}'");
+                    ActiveTownPersonSnapshot keeperSnap = p.ProbeTownPeople!.AllPeople()
+                        .First(person => string.Equals(person.Person.Work?.Service, shopService, StringComparison.Ordinal)
+                            && person.State is TownPersonState.Anchored or TownPersonState.Walking);
+                    keeperHolderId = WanderingNoticingIds.PersonHolderId(keeperSnap.Person.Id);
+
+                    Vector3 forward = ServiceForward(shopPlace.Turn);
+                    double standX = shelfInfo.WorldX + (forward.X * 1.15d);
+                    double standZ = shelfInfo.WorldZ + (forward.Z * 1.15d);
+                    p.ProbePlayer.Teleport(standX, p.ProbeTerrain.GroundAt(standX, standZ), standZ);
+                });
+
+                for (int i = 0; i < 6; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    p.ProbeThings.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
+                    Check.That(p.ProbeThings.TryGetContainerInfo(shelfThingId, out WorldThingsModule.WorldContainerInfo shelfInfo)
+                        && shelfInfo.Items.Count > 0,
+                        "trade-backed shop shelf available after stepping up to counter");
+                    takenItem = shelfInfo.Items[0].Item;
+                    shelfBefore = shelfInfo.Items.Where(i => i.Item == takenItem).Sum(i => i.Count);
+                    playerBefore = p.ProbeInventory.Count(takenItem);
+                    Check.That(shelfBefore >= 1, $"shop counter stocks at least 1 {takenItem.Code} (found {shelfBefore})");
+
+                    UseOutcome submitted = p.ProbeThings.SubmitContainerTake(shelfThingId, takenItem, 1);
+                    Check.Equal(UseStatus.Pending, submitted.Status, "trade-backed shop-shelf:* take entered Pending");
+                    pendingId = submitted.Id;
+                });
+
+                // Step ~0.2 s (12 frames at 60 Hz) so progress is mid-flight, then save!
+                for (int i = 0; i < 12; i++) harness.Update();
+
+                harness.Call(p =>
+                {
+                    Check.That(p.ProbeThings.Bridge.TryGet(pendingId, out UseOutcome mid) && mid.Status == UseStatus.Pending,
+                        $"shop-shelf:* take still Pending before save ({mid})");
+                    Check.That(p.ProbeThings.Bridge.TryGetProgress(pendingId, out progressBeforeSave, out float takesBefore)
+                        && progressBeforeSave >= 0.12f && progressBeforeSave < takesBefore,
+                        $"shop-shelf:* take recorded mid-action progress before save ({progressBeforeSave}/{takesBefore})");
+
+                    WanderingNoticingModule noticing = p.ProbeNoticing!;
+                    string matter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+                    List<Learned> deeds = [];
+                    noticing.Knowledge.OfMatter(keeperHolderId, matter, noticing.ClockNow, deeds);
+                    beganDeedsBeforeSave = deeds.Count(l => l.Account.What.Contains("reached for", StringComparison.Ordinal));
+
+                    Check.That(p.ProbeFlushExpeditionSaves(), "flushed expedition saves mid-take on trade-backed shop-shelf:*");
+                });
+            }
+
+            // Fresh world session reload: do NOT teleport — resume right at the saved counter position!
+            using (ProductHarness reloaded = new(persistenceFolder: saveDir, enterClimbHall: false, includePeopleMeshes: true))
+            {
+                reloaded.Call(p =>
+                {
+                    p.ProbeThings.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
+                    Check.That(p.ProbeThings.HasPendingRestoredUseBridge,
+                        "fresh reloaded session starts with deferred restored UseBridgeState before town sync");
+                });
+
+                // Frame 1 executes early OnUseKeyStep -> FollowTowns -> WorldThingsModule.Update -> post-placement SyncLiveWorldThings -> RefreshGaze.
+                bool resumedVerified = false;
+                for (int frameIdx = 1; frameIdx <= 12 && !resumedVerified; frameIdx++)
+                {
+                    reloaded.Update();
+                    reloaded.Call(p =>
+                    {
+                        if (p.ProbeThings.HasPendingRestoredUseBridge)
+                            return;
+
+                        Check.That(p.ProbeThings.TryGetContainerInfo(shelfThingId, out _),
+                            $"reloaded town bound live trade shelf '{shelfThingId}' before UseBridge flush");
+                        Check.That(p.ProbeThings.Bridge.TryGet(pendingId, out UseOutcome resumed)
+                            && resumed.Status == UseStatus.Pending,
+                            $"reloaded trade-backed shop-shelf:* take resumed Pending instead of BrokeOff ({resumed})");
+                        Check.That(p.ProbeThings.Bridge.TryGetProgress(pendingId, out float resumedInto, out float resumedTakes)
+                            && resumedInto >= progressBeforeSave - 0.02f && resumedInto < resumedTakes,
+                            $"reloaded trade-backed shop-shelf:* take retained elapsed progress ({resumedInto}/{resumedTakes} vs {progressBeforeSave})");
+
+                        WanderingNoticingModule noticing = p.ProbeNoticing!;
+                        string matter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+                        List<Learned> deedsAfterResume = [];
+                        noticing.Knowledge.OfMatter(keeperHolderId, matter, noticing.ClockNow, deedsAfterResume);
+                        Check.Equal(beganDeedsBeforeSave,
+                            deedsAfterResume.Count(l => l.Account.What.Contains("reached for", StringComparison.Ordinal)),
+                            "reloaded trade-backed shop-shelf:* take fired ZERO duplicate 'reached for' deeds");
+                        resumedVerified = true;
+                    });
+                }
+
+                Check.That(resumedVerified, "reloaded trade-backed shop-shelf:* take resumed Pending once town shelf bound");
+
+                // Advance remaining frames for the resumed take to complete once.
+                for (int i = 0; i < 45; i++) reloaded.Update();
+
+                reloaded.Call(p =>
+                {
+                    Check.That(p.ProbeThings.Bridge.TryGet(pendingId, out UseOutcome finished)
+                        && finished.Status == UseStatus.Finished,
+                        $"reloaded trade-backed shop-shelf:* take completed cleanly ({finished})");
+                    Check.Equal(1, WorldThingsModule.CountOutcomeMoved(finished),
+                        "reloaded trade-backed shop-shelf:* take moved exactly 1 item once");
+                    Check.Equal(playerBefore + 1, p.ProbeInventory.Count(takenItem),
+                        "player pack gained exact taken item once across full product reload");
+                    Check.That(p.ProbeThings.TryGetContainerInfo(shelfThingId, out WorldThingsModule.WorldContainerInfo shelfAfter)
+                        && shelfAfter.Items.Where(i => i.Item == takenItem).Sum(i => i.Count) == shelfBefore - 1,
+                        "world shop-shelf:* stock reflects exact single deduction with zero duplication");
+                    TownSite? liveSite = p.ProbeTownPresence?.Site;
+                    Check.That(liveSite is not null && string.Equals(liveSite.Key, targetTownKey, StringComparison.Ordinal),
+                        $"reloaded session standing in saved town '{targetTownKey}'");
+                    Check.Equal(shelfBefore - 1,
+                        p.ProbeTrade.TryGetShopInfo(liveSite!, shopService, out ShopCounterInfo shopAfter)
+                            ? shopAfter.Items.Where(i => i.Item == takenItem).Sum(i => i.Count)
+                            : -1,
+                        "WanderingTradeModule shop stock matches world shelf deduction with zero duplication");
+                });
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(saveDir))
+                Directory.Delete(saveDir, recursive: true);
+        }
+    }
+
     private static TownSite StandGeneratedTownAtMidday(ProductHarness harness, out PlacedService shopPlace)
     {
         TownSite? chosen = null;

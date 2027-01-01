@@ -52,6 +52,8 @@ public sealed partial class CraftSurviveProduct
     private Settlements.WalkedPlaces walkedPlaces = Settlements.WalkedPlaces.None;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<WalkedPlace, byte> townsAsked = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<(int World, TownSite Site)> townsStood = new();
+    private int pendingTownStands;
+    private bool townsFollowedOnce;
     private int townWorld;
     private (double X, double Z)? townsLookedFrom;
     private readonly TownCollision townCollision;
@@ -68,6 +70,7 @@ public sealed partial class CraftSurviveProduct
         townsAsked.Clear();
         townsStood.Clear();
         townsLookedFrom = null;
+        townsFollowedOnce = false;
         townSites = [];
         walkedPlaces = Settlements.Walking(worlds.Current.Map);
         if (walkedPlaces.All.FirstOrDefault(place => place.Site.Kind == SettlementKind.Port) is WalkedPlace port) StandTown(port);
@@ -100,11 +103,23 @@ public sealed partial class CraftSurviveProduct
         foreach (WalkedPlace place in walkedPlaces.Within(x, z, TownLookaheadMetres))
         {
             if (!townsAsked.TryAdd(place, 0)) continue;
-            _ = Task.Run(() => MapRegions.Carrying(true, () =>
+            Interlocked.Increment(ref pendingTownStands);
+            _ = Task.Run(() =>
             {
-                if (place.Stands && TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt, townDevelopment.For(place.Site.Key)) is TownSite stood) townsStood.Enqueue((world, stood));
-                return 0;
-            }));
+                try
+                {
+                    MapRegions.Carrying(true, () =>
+                    {
+                        if (place.Stands && TownSite.For(place.Seated, townContent, TownGroundAt, WaterDepthAt, townDevelopment.For(place.Site.Key)) is TownSite stood)
+                            townsStood.Enqueue((world, stood));
+                        return 0;
+                    });
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref pendingTownStands);
+                }
+            });
         }
     }
 
@@ -164,6 +179,7 @@ public sealed partial class CraftSurviveProduct
         countersSeen = null;
         townGoodsSyncedSite = null;
         townGoodsSyncedRevision = 0;
+        townsFollowedOnce = false;
     }
 
     private void DisposeTowns()
@@ -173,6 +189,7 @@ public sealed partial class CraftSurviveProduct
         townPresence = null;
         townSites = [];
         walkedPlaces = Settlements.WalkedPlaces.None;
+        townsFollowedOnce = false;
         townWorld++;
     }
 
@@ -202,7 +219,17 @@ public sealed partial class CraftSurviveProduct
         SyncTownCounters();
 
         town.Aim(player.InSeparateSpace ? null : player.LocalEyePosition, player.AimForward);
+        townsFollowedOnce = true;
     }
+
+    /// <summary>
+    /// Whether <see cref="FollowTowns"/> has run and no nearby walked-place standing task is still pending
+    /// completion, so live trade shelves for the player's current spot can be considered fully synchronized (#13417).
+    /// </summary>
+    private bool TownPlacementReadyForReload =>
+        townsFollowedOnce
+        && Volatile.Read(ref pendingTownStands) == 0
+        && townsStood.IsEmpty;
 
     /// <summary>
     /// Keeps <see cref="TownPresence.LeaveCounters"/> and walking collision synchronized with live keeper workpost

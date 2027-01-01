@@ -1401,8 +1401,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!player.InSeparateSpace)
         {
             worldThings.SyncLiveOccupants(GatherDoorwayOccupants());
-            SyncTownOwnedGoodsForThings();
             SyncTownWitnessesForThings();
+            SyncTownOwnedGoodsForThings();
         }
 
         dynamicWorldThings.Clear();
@@ -1598,6 +1598,24 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private TownSite? townGoodsSyncedSite;
     private ulong townGoodsSyncedRevision;
+
+    /// <summary>
+    /// Resolves any deferred restored <see cref="UseBridgeState"/> once player pose, town placement, and live trade
+    /// shelf bindings are ready, preventing premature <see cref="UsedHow.BrokeOff"/> on <c>shop-shelf:*</c> reload (#13417).
+    /// </summary>
+    private void TryCompleteRestoredUseBridgeSync()
+    {
+        if (!worldBuilt || !worldThings.HasPendingRestoredUseBridge)
+            return;
+        if (player.InSeparateSpace || (worldLocations is not null && !worldLocations.HasLivePlayerBody))
+            return;
+        if (!TownPlacementReadyForReload)
+            return;
+        if (townPresence?.Site is TownSite activeSite
+            && (!ReferenceEquals(townGoodsSyncedSite, activeSite) || townGoodsSyncedRevision != townPresence.Revision))
+            return;
+        worldThings.CompleteRestoredUseBridgeSync();
+    }
 
     private void SyncTownOwnedGoodsForThings()
     {
@@ -2583,6 +2601,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 if (worldThings.IsUseMenuOpen) worldThings.CloseUseList();
                 ui.PublishThingsPrompt(null);
             }
+            TryCompleteRestoredUseBridgeSync();
             PublishSled();
             SyncLivePlace();
             PublishAppearanceSnapshot(update.Facts.HostElapsedSeconds);

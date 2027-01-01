@@ -461,7 +461,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!ReferenceEquals(registeredPlayTime, playTime))
         {
             registeredPlayTime = playTime;
-            playTime.Takes(WorldUseTimeKey, () => uses is not null && uses.Busy(playerActor));
+            playTime.Takes(WorldUseTimeKey, () => (uses is not null && uses.Busy(playerActor)) || HasPendingRestoredBridgeForPlayer());
         }
         if (uses is not null && !ReferenceEquals(uses.Play, playTime) && boundBarriers is not null && boundThings is not null)
             RebindSession(boundBarriers, boundThings);
@@ -485,16 +485,30 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         else thingColliders.Remove(thingId);
     }
 
+    /// <summary>Whether restored <see cref="UseBridgeState"/> is still awaiting live player pose or trade shelf binding (#13417).</summary>
+    internal bool HasPendingRestoredUseBridge => pendingRestoredUseBridge is not null;
+
     /// <summary>Reads current pending screen-to-world uses as plain-value <see cref="UseBridgeState"/> (#13417).</summary>
     internal UseBridgeState ReadUseBridge() =>
-        pendingRestoredUseBridge ?? useBridge?.Read() ?? new UseBridgeState(0, []);
+        pendingRestoredUseBridge ?? ToWorldUseBridgeState(useBridge?.Read());
 
     /// <summary>Restores pending screen-to-world uses immediately into live <see cref="Bridge"/> (#13417).</summary>
     internal void RestoreUseBridge(UseBridgeState? saved)
     {
         EnsureSessionBound();
         pendingRestoredUseBridge = null;
-        useBridge!.Restore(saved);
+        useBridge!.Restore(ToLocalUseBridgeState(saved));
+    }
+
+    /// <summary>
+    /// Resolves any deferred restored <see cref="UseBridgeState"/> once live player pose and town trade shelves
+    /// have finished synchronizing on reload, allowing genuinely missing <c>shop-shelf:*</c> targets to settle
+    /// cleanly as <see cref="UsedHow.BrokeOff"/> without discarding live trade-shelf takes prior to placement (#13417).
+    /// </summary>
+    internal void CompleteRestoredUseBridgeSync()
+    {
+        EnsureSessionBound();
+        TryFlushRestoredUseBridge(forceMissing: true);
     }
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Pointing"/> instance.</summary>
@@ -2059,6 +2073,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         thingColliders.Clear();
         pendingRestoredCarriedOff = null;
         pendingRestoredUseBridge = null;
+        hasLivePlayerPose = false;
         useBridge?.Restore(null);
         useBridgeDirty = true;
         nextBagSequence = 1L;
@@ -2076,7 +2091,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!started || disposed) return;
         float dt = (float)Math.Clamp(step.ElapsedSeconds, 0d, 0.25d);
         EnsureSessionBound();
-        TryFlushRestoredUseBridge(forceMissing: true);
+        TryFlushRestoredUseBridge(forceMissing: false);
         if (liveOccupants is not null && !IsSeparateNow && HasLivePlayerBody)
             SyncLiveOccupants(liveOccupants());
         doorways!.Step(dt);
@@ -2198,6 +2213,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
                 things.Move(shelfThingId, in spot);
                 holdings.Provenance.MoveContainer(shelfThingId, spot);
             }
+            TryFlushRestoredUseBridge(forceMissing: false);
             return shelfThingId;
         }
 
@@ -2303,6 +2319,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             transferringContainers.Remove(shelfThingId);
         }
 
+        TryFlushRestoredUseBridge(forceMissing: false);
         return shelfThingId;
     }
 
@@ -3289,8 +3306,6 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             return;
         }
         roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
-        hasLivePlayerPose = true;
-        TryFlushRestoredUseBridge(forceMissing: false);
         hasLivePlayerPose = true;
         TryFlushRestoredUseBridge(forceMissing: false);
         Gaze gaze = new(eyeLocal, lookDir);
@@ -4858,10 +4873,11 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         if (pendingRestoredUseBridge is null || useBridge is null || IsSeparateNow)
             return;
+        if (!hasLivePlayerPose || !HasLivePlayerBody)
+            return;
 
         if (!forceMissing)
         {
-            if (!hasLivePlayerPose) return;
             for (int i = 0; i < pendingRestoredUseBridge.Pending.Count; i++)
             {
                 string thingId = pendingRestoredUseBridge.Pending[i].Thing;
@@ -4872,7 +4888,40 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
         UseBridgeState toRestore = pendingRestoredUseBridge;
         pendingRestoredUseBridge = null;
-        useBridge.Restore(toRestore);
+        useBridge.Restore(ToLocalUseBridgeState(toRestore));
+    }
+
+    private bool HasPendingRestoredBridgeForPlayer()
+    {
+        if (pendingRestoredUseBridge is not { Pending.Count: > 0 }) return false;
+        for (int i = 0; i < pendingRestoredUseBridge.Pending.Count; i++)
+            if (pendingRestoredUseBridge.Pending[i].Who == playerActor) return true;
+        return false;
+    }
+
+    private UseBridgeState ToWorldUseBridgeState(UseBridgeState? state)
+    {
+        if (state is null) return new UseBridgeState(0, []);
+        if (state.Pending.Count == 0 || IsSeparateNow) return state;
+        List<PendingUseState> converted = new(state.Pending.Count);
+        for (int i = 0; i < state.Pending.Count; i++)
+        {
+            PendingUseState one = state.Pending[i];
+            converted.Add(one with { Where = frame.ToWorld(one.Where) });
+        }
+        return new UseBridgeState(state.NextId, converted);
+    }
+
+    private UseBridgeState? ToLocalUseBridgeState(UseBridgeState? state)
+    {
+        if (state is null || state.Pending.Count == 0 || IsSeparateNow) return state;
+        List<PendingUseState> converted = new(state.Pending.Count);
+        for (int i = 0; i < state.Pending.Count; i++)
+        {
+            PendingUseState one = state.Pending[i];
+            converted.Add(one with { Where = frame.ToLocal(one.Where) });
+        }
+        return new UseBridgeState(state.NextId, converted);
     }
 
     private void SyncSavedDoorStates()
