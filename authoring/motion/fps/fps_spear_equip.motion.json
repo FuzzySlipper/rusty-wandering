@@ -1,0 +1,38 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_spear_equip",
+  "name": "FPS_Spear_Equip",
+  "description": "Draws a spear: up from low at the hip, a little past its hold, and into it.",
+  "weapon": "boar_spear",
+  "hold": {
+    "clip": "FPS_Spear_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.4,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.24,
+    "recover": 0.34,
+    "end": 0.4
+  },
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [52.07, -55.52, 0.3768], "aim": [7.61, 16.28], "edgeDir": [-0.7249, -0.6284, 0.2821], "forearm": [0.58, 0.077, -0.812], "offForearm": [0.243, 0.96, 0.134], "ease": "out"},
+        {"t": 0.24, "pos": [39.11, -30.58, 0.4406], "aim": [1.22, 47.78], "edgeDir": [-0.5009, -0.5762, 0.6458], "forearm": [0.545, -0.181, -0.82], "offForearm": [-0.069, 0.923, -0.379], "ease": "inOut"},
+        {"t": 0.4, "pos": [40.18, -33.25, 0.4246], "aim": [1.72, 44.17], "edgeDir": [-0.5035, -0.612, 0.6099], "forearm": [0.541, -0.133, -0.831], "offForearm": [-0.063, 0.945, -0.32]}
+      ]
+    }
+  ]
+}

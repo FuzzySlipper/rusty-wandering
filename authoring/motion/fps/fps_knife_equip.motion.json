@@ -1,0 +1,38 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_knife_equip",
+  "name": "FPS_Knife_Equip",
+  "description": "Draws a knife: up from low at the hip, a little past its hold, and into it.",
+  "weapon": "bowie_knife",
+  "hold": {
+    "clip": "FPS_Knife_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.4,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.24,
+    "recover": 0.34,
+    "end": 0.4
+  },
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [70.47, -54.56, 0.3146], "aim": [4.65, 32.29], "edgeDir": [-0.8924, -0.3447, 0.2912], "forearm": [0.323, -0.153, -0.934], "ease": "out"},
+        {"t": 0.24, "pos": [47.3, -27.19, 0.3717], "aim": [-14.24, 61.43], "edgeDir": [-0.748, -0.3854, 0.5403], "forearm": [0.374, -0.502, -0.78], "ease": "inOut"},
+        {"t": 0.4, "pos": [49.17, -30.12, 0.3557], "aim": [-11.98, 58.02], "edgeDir": [-0.7494, -0.4131, 0.5174], "forearm": [0.368, -0.455, -0.811]}
+      ]
+    }
+  ]
+}

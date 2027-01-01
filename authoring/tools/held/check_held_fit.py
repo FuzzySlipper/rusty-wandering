@@ -35,12 +35,24 @@ from wrist_range import turned_back
 ROOT = Path(__file__).resolve().parents[3]
 HELD = ROOT / "content/game/held"
 CLIPS = {
-    "sword": ("FPS_Sword_Idle", "FPS_Sword_Slash"),
-    "knife": ("FPS_Knife_Idle", "FPS_Knife_Slash"),
-    "hatchet": ("FPS_Hatchet_Idle", "FPS_Hatchet_Chop"),
-    "heavy_tool": ("FPS_Pickaxe_Idle", "FPS_Pickaxe_Swing"),
-    "spear": ("FPS_Spear_Idle", "FPS_Spear_Thrust"),
+    "sword": ("FPS_Sword_Idle", "FPS_Sword_Slash", "FPS_Sword_Equip"),
+    "knife": ("FPS_Knife_Idle", "FPS_Knife_Slash", "FPS_Knife_Equip"),
+    "hatchet": ("FPS_Hatchet_Idle", "FPS_Hatchet_Chop", "FPS_Hatchet_Equip"),
+    "heavy_tool": ("FPS_Pickaxe_Idle", "FPS_Pickaxe_Swing", "FPS_Pickaxe_Equip"),
+    "spear": ("FPS_Spear_Idle", "FPS_Spear_Thrust", "FPS_Spear_Equip"),
     "pistol": ("FPS_Pistol_Idle", "FPS_Pistol_Fire", "FPS_Pistol_Ads", "FPS_Pistol_Ads_Fire", "FPS_Pistol_Reload"),
+}
+# What plays from each hold and comes back to it. A draw only comes to it.
+HOLDS = {
+    "FPS_Sword_Idle": ("FPS_Sword_Equip", "FPS_Sword_Slash"),
+    "FPS_Knife_Idle": ("FPS_Knife_Equip", "FPS_Knife_Slash"),
+    "FPS_Hatchet_Idle": ("FPS_Hatchet_Equip", "FPS_Hatchet_Chop"),
+    "FPS_Pickaxe_Idle": ("FPS_Pickaxe_Equip", "FPS_Pickaxe_Swing"),
+    "FPS_Spear_Idle": ("FPS_Spear_Equip", "FPS_Spear_Thrust"),
+    "FPS_Pistol_Idle": ("FPS_Pistol_Fire", "FPS_Pistol_Reload"),
+    "FPS_Pistol_Ads": ("FPS_Pistol_Ads_Fire",),
+    "FPS_Rifle_Idle": ("FPS_Firearm_Equip", "FPS_Rifle_Fire", "FPS_HeavyLongarm_Fire", "FPS_Rifle_Reload", "FPS_Stocked_Reload"),
+    "FPS_Rifle_Ads": ("FPS_Rifle_Ads_Fire", "FPS_HeavyLongarm_Ads_Fire"),
 }
 RIFLE_CLIPS = ("FPS_Rifle_Idle", "FPS_Rifle_Fire", "FPS_Rifle_Ads", "FPS_Rifle_Ads_Fire")
 
@@ -56,6 +68,8 @@ FRONT_SIGHT_DEG = 0.5  # No crosshair shows while aiming, so the front sight has
 WRIST_DEG = 1.0
 GRIP_MM = 45.0  # The fingers' middle from the grip point, along the handle.
 SETTLE_MM = 5.0
+SETTLE_DEG = 2.0
+SHAKE_MM = 12.0  # How far a hand may be from midway between the frames beside it in a draw or reload, while it is ahead of the eye.
 RELEASE_MM = 60.0  # A clear palm-width withdrawal, measured at the original hand-to-stock contact.
 OPEN_DEG = 20.0  # The hand must open as well as leave the stock.
 HANDLE_RAKE_DEG = 20.0  # A pistol's handle leaves the barrel by at least this much.
@@ -163,6 +177,11 @@ class Rig:
 def degrees_apart(a, b):
     size = math.sqrt(dot(a, a) * dot(b, b))
     return math.degrees(2 * math.acos(min(1.0, abs(dot(a, b)) / size)))
+
+
+def angle_between(a, b):
+    """Degrees between two turns given as rows."""
+    return math.degrees(math.acos(max(-1.0, min(1.0, (sum(dot(p, q) for p, q in zip(a, b)) - 1) / 2))))
 
 
 def hammer_sweep(path):
@@ -365,18 +384,40 @@ def main():
                     if abs(right) > PISTOL_SIGHT_DEG / 3 or not -PISTOL_SIGHT_DEG < up < 0:
                         problems.append(f"{weapon} in {played}: the {name} sight is {right:.1f}° right, {up:.1f}° up of the crosshair")
 
-    # A gun comes back to its hold after the shot.
-    for ready, shots in (("FPS_Rifle_Idle", ("FPS_Rifle_Fire", "FPS_HeavyLongarm_Fire")),
-                         ("FPS_Rifle_Ads", ("FPS_Rifle_Ads_Fire", "FPS_HeavyLongarm_Ads_Fire")),
-                         ("FPS_Pistol_Idle", ("FPS_Pistol_Fire",)), ("FPS_Pistol_Ads", ("FPS_Pistol_Ads_Fire",))):
-        for played in arms.clips:
-            shot, _, weapon = played.partition("@")
-            if shot in shots:
-                base = f"{ready}@{weapon}" if weapon else ready
-                last = arms.frames(played) - 1
-                off = max(1000 * math.dist(arms.place(base, 0, h).move, arms.place(played, last, h).move) for h in ("hand_r", "hand_l"))
-                if off > SETTLE_MM:
-                    problems.append(f"{played}: ends {off:.0f} mm from {base}")
+    def settles(weapon, hold, clip):
+        """A clip meets the weapon's hold, with both hands, where it leaves it and comes back."""
+        held, played = (f"{c}@{weapon}" if f"{c}@{weapon}" in arms.clips else c for c in (hold, clip))
+        if played not in arms.clips:
+            problems.append(f"{weapon}: no clip {clip}")
+            return
+        if (held, played) in settled:
+            return
+        settled.add((held, played))
+        last = arms.frames(played) - 1
+        for name, frame in (("ends", last),) if clip.endswith("_Equip") else (("starts", 0), ("ends", last)):
+            off = max(1000 * math.dist(arms.place(held, 0, h).move, arms.place(played, frame, h).move) for h in ("hand_r", "hand_l"))
+            turn = max(angle_between(arms.place(held, 0, h).turn, arms.place(played, frame, h).turn) for h in ("hand_r", "hand_l"))
+            if off > SETTLE_MM or turn > SETTLE_DEG:
+                problems.append(f"{weapon}: {played} {name} {off:.0f} mm and {turn:.0f}° from {held}")
+        if clip.endswith(("_Equip", "_Reload")):
+            for h in ("hand_r", "hand_l"):
+                path = [arms.place(played, f, h).move for f in range(last + 1)]
+                jump, at = max(((1000 * math.dist(b, [(p + q) / 2 for p, q in zip(a, c)]), f)
+                                for f, (a, b, c) in enumerate(zip(path, path[1:], path[2:]), 1) if view(b)[2] > 0), default=(0, 0))
+                if jump > SHAKE_MM:
+                    problems.append(f"{weapon}: {h} jumps {jump:.0f} mm in {played} at frame {at}")
+
+    settled = set()
+    for family, weapons in [*FAMILIES.items(), ("rifle", [*LONG_GUNS, STOCKED])]:
+        mine = ("FPS_Rifle_Idle", "FPS_Rifle_Ads") if family == "rifle" else [c for c in CLIPS[family] if c in HOLDS]
+        for weapon in weapons:
+            for hold in mine:
+                for clip in HOLDS[hold]:
+                    others = {"FPS_Stocked_Reload": weapon != STOCKED, "FPS_Rifle_Reload": weapon == STOCKED}
+                    if clip.endswith("_Fire") and family == "rifle":
+                        others[clip] = ("Heavy" in clip) != (weapon in HEAVY_SHOTS)
+                    if not others.get(clip):
+                        settles(weapon, hold, clip)
 
     # The other long guns use the shared reload. Inspect this rifle's own
     # take and compare the two sockets in model space as the weapon moves.
@@ -458,8 +499,6 @@ def main():
             if weapon != weapons[0]:
                 problems += [f"{weapon}: has no {c}@{weapon}, so it would play the {weapons[0]}'s hands"
                              for c in CLIPS[family] if f"{c}@{weapon}" not in arms.clips]
-            if family != "pistol":
-                check(weapon, "FPS_Melee_Equip", 0)
     for weapon in [*LONG_GUNS, STOCKED]:
         checked.add(weapon)
         for clip in RIFLE_CLIPS:

@@ -89,7 +89,6 @@ internal sealed class FirstPersonHeldView : IDisposable
     private const float OffHandYieldDropMetres = 0.42f;
     private const float OffHandYieldPitchDegrees = -36f;
     private const float RegripRollDegrees = 7.5f;
-    private const string MeleeEquipClipName = "FPS_Melee_Equip";
     private const string FirearmEquipClipName = "FPS_Firearm_Equip";
 
     // Raised melee/unarmed guard posture blended by shared RustyWorlds Guard.Height (#13109).
@@ -144,12 +143,12 @@ internal sealed class FirstPersonHeldView : IDisposable
         string IdleClip,
         ArmClip AttackClip,
         Vector3 HandHold,
+        string EquipClip,
         bool UsesClipLeftHand = false,
         TwoHandOffGrip? TwoHand = null,
         string? ReloadClip = null,
         float ReloadSeconds = 0f,
         bool UsesClipLeftHandOnReload = false,
-        string EquipClip = MeleeEquipClipName,
         string? AdsIdleClip = null,
         ArmClip? AdsAttackClip = null,
         float AdsTransitionSeconds = 0.30f,
@@ -184,40 +183,47 @@ internal sealed class FirstPersonHeldView : IDisposable
     private static readonly MeleeAnimProfile SwordProfile = new(
         IdleClip: "FPS_Sword_Idle",
         AttackClip: new ArmClip("FPS_Sword_Slash", new ClipMarks(Start: 0f, Strike: 0.259f, Recover: 0.414f, End: 1.0f)) { Fade = 0.06f },
-        HandHold: new Vector3(0f, -90f, 26f));
+        HandHold: new Vector3(0f, -90f, 26f),
+        EquipClip: "FPS_Sword_Equip");
 
     private static readonly MeleeAnimProfile KnifeProfile = new(
         IdleClip: "FPS_Knife_Idle",
         AttackClip: new ArmClip("FPS_Knife_Slash", new ClipMarks(Start: 0f, Strike: 0.271f, Recover: 0.438f, End: 1.0f)) { Fade = 0.05f },
-        HandHold: new Vector3(0f, -90f, 20f));
+        HandHold: new Vector3(0f, -90f, 20f),
+        EquipClip: "FPS_Knife_Equip");
 
     private static readonly MeleeAnimProfile HatchetProfile = new(
         IdleClip: "FPS_Hatchet_Idle",
         AttackClip: new ArmClip("FPS_Hatchet_Chop", new ClipMarks(Start: 0f, Strike: 0.290f, Recover: 0.452f, End: 1.0f)) { Fade = 0.06f },
-        HandHold: new Vector3(0f, -90f, 14f));
+        HandHold: new Vector3(0f, -90f, 14f),
+        EquipClip: "FPS_Hatchet_Equip");
 
     private static readonly MeleeAnimProfile TwoHandAxeProfile = new(
         IdleClip: "FPS_Pickaxe_Idle",
         AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.321f, Recover: 0.487f, End: 1.0f)) { Fade = 0.07f },
         HandHold: new Vector3(0f, -76f, 14f),
+        EquipClip: "FPS_Pickaxe_Equip",
         TwoHand: HeavyToolTwoHand);
 
     private static readonly MeleeAnimProfile PickaxeProfile = new(
         IdleClip: "FPS_Pickaxe_Idle",
         AttackClip: new ArmClip("FPS_Pickaxe_Swing", new ClipMarks(Start: 0f, Strike: 0.321f, Recover: 0.487f, End: 1.0f)) { Fade = 0.07f },
         HandHold: new Vector3(0f, -76f, 16f),
+        EquipClip: "FPS_Pickaxe_Equip",
         TwoHand: HeavyToolTwoHand);
 
     private static readonly MeleeAnimProfile SpearProfile = new(
         IdleClip: "FPS_Spear_Idle",
         AttackClip: new ArmClip("FPS_Spear_Thrust", new ClipMarks(Start: 0f, Strike: 0.355f, Recover: 0.613f, End: 1.0f)) { Fade = 0.06f },
         HandHold: new Vector3(0f, -104f, 50f),
+        EquipClip: "FPS_Spear_Equip",
         TwoHand: PolearmTwoHand);
 
     private static readonly MeleeAnimProfile FistsProfile = new(
         IdleClip: "FPS_Fists_Idle",
         AttackClip: new ArmClip("FPS_Fists_Punch", new ClipMarks(Start: 0f, Strike: 0.333f, Recover: 0.583f, End: 1.0f)) { Fade = 0.06f },
         HandHold: DefaultHold,
+        EquipClip: "FPS_Fists_Idle",
         UsesClipLeftHand: true);
 
     private static readonly MeleeAnimProfile PistolProfile = new(

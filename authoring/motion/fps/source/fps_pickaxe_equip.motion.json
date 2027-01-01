@@ -1,0 +1,38 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_pickaxe_equip",
+  "name": "FPS_Pickaxe_Equip",
+  "description": "Draws a two-handed tool: up from low at the hip, a little past its hold, and into it.",
+  "weapon": "miners_pickaxe",
+  "hold": {
+    "clip": "FPS_Pickaxe_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.4,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.24,
+    "recover": 0.34,
+    "end": 0.4
+  },
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": true,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [82.67, -52.32, 0.3866], "aim": [23.76, 30.97], "edgeDir": [-0.8628, -0.1547, 0.4814], "forearm": [0.199, 0.009, -0.98], "offForearm": [-0.874, 0.444, -0.196], "ease": "out"},
+        {"t": 0.24, "pos": [57.66, -31.27, 0.4229], "aim": [21.67, 65.53], "edgeDir": [-0.7826, -0.1263, 0.6096], "forearm": [0.207, -0.427, -0.88], "offForearm": [-0.965, 0.024, -0.263], "ease": "inOut"},
+        {"t": 0.4, "pos": [60.02, -33.8, 0.4102], "aim": [20.03, 62.02], "edgeDir": [-0.7819, -0.1586, 0.6029], "forearm": [0.202, -0.372, -0.906], "offForearm": [-0.965, 0.047, -0.258]}
+      ]
+    }
+  ]
+}

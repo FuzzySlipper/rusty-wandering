@@ -1,0 +1,38 @@
+{
+  "schema": "motion-spec/1",
+  "rig": "parahuman-mpfb-123-v1",
+  "id": "fps_sword_equip",
+  "name": "FPS_Sword_Equip",
+  "description": "Draws a blade: up from low at the hip, a little past its hold, and into it.",
+  "weapon": "cavalry_sabre_1840",
+  "hold": {
+    "clip": "FPS_Sword_Idle",
+    "keys": "all"
+  },
+  "fps": 30,
+  "duration": 0.4,
+  "loop": false,
+  "stance": "relaxed",
+  "marks": {
+    "start": 0,
+    "strike": 0.24,
+    "recover": 0.34,
+    "end": 0.4
+  },
+  "layers": [
+    {
+      "weaponIk": "R",
+      "mode": "set",
+      "curve": "eased",
+      "posAt": "primaryGrip",
+      "leadWith": "cuttingEdge",
+      "lockOffHand": false,
+      "label": "Weapon path",
+      "keys": [
+        {"t": 0, "pos": [70.59, -55.82, 0.3428], "aim": [12.01, 36.01], "edgeDir": [-0.8741, -0.2819, 0.3955], "forearm": [0.197, -0.178, -0.964], "ease": "out"},
+        {"t": 0.24, "pos": [48.04, -30.12, 0.3929], "aim": [-5.76, 67.57], "edgeDir": [-0.7522, -0.2767, 0.598], "forearm": [0.262, -0.573, -0.776], "ease": "inOut"},
+        {"t": 0.4, "pos": [49.91, -32.99, 0.378], "aim": [-3.98, 64.02], "edgeDir": [-0.7527, -0.3083, 0.5817], "forearm": [0.256, -0.525, -0.811]}
+      ]
+    }
+  ]
+}

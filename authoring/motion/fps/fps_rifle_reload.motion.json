@@ -3,7 +3,7 @@
   "rig": "parahuman-mpfb-123-v1",
   "id": "fps_rifle_reload",
   "name": "FPS_Rifle_Reload",
-  "description": "19th-century longarm reload cant: rolls cleanly 3/4 forward-up to display lock, breech block, and ramrod with zero lens blocking.",
+  "description": "A long gun's reload: the gun rolls to show its lock while the other hand lets go, works at it and takes hold again.",
   "weapon": "flintlock_musket",
   "hold": {
     "clip": "FPS_Rifle_Idle",
@@ -34,15 +34,11 @@
       "lockOffHand": true,
       "label": "Weapon path",
       "keys": [
-        {"t": 0, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.168, -0.172, -0.971], "ease": "inOut"},
-        {"t": 0.033, "pos": [52.69, -42.75, 0.2889], "aim": [0.7, -4.49], "edgeDir": [-0.5136, -0.8559, -0.0609], "forearm": [0.521, -0.44, -0.732], "offForearm": [-0.192, -0.125, -0.973], "ease": "inOut"},
-        {"t": 0.067, "pos": [70.71, -39.22, 0.2847], "aim": [-5.13, -7.16], "edgeDir": [-0.2437, -0.9593, -0.1429], "forearm": [0.603, -0.253, -0.757], "offForearm": [-0.232, -0.154, -0.96], "ease": "inOut"},
-        {"t": 0.1, "pos": [72.95, -39.61, 0.2947], "aim": [-5.55, -7.95], "edgeDir": [-0.1943, -0.9687, -0.1547], "forearm": [0.585, -0.212, -0.783], "offForearm": [-0.234, -0.144, -0.961], "ease": "inOut"},
-        {"t": 0.133, "pos": [66.22, -39.77, 0.2825], "aim": [-5.99, -6.62], "edgeDir": [-0.3065, -0.9412, -0.142], "forearm": [0.553, -0.288, -0.782], "offForearm": [-0.234, -0.167, -0.958], "ease": "inOut"},
+        {"t": 0, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939], "ease": "inOut"},
         {"t": 0.38, "pos": [56.11, -41.25, 0.2801], "aim": [-10.83, -6.84], "edgeDir": [-0.4742, -0.8584, -0.1956], "forearm": [0.515, -0.36, -0.778], "offForearm": [-0.329, -0.291, -0.898], "ease": "inOut"},
         {"t": 1.05, "pos": [51.98, -41.39, 0.2859], "aim": [-12.91, -6.26], "edgeDir": [-0.5139, -0.8314, -0.2113], "forearm": [0.488, -0.367, -0.792], "offForearm": [-0.332, -0.29, -0.898], "ease": "inOut"},
-        {"t": 1.65, "pos": [66.42, -40.05, 0.2831], "aim": [-7.78, -6.92], "edgeDir": [-0.3152, -0.9358, -0.1577], "forearm": [0.573, -0.291, -0.766], "offForearm": [-0.317, -0.331, -0.889], "ease": "backOut"},
-        {"t": 2.1, "pos": [71.27, -38.91, 0.2865], "aim": [-5.35, -6.93], "edgeDir": [-0.2188, -0.9659, -0.1385], "forearm": [0.589, -0.24, -0.771], "offForearm": [-0.279, -0.274, -0.92]}
+        {"t": 1.65, "pos": [66.42, -40.05, 0.2831], "aim": [-7.78, -6.92], "edgeDir": [-0.3152, -0.9358, -0.1577], "forearm": [0.573, -0.291, -0.766], "offForearm": [-0.317, -0.331, -0.889], "ease": "inOut"},
+        {"t": 2.1, "pos": [79.83, -38.29, 0.3035], "aim": [-5.19, -10.29], "edgeDir": [-0.1237, -0.9742, -0.1888], "forearm": [0.728, -0.149, -0.669], "offForearm": [-0.134, -0.316, -0.939]}
       ]
     }
   ]
