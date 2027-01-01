@@ -138,6 +138,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private readonly SimulationTimeControl simulationTime = new();
     private readonly CraftDebugModule productDebug;
     private Modules.Actors.GameActors actors = null!;
+    private Modules.Places.WorldLocations? worldLocations;
     private CreatureModule creatures = null!;
     private Modules.Wildlife.WildlifeModule wildlife = null!;
     private Modules.Birds.BirdModule birds = null!;
@@ -424,7 +425,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         frame.Rebased += OnWorldThingsRebased;
         frame.Committed += OnWorldThingsOriginCommitted;
         player.OnInputCleared += OnPlayerInputClearedForThings;
-        player.SpaceChanged += OnPlayerSpaceChangedForThings;
         player.UseGateHandler = null;
         player.ExternalFooting = (feet, inSeparateSpace) => PlayerFooting.FromWalkingExternal(
             dungeons.FootingAt(feet, inSeparateSpace),
@@ -539,7 +539,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
                 ^ ((ulong)pieces.Set.Revision * 0x94D0_49BB_1331_11EBUL)
                 ^ worldBarriers.Revision));
         worldThings.BindSeparatePlaceName(() => actors.PlayerSpace is { } sp ? actors.PlaceOf(sp) : WorldThingsModule.SeparatePlaceName);
-        worldThings.BindContinuationSpot(() => player.ContinuationOverworldSpot);
         worldThings.OnCarryImpact += OnWorldCarryImpact;
         combat.CarriedOccupiedHands = () => worldThings.PlayerOccupiedCarryHands;
         actions.BindWorldThings(worldThings);
@@ -843,6 +842,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ok &= worldThings.SaveIfUnsaved();
         if (noticing is not null) ok &= noticing.SaveIfUnsaved();
         ok &= player.SaveContinuationNow();
+        if (worldLocations is not null) ok &= worldLocations.SaveIfUnsaved();
         ok &= conditions.SaveNow();
         ok &= actors.Save();
         if (combat.Armory.IsDirty) ok &= combat.SaveArmoryNow();
@@ -900,7 +900,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         if (!worldBuilt || !actors.Started) return null;
         return creatures.CreateInspector(
             nameOf: id => creatures.ActorNameForInspector(id),
-            formatTime: static seconds => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{seconds:0.0}s"));
+            formatTime: static seconds => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{seconds:0.0}s"),
+            locations: worldLocations?.Authority);
     }
 
     private IReadOnlyList<DeveloperPage> BuildDeveloperPages() =>
@@ -1245,6 +1246,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
             // Restore active combat & blast state AFTER ledger, roster, barriers, combat, and blast sink are started (#13157, #13182).
             combat.RestoreFightingNow(playerKeysReleased: true);
+            StartWorldLocations();
             StartExpeditionRoads();
 
             TakeUpEncounter();
@@ -1259,18 +1261,44 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         }
     }
 
+    private void StartWorldLocations()
+    {
+        worldLocations = new Modules.Places.WorldLocations(
+            actors.Ledger,
+            actors.Roster,
+            actors.Player,
+            context.Engine,
+            store,
+            terrain.SaveIdentity,
+            Modules.Actors.GameActors.Land);
+        actors.Atlas = worldLocations.Atlas;
+        actors.WorldLocations = worldLocations;
+        worldLocations.Start();
+        player.WorldLocations = worldLocations;
+        dungeons.WorldLocations = worldLocations;
+        worldLocations.CrossingCommitted += OnWorldCrossingCommitted;
+        worldLocations.AuthorityChanged += OnLocationsAuthorityChanged;
+        worldThings.BindLocations(worldLocations.Authority, actors.Player);
+    }
+
+    private void OnLocationsAuthorityChanged(RustyWorlds.Places.Locations authority)
+    {
+        if (worldBuilt)
+            worldThings.BindLocations(authority, actors.Player);
+    }
+
+    private void OnWorldCrossingCommitted(RustyWorlds.Places.Trip trip, IReadOnlyList<RustyWorlds.Places.Arrival> arrivals)
+    {
+        if (!worldBuilt) return;
+        worldThings.CarryAcrossOnCrossing(trip, arrivals, player.LocalGaze);
+        ui.PublishThingsPrompt(worldThings.CurrentPrompt);
+    }
+
     private void ShiftParticles(System.Numerics.Vector3 offset) => engine.Presentation.ShiftParticles(offset);
 
     private void OnWorldThingsRebased(System.Numerics.Vector3 _) => worldThings?.OnOriginRebased();
 
     private void OnWorldThingsOriginCommitted(WorldOriginCommitReceipt receipt) => worldThings?.OnOriginCommitted(receipt);
-
-    private void OnPlayerSpaceChangedForThings(bool _)
-    {
-        if (!worldBuilt) return;
-        worldThings.CarryAcrossToCurrentSpace(player.WorldFeetPosition, player.LocalGaze);
-        ui.PublishThingsPrompt(worldThings.CurrentPrompt);
-    }
 
     private CarryHand BuildPlayerCarryHand()
     {
@@ -1358,6 +1386,12 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
     private void SyncLiveWorldThings()
     {
         if (!worldBuilt) return;
+        if (worldLocations is not null && !worldLocations.HasLivePlayerBody)
+        {
+            dynamicWorldThings.Clear();
+            worldThings.SyncDynamicThings(dynamicWorldThings);
+            return;
+        }
         worldThings.SyncBuiltStructures(pieces.Set, entities);
         worldThings.SyncNearbyTowers(
             terrain.Recipe.Underground,
@@ -1840,7 +1874,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         frame.Rebased -= OnWorldThingsRebased;
         frame.Committed -= OnWorldThingsOriginCommitted;
         player.OnInputCleared -= OnPlayerInputClearedForThings;
-        player.SpaceChanged -= OnPlayerSpaceChangedForThings;
         // Keep DiagnosticSavesSuppressed active while tearing down the old world so a diagnostic fast-forward/step
         // session never flushes its accelerated state through module Dispose() or vehicle Save() calls (#11666).
         store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
@@ -1872,6 +1905,16 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         ui.BindWorldsTalk(null);
         ui.BindWorldsWords(null);
         ResetExpeditionRoads();
+        if (worldLocations is not null)
+        {
+            worldLocations.CrossingCommitted -= OnWorldCrossingCommitted;
+            worldLocations.AuthorityChanged -= OnLocationsAuthorityChanged;
+            worldLocations = null;
+        }
+        actors.Atlas = null;
+        actors.WorldLocations = null;
+        player.WorldLocations = null;
+        dungeons.WorldLocations = null;
         foreach (IProductModule module in gameplay.Reverse())
         {
             module.Dispose();
@@ -1923,7 +1966,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             {
                 if (!worldBuilt || player.ActiveDebugRoom is null) return "not in a debug room";
                 string left = player.ActiveDebugRoom.Spec.Id;
-                OnSeparateSpaceClosing(player.ActiveDebugRoom.Session);
                 player.ReturnFromSeparateSpace();
                 PublishAppearanceSnapshot();
                 PublishMenu();
@@ -1932,7 +1974,6 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             resetRoom: () =>
             {
                 if (!worldBuilt || player.ActiveDebugRoom is null) return "not in a debug room";
-                OnSeparateSpaceClosing(player.ActiveDebugRoom.Session);
                 if (!player.ResetDebugRoom()) return "not in a debug room";
                 PublishAppearanceSnapshot();
                 PublishMenu();
@@ -2596,6 +2637,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             module.Restart();
         }
 
+        worldLocations?.Restart();
         encounter.Set(Modules.Travel.TravelEncounter.None);
         ResetExpeditionRoads(clearSave: true);
         StartExpeditionRoads();
@@ -2649,9 +2691,13 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
             frame.Rebased -= OnWorldThingsRebased;
             frame.Committed -= OnWorldThingsOriginCommitted;
             player.OnInputCleared -= OnPlayerInputClearedForThings;
-            player.SpaceChanged -= OnPlayerSpaceChangedForThings;
             player.DebugRoomClosing -= OnSeparateSpaceClosing;
             dungeons.SpaceClosing -= OnSeparateSpaceClosing;
+            if (worldLocations is not null)
+            {
+                worldLocations.CrossingCommitted -= OnWorldCrossingCommitted;
+                worldLocations.AuthorityChanged -= OnLocationsAuthorityChanged;
+            }
             store.DiagnosticSavesSuppressed = simulationTime.ShouldSuppressSaves;
             if (!store.DiagnosticSavesSuppressed && (!OnTitle || (autosave?.IsDue ?? false) || holdings.Unsaved))
                 autosave?.SaveNow(ExpeditionAutosave.Quitting, evenSoSoon: true);

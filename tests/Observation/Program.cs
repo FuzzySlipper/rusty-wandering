@@ -9,6 +9,7 @@ using CraftSurvive.Game.Modules.Dungeons;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Rpg;
@@ -27,9 +28,11 @@ using RustyWorlds.Actors;
 using RustyWorlds.Between;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
+using RustyWorlds.Handling;
 using RustyWorlds.Holding;
 using RustyWorlds.Moving;
 using RustyWorlds.Noticing;
+using RustyWorlds.Places;
 using RustyWorlds.Playing;
 using RustyWorlds.Questing;
 using RustyWorlds.Roads;
@@ -2853,6 +2856,144 @@ Check.Section("Uniforms.WitnessedDeed, Knowledge.Hears TellOn, and NoticingState
         "NoticingStateCodec round-trips told witness deeds without loss (#13273)");
 });
 
+Check.Section("Locations zero-leak observation across RosterThings, Things.About, Sight, and Inspector (#13416)", () =>
+{
+    string dir = Directory.CreateTempSubdirectory("obs-13416-").FullName;
+    try
+    {
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
+        host.Call(engine =>
+        {
+            SpatialSession overworld = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            using ProductStore store = new(engine);
+            SaveIdentity id = new(GeneratorVersion: 1, Seed: 0x13416UL);
+
+            using EntityStore actorStore = new();
+            actorStore.Register(EngineComponentTypes.Transform);
+            StubRoadActorMaker maker = new();
+            StubRoadRosterRules rosterRules = new();
+            Ledger<object, string> ledger = new(maker);
+            Roster roster = new(actorStore, ledger, rosterRules, now: 0d);
+
+            Spot departure = new("land", new Vector3(0f, 0f, 0f), 0f);
+            ActorId playerId = ledger.Know(ActorOrigin.Named("player"));
+            ActorId villagerId = ledger.Know(ActorOrigin.Named("villager"));
+            roster.Send(playerId, Whereabouts.At(departure));
+            roster.Send(villagerId, Whereabouts.At(new Spot("land", new Vector3(0f, 0f, -2.5f))));
+            roster.Place();
+            roster.Step(0d);
+
+            WorldLocations worldLocations = new(ledger, roster, playerId, engine, store, id, "land");
+            rosterRules.Atlas = worldLocations.Atlas;
+            ExpeditionRoads roads = new(playerId, ledger, roster, initialClockSeconds: 0d, place: "land", sharedLocations: worldLocations);
+
+            Road highway = new("high-road", "land", [new Vector3(0f, 0f, 0f), new Vector3(200f, 0f, 0f)]);
+            roads.RegisterRoad(highway, new RoadProfile(
+                "high-road", LegMode.Walk, false, false, false,
+                [new RoadSegmentPace(0d, highway.Length, 2.0, LegMode.Walk)]));
+
+            RustyWorlds.Handling.Things worldThings = new(actorStore, rosterRules, why => throw new InvalidOperationException(why))
+            {
+                Makes = (_, _) => new Shape(new Extent(new Vector3(-0.35f, 0f, -0.35f), new Vector3(0.35f, 0.7f, 0.35f))),
+            };
+            string crateId = worldThings.Put("crate", new Spot("land", new Vector3(0f, 0f, -1.4f)));
+            worldThings.ComeAll();
+
+            RosterThings rosterThings = new(ledger, roster, playerId, new BodySize(0.35f, 0.35f), (who, _) =>
+                new Thing($"actor:{who.Value}", ThingKind.Someone, Vector3.Zero, default) { Name = "villager" })
+            {
+                Locations = worldLocations.Authority,
+            };
+
+            List<Happening> events = [];
+            Thing mapPin = new("pin:port-lee", ThingKind.Place, new Vector3(120f, 0f, 0f), new BodySize(0.5f, 2f))
+            {
+                Name = "Port Lee",
+                OnMap = true,
+                OnMapOnly = true,
+            };
+            ObservationSightRules sightRules = new(playerId, worldLocations.Authority, worldThings, rosterThings, events, mapPin);
+            Sight sight = new(sightRules, new WalkGround(new Barriers(engine.Spatial, overworld)));
+            Inspector inspector = roads.CreateInspector(who => who == playerId ? "player" : "villager");
+
+            // 1. On foot: live resident body sees crate + villager, ShareLiveGround == true, Inspector finds nearest villager.
+            Gaze onFootGaze = new(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+            sight.Look(onFootGaze, roads.Clock.Now);
+            Check.That(worldLocations.HasLivePlayerBody, "player has live resident body on foot");
+            Check.That(worldLocations.Authority.ShareLiveGround(playerId, villagerId), "ShareLiveGround is true on same overworld ground");
+            Check.That(sight.Sees("villager") && sight.Sees(crateId), "Sight sees villager + crate on foot");
+            List<Thing> emittedOnFoot = [];
+            rosterThings.About(emittedOnFoot);
+            worldThings.About(emittedOnFoot, worldLocations.PlayerLocation);
+            Check.That(emittedOnFoot.Any(t => t.Name == "villager") && emittedOnFoot.Any(t => t.Id == crateId),
+                "RosterThings and Things.About emit villager + crate while resident on foot");
+            Check.That(inspector.Find(Inspector.Nearest) is not null, "Inspector.Find(Nearest) finds overworld villager on foot");
+
+            // 2. Set out on map travel (even with an awake bystander left at the departure spot): zero entity, sound, or Inspector leaks!
+            Check.That(roads.Travel.SetOut(highway, RoadDirection.Forward, speed: 2.0) is null, "RoadTravel.SetOut begins map travel");
+            roads.Travel.Advance(15d);
+            // Re-present villager awake at departure spot to prove Locations itself blocks leaks even if an actor stays awake in Roster.
+            roster.Send(villagerId, Whereabouts.At(new Spot("land", new Vector3(0f, 0f, -2.5f))));
+            roster.Step(roads.Clock.Now);
+            Location travellingLoc = worldLocations.PlayerLocation;
+            Check.Equal(LocationKind.Travelling, travellingLoc.Kind, "Locations.Of reports Travelling while on map road");
+            Check.That(!travellingLoc.HasLiveBody && travellingLoc.IsTravelling, "Locations.HasLiveBody is false while travelling");
+            Check.Equal(Presence.Awake, roster.PresenceOf(villagerId), "villager intentionally stays awake at abandoned departure spot");
+            Check.That(!worldLocations.Authority.ShareLiveGround(playerId, villagerId), "ShareLiveGround is false while travelling even with awake villager at departure");
+
+            List<Thing> emittedTravelling = [];
+            rosterThings.About(emittedTravelling);
+            worldThings.About(emittedTravelling, travellingLoc);
+            Check.Equal(0, emittedTravelling.Count, "RosterThings and Things.About emit zero physical things while travelling");
+
+            events.Add(new Happening(1, roads.Clock.Now, "bell")
+            {
+                Who = $"actor:{villagerId.Value}",
+                Sound = "a loud dock bell",
+                Where = departure.Feet,
+                Carries = 50f,
+            });
+            events.Add(new Happening(2, roads.Clock.Now, "journal-entry") { Who = "player" });
+            sight.Look(onFootGaze, roads.Clock.Now);
+
+            Check.Equal(0, sight.InView.Length, "Sight.InView leaks zero overworld things while travelling");
+            Check.That(!sight.Known.Any(s => s.Thing.Id == crateId || s.Thing.Name == "villager"),
+                "overworld crate and villager are excluded from Sight.Known while travelling");
+            Check.That(sight.Known.Any(s => s.Thing.Id == "pin:port-lee"),
+                "map-only pin remains visible in Sight.Known while travelling");
+            Check.That(!sight.News.Any(n => n.Happening.What == "sound" || n.Happening.What == "bell"),
+                "physical sounds near abandoned departure body are suppressed while travelling");
+            Check.That(sight.News.Any(n => n.Happening.What == "journal-entry"),
+                "direct player happenings still come through Sight.News while travelling");
+            Check.That(inspector.Find(Inspector.Nearest) is null && inspector.Find(Inspector.Ahead) is null,
+                "Inspector.Find(Nearest/Ahead) return null while travelling");
+            Check.That((bool)inspector.Data(playerId)["here"]! == false,
+                "Inspector.Data(player)['here'] is false while travelling");
+
+            // 3. Step down back onto live ground -> live observation resumes cleanly!
+            Check.That(roads.Travel.StepDown() is null, "RoadTravel.StepDown requests landing crossing");
+            roads.Crossings.Step();
+            Check.That(!roads.Travel.IsActive && worldLocations.HasLivePlayerBody, "step-down restores live resident body");
+            Check.That(worldLocations.Authority.ShareLiveGround(playerId, villagerId),
+                $"ShareLiveGround resumes after step-down (player={worldLocations.Of(playerId)}, villager={worldLocations.Of(villagerId)}, presence={roster.PresenceOf(villagerId)}, where={roster.Where(villagerId)})");
+
+            // 4. Enter apart room -> overworld crate & villager do not leak into apart observation!
+            TripEnd enteredRoom = worldLocations.CrossIntoApartPlace(
+                "room-enter", "debug-room:study", new Spot("debug-room:study", Vector3.Zero),
+                returnSpot: departure);
+            Check.That(enteredRoom.Arrived, "entered apart room via Crossings");
+            List<Thing> emittedInRoom = [];
+            rosterThings.About(emittedInRoom);
+            worldThings.About(emittedInRoom, worldLocations.PlayerLocation);
+            Check.That(!emittedInRoom.Any(t => t.Id == crateId) && !emittedInRoom.Any(t => t.Name == "villager"),
+                "apart room leaks zero overworld crates or villagers");
+            Check.That(!worldLocations.Authority.ShareLiveGround(playerId, villagerId),
+                "ShareLiveGround is false between apart room and overworld villager");
+        });
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
 return Check.Finish("Observation");
 
 static UiValue BuildRepresentativeProjection()
@@ -3098,13 +3239,52 @@ sealed class StubRoadActorMaker : IActorMaker<object, string>
 
 sealed class StubRoadRosterRules : IRosterRules
 {
+    internal Atlas? Atlas { get; set; }
     internal Func<Spot, Ground?>? GroundOverride { get; set; }
     internal Func<ActorId, string, double, Spot?>? DirectedLookup { get; set; }
 
     public Ground GroundAt(in Spot spot) => GroundOverride?.Invoke(spot) ?? Ground.Ready;
+    public bool Together(string place, string other) =>
+        Atlas is not null && Atlas.Find(place) is not null && Atlas.Find(other) is not null
+            ? Atlas.Together(place, other)
+            : string.Equals(place, other, StringComparison.Ordinal);
+    public Spot Innermost(in Spot at) =>
+        Atlas is not null && Atlas.Find(at.Place) is not null ? Atlas.Innermost(at) : at;
+    public bool Within(string place, string around) =>
+        Atlas is not null && Atlas.Find(place) is not null && Atlas.Find(around) is not null
+            ? Atlas.Within(place, around)
+            : Together(place, around);
     public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
     public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
     public Spot? Directed(ActorId who, string director, double moment) => DirectedLookup?.Invoke(who, director, moment);
+}
+
+sealed class ObservationSightRules(
+    ActorId player,
+    Locations locations,
+    RustyWorlds.Handling.Things worldThings,
+    RosterThings rosterThings,
+    List<Happening> events,
+    Thing mapPin) : ISightRules
+{
+    public string Self => "player";
+    public bool HasLiveBody => locations.HasLiveBody(player);
+
+    public void About(List<Thing> into)
+    {
+        into.Add(mapPin);
+        Location here = locations.Of(player);
+        worldThings.About(into, here);
+        rosterThings.About(into);
+    }
+
+    public Vector3? BeginningOf(string place) => locations.IsResidentOn(player, place) ? Vector3.Zero : null;
+
+    public void HappenedSince(long number, List<Happening> happenings)
+    {
+        foreach (Happening one in events)
+            if (one.Number > number) happenings.Add(one);
+    }
 }
 
 sealed class StubMindRules : IMindRules

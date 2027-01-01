@@ -30,6 +30,7 @@ internal readonly record struct SpotPlacementRequest(
 internal sealed class WanderingActionBindings
 {
     internal Func<string?>? IsHeld { get; init; }
+    internal Func<bool>? HasLiveBody { get; init; }
     internal Func<bool>? HasPickaxeInHand { get; init; }
     internal Func<bool>? HasBuildToolInHand { get; init; }
     internal Func<bool>? IsBuildToolTransitioning { get; init; }
@@ -199,7 +200,7 @@ internal sealed class WanderingActions : IDisposable
         ArgumentNullException.ThrowIfNull(spatial);
         ArgumentNullException.ThrowIfNull(currentSession);
         this.bindings = bindings ?? throw new ArgumentNullException(nameof(bindings));
-        Sight sight = new(new WanderingSightRules(), new WalkGround(new Barriers(spatial, currentSession())));
+        Sight sight = new(new WanderingSightRules(this.bindings.HasLiveBody), new WalkGround(new Barriers(spatial, currentSession())));
         catalog = new WorldActions(sight, static _ => { })
         {
             Held = () => this.bindings.IsHeld?.Invoke(),
@@ -1439,9 +1440,10 @@ internal sealed class WanderingActions : IDisposable
         return bindings.ResolveDirection?.Invoke(word.Trim().ToLowerInvariant());
     }
 
-    private sealed class WanderingSightRules : ISightRules
+    private sealed class WanderingSightRules(Func<bool>? hasLiveBody) : ISightRules
     {
         public string Self => "player";
+        public bool HasLiveBody => hasLiveBody?.Invoke() ?? true;
         public void About(List<Thing> things) { }
     }
 }

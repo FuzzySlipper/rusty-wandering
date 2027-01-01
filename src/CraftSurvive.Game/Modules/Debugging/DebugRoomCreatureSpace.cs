@@ -40,7 +40,7 @@ internal sealed class DebugRoomCreatureSpace : CreatureSpace
         top = originY + sizeY;
     }
 
-    internal override string Name => $"debug-room:{roomId}";
+    internal override string Name => $"room:{roomId}";
 
     internal override SpatialSession Session => session;
 

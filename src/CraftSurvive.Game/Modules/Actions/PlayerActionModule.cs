@@ -415,6 +415,7 @@ internal sealed class PlayerActionModule : IDisposable
 
     private WanderingActions CreateUnified() => new(player.Spatial, () => player.Session, new WanderingActionBindings
     {
+        HasLiveBody = () => player.WorldLocations?.HasLivePlayerBody ?? true,
         HasPickaxeInHand = () => combat?.HasPickaxeInHand == true,
         HasBuildToolInHand = () => combat?.HasBuildToolInHand == true,
         IsBuildToolTransitioning = () => combat?.IsBuildToolTransitioning == true,

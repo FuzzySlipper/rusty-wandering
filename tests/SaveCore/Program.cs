@@ -1079,6 +1079,15 @@ SavedForm[] forms =
             && left.Asks.SequenceEqual(right.Asks)
             && left.Notes.SequenceEqual(right.Notes),
         seed => new QuestsCodec(identity with { Seed = seed })),
+    SavedForm.For(SaveManifest.PlayerLocations, new LocationStateCodec(identity),
+        new LocationState(
+        [
+            new ReturnEntry("dungeon:crypt-alpha", new Spot("land", new Vector3(128.5f, 64.25f, -312.75f), 0.75f)),
+            new ReturnEntry("vault:sanctum", new Spot("dungeon:crypt-alpha", new Vector3(12.25f, 4.0f, -18.5f), -1.25f)),
+        ]),
+        LocationStateCodec.RecordBytes,
+        (left, right) => left.Returns.SequenceEqual(right.Returns),
+        seed => new LocationStateCodec(identity with { Seed = seed })),
 ];
 
 // --- known places (#9471): home first, then the journal, newest first, entrances marked as such --------
@@ -2147,6 +2156,48 @@ Check.That(Throws(() =>
     badFlagBytes[flagsOffset] = 1;
     Check.That(Refuses(thingsCodec, badFlagBytes),
         "WorldThingsCodec Decode refuses mutated SeededTowns record flags byte (#13273 R13273-2)");
+}
+
+// --- PlayerLocations codec fail-closed validation & nested return stack round-trip (#13416) --------
+{
+    LocationStateCodec locCodec = new(identity);
+    Check.That(Throws(() =>
+    {
+        LocationState dup = new(
+        [
+            new ReturnEntry("dungeon:a", new Spot("land", Vector3.Zero)),
+            new ReturnEntry("dungeon:a", new Spot("land", Vector3.One)),
+        ]);
+        ArrayBufferWriter<byte> w = new();
+        locCodec.Encode(in dup, w);
+    }), "LocationStateCodec refuses duplicate apart-place return entries (#13416)");
+
+    Check.That(Throws(() =>
+    {
+        LocationState blank = new([new ReturnEntry(" ", new Spot("land", Vector3.Zero))]);
+        ArrayBufferWriter<byte> w = new();
+        locCodec.Encode(in blank, w);
+    }), "LocationStateCodec refuses blank ApartPlace (#13416)");
+
+    Check.That(Throws(() =>
+    {
+        LocationState nanFeet = new([new ReturnEntry("dungeon:a", new Spot("land", new Vector3(float.NaN, 0f, 0f)))]);
+        ArrayBufferWriter<byte> w = new();
+        locCodec.Encode(in nanFeet, w);
+    }), "LocationStateCodec refuses non-finite return coordinates (#13416)");
+
+    Check.That(Throws(() =>
+    {
+        LocationState zeroTurn = new([new ReturnEntry("dungeon:a", new Spot("land", Vector3.Zero, default(Quaternion)))]);
+        ArrayBufferWriter<byte> w = new();
+        locCodec.Encode(in zeroTurn, w);
+    }), "LocationStateCodec refuses zero-length return quaternion (#13416)");
+
+    LocationState empty = new([]);
+    ArrayBufferWriter<byte> emptyWriter = new();
+    locCodec.Encode(in empty, emptyWriter);
+    LocationState decodedEmpty = locCodec.Decode(emptyWriter.WrittenSpan);
+    Check.That(decodedEmpty.Returns.Count == 0, "LocationStateCodec round-trips empty LocationState cleanly (#13416)");
 }
 
 return Check.Finish("SaveCore");

@@ -122,6 +122,14 @@ internal static class RoadTravelLiveChecks
         trip.Press("go");
         Check.That(trip.Game.SeenRoads.IsActive && trip.Game.SeenParty.Does == "Travelling",
             $"trip along production wayfarer road started ({trip.Game.SeenMessage})");
+        Check.That(trip.Game.SeenLocations is { HasLivePlayerBody: false } locWhileTravelling
+            && locWhileTravelling.PlayerLocation.Kind == LocationKind.Travelling
+            && locWhileTravelling.PlayerLocation.IsTravelling,
+            "WorldLocations reports Travelling with HasLiveBody == false during live map travel (#13416)");
+        Check.That(trip.Game.SeenThings.Pointing.At is null && trip.Game.SeenThings.CurrentPrompt is null,
+            "WorldThingsModule Pointing & CurrentPrompt emit zero overworld leaks during live map travel (#13416)");
+        Check.That(trip.Ask(g => g.SeenInspector()?.Find(RustyWorlds.Developing.Inspector.Nearest)) is null,
+            "Inspector.Find(Nearest) returns null with zero abandoned-body leaks during live map travel (#13416)");
 
         Check.That(trip.Wait(30, until: () => trip.Game.SeenRoads.Meetings.Offer is not null),
             $"production RoadRanges contact opened voluntary offer ({trip.Game.SeenRoads.Readout()})");

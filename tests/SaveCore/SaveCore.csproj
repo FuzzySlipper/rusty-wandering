@@ -44,6 +44,7 @@
     <Compile Include="$(ProductModules)Discovery/DiscoveryState.cs" LinkBase="Product/Discovery" />
     <Compile Include="$(ProductModules)Discovery/DiscoveryCodec.cs" LinkBase="Product/Discovery" />
     <Compile Include="$(ProductModules)Places/HomeMarker.cs" LinkBase="Product/Places" />
+    <Compile Include="$(ProductModules)Places/LocationStateCodec.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/TravelEncounterCodec.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/RoadTravelCodec.cs" LinkBase="Product/Places" />
     <Compile Include="$(ProductModules)Places/KnownPlaces.cs" LinkBase="Product/Places" />

@@ -187,28 +187,71 @@ internal static class CarryingRuns
                 });
                 for (int i = 0; i < 6; i++) harness.Update();
 
-                // 3. CarryAcross across EnterDebugRoom (overworld -> CarryHall) and ReturnFromSeparateSpace!
+                // 3. Failed crossing rollback + atomic CarryAcross across EnterDebugRoom (overworld -> CarryHall) and ReturnFromSeparateSpace (#13267, #13416)!
+                Vector3 departureOverworldFeet = Vector3.Zero;
                 harness.Call(p =>
                 {
-                    p.ProbePlayer.EnterDebugRoom(CarryHall);
+                    departureOverworldFeet = p.ProbePlayer.WorldFeetPosition;
+                    Check.That(p.ProbeLocations is { HasLivePlayerBody: true, IsPlayerInApartPlace: false },
+                        "WorldLocations reports live resident body on outermost ground before entering CarryHall (#13416)");
+
+                    // 3a. Refused crossing and NoRoom rollback keep crate held in overworld & return stack empty.
+                    p.ProbePlayer.SeparateSpaceRefuseOverride = _ => "Door is barred.";
+                    Check.That(!p.ProbePlayer.EnterDebugRoom(CarryHall), "refused EnterDebugRoom fails cleanly (#13416)");
+                    Check.That(!p.ProbePlayer.InSeparateSpace && p.ProbeLocations!.Crossings.Returns.Count == 0,
+                        "refused EnterDebugRoom leaves player in overworld with empty return stack (#13416)");
+                    Check.Equal(persistedCrateId, p.ProbeThings.CarriedByPlayer,
+                        "refused EnterDebugRoom keeps SupplyCrate intact in overworld (#13416)");
+
+                    p.ProbePlayer.SeparateSpaceRefuseOverride = null;
+                    p.ProbePlayer.SeparateSpaceRoomOverride = (_, _, _) => null;
+                    Check.That(!p.ProbePlayer.EnterDebugRoom(CarryHall), "NoRoom EnterDebugRoom fails cleanly (#13416)");
+                    Check.That(!p.ProbePlayer.InSeparateSpace && p.ProbeLocations!.Crossings.Returns.Count == 0,
+                        "NoRoom EnterDebugRoom leaves player in overworld with empty return stack (#13416)");
+                    Check.Equal(persistedCrateId, p.ProbeThings.CarriedByPlayer,
+                        "NoRoom EnterDebugRoom keeps SupplyCrate intact in overworld (#13416)");
+
+                    // 3b. Clear overrides -> atomic crossing enters CarryHall and moves crate inside ICrossingRules.Moved!
+                    p.ProbePlayer.SeparateSpaceRoomOverride = null;
+                    Check.That(p.ProbePlayer.EnterDebugRoom(CarryHall), "EnterDebugRoom succeeds via Crossings (#13416)");
                     p.ProbePlayer.LookTo(0d, 0d);
                 });
                 for (int i = 0; i < 6; i++) harness.Update();
                 harness.Call(p =>
                 {
                     Check.Equal(persistedCrateId, p.ProbeThings.CarriedByPlayer,
-                        "PlayerController.SpaceChanged -> CarryAcrossToCurrentSpace keeps crate held inside debug room (#13267)");
+                        "ICrossingRules.Moved -> CarryAcrossOnCrossing keeps crate held inside debug room (#13267, #13416)");
+                    Check.That(p.ProbeLocations is { IsPlayerInApartPlace: true, PlayerReturnSpot: RustyWorlds.Actors.Spot ret }
+                        && Vector3.Distance(ret.Feet, departureOverworldFeet) < 0.25f,
+                        "Locations.ReturnSpot records exact overworld departure spot (#13416)");
+                    Check.That(p.ProbeThings.Carrying.TryGetPose(persistedCrateId, out RustyWorlds.Handling.CarryPose roomPose)
+                        && roomPose.Spot.Place == $"room:{CarryHall.Id}",
+                        $"carried crate immediately uses concrete apart place name ({roomPose.Spot.Place}, #13416)");
                     Check.That(p.ProbeThings.TryGetContainerInfo(persistedCrateId, out WorldThingsModule.WorldContainerInfo info)
                         && info.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 2),
                         "carried crate retains its contents after entering debug room");
-                });
 
-                harness.Call(p => p.ProbePlayer.ReturnFromSeparateSpace());
+                    // 3c. Failed return (NoRoom) keeps debug room alive, crate held inside, and return stack intact!
+                    p.ProbePlayer.SeparateSpaceRoomOverride = (_, _, _) => null;
+                    p.ProbePlayer.ReturnFromSeparateSpace();
+                    Check.That(p.ProbePlayer.InSeparateSpace && p.ProbePlayer.ActiveDebugRoom is not null,
+                        "NoRoom ReturnFromSeparateSpace keeps player and debug room session alive (#13416)");
+                    Check.Equal(persistedCrateId, p.ProbeThings.CarriedByPlayer,
+                        "NoRoom ReturnFromSeparateSpace keeps crate held inside debug room (#13416)");
+                    Check.Equal(1, p.ProbeLocations!.Crossings.Returns.Count,
+                        "NoRoom ReturnFromSeparateSpace preserves return stack (#13416)");
+
+                    // 3d. Clear override -> return moves crate back to overworld BEFORE old debug room unloads!
+                    p.ProbePlayer.SeparateSpaceRoomOverride = null;
+                    p.ProbePlayer.ReturnFromSeparateSpace();
+                });
                 for (int i = 0; i < 6; i++) harness.Update();
                 harness.Call(p =>
                 {
+                    Check.That(p.ProbeLocations is { IsPlayerInApartPlace: false, Crossings.Returns.Count: 0 },
+                        "ReturnFromSeparateSpace clears apart-place return stack (#13416)");
                     Check.Equal(persistedCrateId, p.ProbeThings.CarriedByPlayer,
-                        "ReturnFromSeparateSpace carries held crate back into overworld (#13267)");
+                        "ReturnFromSeparateSpace carries held crate back into overworld before room closes (#13267, #13416)");
                     Check.That(p.ProbeFlushExpeditionSaves(), "ProbeFlushExpeditionSaves persists carried WorldCarrying state");
                 });
             }

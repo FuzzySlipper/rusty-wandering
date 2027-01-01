@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Survival;
@@ -9,6 +11,8 @@ using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Actors;
+using RustyWorlds.Places;
 
 namespace CraftSurvive.Game.Modules.Dungeons;
 
@@ -92,6 +96,15 @@ internal sealed partial class DungeonModule : IProductModule
 
     /// <summary>Active separate-space spatial session when the player is inside a dungeon/cave (#12339).</summary>
     internal SpatialSession? ActiveSession => state == DungeonState.Inside ? space?.Session : null;
+
+    /// <summary>Shared <see cref="Modules.Places.WorldLocations"/> authority governing atomic dungeon entry/exit crossings (#13416).</summary>
+    internal WorldLocations? WorldLocations { get; set; }
+
+    /// <summary>Optional refusal override for dungeon crossings (for regression testing failed crossing rollback, #13416).</summary>
+    internal Func<Trip, string?>? CrossingRefuseOverride { get; set; }
+
+    /// <summary>Optional room override for dungeon crossings (for regression testing <see cref="TripOutcome.NoRoom"/> rollback, #13416).</summary>
+    internal Func<Traveller, Spot, IReadOnlyList<Arrival>, Spot?>? CrossingRoomOverride { get; set; }
 
     /// <summary>Raised right before a separate dungeon/cave session is retired or disposed so dependent <c>VoxelPlace</c>s dispose first (#12339).</summary>
     internal event Action<SpatialSession>? SpaceClosing;
@@ -250,29 +263,38 @@ internal sealed partial class DungeonModule : IProductModule
 
                 if (loading.Loaded)
                 {
-                    creatureSpace?.Let();
-                    creatureSpace = new DungeonCreatureSpace(engine, loading, () => state == DungeonState.Inside && player.InSeparateSpace);
-                    player.EnterSeparateSpace(loading.Session, DungeonSpace.InSession(loading.Layout.Arrival), loading.Layout.Natural);
-                    // The open world is not drawn while away: it costs nothing and cannot show through an opening to the sky.
-                    terrain.DrawOpenWorld(false);
-                    sky.Underground(true, conditions.Time, loading.Layout.SkyOpen, loading.Layout.GreatHall, mist: loading.Layout.Mist.Count > 0);
-                    Light(Darkness.Torches switch
+                    if (WorldLocations is WorldLocations loc)
                     {
-                        TorchShare.All => loading.Layout.Lights,
-                        TorchShare.Sparse => [.. loading.Layout.Lights.Where((_, i) => i % SparseTorchEvery == 0)],
-                        _ => [],
-                    });
-                    // A great hall keeps its own thin air, whatever the darkness treatment's fog.
-                    sky.StudyLight(Darkness.Fill ?? -1f, loading.Layout.GreatHall ? -1f : Darkness.Fog ?? -1f);
-                    GrowthLights(loading.Layout.Ecology);
-                    RelicLights(loading.Layout.Relics);
-                    Mist(loading.Layout.Mist);
-                    player.SeparateWater = StillWater(loading.Layout.WaterZones);
-                    IndirectLight(loading.Layout.Volume, loading.Layout.VoxelSize);
-                    state = DungeonState.Inside;
-                    entered++;
-                    last = string.Create(CultureInfo.InvariantCulture,
-                        $"entered {loading.Layout.Name} (candidate {candidateIndex}): {loading.TotalChunks} chunks in {loading.LoadMilliseconds:F0} ms, routes checked in {(routes is null ? 0 : routes.PublishMilliseconds + routes.QueryMilliseconds):F0} ms");
+                        string apartPlace = $"dungeon:{loading.Layout.Name}";
+                        Spot returnSpot = new(GameActors.Land, player.WorldFeetPosition, player.YawRadians);
+                        Spot arrivalSpot = new(apartPlace, DungeonSpace.InSession(loading.Layout.Arrival), player.YawRadians);
+                        TripEnd end = loc.CrossIntoApartPlace(
+                            why: "dungeon-enter",
+                            apartPlace: apartPlace,
+                            destination: arrivalSpot,
+                            returnSpot: returnSpot,
+                            refuses: CrossingRefuseOverride,
+                            findRoom: CrossingRoomOverride,
+                            applyMoved: (_, arrivals) =>
+                            {
+                                creatureSpace?.Let();
+                                creatureSpace = new DungeonCreatureSpace(engine, loading, () => state == DungeonState.Inside && player.InSeparateSpace);
+                                player.CommitEnterSeparateSpace(loading.Session, apartPlace, arrivals[0].At.Feet, loading.Layout.Natural);
+                                ApplyDungeonEnteredState(loading);
+                            });
+                        if (!end.Arrived)
+                        {
+                            Close($"enter refused: {end.Why ?? end.How.ToString()}");
+                            refused++;
+                        }
+                    }
+                    else
+                    {
+                        creatureSpace?.Let();
+                        creatureSpace = new DungeonCreatureSpace(engine, loading, () => state == DungeonState.Inside && player.InSeparateSpace);
+                        player.EnterSeparateSpace(loading.Session, DungeonSpace.InSession(loading.Layout.Arrival), loading.Layout.Natural, placeName: $"dungeon:{loading.Layout.Name}");
+                        ApplyDungeonEnteredState(loading);
+                    }
                 }
 
                 break;
@@ -301,8 +323,7 @@ internal sealed partial class DungeonModule : IProductModule
     {
         if (state != DungeonState.Outside)
         {
-            player.ReturnFromSeparateSpace();
-            Close("restarted");
+            ExitToOverworld("restarted");
         }
 
         LanternState.Clear();
@@ -2118,6 +2139,14 @@ internal sealed partial class DungeonModule : IProductModule
     internal void ExitToOverworld(string reason)
     {
         if (state == DungeonState.Outside) return;
+        if (WorldLocations is WorldLocations loc && (player.InSeparateSpace || loc.IsPlayerInApartPlace))
+        {
+            TripEnd end = loc.CrossOutOfApartPlace(
+                why: "dungeon-exit",
+                applyMoved: (_, arrivals) => player.CommitReturnFromSeparateSpace(arrivals[0].At),
+                onArrived: () => Close(reason));
+            if (end.Arrived) return;
+        }
         player.ReturnFromSeparateSpace();
         Close(reason);
     }
@@ -2133,7 +2162,7 @@ internal sealed partial class DungeonModule : IProductModule
         return null;
     }
 
-    /// <summary>Leaves the dungeon from its way out, back to the entrance.</summary>
+    /// <summary>Leaves the dungeon from its way out, back to the entrance, atomically via <see cref="Crossings"/> when <see cref="WorldLocations"/> is bound (#13416).</summary>
     internal string Leave()
     {
         if (WouldRefuseLeave() is string why)
@@ -2141,9 +2170,46 @@ internal sealed partial class DungeonModule : IProductModule
             return Refuse(why);
         }
 
+        if (WorldLocations is WorldLocations loc)
+        {
+            TripEnd end = loc.CrossOutOfApartPlace(
+                why: "dungeon-exit",
+                refuses: trip => WouldRefuseLeave() ?? CrossingRefuseOverride?.Invoke(trip),
+                findRoom: CrossingRoomOverride,
+                applyMoved: (_, arrivals) => player.CommitReturnFromSeparateSpace(arrivals[0].At),
+                onArrived: () => Close("left the dungeon"));
+            if (!end.Arrived)
+                return Refuse($"leave refused: {end.Why ?? end.How.ToString()}");
+            return last;
+        }
+
         player.ReturnFromSeparateSpace();
         Close("left the dungeon");
         return last;
+    }
+
+    private void ApplyDungeonEnteredState(DungeonSpace loading)
+    {
+        // The open world is not drawn while away: it costs nothing and cannot show through an opening to the sky.
+        terrain.DrawOpenWorld(false);
+        sky.Underground(true, conditions.Time, loading.Layout.SkyOpen, loading.Layout.GreatHall, mist: loading.Layout.Mist.Count > 0);
+        Light(Darkness.Torches switch
+        {
+            TorchShare.All => loading.Layout.Lights,
+            TorchShare.Sparse => [.. loading.Layout.Lights.Where((_, i) => i % SparseTorchEvery == 0)],
+            _ => [],
+        });
+        // A great hall keeps its own thin air, whatever the darkness treatment's fog.
+        sky.StudyLight(Darkness.Fill ?? -1f, loading.Layout.GreatHall ? -1f : Darkness.Fog ?? -1f);
+        GrowthLights(loading.Layout.Ecology);
+        RelicLights(loading.Layout.Relics);
+        Mist(loading.Layout.Mist);
+        player.SeparateWater = StillWater(loading.Layout.WaterZones);
+        IndirectLight(loading.Layout.Volume, loading.Layout.VoxelSize);
+        state = DungeonState.Inside;
+        entered++;
+        last = string.Create(CultureInfo.InvariantCulture,
+            $"entered {loading.Layout.Name} (candidate {candidateIndex}): {loading.TotalChunks} chunks in {loading.LoadMilliseconds:F0} ms, routes checked in {(routes is null ? 0 : routes.PublishMilliseconds + routes.QueryMilliseconds):F0} ms");
     }
 
     /// <summary>The loaded dungeon's voxel scene facts; null without a dungeon.</summary>

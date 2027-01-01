@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.Actions;
 using CraftSurvive.Game.Modules.Content;
 using CraftSurvive.Game.Modules.Debugging;
 using CraftSurvive.Game.Modules.Feedback;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Terrain;
 using CraftSurvive.Game.Modules.World;
@@ -1315,6 +1316,15 @@ internal sealed partial class PlayerController : IDisposable
     /// </summary>
     internal Action<Vector3>? PrepareUnderground { get; set; }
 
+    /// <summary>Shared <see cref="Modules.Places.WorldLocations"/> authority governing separate-space crossings and continuation spots (#13416).</summary>
+    internal WorldLocations? WorldLocations { get; set; }
+
+    /// <summary>Optional room-check override for separate-space crossings (used by regression tests to verify failed crossing rollback, #13416).</summary>
+    internal Func<Traveller, Spot, IReadOnlyList<Arrival>, Spot?>? SeparateSpaceRoomOverride { get; set; }
+
+    /// <summary>Optional refusal override for separate-space crossings (used by regression tests, #13416).</summary>
+    internal Func<Trip, string?>? SeparateSpaceRefuseOverride { get; set; }
+
     /// <summary>Whether the player is in a separate space (a dungeon) rather than the open world.</summary>
     internal bool InSeparateSpace => away is not null;
 
@@ -1323,23 +1333,60 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>
     /// Moves the player into a separate, finite space: its own spatial session, never rebased or
-    /// streamed, with its origin at zero, so its local and global coordinates agree. Where the player
-    /// stood in the open world is kept to come back to, and is what the continuation saves meanwhile.
+    /// streamed, with its origin at zero, so its local and global coordinates agree. When <see cref="WorldLocations"/>
+    /// is bound, routes atomically through <see cref="Crossings"/> so <see cref="ICrossingRules.Moved"/> moves carried
+    /// goods on commit and leaves state intact on refusal or <see cref="TripOutcome.NoRoom"/> (#13416).
     /// </summary>
     /// <param name="naturalRock">Whether the space's faces are natural rock (a generated cave, #10126), climbed by reading the rock rather than its blocks.</param>
-    internal void EnterSeparateSpace(SpatialSession session, Vector3 standingFeet, bool naturalRock = false)
+    internal void EnterSeparateSpace(SpatialSession session, Vector3 standingFeet, bool naturalRock = false, string? placeName = null)
     {
-        climbsNaturalRock = naturalRock;
         EnsureStarted();
         if (away is not null)
         {
             throw new InvalidOperationException("The player is already in a separate space.");
         }
 
+        string apartPlace = !string.IsNullOrWhiteSpace(placeName)
+            ? placeName
+            : debugRoom is not null ? $"room:{debugRoom.Spec.Id}" : $"apart:{++separateSpaceSerial}";
+
+        if (WorldLocations is WorldLocations loc)
+        {
+            Spot returnSpot = new(PlayerRecovery.OverworldPlace, WorldFeetPosition, YawRadians);
+            Spot destination = new(apartPlace, standingFeet, YawRadians);
+            TripEnd end = loc.CrossIntoApartPlace(
+                why: "separate-enter",
+                apartPlace: apartPlace,
+                destination: destination,
+                returnSpot: returnSpot,
+                refuses: SeparateSpaceRefuseOverride,
+                findRoom: SeparateSpaceRoomOverride,
+                applyMoved: (_, arrivals) => CommitEnterSeparateSpace(session, apartPlace, arrivals[0].At.Feet, naturalRock));
+            if (end.Arrived) return;
+            return;
+        }
+
+        climbsNaturalRock = naturalRock;
         away = new SeparateSpace(session, playerGlobal);
-        currentPlace = debugRoom is not null ? $"room:{debugRoom.Spec.Id}" : $"apart:{++separateSpaceSerial}";
+        currentPlace = apartPlace;
         Place(PlayerWorldPosition.FromWorld(standingFeet.X, standingFeet.Y + (PlayerConstants.StandingHeight / 2f) + PlayerConstants.SpawnClearance, standingFeet.Z));
         SpaceChanged?.Invoke(true);
+    }
+
+    /// <summary>
+    /// Commits entering a separate spatial session from inside <see cref="ICrossingRules.Moved"/> (#13416).
+    /// Caller owns <see cref="Crossings"/> commit ordering and <see cref="WorldLocations.CrossingCommitted"/>.
+    /// </summary>
+    internal void CommitEnterSeparateSpace(SpatialSession session, string apartPlace, Vector3 standingFeet, bool naturalRock = false)
+    {
+        EnsureStarted();
+        if (away is not null)
+            throw new InvalidOperationException("The player is already in a separate space.");
+
+        climbsNaturalRock = naturalRock;
+        away = new SeparateSpace(session, playerGlobal);
+        currentPlace = apartPlace;
+        Place(PlayerWorldPosition.FromWorld(standingFeet.X, standingFeet.Y + (PlayerConstants.StandingHeight / 2f) + PlayerConstants.SpawnClearance, standingFeet.Z));
     }
 
     /// <summary>Moves the player within the separate space they are in, standing at a point.</summary>
@@ -1354,21 +1401,36 @@ internal sealed partial class PlayerController : IDisposable
         Place(PlayerWorldPosition.FromWorld(standingFeet.X, standingFeet.Y + (PlayerConstants.StandingHeight / 2f) + PlayerConstants.SpawnClearance, standingFeet.Z));
     }
 
-    /// <summary>Brings the player back to where they left the open world. A player already there stays put.</summary>
-    internal void ReturnFromSeparateSpace()
+    /// <summary>
+    /// Commits returning to the overworld spatial session from inside <see cref="ICrossingRules.Moved"/> (#13416),
+    /// keeping any separate spatial session alive until <see cref="IGetsReady.Arrived"/> disposes it after carried goods move.
+    /// </summary>
+    internal void CommitReturnFromSeparateSpace(in Spot landedOverworldSpot)
     {
         EnsureStarted();
-        bool wasDebugRoom = debugRoom is not null;
-        bool wasAway = away is not null;
-        if (away is SeparateSpace space)
+        SeparateSpace? previous = away;
+        away = null;
+        climbsNaturalRock = false;
+        currentPlace = PlayerRecovery.OverworldPlace;
+        if (previous is SeparateSpace space)
         {
-            away = null;
-            climbsNaturalRock = false;
-            currentPlace = PlayerRecovery.OverworldPlace;
-            Place(space.Return);
+            Vector3 savedFeet = new(
+                (float)space.Return.WorldX,
+                (float)(space.Return.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f)),
+                (float)space.Return.WorldZ);
+            if (Vector3.DistanceSquared(landedOverworldSpot.Feet, savedFeet) < 0.05f)
+            {
+                Place(space.Return);
+                return;
+            }
         }
-        if (wasAway)
-            SpaceChanged?.Invoke(false);
+
+        Place(StandingAt(landedOverworldSpot.Feet.X, landedOverworldSpot.Feet.Y, landedOverworldSpot.Feet.Z));
+    }
+
+    /// <summary>Disposes any closed debug room / landscape study session after <see cref="ICrossingRules.Moved"/> has transferred carried goods (#13416).</summary>
+    internal void FinalizeSeparateSpaceReturn(bool wasDebugRoom)
+    {
         if (wasDebugRoom)
         {
             if (debugRoom is DebugRoomSession closing)
@@ -1385,18 +1447,84 @@ internal sealed partial class PlayerController : IDisposable
         landscapeEntered = false;
     }
 
-    /// <summary>Warps the player immediately into an artificial debug room (#11275, #11289).</summary>
+    /// <summary>Brings the player back to where they left the open world. A player already there stays put.</summary>
+    internal void ReturnFromSeparateSpace()
+    {
+        EnsureStarted();
+        bool wasDebugRoom = debugRoom is not null;
+        bool wasAway = away is not null;
+
+        if (WorldLocations is WorldLocations loc && (wasAway || loc.IsPlayerInApartPlace))
+        {
+            TripEnd end = loc.CrossOutOfApartPlace(
+                why: "separate-return",
+                refuses: SeparateSpaceRefuseOverride,
+                findRoom: SeparateSpaceRoomOverride,
+                applyMoved: (_, arrivals) => CommitReturnFromSeparateSpace(arrivals[0].At),
+                onArrived: () => FinalizeSeparateSpaceReturn(wasDebugRoom));
+            if (end.Arrived) return;
+            return;
+        }
+
+        if (away is SeparateSpace space)
+        {
+            away = null;
+            climbsNaturalRock = false;
+            currentPlace = PlayerRecovery.OverworldPlace;
+            Place(space.Return);
+        }
+        if (wasAway)
+            SpaceChanged?.Invoke(false);
+        FinalizeSeparateSpaceReturn(wasDebugRoom);
+    }
+
+    /// <summary>Warps the player immediately into an artificial debug room (#11275, #11289), atomically via <see cref="Crossings"/> when <see cref="WorldLocations"/> is bound (#13416).</summary>
     internal bool EnterDebugRoom(DebugRoomSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
         EnsureStarted();
         if (InSeparateSpace)
+        {
             ReturnFromSeparateSpace();
+            if (InSeparateSpace) return false;
+        }
 
         DebugRoomSession session = new(engine, terrain, spec);
+        string apartPlace = $"room:{spec.Id}";
+
+        if (WorldLocations is WorldLocations loc)
+        {
+            Spot returnSpot = new(PlayerRecovery.OverworldPlace, WorldFeetPosition, YawRadians);
+            Spot destination = new(apartPlace, session.SpawnFeet, (float)session.SpawnYawRadians);
+            TripEnd end = loc.CrossIntoApartPlace(
+                why: "debug-room",
+                apartPlace: apartPlace,
+                destination: destination,
+                returnSpot: returnSpot,
+                refuses: SeparateSpaceRefuseOverride,
+                findRoom: SeparateSpaceRoomOverride,
+                applyMoved: (_, arrivals) =>
+                {
+                    debugRoom = session;
+                    terrain.DrawOpenWorld(false);
+                    CommitEnterSeparateSpace(session.Session, apartPlace, arrivals[0].At.Feet, naturalRock: false);
+                    camera.Place(new LookState(session.SpawnYawRadians, session.SpawnPitchRadians));
+                    bodyMotion.Cut();
+                },
+                onArrived: () =>
+                {
+                    PublishCamera();
+                    ui.PublishPlayer(ToUiFacts());
+                    PublishRuntimeComponent();
+                    DebugRoomChanged?.Invoke(session);
+                },
+                onFailed: () => session.Dispose());
+            return end.Arrived;
+        }
+
         debugRoom = session;
         terrain.DrawOpenWorld(false);
-        EnterSeparateSpace(session.Session, session.SpawnFeet, naturalRock: false);
+        EnterSeparateSpace(session.Session, session.SpawnFeet, naturalRock: false, placeName: apartPlace);
         camera.Place(new LookState(session.SpawnYawRadians, session.SpawnPitchRadians));
         bodyMotion.Cut();
         PublishCamera();
@@ -2376,12 +2504,18 @@ internal sealed partial class PlayerController : IDisposable
 
     /// <summary>
     /// Authoritative overworld feet spot where the current session resumes on reload:
-    /// the player's current overworld spot when outside, or <see cref="SeparateSpace.Return"/> when inside a separate space (#13267).
+    /// queried from <see cref="Locations.ContinuationSpotOf"/> when <see cref="WorldLocations"/> is bound,
+    /// falling back to the player's current overworld spot or <see cref="SeparateSpace.Return"/> (#13267, #13416).
     /// </summary>
     internal Spot ContinuationOverworldSpot
     {
         get
         {
+            if (WorldLocations?.PlayerContinuationSpot is Spot authoritative)
+            {
+                return new Spot(PlayerRecovery.OverworldPlace, authoritative.Feet, authoritative.Yaw);
+            }
+
             PlayerWorldPosition at = away?.Return ?? playerGlobal;
             double feetY = away is null
                 ? WorldFeetPosition.Y
@@ -2394,17 +2528,48 @@ internal sealed partial class PlayerController : IDisposable
     }
 
     /// <summary>
-    /// What a session leaves for the next. A player in a separate space is saved where they left the
-    /// open world, so a session that ends inside a dungeon continues at its entrance.
+    /// What a session leaves for the next. A player in a separate space is saved at their authoritative
+    /// outermost-ground continuation spot (<see cref="Locations.ContinuationSpotOf"/>), so a session that ends
+    /// inside a dungeon continues at its entrance (#13416).
     /// </summary>
     private PlayerContinuation Continuation()
     {
-        PlayerWorldPosition at = away?.Return ?? playerGlobal;
-        double feetY = away is null ? WorldFeetPosition.Y : at.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f);
+        double saveX;
+        double saveFeetY;
+        double saveZ;
+        bool inApart = away is not null || WorldLocations?.IsPlayerInApartPlace == true;
+        if (inApart && WorldLocations?.PlayerContinuationSpot is Spot authoritative)
+        {
+            // Keep double-precision overworld return coordinates when authoritative ContinuationSpot matches away.Return,
+            // otherwise honour explicit / nested Locations continuation spot directly (#13416).
+            if (away is SeparateSpace space
+                && Vector3.DistanceSquared(
+                    authoritative.Feet,
+                    new Vector3((float)space.Return.WorldX, (float)(space.Return.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f)), (float)space.Return.WorldZ)) < 0.05f)
+            {
+                saveX = space.Return.WorldX;
+                saveFeetY = space.Return.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f);
+                saveZ = space.Return.WorldZ;
+            }
+            else
+            {
+                saveX = authoritative.Feet.X;
+                saveFeetY = authoritative.Feet.Y;
+                saveZ = authoritative.Feet.Z;
+            }
+        }
+        else
+        {
+            PlayerWorldPosition at = away?.Return ?? playerGlobal;
+            saveX = at.WorldX;
+            saveFeetY = away is null ? WorldFeetPosition.Y : at.WorldY - (PlayerBody.Height(CharacterStance.Standing) / 2f);
+            saveZ = at.WorldZ;
+        }
+
         PlayerDefeatState vitals = Vitals.State;
-        OnFootState footState = away is null ? onFoot.Read() : new OnFootState(CharacterStance.Standing, StandWaits: false);
-        WaterSaveState waterState = away is null ? inWater.Read() : new WaterSaveState(WaterState.Dry, 0f, AirwaysSubmerged: false, Swimming: false);
-        RecoveryState recState = away is null
+        OnFootState footState = !inApart ? onFoot.Read() : new OnFootState(CharacterStance.Standing, StandWaits: false);
+        WaterSaveState waterState = !inApart ? inWater.Read() : new WaterSaveState(WaterState.Dry, 0f, AirwaysSubmerged: false, Swimming: false);
+        RecoveryState recState = !inApart
             ? recovery.Read()
             : new RecoveryState(null, null, CharacterStance.Standing, Held: false, Last: null);
         bool saveSound = recState.LastSound is Spot sound
@@ -2416,7 +2581,7 @@ internal sealed partial class PlayerController : IDisposable
             && Math.Abs(sound.Feet.Z) <= TerrainConstants.MaximumCoordinateMagnitude;
         Spot savedSound = saveSound ? recState.LastSound!.Value : default;
         return new PlayerContinuation(
-            at.WorldX, feetY, at.WorldZ,
+            saveX, saveFeetY, saveZ,
             camera.Look.YawRadians, camera.Look.PitchRadians,
             vitals.Health, vitals.Defeats, Progress.Experience, Progress.ItemsCollected,
             footState.Stance,

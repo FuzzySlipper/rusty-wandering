@@ -24,6 +24,9 @@ public sealed partial class CraftSurviveProduct
     internal CombatModule SeenCombat => combat;
     internal BlastModule SeenBlast => blast;
     internal Modules.Actors.GameActors SeenActors => actors;
+    internal Modules.Places.WorldLocations? SeenLocations => worldLocations;
+    internal Modules.Things.WorldThingsModule SeenThings => worldThings;
+    internal RustyWorlds.Developing.Inspector? SeenInspector() => CurrentInspector();
     internal PlayerController SeenPlayer => player;
     internal Modules.Survival.SurvivalModule SeenSurvival => survival;
     internal TerrainWorld SeenTerrain => terrain;

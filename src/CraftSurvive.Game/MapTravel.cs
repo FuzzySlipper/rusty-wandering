@@ -128,7 +128,8 @@ public sealed partial class CraftSurviveProduct
             savedClock: hasSavedClock ? saved!.Clock : null,
             place: GameActors.Land,
             sightingKnowledge: noticing?.Knowledge,
-            roadTraces: noticing?.Traces);
+            roadTraces: noticing?.Traces,
+            sharedLocations: worldLocations);
 
         actors.GroundOverride = spot => expeditionRoads?.ResolveGroundOverride(spot);
         actors.DirectedLookup = (who, director, moment) => expeditionRoads?.Journeys.Where(who, moment);
@@ -471,6 +472,7 @@ public sealed partial class CraftSurviveProduct
         }
         expeditionRoads?.Dispose();
         expeditionRoads = null;
+        worldLocations?.BindTravel(null, null);
         if (clearSave)
             roadTravelStore?.Clear();
         roadTravelStore = null;

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Creatures;
 using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Rpg;
 using CraftSurvive.Game.Modules.Sky;
@@ -15,6 +16,7 @@ using Rusty.Engine.Persistence;
 using RustyWorlds.Actors;
 using RustyWorlds.Living;
 using RustyWorlds.Moving;
+using RustyWorlds.Places;
 using RustyWorlds.Time;
 using RustyWorlds.Walking;
 
@@ -138,6 +140,15 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
 
     /// <summary>Optional <see cref="IRosterRules.Room"/> lookup for <see cref="RustyWorlds.Roads.Journeys.CouldCome"/> (#13196).</summary>
     internal Func<ActorId, Spot, BodySize, Spot?>? RoomLookup { get; set; }
+
+    /// <summary>Shared <see cref="RustyWorlds.Places.Atlas"/> backing <see cref="IRosterRules.Together"/>, <see cref="IRosterRules.Within"/>, and <see cref="IRosterRules.Innermost"/> (#13416).</summary>
+    internal Atlas? Atlas { get; set; }
+
+    /// <summary>Shared <see cref="Modules.Places.WorldLocations"/> authority governing player crossings and live residency (#13416).</summary>
+    internal WorldLocations? WorldLocations { get; set; }
+
+    /// <summary>When true, <see cref="Start"/> leaves the player <see cref="Presence.Away"/> until a cold-landing crossing lands them (#13416).</summary>
+    internal bool DeferInitialPlayerPlacement { get; set; }
 
     /// <summary>When true, skips syncing the player's body transform into <see cref="Roster"/> while <see cref="RustyWorlds.Roads.RoadTravel"/> owns the player's position (#13196).</summary>
     internal Func<bool>? SuppressPlayerFollow { get; set; }
@@ -274,7 +285,8 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
             else if (entry.Where is { Kind: WhereKind.At }) roster.Send(entry.Id, null);
         }
 
-        FollowPlayer();
+        if (!DeferInitialPlayerPlacement)
+            FollowPlayer();
         roster.Step(roster.Now);
         if (savedAirway is not null)
             airway?.Restore(savedAirway.Airway);
@@ -438,19 +450,38 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
         return left is null && used is null && afraidUntil is null && mind is null ? null : new ActorChanges(left, used, afraidUntil, mind);
     }
 
-    /// <summary>The land is there while the player walks it. Another space is only ever spoken of while it is loaded.</summary>
-    Ground IRosterRules.GroundAt(in Spot spot) =>
-        GroundOverride?.Invoke(spot) is Ground overridden
-            ? overridden
-            : spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
+    /// <summary>The land is there while the player walks it, or while a crossing lands onto it. Another space is only ever spoken of while it is loaded.</summary>
+    Ground IRosterRules.GroundAt(in Spot spot)
+    {
+        if (GroundOverride?.Invoke(spot) is Ground overridden)
+            return overridden;
+        if (WorldLocations is { } loc && loc.IsCrossingTargetReady(spot))
+            return Ground.Ready;
+        return spot.Place != Land || walking.Live ? Ground.Ready : Ground.Elsewhere;
+    }
 
     /// <summary>Maps world coordinates in <see cref="Land"/> into the active session's local frame for <see cref="Strikes"/> barriers (#13109).</summary>
     Vector3 IRosterRules.SceneOffset(string place) => IsOverworldPlace(place) ? walking.ToLocal(Vector3.Zero) : Vector3.Zero;
 
-    /// <summary>Overworld places (<see cref="Land"/>, <c>overworld</c>, buildings, and caves) share one walking scene; separate spaces stay isolated (#13267).</summary>
-    bool IRosterRules.Together(string place, string other) =>
-        string.Equals(place, other, StringComparison.Ordinal)
-        || (IsOverworldPlace(place) && IsOverworldPlace(other));
+    /// <summary>Overworld places (<see cref="Land"/>, <c>overworld</c>, buildings, and caves) share one walking scene; separate spaces stay isolated (#13267, #13416).</summary>
+    bool IRosterRules.Together(string place, string other)
+    {
+        if (string.Equals(place, other, StringComparison.Ordinal)) return true;
+        if (Atlas is not null && Atlas.Find(place) is not null && Atlas.Find(other) is not null)
+            return Atlas.Together(place, other);
+        return IsOverworldPlace(place) && IsOverworldPlace(other);
+    }
+
+    bool IRosterRules.Within(string place, string around)
+    {
+        if (string.Equals(place, around, StringComparison.Ordinal)) return true;
+        if (Atlas is not null && Atlas.Find(place) is not null && Atlas.Find(around) is not null)
+            return Atlas.Within(place, around);
+        return IsOverworldPlace(place) && IsOverworldPlace(around);
+    }
+
+    Spot IRosterRules.Innermost(in Spot at) =>
+        Atlas is not null && Atlas.Find(at.Place) is not null ? Atlas.Innermost(at) : at;
 
     private static bool IsOverworldPlace(string place) =>
         string.Equals(place, Land, StringComparison.Ordinal)
@@ -537,10 +568,35 @@ internal sealed class GameActors : IProductModule, IActorMaker<ActorChanges, str
     /// <summary>The player stands among the actors where they have got to, in whichever space they are.</summary>
     private void FollowPlayer()
     {
-        string place = PlayerSpace is CreatureSpace space ? PlaceOf(space) : Apart;
+        if (WorldLocations is { Crossings.UnderWay: not null })
+            return;
+        if (WorldLocations is not null && Roster.PresenceOf(Player) == Presence.Away)
+            return;
+
+        string place;
+        if (WorldLocations?.Authority.Of(Player) is { HasLiveBody: true, PlaceName: string authoritativePlace }
+            && (player.InSeparateSpace == !string.Equals(authoritativePlace, Land, StringComparison.Ordinal)))
+        {
+            place = authoritativePlace;
+        }
+        else if (PlayerSpace is CreatureSpace space)
+        {
+            place = PlaceOf(space);
+        }
+        else if (player.InSeparateSpace && !string.IsNullOrWhiteSpace(player.CurrentPlace))
+        {
+            place = player.CurrentPlace;
+        }
+        else
+        {
+            place = Apart;
+        }
+
         Vector3 feet = player.WorldFeetPosition;
-        if (Roster.TryGet(Player, out _) && Roster.StandingOf(Player).Place == place) Roster.Walk(Player, feet, player.YawRadians);
-        else Roster.Send(Player, Whereabouts.At(new Spot(place, feet, player.YawRadians)));
+        if (Roster.TryGet(Player, out _) && string.Equals(Roster.StandingOf(Player).Place, place, StringComparison.Ordinal))
+            Roster.Walk(Player, feet, player.YawRadians);
+        else
+            Roster.Send(Player, Whereabouts.At(new Spot(place, feet, player.YawRadians)));
     }
 
     /// <summary>Has time heal someone who is here and hurt. The player has rules of their own for it.</summary>

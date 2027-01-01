@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
@@ -236,7 +237,8 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         ClockState? savedClock = null,
         string place = ExpeditionRoadNetwork.DefaultPlace,
         Knowledge? sightingKnowledge = null,
-        Traces? roadTraces = null)
+        Traces? roadTraces = null,
+        WorldLocations? sharedLocations = null)
     {
         this.player = player;
         this.ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
@@ -248,10 +250,19 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         SightingKnowledge = sightingKnowledge ?? new Knowledge(new DefaultRoadKnowingRules(ResolveDisplayName));
         RoadTraces = roadTraces ?? new Traces(DefaultTraceRemaining);
         Play = new PlayTime();
-        Atlas = new Atlas();
-        Atlas.Outermost(this.place);
-        Edges = new Edges(Atlas, roster);
-        Crossings = new Crossings(player, Atlas, roster, Edges, this);
+        if (sharedLocations is not null)
+        {
+            Atlas = sharedLocations.Atlas;
+            Edges = sharedLocations.Edges;
+            Crossings = sharedLocations.Crossings;
+        }
+        else
+        {
+            Atlas = new Atlas();
+            Atlas.Outermost(this.place);
+            Edges = new Edges(Atlas, roster);
+            Crossings = new Crossings(player, Atlas, roster, Edges, this);
+        }
         Journeys = new Journeys(ledger, roster, this);
 
         ClockState clockState = savedClock ?? new ClockState(initialClockSeconds);
@@ -279,6 +290,15 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         {
             Playback = TravelConditionModel.MapTravelPlaybackBase,
         };
+        if (sharedLocations is not null)
+        {
+            sharedLocations.BindTravel(Travel, roadCrossingRules: this);
+            Locations = sharedLocations.Authority;
+        }
+        else
+        {
+            Locations = new Locations(Atlas, ledger, roster, Crossings, Travel);
+        }
         Ranges = new RoadRanges(Clock, this);
         Sightings = new RoadSightings(Clock, SightingKnowledge, this, Travel, RoadTraces);
         Meetings = new RoadMeetings(Travel, Clock, this, Journeys);
@@ -292,6 +312,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
     internal Atlas Atlas { get; }
     internal Edges Edges { get; }
     internal Crossings Crossings { get; }
+    internal Locations Locations { get; }
     internal Journeys Journeys { get; }
     internal RoadTravel Travel { get; }
     internal RoadRanges Ranges { get; }
@@ -1693,12 +1714,13 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
             Journeys.Step(0);
     }
 
-    /// <summary>Creates an <see cref="Inspector"/> whose <see cref="Inspector.Where"/> resolves to <see cref="RoadTravel.Where()"/> while active.</summary>
+    /// <summary>Creates an <see cref="Inspector"/> wired with <see cref="Locations"/> so map travel and apart rooms report authoritative whereabouts without abandoned-body leaks (#13416).</summary>
     internal Inspector CreateInspector(Func<ActorId, string> nameOf, Func<double, string>? clockFormat = null) =>
         new(roster, ledger, nameOf, clockFormat ?? (s => WorldClock.Describe(WorldClock.Advance(new WorldTime(0, 0), Math.Max(0d, s)))),
             () => player, [this, Journeys, Travel, Meetings, Sightings])
         {
-            Where = who => who == player && Travel.IsActive ? Travel.Where() : null,
+            Locations = Locations,
+            Where = who => Locations.IsTravelling(who) ? Locations.SpotOf(who) : null,
         };
 
     /// <summary>
@@ -1997,6 +2019,7 @@ internal sealed class ExpeditionRoads : ITravelRules, IRangeRules, IMeetingRules
         activeLanding = null;
         activeLandingWhy = null;
         Journeys.Step(0);
+        roster.Place();
         roster.Step(Math.Max(Clock.Now, roster.Now));
         hooks.OnSteppedDown?.Invoke(landed, landingWhy);
         Action<Spot>? callback = onNextSteppedDown;

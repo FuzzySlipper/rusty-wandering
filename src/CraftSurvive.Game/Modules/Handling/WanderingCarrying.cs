@@ -8,6 +8,7 @@ using RustyWorlds.Actors;
 using RustyWorlds.Between;
 using RustyWorlds.Handling;
 using RustyWorlds.Holding;
+using RustyWorlds.Places;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.Handling;
@@ -51,7 +52,8 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     private Func<Doing?>? playerDoingOf;
     private Func<bool>? isHandBusy;
     private Func<Spot, Ground>? groundCheck;
-    private Func<Spot>? continuationSpotProvider;
+    private Locations? locations;
+    private ActorId? locationsPlayer;
     private Func<ActorId, string, CarryAction, string?>? customActRefusal;
 
     private (long X, long Y, long Z) lastAppliedOrigin;
@@ -106,8 +108,12 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     /// <summary>Transient separate-space <see cref="Carrying"/> instance when inside a dungeon or debug room, or null in the overworld.</summary>
     internal Carrying? Separate => separate;
 
+    private bool IsSeparateNow => locations is not null
+        ? locations.Of(locationsPlayer ?? playerActor).InApartPlace
+        : inSeparateSpace();
+
     /// <summary>Active <see cref="Carrying"/> for the space the player currently occupies.</summary>
-    internal Carrying Active => inSeparateSpace() && separate is not null ? separate : overworld;
+    internal Carrying Active => IsSeparateNow && separate is not null ? separate : overworld;
 
     /// <summary>Authoritative player actor identity tracked by this carrying owner.</summary>
     internal ActorId PlayerActor => playerActor;
@@ -156,8 +162,12 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     /// <summary>Binds live terrain residency / deferred-settle ground readiness checks.</summary>
     internal void BindGroundCheck(Func<Spot, Ground>? check) => groundCheck = check;
 
-    /// <summary>Binds the overworld continuation spot used when persisting held objects while inside a separate space (#13267).</summary>
-    internal void BindContinuationSpot(Func<Spot>? provider) => continuationSpotProvider = provider;
+    /// <summary>Binds the unified <see cref="Locations"/> authority used to query apart-place state and outermost continuation spots (#13416).</summary>
+    internal void BindLocations(Locations? locations, ActorId? authoritativePlayer = null)
+    {
+        this.locations = locations;
+        locationsPlayer = authoritativePlayer;
+    }
 
     /// <summary>
     /// Binds live <see cref="Roster"/> and <see cref="Harm"/> (typically <c>GameActors</c>) so thrown/falling
@@ -552,7 +562,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     {
         EnsureOriginSynced();
         CarryState ow = overworld.Read();
-        if (!inSeparateSpace() || separate is null)
+        if (!IsSeparateNow || separate is null)
             return ow;
 
         CarryState sep = separate.Read();
@@ -600,7 +610,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
     private Spot ResolveContinuationSpot(CarriedObjectState held, Spot? explicitContinuation)
     {
         Spot candidate = explicitContinuation
-            ?? continuationSpotProvider?.Invoke()
+            ?? locations?.ContinuationSpotOf(locationsPlayer ?? playerActor)
             ?? (held.LiftedFrom is Spot lifted && !isSeparatePlace(lifted.Place)
                 ? lifted
                 : new Spot(WorldThingsModule.PlaceName, Vector3.Zero));
@@ -768,7 +778,7 @@ internal sealed class WanderingCarrying : ICarryRules, IRosterRules, IDisposable
 
     public Ground GroundAt(in Spot spot)
     {
-        bool separateNow = inSeparateSpace();
+        bool separateNow = IsSeparateNow;
         bool spotIsSeparate = isSeparatePlace(spot.Place);
         if (separateNow != spotIsSeparate)
             return Ground.Elsewhere;

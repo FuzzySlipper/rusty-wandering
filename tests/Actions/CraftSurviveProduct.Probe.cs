@@ -42,6 +42,8 @@ public sealed partial class CraftSurviveProduct
 
     internal GameActors ProbeActors => actors;
 
+    internal Modules.Places.WorldLocations? ProbeLocations => worldLocations;
+
     internal WorldFrame ProbeFrame => frame;
 
     internal PlayerActionModule ProbeActions => actions;

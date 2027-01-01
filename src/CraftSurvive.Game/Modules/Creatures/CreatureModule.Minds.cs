@@ -1106,7 +1106,8 @@ internal sealed partial class CreatureModule : IExplains
     internal Inspector CreateInspector(
         Func<ActorId, string>? nameOf = null,
         Func<double, string>? formatTime = null,
-        IReadOnlyList<IExplains>? extraExplainers = null)
+        IReadOnlyList<IExplains>? extraExplainers = null,
+        RustyWorlds.Places.Locations? locations = null)
     {
         List<IExplains> explainers = [this, feelings];
         if (Wildlife is IExplains wildlifeExplains) explainers.Add(wildlifeExplains);
@@ -1118,7 +1119,10 @@ internal sealed partial class CreatureModule : IExplains
             nameOf ?? ActorNameForInspector,
             formatTime ?? (static s => string.Create(CultureInfo.InvariantCulture, $"{s:0.0}s")),
             () => actors.Player,
-            explainers);
+            explainers)
+        {
+            Locations = locations ?? actors.WorldLocations?.Authority,
+        };
     }
 
     /// <summary>Human-readable actor name used by <see cref="Inspector"/> and <see cref="Minds.Follow"/>.</summary>

@@ -1,4 +1,5 @@
 using System.Numerics;
+using CraftSurvive.Game.Modules.Actors;
 using CraftSurvive.Game.Modules.Building;
 using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Content;
@@ -9,6 +10,7 @@ using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
 using CraftSurvive.Game.Modules.Noticing;
+using CraftSurvive.Game.Modules.Places;
 using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Sky;
 using CraftSurvive.Game.Modules.Terrain;
@@ -30,6 +32,7 @@ using RustyWorlds.Developing;
 using RustyWorlds.Handling;
 using RustyWorlds.Holding;
 using RustyWorlds.Noticing;
+using RustyWorlds.Places;
 using RustyWorlds.Playing;
 using RustyWorlds.Walking;
 using RustyWorlds.Weather;
@@ -2003,7 +2006,6 @@ Check.Section("Lazy dungeon place rebind and separate-space save at continuation
 
             things.BindActors(harmRig.Roster, harmRig.Harm, playerId);
             things.BindSeparatePlaceName(() => separatePlace);
-            things.BindContinuationSpot(() => continuationSpot);
             things.Start();
 
             // 1. Lift an overworld Keg and enter separate space while separatePlace is still fallback "separate".
@@ -2058,6 +2060,15 @@ Check.Section("Lazy dungeon place rebind and separate-space save at continuation
             Check.Equal("crate:sep-cont", things.CarriedByPlayer, "lifted owned crate:sep-cont in overworld");
 
             inSeparate = true;
+            WorldLocations worldLocations = new(harmRig.Ledger, harmRig.Roster, playerId, outermostPlace: "overworld");
+            harmRig.Atlas = worldLocations.Atlas;
+            TripEnd enterEnd = worldLocations.CrossIntoApartPlace(
+                "dungeon-enter",
+                dungeonPlace,
+                new Spot(dungeonPlace, Vector3.Zero),
+                returnSpot: continuationSpot);
+            Check.That(enterEnd.Arrived, $"WorldLocations entered {dungeonPlace} with continuation return spot ({enterEnd})");
+            things.BindLocations(worldLocations.Authority, playerId);
             Check.Equal(1, things.CarryAcrossToCurrentSpace(Vector3.Zero, new Gaze(eye, -Vector3.UnitZ)),
                 "brought crate:sep-cont into separate space");
             things.SpawnLooseObject("crate:unheld-sep", WorldContainerKind.SupplyCrate, 3d, 0d, -3d, ephemeral: true);
@@ -2620,6 +2631,216 @@ Check.Section("CheckCarriedOff save/reload dedup, TellOn, Radial minded hold-to-
     finally { Directory.Delete(dir, true); }
 });
 
+Check.Section("Locations + Crossings atomic commit/rollback, cold landing, nested return stack, and map-travel zero-leak (#13416)", () =>
+{
+    string dir = Directory.CreateTempSubdirectory("things-13416-").FullName;
+    try
+    {
+        const string OuterDungeon = "dungeon:crypt-alpha";
+        const string InnerVault = "vault:sanctum";
+        const string CrateId = "crate:crossing-1";
+        const string EphemeralId = "crate:ephemeral-1";
+
+        Spot entranceSpot = new(GameActors.Land, new Vector3(14f, 0f, -6f), 0.25f);
+        Spot cryptArrival = new(OuterDungeon, new Vector3(0f, 0f, 0f), 0f);
+        Spot cryptHatch = new(OuterDungeon, new Vector3(2f, 0f, -2f), 0.5f);
+        Spot vaultArrival = new(InnerVault, new Vector3(1f, 0f, 1f), 0f);
+
+        LocationState savedLocations;
+        LedgerState<object, object> savedLedger;
+        ActorId savedPlayerId;
+
+        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store = new(host.Engine))
+        {
+            SpatialSession overworld = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            SpatialSession separate = host.Engine.Spatial.CreateSession(new(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            VoxelMaterialRules.Apply(host.Engine, overworld);
+            VoxelMaterialRules.Apply(host.Engine, separate);
+            SetBoxVoxels(host.Engine, overworld, -16, 32, -1, -1, -16, 16, TerrainConstants.StoneMaterial);
+            SetBoxVoxels(host.Engine, separate, -12, 12, -1, -1, -12, 12, TerrainConstants.StoneMaterial);
+
+            bool inSeparate = false;
+            WorldFrame frame = new();
+            Holdings holdings = new(host.Engine, store, identity);
+            holdings.Start();
+            holdings.StartOver();
+            WorldBarriers barriers = new(host.Engine.Spatial, () => inSeparate ? separate : overworld, () => overworld, host.Engine.Audio);
+            using WorldThingsModule things = new(host.Engine, store, identity, holdings, barriers, frame, (_, _) => 0d, () => inSeparate);
+
+            using EntityStore actorStore = new();
+            actorStore.Register(EngineComponentTypes.Transform);
+            TestHarmRig rig = new(actorStore);
+            ActorOrigin playerOrigin = ActorOrigin.Named("player");
+            ActorOrigin bystanderOrigin = ActorOrigin.Made("villager", GameActors.Land, 1);
+            ActorId playerId = rig.Ledger.Know(playerOrigin);
+            rig.Roster.Send(playerId, Whereabouts.At(entranceSpot));
+            ActorId bystanderId = rig.Roster.Make(bystanderOrigin, entranceSpot with { Feet = entranceSpot.Feet + new Vector3(0f, 0f, -2.5f) });
+            rig.Roster.Step(0d);
+            savedPlayerId = playerId;
+
+            WorldLocations locations = new(rig.Ledger, rig.Roster, playerId, host.Engine, store, identity, GameActors.Land);
+            rig.Atlas = locations.Atlas;
+
+            List<string> commitOrder = [];
+            locations.CrossingCommitted += (trip, arrivals) =>
+            {
+                commitOrder.Add($"moved:{trip.Why}:{arrivals[0].At.Place}");
+                Vector3 feet = arrivals[0].At.Feet;
+                Gaze gaze = new((inSeparate ? feet : frame.ToLocal(feet)) + new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
+                things.CarryAcrossOnCrossing(trip, arrivals, gaze);
+            };
+
+            things.BindActors(rig.Roster, rig.Harm, playerId);
+            things.BindLocations(locations.Authority, playerId);
+            things.Start();
+
+            // Lift an overworld crate right in front of the player at entranceSpot.
+            things.SpawnLooseObject(CrateId, WorldContainerKind.SupplyCrate, entranceSpot.Feet.X, 0d, entranceSpot.Feet.Z - 1.2d,
+                initialItems: [new SavedWorldItem(ItemCatalog.Ration.Code, 3)]);
+            Vector3 owEye = frame.ToLocal(entranceSpot.Feet) + new Vector3(0f, 1.62f, 0f);
+            things.RefreshGaze(owEye, Vector3.Normalize(frame.ToLocal(entranceSpot.Feet.X, 0.35d, entranceSpot.Feet.Z - 1.2d) - owEye));
+            Check.That(things.Pointing.At is not null, "Pointing sees overworld crate while resident on foot");
+            things.UseThing(CrateId, Carryable.LiftVerb.Name);
+            Check.Equal(CrateId, things.CarriedByPlayer, "lifted overworld SupplyCrate before dungeon crossing");
+            Check.That(locations.Authority.ShareLiveGround(playerId, bystanderId), "player and bystander share live ground on overworld");
+
+            // 1. Failed crossing (Refused and NoRoom) leaves crate, player, and return stack 100% untouched!
+            TripEnd refused = locations.CrossIntoApartPlace(
+                "dungeon-enter", OuterDungeon, cryptArrival, returnSpot: entranceSpot,
+                refuses: _ => "The iron gate is sealed.",
+                applyMoved: (_, _) => inSeparate = true);
+            Check.Equal(TripOutcome.Refused, refused.How, "refused crossing reports TripOutcome.Refused");
+            Check.That(!inSeparate && !locations.IsPlayerInApartPlace && locations.Crossings.Returns.Count == 0,
+                "refused crossing leaves player in overworld with empty return stack");
+            Check.Equal(CrateId, things.CarriedByPlayer, "refused crossing keeps SupplyCrate held in overworld");
+            Check.Equal(0, commitOrder.Count, "ICrossingRules.Moved never runs on refused crossing");
+
+            TripEnd noRoom = locations.CrossIntoApartPlace(
+                "dungeon-enter", OuterDungeon, cryptArrival, returnSpot: entranceSpot,
+                findRoom: (_, _, _) => null,
+                applyMoved: (_, _) => inSeparate = true);
+            Check.Equal(TripOutcome.NoRoom, noRoom.How, "blocked crossing reports TripOutcome.NoRoom");
+            Check.That(!inSeparate && !locations.IsPlayerInApartPlace && locations.Crossings.Returns.Count == 0,
+                "NoRoom crossing leaves player in overworld with empty return stack");
+            Check.Equal(CrateId, things.CarriedByPlayer, "NoRoom crossing keeps SupplyCrate held in overworld");
+            Check.Equal(0, commitOrder.Count, "ICrossingRules.Moved never runs on NoRoom crossing");
+
+            // 2. Successful crossing enters dungeon atomically: Moved transfers crate BEFORE Arrived!
+            TripEnd entered = locations.CrossIntoApartPlace(
+                "dungeon-enter", OuterDungeon, cryptArrival, returnSpot: entranceSpot,
+                applyMoved: (_, _) => inSeparate = true,
+                onArrived: () => commitOrder.Add("arrived:dungeon-enter"));
+            Check.That(entered.Arrived, $"dungeon entry crossing succeeded ({entered})");
+            Check.That(commitOrder.SequenceEqual([$"moved:dungeon-enter:{OuterDungeon}", "arrived:dungeon-enter"]),
+                $"Moved ran strictly before Arrived ({string.Join(" -> ", commitOrder)})");
+            Check.That(locations.IsPlayerInApartPlace && locations.PlayerReturnSpot == entranceSpot && locations.PlayerContinuationSpot == entranceSpot,
+                "Locations reports apart place with entranceSpot as both ReturnSpot and ContinuationSpot");
+            Check.Equal(CrateId, things.CarriedByPlayer, "ICrossingRules.Moved carried SupplyCrate into dungeon");
+            Check.That(things.Carrying.TryGetPose(CrateId, out CarryPose inCryptPose) && inCryptPose.Spot.Place == OuterDungeon,
+                $"carried crate spot moved to exact apart place '{OuterDungeon}' (got '{inCryptPose.Spot.Place}')");
+            Check.That(!locations.Authority.ShareLiveGround(playerId, bystanderId),
+                "player inside apart dungeon no longer shares live ground with overworld bystander");
+
+            // Spawn an unheld ephemeral crate inside the dungeon alongside the carried crate.
+            things.SpawnLooseObject(EphemeralId, WorldContainerKind.SmallParcel, 2d, 0d, -2d, ephemeral: true);
+
+            // 3. Descend into nested apart place (vault inside crypt): immediate ReturnSpot is cryptHatch, ContinuationSpot is entranceSpot!
+            TripEnd descended = locations.CrossIntoApartPlace(
+                "vault-hatch", InnerVault, vaultArrival, returnSpot: cryptHatch, aroundPlace: OuterDungeon,
+                applyMoved: (_, _) => inSeparate = true);
+            Check.That(descended.Arrived, $"nested vault crossing succeeded ({descended})");
+            Check.Equal(2, locations.Crossings.Returns.Count, "nested return stack holds outer crypt + inner vault");
+            Check.Equal(cryptHatch, locations.PlayerReturnSpot, "immediate ReturnSpot in vault is cryptHatch");
+            Check.Equal(entranceSpot, locations.PlayerContinuationSpot, "outermost ContinuationSpot in nested vault is entranceSpot");
+
+            // Persist LocationState under SaveManifest.PlayerLocations!
+            Check.That(locations.SaveNow(), "WorldLocations.SaveNow persists nested LocationState under SaveManifest.PlayerLocations");
+            savedLocations = locations.Read();
+            savedLedger = rig.Ledger.Read();
+
+            // 4. Failed exit crossing (NoRoom) keeps dungeon open, return stack intact, and carried crate held!
+            commitOrder.Clear();
+            TripEnd failedExit = locations.CrossOutOfApartPlace(
+                "vault-exit", findRoom: (_, _, _) => null,
+                applyMoved: (_, _) => inSeparate = false,
+                onArrived: () => { commitOrder.Add("arrived:failed-exit"); things.ClearSeparateSpaceThings(); });
+            Check.Equal(TripOutcome.NoRoom, failedExit.How, "NoRoom exit crossing fails cleanly");
+            Check.Equal(2, locations.Crossings.Returns.Count, "failed exit preserves return stack");
+            Check.Equal(CrateId, things.CarriedByPlayer, "failed exit preserves carried crate");
+            Check.Equal(0, commitOrder.Count, "failed exit invokes neither Moved nor Arrived/ClearSeparateSpaceThings");
+
+            // Climb out of vault -> crypt, then leave crypt -> overworld: Moved transfers crate BEFORE Arrived unloads separate space!
+            TripEnd backToCrypt = locations.CrossOutOfApartPlace("vault-exit", applyMoved: (_, _) => inSeparate = true);
+            Check.That(backToCrypt.Arrived && locations.Crossings.Returns.Count == 1 && locations.PlayerReturnSpot == entranceSpot,
+                "climbing from nested vault to outer crypt pops inner return and keeps entranceSpot");
+
+            commitOrder.Clear();
+            TripEnd leftCrypt = locations.CrossOutOfApartPlace(
+                "dungeon-exit",
+                applyMoved: (_, _) => inSeparate = false,
+                onArrived: () =>
+                {
+                    commitOrder.Add("arrived:dungeon-exit:unload-old");
+                    things.ClearSeparateSpaceThings();
+                });
+            Check.That(leftCrypt.Arrived, $"dungeon exit succeeded ({leftCrypt})");
+            Check.That(commitOrder.SequenceEqual([$"moved:dungeon-exit:{GameActors.Land}", "arrived:dungeon-exit:unload-old"]),
+                $"Moved transferred crate BEFORE Arrived unloaded old separate space ({string.Join(" -> ", commitOrder)})");
+            Check.That(!locations.IsPlayerInApartPlace && locations.Crossings.Returns.Count == 0 && locations.PlayerReturnSpot is null,
+                "arriving on outermost ground clears apart-place return stack");
+            Check.Equal(CrateId, things.CarriedByPlayer, "carried crate survived exit and old-session unload");
+            Check.That(things.TryGetContainerInfo(CrateId, out WorldThingsModule.WorldContainerInfo crateInfo)
+                && crateInfo.Items.Any(i => i.Item == ItemCatalog.Ration && i.Count == 3),
+                "carried crate contents survived full dungeon round-trip");
+            Check.That(!things.TryGetContainerInfo(EphemeralId, out _),
+                "unheld ephemeral dungeon crate was cleaned up when old separate space unloaded");
+        }
+
+        // 5. Cold landing from saved SaveManifest.PlayerLocations with nested return stack!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir }))
+        using (ProductStore store2 = new(host2.Engine))
+        {
+            using EntityStore actorStore2 = new();
+            actorStore2.Register(EngineComponentTypes.Transform);
+            TestHarmRig coldRig = new(actorStore2, savedLedger);
+            coldRig.Roster.Step(0d); // Player starts Away before cold landing!
+
+            WorldLocations coldLocations = new(coldRig.Ledger, coldRig.Roster, savedPlayerId, host2.Engine, store2, identity, GameActors.Land);
+            coldRig.Atlas = coldLocations.Atlas;
+            coldLocations.EnsureApartPlace(OuterDungeon, GameActors.Land, entranceSpot.Feet);
+            coldLocations.EnsureApartPlace(InnerVault, OuterDungeon, cryptHatch.Feet);
+            Check.Equal(SaveRestoreOutcome.Restored, coldLocations.Start(), "WorldLocations.Start restores saved nested return stack");
+
+            Location beforeLand = coldLocations.PlayerLocation;
+            Check.Equal(LocationKind.Away, beforeLand.Kind, "cold-reloaded player starts Away before cold landing completes");
+            Check.That(!beforeLand.HasLiveBody && beforeLand.InApartPlace, "cold-reloaded player has no live body yet while in apart vault");
+            Check.Equal(cryptHatch, beforeLand.ReturnSpot, "cold-reloaded nested ReturnSpot restored before landing");
+            Check.Equal(entranceSpot, beforeLand.ContinuationSpot, "cold-reloaded outermost ContinuationSpot restored before landing");
+            Check.That(coldLocations.Crossings.HoldsWorld, "Crossings.HoldsWorld stays true while player is Away before cold landing");
+
+            // Failed cold landing (NoRoom) keeps player Away and return stack intact!
+            TripEnd failedCold = coldLocations.ColdLand(vaultArrival, findRoom: (_, _, _) => null);
+            Check.Equal(TripOutcome.NoRoom, failedCold.How, "obstructed cold landing fails cleanly with NoRoom");
+            Check.That(coldLocations.Crossings.HoldsWorld && coldLocations.PlayerLocation.Kind == LocationKind.Away,
+                "failed cold landing leaves HoldsWorld true and player Away");
+            Check.Equal(2, coldLocations.Crossings.Returns.Count, "failed cold landing preserves restored nested return stack");
+
+            // Successful cold landing lands player as Resident and preserves the full nested return stack!
+            TripEnd landedCold = coldLocations.ColdLand(vaultArrival);
+            Check.That(landedCold.Arrived, $"cold landing succeeded ({landedCold})");
+            Location afterLand = coldLocations.PlayerLocation;
+            Check.Equal(LocationKind.Resident, afterLand.Kind, "cold landing promotes player to Resident");
+            Check.That(afterLand.HasLiveBody && !coldLocations.Crossings.HoldsWorld, "cold landing releases HoldsWorld with live body");
+            Check.Equal(cryptHatch, afterLand.ReturnSpot, "cold landing preserves immediate ReturnSpot");
+            Check.Equal(entranceSpot, afterLand.ContinuationSpot, "cold landing preserves outermost ContinuationSpot");
+            Check.That(savedLocations.Returns.SequenceEqual(coldLocations.Read().Returns),
+                "reloaded and cold-landed return stack matches saved LocationState identically");
+        }
+    }
+    finally { Directory.Delete(dir, true); }
+});
+
 return Check.Finish("Things");
 
 sealed class TestHarmRig : IActorMaker<object, object>, IRosterRules, IHarmRules
@@ -2629,10 +2850,12 @@ sealed class TestHarmRig : IActorMaker<object, object>, IRosterRules, IHarmRules
     internal readonly Roster Roster;
     internal readonly Harm Harm;
     internal readonly List<(ActorId Who, Blow Blow, double Lost)> Hurts = [];
+    internal Atlas? Atlas { get; set; }
 
-    internal TestHarmRig(EntityStore store)
+    internal TestHarmRig(EntityStore store, LedgerState<object, object>? saved = null)
     {
         Ledger = new Ledger<object, object>(this);
+        if (saved is not null) Ledger.Restore(saved);
         Roster = new Roster(store, Ledger, this, now: 0d);
         Harm = new Harm(Ledger, Roster, this);
     }
@@ -2658,9 +2881,16 @@ sealed class TestHarmRig : IActorMaker<object, object>, IRosterRules, IHarmRules
     public object? Read(ActorId who, Actor actor, ActorOrigin origin) => null;
     public Ground GroundAt(in Spot spot) => Ground.Ready;
     public Vector3 SceneOffset(string place) => Vector3.Zero;
-    public bool Together(string place, string other) => string.Equals(place, other, StringComparison.Ordinal);
-    public Spot Innermost(in Spot at) => at;
-    public bool Within(string place, string around) => Together(place, around);
+    public bool Together(string place, string other) =>
+        Atlas is not null && Atlas.Find(place) is not null && Atlas.Find(other) is not null
+            ? Atlas.Together(place, other)
+            : string.Equals(place, other, StringComparison.Ordinal);
+    public Spot Innermost(in Spot at) =>
+        Atlas is not null && Atlas.Find(at.Place) is not null ? Atlas.Innermost(at) : at;
+    public bool Within(string place, string around) =>
+        Atlas is not null && Atlas.Find(place) is not null && Atlas.Find(around) is not null
+            ? Atlas.Within(place, around)
+            : Together(place, around);
     public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
     public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
 

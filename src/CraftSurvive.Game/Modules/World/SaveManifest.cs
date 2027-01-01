@@ -142,7 +142,11 @@ internal static class SaveManifest
     internal static SaveKey Quests { get; } =
         new("world/quests", "world/quests.backup", "QuestsModule", 0x5453_5157, 1);
 
+    /// <summary>Authoritative apart-place return stack (<see cref="RustyWorlds.Places.LocationState"/>, #13416).</summary>
+    internal static SaveKey PlayerLocations { get; } =
+        new("player/locations", "player/locations.backup", "WorldLocations", 0x434F_4C50, 1);
+
     internal static IReadOnlyList<SaveKey> All { get; } =
         [WorldMap, TerrainOverlay, DiscoveryJournal, BlockEntities, BuildPieces, BuildRemnants, PlayerContinuation, WorldConditions, PlayerInventory, PlayerHotbar, PlayerPackUseHold, TravelHome, TravelSled, TravelBoat, TravelEncounter, WaterStage, WeatherSnow,
-            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, WorldCarrying, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests];
+            ChemistryScars, ActorLedger, TownDevelopment, PowderSmoke, FirearmArmory, WorldThings, WorldCarrying, TownTrade, WorldNoticing, CombatFighting, TravelRoads, PlayerAirway, ItemHistories, Quests, PlayerLocations];
 }

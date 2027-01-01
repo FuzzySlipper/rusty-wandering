@@ -180,9 +180,15 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private WanderingCarrying? carrying;
     private Barriers? boundBarriers;
     private RustyWorlds.Handling.Things? boundThings;
+    private static readonly BodySize LyingBody = new(0.35f, 0.35f);
+
     private Uses? uses;
     private Pointing? pointing;
     private Search? worldSearch;
+    private Sight? worldSight;
+    private RosterThings? worldRosterThings;
+    private readonly List<Happening> worldSightEvents = [];
+    private Func<IEnumerable<RustyWorlds.Playing.Thing>>? mapOnlyThingsProvider;
     private RustyWorlds.Playing.Actions? worldActions;
     private UseActions? worldUseActions;
     private CarryActions? worldCarryActions;
@@ -209,8 +215,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     private Func<CarryHand>? playerCarryHandProvider;
     private Func<ulong>? collisionRevisionProvider;
     private Func<string>? separatePlaceNameProvider;
-    private Func<Spot>? continuationSpotProvider;
-    private Spot? lastOverworldSpot;
+    private Locations? locations;
+    private ActorId? locationsPlayer;
     private Action<CarryImpact>? onCarryImpact;
     private Action<ActorId, string, Spot, Spot>? onCarriedMoved;
 
@@ -372,10 +378,25 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         : ItemCatalog.TryOfUnique(item, out CatalogItem unique) ? ItemCatalog.UniqueDefinitionOf(unique)
         : ItemCatalog.Of(item).Definition;
 
+    private ActorId LocationsPlayerActor => locationsPlayer ?? boundActors?.Player ?? externalPlayerActor ?? playerActor;
+
+    private bool IsSeparateNow => locations is not null
+        ? locations.Of(LocationsPlayerActor).InApartPlace
+        : inSeparateSpace();
+
+    /// <summary>Whether the player currently has a live resident body in the scene (false during map travel or while away, #13416).</summary>
+    internal bool HasLivePlayerBody => locations is null || locations.HasLiveBody(LocationsPlayerActor);
+
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Things"/> registry for the active space (overworld or separate).</summary>
     internal RustyWorlds.Handling.Things Things => ActiveThings;
 
-    private RustyWorlds.Handling.Things ActiveThings => inSeparateSpace() ? separateThings : things;
+    private RustyWorlds.Handling.Things ActiveThings => IsSeparateNow ? separateThings : things;
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Playing.Sight"/> wired with <see cref="Locations"/> and <see cref="RosterThings"/> (#13416).</summary>
+    internal Sight Sight { get { EnsureSessionBound(); return worldSight!; } }
+
+    /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Playing.RosterThings"/> wired with <see cref="Locations"/> (#13416).</summary>
+    internal RosterThings RosterThings { get { EnsureSessionBound(); return worldRosterThings!; } }
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Contents"/> bridge shared with <see cref="Holdings.Provenance"/> (#13247).</summary>
     internal Contents Contents => holdings.Provenance.Contents;
@@ -416,7 +437,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     /// <summary>Underlying Rusty Worlds <see cref="RustyWorlds.Handling.Ownership"/> for the active space (#13267).</summary>
-    internal Ownership Ownership => inSeparateSpace() ? separateOwnership : worldOwnership;
+    internal Ownership Ownership => IsSeparateNow ? separateOwnership : worldOwnership;
 
     /// <summary>Shared Wandering physical carrying owner over Engine Dynamics and <see cref="WorldBarriers"/> (#13267).</summary>
     internal WanderingCarrying Carrying { get { EnsureSessionBound(); return carrying!; } }
@@ -553,7 +574,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             noticing.RegisterHolderMeta(meta.HolderId, meta.DisplayName, meta.Side);
         if (boundBarriers is not null)
         {
-            Ownership activeOwnership = inSeparateSpace() ? separateOwnership : worldOwnership;
+            Ownership activeOwnership = IsSeparateNow ? separateOwnership : worldOwnership;
             taking = CreateTakingWitnesses(boundBarriers, activeOwnership);
         }
     }
@@ -566,7 +587,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         ArgumentNullException.ThrowIfNull(witnesses);
         EnsureSessionBound();
-        bool separate = inSeparateSpace();
+        bool separate = IsSeparateNow || !HasLivePlayerBody;
         HashSet<ActorId> seenActive = [];
         bool rosterMutated = false;
 
@@ -648,7 +669,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// </summary>
     private void ReportWitnessedDeedsToPresentOwners(HashSet<ActorId> returnedOwners)
     {
-        if (taking is null || noticing is null || inSeparateSpace() || syncedTownWitnessActors.Count < 2)
+        if (taking is null || noticing is null || IsSeparateNow || !HasLivePlayerBody || syncedTownWitnessActors.Count < 2)
             return;
 
         string playerMatter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
@@ -869,6 +890,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             ReattachCarryables();
             boundBarriers = null;
         }
+        RebuildRosterThings();
     }
 
     /// <summary>Binds Wandering's shared <see cref="HeldHands"/> so carrying respects two-hand occupancy (#13267).</summary>
@@ -901,11 +923,31 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     /// <summary>Binds separate-space place-name provider (matches <c>GameActors.PlaceOf</c> in dungeons/debug rooms) (#13267).</summary>
     internal void BindSeparatePlaceName(Func<string>? provider) => separatePlaceNameProvider = provider;
 
-    /// <summary>Binds the overworld continuation spot used when persisting held objects while inside a separate space (#13267).</summary>
-    internal void BindContinuationSpot(Func<Spot>? provider)
+    /// <summary>
+    /// Binds the unified <see cref="Locations"/> authority over Wandering's <c>Atlas</c>, <c>Ledger</c>, <c>Roster</c>,
+    /// <c>Crossings</c>, and <c>RoadTravel</c> (#13416): feeds <see cref="RosterThings.Locations"/>,
+    /// <see cref="RustyWorlds.Handling.Things.About(List{RustyWorlds.Playing.Thing}, in Location)"/>,
+    /// <see cref="ISightRules.HasLiveBody"/>, zero-leak <see cref="Pointing"/>, and outermost continuation-spot saving.
+    /// </summary>
+    internal void BindLocations(Locations? locations, ActorId? authoritativePlayer = null)
     {
-        continuationSpotProvider = provider;
-        carrying?.BindContinuationSpot(ResolveContinuationOverworldSpot);
+        this.locations = locations;
+        locationsPlayer = authoritativePlayer;
+        carrying?.BindLocations(locations, LocationsPlayerActor);
+        RebuildRosterThings();
+    }
+
+    /// <summary>Optional provider of map-only things (<see cref="RustyWorlds.Playing.Thing.OnMapOnly"/>) surfaced by <see cref="Sight"/> even while travelling off-scene (#13416).</summary>
+    internal void BindMapOnlyThings(Func<IEnumerable<RustyWorlds.Playing.Thing>>? provider) => mapOnlyThingsProvider = provider;
+
+    /// <summary>Records a scene happening for <see cref="Sight"/> listening (physical sounds are suppressed automatically while <see cref="HasLivePlayerBody"/> is false, #13416).</summary>
+    internal void RecordSightHappening(Happening happening) => worldSightEvents.Add(happening);
+
+    /// <summary>Runs <see cref="Sight.Look"/> against the live <see cref="ThingsSightRules"/> backed by <see cref="Locations"/> (#13416).</summary>
+    internal void ObserveScene(in Gaze gaze, double at)
+    {
+        EnsureSessionBound();
+        worldSight!.Look(in gaze, at);
     }
 
     /// <summary>True while the interactive multi-offer hold-Use or carry radial (<see cref="CommandsPage"/>) is open (#13195, #13243, #13267).</summary>
@@ -1602,12 +1644,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         if (!started || disposed) return;
         float dt = (float)Math.Clamp(step.ElapsedSeconds, 0d, 0.25d);
         EnsureSessionBound();
-        if (liveOccupants is not null && !inSeparateSpace())
+        if (liveOccupants is not null && !IsSeparateNow && HasLivePlayerBody)
             SyncLiveOccupants(liveOccupants());
         doorways!.Step(dt);
         NotifyWaitingDoors();
         things.Step(dt);
-        if (inSeparateSpace()) separateThings.Step(dt);
+        if (IsSeparateNow) separateThings.Step(dt);
         SettleDeferredGroundBags();
         carrying?.Step(dt, ResolvePlayerCarryHand(), ResolveCollisionRevision());
         SyncCarryableContainers();
@@ -1658,7 +1700,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         ];
         foreach (TrackedContainer entry in ephemeral)
             RemoveContainerThing(entry, new Cause(Became.GoneWithItsPlace), markDirty: false);
-        if (!inSeparateSpace())
+        if (!IsSeparateNow)
             carrying?.ClearSeparate();
     }
 
@@ -1982,6 +2024,64 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     /// <summary>
+    /// Atomic crossing commit handler invoked from <see cref="ICrossingRules.Moved"/> (#13416):
+    /// transfers any object currently held by the player into the settled destination spot before
+    /// <see cref="IGetsReady.Arrived"/> unloads the old spatial session, keeping identity, contents,
+    /// ownership, occupied hands, and followed <see cref="Histories"/> intact.
+    /// </summary>
+    internal int CarryAcrossOnCrossing(Trip trip, IReadOnlyList<Arrival> arrivals, Gaze newLocalGaze)
+    {
+        ArgumentNullException.ThrowIfNull(trip);
+        ArgumentNullException.ThrowIfNull(arrivals);
+        if (arrivals.Count == 0) return 0;
+
+        EnsureSessionBound();
+        if (carrying is null) return 0;
+
+        Spot arrival = arrivals[0].At;
+        bool nowSeparate = IsSeparateNow;
+        string targetPlace = nowSeparate ? ActiveSeparatePlaceName() : PlaceName;
+        Spot carrySpot = new(targetPlace, arrival.Feet, arrival.Yaw);
+
+        bool hasHeldInOtherSpace = nowSeparate
+            ? carrying.Overworld.CarriedBy(playerActor) is not null
+            : carrying.Separate?.CarriedBy(playerActor) is not null;
+
+        if (hasHeldInOtherSpace)
+        {
+            List<string> movedIds = carrying.TransferHeldBetweenSpaces(
+                playerActor,
+                toSeparate: nowSeparate,
+                in carrySpot,
+                newLocalGaze.Eyes,
+                newLocalGaze.Forward);
+            if (movedIds.Count == 0) return 0;
+
+            for (int i = 0; i < movedIds.Count; i++)
+            {
+                string id = movedIds[i];
+                if (!containersById.TryGetValue(id, out TrackedContainer? entry)) continue;
+                TransferContainerBetweenRegistries(entry, toSeparate: nowSeparate, in carrySpot);
+            }
+
+            SyncCarryableContainers();
+            dirty = true;
+            RefreshPrompt();
+            return movedIds.Count;
+        }
+
+        if (!carrying.IsPlayerCarrying) return 0;
+        int moved = carrying.CarryAcross(playerActor, in carrySpot, newLocalGaze.Eyes, newLocalGaze.Forward);
+        if (moved > 0)
+        {
+            SyncCarryableContainers();
+            dirty = true;
+            RefreshPrompt();
+        }
+        return moved;
+    }
+
+    /// <summary>
     /// Transfers any object currently carried by the player across a <see cref="SpatialSession"/> boundary
     /// (overworld &lt;-&gt; dungeon/debug room) via <see cref="Carrying.CarryAcross"/>, preserving identity,
     /// contents, ownership, occupied hands, and followed <see cref="Histories"/> (#13267).
@@ -1990,7 +2090,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         EnsureSessionBound();
         if (carrying is null) return 0;
-        bool nowSeparate = inSeparateSpace();
+        bool nowSeparate = IsSeparateNow;
         string targetPlace = nowSeparate ? ActiveSeparatePlaceName() : PlaceName;
         float yaw = Facing.Yaw(newLocalGaze.Forward);
         Spot newSpot = new(targetPlace, newCarrierWorldFeet, yaw);
@@ -2551,8 +2651,16 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         lastLookForward = lookDir;
         lastPlayerFeetLocal = eyeLocal - (Vector3.UnitY * PlayerEyeToFeetMetres);
         lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
-        if (!inSeparateSpace())
-            lastOverworldSpot = new Spot(PlaceName, frame.ToWorld(lastPlayerFeetLocal), lastPlayerYaw);
+
+        if (!HasLivePlayerBody)
+        {
+            pointing!.Forget();
+            if (carryRingOpen) CloseCarryRing();
+            CurrentPrompt = null;
+            wasUseDown = isDown;
+            return (false, null);
+        }
+
         roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
 
         actedInStep = false;
@@ -2646,6 +2754,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     internal (bool Handled, string? Outcome) UseCurrentFaced(Vector3 eyeLocal, Vector3 forward)
     {
         RefreshGaze(eyeLocal, forward);
+        if (!HasLivePlayerBody)
+            return (false, null);
         if (carrying?.IsPlayerCarrying == true)
         {
             CarryResult res = PutDownCarried();
@@ -2699,8 +2809,12 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         lastLookForward = lookDir;
         lastPlayerFeetLocal = eyeLocal - (Vector3.UnitY * PlayerEyeToFeetMetres);
         lastPlayerYaw = MathF.Atan2(lookDir.X, -lookDir.Z);
-        if (!inSeparateSpace())
-            lastOverworldSpot = new Spot(PlaceName, frame.ToWorld(lastPlayerFeetLocal), lastPlayerYaw);
+        if (!HasLivePlayerBody)
+        {
+            pointing!.Forget();
+            CurrentPrompt = null;
+            return;
+        }
         roster.Walk(playerActor, lastPlayerFeetLocal, lastPlayerYaw);
         Gaze gaze = new(eyeLocal, lookDir);
         pointing!.Look(in gaze);
@@ -3088,7 +3202,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     {
         SyncSavedDoorStates();
         SyncCarryableContainers();
-        Spot? continuationSpot = inSeparateSpace() ? ResolveContinuationOverworldSpot() : null;
+        Spot? continuationSpot = IsSeparateNow ? ResolveContinuationOverworldSpot() : null;
         WorldThingsSnapshot snapshot = BuildSnapshot(continuationSpot);
         bool ok = slot.Save(snapshot);
         if (carrying is not null)
@@ -3102,7 +3216,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     /// <summary>Current persisted snapshot for inspection or testing.</summary>
     internal WorldThingsSnapshot BuildSnapshot() =>
-        BuildSnapshot(inSeparateSpace() ? ResolveContinuationOverworldSpot() : null);
+        BuildSnapshot(IsSeparateNow ? ResolveContinuationOverworldSpot() : null);
 
     private WorldThingsSnapshot BuildSnapshot(Spot? continuationSpot)
     {
@@ -3453,7 +3567,7 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     private void EnsureSessionBound()
     {
-        bool separateNow = inSeparateSpace();
+        bool separateNow = IsSeparateNow;
         string targetPlace = separateNow ? ActiveSeparatePlaceName() : PlaceName;
         if (!string.Equals(currentPlayerPlace, targetPlace, StringComparison.Ordinal))
         {
@@ -3518,7 +3632,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             saveSlot: carrySlot);
         if (boundHeldHands is not null && boundHeldSpecOf is not null)
             carrying.BindHeldHands(boundHeldHands, boundHeldSpecOf, boundPlayerDoingOf, boundHandBusy);
-        carrying.BindContinuationSpot(ResolveContinuationOverworldSpot);
+        if (locations is not null)
+            carrying.BindLocations(locations, LocationsPlayerActor);
         carrying.OnImpactRecorded += impact => onCarryImpact?.Invoke(impact);
         carrying.OnCarriedMoved += HandleCarriedMoved;
         carrying.OnLostCarryNotice += (who, _, _, message) =>
@@ -3570,7 +3685,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             WouldRefuse = WouldRefuseUse,
         };
         WalkGround worldGround = new(live);
-        Sight worldSight = new(new ThingsSightRules(), worldGround);
+        worldSight = new Sight(new ThingsSightRules(this), worldGround);
+        RebuildRosterThings();
         worldActions = new RustyWorlds.Playing.Actions(worldSight, static _ => { }, static () => { });
         worldUseActions = new UseActions(worldActions, worldSight, uses, useKey, playerActor, worldSearch);
         Carrying activeCarrying = isSeparate ? carrying!.BindSeparate(live, separateThings) : carrying!.Overworld;
@@ -4536,8 +4652,65 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
             ? collisionRevisionProvider()
             : barriers.Revision;
 
+    private void RebuildRosterThings()
+    {
+        if (boundActors is { Started: true } liveActors)
+        {
+            worldRosterThings = new RosterThings(
+                liveActors.Ledger,
+                liveActors.Roster,
+                liveActors.Player,
+                LyingBody,
+                (who, _) => DescribeExternalActor(liveActors.Ledger, who))
+            {
+                Locations = locations,
+            };
+            return;
+        }
+
+        worldRosterThings = new RosterThings(
+            ledger,
+            roster,
+            playerActor,
+            LyingBody,
+            (who, _) => DescribeLocalActor(who))
+        {
+            Locations = locations,
+        };
+    }
+
+    private static RustyWorlds.Playing.Thing DescribeExternalActor(Ledger activeLedger, ActorId who)
+    {
+        ActorOrigin origin = activeLedger.OriginOf(who);
+        string id = $"actor:{who.Value}";
+        string sort = origin.Kind == OriginKind.Born ? "creature" : "person";
+        return new RustyWorlds.Playing.Thing(id, ThingKind.Someone, Vector3.Zero, default)
+        {
+            Sort = sort,
+            Name = origin.Name,
+        };
+    }
+
+    private RustyWorlds.Playing.Thing DescribeLocalActor(ActorId who)
+    {
+        if (witnessMetaByActor.TryGetValue(who, out TownWitnessSnapshot snap))
+        {
+            return new RustyWorlds.Playing.Thing(snap.HolderId, ThingKind.Someone, Vector3.Zero, default)
+            {
+                Sort = "person",
+                Name = snap.DisplayName,
+            };
+        }
+        return new RustyWorlds.Playing.Thing($"actor:{who.Value}", ThingKind.Someone, Vector3.Zero, default)
+        {
+            Sort = "someone",
+        };
+    }
+
     private string ActiveSeparatePlaceName()
     {
+        if (locations is not null && locations.Of(LocationsPlayerActor) is { InApartPlace: true, PlaceName: string placeName })
+            return placeName;
         if (separatePlaceNameProvider is not null)
         {
             string resolved = separatePlaceNameProvider();
@@ -4548,13 +4721,8 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
 
     private Spot ResolveContinuationOverworldSpot()
     {
-        if (continuationSpotProvider is not null)
-        {
-            Spot resolved = continuationSpotProvider();
+        if (locations is not null && locations.ContinuationSpotOf(LocationsPlayerActor) is Spot resolved)
             return new Spot(PlaceName, resolved.Feet, resolved.Yaw);
-        }
-        if (lastOverworldSpot is Spot remembered)
-            return new Spot(PlaceName, remembered.Feet, remembered.Yaw);
         return new Spot(PlaceName, frame.ToWorld(lastPlayerFeetLocal), lastPlayerYaw);
     }
 
@@ -4872,7 +5040,9 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
     }
 
     private bool CanActorWitness(ActorId watcher, ActorId actor) =>
-        watcher != playerActor && activeWitnessActors.Contains(watcher);
+        watcher != playerActor
+        && activeWitnessActors.Contains(watcher)
+        && (locations is null || locations.HasLiveBody(LocationsPlayerActor));
 
     private string? ResolveOwnerSide(Owner owner)
     {
@@ -5070,10 +5240,54 @@ internal sealed class WorldThingsModule : IProductModule, IActorMaker<object, ob
         }
     }
 
-    private sealed class ThingsSightRules : ISightRules
+    private sealed class ThingsSightRules(WorldThingsModule owner) : ISightRules
     {
         public string Self => "player";
-        public void About(List<RustyWorlds.Playing.Thing> things) { }
+
+        public bool HasLiveBody => owner.HasLivePlayerBody;
+
+        public void About(List<RustyWorlds.Playing.Thing> things)
+        {
+            if (owner.mapOnlyThingsProvider is not null)
+            {
+                foreach (RustyWorlds.Playing.Thing pin in owner.mapOnlyThingsProvider())
+                    things.Add(pin);
+            }
+
+            if (owner.locations is Locations loc)
+            {
+                Location observer = loc.Of(owner.LocationsPlayerActor);
+                if (!observer.HasLiveBody) return;
+                owner.ActiveThings.About(things, observer);
+                owner.worldRosterThings?.About(things);
+                return;
+            }
+
+            owner.ActiveThings.About(things, owner.IsSeparateNow ? owner.ActiveSeparatePlaceName() : PlaceName);
+            owner.worldRosterThings?.About(things);
+        }
+
+        public Vector3? BeginningOf(string place)
+        {
+            if (owner.locations is Locations loc)
+            {
+                Location observer = loc.Of(owner.LocationsPlayerActor);
+                if (!observer.HasLiveBody || observer.Spot is not Spot at) return null;
+                return owner.Together(place, at.Place) ? owner.SceneOffset(place) : null;
+            }
+
+            string active = owner.IsSeparateNow ? owner.ActiveSeparatePlaceName() : PlaceName;
+            return owner.Together(place, active) ? owner.SceneOffset(place) : null;
+        }
+
+        public void HappenedSince(long number, List<Happening> happenings)
+        {
+            for (int i = 0; i < owner.worldSightEvents.Count; i++)
+            {
+                Happening one = owner.worldSightEvents[i];
+                if (one.Number > number) happenings.Add(one);
+            }
+        }
     }
 
     /// <summary>Keeps Histories-followed stacks unstacked and preserves names across radial Take moves on <see cref="localContainers"/> (#13247).</summary>
