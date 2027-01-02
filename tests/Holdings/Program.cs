@@ -85,6 +85,26 @@ try
         Check.Equal("Took 106 of 160 meat from the sled; the pack is full.", again.Transfer("take", ItemCatalog.Meat), "goods that came back are taken as before");
     });
 
+    Check.Section("a sled holds 400 things, in however many stacks", () =>
+    {
+        string folder = Path.Combine(root, "full");
+        using (TestGame game = new(folder))
+        {
+            string said = "";
+            for (int load = 0; load < 12; load++)
+            {
+                game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count - Holdings.StartingPackTools.Length));
+                said = game.Transfer("stow", ItemCatalog.Spyglass);
+            }
+
+            Check.Equal("Stowed 26 of 34 brass spyglass on the sled; the sled is full.", said, "the last load fits in part");
+            Check.Equal("The sled is full.", game.Transfer("stow", ItemCatalog.Spyglass), "a full sled takes no more");
+        }
+
+        using TestGame again = new(folder);
+        Check.Equal((400, 8), (again.OnSled(ItemCatalog.Spyglass), again.Pack.Count(ItemCatalog.Spyglass)), "a full sled comes back full");
+    });
+
     Check.Section("an expedition without a save it can read starts armed with Blade and carrying Pickaxe + Blacksmith Hammer in pack (#12727)", () =>
     {
         string folder = Path.Combine(root, "older");

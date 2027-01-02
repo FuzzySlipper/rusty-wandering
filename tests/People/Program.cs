@@ -7558,11 +7558,22 @@ Check.Section("WardrobeValidator + WardrobeAssetLayout validate Wandering fitted
         && catalog.TraitGroups.ContainsKey(WanderingResidents.TraitEyewear),
         "Parahuman and Leeward March TraitGroupSpecs registered in WardrobeCatalog");
 
-    // 2. Wandering's ValidateCustomAssets hook catches a missing motion bank cleanly.
-    ValidationReport missingBank = WanderingResidents.ValidateAll(
-        frames, people, [], path => !string.Equals(path, FittedWardrobe.MotionBankPath, StringComparison.Ordinal) && files.ContainsKey(path), catalog, layout);
-    Check.That(!missingBank.IsValid && missingBank.Errors.Any(e => e.Message.Contains(FittedWardrobe.MotionBankPath, StringComparison.Ordinal)),
-        $"ValidateCustomAssets hook catches missing motion bank '{FittedWardrobe.MotionBankPath}'");
+    // 2. Missing Wandering custom-hook assets (motion bank, child winter mesh, face beard, scalp paint, fitted bonnet) are caught by ValidateCustomAssets.
+    string[] customProbes =
+    [
+        FittedWardrobe.MotionBankPath,
+        FittedWardrobe.Root + "child-6-8-trey-winter.glb",
+        FittedWardrobe.Root + "groom/walter-full.glb",
+        FittedWardrobe.Root + "groom/lorenzo-scalp-town.png",
+        FittedWardrobe.Root + "gear/vivian-poke-bonnet-low-bun.glb",
+    ];
+    foreach (string probe in customProbes)
+    {
+        ValidationReport missingCustom = WanderingResidents.ValidateAll(
+            frames, people, [], path => !string.Equals(path, probe, StringComparison.Ordinal) && files.ContainsKey(path), catalog, layout);
+        Check.That(!missingCustom.IsValid && missingCustom.Errors.Any(e => e.Message.Contains(probe, StringComparison.Ordinal)),
+            $"ValidateCustomAssets hook catches missing custom asset '{probe}'");
+    }
 });
 
 Check.Section("Live FittedResidents + PieceAssemblyPlanner LOD transitions and preload paths (#13442)", () =>

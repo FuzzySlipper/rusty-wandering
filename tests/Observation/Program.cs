@@ -2312,6 +2312,73 @@ Check.Section("QuestsModule integration: QuestKind.Check, JournalNotes projectio
         {
             try { Directory.Delete(sharedKnowledgeDir, recursive: true); } catch { }
         }
+
+        // 3. Undelivered SilentSignalPost deadline expiry across reload (AlmanacMissed + exact EndedAt).
+        string deadlineDir = Directory.CreateTempSubdirectory("craft-obs-quests-deadline-").FullName;
+        try
+        {
+            double deadlineClock = WorldClock.Start.Seconds;
+            double deadlineSeconds = 0d;
+            string undeliveredDispatch = "";
+
+            using (EngineTestHost saveHost = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = deadlineDir }))
+            {
+                saveHost.Call(engine =>
+                {
+                    using ProductStore store = new(engine);
+                    using ProductUiPublisher ui = new(engine);
+                    Holdings holdings = new(engine, store, saveId);
+                    holdings.Start();
+                    using QuestsModule quests = new(engine, store, saveId, holdings, () => deadlineClock, ui);
+                    quests.Start();
+
+                    QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                    Check.That(qDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
+                        && qDebug.Make("silent", SilentSignalPost.Accepted).Succeeded,
+                        "accepted SilentSignalPost without delivering before save");
+                    Quest accepted = quests.Quests.All.Single();
+                    FrontierAskState ask = quests.AskOf(accepted.Name)!;
+                    deadlineSeconds = ask.DeadlineSeconds;
+                    undeliveredDispatch = ask.DispatchName;
+                    Check.That(holdings.SaveIfUnsaved() && quests.SaveIfUnsaved(),
+                        "saved undelivered accepted quest and holdings");
+                    return true;
+                });
+            }
+
+            using (EngineTestHost reloadHost = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = deadlineDir }))
+            {
+                reloadHost.Call(engine =>
+                {
+                    using ProductStore store = new(engine);
+                    using ProductUiPublisher ui = new(engine);
+                    Holdings holdings = new(engine, store, saveId);
+                    holdings.Start();
+                    using QuestsModule quests = new(engine, store, saveId, holdings, () => deadlineClock, ui);
+                    quests.Start();
+
+                    Quest restored = quests.Quests.All.Single();
+                    Check.That(restored.IsOpen && restored.Has(SilentSignalPost.Accepted)
+                        && restored.Answer == QuestAnswer.Yes
+                        && restored.Until(SilentSignalPost.AlmanacPress) is double until && Math.Abs(until - deadlineSeconds) < 1e-6,
+                        "reloaded undelivered quest keeps accepted state, Yes answer, and exact almanac-press deadline");
+                    Check.That(holdings.CarriesFollowed(undeliveredDispatch, includeSled: false),
+                        "reloaded pack still carries undelivered followed dispatch");
+
+                    deadlineClock = deadlineSeconds + 300d;
+                    quests.SyncClockJump(deadlineClock);
+                    Check.Equal(SilentSignalPost.EndAlmanacPrinted, restored.End,
+                        "passing almanac-press deadline without delivery ends ask as almanac-printed");
+                    Check.That(restored.EndedAt is double endedAt && Math.Abs(endedAt - deadlineSeconds) < 1e-6,
+                        "quest EndedAt records the exact deadline moment, not the jump target");
+                    return true;
+                });
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(deadlineDir, recursive: true); } catch { }
+        }
     }
     finally
     {
