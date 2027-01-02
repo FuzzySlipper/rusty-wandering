@@ -51,12 +51,16 @@ internal static class WaterAndAirwayRuns
 
     internal static void PlayerWaterAndAirway()
     {
-        string basinFolder = Directory.CreateTempSubdirectory("water-basin-").FullName;
         string saveFolder = Directory.CreateTempSubdirectory("water-airway-save-").FullName;
         try
         {
             // --- Part 1: Live basin traversal, wading, floating, diving, rising, current ramp/recovery, airway & drowning ---
-            using (ProductHarness harness = new(persistenceFolder: basinFolder, enterClimbHall: false))
+            // --- Part 2: Full overworld save/reload equivalence for WaterSaveState + AirwayState (reusing Part 1's harness after returning!) ---
+            double savedClockNow;
+            double savedAirRemaining;
+            float savedExposure;
+            int savedHealth;
+            using (ProductHarness harness = new(persistenceFolder: saveFolder, enterClimbHall: false))
             {
                 harness.Call(p =>
                 {
@@ -247,21 +251,15 @@ internal static class WaterAndAirwayRuns
                 Check.That(harness.Product.ProbePlayer.WaterMotion.CurrentExposure < exposureAfterRamp - 1.5f,
                     $"current exposure drains at 2x outside moving water ({exposureAfterRamp:F2} -> {harness.Product.ProbePlayer.WaterMotion.CurrentExposure:F2})");
 
-                // Leave debug room for Part 2 (overworld save/reload persistence).
+                // Leave debug room and continue directly into Part 2 (overworld save/reload persistence) on the same harness.
                 harness.Call(p =>
                 {
                     p.ProbePlayer.WaterFactOverride = null;
                     p.ProbePlayer.ReturnFromSeparateSpace();
+                    p.ProbePlayer.Vitals.Restore(p.ProbePlayer.Vitals.MaximumHealth, 0);
+                    p.ProbeSurvival.Set(SurvivalRules.MaximumSatiety, SurvivalRules.MaximumBreathSeconds);
                 });
-            }
-
-            // --- Part 2: Full overworld save/reload equivalence for WaterSaveState + AirwayState (including ActiveDrowning) ---
-            double savedClockNow;
-            double savedAirRemaining;
-            float savedExposure;
-            int savedHealth;
-            using (ProductHarness session1 = new(persistenceFolder: saveFolder, enterClimbHall: false))
-            {
+                ProductHarness session1 = harness;
                 for (int i = 0; i < 12; i++) session1.Update();
                 // Place a deterministic deep flowing water column high above the clear overworld spawn so the player stays
                 // in unobstructed space (guaranteed Fits() on reload) while submerged mid-current and actively drowning,
@@ -355,7 +353,6 @@ internal static class WaterAndAirwayRuns
         }
         finally
         {
-            if (Directory.Exists(basinFolder)) Directory.Delete(basinFolder, recursive: true);
             if (Directory.Exists(saveFolder)) Directory.Delete(saveFolder, recursive: true);
         }
     }

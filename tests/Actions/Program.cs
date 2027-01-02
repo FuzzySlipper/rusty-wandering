@@ -36,7 +36,7 @@ Lazy<Stage> stage = new(() => new Stage());
     ("step3-rebinding-and-prompts", () => Step3Runs.RebindingAndDynamicPrompts()),
     ("step4-stick-curve-and-paused-turning", () => Step4Runs.StickCurveAndPausedTurning()),
     ("step4-aim-assist-foes-and-world", () => Step4Runs.AimAssistFoesAndWorldTargets()),
-    ("step4-action-completeness", () => Step4Runs.ActionCompletenessAudit()),
+    ("step4-action-completeness", () => Step4Runs.ActionCompletenessAudit(stage.Value)),
     ("step4-controller-combat-run", () => Step4Runs.ControllerCombatEncounterRun()),
     ("step5-shared-hotbar-save-and-modes", () => Step5Runs.SharedHotbarSaveAndModes()),
     ("step5-pickups-and-live-usability", () => Step5Runs.PickupsAndLiveUsability()),
@@ -66,7 +66,7 @@ foreach ((string name, Action play) in runs.Where(run => args.Length == 0 || arg
 {
     Stopwatch clock = Stopwatch.StartNew();
     Check.Section(name, play);
-    if (args.Length > 0) Console.WriteLine($"{name}: {clock.ElapsedMilliseconds} ms");
+    Console.WriteLine($"{name}: {clock.ElapsedMilliseconds} ms");
 }
 
 if (stage.IsValueCreated) stage.Value.Dispose();

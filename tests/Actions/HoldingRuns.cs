@@ -49,13 +49,16 @@ internal static class HoldingRuns
     internal static void SwapsSupportReloadSaveAndHiddenView(Stage stage)
     {
         VerifySpecCatalogParity();
-        VerifyMidSwingAndMidDrawSwaps();
-        VerifyBuildToolGatedUntilHammerReady();
-        VerifyMidSwingSwitchPreservesShotAndDigIntent();
+        using (ProductHarness shared = new())
+        {
+            VerifyBuildToolGatedUntilHammerReady(shared);
+            VerifyMidSwingAndMidDrawSwaps(shared);
+            VerifyMidSwingSwitchPreservesShotAndDigIntent(shared);
+            VerifySaveRestoreOrderAndMissingItemFallback(shared);
+        }
         VerifyTwoHandSupportReturnAndOffHandYield();
         VerifyResumableReloadRegripSingleSpendAndInterruption();
         VerifyWaitingWorldPlayTime(stage);
-        VerifySaveRestoreOrderAndMissingItemFallback();
         VerifyHiddenViewInvariance();
     }
 
@@ -88,10 +91,9 @@ internal static class HoldingRuns
         Check.Equal(Hands.Left, WeaponCatalog.HeldSpecFor("lantern").Occupies, "Lantern occupies Hands.Left");
     }
 
-    private static void VerifyMidSwingAndMidDrawSwaps()
+    private static void VerifyMidSwingAndMidDrawSwaps(ProductHarness harness)
     {
         // 1. Live Strikes mid-swing switches during wind-up, contact, and mid-return preserve hit contact and swap while lowered!
-        using (ProductHarness harness = new())
         {
             harness.Call(p => p.ProbePlayer.EnterDebugRoom(DebugRoomCatalog.CombatLab));
             foreach (int switchFrame in new[] { 3, 11, 20 }) // wind-up (~0.05s), active/contact (~0.18s), mid-return (~0.33s)
@@ -192,9 +194,8 @@ internal static class HoldingRuns
             "re-selecting shown item mid-lower reverses back to Ready without swapping (#13194)");
     }
 
-    private static void VerifyBuildToolGatedUntilHammerReady()
+    private static void VerifyBuildToolGatedUntilHammerReady(ProductHarness harness)
     {
-        using ProductHarness harness = new();
         harness.Call(p => p.ProbePlayer.ReturnFromSeparateSpace());
         Work.Wait groundReady = Work.Until(() =>
         {
@@ -344,11 +345,10 @@ internal static class HoldingRuns
             "ready BlacksmithHammer placement does not swing melee (#13194 R13194-1)");
     }
 
-    private static void VerifyMidSwingSwitchPreservesShotAndDigIntent()
+    private static void VerifyMidSwingSwitchPreservesShotAndDigIntent(ProductHarness combatHarness)
     {
         // 1. Firing Flintlock Musket and switching to Cutlass during its 0.18 s wind-up produces ONLY its projectile
         //    (never flips resolveInstantStrike true or swings the Cutlass at contact, #13194 R13194-2).
-        using (ProductHarness combatHarness = new())
         {
             combatHarness.Call(p =>
             {
@@ -442,12 +442,13 @@ internal static class HoldingRuns
         }
 
         // 2. Switching TO or FROM a pickaxe mid-swing preserves the original swing's dig intent (#13194 R13194-2).
-        using (ProductHarness digHarness = new())
         {
+            ProductHarness digHarness = combatHarness;
             digHarness.Call(p =>
             {
                 p.ProbePlayer.EnterDebugRoom(HoldingDigHall);
                 p.ProbePlayer.LookTo(0d, 0d);
+                p.ProbeCombat.Fighting.Reset();
                 p.ProbeCombat.EquipWeaponImmediate(WeaponCatalog.BladeId);
             });
             digHarness.Update();
@@ -673,12 +674,12 @@ internal static class HoldingRuns
         }
     }
 
-    private static void VerifySaveRestoreOrderAndMissingItemFallback()
+    private static void VerifySaveRestoreOrderAndMissingItemFallback(ProductHarness harness)
     {
-        using ProductHarness harness = new();
         harness.Call(p =>
         {
             p.ProbePlayer.EnterDebugRoom(DebugRoomCatalog.CombatLab);
+            p.ProbeCombat.Fighting.Reset();
             p.ProbeCombat.EquipWeaponImmediate(WeaponCatalog.BladeId);
             p.ProbeCombat.Fighting.EquipOffHandImmediate("lantern");
         });

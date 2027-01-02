@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -148,17 +149,23 @@ internal sealed class ProductHarness : IDisposable
     private const int StepsPerSecond = 60;
     private const double FixedDeltaSeconds = 1d / StepsPerSecond;
 
+    private static readonly ConcurrentDictionary<int, WorldMap> CachedDefaultMaps = new();
+
     private readonly string folder;
     private readonly bool ownsFolder;
     private readonly EngineTestHost host;
     private readonly UiSpy uiSpy;
     private readonly IEngineContext proxyEngine;
 
+    internal static WorldMap CachedDefaultMap(int worldMetres = WorldMetres) =>
+        CachedDefaultMaps.GetOrAdd(worldMetres, static size =>
+            WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, size)));
+
     internal ProductHarness(string? persistenceFolder = null, bool enterClimbHall = true, int worldMetres = WorldMetres, WorldMap? prebuiltMap = null, bool includePeopleMeshes = false)
     {
         ownsFolder = persistenceFolder is null;
         folder = persistenceFolder ?? Directory.CreateTempSubdirectory("actions-product-").FullName;
-        Dictionary<string, ReadOnlyMemory<byte>> files = Stage.LoadContentFiles(includePeopleMeshes || prebuiltMap is not null);
+        Dictionary<string, ReadOnlyMemory<byte>> files = Stage.LoadContentFiles(includePeopleMeshes);
         host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = folder, Content = files });
         ProductContent content = new(
             files.Select(file => new ProductContentFile(Encoding.UTF8.GetBytes(file.Key), file.Value)).ToArray(),
@@ -173,7 +180,7 @@ internal sealed class ProductHarness : IDisposable
             ProductSaveSlot<WorldMapSave> worldSlot = new(engine, seedStore, SaveManifest.WorldMap, new WorldMapCodec());
             if (worldSlot.Restore().Outcome != SaveRestoreOutcome.Restored)
             {
-                WorldMap map = prebuiltMap ?? WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, worldMetres));
+                WorldMap map = prebuiltMap ?? CachedDefaultMap(worldMetres);
                 worldSlot.Save(new WorldMapSave(1, map));
             }
         });
@@ -208,6 +215,8 @@ internal sealed class ProductHarness : IDisposable
 
         host.Call(_ =>
         {
+            if (!includePeopleMeshes)
+                Product.ProbeDisablePeoplePresence();
             Product.ProbeEnterPlay();
             if (enterClimbHall)
                 Product.ProbePlayer.EnterDebugRoom(Stage.ClimbHall);
@@ -274,7 +283,6 @@ internal sealed class ProductHarness : IDisposable
         host.Dispose();
         if (ownsFolder)
             Directory.Delete(folder, recursive: true);
-        GC.Collect();
     }
 }
 

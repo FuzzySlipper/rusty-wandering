@@ -100,28 +100,14 @@ internal static class AgentQaLoopRuns
         AssertParity("WorldUse vs BlindAgent", worldUseOutcome, blindOutcome);
         AssertParity("PackScreen vs BlindAgent", packScreenOutcome, blindOutcome);
 
-        // 2. Verify QaRepro JSON serialization, script export, and deterministic fresh-world Replay.
-        string json = capturedRepro.ToJson();
-        Check.That(json.Length > 0, "QaRepro.ToJson emitted non-empty JSON");
-        QaRepro roundTripped = QaRepro.FromJson(json);
-        Check.Equal(capturedRepro.Steps.Count, roundTripped.Steps.Count, "QaRepro.FromJson preserved step count");
-        string script = roundTripped.ToScript();
+        // 2. Verify Wandering's blind run captured a non-empty QaRepro script (generic QaRepro JSON/replay is owned by RustyWorlds.Tests/Playing).
+        Check.That(capturedRepro.Steps.Count > 0, "blind run captured QaRepro steps");
+        string script = capturedRepro.ToScript();
         Check.That(script.Contains("inspect ", StringComparison.Ordinal), "QaRepro.ToScript includes inspect command");
         Check.That(script.Contains("take ration 1", StringComparison.Ordinal), "QaRepro.ToScript includes witnessed take");
         Check.That(script.Contains("take bandage 1", StringComparison.Ordinal), "QaRepro.ToScript includes unwitnessed owned take");
         Check.That(script.Contains("open ", StringComparison.Ordinal), "QaRepro.ToScript includes door open command");
         Check.That(script.Contains("take torch 1", StringComparison.Ordinal), "QaRepro.ToScript includes interior take");
-
-        using ProductHarness replayHarness = new(enterClimbHall: false);
-        _ = SetupCourtyardScenario(replayHarness);
-        using WanderingQaRunner replayRunner = new(replayHarness, seed: "qa-courtyard-1");
-        QaReplayResult replay = replayRunner.Replay(roundTripped);
-        Check.That(replay.Matched,
-            replay.FirstDiff is { } diff
-                ? $"QaRepro.Replay diverged at step {diff.Step} ({diff.Command}) field '{diff.Difference}': expected={diff.Expected}, actual={diff.Actual}"
-                : $"QaRepro.Replay had {replay.Violations.Count} violation(s): {string.Join(" | ", replay.Violations.Select(v => v.Message))}");
-        Check.Equal(null, replay.FirstDiff, "QaRepro.Replay had zero observation/worldPrint diffs");
-        Check.Equal(0, replay.Violations.Count, "QaRepro.Replay had zero Channel 2 oracle violations");
     }
 
     internal static void StaleReportBlindAgentWithoutGroundTruthLeakage()
@@ -130,36 +116,28 @@ internal static class AgentQaLoopRuns
         const string PrivateGuardHolder = "person:private-guard";
         const string LiveHeadingSecret = "heading north";
 
-        QaRepro? captured = null;
-        string? selectedCommand = null;
+        using ProductHarness harness = new(enterClimbHall: false);
+        StaleReportLayout setup = SetupStaleReportScenario(harness, HiddenCaravanId, PrivateGuardHolder);
 
-        using (ProductHarness harness = new(enterClimbHall: false))
-        {
-            StaleReportLayout setup = SetupStaleReportScenario(harness, HiddenCaravanId, PrivateGuardHolder);
+        using WanderingQaRunner runner = new(
+            harness,
+            seed: "qa-stale-report-1",
+            extraThings: things => AddCandidateSites(harness, setup, things),
+            extraActors: _ =>
+            [
+                new QaActorTruth(HiddenCaravanId, "overworld", setup.HiddenLiveWorld),
+            ],
+            extraTruth: p => new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["hidden-caravan-id"] = HiddenCaravanId,
+                ["hidden-caravan-x"] = setup.LiveXToken,
+                ["hidden-caravan-z"] = setup.LiveZToken,
+                ["hidden-caravan-heading"] = LiveHeadingSecret,
+                ["player-world-feet"] = FormatVector3(p.ProbePlayer.WorldFeetPosition),
+            });
 
-            using WanderingQaRunner runner = new(
-                harness,
-                seed: "qa-stale-report-1",
-                extraThings: things => AddCandidateSites(harness, setup, things),
-                extraActors: _ =>
-                [
-                    new QaActorTruth(HiddenCaravanId, "overworld", setup.HiddenLiveWorld),
-                ],
-                extraTruth: p => new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["hidden-caravan-id"] = HiddenCaravanId,
-                    ["hidden-caravan-x"] = setup.LiveXToken,
-                    ["hidden-caravan-z"] = setup.LiveZToken,
-                    ["hidden-caravan-heading"] = LiveHeadingSecret,
-                    ["player-world-feet"] = FormatVector3(p.ProbePlayer.WorldFeetPosition),
-                });
-
-            // 1. Zero-time observation carries BOTH SightingRecord dispatch and Noticing.Learned secondhand report.
-            double playedBefore = runner.Game.Played;
-            Observation start = runner.Observe();
-            Observation peeked = runner.Peek();
-            Check.Equal(playedBefore, runner.Game.Played, "Observe() and Peek() spend zero game time");
-            Check.Equal(start.Reports.Count, peeked.Reports.Count, "Peek() matches Observe() reports");
+        // 1. Observation carries BOTH SightingRecord dispatch and Noticing.Learned secondhand report.
+        Observation start = runner.Observe();
 
             Reported? roadDispatch = start.Reports.FirstOrDefault(r =>
                 string.Equals(r.Matter, "caravan", StringComparison.Ordinal)
@@ -202,7 +180,6 @@ internal static class AgentQaLoopRuns
             // 2. Blind policy selects destination strictly from Channel 1 Observation's report bearing & available 'go' targets
             //    (never hardcoding a landmark name, and disambiguating between multiple winds AND near-vs-far east targets!).
             AvailableAction chosenGo = SelectDestinationFromBlindReport(start, roadDispatch);
-            selectedCommand = chosenGo.Command;
 
             QaStepResult walkToReport = runner.Run(chosenGo.Command, "req-follow-report");
             Check.Equal(RequestOutcome.Completed, walkToReport.Action.Request.Outcome, $"blind agent executed '{chosenGo.Command}'");
@@ -252,36 +229,9 @@ internal static class AgentQaLoopRuns
             AssertZeroLeakage(goHidden.Action.Request.ToJson(), setup.LiveXToken, setup.LiveZToken, LiveHeadingSecret, PrivateGuardHolder, "private-secret-deed");
 
             Check.Equal(0, runner.Violations.Count, "stale report blind run passed all standard QA oracles");
-            captured = runner.CaptureRepro();
-        }
-
-        // 4. Deterministic QaRepro JSON round-trip and Replay on a fresh world.
-        Check.That(captured is not null && selectedCommand is not null, "captured stale-report QaRepro");
-        QaRepro roundTripped = QaRepro.FromJson(captured!.ToJson());
-        Check.That(roundTripped.ToScript().Contains(selectedCommand!, StringComparison.Ordinal),
-            $"stale-report QaRepro script includes blind-selected '{selectedCommand}'");
-
-        using ProductHarness replayHarness = new(enterClimbHall: false);
-        StaleReportLayout replaySetup = SetupStaleReportScenario(replayHarness, HiddenCaravanId, PrivateGuardHolder);
-        using WanderingQaRunner replayRunner = new(
-            replayHarness,
-            seed: "qa-stale-report-1",
-            extraThings: things => AddCandidateSites(replayHarness, replaySetup, things),
-            extraActors: _ => [new QaActorTruth(HiddenCaravanId, "overworld", replaySetup.HiddenLiveWorld)],
-            extraTruth: p => new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["hidden-caravan-id"] = HiddenCaravanId,
-                ["hidden-caravan-x"] = replaySetup.LiveXToken,
-                ["hidden-caravan-z"] = replaySetup.LiveZToken,
-                ["hidden-caravan-heading"] = LiveHeadingSecret,
-                ["player-world-feet"] = FormatVector3(p.ProbePlayer.WorldFeetPosition),
-            });
-        QaReplayResult replay = replayRunner.Replay(roundTripped);
-        Check.That(replay.Matched,
-            replay.FirstDiff is { } diff
-                ? $"stale-report QaRepro.Replay diverged at step {diff.Step} ({diff.Command}) field '{diff.Difference}': expected={diff.Expected}, actual={diff.Actual}"
-                : $"stale-report QaRepro.Replay violations: {string.Join(" | ", replay.Violations.Select(v => v.Message))}");
-        Check.Equal(0, replay.Violations.Count, "stale-report QaRepro.Replay had zero violations");
+            QaRepro captured = runner.CaptureRepro();
+            Check.That(captured.ToScript().Contains(chosenGo.Command, StringComparison.Ordinal),
+                $"stale-report QaRepro script includes blind-selected '{chosenGo.Command}'");
     }
 
     internal static void SpaceTransitionRefreshesOcclusionAndUseBindings()
@@ -417,34 +367,15 @@ internal static class AgentQaLoopRuns
 
     internal static void ScreenFocusHoldsAndStalledTimedCommands()
     {
-        const string FocusCrateId = "crate:focus-holds";
-
         using ProductHarness harness = new(enterClimbHall: false);
-        Vector3 baseFeet = default;
+        CourtyardLayout layout = SetupCourtyardScenario(harness);
+        Check.That(harness.Call(p => p.ProbeInventory.Held().Count > 0), "player starts with items in own pack");
 
+        // Position beside unwatched crate-1 angled slightly off-axis (still in view) so any illicit turn-toward-target on `deal crate-1` measurably changes yaw.
         harness.Call(p =>
         {
-            if (!p.ProbeCombat.IsRightStowed) p.ProbeCombat.ToggleWeaponReady();
-            Vector3 feet = p.ProbePlayer.WorldFeetPosition;
-            int bx = (int)Math.Floor(feet.X);
-            int bz = (int)Math.Floor(feet.Z);
-            int fy = (int)Math.Floor(p.ProbeTerrain.GroundAt(bx + 0.5d, bz + 0.5d));
-            FlattenStoneArea(p, bx - 3, bx + 3, bz - 4, bz + 3, fy);
-            baseFeet = new Vector3(bx + 0.5f, fy, bz + 0.5f);
-        });
-        for (int i = 0; i < 6; i++) harness.Update();
-
-        harness.Call(p =>
-        {
-            p.ProbePlayer.Teleport(baseFeet.X, baseFeet.Y + 0.95d, baseFeet.Z);
-            // Angle slightly east of crate-1 (still in view) so any illicit turn-toward-target on `deal crate-1` measurably changes yaw.
+            p.ProbePlayer.Teleport(layout.UnwatchedCrateWorld.X, layout.UnwatchedCrateWorld.Y + 0.95d, layout.UnwatchedCrateWorld.Z + 1.35d);
             p.ProbePlayer.LookTo(0.35d, 0d);
-            p.ProbeThings.SpawnLooseObject(
-                FocusCrateId,
-                WorldContainerKind.SupplyCrate,
-                baseFeet.X, baseFeet.Y, baseFeet.Z - 1.35f,
-                initialItems: [new SavedWorldItem(ItemCatalog.Ration.Code, 2)],
-                saveNow: false);
         });
         for (int i = 0; i < 4; i++) harness.Update();
 
@@ -576,17 +507,17 @@ internal static class AgentQaLoopRuns
         Check.That(MathF.Abs(harness.Call(p => p.ProbePlayer.YawRadians) - yawBeforePack) < 1e-4f, "player yaw unchanged under pack screen");
         Check.That(harness.Call(p => !p.ProbeThings.IsUseMenuOpen), "deal crate-1 did not open use-menu under pack screen");
 
-        AvailableAction? takeRationOnPack = packObs.Actions.FirstOrDefault(a => a.Command.Equals("take ration", StringComparison.OrdinalIgnoreCase));
-        Check.That(takeRationOnPack is { Available: true }, "valid pack/container action 'take ration' remains available under pack screen");
-        int rationsBefore = harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Ration));
-        Check.Equal(RequestOutcome.Completed, runner.Run("take ration 1", "req-pack-take").Action.Request.Outcome, "take ration 1 succeeds under pack screen");
-        Check.Equal(rationsBefore + 1, harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Ration)), "player pack received ration");
+        AvailableAction? takeBandageOnPack = packObs.Actions.FirstOrDefault(a => a.Command.Equals("take bandage", StringComparison.OrdinalIgnoreCase));
+        Check.That(takeBandageOnPack is { Available: true }, "valid pack/container action 'take bandage' remains available under pack screen");
+        int bandagesBeforeFocusTake = harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Bandage));
+        Check.Equal(RequestOutcome.Completed, runner.Run("take bandage 1", "req-pack-take").Action.Request.Outcome, "take bandage 1 succeeds under pack screen");
+        Check.Equal(bandagesBeforeFocusTake + 1, harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Bandage)), "player pack received bandage");
         Check.Equal(RequestOutcome.Completed, runner.Run("close", "req-pack-close").Action.Request.Outcome, "close screen succeeded");
 
         // 6. Back in World focus: deal crate-1 works normally and opens use-menu, close returns to World, and turn east rotates the player!
         Check.Equal(InputFocusMode.World, runner.Observe().Focus.Mode, "returned to World focus");
         Check.Equal(RequestOutcome.Completed, runner.Run("deal crate-1", "req-world-deal").Action.Request.Outcome, "deal crate-1 succeeds in World focus");
-        Check.That(harness.Call(p => p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing == FocusCrateId),
+        Check.That(harness.Call(p => p.ProbeThings.IsUseMenuOpen && p.ProbeThings.UseKey.Showing == UnwatchedCrateId),
             "deal crate-1 opened use-menu in World focus");
         Check.Equal((InputFocusMode.Screen, "use-menu", false),
             (runner.Observe().Focus.Mode, runner.Observe().Focus.Screen, runner.Observe().Focus.AcceptsWorldActions),
@@ -598,21 +529,15 @@ internal static class AgentQaLoopRuns
 
         Check.Equal(RequestOutcome.Completed, runner.Run("turn east", "req-world-turn").Action.Request.Outcome, "turn east succeeds in World focus");
         Check.That(MathF.Abs(harness.Call(p => p.ProbePlayer.YawRadians) - (MathF.PI * 0.5f)) < 0.05f, "player rotated east in World focus");
-        Check.Equal(0, runner.Violations.Count,
-            $"focus/holds run passed all QaOracles.Standard (violations={string.Join(" | ", runner.Violations.Select(v => v.Message))})");
 
-        // 7. Courtyard regression proof (#13418 R13418-2, R13418-5): after `go door-1`, `pack` -> `open door-1`
-        //    must be unavailable/refused and keep door-1 shut while own-pack, open-container, and `close` still work.
-        VerifyCourtyardPackFocusBlocksWorldUses();
-    }
-
-    private static void VerifyCourtyardPackFocusBlocksWorldUses()
-    {
-        using ProductHarness harness = new(enterClimbHall: false);
-        _ = SetupCourtyardScenario(harness);
-        Check.That(harness.Call(p => p.ProbeInventory.Held().Count > 0), "player starts with items in own pack");
-
-        using WanderingQaRunner runner = new(harness, seed: "qa-courtyard-pack-focus-1");
+        // 7. Courtyard regression proof (#13418 R13418-2, R13418-5) on the SAME harness:
+        //    after `go door-1`, `pack` -> `open door-1` must be unavailable/refused and keep door-1 shut while own-pack, open-container, and `close` still work.
+        harness.Call(p =>
+        {
+            p.ProbePlayer.Teleport(layout.BaseFeet.X, layout.BaseFeet.Y + 0.95d, layout.BaseFeet.Z);
+            p.ProbePlayer.LookTo(0d, 0d);
+        });
+        for (int i = 0; i < 4; i++) harness.Update();
 
         // Walk to door-1 and confirm open door-1 IS offered in World focus while door is shut.
         Check.Equal(RequestOutcome.Completed, runner.Run("go door-1", "req-pf-go-door").Action.Request.Outcome, "walked to door-1");
@@ -693,7 +618,7 @@ internal static class AgentQaLoopRuns
             "waited for door swing");
         Check.That(harness.Call(p => p.ProbeThings.IsDoorOpen(DoorId)), "door-1 opened once back in World focus");
         Check.Equal(0, runner.Violations.Count,
-            $"courtyard pack-focus run passed all QaOracles.Standard (violations={string.Join(" | ", runner.Violations.Select(v => v.Message))})");
+            $"focus/holds & courtyard pack-focus run passed all QaOracles.Standard (violations={string.Join(" | ", runner.Violations.Select(v => v.Message))})");
     }
 
     private static ParityOutcome RunWorldUsePath()
@@ -955,42 +880,26 @@ internal static class AgentQaLoopRuns
 
         using WanderingQaRunner runner = new(harness, seed: "qa-courtyard-1");
 
-        // 0. Zero-time observation, JSON round-trip, FocusState, and zero hidden leakage before opening door.
-        double t0 = runner.Game.Played;
+        // 0. Initial FocusState and zero hidden leakage before opening door (generic Observation JSON / AgentSession Status / unread-cursor contracts are owned by RustyWorlds.Tests/Playing).
         Observation start = runner.Observe();
-        Observation peek0 = runner.Peek();
-        Check.Equal(t0, runner.Game.Played, "Blind Observe/Peek spend zero game time");
         Check.Equal(InputFocusMode.World, start.Focus.Mode, "initial FocusState is World");
         Check.That(start.Focus.AcceptsWorldActions, "World focus accepts world actions");
 
-        string startJson = start.ToJson();
-        Observation startRoundTrip = Observation.FromJson(startJson);
-        Check.Equal(start.Scene, startRoundTrip.Scene, "Observation JSON round-trips Scene");
-        Check.Equal(start.Focus, startRoundTrip.Focus, "Observation JSON round-trips Focus");
-        Check.Equal(start.Sees.Count, startRoundTrip.Sees.Count, "Observation JSON round-trips Sees");
-        Check.Equal(start.Actions.Count, startRoundTrip.Actions.Count, "Observation JSON round-trips Actions");
-
         // Raw internal IDs and hidden interior crate MUST NEVER appear in Channel 1 JSON while door is shut.
-        AssertZeroLeakage(startJson, StallId, UnwatchedCrateId, InsideCrateId, DoorId, KeeperHolder);
+        AssertZeroLeakage(start.ToJson(), StallId, UnwatchedCrateId, InsideCrateId, DoorId, KeeperHolder);
         int cratesSeenInitially = start.Sees.Count(s => s.Name.StartsWith("crate-", StringComparison.Ordinal));
         bool insideHiddenWhileShut = cratesSeenInitially == 1;
         Check.That(insideHiddenWhileShut, $"only the outside crate is visible while door is shut (seen crates={cratesSeenInitially})");
         Check.That(start.Sees.Any(s => s.Name == "stall-1"), "blind agent sees stall-1");
         Check.That(start.Sees.Any(s => s.Name == "door-1"), "blind agent sees door-1");
 
-        // Verify Modal("paused") focus transitions at zero game time without disturbing gameplay.
+        // Verify Modal("paused") focus transitions on CraftSurviveProduct without disturbing gameplay.
         harness.Call(p => p.ProbeSetPaused(true));
         Observation pausedObs = runner.Peek();
         Check.Equal((InputFocusMode.Modal, "paused", false), (pausedObs.Focus.Mode, pausedObs.Focus.Screen, pausedObs.Focus.AcceptsWorldActions),
             "ITypedGame.Focus reports Modal('paused') when game is paused");
-        Check.Equal(t0, runner.Game.Played, "observing paused FocusState spends zero game time");
         harness.Call(p => p.ProbeSetPaused(false));
         Check.Equal(InputFocusMode.World, runner.Peek().Focus.Mode, "FocusState returns to World on resume");
-
-        // Unknown request status check spends zero time.
-        RequestStatus unknownReq = runner.Agent.Status("req-does-not-exist");
-        Check.Equal(RequestOutcome.Unknown, unknownReq.Outcome, "Status() returns Unknown for unseen requestId");
-        Check.Equal(t0, runner.Game.Played, "Status() spends zero game time");
 
         // 1. Walk to stall-1, inspect it -> FocusState becomes Screen("pack"), take ration is Minded & Available.
         QaStepResult goStall = runner.Run("go stall-1", "req-go-stall");
@@ -1018,20 +927,12 @@ internal static class AgentQaLoopRuns
         QaStepResult witnessedTake = runner.Run("take ration 1", "req-take-ration-witnessed");
         Check.Equal(RequestOutcome.Completed, witnessedTake.Action.Request.Outcome, "witnessed take ran timed check and completed");
         Check.Equal(0, witnessedTake.Violations.Count, "witnessed prevented take passed all oracles");
-        Check.That(runner.Agent.UnreadEventCount > 0, "Act preserves unread events without dropping them");
 
-        // Peek twice (non-destructive) then Observe(acknowledge: true) -> zero time, zero dropped events!
-        double afterWitnessedTime = runner.Game.Played;
-        Observation peekedChanges = runner.Peek();
-        Check.That(peekedChanges.Changes.Any(c => c.Said.Contains("Hands off", StringComparison.Ordinal)),
-            "Peek() shows witness callout in Changes without consuming unread cursor");
-        Check.That(peekedChanges.Changes.Any(c => c.Said.Contains("stops your hand", StringComparison.Ordinal)),
-            "Peek() shows prevention notice in Changes");
         Observation ackedChanges = runner.Observe(acknowledge: true);
-        Check.Equal(peekedChanges.Changes.Count, ackedChanges.Changes.Count, "Observe(acknowledge: true) delivers every unread event once");
-        Check.Equal(0, runner.Agent.UnreadEventCount, "unread cursor cleared after acknowledge");
-        Check.Equal(afterWitnessedTime, runner.Game.Played, "Peek + Observe spent zero game time");
-        Check.That(runner.Agent.ObserveSince(0).Changes.Count >= ackedChanges.Changes.Count, "ObserveSince(0) retains non-destructive history");
+        Check.That(ackedChanges.Changes.Any(c => c.Said.Contains("Hands off", StringComparison.Ordinal)),
+            "Observation.Changes surfaces live witness callout");
+        Check.That(ackedChanges.Changes.Any(c => c.Said.Contains("stops your hand", StringComparison.Ordinal)),
+            "Observation.Changes surfaces prevention notice");
 
         QaTruth truthAfterWitnessed = runner.Truth();
         bool preventedWitnessedTake = harness.Call(p => p.ProbeInventory.Count(ItemCatalog.Ration)) == packRationsBefore;
@@ -1064,19 +965,8 @@ internal static class AgentQaLoopRuns
         QaStepResult takeBandage = runner.Run("take bandage 1", "req-take-bandage");
         Check.Equal(RequestOutcome.Completed, takeBandage.Action.Request.Outcome, "unwitnessed owned take bandage 1 succeeded");
         Check.Equal(0, takeBandage.Violations.Count, "unwitnessed owned take passed all oracles");
-
-        // Idempotent Status(requestId) & duplicate retry check (must NOT double-take!).
-        RequestStatus takeStatus = runner.Agent.Status("req-take-bandage");
-        Check.Equal(RequestOutcome.Completed, takeStatus.Outcome, "Status('req-take-bandage') reports Completed");
-        ActionResult duplicateRetry = runner.Act("take bandage 1", "req-take-bandage");
-        Check.That(duplicateRetry.Duplicate, "duplicate Act with same requestId returns Duplicate=true without re-executing");
         Check.Equal(1, harness.Call(p => p.ProbeThings.TryGetContainerInfo(UnwatchedCrateId, out WorldThingsModule.WorldContainerInfo ci) ? ci.Items.Sum(i => i.Count) : -1),
-            "duplicate retry did NOT double-take bandage from crate");
-
-        bool threwOnReuse = false;
-        try { runner.Act("wait 0.1", "req-take-bandage"); }
-        catch (InvalidOperationException) { threwOnReuse = true; }
-        Check.That(threwOnReuse, "reusing requestId for a different command throws InvalidOperationException");
+            "unwitnessed owned crate decreased to 1 bandage");
 
         Check.Equal(0, runner.Run("close", "req-close-crate").Violations.Count, "closed crate screen cleanly");
 

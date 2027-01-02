@@ -308,7 +308,7 @@ internal static class Step4Runs
         harness.Update(InputEvents.ControllerAxis(ControllerAxis.Axis2, 0f));
     }
 
-    internal static void ActionCompletenessAudit()
+    internal static void ActionCompletenessAudit(Stage stage)
     {
         // Load real Command Radial definitions from src/ui/command-radial.ts so indirect radial/screen controller
         // paths are verified against actual live UI code rather than hardcoded trust lists (#12728 R12728-2).
@@ -405,8 +405,8 @@ internal static class Step4Runs
         }
 
         // 2. Audit EVERY declared InputAction in WanderingControls.All against real keyboard, controller, radial/screen, and catalog definitions.
-        using ProductHarness catalogHarness = new();
-        Dictionary<string, RustyWorlds.Playing.PlayerAction> catalogByName = catalogHarness.Product.ProbeActions.Unified.Catalog.All
+        using ActionSession catalogSession = new(stage);
+        Dictionary<string, RustyWorlds.Playing.PlayerAction> catalogByName = catalogSession.Actions.Unified.Catalog.All
             .ToDictionary(a => a.Name, StringComparer.OrdinalIgnoreCase);
         HashSet<string> controlNames = WanderingControls.All.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
         bool radialHasControllerButton = WanderingControls.Radial.Button != ControllerButton.None

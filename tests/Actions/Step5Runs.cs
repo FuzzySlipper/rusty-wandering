@@ -352,10 +352,10 @@ internal static class Step5Runs
             "Hotbar.Look resumes automatically when hotbar becomes visible again (R12729-2)");
 
         // 4. R12729-4: Binding onto an occupied hotbar slot when EVERY pack & hotbar slot is full refuses cleanly!
-        using ProductHarness fullPackHarness = new();
-        fullPackHarness.Call(p =>
+        //    (Reuse the same harness right before disposal — slot 0 already holds an item or gets filled below.)
+        harness.Call(p =>
         {
-            // Fill every single slot 0..35 (starting pack already holds Pickaxe at 9 and BlacksmithHammer at 10).
+            // Fill every single slot 0..35.
             p.ProbeInventory.Grant("cloth", 1);
             for (int s = 0; s < InventorySlots.Count; s++)
             {
@@ -367,12 +367,12 @@ internal static class Step5Runs
                 }
             }
         });
-        Check.Equal(InventorySlots.Count, fullPackHarness.Product.ProbeInventory.Held().Count, "all 36 pack+hotbar slots occupied");
-        CatalogItem originalSlot0Item = fullPackHarness.Product.ProbeInventory.Held().First(c => c.Slot == 0).Item;
-        fullPackHarness.Update(InputEvents.UiAction("""{"action":"bind","slot":0,"kind":"action","id":"rest"}"""));
-        Check.That(fullPackHarness.Product.ProbeActions.Readout().Contains("free a pack slot first", StringComparison.OrdinalIgnoreCase),
-            $"binding onto occupied hotbar slot when pack is full refuses cleanly (got '{fullPackHarness.Product.ProbeActions.Readout()}', R12729-4)");
-        Check.Equal(originalSlot0Item, fullPackHarness.Product.ProbeInventory.Held().First(c => c.Slot == 0).Item,
+        Check.Equal(InventorySlots.Count, harness.Product.ProbeInventory.Held().Count, "all 36 pack+hotbar slots occupied");
+        CatalogItem originalSlot0Item = harness.Product.ProbeInventory.Held().First(c => c.Slot == 0).Item;
+        harness.Update(InputEvents.UiAction("""{"action":"bind","slot":0,"kind":"action","id":"rest"}"""));
+        Check.That(harness.Product.ProbeActions.Readout().Contains("free a pack slot first", StringComparison.OrdinalIgnoreCase),
+            $"binding onto occupied hotbar slot when pack is full refuses cleanly (got '{harness.Product.ProbeActions.Readout()}', R12729-4)");
+        Check.Equal(originalSlot0Item, harness.Product.ProbeInventory.Held().First(c => c.Slot == 0).Item,
             "refused full-pack bind leaves the existing item in slot 0 intact (R12729-4)");
     }
 

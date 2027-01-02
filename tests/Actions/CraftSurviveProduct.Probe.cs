@@ -16,6 +16,7 @@ using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Trading;
 using CraftSurvive.Game.Modules.Travel;
 using CraftSurvive.Game.Modules.World;
+using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
 using RustyWorlds.Moving;
 using RustyWorlds.Playing;
@@ -105,6 +106,47 @@ public sealed partial class CraftSurviveProduct
         ?? (walkedPlaces.All.FirstOrDefault(p => p.Site.Key == key) is { } walked ? StandTown(walked) : null);
 
     internal IReadOnlyList<string> ProbeWalkedTownKeys => [.. walkedPlaces.All.Select(p => p.Site.Key)];
+
+    /// <summary>
+    /// Stands a deterministic generated <see cref="TownSite"/> on a non-continental regional world so
+    /// Actions tests exercise real <see cref="TownPresence"/>, <see cref="TownPeopleSim"/>,
+    /// <see cref="WanderingTradeModule"/>, and <see cref="WorldThingsModule"/> town seeding without
+    /// generating a 551 km continent (#13456).
+    /// </summary>
+    internal TownSite ProbeStandGeneratedTown(string name = "Brackwater", SettlementKind kind = SettlementKind.Port, double x = 0d, double z = 0d, double bearing = 0d)
+    {
+        double padHeight = TownGroundAt(x, z);
+        Modules.WorldGen.Settlement settlement = new(name, kind, x, z, 0, SettlementReason.Mouth, 1)
+        {
+            Capital = kind == SettlementKind.Port,
+            Walked = true,
+        };
+        Modules.WorldGen.Settlement seated = settlement with
+        {
+            Ground = TownGround.Stood(kind, settlement.Key, x, z, Math.Cos(bearing), Math.Sin(bearing), padHeight) with
+            {
+                Inland = true,
+                WheelWater = 0,
+            },
+        };
+        if (townSites.FirstOrDefault(s => s.Key == seated.Key) is TownSite existing)
+            return existing;
+        TownSite stood = TownSite.For(seated, townContent, TownGroundAt, WaterDepthAt, townDevelopment.For(seated.Key))
+            ?? throw new InvalidOperationException($"Failed to stand generated town '{seated.Key}'.");
+        townSites = [.. townSites, stood];
+        return stood;
+    }
+
+    /// <summary>
+    /// Disables 3D civilian mesh presentation (<see cref="Modules.People.PeoplePresence"/>) in headless tests
+    /// that skip loading the 1.4 GB fitted civilian mesh pack while keeping live <see cref="Modules.People.TownPeopleSim"/>
+    /// simulation, actors, schedules, witnesses, and trade fully active (#13456).
+    /// </summary>
+    internal void ProbeDisablePeoplePresence()
+    {
+        peoplePresence?.Dispose();
+        peoplePresence = null;
+    }
 
     internal bool ProbePaused => paused;
 

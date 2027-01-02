@@ -7,6 +7,7 @@ using CraftSurvive.Game.Modules.Handling;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Noticing;
 using CraftSurvive.Game.Modules.People;
+using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Things;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.Trading;
@@ -33,8 +34,9 @@ namespace CraftSurvive.Game.Tests;
 /// </summary>
 internal static class TakingRuns
 {
-    private static readonly Lazy<WorldMap> ContinentalWorld = new(() =>
-        WorldMapGenerator.Generate(new TerrainConfiguration(TerrainConstants.DefaultSeed, MapScale.DefaultContinentalSize)));
+    private const int TownWorldMetres = 2048;
+    private static readonly double TownX = PlayerConstants.SpawnColumn.X;
+    private static readonly double TownZ = PlayerConstants.SpawnColumn.Y;
 
     internal static void ProductTakingWitnessesPreventedCarryOffAndReload()
     {
@@ -306,7 +308,7 @@ internal static class TakingRuns
             CatalogItem boughtItem = ItemCatalog.Ration;
             int expectedStockAfterBuy = 0;
 
-            using (ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false, prebuiltMap: ContinentalWorld.Value, includePeopleMeshes: true))
+            using (ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false, worldMetres: TownWorldMetres, includePeopleMeshes: false))
             {
                 TownSite site = StandGeneratedTownAtMidday(harness, out PlacedService shopPlace);
                 targetTownKey = site.Key;
@@ -548,8 +550,8 @@ internal static class TakingRuns
                         && liveAfterBuy.Items.Where(i => i.Item == boughtItem).Sum(i => i.Count) == expectedStockAfterBuy,
                         "world counter target immediately reflects WanderingTradeModule purchase on shared ShelfContainer");
 
-                    double farX = site.Frame.X + 950d;
-                    double farZ = site.Frame.Z + 950d;
+                    double farX = site.Frame.X + (site.Frame.X >= 0d ? -760d : 760d);
+                    double farZ = site.Frame.Z + (site.Frame.Z >= 0d ? -760d : 760d);
                     p.ProbePlayer.Teleport(farX, p.ProbeTerrain.GroundAt(farX, farZ), farZ);
                 });
 
@@ -625,11 +627,12 @@ internal static class TakingRuns
                     Check.Equal(innCrateId, p.ProbeThings.CarriedByPlayer, "holding town inn crate");
                 });
 
-                // Pick a live outdoors resident with a clear unobstructed street path from our current spot to a point
-                // > 4.2 m from the inn crate inside that resident's unobstructed line of sight!
+                // Pick a live outdoors resident with an unobstructed line of sight to a point > 4.2 m from the inn crate
+                // (preferring a clear straight street path and anchored residents who won't walk away mid-carry).
                 Vector3 carryDest = default;
                 Vector3 startFeet = default;
                 double walkYaw = 0d;
+                bool usedFallback = false;
                 harness.Call(p =>
                 {
                     startFeet = p.ProbePlayer.WorldFeetPosition;
@@ -638,7 +641,11 @@ internal static class TakingRuns
 
                     ActiveTownPersonSnapshot? chosenWitness = null;
                     Vector3 chosenDest = default;
-                    float bestDist = float.MaxValue;
+                    float bestScore = float.MaxValue;
+
+                    ActiveTownPersonSnapshot? losOnlyWitness = null;
+                    Vector3 losOnlyDest = default;
+                    float bestLosScore = float.MaxValue;
 
                     foreach (ActiveTownPersonSnapshot cand in p.ProbeTownPeople!.AllPeople())
                     {
@@ -646,6 +653,7 @@ internal static class TakingRuns
                         if (cand.State is not (TownPersonState.Anchored or TownPersonState.Walking)) continue;
                         Vector3 wForward = new(MathF.Sin(cand.YawRadians), 0f, MathF.Cos(cand.YawRadians));
                         Vector3 wEyeLocal = p.ProbeFrame.ToLocal(cand.WorldPos) + (Vector3.UnitY * MathF.Max(1.3f, (float)cand.Person.Look.HeightMetres * 0.9f));
+                        float statePenalty = cand.State == TownPersonState.Anchored ? 0f : 25f;
 
                         foreach (float ahead in new[] { 2.2f, 3.2f, 4.4f })
                         {
@@ -653,8 +661,9 @@ internal static class TakingRuns
                             float fromCrate = Vector3.Distance(pt, crateStart);
                             if (fromCrate < 4.2f) continue;
                             float walkDist = Vector3.Distance(startFeet, pt);
-                            if (walkDist >= bestDist) continue;
+                            float score = walkDist + statePenalty;
                             float gy = p.ProbeTerrain.GroundAt(pt.X, pt.Z);
+                            if (MathF.Abs(gy - cand.WorldPos.Y) > 1.2f) continue;
                             Vector3 ptWorld = new(pt.X, gy, pt.Z);
                             Vector3 ptEyeLocal = p.ProbeFrame.ToLocal(ptWorld) + (Vector3.UnitY * 1.55f);
                             Vector3 ptWaistLocal = p.ProbeFrame.ToLocal(ptWorld) + (Vector3.UnitY * 0.9f);
@@ -662,10 +671,19 @@ internal static class TakingRuns
                             EndpointCollider candCollider = p.ProbeThings.ColliderOfActor(p.ProbeThings.KnowOrigin(TownFolk.OriginOf(cand.Person)));
                             if (p.ProbeBarriers.Stops(Reaching.Look, wEyeLocal, ptEyeLocal, in candCollider)) continue;
                             if (p.ProbeBarriers.Stops(Reaching.Look, wEyeLocal, ptWaistLocal, in candCollider)) continue;
+
+                            if (score < bestLosScore)
+                            {
+                                bestLosScore = score;
+                                losOnlyWitness = cand;
+                                losOnlyDest = ptWorld;
+                            }
+
+                            if (score >= bestScore) continue;
                             if (p.ProbeBarriers.Stops(Reaching.Body, startMidLocal, ptMidLocal)) continue;
                             if (p.ProbeBarriers.Stops(Reaching.Hand, startEyeLocal, ptEyeLocal)) continue;
 
-                            bestDist = walkDist;
+                            bestScore = score;
                             chosenWitness = cand;
                             chosenDest = ptWorld;
                         }
@@ -676,8 +694,14 @@ internal static class TakingRuns
                         witnessPerson = picked.Person;
                         carryDest = chosenDest;
                     }
+                    else if (losOnlyWitness is ActiveTownPersonSnapshot pickedLos)
+                    {
+                        witnessPerson = pickedLos.Person;
+                        carryDest = losOnlyDest;
+                    }
                     else
                     {
+                        usedFallback = true;
                         // Fallback: pick closest live outdoors resident and walk to a clear point in front of them.
                         ActiveTownPersonSnapshot fallback = p.ProbeTownPeople!.AllPeople()
                             .Where(s => s.Person.Id != ownerPerson.Id && s.State is TownPersonState.Anchored or TownPersonState.Walking)
@@ -695,10 +719,10 @@ internal static class TakingRuns
                 });
 
                 int walkSteps = Math.Clamp((int)MathF.Ceiling(Vector3.Distance(startFeet, carryDest) / 0.35f), 12, 90);
+                bool anyResidentSaw = false;
                 for (int stepIdx = 1; stepIdx <= walkSteps; stepIdx++)
                 {
                     float t = (float)stepIdx / walkSteps;
-                    bool alreadySeen = false;
                     harness.Call(p =>
                     {
                         double x = startFeet.X + ((carryDest.X - startFeet.X) * t);
@@ -706,7 +730,11 @@ internal static class TakingRuns
                         double gy = p.ProbeTerrain.GroundAt(x, z);
                         p.ProbePlayer.Teleport(x, gy + 0.05d, z);
                         p.ProbePlayer.LookTo(walkYaw, 0d);
-
+                    });
+                    harness.Update();
+                    harness.Update();
+                    harness.Call(p =>
+                    {
                         WanderingNoticingModule noticing = p.ProbeNoticing!;
                         string matter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
                         List<Learned> seen = [];
@@ -718,14 +746,70 @@ internal static class TakingRuns
                             if (seen.Any(l => Uniforms.IsDeed(l.Account) && l.Account.What.Contains("carried off", StringComparison.Ordinal)))
                             {
                                 witnessPerson = s.Person;
-                                alreadySeen = true;
+                                anyResidentSaw = true;
                                 break;
                             }
                         }
                     });
-                    harness.Update();
-                    harness.Update();
-                    if (alreadySeen) break;
+                    if (anyResidentSaw) break;
+                }
+
+                // If nobody witnessed along the walk (e.g. chosen witness turned or held crate lagged behind),
+                // stand in front of the chosen witness's current position and step gently so the held crate
+                // settles squarely inside their unobstructed field of view.
+                if (!anyResidentSaw)
+                {
+                    Vector3 spot = default;
+                    double faceYaw = 0d;
+                    harness.Call(p =>
+                    {
+                        ActiveTownPersonSnapshot liveWitness = p.ProbeTownPeople!.AllPeople()
+                            .FirstOrDefault(s => s.Person.Id == witnessPerson.Id && s.State is TownPersonState.Anchored or TownPersonState.Walking);
+                        if (liveWitness.Person is not null)
+                        {
+                            Vector3 wFwd = new(MathF.Sin(liveWitness.YawRadians), 0f, MathF.Cos(liveWitness.YawRadians));
+                            spot = liveWitness.WorldPos + (wFwd * 2.4f);
+                            Vector3 toWitness = liveWitness.WorldPos - spot;
+                            faceYaw = Math.Atan2(toWitness.X, -toWitness.Z);
+                            double gy = p.ProbeTerrain.GroundAt(spot.X, spot.Z);
+                            p.ProbePlayer.Teleport(spot.X, gy + 0.05d, spot.Z);
+                            p.ProbePlayer.LookTo(faceYaw, 0d);
+                        }
+                    });
+                    for (int settle = 0; settle < 16 && !anyResidentSaw; settle++)
+                    {
+                        int nudgeIdx = settle;
+                        harness.Call(p =>
+                        {
+                            if (spot != default)
+                            {
+                                double nx = spot.X + ((nudgeIdx % 4) * 0.12d);
+                                double nz = spot.Z;
+                                p.ProbePlayer.Teleport(nx, p.ProbeTerrain.GroundAt(nx, nz) + 0.05d, nz);
+                                p.ProbePlayer.LookTo(faceYaw, 0d);
+                            }
+                        });
+                        harness.Update();
+                        harness.Update();
+                        harness.Call(p =>
+                        {
+                            WanderingNoticingModule noticing = p.ProbeNoticing!;
+                            string matter = noticing.Uniforms.MatterOf(WanderingNoticingIds.PlayerId);
+                            List<Learned> seen = [];
+                            foreach (ActiveTownPersonSnapshot s in p.ProbeTownPeople!.AllPeople())
+                            {
+                                if (s.Person.Id == ownerPerson.Id) continue;
+                                seen.Clear();
+                                noticing.Knowledge.OfMatter(WanderingNoticingIds.PersonHolderId(s.Person.Id), matter, noticing.ClockNow, seen);
+                                if (seen.Any(l => Uniforms.IsDeed(l.Account) && l.Account.What.Contains("carried off", StringComparison.Ordinal)))
+                                {
+                                    witnessPerson = s.Person;
+                                    anyResidentSaw = true;
+                                    break;
+                                }
+                            }
+                        });
+                    }
                 }
 
                 witnessHolderId = WanderingNoticingIds.PersonHolderId(witnessPerson.Id);
@@ -738,7 +822,7 @@ internal static class TakingRuns
                     List<Learned> witnessDeeds = [];
                     noticing.Knowledge.OfMatter(witnessHolderId, matter, noticing.ClockNow, witnessDeeds);
                     Check.That(witnessDeeds.Any(l => l.How == How.Saw && Uniforms.IsDeed(l.Account) && l.Account.What.Contains("carried off", StringComparison.Ordinal)),
-                        $"live outdoors resident '{witnessPerson.FullName}' witnessed the inn crate carry-off (How.Saw)");
+                        $"live outdoors resident '{witnessPerson.FullName}' witnessed the inn crate carry-off (How.Saw; fallback={usedFallback}, carried={p.ProbeThings.CarriedByPlayer}, distFromCrate={Vector3.Distance(p.ProbePlayer.WorldFeetPosition, crateStart):F1}m, carriedOffCount={p.ProbeThings.Taking!.ReadCarriedOff().Count})");
 
                     List<Learned> ownerDeedsBefore = [];
                     noticing.Knowledge.OfMatter(ownerHolderId, matter, noticing.ClockNow, ownerDeedsBefore);
@@ -982,12 +1066,12 @@ internal static class TakingRuns
             }
 
             // 5. Reload in a brand-new ProductHarness and enter the town again -> shop stock, seeded goods, and told deed all survive!
-            using (ProductHarness reloaded = new(persistenceFolder: saveDir, enterClimbHall: false, includePeopleMeshes: true))
+            using (ProductHarness reloaded = new(persistenceFolder: saveDir, enterClimbHall: false, worldMetres: TownWorldMetres, includePeopleMeshes: false))
             {
                 reloaded.Call(p =>
                 {
-                    TownSite? site = p.ProbeEnsureTownStood(targetTownKey);
-                    Check.That(site is not null, $"stood '{targetTownKey}' on reload");
+                    TownSite? site = p.ProbeStandGeneratedTown(x: TownX, z: TownZ);
+                    Check.That(site is not null && string.Equals(site.Key, targetTownKey, StringComparison.Ordinal), $"stood '{targetTownKey}' on reload");
                     (double ax, double az) = site!.Arrival;
                     p.ProbePlayer.Teleport(ax, p.ProbeTerrain.GroundAt(ax, az), az);
                 });
@@ -1049,7 +1133,7 @@ internal static class TakingRuns
             string keeperHolderId = string.Empty;
             int beganDeedsBeforeSave = 0;
 
-            using (ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false, prebuiltMap: ContinentalWorld.Value, includePeopleMeshes: true))
+            using (ProductHarness harness = new(persistenceFolder: saveDir, enterClimbHall: false, worldMetres: TownWorldMetres, includePeopleMeshes: false))
             {
                 TownSite site = StandGeneratedTownAtMidday(harness, out PlacedService shopPlace);
                 targetTownKey = site.Key;
@@ -1113,13 +1197,14 @@ internal static class TakingRuns
             }
 
             // Fresh world session reload: do NOT teleport — resume right at the saved counter position!
-            using (ProductHarness reloaded = new(persistenceFolder: saveDir, enterClimbHall: false, includePeopleMeshes: true))
+            using (ProductHarness reloaded = new(persistenceFolder: saveDir, enterClimbHall: false, worldMetres: TownWorldMetres, includePeopleMeshes: false))
             {
                 reloaded.Call(p =>
                 {
                     p.ProbeThings.DiscoveryPolicy = DiscoveryPolicy.Witnessed;
                     Check.That(p.ProbeThings.HasPendingRestoredUseBridge,
                         "fresh reloaded session starts with deferred restored UseBridgeState before town sync");
+                    p.ProbeStandGeneratedTown(x: TownX, z: TownZ);
                 });
 
                 // Frame 1 executes early OnUseKeyStep -> FollowTowns -> WorldThingsModule.Update -> post-placement SyncLiveWorldThings -> RefreshGaze.
@@ -1194,7 +1279,7 @@ internal static class TakingRuns
             }
 
             // Second reload at the same stocked counter must NOT repeat the completed take (#13417 R13417-2).
-            using (ProductHarness secondReload = new(persistenceFolder: saveDir, enterClimbHall: false, includePeopleMeshes: true))
+            using (ProductHarness secondReload = new(persistenceFolder: saveDir, enterClimbHall: false, worldMetres: TownWorldMetres, includePeopleMeshes: false))
             {
                 secondReload.Call(p =>
                 {
@@ -1202,6 +1287,7 @@ internal static class TakingRuns
                         "second reload after completion + FlushExpeditionSaves has NO deferred pending UseBridge entry (#13417 R13417-2)");
                     Check.Equal(0, p.ProbeThings.Bridge.PendingCount,
                         "second reload starts with zero pending bridge entries (#13417 R13417-2)");
+                    p.ProbeStandGeneratedTown(x: TownX, z: TownZ);
                 });
 
                 for (int i = 0; i < 45; i++) secondReload.Update();
@@ -1240,29 +1326,10 @@ internal static class TakingRuns
             if (!p.ProbeCombat.IsRightStowed) p.ProbeCombat.ToggleWeaponReady();
             p.ProbeConditions.SetHour(10.0d);
 
-            // Start with the already-stood port town (or first walked settlement with both a trade shop and an inn).
-            foreach (TownSite stood in p.ProbeTownSites)
-            {
-                if (stood.ServiceNames.Keys.Any(TradeCatalog.IsShopService) && stood.ServiceNames.ContainsKey("inn"))
-                {
-                    chosen = stood;
-                    break;
-                }
-            }
-            if (chosen is null)
-            {
-                foreach (string key in p.ProbeWalkedTownKeys)
-                {
-                    TownSite? candidate = p.ProbeEnsureTownStood(key);
-                    if (candidate is null) continue;
-                    if (candidate.ServiceNames.Keys.Any(TradeCatalog.IsShopService) && candidate.ServiceNames.ContainsKey("inn"))
-                    {
-                        chosen = candidate;
-                        break;
-                    }
-                }
-            }
-            Check.That(chosen is not null, "located a generated town with both a shop service and an inn");
+            // Stand our deterministic generated port town on the fast regional world (real TownSite, TownPeopleSim, Trade & Things!).
+            chosen = p.ProbeStandGeneratedTown(x: TownX, z: TownZ);
+            Check.That(chosen is not null && chosen.ServiceNames.Keys.Any(TradeCatalog.IsShopService) && chosen.ServiceNames.ContainsKey("inn"),
+                "located a generated town with both a shop service and an inn");
             (double ax, double az) = chosen!.Arrival;
             p.ProbePlayer.Teleport(ax, p.ProbeTerrain.GroundAt(ax, az), az);
         });
