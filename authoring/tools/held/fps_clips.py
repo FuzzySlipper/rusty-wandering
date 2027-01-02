@@ -5,7 +5,7 @@
     fps_clips.py bake --check               Fails when the shipped arms were baked from other specs, or the game's marks are not theirs.
     fps_clips.py save CLIP --spec JSON      Takes an edited spec (the FPS Studio tab's Save), then bakes.
     fps_clips.py fit WEAPON                 Gives a new weapon, or one whose grip was solved again, its family's clips, then bakes.
-    fps_clips.py body                       Exports the Traveler's body and coat again from its recipe, then bakes.
+    fps_clips.py body                       Builds the Traveler's arms, gloves and coat again from authoring/specs/arms/arms.json, then bakes.
 
 A spec in authoring/motion/fps holds the weapon's path as keys, seen from the eye. authoring/motion/fps/source holds the clip
 each was traced from, with the spec as it was then. A bake is the source clip moved by whatever changed between the two
@@ -49,12 +49,7 @@ SOURCE = SPECS / "source"
 SOURCE_CLIPS = SOURCE / "arms.clips.glb"
 ARMS = ROOT / "content/game/held/parahuman-traveler.glb"
 RIGS = ROOT / "content/game/held/rigs"
-RECIPE = ROOT / "authoring/assets/held/parahuman-traveler.json"
-PEOPLE = ROOT / "content/game/people/parahuman"
-# The exporter stands the body as this skeleton stands, so a new body meets the clips like the last one. Its eye is in the
-# exporter's metres, from the floor.
-STANCE = SOURCE / "body-stance.glb"
-BODY_EYE = "-0.003,1.66,0.138"
+RECIPE = ROOT / "authoring/specs/arms/arms.json"
 CONTEXT = json.loads((ROOT / "authoring/motion/fps-context.json").read_text())
 # A key stands in its hold when its grip is this near the hold's and its aim this near the hold's.
 STANDS_M, STANDS_DEG = 0.003, 0.5
@@ -298,19 +293,10 @@ def fit(weapon: str) -> None:
 
 
 def body() -> None:
-    from traveler_sleeves import finish_coat
-
-    parahuman = next((p for kind in ("release", "debug") if os.access(p := ROOT.parent / f"rusty-parahuman/target/{kind}/parahuman", os.X_OK)), None)
-    if not parahuman or not RECIPE.exists():
-        raise SystemExit(f"This needs {RECIPE.relative_to(ROOT)} and the parahuman command, built in rusty-parahuman beside this repository.")
+    name = json.loads(RECIPE.read_text())["skeleton"]
     with tempfile.TemporaryDirectory() as td:
-        plain = Path(td) / "body.glb"
-        run(parahuman, "export", PEOPLE / "base", RECIPE, plain, "--lod", "medium", "--headless", "--profile", "first-person",
-            "--eye-clearance", "0.24", "--clip-pack", STANCE, "--overlay", PEOPLE / "overlay")
-        g, data = read_glb(plain)
-        finish_coat(g, data, json.loads(RECIPE.read_text()))
-        write_glb(plain, g, data)
-        run(studio(), "motion", "convert-rig", plain, "--rig", "fp-view-68", f"--eye-anchor={BODY_EYE}", "--out", ARMS)
+        print(run(studio(), "motion", "arms", RECIPE, "--out-dir", td, "--set", name))
+        shutil.copyfile(Path(td) / f"{name}.glb", ARMS)
     bake()
 
 

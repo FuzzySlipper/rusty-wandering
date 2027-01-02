@@ -3,7 +3,6 @@
   "name": "wandering-years-fps",
   "rig": "fp-view-68",
   "characterGlb": "../../content/game/held/parahuman-traveler.glb",
-  "recipeJson": "../assets/held/parahuman-traveler.json",
   "weaponGlb": "../../content/game/held/cavalry_sabre_1840.glb",
   "weaponRig": "../../content/game/held/rigs/cavalry_sabre_1840.weapon-rig.json",
   "camera": {

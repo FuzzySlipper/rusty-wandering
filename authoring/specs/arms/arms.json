@@ -1,0 +1,46 @@
+{
+  "schema": "first-person-arms/1",
+  "about": "The Traveler's first-person arms. asset-studio's docs/motion/first-person-standard.md describes every field.",
+  "skeleton": "traveler",
+  "stance": "../../motion/fps/source/body-stance.glb",
+  "eye": [-0.003, 1.66, 0.138],
+  "scale": 1.0,
+  "sheet": 1024,
+  "base": {
+    "schema": "parahuman/1",
+    "quality": "medium",
+    "surfaceMode": "styled",
+    "mittenHands": false,
+    "seed": 184401,
+    "params": {"body.archetype": "neutral", "body.gender": 1, "body.age": 0.34, "body.muscle": 0.48, "body.weight": 0.44, "body.height": 1.78, "body.proportions": 0.46, "body.chestShape": 0.1, "outfit.top": "none", "outfit.bottom": "none", "outfit.shoes": "none", "outfit.armor": "none", "outfit.belt": "none", "outfit.cloak": "none", "style.hairStyle": "none"},
+    "wardrobe": {}
+  },
+  "materials": {
+    "skin": {"ramp": ["#3a2018", "#5a3424", "#7c4a34", "#9c6448", "#b87e5e", "#cfa07c", "#e6b896"], "tone": 0.62, "light": 0.14, "detail": 0.5, "rough": 0.8},
+    "gloves": {"ramp": ["#2c1e16", "#36251b", "#402c20", "#4b3426", "#563b2b", "#614331", "#6b4a36"], "tone": 0.55, "light": 0.2, "detail": 0.35, "folds": 0.1, "grain": 0.22, "rough": 0.8},
+    "piping": {"ramp": ["#1c120c", "#251912", "#36251b"], "tone": 0.4, "light": 0.2, "rough": 0.8},
+    "canvas": {"ramp": ["#3b291b", "#4a3423", "#5a412b", "#694b32", "#725337", "#7c5c3d", "#8a6845"], "tone": 0.56, "light": 0.2, "folds": 0.16, "foldCell": [0.12, 0.12, 0.03], "grain": 0.22, "rough": 0.85},
+    "seam": {"ramp": ["#3b291b", "#4a3423", "#5a412b", "#694b32"], "tone": 0.4, "light": 0.2, "grain": 0.1, "rough": 0.85},
+    "thread": {"ramp": ["#6b4a36", "#8a6845", "#a8845a"], "tone": 0.5, "light": 0.2, "grain": 0.3, "rough": 0.85}
+  },
+  "sets": {
+    "traveler": {
+      "paint": {"skin": "skin"},
+      "glove": {"paint": "gloves", "to": 0.145, "bands": [{"from": 0.0165, "to": 0.0195, "paint": "piping"}, {"from": 0.0235, "to": 0.0255, "paint": "thread", "dash": 0.005}, {"from": 0.0405, "to": 0.0435, "paint": "piping"}]},
+      "sleeves": {
+        "coat": {
+          "paint": "canvas",
+          "profile": [[0.054, 0.027], [0.058, 0.0295], [0.085, 0.0315], [0.088, 0.0295], [0.12, 0.033], [0.16, 0.041], [0.22, 0.043], [0.27, 0.035], [0.31, 0.039], [0.36, 0.03], [0.44, 0.027]],
+          "plain": 0.034,
+          "wrinkle": 0.016,
+          "bands": [
+            {"from": -1, "to": 0.0555, "paint": "seam"},
+            {"from": 0.059, "to": 0.0605, "paint": "thread", "dash": 0.004},
+            {"from": 0.081, "to": 0.0825, "paint": "thread", "dash": 0.004},
+            {"from": 0.0858, "to": 0.0885, "paint": "seam"}
+          ]
+        }
+      }
+    }
+  }
+}

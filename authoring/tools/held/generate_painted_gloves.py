@@ -2,7 +2,7 @@
 """Generate 3D-projected, pixel-crisp 19th-century painted glove `body_skin` layers
 for the MPFB2 canonical skin atlas (`content/game/people/parahuman/overlay/faces/body_skin/`).
 
-Projects the exact 3D hand + wrist triangles from `parahuman-traveler.glb` onto a
+Projects the exact 3D hand + wrist triangles of the Traveler's Parahuman body onto a
 256x256 pixel-art raster (upscaled nearest to 512x512) using exact 3D bone weights,
 surface normals, knuckle joint distances, and wrist coordinates so every stitched seam,
 dorsal pintuck rib, palm reinforcement patch, wrist cuff hem, and fingerless cut-edge
@@ -14,14 +14,18 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import struct
+import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TRAVELER_GLB = REPO_ROOT / "content" / "game" / "held" / "parahuman-traveler.glb"
+TRAVELER = REPO_ROOT / "authoring/specs/arms/arms.json"
+PARAHUMAN = Path(os.environ.get("RUSTY_PARAHUMAN") or REPO_ROOT.parent / "rusty-parahuman")
 OVERLAY_DIR = REPO_ROOT / "content" / "game" / "people" / "parahuman" / "overlay"
 BODY_SKIN_DIR = OVERLAY_DIR / "faces" / "body_skin"
 FACES_INDEX = OVERLAY_DIR / "faces" / "index.json"
@@ -72,9 +76,21 @@ def trs_mat(n: dict) -> np.ndarray:
     return M
 
 
-def build_hand_uv_fields(size: int = 256, *, model=None, wrist_depth: float = 0.055) -> dict[str, np.ndarray]:
+def traveler_body() -> tuple[dict, bytes]:
+    """The Traveler's whole body, its skin on the canonical atlas. The arms the game draws have a sheet of their own."""
+    tool = next((p for kind in ("release", "debug") if (p := PARAHUMAN / f"target/{kind}/parahuman").is_file()), None)
+    if not tool:
+        raise SystemExit(f"No parahuman command in {PARAHUMAN}/target: run `cargo build --release` there, or set RUSTY_PARAHUMAN.")
+    with tempfile.TemporaryDirectory() as td:
+        recipe, body = Path(td) / "body.json", Path(td) / "body.glb"
+        recipe.write_text(json.dumps(json.loads(TRAVELER.read_text())["base"]))
+        subprocess.run([tool, "export", PARAHUMAN / "data", recipe, body, "--headless", "--profile", "first-person"], check=True, stdout=subprocess.DEVNULL)
+        return read_glb(body)
+
+
+def build_hand_uv_fields(size: int = 256) -> dict[str, np.ndarray]:
     """Rasterize exact 3D hand + wrist-cuff attributes into canonical UV space."""
-    g, bd = model if model is not None else read_glb(TRAVELER_GLB)
+    g, bd = traveler_body()
     nodes = g["nodes"]
     par = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
     nidx = {n.get("name"): i for i, n in enumerate(nodes) if n.get("name")}
@@ -213,7 +229,7 @@ def build_hand_uv_fields(size: int = 256, *, model=None, wrist_depth: float = 0.
         across = rel @ fr["t_ax"]
         # Strictly exclude feet/body by requiring arm/hand weight AND 3D proximity to wrist/hand
         dist_w = np.linalg.norm(rel, axis=1)
-        is_c = ((hand_w[side] > 0.05) | ((fore_w[side] > 0.05) & (along > -wrist_depth))) & (dist_w < 0.28)
+        is_c = ((hand_w[side] > 0.05) | ((fore_w[side] > 0.05) & (along > -0.055))) & (dist_w < 0.28)
         v_side[is_c] = si
         v_along[is_c] = along[is_c]
         v_across[is_c] = across[is_c]
@@ -264,8 +280,7 @@ def build_hand_uv_fields(size: int = 256, *, model=None, wrist_depth: float = 0.
     f_cut = np.full((size, size), -0.05, dtype=np.float32)
     f_side = np.full((size, size), -1, dtype=np.int8)
 
-    # Embedded first-person maps sample nearest texels at their centres.
-    uv_px = uv * size - 0.5 if model is not None else uv * (size - 1)
+    uv_px = uv * (size - 1)
 
     for tri in idx:
         i0, i1, i2 = int(tri[0]), int(tri[1]), int(tri[2])
