@@ -4,11 +4,11 @@
          moves together with Rusty Dagger and Rusty Worlds. -->
     <RustyEnginePackageVersion>0.1.0-dev.cf7adc488fd7</RustyEnginePackageVersion>
     <!-- The Rusty Worlds release, built for exactly that Engine: the three lines move together, copied from its release page. -->
-    <WorldsVersion>0.1.140-dev</WorldsVersion>
-    <WorldsSha256>bb839249bd7bc53c7fe7bda998a2e7907022cddb0019cb325abc703bef8b1594</WorldsSha256>
+    <WorldsVersion>0.1.141-dev</WorldsVersion>
+    <WorldsSha256>73fbada4c5071ed95ec6bc72c23846c7b5431e5df1aa0f6c2f1df6625b53b23e</WorldsSha256>
     <!-- RustyWorlds.Land pinned to the same release (verified against map and terrain fingerprints). -->
-    <WorldsLandVersion>0.1.140-dev</WorldsLandVersion>
-    <WorldsLandSha256>6041b301d273c613bdce45dfde332e1e912354d62a305371e5efe93c5a9341ed</WorldsLandSha256>
+    <WorldsLandVersion>0.1.141-dev</WorldsLandVersion>
+    <WorldsLandSha256>7205e71d89dc040df36b1f5c9055f1fe94932623a49169565cfdfa2d11da2231</WorldsLandSha256>
     <!-- The product `rusty dev` and `rusty build` run when no project is named. -->
     <RustyEngineProject>src/CraftSurvive.Game/CraftSurvive.Game.csproj</RustyEngineProject>
     <!-- Every restore, plain dotnet included, takes exactly the pinned SDK from
