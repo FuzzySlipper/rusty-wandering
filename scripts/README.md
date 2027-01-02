@@ -18,15 +18,22 @@ load paths. A build passing is not evidence about the live lane.
 
 CI is `scripts/check-product.sh`: the verify workflow runs `scripts/check-product.sh --managed` on
 a self-hosted runner, den-k8's or den-m5's (both labelled `den-llvmpipe`; `gh workflow run verify.yml -f
-runner=den-m5` picks that one), and anyone can run the same command on a den machine. From a clean
-checkout of one commit it builds and stages the product, audits the terrain textures, type-checks the
-DOM companion, runs every managed lane (with `--managed`), and makes the one automated live check:
-it serves the product on llvmpipe alone, checks it keeps updating with a matching generator
-fingerprint, and walks the player a short way on input with the client below. Every step of that
-walk draws a software-rendered frame, so the check walks 12 steps at a 1 m bar and the longer
-default is for a machine with a GPU. Passing `--propose` tries a candidate Engine pair the same way by hand,
-without committing the pin. `verify` takes the machine's lanes lock
-(`~/build/wandering-lanes.lock`, the agent account's) around the check, so a heavy lane a session
+runner=den-m5` picks that one, and `-f full=true|false` selects the managed tier, defaulting to `true`),
+and anyone can run the same command on a den machine. From a clean checkout of one commit it builds and
+stages the product, audits the terrain textures, type-checks the DOM companion, runs the managed lanes
+in parallel (`--jobs N` or `CHECK_PRODUCT_JOBS`, default 2, clamped to `[1, nproc]`), and makes the one
+automated live check: it serves the product on llvmpipe alone, checks it keeps updating with a matching
+generator fingerprint, and walks the player a short way on input with the client below. Plain `--managed`
+runs the fast product lanes plus `MapLab`, `town block check`, `held weapon fit`, and `first-person clips`;
+`--full` (or `--managed --full`) adds the three heavy 400 km continental/worldgen soak lanes
+(`tests/WorldMap`, `tests/Journeys`, and `golden-seed`). On `push` and `pull_request`, `verify` runs
+`--managed` by default and automatically upgrades to `--managed --full` when changed files touch
+worldgen/weather/travel/terrain/water/sky modules, `Directory.Build.props`, `RustyWorlds*.props`, the
+heavy soak suites, or the CI scripts (or when the base commit is unavailable), and runs `--managed --full`
+nightly at `09:00 UTC`. Every step of the live walk draws a software-rendered frame, so the check walks
+12 steps at a 1 m bar and the longer default is for a machine with a GPU. Passing `--propose` tries a
+candidate Engine pair the same way by hand, without committing the pin. `verify` takes the machine's lanes
+lock (`~/build/wandering-lanes.lock`, the agent account's) around the check, so a heavy lane a session
 runs there under `flock -o` on the same lock and a CI check never run side by side.
 
 Both machines are shared, and work that does not take the lock (another project's build, say) can still

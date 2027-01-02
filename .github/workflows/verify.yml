@@ -4,18 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly full 400 km continental/worldgen soak (WorldMap, Journeys, golden-seed).
+    - cron: '0 9 * * *'
   workflow_dispatch:
     inputs:
       runner:
         description: "Runner label to check on (den-m5 for that machine alone)"
         default: den-llvmpipe
+      full:
+        description: "Run the full managed suite including the 400 km worldgen soak (WorldMap, Journeys, golden-seed)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-# Share a group per ref (PR or branch) so a newer push cancels superseded queued or running checks.
+# Share a group per ref (PR or branch) so a newer push cancels superseded queued or running checks,
+# while nightly scheduled runs use their own group so they do not cancel push/PR checks.
 concurrency:
-  group: verify-${{ github.ref }}-${{ inputs.runner || 'den-llvmpipe' }}
+  group: verify-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}-${{ inputs.runner || 'den-llvmpipe' }}
   cancel-in-progress: true
 
 env:
@@ -26,14 +34,119 @@ env:
 jobs:
   check:
     # The whole check is scripts/check-product.sh, the same command a machine on the den runs by hand:
-    # the product build, the texture audit, the DOM companion, every managed lane, and the product
-    # served and walked on llvmpipe. The self-hosted runners on den-k8 and den-m5 both carry
+    # the product build, the texture audit, the DOM companion, the managed lanes (--managed by default,
+    # upgraded to --managed --full when worldgen/CI paths change or on nightly/dispatch runs), and the
+    # product served and walked on llvmpipe. The self-hosted runners on den-k8 and den-m5 both carry
     # den-llvmpipe, so either takes a job; only den-k8 mounts the den NAS, which the check does not read.
     runs-on: [self-hosted, "${{ inputs.runner || 'den-llvmpipe' }}"]
     # The check takes a few minutes; the rest is room to wait for the machine's lanes lock (below).
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history ensures git diff --name-only against push/PR base SHAs works reliably.
+          fetch-depth: 0
+      - name: Decide managed check tier (fast vs. full)
+        id: tier
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_FULL: ${{ inputs.full }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          mode="fast"
+          reason=""
+
+          matches_full_path() {
+            case "$1" in
+              Directory.Build.props|\
+              RustyWorlds*.props|\
+              src/CraftSurvive.Game/Modules/WorldGen/*|\
+              src/CraftSurvive.Game/Modules/Weather/*|\
+              src/CraftSurvive.Game/Modules/Travel/*|\
+              src/CraftSurvive.Game/Modules/Terrain/*|\
+              src/CraftSurvive.Game/Modules/Water/*|\
+              src/CraftSurvive.Game/Modules/Sky/*|\
+              tests/WorldMap/*|\
+              tests/Journeys/*|\
+              authoring/tools/golden-seed/*|\
+              scripts/check-product.sh|\
+              .github/workflows/verify.yml)
+                return 0 ;;
+              *)
+                return 1 ;;
+            esac
+          }
+
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            mode="full"
+            reason="nightly schedule run (cron 0 9 * * * UTC)"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "${DISPATCH_FULL:-true}" != "false" ]; then
+              mode="full"
+              reason="workflow_dispatch with full=true"
+            else
+              mode="fast"
+              reason="workflow_dispatch with full=false"
+            fi
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              base="$PR_BASE_SHA"
+              diff_spec="${base}...HEAD"
+            else
+              base="$PUSH_BEFORE"
+              diff_spec="${base}..HEAD"
+            fi
+
+            if [ -z "$base" ] || [ "$base" = "$ZERO_SHA" ]; then
+              mode="full"
+              reason="base commit is missing or all-zeros (${base:-empty})"
+            elif ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              mode="full"
+              reason="base commit ${base} is unreachable in local history"
+            else
+              matched=()
+              changed_count=0
+              while IFS= read -r path; do
+                [ -z "$path" ] && continue
+                changed_count=$((changed_count + 1))
+                if matches_full_path "$path"; then
+                  matched+=("$path")
+                fi
+              done < <(git -c core.quotepath=false diff --name-only "$diff_spec")
+
+              if [ "${#matched[@]}" -gt 0 ]; then
+                mode="full"
+                sample="${matched[0]}"
+                for (( i = 1; i < ${#matched[@]} && i < 5; i++ )); do
+                  sample="${sample}, ${matched[i]}"
+                done
+                if [ "${#matched[@]}" -gt 5 ]; then
+                  sample="${sample}, ... (+$(( ${#matched[@]} - 5 )) more)"
+                fi
+                reason="changed paths matched heavy worldgen/CI trigger(s): ${sample}"
+              else
+                mode="fast"
+                reason="no changed paths matched heavy worldgen/CI triggers (${changed_count} changed file(s) vs ${base:0:12})"
+              fi
+            fi
+          fi
+
+          if [ "$mode" = "full" ]; then
+            flags="--managed --full"
+            echo "Managed check tier: full (--managed --full) — ${reason}"
+          else
+            flags="--managed"
+            echo "Managed check tier: fast (--managed) — ${reason}"
+          fi
+
+          {
+            echo "mode=${mode}"
+            echo "flags=${flags}"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -53,16 +166,22 @@ jobs:
           if ! dpkg -s mesa-vulkan-drivers libvulkan1 >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get -o DPkg::Lock::Timeout=300 install --yes --no-upgrade mesa-vulkan-drivers libvulkan1
           fi
-      - name: Check the product (scripts/check-product.sh --managed)
+      - name: Check the product (scripts/check-product.sh ${{ steps.tier.outputs.flags }})
         # Sessions run heavy lanes on the runners' machines under the same lock; a WorldMap lane beside this check
         # can starve it of memory. Wait up to an hour for the lock, then fail with that reason.
         env:
           CHECK_PRODUCT_DIR: ${{ runner.temp }}/check-product
           LANES_LOCK: /home/agent/build/wandering-lanes.lock
+          CHECK_MODE: ${{ steps.tier.outputs.mode }}
         run: |
           mkdir -p "$(dirname "$LANES_LOCK")"
+          args=(--managed)
+          if [ "$CHECK_MODE" = "full" ]; then
+            args+=(--full)
+          fi
+          echo "Running scripts/check-product.sh ${args[*]} (tier: $CHECK_MODE)"
           echo "Waiting for $(hostname)'s lanes lock: $LANES_LOCK"
-          flock -o -w 3600 -E 75 "$LANES_LOCK" scripts/check-product.sh --managed || {
+          flock -o -w 3600 -E 75 "$LANES_LOCK" scripts/check-product.sh "${args[@]}" || {
             status=$?
             [ "$status" -eq 75 ] && echo "::error::$(hostname)'s lanes lock stayed busy for an hour"
             exit "$status"
