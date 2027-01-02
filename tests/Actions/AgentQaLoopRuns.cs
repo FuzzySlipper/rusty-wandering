@@ -100,7 +100,8 @@ internal static class AgentQaLoopRuns
         AssertParity("WorldUse vs BlindAgent", worldUseOutcome, blindOutcome);
         AssertParity("PackScreen vs BlindAgent", packScreenOutcome, blindOutcome);
 
-        // 2. Verify Wandering's blind run captured a non-empty QaRepro script (generic QaRepro JSON/replay is owned by RustyWorlds.Tests/Playing).
+        // 2. Verify Wandering's blind run captured a deterministic in-memory QaRepro transcript and replays identically
+        //    on a fresh courtyard fixture (generic QaRepro JSON serialization is owned by RustyWorlds.Tests/Playing, #13456 R13456-1).
         Check.That(capturedRepro.Steps.Count > 0, "blind run captured QaRepro steps");
         string script = capturedRepro.ToScript();
         Check.That(script.Contains("inspect ", StringComparison.Ordinal), "QaRepro.ToScript includes inspect command");
@@ -108,6 +109,17 @@ internal static class AgentQaLoopRuns
         Check.That(script.Contains("take bandage 1", StringComparison.Ordinal), "QaRepro.ToScript includes unwitnessed owned take");
         Check.That(script.Contains("open ", StringComparison.Ordinal), "QaRepro.ToScript includes door open command");
         Check.That(script.Contains("take torch 1", StringComparison.Ordinal), "QaRepro.ToScript includes interior take");
+
+        using ProductHarness replayHarness = new(enterClimbHall: false);
+        _ = SetupCourtyardScenario(replayHarness);
+        using WanderingQaRunner replayRunner = new(replayHarness, seed: "qa-courtyard-1");
+        QaReplayResult replay = replayRunner.Replay(capturedRepro);
+        Check.That(replay.Matched,
+            replay.FirstDiff is { } diff
+                ? $"courtyard QaRepro.Replay diverged at step {diff.Step} ({diff.Command}) field '{diff.Difference}': expected={diff.Expected}, actual={diff.Actual}"
+                : $"courtyard QaRepro.Replay had {replay.Violations.Count} violation(s): {string.Join(" | ", replay.Violations.Select(v => v.Message))}");
+        Check.Equal(null, replay.FirstDiff, "courtyard QaRepro.Replay had zero observation/worldPrint diffs (#13456 R13456-1)");
+        Check.Equal(0, replay.Violations.Count, "courtyard QaRepro.Replay had zero Channel 2 oracle violations (#13456 R13456-1)");
     }
 
     internal static void StaleReportBlindAgentWithoutGroundTruthLeakage()
@@ -116,7 +128,10 @@ internal static class AgentQaLoopRuns
         const string PrivateGuardHolder = "person:private-guard";
         const string LiveHeadingSecret = "heading north";
 
-        using ProductHarness harness = new(enterClimbHall: false);
+        QaRepro captured;
+        string selectedCommand;
+        using (ProductHarness harness = new(enterClimbHall: false))
+        {
         StaleReportLayout setup = SetupStaleReportScenario(harness, HiddenCaravanId, PrivateGuardHolder);
 
         using WanderingQaRunner runner = new(
@@ -229,9 +244,35 @@ internal static class AgentQaLoopRuns
             AssertZeroLeakage(goHidden.Action.Request.ToJson(), setup.LiveXToken, setup.LiveZToken, LiveHeadingSecret, PrivateGuardHolder, "private-secret-deed");
 
             Check.Equal(0, runner.Violations.Count, "stale report blind run passed all standard QA oracles");
-            QaRepro captured = runner.CaptureRepro();
-            Check.That(captured.ToScript().Contains(chosenGo.Command, StringComparison.Ordinal),
-                $"stale-report QaRepro script includes blind-selected '{chosenGo.Command}'");
+            captured = runner.CaptureRepro();
+            selectedCommand = chosenGo.Command;
+            Check.That(captured.ToScript().Contains(selectedCommand, StringComparison.Ordinal),
+                $"stale-report QaRepro script includes blind-selected '{selectedCommand}'");
+        }
+
+        // 4. Deterministic in-memory Replay against a fresh matching stale-report fixture (#13456 R13456-1).
+            using ProductHarness replayHarness = new(enterClimbHall: false);
+            StaleReportLayout replaySetup = SetupStaleReportScenario(replayHarness, HiddenCaravanId, PrivateGuardHolder);
+            using WanderingQaRunner replayRunner = new(
+                replayHarness,
+                seed: "qa-stale-report-1",
+                extraThings: things => AddCandidateSites(replayHarness, replaySetup, things),
+                extraActors: _ => [new QaActorTruth(HiddenCaravanId, "overworld", replaySetup.HiddenLiveWorld)],
+                extraTruth: p => new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["hidden-caravan-id"] = HiddenCaravanId,
+                    ["hidden-caravan-x"] = replaySetup.LiveXToken,
+                    ["hidden-caravan-z"] = replaySetup.LiveZToken,
+                    ["hidden-caravan-heading"] = LiveHeadingSecret,
+                    ["player-world-feet"] = FormatVector3(p.ProbePlayer.WorldFeetPosition),
+                });
+            QaReplayResult replay = replayRunner.Replay(captured);
+            Check.That(replay.Matched,
+                replay.FirstDiff is { } diff
+                    ? $"stale-report QaRepro.Replay diverged at step {diff.Step} ({diff.Command}) field '{diff.Difference}': expected={diff.Expected}, actual={diff.Actual}"
+                    : $"stale-report QaRepro.Replay had {replay.Violations.Count} violation(s): {string.Join(" | ", replay.Violations.Select(v => v.Message))}");
+            Check.Equal(null, replay.FirstDiff, "stale-report QaRepro.Replay had zero observation/worldPrint diffs (#13456 R13456-1)");
+            Check.Equal(0, replay.Violations.Count, "stale-report QaRepro.Replay had zero Channel 2 oracle violations (#13456 R13456-1)");
     }
 
     internal static void SpaceTransitionRefreshesOcclusionAndUseBindings()
