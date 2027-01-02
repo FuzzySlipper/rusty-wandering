@@ -44,10 +44,12 @@ internal sealed class FittedResidents(
     private readonly Dictionary<PersonId, Wearer> visible = [];
     private readonly List<Wearer> leaving = [];
     private readonly Dictionary<PersonId, AutoFit> autoFits = [];
+    private readonly Dictionary<PersonId, DrawnPerson> drawnAdults = [];
     private readonly HashSet<PersonId> manualOverrides = [];
     private readonly HashSet<PersonId> onTrail = [];
 
     internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
+    internal DrawnPerson? DrawnFor(PersonId id) => drawnAdults.TryGetValue(id, out DrawnPerson? drawn) ? drawn : null;
     internal PersonLodTuning LodTuning { get; set; } = WanderingResidents.DefaultLodTuning;
     internal int Count => visible.Count;
     internal int NearCount => visible.Values.Count(w => w.Lod == PersonLod.Near);
@@ -112,6 +114,7 @@ internal sealed class FittedResidents(
         disabled = true;
         manualOverrides.Clear();
         Assigned.Clear();
+        drawnAdults.Clear();
     }
 
     /// <summary>Applies a manual debug wardrobe override that live weather updates will never overwrite.</summary>
@@ -129,7 +132,20 @@ internal sealed class FittedResidents(
         FittedFrame[] frames,
         EnvironmentChannels weather = default)
     {
-        if (!FittedFrame.ForTown(frames, roster.People, roster.Kind).TryGetValue(person.Id, out FittedLook? baseLook))
+        EnsurePlannerConfigured(frames);
+        Dictionary<PersonId, FittedLook> townBase;
+        if (peopleCatalog is not null && wardrobe.PlanCatalog is WardrobeCatalog planCatalog)
+        {
+            townBase = WanderingResidents.CastSettlement(frames, roster, peopleCatalog, planCatalog, out Dictionary<PersonId, DrawnPerson> generated);
+            if (generated.TryGetValue(person.Id, out DrawnPerson? drawn))
+                drawnAdults[person.Id] = drawn;
+        }
+        else
+        {
+            townBase = FittedFrame.ForTown(frames, roster.People, roster.Kind);
+        }
+
+        if (!townBase.TryGetValue(person.Id, out FittedLook? baseLook))
             return null;
 
         disabled = false;
@@ -183,13 +199,24 @@ internal sealed class FittedResidents(
             current = roster;
             Assigned.Clear();
             autoFits.Clear();
+            drawnAdults.Clear();
             onTrail.Clear();
 
             if (roster != null && !disabled)
             {
                 FittedFrame[] loaded = frames.Value;
                 EnsurePlannerConfigured(loaded);
-                Dictionary<PersonId, FittedLook> townBase = FittedFrame.ForTown(loaded, roster.People, roster.Kind);
+                Dictionary<PersonId, FittedLook> townBase;
+                if (peopleCatalog is not null && wardrobe.PlanCatalog is WardrobeCatalog planCatalog)
+                {
+                    townBase = WanderingResidents.CastSettlement(loaded, roster, peopleCatalog, planCatalog, out Dictionary<PersonId, DrawnPerson> generated);
+                    foreach ((PersonId id, DrawnPerson drawn) in generated)
+                        drawnAdults[id] = drawn;
+                }
+                else
+                {
+                    townBase = FittedFrame.ForTown(loaded, roster.People, roster.Kind);
+                }
                 foreach (PersonRecord person in roster.People)
                 {
                     if (!townBase.TryGetValue(person.Id, out FittedLook? baseLook))
@@ -545,6 +572,7 @@ internal sealed class FittedResidents(
         AfterSnapshot(0);
         Assigned.Clear();
         autoFits.Clear();
+        drawnAdults.Clear();
         manualOverrides.Clear();
         onTrail.Clear();
     }

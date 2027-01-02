@@ -228,6 +228,8 @@ internal sealed class PeopleCatalog
         Animations = animations;
     }
 
+    private WardrobeCatalog? workplaceCatalog;
+
     internal PeopleSettlementsConfig Settlements { get; }
     internal IReadOnlyDictionary<string, PersonRoleSpec> Roles { get; }
     internal PeopleCulturesConfig Cultures { get; }
@@ -236,6 +238,10 @@ internal sealed class PeopleCatalog
     internal IReadOnlyList<WorldNotableSpec> Notables { get; }
     internal ParahumanArchetypeCatalog? Archetypes { get; }
     internal PeopleAnimationsConfig Animations { get; }
+
+    /// <summary>Cached trade-only <see cref="WardrobeCatalog"/> used by <see cref="TownPopulation.Resolve"/> to route live work assignments through <see cref="WorkplaceMatcher"/> (#13442).</summary>
+    internal WardrobeCatalog WorkplaceCatalog => workplaceCatalog ??= Towns.TownWorkplaces.BuildWorkplaceCatalog(
+        Roles.ToDictionary(kv => kv.Key, kv => kv.Value.Name, StringComparer.Ordinal));
 
     /// <summary>Builds a <see cref="WardrobeCatalog"/> combining these people rules with staged <see cref="FittedFrame"/>s (#13442).</summary>
     internal WardrobeCatalog BuildWardrobeCatalog(FittedFrame[] frames) =>

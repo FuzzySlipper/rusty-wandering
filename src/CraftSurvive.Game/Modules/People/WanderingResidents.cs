@@ -397,7 +397,7 @@ internal static class WanderingResidents
             Dictionary<string, int> tradeCounts = new(StringComparer.Ordinal);
             foreach (PersonRecord person in roster.People)
             {
-                if (person.AgeBand == PersonAgeBand.Child) continue;
+                if (person.AgeBand == PersonAgeBand.Child || person.Origin != PersonOriginKind.TownSlot) continue;
                 tradeCounts[person.RoleId] = tradeCounts.GetValueOrDefault(person.RoleId) + 1;
             }
 
@@ -414,7 +414,7 @@ internal static class WanderingResidents
         HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
         foreach (PersonRecord person in roster.People)
         {
-            if (person.AgeBand == PersonAgeBand.Child) continue;
+            if (person.AgeBand == PersonAgeBand.Child || person.Origin != PersonOriginKind.TownSlot) continue;
 
             string frame = person.Gender == PersonGender.Female ? FrameFemale : FrameMale;
             string age = MapAdultAge(person.AgeBand);
@@ -457,6 +457,90 @@ internal static class WanderingResidents
         IReadOnlyDictionary<string, DrawnPerson>? keptById = null) =>
         PlacePeopleGenerator.Generate(catalog, place, keptById);
 
+    /// <summary>
+    /// Casts a live Wandering settlement's fitted residents through <see cref="PlacePeopleGenerator.Generate"/> so
+    /// shared ancestry (<see cref="DrawnPerson.Ancestry"/>), age-weighted hair/beard grooming, and game traits
+    /// (<see cref="TraitEyewear"/>, Parahuman palette/archetype, tradition) directly determine applicable live adult
+    /// <see cref="PersonOriginKind.TownSlot"/> residents while preserving Wandering's deterministic IDs, seeds,
+    /// children (<see cref="ChildFit"/>), and notable signatures (<see cref="SignatureFit"/>) (#13442).
+    /// </summary>
+    internal static Dictionary<PersonId, FittedLook> CastSettlement(
+        FittedFrame[] frames,
+        TownRoster roster,
+        PeopleCatalog people,
+        WardrobeCatalog catalog,
+        out Dictionary<PersonId, DrawnPerson> drawnByPerson)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        ArgumentNullException.ThrowIfNull(roster);
+        ArgumentNullException.ThrowIfNull(people);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        PlacePeopleSpec placeSpec = BuildPlaceSpec(roster, people, pinResolvedResidents: true);
+        IReadOnlyList<DrawnPerson> generated = GeneratePlace(catalog, placeSpec);
+
+        Dictionary<string, DrawnPerson> generatedByHex = new(generated.Count, StringComparer.Ordinal);
+        foreach (DrawnPerson drawn in generated)
+            generatedByHex[drawn.Id] = drawn;
+
+        Dictionary<PersonId, DrawnPerson> rawByPerson = new(generated.Count);
+        foreach (PersonRecord person in roster.People)
+        {
+            if (person.AgeBand == PersonAgeBand.Child || person.Origin != PersonOriginKind.TownSlot)
+                continue;
+            if (generatedByHex.TryGetValue(person.Id.ShortHex, out DrawnPerson? drawn))
+                rawByPerson[person.Id] = drawn;
+        }
+
+        Dictionary<PersonId, FittedLook> cast = FittedFrame.ForTown(frames, roster.People, roster.Kind, rawByPerson, catalog);
+        drawnByPerson = new Dictionary<PersonId, DrawnPerson>(rawByPerson.Count);
+        foreach ((PersonId id, DrawnPerson raw) in rawByPerson)
+            drawnByPerson[id] = cast.TryGetValue(id, out FittedLook? look) && look.Drawn is DrawnPerson synced ? synced : raw;
+        return cast;
+    }
+
+    /// <summary>
+    /// Synchronizes a generated <see cref="DrawnPerson"/> with a resident's resolved fitted look (distinct head,
+    /// hair/beard, weather-modulated cut/dye/hat, and urban/rural body stature) while retaining their real
+    /// <see cref="DrawnPerson.Id"/>, <see cref="DrawnPerson.Trade"/>, <see cref="DrawnPerson.People"/>,
+    /// <see cref="DrawnPerson.Ancestry"/>, and <see cref="DrawnPerson.Traits"/> (#13442).
+    /// </summary>
+    internal static DrawnPerson SynchronizeDrawnLook(
+        DrawnPerson drawn,
+        string faceId,
+        string hair,
+        string beard,
+        string cutId,
+        string dyeId,
+        string? rawHat,
+        FittedBody body,
+        WardrobeCatalog? catalog = null,
+        string? facePool = null)
+    {
+        ArgumentNullException.ThrowIfNull(drawn);
+
+        string hatKey = rawHat is not null && (catalog is null || catalog.Hats.ContainsKey(HatKey(drawn.Frame, rawHat)))
+            ? HatKey(drawn.Frame, rawHat)
+            : "none";
+
+        DrawnPerson synced = drawn with
+        {
+            Face = faceId,
+            Hair = hair,
+            Beard = beard,
+            Cut = cutId,
+            Colour = dyeId,
+            Hat = hatKey,
+            Build = body.Key,
+            HeightCm = body.HeightCm,
+        };
+
+        if (facePool is { Length: > 0 } && !string.Equals(synced.Trait(TraitFacePool), facePool, StringComparison.Ordinal))
+            synced = synced.WithTrait(TraitFacePool, facePool);
+
+        return synced;
+    }
+
     /// <summary>Re-dresses an existing resident for a new trade via <see cref="PlacePeopleGenerator.RedressForTrade"/>.</summary>
     internal static DrawnPerson Redress(
         WardrobeCatalog catalog,
@@ -475,7 +559,8 @@ internal static class WanderingResidents
     /// <summary>
     /// Computes the ordered <see cref="PersonAssemblyPlan"/> for a live <see cref="FittedLook"/> at <paramref name="lod"/>.
     /// Delegates to <see cref="PieceAssemblyPlanner.Plan"/> whenever <paramref name="catalog"/> and <paramref name="layout"/>
-    /// cover the look's adult face and cut, and applies the identical LOD and slot contract (Head at 0, Coat at 1,
+    /// cover the look's adult face and cut — consuming <see cref="FittedLook.Drawn"/> directly for live settlement adults
+    /// generated by <see cref="PlacePeopleGenerator"/> — and applies the identical LOD and slot contract (Head at 0, Coat at 1,
     /// Hair at Near or hatless Far, Beard at Near only, Hat at Near and Far, Carry/Neck silhouettes, Near-only eyewear)
     /// for notable signature heads and child bands.
     /// </summary>
@@ -497,44 +582,77 @@ internal static class WanderingResidents
             && catalog.Cuts.ContainsKey(look.Cut.Id)
             && catalog.Frames.ContainsKey(look.Frame))
         {
-            string hatKey = look.Kit?.Hat is string rawHat && catalog.Hats.ContainsKey(HatKey(look.Frame, rawHat))
-                ? HatKey(look.Frame, rawHat)
-                : "none";
-            Dictionary<string, string>? traits = BuildLookPlanTraits(look);
-            DrawnPerson proxy = new(
-                Id: look.Key,
-                Name: look.Face.Id,
-                Trade: "townsfolk",
-                Shift: null,
-                People: "english",
-                Allegiance: "english",
-                Set: "english",
-                Livery: null,
-                Frame: look.Frame,
-                Age: look.Face.Age == "elder" ? AdultAge.Older : look.Face.Age == "young" ? AdultAge.Young : AdultAge.Adult,
-                Means: MeansBand.Modest,
-                Face: look.Face.Id,
-                Hair: look.Hair,
-                Ink: catalog.Inks.Keys.First(),
-                Eyes: catalog.Eyes[0],
-                Build: look.Body.Key,
-                HeightCm: look.Body.HeightCm,
-                StatureM: catalog.Frames[look.Frame].StatureM,
-                Cut: look.Cut.Id,
-                Colour: look.Dye.Id,
-                Hat: hatKey,
-                Beard: look.Beard,
-                HomeKind: null,
-                WorkLine: null,
-                RestLine: null,
-                IsGuard: false,
-                IsOutsider: false,
-                Ancestry: catalog.DefaultAncestry,
-                Traits: traits);
-            return PieceAssemblyPlanner.Plan(catalog, layout, proxy, effectiveLod);
+            DrawnPerson planPerson = look.Drawn is DrawnPerson generated
+                ? AttachLookPlanMarkers(SynchronizeDrawnLook(generated, look.Face.Id, look.Hair, look.Beard, look.Cut.Id, look.Dye.Id, look.Kit?.Hat, look.Body, catalog, look.Face.TownPool), look)
+                : BuildManualPreviewPlanPerson(look, catalog);
+            return PieceAssemblyPlanner.Plan(catalog, layout, planPerson, effectiveLod);
         }
 
         return BuildDirectFittedPlan(look, portrait, effectiveLod);
+    }
+
+    private static DrawnPerson AttachLookPlanMarkers(DrawnPerson person, FittedLook look)
+    {
+        Dictionary<string, string>? merged = null;
+        void EnsureMerged() => merged ??= new Dictionary<string, string>(person.Traits, StringComparer.Ordinal);
+
+        if (look.Kit?.Glasses is string glasses)
+        {
+            if (!string.Equals(person.Trait(TraitEyewear), glasses, StringComparison.Ordinal))
+            {
+                EnsureMerged();
+                merged![TraitEyewear] = glasses;
+            }
+        }
+        else if (person.HasTrait(TraitEyewear))
+        {
+            EnsureMerged();
+            merged!.Remove(TraitEyewear);
+        }
+
+        if (look.Kit?.Neck is string neck) { EnsureMerged(); merged!["_neck"] = neck; }
+        if (look.Kit?.Carry is string carry) { EnsureMerged(); merged!["_carry"] = carry; }
+        if (look.HairFit is string hairFit) { EnsureMerged(); merged!["_hair_fit"] = hairFit; }
+        if ((look.Kit?.BeardDrape ?? 0f) > 0f) { EnsureMerged(); merged!["_beard_drape"] = "1"; }
+
+        return merged is null ? person : person with { Traits = merged };
+    }
+
+    private static DrawnPerson BuildManualPreviewPlanPerson(FittedLook look, WardrobeCatalog catalog)
+    {
+        string hatKey = look.Kit?.Hat is string rawHat && catalog.Hats.ContainsKey(HatKey(look.Frame, rawHat))
+            ? HatKey(look.Frame, rawHat)
+            : "none";
+        return new DrawnPerson(
+            Id: look.Key,
+            Name: look.Face.Id,
+            Trade: "townsfolk",
+            Shift: null,
+            People: "english",
+            Allegiance: "english",
+            Set: "english",
+            Livery: null,
+            Frame: look.Frame,
+            Age: look.Face.Age == "elder" ? AdultAge.Older : look.Face.Age == "young" ? AdultAge.Young : AdultAge.Adult,
+            Means: MeansBand.Modest,
+            Face: look.Face.Id,
+            Hair: look.Hair,
+            Ink: catalog.Inks.Keys.First(),
+            Eyes: catalog.Eyes[0],
+            Build: look.Body.Key,
+            HeightCm: look.Body.HeightCm,
+            StatureM: catalog.Frames[look.Frame].StatureM,
+            Cut: look.Cut.Id,
+            Colour: look.Dye.Id,
+            Hat: hatKey,
+            Beard: look.Beard,
+            HomeKind: null,
+            WorkLine: null,
+            RestLine: null,
+            IsGuard: false,
+            IsOutsider: false,
+            Ancestry: look.Face.TownPool ?? catalog.DefaultAncestry,
+            Traits: BuildLookPlanTraits(look));
     }
 
     /// <summary>Collects deduplicated far-first preload mesh paths across <paramref name="people"/> via <see cref="PieceAssemblyPlanner.CollectPreloadMeshes"/>.</summary>

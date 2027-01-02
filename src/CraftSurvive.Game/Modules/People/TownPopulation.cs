@@ -2,6 +2,9 @@ using System.Globalization;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.WorldGen;
 using RustyWorlds.Residents;
+using WorldsBuilding = RustyWorlds.Towns.Building;
+using WorldsGoodFor = RustyWorlds.Towns.GoodFor;
+using WorldsRoomFor = RustyWorlds.Towns.RoomFor;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -218,31 +221,55 @@ internal static class TownPopulation
             }
         }
 
-        // 2. Assign workplace posts to residents (preferring live-in residents of that container first, then unassigned residents).
+        // 2. Assign workplace posts to residents:
+        //    (a) Preserve exact-building live-in keeper rules first so residents living inside a shop/inn/office keep their own building.
+        //    (b) Draw eligible workers for remaining open posts and route their building/post placement through WorkplaceMatcher (#13442).
         HashSet<PersonId> claimed = [];
-        List<WorkPostRecord> resolvedPosts = new(workPosts.Count);
+        List<PendingResident> matcherWorkers = [];
+        Dictionary<string, PendingResident> workerByHex = new(StringComparer.Ordinal);
         foreach (PendingWorkPost post in workPosts)
         {
-            PendingResident? assignee = null;
-            if (post.PrefersLiveIn)
-            {
-                assignee = residents.FirstOrDefault(r =>
-                    !claimed.Contains(r.Id)
-                    && r.Home.Column == post.Anchor.Column
-                    && r.Home.Row == post.Anchor.Row
-                    && string.Equals(r.Home.Slot, post.Anchor.Slot, StringComparison.Ordinal));
-            }
+            if (!post.PrefersLiveIn) continue;
+            PendingResident? liveIn = residents.FirstOrDefault(r =>
+                !claimed.Contains(r.Id)
+                && r.Home.Column == post.Anchor.Column
+                && r.Home.Row == post.Anchor.Row
+                && string.Equals(r.Home.Slot, post.Anchor.Slot, StringComparison.Ordinal));
+            if (liveIn is null) continue;
 
-            assignee ??= PickBestUnassignedResident(worldSeed, post, catalog, residents, claimed);
-            if (assignee is not null)
-            {
-                claimed.Add(assignee.Id);
-                assignee.AssignedRoleId = post.RoleId;
-                assignee.AssignedWork = post.Anchor;
-            }
-
-            resolvedPosts.Add(new WorkPostRecord(post.Id, post.Anchor, post.RoleId, post.PrefersLiveIn, assignee?.Id));
+            claimed.Add(liveIn.Id);
+            liveIn.AssignedRoleId = post.RoleId;
+            liveIn.AssignedWork = post.Anchor;
+            post.AssigneeId = liveIn.Id;
         }
+
+        foreach (PendingWorkPost post in workPosts)
+        {
+            if (post.AssigneeId is not null) continue;
+            PendingResident? assignee = PickBestUnassignedResident(worldSeed, post, catalog, residents, claimed);
+            if (assignee is null) continue;
+
+            claimed.Add(assignee.Id);
+            assignee.AssignedRoleId = post.RoleId;
+            if (TownWorkplaces.GoodKeyForRole(post.RoleId) is null)
+            {
+                // Non-workplace trades (e.g. chapel caretaker rolling 'townsfolk') stay directly anchored to their post.
+                assignee.AssignedWork = post.Anchor;
+                post.AssigneeId = assignee.Id;
+            }
+            else
+            {
+                matcherWorkers.Add(assignee);
+                workerByHex[assignee.Id.ShortHex] = assignee;
+            }
+        }
+
+        if (matcherWorkers.Count > 0)
+            AssignOpenPostsViaWorkplaceMatcher(workPosts, matcherWorkers, workerByHex, catalog);
+
+        List<WorkPostRecord> resolvedPosts = new(workPosts.Count);
+        foreach (PendingWorkPost post in workPosts)
+            resolvedPosts.Add(new WorkPostRecord(post.Id, post.Anchor, post.RoleId, post.PrefersLiveIn, post.AssigneeId));
 
         // 3. Fill any remaining unassigned adults from the settlement kind's role budget (+ Capital / Farmed bonuses).
         Dictionary<string, double> fallbackRoles = BuildFallbackRoleWeights(settlement, settlementSpec);
@@ -421,6 +448,136 @@ internal static class TownPopulation
         PeopleCatalog catalog,
         WardrobeCatalog wardrobeCatalog) =>
         WanderingResidents.MatchSettlementWorkplaces(roster, plan, townContent, catalog, wardrobeCatalog);
+
+    /// <summary>
+    /// Routes all non-live-in eligible workpost holders through <see cref="TownWorkplaces.Match"/> (<see cref="WorkplaceMatcher.Match"/>)
+    /// against concrete per-building remaining open-post capacities, applying building preference, <c>HomeKind</c> match,
+    /// capacity, and load-balancing decisions directly to <see cref="PendingResident.AssignedWork"/> and <see cref="PendingWorkPost.AssigneeId"/> (#13442).
+    /// </summary>
+    private static void AssignOpenPostsViaWorkplaceMatcher(
+        List<PendingWorkPost> workPosts,
+        List<PendingResident> matcherWorkers,
+        Dictionary<string, PendingResident> workerByHex,
+        PeopleCatalog catalog)
+    {
+        List<string> buildingOrder = [];
+        Dictionary<string, List<PendingWorkPost>> openPostsByBuilding = new(StringComparer.Ordinal);
+        foreach (PendingWorkPost post in workPosts)
+        {
+            if (post.AssigneeId is not null) continue;
+            if (TownWorkplaces.GoodKeyForRole(post.RoleId) is null) continue;
+
+            string buildingKey = TownAnchorSet.BaseBuildingKey(post.Anchor);
+            if (!openPostsByBuilding.TryGetValue(buildingKey, out List<PendingWorkPost>? list))
+            {
+                list = [];
+                openPostsByBuilding[buildingKey] = list;
+                buildingOrder.Add(buildingKey);
+            }
+            list.Add(post);
+        }
+
+        if (buildingOrder.Count == 0)
+            return;
+
+        List<WorldsBuilding> buildings = new(buildingOrder.Count);
+        int nextBuildingNumber = 1;
+        foreach (string buildingKey in buildingOrder)
+        {
+            List<PendingWorkPost> posts = openPostsByBuilding[buildingKey];
+            Dictionary<string, int> countsByGood = new(StringComparer.Ordinal);
+            foreach (PendingWorkPost post in posts)
+            {
+                if (TownWorkplaces.GoodKeyForRole(post.RoleId) is string goodKey)
+                    countsByGood[goodKey] = countsByGood.GetValueOrDefault(goodKey) + 1;
+            }
+
+            List<WorldsRoomFor> rooms = new(countsByGood.Count);
+            foreach (string goodKey in countsByGood.Keys.OrderBy(k => k, StringComparer.Ordinal))
+            {
+                if (TownWorkplaces.WorkplaceGoods.TryGetValue(goodKey, out WorldsGoodFor good))
+                    rooms.Add(new WorldsRoomFor(good, countsByGood[goodKey]));
+            }
+
+            if (rooms.Count == 0) continue;
+            buildings.Add(new WorldsBuilding(nextBuildingNumber++, buildingKey, posts[0].Anchor.ContainerKey, [.. rooms]));
+        }
+
+        if (buildings.Count == 0)
+            return;
+
+        List<DrawnPerson> workers = new(matcherWorkers.Count);
+        foreach (PendingResident r in matcherWorkers)
+        {
+            workers.Add(new DrawnPerson(
+                Id: r.Id.ShortHex,
+                Name: r.Surname.Length > 0 ? $"{r.GivenName} {r.Surname}" : r.GivenName,
+                Trade: r.AssignedRoleId!,
+                Shift: null,
+                People: r.Shading,
+                Allegiance: r.Shading,
+                Set: r.Shading,
+                Livery: null,
+                Frame: r.Gender == PersonGender.Female ? WanderingResidents.FrameFemale : WanderingResidents.FrameMale,
+                Age: r.AgeBand switch
+                {
+                    PersonAgeBand.YoungAdult => AdultAge.Young,
+                    PersonAgeBand.Elder => AdultAge.Older,
+                    _ => AdultAge.Adult,
+                },
+                Means: r.Wealth switch
+                {
+                    Wealth.Modest => MeansBand.Modest,
+                    Wealth.Rich => MeansBand.Wealthy,
+                    _ => MeansBand.Comfortable,
+                },
+                Face: "",
+                Hair: "",
+                Ink: "",
+                Eyes: "",
+                Build: "",
+                HeightCm: 170,
+                StatureM: 1.70f,
+                Cut: "",
+                Colour: "",
+                Hat: "none",
+                Beard: "none",
+                HomeKind: r.Home.ContainerKey,
+                WorkLine: null,
+                RestLine: null,
+                IsGuard: false,
+                IsOutsider: false));
+        }
+
+        WorkplaceReport report = TownWorkplaces.Match(workers, catalog.WorkplaceCatalog, buildings);
+        Dictionary<string, int> sharedShiftCounts = new(StringComparer.Ordinal);
+        foreach (WorkplaceAssignment assignment in report.Assigned)
+        {
+            if (!workerByHex.TryGetValue(assignment.PersonId, out PendingResident? worker))
+                continue;
+            if (!openPostsByBuilding.TryGetValue(assignment.BuildingName, out List<PendingWorkPost>? buildingPosts)
+                || buildingPosts.Count == 0)
+                continue;
+
+            PendingWorkPost? chosenPost = buildingPosts.FirstOrDefault(p =>
+                    p.AssigneeId is null && string.Equals(p.RoleId, worker.AssignedRoleId, StringComparison.Ordinal))
+                ?? buildingPosts.FirstOrDefault(p =>
+                    p.AssigneeId is null && string.Equals(TownWorkplaces.GoodKeyForRole(p.RoleId), assignment.WorkplaceGood, StringComparison.Ordinal));
+
+            if (chosenPost is not null)
+            {
+                chosenPost.AssigneeId = worker.Id;
+                worker.AssignedWork = chosenPost.Anchor;
+            }
+            else
+            {
+                int shiftIdx = sharedShiftCounts.GetValueOrDefault(assignment.BuildingName);
+                sharedShiftCounts[assignment.BuildingName] = shiftIdx + 1;
+                PersonAnchorRef baseAnchor = buildingPosts[0].Anchor;
+                worker.AssignedWork = baseAnchor with { PostId = string.Create(CultureInfo.InvariantCulture, $"shift-{shiftIdx}") };
+            }
+        }
+    }
 
     private static string ResolveBuildingContainerKey(
         BlockBuilding building,
@@ -642,5 +799,12 @@ internal static class TownPopulation
         internal PersonAnchorRef? AssignedWork { get; set; }
     }
 
-    private sealed record PendingWorkPost(string Id, PersonAnchorRef Anchor, string RoleId, bool PrefersLiveIn);
+    private sealed class PendingWorkPost(string id, PersonAnchorRef anchor, string roleId, bool prefersLiveIn)
+    {
+        internal string Id { get; } = id;
+        internal PersonAnchorRef Anchor { get; } = anchor;
+        internal string RoleId { get; } = roleId;
+        internal bool PrefersLiveIn { get; } = prefersLiveIn;
+        internal PersonId? AssigneeId { get; set; }
+    }
 }

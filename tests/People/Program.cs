@@ -290,7 +290,9 @@ if (args is ["cost"])
 // H-port-lee 4AFFB5341C154027 -> 7E41E884CC347CFF (all 513k+ invariants & H-village unchanged).
 // #13422 (adopt RustyWorlds.Days WeatherShelter post-rain leave jitter & SocialVisits DayDraw attendance/jitter):
 // H-village C700F382E9F741AF -> 09EDD863A8769FCE, H-port-lee 7E41E884CC347CFF -> 91D9CC67158FDDE8 (all invariants intact).
-foreach ((string name, int place, string always) in new[] { ("H-village", 2, "09EDD863A8769FCE"), ("H-port-lee", 0, "91D9CC67158FDDE8") })
+// #13442 (route live TownPopulation.Resolve work assignments through WorkplaceMatcher — load-balancing Port Lee's multi-quay/workplace anchors):
+// H-port-lee 91D9CC67158FDDE8 -> 2E5C0071CE86BD5A (H-village unchanged, all 524k+ invariants intact).
+foreach ((string name, int place, string always) in new[] { ("H-village", 2, "09EDD863A8769FCE"), ("H-port-lee", 0, "2E5C0071CE86BD5A") })
 {
     Check.Section($"{name}: its people spend a day, a midnight and a night slept through as they always did (#12616)", () =>
     {
@@ -7954,6 +7956,340 @@ Check.Section("WorkplaceMatcher binds Wandering settlement workers to TownWorkpl
     Check.That(!matched.Assigned.Single(a => a.PersonId == "inn-1").SharedSlot
         && matched.Assigned.Single(a => a.PersonId == "inn-2").SharedSlot,
         "inn fills free capacity first then shares shift slot cleanly when full");
+});
+
+Check.Section("PlacePeopleGenerator drives live FittedResidents ancestry, eyewear traits, PieceAssemblyPlanner, and PersonRecipeBuilder (#13442 R13442-1)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    WardrobeCatalog baseCatalog = people.BuildWardrobeCatalog(frames);
+    WardrobeAssetLayout layout = WanderingResidents.BuildAssetLayout(frames, people);
+
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    Vector3 origin = new((float)portSite.Frame.X, 0f, (float)portSite.Frame.Z);
+    Vector3 arrival = new((float)portSite.Arrival.X, (float)PadHeight, (float)portSite.Arrival.Z);
+
+    // Include visiting notables alongside local town adults and children to prove special cases stay intact.
+    IReadOnlyList<ResolvedNotable> notables = WorldNotables.ResolveAll(TestWorldSeed, [port], people);
+    PersonRecord firstAdult = portRoster.People.First(p => p.AgeBand != PersonAgeBand.Child);
+    PersonRecord[] notableVisitors = [.. notables.Take(2).Select(n => firstAdult with
+    {
+        Id = n.Notable.Id,
+        Origin = PersonOriginKind.Notable,
+        GivenName = n.Notable.GivenName,
+        Surname = n.Notable.Surname,
+        Gender = n.Notable.Gender,
+        AgeBand = n.Notable.AgeBand,
+        RoleId = n.Notable.RoleId,
+        ScheduleId = n.Notable.ScheduleId,
+        Shading = n.Notable.Shading,
+        TraditionId = n.Notable.TraditionId,
+        RecipeSeed = n.Notable.RecipeSeed,
+        Look = n.Notable.Look,
+    })];
+    TownRoster activeRoster = portRoster with { People = [.. portRoster.People, .. notableVisitors] };
+
+    // 1. Live production PeoplePresence + FittedResidents path (with peopleCatalog wired as in CraftSurviveProduct).
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    PeoplePresence? presence = null;
+    try
+    {
+        host.Call(engine =>
+        {
+            presence = new PeoplePresence(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false, peopleCatalog: people);
+            presence.Fittings.Cast(activeRoster, new Lazy<FittedFrame[]>(() => frames), reset: true);
+        });
+
+        PlacePeopleSpec expectedSpec = WanderingResidents.BuildPlaceSpec(activeRoster, people, pinResolvedResidents: true);
+        Dictionary<string, DrawnPerson> expectedByHex = WanderingResidents.GeneratePlace(baseCatalog, expectedSpec)
+            .ToDictionary(d => d.Id, StringComparer.Ordinal);
+
+        PersonRecord[] localAdults = [.. activeRoster.People.Where(p => p.AgeBand != PersonAgeBand.Child && p.Origin == PersonOriginKind.TownSlot)];
+        PersonRecord[] localChildren = [.. activeRoster.People.Where(p => p.AgeBand == PersonAgeBand.Child)];
+        PersonRecord[] visitingNotables = [.. activeRoster.People.Where(p => p.Origin == PersonOriginKind.Notable)];
+        Check.That(localAdults.Length > 10 && localChildren.Length > 0 && visitingNotables.Length > 0,
+            $"Port Lee active roster exercises local adults ({localAdults.Length}), children ({localChildren.Length}), and notables ({visitingNotables.Length})");
+
+        foreach (PersonRecord adult in localAdults)
+        {
+            FittedLook liveLook = presence!.FittedFor(adult.Id)!;
+            DrawnPerson? liveDrawn = presence.Fittings.DrawnFor(adult.Id);
+            DrawnPerson rawDrawn = expectedByHex[adult.Id.ShortHex];
+
+            Check.That(liveLook.Drawn is not null && liveDrawn == liveLook.Drawn,
+                $"live adult {adult.FullName} carries synchronized DrawnPerson from PlacePeopleGenerator");
+            Check.Equal(adult.Id.ShortHex, liveDrawn!.Id, "live DrawnPerson preserves Wandering deterministic PersonId");
+            Check.Equal(adult.RoleId, liveDrawn.Trade, "live DrawnPerson preserves Wandering trade");
+            Check.Equal(rawDrawn.Ancestry, liveDrawn.Ancestry, "live adult preserves PlacePeopleGenerator ancestry draw");
+            Check.Equal(rawDrawn.Ancestry, liveLook.Face.TownPool, "live adult's fitted face comes from PlacePeopleGenerator's drawn ancestry pool");
+            Check.Equal(rawDrawn.Trait(WanderingResidents.TraitEyewear), liveLook.Kit?.Glasses,
+                "live adult's fitted spectacles match PlacePeopleGenerator's eyewear trait draw");
+        }
+
+        // Children and visiting notables retain their dedicated special-case casting untouched.
+        foreach (PersonRecord child in localChildren)
+        {
+            FittedLook childLook = presence!.FittedFor(child.Id)!;
+            Check.That(childLook.Drawn is null && presence.Fittings.DrawnFor(child.Id) is null
+                && childLook.Face.Age == child.Look.Childhood!.Id && childLook.Kit is null,
+                $"child {child.FullName} stays on ChildFit without PlacePeopleGenerator override");
+        }
+        foreach (PersonRecord notable in visitingNotables)
+        {
+            FittedLook notableLook = presence!.FittedFor(notable.Id)!;
+            Check.That(notableLook.Drawn is null && presence.Fittings.DrawnFor(notable.Id) is null
+                && notableLook.Face.TownPool is null,
+                $"notable {notable.FullName} stays on private SignatureFit");
+        }
+
+        // 2. Causal proof: changing PlacePeopleGenerator's AncestryWeights directly shifts live CastSettlement faces.
+        WardrobeCatalog WithForcedAncestry(string forcedPool)
+        {
+            IReadOnlyDictionary<string, double> one = new Dictionary<string, double>(StringComparer.Ordinal) { [forcedPool] = 1000.0 };
+            Dictionary<string, IReadOnlyDictionary<string, double>> weights = new(StringComparer.Ordinal) { ["default"] = one };
+            foreach (string shading in people.Cultures.Shadings.Keys) weights[shading] = one;
+            return baseCatalog with { AncestryWeights = weights };
+        }
+
+        Dictionary<PersonId, FittedLook> heartlandCast = WanderingResidents.CastSettlement(
+            frames, portRoster, people, WithForcedAncestry("heartland"), out _);
+        Dictionary<PersonId, FittedLook> iberianCast = WanderingResidents.CastSettlement(
+            frames, portRoster, people, WithForcedAncestry("iberian"), out _);
+        Check.That(localAdults.All(a => heartlandCast[a.Id].Face.TownPool == "heartland" && heartlandCast[a.Id].Drawn!.Ancestry == "heartland"),
+            "forcing PlacePeopleGenerator ancestry to 'heartland' puts all live adult residents in the heartland face pool");
+        Check.That(localAdults.All(a => iberianCast[a.Id].Face.TownPool == "iberian" && iberianCast[a.Id].Drawn!.Ancestry == "iberian"),
+            "forcing PlacePeopleGenerator ancestry to 'iberian' puts all live adult residents in the iberian face pool");
+
+        // 3. Causal proof: changing PlacePeopleGenerator's eyewear TraitGroupSpec directly changes live FittedLook, PieceAssemblyPlanner, and PersonRecipeBuilder.
+        WardrobeCatalog WithForcedEyewear(string? forcedEyewear)
+        {
+            TraitGroupSpec orig = baseCatalog.TraitGroups![WanderingResidents.TraitEyewear];
+            Dictionary<string, double> w = new(StringComparer.Ordinal)
+            {
+                [orig.NoneKey] = forcedEyewear is null ? 1000.0 : 0.0,
+                ["round-spectacles"] = forcedEyewear == "round-spectacles" ? 1000.0 : 0.0,
+                ["pince-nez-spectacles"] = forcedEyewear == "pince-nez-spectacles" ? 1000.0 : 0.0,
+            };
+            TraitGroupSpec updated = orig with
+            {
+                WeightsByOrigin = new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal) { ["default"] = w },
+                WeightAdjuster = null,
+            };
+            Dictionary<string, TraitGroupSpec> groups = new(baseCatalog.TraitGroups, StringComparer.Ordinal)
+            {
+                [WanderingResidents.TraitEyewear] = updated,
+            };
+            return baseCatalog with { TraitGroups = groups };
+        }
+
+        WardrobeCatalog forcedGlassesCatalog = WithForcedEyewear("pince-nez-spectacles");
+        WardrobeCatalog forcedPlainCatalog = WithForcedEyewear(null);
+        Dictionary<PersonId, FittedLook> glassesCast = WanderingResidents.CastSettlement(frames, portRoster, people, forcedGlassesCatalog, out _);
+        Dictionary<PersonId, FittedLook> plainCast = WanderingResidents.CastSettlement(frames, portRoster, people, forcedPlainCatalog, out _);
+
+        PersonRecord sampleAdult = localAdults[0];
+        FittedLook withGlasses = glassesCast[sampleAdult.Id];
+        FittedLook withoutGlasses = plainCast[sampleAdult.Id];
+        Check.That(localAdults.All(a => glassesCast[a.Id].Kit?.Glasses == "pince-nez-spectacles"),
+            "forcing PlacePeopleGenerator eyewear trait puts pince-nez-spectacles on all live adult residents");
+        Check.That(localAdults.All(a => plainCast[a.Id].Kit?.Glasses is null),
+            "forcing PlacePeopleGenerator eyewear trait to plain removes spectacles from all live adult residents");
+
+        PersonAssemblyPlan nearGlassesPlan = WanderingResidents.PlanFittedLook(withGlasses, false, PersonLod.Near, forcedGlassesCatalog, layout);
+        PersonAssemblyPlan farGlassesPlan = WanderingResidents.PlanFittedLook(withGlasses, false, PersonLod.Far, forcedGlassesCatalog, layout);
+        PersonAssemblyPlan nearPlainPlan = WanderingResidents.PlanFittedLook(withoutGlasses, false, PersonLod.Near, forcedPlainCatalog, layout);
+        string expectedGlassesMesh = $"{FittedWardrobe.Root}gear/{withGlasses.Face.Id}-pince-nez-spectacles.glb";
+        Check.That(nearGlassesPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Ornament && p.MeshPath == expectedGlassesMesh),
+            "PlanFittedLook consumes live DrawnPerson eyewear trait into Near assembly pieces");
+        Check.That(!farGlassesPlan.Pieces.Any(p => p.MeshPath == expectedGlassesMesh),
+            "Far LOD drops Near-only spectacles ornament cleanly");
+        Check.That(!nearPlainPlan.Pieces.Any(p => p.MeshPath.Contains("spectacles", StringComparison.Ordinal)),
+            "unmarked DrawnPerson emits no spectacles ornament in PlanFittedLook");
+
+        string recipeWithGlasses = Encoding.UTF8.GetString(PersonRecipeBuilder.BuildUtf8(
+            sampleAdult, people.Archetypes, includeGarments: true, ClothingWeatherTier.Fair, withGlasses.Drawn));
+        string recipeWithoutGlasses = Encoding.UTF8.GetString(PersonRecipeBuilder.BuildUtf8(
+            sampleAdult, people.Archetypes, includeGarments: true, ClothingWeatherTier.Fair, withoutGlasses.Drawn));
+        Check.That(recipeWithGlasses.Contains("\"eyewear\":\"pince-nez-spectacles\"", StringComparison.Ordinal),
+            "PersonRecipeBuilder honors DrawnPerson eyewear trait in generated parahuman/1 recipe");
+        Check.That(!recipeWithoutGlasses.Contains("\"eyewear\":", StringComparison.Ordinal),
+            "PersonRecipeBuilder omits eyewear when DrawnPerson eyewear trait is absent");
+
+        // 4. Live Engine placement, ResetResident, and weather modulation preserve PlacePeopleGenerator's DrawnPerson & eyewear.
+        PersonRecord liveSubject = localAdults.FirstOrDefault(a => presence!.FittedFor(a.Id)!.Kit?.Glasses is not null) ?? sampleAdult;
+        FittedLook liveBefore = presence!.FittedFor(liveSubject.Id)!;
+        FittedLook rainLook = PeopleWeatherClothing.ModulateFitted(frames, liveSubject, liveBefore, ClothingWeatherTier.Rain);
+        FittedLook coldLook = PeopleWeatherClothing.ModulateFitted(frames, liveSubject, liveBefore, ClothingWeatherTier.Cold);
+        Check.That(rainLook.Drawn is not null && coldLook.Drawn is not null
+            && rainLook.Kit?.Glasses == liveBefore.Kit?.Glasses && coldLook.Kit?.Glasses == liveBefore.Kit?.Glasses,
+            "Rain and Cold weather modulation preserve live DrawnPerson and eyewear trait");
+
+        presence.Fittings.SetManual(liveSubject.Id, withGlasses);
+        TownAnchor anchor = new("r13442-1-anchor", TownAnchorKind.WorkPost, (origin.X, PadHeight, origin.Z), 0f, 0, 0, "workpost", null, false);
+        Vector3 pos = new(origin.X, (float)PadHeight, origin.Z);
+        ActiveTownPersonSnapshot snap = new(liveSubject, TownPersonState.Anchored, pos, 0f, 0f, "default", "stand", anchor, anchor);
+        host.Call(engine =>
+        {
+            presence.Sync(portSite.Key, [snap], pos + new Vector3(0f, 0f, 10f));
+            presence.BeforeAppearanceSnapshot(drawn: true);
+            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+            presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: 1d / 30d);
+        });
+        FittedFigure liveFig = presence.Fittings.FigureFor(liveSubject.Id)!;
+        Check.That(liveFig.AssemblyPlan.Pieces.Any(p => p.MeshPath == $"{FittedWardrobe.Root}gear/{withGlasses.Face.Id}-pince-nez-spectacles.glb"),
+            "live FittedFigure assembly plan renders PlacePeopleGenerator-drawn eyewear mesh");
+
+        FittedLook resetLook = presence.Fittings.ResetResident(liveSubject, activeRoster, frames)!;
+        Check.Equal(liveBefore, resetLook, "ResetResident restores the exact PlacePeopleGenerator-driven settlement look");
+    }
+    finally
+    {
+        if (presence is not null)
+        {
+            host.Call(engine =>
+            {
+                presence.ReleaseTown();
+                engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+                presence.AfterAppearanceSnapshot(drawn: false);
+                presence.Dispose();
+            });
+        }
+    }
+});
+
+Check.Section("WorkplaceMatcher determines live TownPopulation.Resolve work anchors, post occupants, and scheduled anchors (#13442 R13442-2)", () =>
+{
+    // 1. Live Port Lee: live-in keepers keep their exact home building, while multi-quay dockhands are load-balanced by WorkplaceMatcher
+    //    and both PeopleSchedulePolicy and WanderingPeopleDays send them to the matched building anchors.
+    Settlement port = Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false);
+    TownSite portSite = TownSite.For(port, towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    TownAnchorSet portAnchors = TownAnchors.Build(portSite, towns);
+
+    // Every filled WorkPostRecord matches its assignee's live person.Work 1-to-1.
+    foreach (WorkPostRecord post in portRoster.WorkPosts.Where(p => p.AssigneeId is not null))
+    {
+        PersonRecord holder = portRoster.Find(post.AssigneeId!.Value)!;
+        Check.Equal(post.Anchor, holder.Work, $"WorkPostRecord {post.Id} matches holder {holder.FullName}'s live person.Work");
+    }
+
+    // Live-in rule preserved: innkeeper lives in and works at the exact same service.inn building.
+    PersonRecord innKeeper = WorldNotables.ResolveServiceKeeper(portRoster, "inn")!;
+    Check.That(innKeeper.Work is not null
+        && innKeeper.Work.Column == innKeeper.Home.Column
+        && innKeeper.Work.Row == innKeeper.Home.Row
+        && innKeeper.Work.Slot == innKeeper.Home.Slot,
+        "live-in innkeeper rule stays pinned to their exact home building");
+
+    // Multi-quay load balancing: Port Lee has >= 2 quay cells; WorkplaceMatcher spreads dockhands across quays rather than packing one.
+    var quayPosts = portRoster.WorkPosts.Where(p => p.Anchor.ContainerKey == "block.quay").ToArray();
+    var quayGroups = quayPosts.GroupBy(p => TownAnchorSet.BaseBuildingKey(p.Anchor)).ToArray();
+    Check.That(quayGroups.Length >= 2, $"Port Lee has multiple quay workplaces ({quayGroups.Length})");
+    foreach (var qg in quayGroups)
+        Check.That(qg.Any(p => p.AssigneeId is not null), $"quay {qg.Key} receives matched dockhand occupancy");
+
+    // 2. Competing-building preference test where scan order disagrees with WorkplaceMatcher.PreferredBuildingKinds:
+    //    Place lower-priority market-square (stall.butcher + stall.goods) at (0,0) BEFORE higher-priority village-market
+    //    (shop.butcher + shop.goods) at (1,0), and village-yard (block.yard) at (0,0) BEFORE civic-hall (workshop) at (1,0).
+    //    Constrain housing so there are strictly fewer adults than open posts — proving WorkplaceMatcher (not scan order!)
+    //    decides which building gets the butcher, dry-goods-keeper, and carpenter, AND that live schedules walk them there.
+    string constrainedSettlementsJson = content.ReadText(PeopleCatalog.SettlementsFile)
+        .Replace("\"house.cottage\": {\n      \"housing\": {\n        \"kind\": \"family\",\n        \"minHousehold\": 1,\n        \"maxHousehold\": 4,",
+            "\"house.cottage\": {\n      \"housing\": {\n        \"kind\": \"family\",\n        \"minHousehold\": 1,\n        \"maxHousehold\": 1,")
+        .Replace("\"shop.butcher\": {\n      \"housing\": {\n        \"kind\": \"live-in\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 2,",
+            "\"shop.butcher\": {\n      \"housing\": {\n        \"kind\": \"none\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 0,")
+        .Replace("\"shop.goods\": {\n      \"housing\": {\n        \"kind\": \"live-in\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 2,",
+            "\"shop.goods\": {\n      \"housing\": {\n        \"kind\": \"none\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 0,")
+        .Replace("\"roles\": [\"butcher\", \"keeper\"],", "\"roles\": [\"butcher\"],")
+        .Replace("\"roles\": [\"dry-goods-keeper\", \"keeper\"],", "\"roles\": [\"dry-goods-keeper\"],")
+        .Replace("\"roles\": [\"carpenter\", \"labourer\"],", "\"roles\": [\"carpenter\"],")
+        .Replace("\"workshop\": {\n      \"housing\": {\n        \"kind\": \"live-in\",\n        \"minHousehold\": 1,\n        \"maxHousehold\": 2,",
+            "\"workshop\": {\n      \"housing\": {\n        \"kind\": \"none\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 0,")
+        .Replace("\"chapel\": {\n      \"housing\": {\n        \"kind\": \"live-in\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 1,",
+            "\"chapel\": {\n      \"housing\": {\n        \"kind\": \"none\",\n        \"minHousehold\": 0,\n        \"maxHousehold\": 0,");
+    PeopleCatalog scarcePeople = PeopleCatalog.Read(
+        constrainedSettlementsJson,
+        content.ReadText(PeopleCatalog.RolesFile),
+        content.ReadText(PeopleCatalog.CulturesFile),
+        content.ReadText(PeopleCatalog.LooksFile),
+        content.ReadText(PeopleCatalog.SchedulesFile),
+        culture);
+
+    // 2a. Butcher/goods preference on a 2x2 Village grid: stall.butcher + stall.goods at (0,0) vs shop.butcher + shop.goods at (1,0)
+    //     with 2 single-adult houses-lot cells at (0,1) and (1,1) -> WorkplaceMatcher picks shop.butcher & shop.goods at (1,0)!
+    Settlement marketTown = Seated("Preference Market", SettlementKind.Village, -81_000, 52_000, farmed: false);
+    TownPlan marketPlan = TownPlanner.FromCells(marketTown, towns, "test-pref-market", 2, 2,
+        [
+            new PlanCell("market-square", 0, false),
+            new PlanCell("village-market", 0, false),
+            new PlanCell("houses-lot", 0, false),
+            new PlanCell("houses-lot", 0, false),
+        ],
+        BlockSide.South)!;
+    TownSite marketSite = TownSite.For(marketTown, towns, Flat)! with { Plan = marketPlan };
+    TownRoster marketRoster = TownPopulation.Resolve(TestWorldSeed, marketSite, towns, "valley:Preference Market", culture, scarcePeople);
+    TownAnchorSet marketAnchors = TownAnchors.Build(marketSite, towns);
+
+    PersonRecord? matchedButcher = marketRoster.People.FirstOrDefault(p => p.RoleId == "butcher");
+    PersonRecord? matchedGoods = marketRoster.People.FirstOrDefault(p => p.RoleId == "dry-goods-keeper");
+    Check.That(matchedButcher is not null && matchedButcher.Work is not null && matchedGoods is not null && matchedGoods.Work is not null,
+        "scarce preference settlement resolves both butcher and dry-goods-keeper with matched workplaces");
+    Check.Equal("shop.butcher", matchedButcher!.Work!.ContainerKey,
+        "WorkplaceMatcher assigns butcher to higher-priority shop.butcher at (1,0) rather than earlier stall.butcher at (0,0)");
+    Check.Equal("shop.goods", matchedGoods!.Work!.ContainerKey,
+        "WorkplaceMatcher assigns dry-goods-keeper to higher-priority shop.goods at (1,0) rather than earlier stall.goods at (0,0)");
+    Check.That(marketRoster.WorkPosts.Single(p => p.Anchor.ContainerKey == "shop.butcher").AssigneeId == matchedButcher.Id
+        && marketRoster.WorkPosts.Single(p => p.Anchor.ContainerKey == "stall.butcher").AssigneeId is null
+        && marketRoster.WorkPosts.Single(p => p.Anchor.ContainerKey == "shop.goods").AssigneeId == matchedGoods.Id
+        && marketRoster.WorkPosts.Single(p => p.Anchor.ContainerKey == "stall.goods").AssigneeId is null,
+        "WorkPostRecord occupancy records matched shop.butcher & shop.goods and leaves lower-priority stalls unfilled");
+
+    // Verify both PeopleSchedulePolicy and WanderingPeopleDays schedule the matched workers onto (1,0) shops at 10:00!
+    WorldTime workHour = new(Day: 2, DayFraction: 10d / 24d);
+    IReadOnlyList<ScheduledActivity> policyActs = PeopleSchedulePolicy.EvaluateTown(
+        marketRoster, marketAnchors, scarcePeople, workHour, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+    ScheduledActivity[] daysActs = WanderingPeopleDays.EvaluateAnalyticalTown(
+        marketRoster, marketAnchors, scarcePeople, workHour, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled);
+
+    ScheduledActivity butcherPolicyAct = policyActs.Single(a => a.PersonId == matchedButcher.Id);
+    ScheduledActivity butcherDaysAct = daysActs.Single(a => a.PersonId == matchedButcher.Id);
+    ScheduledActivity goodsDaysAct = daysActs.Single(a => a.PersonId == matchedGoods.Id);
+    Check.That(butcherPolicyAct.Anchor.Column == matchedButcher.Work.Column && butcherPolicyAct.Anchor.Row == matchedButcher.Work.Row
+        && butcherPolicyAct.Anchor.Column == 0 && butcherPolicyAct.Anchor.Row == 1
+        && butcherPolicyAct.Anchor.Slot == "butcher" && butcherPolicyAct.Anchor.ContainerKey == "shop.butcher",
+        $"PeopleSchedulePolicy sends butcher to WorkplaceMatcher's shop.butcher anchor (got {butcherPolicyAct.Anchor.Id})");
+    Check.That(butcherDaysAct.Anchor.Column == matchedButcher.Work.Column && butcherDaysAct.Anchor.Row == matchedButcher.Work.Row
+        && butcherDaysAct.Anchor.Column == 0 && butcherDaysAct.Anchor.Row == 1
+        && butcherDaysAct.Anchor.Slot == "butcher" && butcherDaysAct.Anchor.ContainerKey == "shop.butcher",
+        $"WanderingPeopleDays sends butcher to WorkplaceMatcher's shop.butcher anchor (got {butcherDaysAct.Anchor.Id})");
+    Check.That(goodsDaysAct.Anchor.Column == matchedGoods.Work.Column && goodsDaysAct.Anchor.Row == matchedGoods.Work.Row
+        && goodsDaysAct.Anchor.Column == 0 && goodsDaysAct.Anchor.Row == 1
+        && goodsDaysAct.Anchor.Slot == "goods" && goodsDaysAct.Anchor.ContainerKey == "shop.goods",
+        $"WanderingPeopleDays sends dry-goods-keeper to WorkplaceMatcher's shop.goods anchor (got {goodsDaysAct.Anchor.Id})");
+
+    // 2b. Carpenter preference: block.yard (0,0) vs workshop (1,0) -> WorkplaceMatcher picks workshop!
+    Settlement craftTown = Seated("Preference Craft", SettlementKind.Village, -82_000, 53_000, farmed: false);
+    TownPlan craftPlan = TownPlanner.FromCells(craftTown, towns, "test-pref-craft", 2, 1,
+        [new PlanCell("village-yard", 0, false), new PlanCell("civic-hall", 0, false)],
+        BlockSide.South)!;
+    TownSite craftSite = TownSite.For(craftTown, towns, Flat)! with { Plan = craftPlan };
+    TownRoster craftRoster = TownPopulation.Resolve(TestWorldSeed, craftSite, towns, "valley:Preference Craft", culture, scarcePeople);
+    TownAnchorSet craftAnchors = TownAnchors.Build(craftSite, towns);
+
+    PersonRecord? matchedCraftWorker = craftRoster.People.FirstOrDefault(p => p.RoleId == "carpenter" && p.Work is not null);
+    Check.That(matchedCraftWorker is not null, "scarce craft settlement resolves a carpenter with a matched workplace");
+    Check.Equal("workshop", matchedCraftWorker!.Work!.ContainerKey,
+        "WorkplaceMatcher assigns carpenter to higher-priority workshop at (1,0) rather than earlier block.yard at (0,0)");
+    Check.Equal(1, matchedCraftWorker.Work.Column, "matched carpenter works in col 1 (civic-hall workshop)");
+    Check.That(craftRoster.WorkPosts.Any(p => p.Anchor.ContainerKey == "workshop" && p.AssigneeId == matchedCraftWorker.Id),
+        "WorkPostRecord records the matched carpenter in workshop");
+
+    ScheduledActivity craftDaysAct = WanderingPeopleDays.EvaluateAnalyticalTown(
+        craftRoster, craftAnchors, scarcePeople, workHour, EnvironmentChannels.Clear, PeopleShelterElapsed.Settled)
+        .Single(a => a.PersonId == matchedCraftWorker.Id);
+    Check.That(craftDaysAct.Anchor.Column == 1 && craftDaysAct.Anchor.Slot == "workshop" && craftDaysAct.Anchor.ContainerKey == "workshop",
+        $"WanderingPeopleDays schedules carpenter onto WorkplaceMatcher's workshop anchor (got {craftDaysAct.Anchor.Id})");
 });
 
 return Check.Finish("People");

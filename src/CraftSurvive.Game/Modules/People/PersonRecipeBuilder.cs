@@ -53,11 +53,12 @@ internal static class PersonRecipeBuilder
         PersonRecord person,
         ParahumanArchetypeCatalog? archetypes = null,
         bool includeGarments = true,
-        EnvironmentChannels weather = default)
+        EnvironmentChannels weather = default,
+        DrawnPerson? drawn = null)
     {
         ArgumentNullException.ThrowIfNull(person);
         return BuildUtf8(person.Look, person.Gender, person.RecipeSeed, archetypes, includeGarments,
-            PeopleWeatherClothing.Resolve(weather));
+            PeopleWeatherClothing.Resolve(weather), drawn);
     }
 
     /// <summary>Builds a deterministic UTF-8 <c>parahuman/1</c> JSON recipe for one resident under a pre-resolved weather tier (#11712).</summary>
@@ -65,10 +66,11 @@ internal static class PersonRecipeBuilder
         PersonRecord person,
         ParahumanArchetypeCatalog? archetypes,
         bool includeGarments,
-        ClothingWeatherTier weatherTier)
+        ClothingWeatherTier weatherTier,
+        DrawnPerson? drawn = null)
     {
         ArgumentNullException.ThrowIfNull(person);
-        return BuildUtf8(person.Look, person.Gender, person.RecipeSeed, archetypes, includeGarments, weatherTier);
+        return BuildUtf8(person.Look, person.Gender, person.RecipeSeed, archetypes, includeGarments, weatherTier, drawn);
     }
 
     /// <summary>Backwards-compatible overload preserving existing test call sites.</summary>
@@ -82,8 +84,9 @@ internal static class PersonRecipeBuilder
         ulong recipeSeed,
         ParahumanArchetypeCatalog? archetypes = null,
         bool includeGarments = true,
-        EnvironmentChannels weather = default) =>
-        BuildUtf8(look, gender, recipeSeed, archetypes, includeGarments, PeopleWeatherClothing.Resolve(weather));
+        EnvironmentChannels weather = default,
+        DrawnPerson? drawn = null) =>
+        BuildUtf8(look, gender, recipeSeed, archetypes, includeGarments, PeopleWeatherClothing.Resolve(weather), drawn);
 
     /// <summary>Builds a deterministic UTF-8 <c>parahuman/1</c> JSON recipe under a pre-resolved weather tier (#11712).</summary>
     internal static byte[] BuildUtf8(
@@ -92,7 +95,8 @@ internal static class PersonRecipeBuilder
         ulong recipeSeed,
         ParahumanArchetypeCatalog? archetypes,
         bool includeGarments,
-        ClothingWeatherTier weatherTier)
+        ClothingWeatherTier weatherTier,
+        DrawnPerson? drawn = null)
     {
         ArgumentNullException.ThrowIfNull(look);
 
@@ -110,7 +114,8 @@ internal static class PersonRecipeBuilder
         double noseLength = (Unit(recipeSeed, "nose-len") * 2.0 - 1.0) * FacialMorphHalfRange;
         double noseWidth = (Unit(recipeSeed, "nose-w") * 2.0 - 1.0) * FacialMorphHalfRange;
 
-        ParahumanArchetype? baseArch = archetypes?.Resolve(look.ArchetypeId, gender);
+        string archetypeId = drawn?.Trait(WanderingResidents.TraitParahumanArchetype) ?? look.ArchetypeId;
+        ParahumanArchetype? baseArch = archetypes?.Resolve(archetypeId, gender);
 
         // Face, hair, and optional facial hair stay anchored to the resident's own archetype so weather shifts never alter identity.
         ParahumanFaceSet? face = baseArch is not null ? SelectFace(baseArch.FaceSets, look.AgeParam, recipeSeed) : null;
@@ -221,9 +226,17 @@ internal static class PersonRecipeBuilder
             string[] accessorySlots = ["boots", "belt", "hat", "neck", "eyewear", "satchel", "pack", "bandolier"];
             foreach (string slot in accessorySlots)
             {
-                string? pieceId = PickWardrobe(ensemble.Wardrobe, slot, recipeSeed, $"ens-w-{slot}", weatherTier);
-                if (pieceId is null && slot == "boots")
-                    pieceId = PickWardrobe(clothingArch.WardrobePools, "boots", recipeSeed, "arch-boots");
+                string? pieceId;
+                if (drawn is not null && string.Equals(slot, "eyewear", StringComparison.Ordinal))
+                {
+                    pieceId = drawn.Trait(WanderingResidents.TraitEyewear);
+                }
+                else
+                {
+                    pieceId = PickWardrobe(ensemble.Wardrobe, slot, recipeSeed, $"ens-w-{slot}", weatherTier);
+                    if (pieceId is null && slot == "boots")
+                        pieceId = PickWardrobe(clothingArch.WardrobePools, "boots", recipeSeed, "arch-boots");
+                }
                 if (pieceId is null) continue;
 
                 wardrobe[slot] = pieceId;

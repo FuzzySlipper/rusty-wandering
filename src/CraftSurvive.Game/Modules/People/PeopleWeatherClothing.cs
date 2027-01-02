@@ -1,6 +1,7 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.Water;
 using CraftSurvive.Game.Modules.Weather;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -291,12 +292,21 @@ internal static class PeopleWeatherClothing
         FittedDye dye = PickDeterministic(cut.Dyes, person.RecipeSeed, $"weather-dye|{cut.Id}");
 
         FittedKit? kit = SelectAdultKit(cut, person.RecipeSeed, tier);
+        DrawnPerson? syncedDrawn = baseLook.Drawn;
+        if (syncedDrawn is not null)
+        {
+            kit = FittedFrame.ApplyEyewearTrait(kit, syncedDrawn.Trait(WanderingResidents.TraitEyewear));
+            syncedDrawn = WanderingResidents.SynchronizeDrawnLook(
+                syncedDrawn, baseLook.Face.Id, baseLook.Hair, baseLook.Beard, cut.Id, dye.Id, kit?.Hat, baseLook.Body, facePool: baseLook.Face.TownPool);
+        }
+
         return baseLook with
         {
             Cut = cut,
             Dye = dye,
             Kit = kit,
             Headwear = frame.HatFitFor(kit?.Hat),
+            Drawn = syncedDrawn,
         };
     }
 
@@ -307,10 +317,18 @@ internal static class PeopleWeatherClothing
         FittedKit? warmKit = baseLook.Cut.Kits.FirstOrDefault(k => k.Neck is not null);
         if (warmKit is null)
             return baseLook;
+        DrawnPerson? syncedDrawn = baseLook.Drawn;
+        if (syncedDrawn is not null)
+        {
+            warmKit = FittedFrame.ApplyEyewearTrait(warmKit, syncedDrawn.Trait(WanderingResidents.TraitEyewear));
+            syncedDrawn = WanderingResidents.SynchronizeDrawnLook(
+                syncedDrawn, baseLook.Face.Id, baseLook.Hair, baseLook.Beard, baseLook.Cut.Id, baseLook.Dye.Id, warmKit?.Hat, baseLook.Body, facePool: baseLook.Face.TownPool);
+        }
         return baseLook with
         {
             Kit = warmKit,
-            Headwear = frame.HatFitFor(warmKit.Hat),
+            Headwear = frame.HatFitFor(warmKit?.Hat),
+            Drawn = syncedDrawn,
         };
     }
 

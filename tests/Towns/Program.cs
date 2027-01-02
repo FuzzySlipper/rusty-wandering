@@ -3122,6 +3122,39 @@ Check.Section("TownWorkplaces + WorkplaceMatcher bind residents onto real Wander
         && postReport.Assigned.Single().BuildingKind == "shop.trading-house"
         && postReport.Unplaced.Single().PersonId == "t-mill",
         "inland trading post places trader in shop.trading-house and explicitly reports unplaced millwright");
+
+    // 3. BuildWorkplaceCatalog + WorkplaceMatcher preference & multi-quay load balancing over real FromCells settlements (#13442 R13442-2).
+    WardrobeCatalog tradeCatalog = TownWorkplaces.BuildWorkplaceCatalog(new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["butcher"] = "Butcher",
+        ["carpenter"] = "Carpenter",
+        ["dockhand"] = "Dockhand",
+    });
+    Settlement prefSettlement = Seated("Matcher Crossing", SettlementKind.Village, -81_000, 52_000, 0);
+    TownPlan prefPlan = TownPlanner.FromCells(prefSettlement, towns, "test-matcher-pref", 4, 1,
+        [new PlanCell("market-square", 0, false), new PlanCell("village-market", 0, false), new PlanCell("village-yard", 0, false), new PlanCell("civic-hall", 0, false)],
+        BlockSide.South)!;
+    IReadOnlyList<WorldsBuilding> prefBuildings = TownWorkplaces.BuildBuildings(prefPlan, towns);
+    DrawnPerson MakeWorker(string id, string trade) => new(
+        id, id, trade, null, "english", "english", "english", null, "m_med_nrw", AdultAge.Adult, MeansBand.Modest,
+        "", "", "", "", "", 170, 1.70f, "", "", "none", "none", "house.cottage", null, null, false, false);
+    WorkplaceReport prefReport = TownWorkplaces.Match(
+        [MakeWorker("w-butcher", "butcher"), MakeWorker("w-carp", "carpenter")],
+        tradeCatalog,
+        prefBuildings);
+    Check.That(prefReport.AllPlaced
+        && prefReport.Assigned.Single(a => a.PersonId == "w-butcher").BuildingKind == "shop.butcher"
+        && prefReport.Assigned.Single(a => a.PersonId == "w-carp").BuildingKind == "workshop",
+        "TownWorkplaces.BuildWorkplaceCatalog + WorkplaceMatcher prefers shop.butcher over earlier stall.butcher and workshop over earlier block.yard");
+
+    IReadOnlyList<WorldsBuilding> portQuays = [.. portBuildings.Where(b => b.Kind == "block.quay")];
+    Check.That(portQuays.Count >= 2, $"Port Lee exposes multiple quay workplaces ({portQuays.Count})");
+    WorkplaceReport quayReport = TownWorkplaces.Match(
+        [MakeWorker("d-1", "dockhand"), MakeWorker("d-2", "dockhand")],
+        tradeCatalog,
+        portBuildings);
+    Check.Equal(2, quayReport.Assigned.Select(a => a.BuildingNumber).Distinct().Count(),
+        "WorkplaceMatcher load-balances two dockhands across distinct Port Lee quays");
 });
 
 return Check.Finish("towns");

@@ -463,7 +463,7 @@ internal sealed class PeoplePresence : IDisposable
             if (!residents.TryGetValue(snap.Person.Id, out ResidentBody? entry))
             {
                 ClothingWeatherTier initialTier = PeopleWeatherClothing.Resolve(spotWeather, ClothingWeatherTier.Fair);
-                byte[] initialRecipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments, initialTier);
+                byte[] initialRecipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments, initialTier, Fittings.DrawnFor(snap.Person.Id));
                 if (HasPendingRetiredRecipe(initialRecipe) || !idPool.TryRent(out ulong objectId)) continue;
                 try
                 {
@@ -481,7 +481,7 @@ internal sealed class PeoplePresence : IDisposable
                 ClothingWeatherTier nextTier = PeopleWeatherClothing.Resolve(spotWeather, entry.WeatherTier);
                 if (nextTier != entry.WeatherTier)
                 {
-                    byte[] nextRecipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments, nextTier);
+                    byte[] nextRecipe = PersonRecipeBuilder.BuildUtf8(snap.Person, archetypes, includeGarments, nextTier, Fittings.DrawnFor(snap.Person.Id));
                     if (nextRecipe.AsSpan().SequenceEqual(entry.Recipe))
                     {
                         entry.WeatherTier = nextTier;
@@ -745,7 +745,7 @@ internal sealed class PeoplePresence : IDisposable
         if (disposed || !EnsureResourcesLoaded() || bundle is not CharacterBundleHandle b || clipPack is not RenderResource pack)
             return null;
 
-        byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, archetypes, withGarments, weatherTier);
+        byte[] recipe = PersonRecipeBuilder.BuildUtf8(person, archetypes, withGarments, weatherTier, Fittings.DrawnFor(person.Id));
         CharacterBody body = engine.Characters.CreateBody(
             new CharacterBodyRequest(b, recipe, CharacterLod.Medium, pack, PortraitSkinTextureSize, Nearest: true, Deferred: false, SoftSlots: "", SolvedSlots: ""));
         engine.Animation.AssociateAnimationClipPackByJointNames(new(body.Mesh, pack, ClipProducer, ClipLicense));

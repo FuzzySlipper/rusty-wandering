@@ -54,6 +54,8 @@ internal sealed record FittedLook(string Frame, FittedFace Face, FittedCut Cut, 
     internal string? BeardMesh => Beard is "none" or "shadow" ? null : $"groom/{Face.Id}-{Beard}.glb";
     internal string? HairFit => Kit?.HairFit ?? Cut.HairFit;
     internal bool ExposedScalp { get; init; }
+    /// <summary>Generated <see cref="DrawnPerson"/> from <see cref="PlacePeopleGenerator"/> backing live settlement adults (#13442).</summary>
+    internal DrawnPerson? Drawn { get; init; }
     internal string? FacePaint(bool portrait)
     {
         // The usual skin carries painted hair underneath the locks.
@@ -168,21 +170,47 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
 
     // A town is cast together. Keep the regional draw, outfit and eye colour,
     // but use as many distinct eligible heads as the roster permits.
-    internal static Dictionary<PersonId, FittedLook> ForTown(FittedFrame[] frames, IEnumerable<PersonRecord> roster,
-        SettlementKind kind = SettlementKind.Town)
+    // When PlacePeopleGenerator results are supplied for live settlement adults, shared ancestry
+    // (regional face pool), age-weighted hair/beard grooming, and eyewear traits govern the cast (#13442).
+    internal static Dictionary<PersonId, FittedLook> ForTown(
+        FittedFrame[] frames,
+        IEnumerable<PersonRecord> roster,
+        SettlementKind kind = SettlementKind.Town,
+        IReadOnlyDictionary<PersonId, DrawnPerson>? generatedAdults = null,
+        WardrobeCatalog? catalog = null)
     {
         var people = roster.ToArray();
         var residents = people.Where(p => p.AgeBand != PersonAgeBand.Child).Select(p => (Person: p, Look: ForResident(frames, p)))
             .Where(item => item.Look != null).ToArray();
         var result = residents.ToDictionary(item => item.Person.Id, item => item.Look!);
+
+        string? ResolveTargetPool(PersonRecord person, FittedLook look)
+        {
+            if (generatedAdults is not null && generatedAdults.TryGetValue(person.Id, out DrawnPerson? drawn))
+            {
+                var frame = frames.Single(f => f.Id == look.Frame);
+                if (frame.Faces.Any(f => string.Equals(f.TownPool, drawn.Ancestry, StringComparison.Ordinal) && f.Fits(person.AgeBand)))
+                    return drawn.Ancestry;
+            }
+            return look.Face.TownPool;
+        }
+
         foreach (var group in residents.Where(item => item.Person.Origin == PersonOriginKind.TownSlot)
-                     .GroupBy(item => (item.Look!.Frame, item.Look.Face.TownPool)))
+                     .GroupBy(item => (item.Look!.Frame, Pool: ResolveTargetPool(item.Person, item.Look!))))
         {
             var frame = frames.Single(f => f.Id == group.Key.Frame);
-            var choices = group.ToDictionary(item => item.Person, item => frame.Faces
-                .Where(f => f.TownPool == group.Key.TownPool && f.Fits(item.Person.AgeBand))
-                .OrderByDescending(f => f == item.Look!.Face)
-                .ThenBy(f => KeyedDraw.Hash(item.Person.RecipeSeed, frame.Id, "town-face", f.Id)).ToArray());
+            var choices = group.ToDictionary(item => item.Person, item =>
+            {
+                string? preferredFaceId = generatedAdults is not null && generatedAdults.TryGetValue(item.Person.Id, out DrawnPerson? drawn)
+                    ? drawn.Face
+                    : null;
+                return frame.Faces
+                    .Where(f => f.TownPool == group.Key.Pool && f.Fits(item.Person.AgeBand))
+                    .OrderByDescending(f => preferredFaceId is not null
+                        ? string.Equals(f.Id, preferredFaceId, StringComparison.Ordinal)
+                        : f == item.Look!.Face)
+                    .ThenBy(f => KeyedDraw.Hash(item.Person.RecipeSeed, frame.Id, "town-face", f.Id)).ToArray();
+            });
             void Assign(PersonRecord person, FittedFace face)
             {
                 var look = result[person.Id];
@@ -190,12 +218,51 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
                 var single = frame with { Faces = [face] };
                 var changed = look.Face == face ? look :
                     single.Resolve(person.RecipeSeed, "seed", look.Cut.Id, look.Dye.Id, look.Kit?.Id) ?? look;
+
+                if (generatedAdults is not null && generatedAdults.TryGetValue(person.Id, out DrawnPerson? drawn))
+                {
+                    string hair = face.Hair.Contains(drawn.Hair, StringComparer.Ordinal) ? drawn.Hair : changed.Hair;
+                    string beard = frame.Gender == PersonGender.Female
+                        ? "none"
+                        : (face.Beards.Contains(drawn.Beard, StringComparer.Ordinal) ? drawn.Beard : changed.Beard);
+                    FittedKit? kit = ApplyEyewearTrait(changed.Kit, drawn.Trait(WanderingResidents.TraitEyewear));
+                    DrawnPerson synced = WanderingResidents.SynchronizeDrawnLook(
+                        drawn, face.Id, hair, beard, changed.Cut.Id, changed.Dye.Id, kit?.Hat, body, catalog, face.TownPool);
+                    result[person.Id] = changed with
+                    {
+                        Hair = hair,
+                        Beard = beard,
+                        Kit = kit,
+                        EyeColour = look.EyeColour,
+                        Body = body,
+                        ExposedScalp = frame.ScalpCuts.Contains(hair),
+                        Drawn = synced,
+                    };
+                    return;
+                }
+
                 result[person.Id] = changed with { EyeColour = look.EyeColour, Body = body };
             }
             AssignDistinct(choices, Assign);
         }
         ChildFit.Cast(frames, people.Where(p => p.AgeBand == PersonAgeBand.Child), result);
         return result;
+    }
+
+    internal static FittedKit? ApplyEyewearTrait(FittedKit? kit, string? eyewear)
+    {
+        if (eyewear is not null)
+        {
+            if (kit is null)
+                return new FittedKit(eyewear, null, eyewear, null, null);
+            return string.Equals(kit.Glasses, eyewear, StringComparison.Ordinal)
+                ? kit
+                : kit with { Id = $"{kit.Id}+{eyewear}", Glasses = eyewear };
+        }
+
+        if (kit?.Glasses is null)
+            return kit;
+        return kit with { Glasses = null };
     }
 
     // Adults compete within a regional pool. Children compete across ages

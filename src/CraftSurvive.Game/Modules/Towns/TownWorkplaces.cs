@@ -220,6 +220,47 @@ internal static class TownWorkplaces
         IReadOnlyList<WorldsBuilding> buildings) =>
         WorkplaceMatcher.Match(people, catalog, buildings, WorkplaceGoods);
 
+    /// <summary>
+    /// Builds a minimal <see cref="WardrobeCatalog"/> carrying Wandering's <see cref="TradeRecipe"/> workplace
+    /// goods and building-kind preferences so <see cref="People.TownPopulation.Resolve"/> can route live settlement
+    /// work assignments through <see cref="WorkplaceMatcher.Match"/> without loading fitted wardrobe meshes (#13442).
+    /// </summary>
+    internal static WardrobeCatalog BuildWorkplaceCatalog(IReadOnlyDictionary<string, string> roleLabels)
+    {
+        ArgumentNullException.ThrowIfNull(roleLabels);
+
+        IReadOnlyDictionary<string, string[]> emptySlots =
+            new ReadOnlyDictionary<string, string[]>(new Dictionary<string, string[]>(StringComparer.Ordinal));
+        Dictionary<string, TradeRecipe> trades = new(roleLabels.Count, StringComparer.Ordinal);
+
+        foreach ((string roleId, string label) in roleLabels)
+        {
+            string? workplaceGood = GoodKeyForRole(roleId);
+            trades[roleId] = new TradeRecipe(
+                Key: roleId,
+                Label: label,
+                Guard: false,
+                RoleSlotsByFrame: emptySlots,
+                WorkplaceGood: workplaceGood,
+                PreferredBuildingKinds: PreferredBuildingKindsForRole(roleId),
+                NeedsWorkplace: workplaceGood is not null);
+        }
+
+        return new WardrobeCatalog(
+            Frames: new ReadOnlyDictionary<string, FrameSpec>(new Dictionary<string, FrameSpec>(StringComparer.Ordinal)),
+            Faces: new ReadOnlyDictionary<string, FaceSpec>(new Dictionary<string, FaceSpec>(StringComparer.Ordinal)),
+            Cuts: new ReadOnlyDictionary<string, CutSpec>(new Dictionary<string, CutSpec>(StringComparer.Ordinal)),
+            Hats: new ReadOnlyDictionary<string, HatSpec>(new Dictionary<string, HatSpec>(StringComparer.Ordinal)),
+            Inks: new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal)),
+            Colours: new ReadOnlyDictionary<string, string[]>(new Dictionary<string, string[]>(StringComparer.Ordinal)),
+            Eyes: [],
+            BodyWeights: new ReadOnlyDictionary<string, int>(new Dictionary<string, int>(StringComparer.Ordinal)),
+            Grooming: new ReadOnlyDictionary<string, int>(new Dictionary<string, int>(StringComparer.Ordinal)),
+            Sets: new ReadOnlyDictionary<string, DressSetSpec>(new Dictionary<string, DressSetSpec>(StringComparer.Ordinal)),
+            Trades: new ReadOnlyDictionary<string, TradeRecipe>(trades),
+            Names: new ReadOnlyDictionary<string, NamePoolSpec>(new Dictionary<string, NamePoolSpec>(StringComparer.Ordinal)));
+    }
+
     private static int DefaultCapacityForContainer(string containerKey) => containerKey switch
     {
         "service.inn" => 3,
