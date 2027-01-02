@@ -32,7 +32,8 @@ internal sealed record TownAnchor(
     int Row,
     string Slot,
     string? Service,
-    bool Covered);
+    bool Covered,
+    string? ContainerKey = null);
 
 /// <summary>
 /// All semantic activity anchors extracted deterministically from one <see cref="TownSite"/> (#11639).
@@ -259,6 +260,7 @@ internal static class TownAnchors
                 (double X, double Y, double Z) origin = (ox, blockLevel, oz);
                 float worldYaw = NormalizeRadians((float)(frameYaw + (building.Yaw * Math.PI / 180.0)));
                 string buildingKey = string.Create(CultureInfo.InvariantCulture, $"{column},{row}/{building.Slot}");
+                string containerKey = TownWorkplaces.ContainerKeyFor(building, fill);
 
                 // Project kit.Entrance onto the building floor (Y = 0), matching TownStanding's doorway ground convention (#11639).
                 Vector3 doorLocal = kit.Entrance is Vector3 entrance
@@ -270,7 +272,7 @@ internal static class TownAnchors
                 if (building.Type is "house" or "service" or "shop" or "office" or "workshop" or "chapel")
                 {
                     TownAnchor door = new($"door:{buildingKey}", TownAnchorKind.HomeDoor, doorWorld, worldYaw,
-                        column, row, building.Slot, building.Service, Covered: false);
+                        column, row, building.Slot, building.Service, Covered: false, ContainerKey: containerKey);
                     all.Add(door);
                     homeDoors[buildingKey] = door;
                 }
@@ -278,13 +280,13 @@ internal static class TownAnchors
                 if (string.Equals(building.Service, "inn", StringComparison.Ordinal))
                 {
                     all.Add(new TownAnchor($"inn:{buildingKey}", TownAnchorKind.InnDoor, doorWorld, worldYaw,
-                        column, row, building.Slot, building.Service, Covered: true));
+                        column, row, building.Slot, building.Service, Covered: true, ContainerKey: containerKey));
                 }
 
                 if (string.Equals(building.Type, "chapel", StringComparison.Ordinal))
                 {
                     all.Add(new TownAnchor($"shrine:{buildingKey}", TownAnchorKind.Shrine, doorWorld, worldYaw,
-                        column, row, building.Slot, building.Service, Covered: true));
+                        column, row, building.Slot, building.Service, Covered: true, ContainerKey: containerKey));
                 }
 
                 // Counter and workplace posts use kit.Keeper (grounded at Y = 0) when present, else grounded doorway.
@@ -299,7 +301,7 @@ internal static class TownAnchors
                         || string.Equals(building.Service, "inn", StringComparison.Ordinal)
                         || building.Type is "shop" or "mill" or "office" or "workshop" or "chapel";
                     TownAnchor workAnchor = new($"work:{buildingKey}", workKind, workWorld, worldYaw,
-                        column, row, building.Slot, building.Service, Covered: covered);
+                        column, row, building.Slot, building.Service, Covered: covered, ContainerKey: containerKey);
                     all.Add(workAnchor);
                     workAnchors[buildingKey] = new TownAnchorSet.BuildingWorkBase(workAnchor, origin, turn, doorLocal, workLocal, kit.Counter);
 

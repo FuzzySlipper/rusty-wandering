@@ -1,4 +1,5 @@
 using Rusty.Engine;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -56,7 +57,7 @@ internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts
     private static ChildFit[] Options(IEnumerable<FittedFrame> frames, PersonRecord child) =>
         [.. frames.Where(f => f.Gender == child.Gender).SelectMany(f => f.Children)
             .Where(f => f.Face.Age == child.Look.Childhood?.Id)
-            .OrderBy(f => TownPopulation.Hash($"child-face|{child.RecipeSeed:x16}|{f.Source}"))];
+            .OrderBy(f => KeyedDraw.Hash(child.RecipeSeed, f.Face.Id, "child-face", f.Source))];
 
     internal static FittedLook? Choose(IEnumerable<FittedFrame> frames, PersonRecord child) =>
         Options(frames, child).FirstOrDefault()?.Dress(child, [], []);
@@ -81,7 +82,7 @@ internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts
         string Pick(IEnumerable<string> options, string purpose, Dictionary<string, int> counts)
         {
             string id = options.OrderBy(counts.GetValueOrDefault)
-                .ThenBy(k => TownPopulation.Hash($"child-{purpose}|{child.RecipeSeed:x16}|{k}")).First();
+                .ThenBy(k => KeyedDraw.Hash(child.RecipeSeed, Face.Id, $"child-{purpose}", k)).First();
             counts[id] = counts.GetValueOrDefault(id) + 1;
             return id;
         }
@@ -89,7 +90,7 @@ internal sealed record ChildFit(string Source, FittedFace Face, FittedCut[] Cuts
         string hair = Pick(Face.Hair, "hair", hairstyles);
         string design = Pick(Cuts.Select(c => c.Id), "outfit", outfits);
         var cut = Cuts.First(c => c.Id == design);
-        int dye = (int)(TownPopulation.Unit($"recipe|{child.RecipeSeed:x16}|colorway") * Dyes.Length);
+        int dye = KeyedDraw.RangeInt(child.RecipeSeed, Face.Id, "child-colorway", cut.Id, 0, Dyes.Length - 1);
         var band = child.Look.Childhood!;
         return new(Face.Id, Face, cut, Dyes[dye], null, hair, "none", HatFit.Standard,
             new(band.Id, band.HeightCm, 1f), child.Look.EyeColour);

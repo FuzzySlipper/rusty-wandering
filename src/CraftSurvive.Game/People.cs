@@ -368,7 +368,8 @@ public sealed partial class CraftSurviveProduct
             peopleCatalog.Animations,
             surfaceAt: ClassifyCivilianFootstepSurface,
             onFootfall: OnCivilianFootfall,
-            session: () => terrain.Session);
+            session: () => terrain.Session,
+            peopleCatalog: peopleCatalog);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;
         cachedKeeperSite = null;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.WorldGen;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -412,34 +413,20 @@ internal static class TownPopulation
             ensembleId);
     }
 
+    /// <summary>Matches a resolved settlement's adult workers against its <see cref="RustyWorlds.Towns.Building"/> workplaces via <see cref="WorkplaceMatcher"/> (#13442).</summary>
+    internal static WorkplaceReport MatchWorkplaces(
+        TownRoster roster,
+        TownPlan plan,
+        TownContent townContent,
+        PeopleCatalog catalog,
+        WardrobeCatalog wardrobeCatalog) =>
+        WanderingResidents.MatchSettlementWorkplaces(roster, plan, townContent, catalog, wardrobeCatalog);
+
     private static string ResolveBuildingContainerKey(
         BlockBuilding building,
         string fill,
-        IReadOnlyDictionary<string, BuildingContainerSpec> containers)
-    {
-        if (building.Type == TownBlock.LotType) return TownBlock.LotType;
-        if (building.Type == "house")
-        {
-            if (fill.StartsWith("town-house-", StringComparison.Ordinal) && containers.ContainsKey("house.town-house"))
-                return "house.town-house";
-            return "house.cottage";
-        }
-
-        if (building.Type == "shop" && fill.StartsWith("trading-house-", StringComparison.Ordinal)
-            && containers.ContainsKey("shop.trading-house"))
-            return "shop.trading-house";
-
-        if (building.Service is { Length: > 0 } service)
-        {
-            string qualified = $"{building.Type}.{service}";
-            if (containers.ContainsKey(qualified)) return qualified;
-        }
-
-        string bySlot = $"{building.Type}.{building.Slot}";
-        if (containers.ContainsKey(bySlot)) return bySlot;
-
-        return building.Type;
-    }
+        IReadOnlyDictionary<string, BuildingContainerSpec> containers) =>
+        TownWorkplaces.ContainerKeyFor(building, fill, containers.ContainsKey);
 
     private static int DrawHouseholdSize(ulong worldSeed, string key, ContainerHousingSpec housing, double densityMultiplier)
     {

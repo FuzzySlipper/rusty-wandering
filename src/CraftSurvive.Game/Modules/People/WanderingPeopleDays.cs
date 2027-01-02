@@ -7,6 +7,7 @@ using CraftSurvive.Game.Modules.Weather;
 using RustyWorlds.Actors;
 using RustyWorlds.Days;
 using RustyWorlds.Developing;
+using RustyWorlds.Residents;
 using RustyWorlds.Towns;
 using WorldsBuilding = RustyWorlds.Towns.Building;
 using WorldsTownPlan = RustyWorlds.Towns.TownPlan;
@@ -171,6 +172,11 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules, IWeatherShe
     internal SocialVisits SocialVisits => socialVisits;
     internal Reasons Reasons => reasons;
     internal double? NextErrandAt => setOut.NextAt;
+    internal IReadOnlyList<WorldsBuilding> TownBuildings => buildings;
+
+    /// <summary>Matches generated residents to this settlement's live <see cref="RustyWorlds.Towns.Building"/> workplaces via <see cref="WorkplaceMatcher"/> (#13442).</summary>
+    internal WorkplaceReport MatchWorkplaces(IReadOnlyList<DrawnPerson> people, WardrobeCatalog wardrobeCatalog) =>
+        TownWorkplaces.Match(people, wardrobeCatalog, buildings);
 
     /// <summary>Raised when one or more <see cref="SetOut"/> errands complete or expire.</summary>
     internal event Action<IReadOnlyList<SetOutOver>>? ErrandsEnded;
@@ -985,7 +991,8 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules, IWeatherShe
         {
             if (doorIdToBuilding.ContainsKey(inn.Id)) continue;
             int id = nextNumber++;
-            buildings.Add(new WorldsBuilding(id, inn.Id, "inn", [new RoomFor(InnSeat, innCapacity)]));
+            List<RoomFor> rooms = [new RoomFor(InnSeat, innCapacity), .. TownWorkplaces.RoomsForContainer("service.inn")];
+            buildings.Add(new WorldsBuilding(id, inn.Id, "service.inn", rooms));
             buildingAnchors[id] = inn;
             buildingSeats[id] = InnSeat;
             doorIdToBuilding[inn.Id] = id;
@@ -1009,6 +1016,77 @@ internal sealed class WanderingPeopleDays : ITownSource, ITownRules, IWeatherShe
             buildingSeats[id] = HomeSeat;
             doorIdToBuilding[anchors.FallbackArrival.Id] = id;
         }
+
+        // Register dedicated workplace buildings from town work anchors so WorkplaceMatcher binds trades against this town (#13442).
+        HashSet<string> addedWorkKeys = new(StringComparer.Ordinal);
+        foreach (TownAnchor work in anchors.ByKind(TownAnchorKind.Counter).Concat(anchors.ByKind(TownAnchorKind.WorkPost)))
+        {
+            string cellSlot = string.Create(CultureInfo.InvariantCulture, $"{work.Column},{work.Row}/{work.Slot}");
+            if (!addedWorkKeys.Add(cellSlot)) continue;
+
+            string containerKey = ResolveAnchorWorkplaceKind(work);
+            if (string.Equals(containerKey, "service.inn", StringComparison.Ordinal))
+                continue; // Inn workplace capacity already lives on the InnDoor building above.
+            RoomFor[] workRooms = TownWorkplaces.RoomsForContainer(containerKey);
+            if (workRooms.Length == 0) continue;
+
+            int id = nextNumber++;
+            buildings.Add(new WorldsBuilding(id, work.Id, containerKey, workRooms));
+            buildingAnchors[id] = work;
+            buildingSeats[id] = workRooms[0].For;
+        }
+
+        foreach (TownAnchor quay in anchors.ByKind(TownAnchorKind.Quay))
+        {
+            string key = string.Create(CultureInfo.InvariantCulture, $"quay:{quay.Column},{quay.Row}");
+            if (!addedWorkKeys.Add(key)) continue;
+            RoomFor[] rooms = TownWorkplaces.RoomsForContainer("block.quay");
+            int id = nextNumber++;
+            buildings.Add(new WorldsBuilding(id, quay.Id, "block.quay", rooms));
+            buildingAnchors[id] = quay;
+            buildingSeats[id] = rooms[0].For;
+        }
+
+        foreach (TownAnchor garden in anchors.ByKind(TownAnchorKind.GardenSpot))
+        {
+            string key = string.Create(CultureInfo.InvariantCulture, $"garden:{garden.Column},{garden.Row}");
+            if (!addedWorkKeys.Add(key)) continue;
+            RoomFor[] rooms = TownWorkplaces.RoomsForContainer("block.garden");
+            int id = nextNumber++;
+            buildings.Add(new WorldsBuilding(id, garden.Id, "block.garden", rooms));
+            buildingAnchors[id] = garden;
+            buildingSeats[id] = rooms[0].For;
+        }
+    }
+
+    private static string ResolveAnchorWorkplaceKind(TownAnchor anchor)
+    {
+        if (anchor.ContainerKey is { Length: > 0 } containerKey)
+            return containerKey;
+
+        if (anchor.Service is { Length: > 0 } service)
+        {
+            return service switch
+            {
+                TownOpeningHours.InnService => "service.inn",
+                TownOpeningHours.ProvisionerService => "shop.provisioner",
+                TownOpeningHours.ButcherService => "shop.butcher",
+                TownOpeningHours.GoodsService => "shop.goods",
+                _ => $"shop.{service}",
+            };
+        }
+
+        string slot = anchor.Slot;
+        if (slot.Contains("reckoning", StringComparison.OrdinalIgnoreCase)) return "office.reckoning-house";
+        if (slot.Contains("signal", StringComparison.OrdinalIgnoreCase)) return "office.signal-house";
+        if (slot.Contains("trading", StringComparison.OrdinalIgnoreCase)) return "shop.trading-house";
+        if (slot.Contains("mill", StringComparison.OrdinalIgnoreCase)) return "mill";
+        if (slot.Contains("barn", StringComparison.OrdinalIgnoreCase)) return "barn";
+        if (slot.Contains("workshop", StringComparison.OrdinalIgnoreCase) || slot.Contains("smith", StringComparison.OrdinalIgnoreCase)) return "workshop";
+        if (slot.Contains("chapel", StringComparison.OrdinalIgnoreCase) || slot.Contains("shrine", StringComparison.OrdinalIgnoreCase)) return "chapel";
+        if (slot.Contains("office", StringComparison.OrdinalIgnoreCase)) return "office";
+        if (slot.Contains("yard", StringComparison.OrdinalIgnoreCase)) return "block.yard";
+        return "workshop";
     }
 
     private static Spot SpotOf(TownAnchor anchor) => new(

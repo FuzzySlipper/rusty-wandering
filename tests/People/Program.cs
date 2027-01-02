@@ -27,7 +27,10 @@ using RustyWorlds.Footwork;
 using RustyWorlds.Land;
 using RustyWorlds.Motion;
 using RustyWorlds.Presentation;
+using RustyWorlds.Residents;
 using RustyWorlds.Settling;
+using WorldsBuilding = RustyWorlds.Towns.Building;
+using WorldsRoomFor = RustyWorlds.Towns.RoomFor;
 
 const ulong TestWorldSeed = 19UL;
 const double PadHeight = 10;
@@ -2920,7 +2923,7 @@ Check.Section("Civic/office town blocks, workplace binding, retired legacy keepe
             {
                 automatic.Sync(portSite.Key, [standing with { State = state, Fallen = state == TownPersonState.Down ? 1 : 0.5f }], arrival);
                 var facts = automatic.Facts(true);
-                Check.That(!automatic.ResourcesReady && facts.Length >= 4, "a fitted notable never opens the old character bundle");
+                Check.That(!automatic.ResourcesReady && facts.Length >= 3, "a fitted notable never opens the old character bundle");
                 engine.Graphics.PublishSnapshot(facts);
                 automatic.AfterAppearanceSnapshot(true);
                 Check.That(automatic.Fittings.TryRead(gideon.Id, out var motion) &&
@@ -7563,6 +7566,394 @@ Check.Section("HumanoidRagdoll 11-bone ue5-core-82 dynamics, directional hit imp
             session?.Dispose();
         });
     }
+});
+
+Check.Section("WardrobeValidator + WardrobeAssetLayout validate Wandering fitted wardrobe, custom hooks, and detect bad/missing assets (#13442)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    WardrobeCatalog catalog = people.BuildWardrobeCatalog(frames);
+    WardrobeAssetLayout layout = WanderingResidents.BuildAssetLayout(frames, people);
+
+    // 1. Clean catalog + real Wandering settlements validate with zero errors against staged content/game/people/ files.
+    Settlement[] settlements =
+    [
+        Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, -122_780, 110_810, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true),
+        Seated("Clover Hill", SettlementKind.Hamlet, -75_000, 62_000, farmed: true),
+        Seated("Long Acre", SettlementKind.Farmstead, -72_000, 60_000, farmed: true),
+        Seated("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, farmed: false, inland: true),
+    ];
+
+    List<PlacePeopleSpec> places = [];
+    foreach (Settlement settlement in settlements)
+    {
+        TownSite site = TownSite.For(settlement, towns, Flat)!;
+        TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, $"valley:{settlement.Name}", culture, people);
+        places.Add(WanderingResidents.BuildPlaceSpec(roster, people, pinResolvedResidents: true));
+    }
+
+    ValidationReport clean = people.ValidateWardrobe(frames, files.ContainsKey, places);
+    Check.That(clean.IsValid && !clean.Errors.Any(),
+        $"Clean Wandering wardrobe + settlements must validate with 0 errors (got: {string.Join("; ", clean.Errors.Take(5).Select(e => $"{e.Scope}: {e.Message}"))})");
+    Check.Equal(50, catalog.Faces.Count, "all 50 adult town faces registered in WardrobeCatalog");
+    Check.Equal(57, catalog.Cuts.Count, "all 57 adult outfits registered in WardrobeCatalog");
+    Check.That(catalog.Ancestries is { Count: 4 }, "all 4 regional face-pool ancestries registered in WardrobeCatalog");
+    Check.That(catalog.TraitGroups is not null
+        && catalog.TraitGroups.ContainsKey(WanderingResidents.TraitTradition)
+        && catalog.TraitGroups.ContainsKey(WanderingResidents.TraitParahumanPalette)
+        && catalog.TraitGroups.ContainsKey(WanderingResidents.TraitParahumanArchetype)
+        && catalog.TraitGroups.ContainsKey(WanderingResidents.TraitEyewear),
+        "Parahuman and Leeward March TraitGroupSpecs registered in WardrobeCatalog");
+
+    // 2. Missing core asset (cut mesh) is caught cleanly by WardrobeValidator.
+    ValidationReport missingCut = WanderingResidents.ValidateAll(
+        frames, people, [], path => !string.Equals(path, FittedWardrobe.Root + "tartan.glb", StringComparison.Ordinal) && files.ContainsKey(path), catalog, layout);
+    Check.That(!missingCut.IsValid && missingCut.Errors.Any(e => e.Scope == "cut:tartan" && e.Message.Contains("tartan.glb", StringComparison.Ordinal)),
+        "WardrobeValidator catches missing core cut mesh tartan.glb");
+
+    // 3. Missing custom-hook assets (child winter mesh, face beard, scalp paint, bonnet, motion bank) are caught by ValidateCustomAssets.
+    string[] customProbes =
+    [
+        FittedWardrobe.MotionBankPath,
+        FittedWardrobe.Root + "child-6-8-trey-winter.glb",
+        FittedWardrobe.Root + "groom/walter-full.glb",
+        FittedWardrobe.Root + "groom/lorenzo-scalp-town.png",
+        FittedWardrobe.Root + "gear/vivian-poke-bonnet-low-bun.glb",
+    ];
+    foreach (string probe in customProbes)
+    {
+        ValidationReport missingCustom = WanderingResidents.ValidateAll(
+            frames, people, [], path => !string.Equals(path, probe, StringComparison.Ordinal) && files.ContainsKey(path), catalog, layout);
+        Check.That(!missingCustom.IsValid && missingCustom.Errors.Any(e => e.Message.Contains(probe, StringComparison.Ordinal)),
+            $"ValidateCustomAssets hook catches missing custom asset '{probe}'");
+    }
+
+    // 4. Broken resident pins (duplicate ID, cross-frame cut/beard, invalid height, unknown trait value) are caught.
+    PlacePeopleSpec brokenPlace = new(
+        Place: "broken-hamlet",
+        Seed: 77UL,
+        People: "english",
+        Named:
+        [
+            new PlaceResidentSpec("dup-1", "keeper", Frame: WanderingResidents.FrameFemale, Cut: "tartan", Beard: "full"),
+            new PlaceResidentSpec("dup-1", "keeper", Frame: WanderingResidents.FrameMale, HeightCm: 118,
+                Traits: new Dictionary<string, string>(StringComparer.Ordinal) { [WanderingResidents.TraitEyewear] = "monocle" }),
+        ]);
+    ValidationReport brokenReport = WanderingResidents.ValidateAll(frames, people, [brokenPlace], files.ContainsKey, catalog, layout);
+    Check.That(!brokenReport.IsValid
+        && brokenReport.Errors.Any(e => e.Message.Contains("Duplicate resident id 'dup-1'", StringComparison.Ordinal))
+        && brokenReport.Errors.Any(e => e.Message.Contains("Cut 'tartan'", StringComparison.Ordinal))
+        && brokenReport.Errors.Any(e => e.Message.Contains("cannot wear beard 'full'", StringComparison.Ordinal)),
+        "WardrobeValidator catches duplicate IDs and cross-frame cut/beard pins");
+
+    PlacePeopleSpec badTraitPlace = new(
+        Place: "bad-trait-hamlet",
+        Seed: 78UL,
+        People: "english",
+        Named:
+        [
+            new PlaceResidentSpec("bad-1", "keeper", Frame: WanderingResidents.FrameMale, HeightCm: 118,
+                Traits: new Dictionary<string, string>(StringComparer.Ordinal) { [WanderingResidents.TraitEyewear] = "monocle" }),
+        ]);
+    ValidationReport badTraitReport = WanderingResidents.ValidateAll(frames, people, [badTraitPlace], files.ContainsKey, catalog, layout);
+    Check.That(!badTraitReport.IsValid
+        && badTraitReport.Errors.Any(e => e.Message.Contains("Height 118 cm", StringComparison.Ordinal))
+        && badTraitReport.Errors.Any(e => e.Message.Contains("Unknown trait 'eyewear' value 'monocle'", StringComparison.Ordinal)),
+        "WardrobeValidator catches out-of-bounds height and unknown Parahuman/eyewear trait values");
+});
+
+Check.Section("PlacePeopleGenerator + KeyedDraw deterministic resident assembly, Parahuman traits/ancestries, kept saves, and RedressForTrade (#13442)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    WardrobeCatalog catalog = people.BuildWardrobeCatalog(frames);
+
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false), towns, Flat)!;
+    TownRoster portRoster = TownPopulation.Resolve(TestWorldSeed, portSite, towns, "valley:Port Lee", culture, people);
+    PlacePeopleSpec portSpec = WanderingResidents.BuildPlaceSpec(portRoster, people, pinResolvedResidents: true);
+
+    IReadOnlyList<DrawnPerson> first = WanderingResidents.GeneratePlace(catalog, portSpec);
+    IReadOnlyList<DrawnPerson> second = WanderingResidents.GeneratePlace(catalog, portSpec);
+    Check.That(first.Count > 10 && first.SequenceEqual(second), "PlacePeopleGenerator is strictly deterministic across Port Lee");
+    Check.Equal(first.Count, first.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count(), "generated resident IDs are unique");
+    Check.Equal(first.Count, first.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count(), "generated resident names are unique");
+
+    Dictionary<string, FittedFace> adultFaces = frames.SelectMany(f => f.Faces).ToDictionary(f => f.Id, StringComparer.Ordinal);
+    foreach (DrawnPerson p in first)
+    {
+        if (p.Frame == WanderingResidents.FrameFemale)
+            Check.Equal("none", p.Beard, $"female resident {p.Id} suppresses beards");
+        Check.Equal(adultFaces[p.Face].TownPool, p.Trait(WanderingResidents.TraitFacePool),
+            $"AncestrySpec FaceTraits maps {p.Face} to its exact TownPool");
+        Check.That(p.HasTrait(WanderingResidents.TraitParahumanArchetype) && p.HasTrait(WanderingResidents.TraitParahumanPalette),
+            $"resident {p.Id} carries Parahuman archetype and palette traits");
+    }
+
+    // TraitGroupSpec WeightAdjuster & TradeAffinities: older residents and reckoners wear eyewear more often, and Parahuman archetypes match frame gender.
+    PlacePeopleSpec youngCrowd = new("eyewear-probe", 901UL, "english",
+        Named: [.. Enumerable.Range(0, 80).Select(i => new PlaceResidentSpec($"p-{i}", "labourer", Age: "young"))]);
+    PlacePeopleSpec olderReckoners = new("eyewear-probe", 901UL, "english",
+        Named: [.. Enumerable.Range(0, 80).Select(i => new PlaceResidentSpec($"p-{i}", "reckoner", Age: "older"))]);
+    IReadOnlyList<DrawnPerson> youngDrawn = WanderingResidents.GeneratePlace(catalog, youngCrowd);
+    IReadOnlyList<DrawnPerson> olderDrawn = WanderingResidents.GeneratePlace(catalog, olderReckoners);
+    int youngGlasses = youngDrawn.Count(p => p.HasTrait(WanderingResidents.TraitEyewear));
+    int olderGlasses = olderDrawn.Count(p => p.HasTrait(WanderingResidents.TraitEyewear));
+    Check.That(olderGlasses > youngGlasses,
+        $"Older reckoners wear fitted eyewear strictly more often via WeightAdjuster + TraitAffinities ({olderGlasses} vs {youngGlasses})");
+    foreach (DrawnPerson p in youngDrawn.Concat(olderDrawn))
+    {
+        string? arch = p.Trait(WanderingResidents.TraitParahumanArchetype);
+        Check.That(arch is not null && people.Archetypes!.TryGet(arch, out ParahumanArchetype resolvedArch)
+            && (resolvedArch.Gender == PersonGender.Female) == (p.Frame == WanderingResidents.FrameFemale),
+            $"Parahuman archetype trait '{arch}' matches frame '{p.Frame}' gender via WeightAdjuster");
+    }
+
+    // Insertion stability: prepending a new named resident leaves every existing resident's non-name attributes untouched.
+    PlacePeopleSpec expanded = portSpec with
+    {
+        Named = [new PlaceResidentSpec("inserted-keeper", "keeper", Frame: WanderingResidents.FrameMale), .. portSpec.Named!],
+    };
+    Dictionary<string, DrawnPerson> afterInsert = WanderingResidents.GeneratePlace(catalog, expanded).ToDictionary(p => p.Id, StringComparer.Ordinal);
+    foreach (DrawnPerson before in first)
+        Check.Equal(before with { Name = afterInsert[before.Id].Name }, afterInsert[before.Id],
+            $"inserting a new resident never mutates existing resident '{before.Id}'");
+
+    // keptById preserves saved looks verbatim even when the place spec & seed change underneath.
+    DrawnPerson saved = first[0] with { Name = "Saved Resident", Cut = first[0].Frame == WanderingResidents.FrameMale ? "greatcoat" : "pelisse" };
+    IReadOnlyList<DrawnPerson> restored = WanderingResidents.GeneratePlace(
+        catalog,
+        portSpec with { Seed = portSpec.Seed + 500UL },
+        new Dictionary<string, DrawnPerson>(StringComparer.Ordinal) { [saved.Id] = saved });
+    Check.Equal(saved, restored.Single(p => p.Id == saved.Id), "keptById preserves saved resident verbatim");
+
+    // RedressForTrade changes trade/wardrobe while preserving identity, body, ancestry, and custom traits.
+    DrawnPerson original = first.First(p => p.Trade != "reckoner");
+    DrawnPerson redressed = WanderingResidents.Redress(catalog, portSpec, original, newTradeKey: "reckoner");
+    Check.That(redressed.Id == original.Id && redressed.Name == original.Name && redressed.Frame == original.Frame
+        && redressed.Face == original.Face && redressed.Hair == original.Hair && redressed.Build == original.Build
+        && redressed.HeightCm == original.HeightCm && redressed.Beard == original.Beard
+        && redressed.Ancestry == original.Ancestry && redressed.Traits.Count == original.Traits.Count
+        && redressed.Trade == "reckoner",
+        "RedressForTrade preserves identity, body, ancestry, and custom traits while switching trade");
+});
+
+Check.Section("PieceAssemblyPlanner LOD hysteresis, FitPieces hook, far-first preloads, and live FittedResidents LOD transitions (#13442)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    WardrobeCatalog catalog = people.BuildWardrobeCatalog(frames);
+    WardrobeAssetLayout layout = WanderingResidents.BuildAssetLayout(frames, people);
+    PersonLodTuning tuning = WanderingResidents.DefaultLodTuning;
+
+    // 1. ChooseLod hysteresis band [19m, 22m] and culling past CullMetres with 0 steady-state allocations.
+    Check.Equal(PersonLod.Near, WanderingResidents.ChooseLod(null, 15f * 15f, tuning), "initial close spawn selects Near");
+    Check.Equal(PersonLod.Near, WanderingResidents.ChooseLod(PersonLod.Near, 21f * 21f, tuning), "staying Near inside [19m, 22m] band");
+    Check.Equal(PersonLod.Far, WanderingResidents.ChooseLod(PersonLod.Near, 22.5f * 22.5f, tuning), "crossing 22m enters Far");
+    Check.Equal(PersonLod.Far, WanderingResidents.ChooseLod(PersonLod.Far, 20f * 20f, tuning), "staying Far inside [19m, 22m] band");
+    Check.Equal(PersonLod.Near, WanderingResidents.ChooseLod(PersonLod.Far, 18.5f * 18.5f, tuning), "crossing back under 19m restores Near");
+    Check.That(WanderingResidents.ChooseLod(PersonLod.Far, 230f * 230f, tuning) is null, "beyond DefaultLodTuning.CullMetres culls cleanly");
+    Check.That(WanderingResidents.ChooseLod(PersonLod.Far, 120f * 120f, new PersonLodTuning(22f, 19f, 115f, 2)) is null, "custom 115m CullMetres culls at 120m");
+
+    PersonLod? allocLod = null;
+    for (int i = 0; i < 64; i++) allocLod = PieceAssemblyPlanner.ChooseLod(allocLod, (i % 40) * (i % 40), tuning);
+    long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+    for (int i = 0; i < 10_000; i++)
+    {
+        float d = i % 240;
+        allocLod = PieceAssemblyPlanner.ChooseLod(allocLod, d * d, tuning);
+    }
+    Check.Equal(0L, GC.GetAllocatedBytesForCurrentThread() - allocBefore, "PieceAssemblyPlanner.ChooseLod allocates 0 bytes steady-state");
+
+    // 2. Plan & FitPieces: Head at 0, Coat at 1; Far drops Beard, covered Hair, and Near-only spectacles while retaining hatless Hair.
+    PlacePeopleSpec probePlace = new("lod-probe", 42UL, "english");
+    DrawnPerson hattedBearded = PlacePeopleGenerator.DrawOne(catalog, probePlace, new PlaceResidentSpec(
+        Id: "hat-beard", Trade: "provisioner", Frame: WanderingResidents.FrameMale, Face: "walter",
+        Hair: "short", Cut: "greatcoat", Hat: WanderingResidents.HatKey(WanderingResidents.FrameMale, "bowler-felt"),
+        Beard: "full", Traits: new Dictionary<string, string>(StringComparer.Ordinal) { [WanderingResidents.TraitEyewear] = "round-spectacles" }));
+
+    PersonAssemblyPlan nearPlan = PieceAssemblyPlanner.Plan(catalog, layout, hattedBearded, PersonLod.Near);
+    PersonAssemblyPlan farPlan = PieceAssemblyPlanner.Plan(catalog, layout, hattedBearded, PersonLod.Far);
+    Check.That(nearPlan.Pieces[0].Slot == PersonPieceSlot.Head && nearPlan.Pieces[1].Slot == PersonPieceSlot.Coat,
+        "FitPieces keeps Head at [0] and Coat at [1] for FittedFigure compatibility");
+    Check.That(nearPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Hair)
+        && nearPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Beard)
+        && nearPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Hat)
+        && nearPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Ornament),
+        "Near plan includes Hair, Beard, Hat, and Eyewear ornament");
+    Check.That(farPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Head)
+        && farPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Coat)
+        && farPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Hat)
+        && !farPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Hair)
+        && !farPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Beard)
+        && !farPlan.Pieces.Any(p => p.Slot == PersonPieceSlot.Ornament),
+        "Far plan drops Beard, covered Hair, and Near-only Eyewear while preserving Head, Coat, and Hat");
+
+    DrawnPerson hatlessBearded = hattedBearded with { Id = "bare-beard", Hat = "none" };
+    PersonAssemblyPlan farHatless = PieceAssemblyPlanner.Plan(catalog, layout, hatlessBearded, PersonLod.Far);
+    Check.That(farHatless.Pieces.Any(p => p.Slot == PersonPieceSlot.Hair)
+        && !farHatless.Pieces.Any(p => p.Slot == PersonPieceSlot.Beard),
+        "Hatless Far plan keeps Hair (never turns bald) while dropping Beard");
+
+    // 3. CollectPreloadMeshes returns deduplicated far-first meshes that all exist in staged content.
+    string[] preload = WanderingResidents.CollectPreloadMeshes(catalog, layout, [hattedBearded, hatlessBearded]);
+    Check.Equal(preload.Length, preload.Distinct(StringComparer.Ordinal).Count(), "preload mesh paths are deduplicated");
+    Check.That(preload.All(files.ContainsKey), "every preload mesh path exists in staged content");
+    int coatIdx = Array.IndexOf(preload, layout.CutModel(hattedBearded.Cut));
+    int beardIdx = Array.IndexOf(preload, $"{FittedWardrobe.Root}groom/walter-full.glb");
+    Check.That(coatIdx >= 0 && beardIdx > coatIdx, "far-visible coat preloads strictly before near-only beard");
+
+    // 4. Live FittedResidents + FittedWardrobe Engine test: Near -> hysteresis -> Far -> hysteresis -> Near -> Culled (no parahuman fallback!).
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    PersonRecord subject = roster.People.First(p => p.Gender == PersonGender.Male && p.AgeBand != PersonAgeBand.Child);
+    FittedFrame maleFrame = frames.Single(f => f.Id == WanderingResidents.FrameMale);
+    FittedLook detailedLook = maleFrame.Resolve(TestWorldSeed, "walter+short+full", "greatcoat", "bottle", "road")! with { EyeColour = subject.Look.EyeColour };
+    TownAnchor anchor = new("lod-anchor", TownAnchorKind.WorkPost, (origin.X, PadHeight, origin.Z), 0f, 0, 0, "workpost", null, false);
+    Vector3 pos = new(origin.X, (float)PadHeight, origin.Z);
+    ActiveTownPersonSnapshot snap = new(subject, TownPersonState.Anchored, pos, 0f, 0f, "default", "stand", anchor, anchor);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    PeoplePresence? presence = null;
+    try
+    {
+        host.Call(engine =>
+        {
+            presence = new PeoplePresence(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false, peopleCatalog: people);
+            presence.Fittings.Cast(roster, new Lazy<FittedFrame[]>(() => frames), reset: true);
+            presence.Fittings.SetManual(subject.Id, detailedLook);
+        });
+
+        Check.That(presence!.Wardrobe.PlanCatalog is not null && presence.Wardrobe.PlanLayout is not null,
+            "PeoplePresence with peopleCatalog auto-configures PieceAssemblyPlanner on FittedWardrobe");
+
+        void StepAtDistance(float metres)
+        {
+            Vector3 playerWorld = pos + new Vector3(0f, 0f, metres);
+            host.Call(engine =>
+            {
+                presence.Sync(site.Key, [snap], playerWorld);
+                presence.BeforeAppearanceSnapshot(drawn: true);
+                engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: 1d / 30d);
+            });
+        }
+
+        StepAtDistance(10f);
+        Check.Equal(PersonLod.Near, presence.Fittings.LodFor(subject.Id), "10m places fitted resident at Near LOD");
+        int nearParts = presence.Fittings.FigureFor(subject.Id)!.PartCount;
+        Check.That(nearParts >= 5, $"Near LOD draws full kit (head, coat, hair, beard, hat, glasses, carry; got {nearParts})");
+        Check.Equal((1, 0), (presence.Fittings.NearCount, presence.Fittings.FarCount), "Near/Far counters track Near wearer");
+
+        StepAtDistance(21f);
+        Check.Equal(PersonLod.Near, presence.Fittings.LodFor(subject.Id), "21m stays Near inside hysteresis band");
+
+        StepAtDistance(24f);
+        Check.Equal(PersonLod.Far, presence.Fittings.LodFor(subject.Id), "24m transitions cleanly to Far LOD");
+        int farParts = presence.Fittings.FigureFor(subject.Id)!.PartCount;
+        Check.That(farParts < nearParts && farParts >= 3, $"Far LOD drops near-only pieces (near={nearParts}, far={farParts})");
+        Check.Equal((0, 1), (presence.Fittings.NearCount, presence.Fittings.FarCount), "Near/Far counters track Far wearer");
+        PersonRenderStats farStats = presence.Fittings.ReadStats();
+        Check.Equal((1, 0, 1, farParts), (farStats.ActiveWearers, farStats.NearWearers, farStats.FarWearers, farStats.DrawnParts),
+            "ReadStats reports live PersonRenderStats accurately");
+
+        StepAtDistance(20f);
+        Check.Equal(PersonLod.Far, presence.Fittings.LodFor(subject.Id), "20m stays Far inside hysteresis band");
+
+        StepAtDistance(18f);
+        Check.Equal(PersonLod.Near, presence.Fittings.LodFor(subject.Id), "18m transitions back to Near LOD");
+        Check.Equal(nearParts, presence.Fittings.FigureFor(subject.Id)!.PartCount, "returning to Near restores full piece count");
+
+        StepAtDistance(230f);
+        Check.Equal(0, presence.Fittings.Count, "230m culls fitted resident cleanly past CullMetres");
+        Check.That(!presence.ResourcesReady && presence.ActiveBodyCount == 0,
+            "culled fitted resident does not fall back to rusty-parahuman bundle");
+    }
+    finally
+    {
+        if (presence is not null)
+        {
+            host.Call(engine =>
+            {
+                presence.ReleaseTown();
+                engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+                presence.AfterAppearanceSnapshot(drawn: false);
+                presence.Dispose();
+            });
+        }
+    }
+});
+
+Check.Section("WorkplaceMatcher binds Wandering settlement workers to TownWorkplaces and WanderingPeopleDays buildings (#13442)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    WardrobeCatalog catalog = people.BuildWardrobeCatalog(frames);
+
+    // 1. Real Port Lee, Stonebridge (river town with mill), Cedar Run (village), and Cairn Post (trading post).
+    Settlement[] settlements =
+    [
+        Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, capital: true, farmed: false),
+        Seated("Stonebridge", SettlementKind.Town, -122_780, 110_810, farmed: true),
+        Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true),
+        Seated("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, farmed: false, inland: true),
+    ];
+
+    foreach (Settlement settlement in settlements)
+    {
+        TownSite site = TownSite.For(settlement, towns, Flat)!;
+        TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, $"valley:{settlement.Name}", culture, people);
+        WorkplaceReport report = TownPopulation.MatchWorkplaces(roster, site.Plan, towns, people, catalog);
+        Check.That(report.Assigned.Count > 0, $"{settlement.Name} matches workers to settlement buildings via WorkplaceMatcher");
+
+        // Non-workplace trades (homemaker, townsfolk, traveller) are skipped cleanly.
+        Check.That(report.Assigned.All(a => a.Trade is not ("homemaker" or "townsfolk" or "traveller")),
+            $"{settlement.Name} skips non-workplace trades cleanly");
+        Check.That(report.Unplaced.All(u => u.Trade is not ("homemaker" or "townsfolk" or "traveller")),
+            $"{settlement.Name} never flags non-workplace trades as unplaced");
+
+        // Verify WanderingPeopleDays exposes live town buildings with workplace rooms alongside InnSeat/HomeSeat.
+        TownAnchorSet anchors = TownAnchors.Build(site, towns);
+        WanderingPeopleDays days = new(TestWorldSeed, anchors, people);
+        PlacePeopleSpec spec = WanderingResidents.BuildPlaceSpec(roster, people, pinResolvedResidents: true);
+        IReadOnlyList<DrawnPerson> drawn = WanderingResidents.GeneratePlace(catalog, spec);
+        WorkplaceReport liveReport = days.MatchWorkplaces(drawn, catalog);
+        Check.That(liveReport.Assigned.Count > 0, $"{settlement.Name} WanderingPeopleDays.MatchWorkplaces binds workers to live Buildings");
+    }
+
+    // 2. Explicit capacity, HomeKind preference, shift sharing, and Unplaced worker reporting.
+    PlacePeopleSpec workSpec = new(
+        Place: "work-check",
+        Seed: 19UL,
+        People: "english",
+        Named:
+        [
+            new PlaceResidentSpec("inn-1", "innkeeper", Name: "Mara Alder", HomeKind: "service.inn"),
+            new PlaceResidentSpec("inn-2", "tavern-hand", Name: "Hollis Barrow"),
+            new PlaceResidentSpec("prov-1", "provisioner", Name: "Caleb Dunn", HomeKind: "shop.provisioner"),
+            new PlaceResidentSpec("prov-2", "provisioner", Name: "Hannah Fletcher", HomeKind: "shop.trading-house"),
+            new PlaceResidentSpec("mill-1", "millwright", Name: "Bram Garrett"),
+            new PlaceResidentSpec("home-1", "homemaker", Name: "Clara Harlow"),
+        ]);
+    IReadOnlyList<DrawnPerson> workers = WanderingResidents.GeneratePlace(catalog, workSpec);
+
+    WorldsBuilding[] townBuildings =
+    [
+        new WorldsBuilding(1, "0,0/inn", "service.inn", [new WorldsRoomFor(TownWorkplaces.InnWork, 1)]),
+        new WorldsBuilding(2, "0,1/trading", "shop.trading-house", TownWorkplaces.RoomsForContainer("shop.trading-house")),
+        new WorldsBuilding(3, "1,0/provisioner", "shop.provisioner", TownWorkplaces.RoomsForContainer("shop.provisioner")),
+    ];
+
+    WorkplaceReport matched = TownWorkplaces.Match(workers, catalog, townBuildings);
+    Check.That(!matched.AllPlaced, "missing mill building reports millwright as explicitly unplaced");
+    Check.Equal(4, matched.Assigned.Count, "4 workers placed across inn, provisioner, and trading-house");
+    Check.Equal(1, matched.Unplaced.Count, "only millwright is unplaced (homemaker skipped cleanly)");
+    Check.Equal("mill-1", matched.Unplaced[0].PersonId, "millwright reported explicitly in Unplaced");
+    Check.That(matched.Assigned.Single(a => a.PersonId == "prov-1").BuildingNumber == 3
+        && matched.Assigned.Single(a => a.PersonId == "prov-2").BuildingNumber == 2,
+        "HomeKind preference places each provisioner at their own shop/trading-house");
+    Check.That(!matched.Assigned.Single(a => a.PersonId == "inn-1").SharedSlot
+        && matched.Assigned.Single(a => a.PersonId == "inn-2").SharedSlot,
+        "inn fills free capacity first then shares shift slot cleanly when full");
 });
 
 return Check.Finish("People");

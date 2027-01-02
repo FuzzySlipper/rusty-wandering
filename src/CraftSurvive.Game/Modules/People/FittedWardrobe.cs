@@ -5,6 +5,7 @@ using Rusty.Engine;
 using RustyWorlds.Footwork;
 using RustyWorlds.Motion;
 using RustyWorlds.Presentation;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -181,7 +182,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
             var choices = group.ToDictionary(item => item.Person, item => frame.Faces
                 .Where(f => f.TownPool == group.Key.TownPool && f.Fits(item.Person.AgeBand))
                 .OrderByDescending(f => f == item.Look!.Face)
-                .ThenBy(f => TownPopulation.Hash($"face|{item.Person.RecipeSeed:x16}|{f.Id}")).ToArray());
+                .ThenBy(f => KeyedDraw.Hash(item.Person.RecipeSeed, frame.Id, "town-face", f.Id)).ToArray());
             void Assign(PersonRecord person, FittedFace face)
             {
                 var look = result[person.Id];
@@ -262,23 +263,30 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     // heads are available by name only, including in the preview commands.
     private FittedFace[] TownFaces(ulong seed)
     {
-        Dictionary<string, double> available = [];
-        foreach (var (pool, weight) in TownWeights)
-            if (weight > 0 && Faces.Any(face => face.TownPool == pool)) available[pool] = weight;
+        List<(string Key, double Weight)> available = [];
+        foreach (string pool in TownWeights.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            double weight = TownWeights[pool];
+            if (weight > 0 && Faces.Any(face => face.TownPool == pool))
+                available.Add((pool, weight));
+        }
         if (available.Count == 0) return [];
-        string chosen = TownPopulation.WeightedPick(available, TownPopulation.Unit($"recipe|{seed:x16}|face-pool"));
+        string chosen = KeyedDraw.PickWeighted(seed, Id, "face-pool", available);
         return [.. Faces.Where(face => face.TownPool == chosen)];
     }
 
-    /// <summary>Independent rolls keep someone's face stable when the outfit selection changes.</summary>
+    /// <summary>Independent keyed draws via <see cref="KeyedDraw.Pick"/> keep someone's face stable when the outfit selection changes (#13442).</summary>
     internal FittedLook? Resolve(ulong seed, string faceId, string cutId, string dyeId, string? kitId = null)
     {
         T? Pick<T>(T[] choices, string id, string purpose, Func<T, string> name) where T : class
         {
             if (id != "seed") return choices.FirstOrDefault(c => name(c) == id);
             if (choices.Length == 0) return null;
-            double unit = TownPopulation.Unit($"recipe|{seed:x16}|{purpose}");
-            return choices[Math.Min((int)(choices.Length * unit), choices.Length - 1)];
+            if (choices.Length == 1) return choices[0];
+            string[] keys = new string[choices.Length];
+            for (int i = 0; i < choices.Length; i++) keys[i] = name(choices[i]);
+            string winner = KeyedDraw.Pick(seed, Id, purpose, keys);
+            return choices.FirstOrDefault(c => string.Equals(name(c), winner, StringComparison.Ordinal));
         }
 
         // A short name selects the authored pair. Seeded residents can wear
@@ -418,11 +426,23 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
     private readonly Dictionary<string, FittedFrameMotionProfile> frameProfiles = new(StringComparer.Ordinal);
     private readonly Dictionary<(string FrameId, int ScaleMilli), HumanoidRagdollRig?> ragdollRigs = [];
     private MotionBank? bank;
+    private WardrobeCatalog? planCatalog;
+    private WardrobeAssetLayout? planLayout;
     private bool disposed;
 
     internal MotionBankPoseScratch Scratch { get; } = new();
     internal MotionBank? Bank => bank;
     internal bool MotionBankLoaded => bank is not null;
+    internal WardrobeCatalog? PlanCatalog => planCatalog;
+    internal WardrobeAssetLayout? PlanLayout => planLayout;
+    internal int DistinctPaintsLoaded => paints.Count;
+
+    /// <summary>Wires Wandering's <see cref="WardrobeCatalog"/> and <see cref="WardrobeAssetLayout"/> so <see cref="Dress"/> plans adult pieces through <see cref="PieceAssemblyPlanner.Plan"/> (#13442).</summary>
+    internal void ConfigurePlanner(WardrobeCatalog catalog, WardrobeAssetLayout layout)
+    {
+        planCatalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        planLayout = layout ?? throw new ArgumentNullException(nameof(layout));
+    }
 
     /// <summary>Opens (or returns cached) <see cref="MotionBank"/> for <c>content/game/people/fitted/bank.runtime.json</c>.</summary>
     internal MotionBank EnsureMotionBank()
@@ -547,34 +567,38 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         ulong firstId,
         PersonRecord? person = null,
         Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
-        CivilianRagdollWorld? ragdollWorld = null)
+        CivilianRagdollWorld? ragdollWorld = null,
+        PersonLod lod = PersonLod.Near)
     {
         MotionBank activeBank = EnsureMotionBank();
-        string headPath = portrait ? look.Face.Portrait : look.Face.Town;
-        string outfitPath = look.Cut.Mesh;
-        string hairPath = look.HairMesh;
-        string? beardPath = look.BeardMesh;
-        string[] gearPaths = [.. look.Accessories()];
+        PersonAssemblyPlan plan = WanderingResidents.PlanFittedLook(look, portrait, lod, planCatalog, planLayout);
 
-        List<MotionBankBodyPart> parts = new(4 + gearPaths.Length)
+        List<MotionBankBodyPart> parts = new(plan.Pieces.Length);
+        string[] relativePaths = new string[plan.Pieces.Length];
+        int ornamentIndex = 0;
+        for (int i = 0; i < plan.Pieces.Length; i++)
         {
-            new("head", headPath, "head", BindByJointNames: true, MotionCredit, null),
-            new("outfit", outfitPath, "outfit", BindByJointNames: true, MotionCredit, null),
-            new("hair", hairPath, "hair", BindByJointNames: true, MotionCredit, null),
-        };
-        if (beardPath is not null)
-            parts.Add(new("beard", beardPath, "beard", BindByJointNames: true, MotionCredit, null));
-        for (int i = 0; i < gearPaths.Length; i++)
-            parts.Add(new($"gear_{i}", gearPaths[i], "gear", BindByJointNames: true, MotionCredit, null));
+            PieceSpec spec = plan.Pieces[i];
+            string relPath = spec.MeshPath.StartsWith(Root, StringComparison.Ordinal)
+                ? spec.MeshPath[Root.Length..]
+                : spec.MeshPath;
+            relativePaths[i] = relPath;
+            (string partName, string slotName) = spec.Slot switch
+            {
+                PersonPieceSlot.Head => ("head", "head"),
+                PersonPieceSlot.Coat => ("outfit", "outfit"),
+                PersonPieceSlot.Hair => ("hair", "hair"),
+                PersonPieceSlot.Beard => ("beard", "beard"),
+                PersonPieceSlot.Hat => ($"gear_{ornamentIndex++}", "gear"),
+                _ => ($"gear_{ornamentIndex++}", "gear"),
+            };
+            parts.Add(new MotionBankBodyPart(partName, relPath, slotName, BindByJointNames: true, MotionCredit, null));
+        }
 
         string bodyKey = string.Join('|',
-            portrait ? "p" : "t",
+            portrait ? "p" : plan.Lod == PersonLod.Far ? "f" : "t",
             look.Frame,
-            headPath,
-            outfitPath,
-            hairPath,
-            beardPath ?? "-",
-            gearPaths.Length == 0 ? "-" : string.Join(',', gearPaths));
+            string.Join(',', relativePaths));
 
         MotionBankLoadedBody loaded = activeBank.OpenAssembledBody(
             bodyKey,
@@ -590,6 +614,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
             loaded,
             profile,
             look,
+            plan,
             portrait,
             Paint(look.Cut.Fabric, ClothRoughness),
             Paint(look.EyePaint, EyeRoughness),
@@ -809,6 +834,9 @@ internal sealed class FittedFigure : IDisposable
     private bool disposed;
 
     internal FittedLook Look { get; }
+    internal PersonAssemblyPlan AssemblyPlan { get; }
+    internal PersonLod Lod => AssemblyPlan.Lod;
+    internal int PartCount => pieces.Length;
     internal MotionBankLoadedBody LoadedBody => loadedBody;
     internal MotionBankBodyLevel Level => level;
     internal FittedFrameMotionProfile? MotionProfile => motionProfile;
@@ -855,6 +883,7 @@ internal sealed class FittedFigure : IDisposable
         MotionBankLoadedBody loadedBody,
         FittedFrameMotionProfile? motionProfile,
         FittedLook look,
+        PersonAssemblyPlan assemblyPlan,
         bool portrait,
         Material? fabric,
         Material? iris,
@@ -871,6 +900,7 @@ internal sealed class FittedFigure : IDisposable
         this.motionProfile = motionProfile;
         this.ragdollWorld = ragdollWorld;
         Look = look;
+        AssemblyPlan = assemblyPlan;
         this.portrait = portrait;
         id = firstId;
 
@@ -2097,6 +2127,7 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
     private CivilianMotionTestOverride? testOverride;
 
     internal FittedLook? Look => figure?.Look;
+    internal PersonLod Lod => figure?.Lod ?? PersonLod.Near;
     internal FittedFigure? Figure => figure;
     internal PersonPresenceDebugState Motion => figure?.Motion ?? default;
     internal bool PropHung { get; set; }
@@ -2116,12 +2147,14 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
         Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
         Action<Footfall>? onFootfall = null,
         CivilianMotionTestOverride? motionOverride = null,
-        CivilianRagdollWorld? ragdollWorld = null)
+        CivilianRagdollWorld? ragdollWorld = null,
+        PersonLod lod = PersonLod.Near)
     {
-        if (Look != look)
+        PersonLod effectiveLod = portrait ? PersonLod.Near : lod;
+        if (Look != look || figure is null || Lod != effectiveLod)
         {
             Clear();
-            figure = wardrobe.Dress(look, portrait, firstId, snap?.Person, surfaceAt, ragdollWorld);
+            figure = wardrobe.Dress(look, portrait, firstId, snap?.Person, surfaceAt, ragdollWorld, effectiveLod);
             PropHung = false;
         }
         placement = transform;

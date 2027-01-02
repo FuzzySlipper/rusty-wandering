@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using CraftSurvive.Game.Modules.Weather;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -113,9 +114,9 @@ internal static class PersonRecipeBuilder
 
         // Face, hair, and optional facial hair stay anchored to the resident's own archetype so weather shifts never alter identity.
         ParahumanFaceSet? face = baseArch is not null ? SelectFace(baseArch.FaceSets, look.AgeParam, recipeSeed) : null;
-        string? hairId = baseArch is not null ? PickWardrobe(baseArch.WardrobePools, "hair", Unit(recipeSeed, "hair")) : null;
+        string? hairId = baseArch is not null ? PickWardrobe(baseArch.WardrobePools, "hair", recipeSeed) : null;
         string? beardId = isMale && look.AgeParam >= BeardMinAgeParam && baseArch is not null
-            ? PickWardrobe(baseArch.WardrobePools, "beard", Unit(recipeSeed, "beard"))
+            ? PickWardrobe(baseArch.WardrobePools, "beard", recipeSeed)
             : null;
 
         ParahumanArchetype? clothingArch = baseArch;
@@ -130,7 +131,7 @@ internal static class PersonRecipeBuilder
         // Resolve colorway slots + subtle cultural/tradition accent modulation (never breaking harmony).
         bool austere = look.WardrobeTags.Contains("austere-trim", StringComparer.OrdinalIgnoreCase);
         string accentColour = austere
-            ? PickString(AustereColours, Unit(recipeSeed, "austere"))
+            ? PickString(AustereColours, recipeSeed, "austere")
             : look.AccentColour;
 
         string topColour = ResolveColorwaySlot(colorway, "top", DefaultTopColor);
@@ -138,16 +139,16 @@ internal static class PersonRecipeBuilder
         string cloakColour = ResolveColorwaySlot(colorway, "cloak", accentColour);
         string hatColour = ResolveColorwaySlot(colorway, "hat", isMale ? DefaultHatColor : DefaultBonnetColor);
         string neckColour = ResolveColorwaySlot(colorway, "neck", accentColour);
-        string shoeColour = PickString(LeatherColours, Unit(recipeSeed, "boots-colour"));
+        string shoeColour = PickString(LeatherColours, recipeSeed, "boots-colour");
 
         // Blend regional shading / tradition accent into outerwear or neckwear on a subset of residents
         // so French/Spanish/English towns and traditions read distinctly without breaking ensemble harmony.
         if (austere)
         {
             cloakColour = accentColour;
-            hatColour = PickString(AustereColours, Unit(recipeSeed, "austere-hat"));
+            hatColour = PickString(AustereColours, recipeSeed, "austere-hat");
         }
-        else if (Unit(recipeSeed, "culture-blend") < CulturalAccentBlendChance)
+        else if (KeyedDraw.Chance(recipeSeed, "recipe", "culture-blend", CulturalAccentBlendChance))
         {
             cloakColour = accentColour;
             neckColour = accentColour;
@@ -178,7 +179,7 @@ internal static class PersonRecipeBuilder
 
         if (includeGarments && ensemble is not null && clothingArch is not null)
         {
-            ParahumanOutfitChoice? topChoice = PickWeightedOutfit(ensemble.Top, Unit(recipeSeed, "ens-top"));
+            ParahumanOutfitChoice? topChoice = PickWeightedOutfit(ensemble.Top, recipeSeed, "ens-top");
             if (topChoice is not null && !string.Equals(topChoice.Style, "none", StringComparison.Ordinal))
             {
                 outfitTop = topChoice.Style;
@@ -190,11 +191,11 @@ internal static class PersonRecipeBuilder
                 {
                     // One-piece robe day-dresses carry the dress's colorway or cultural accent; shirts keep grounded colorway/linen.
                     bool isDress = string.Equals(outfitTop, "robe", StringComparison.Ordinal) && !isMale;
-                    topTint = isDress && Unit(recipeSeed, "dress-accent") < CulturalAccentBlendChance ? accentColour : topColour;
+                    topTint = isDress && KeyedDraw.Chance(recipeSeed, "recipe", "dress-accent", CulturalAccentBlendChance) ? accentColour : topColour;
                 }
             }
 
-            ParahumanOutfitChoice? bottomChoice = PickWeightedOutfit(ensemble.Bottom, Unit(recipeSeed, "ens-bottom"));
+            ParahumanOutfitChoice? bottomChoice = PickWeightedOutfit(ensemble.Bottom, recipeSeed, "ens-bottom");
             if (bottomChoice is not null && !string.Equals(bottomChoice.Style, "none", StringComparison.Ordinal))
             {
                 outfitBottom = bottomChoice.Style;
@@ -204,7 +205,7 @@ internal static class PersonRecipeBuilder
             }
 
             ParahumanOutfitChoice[] cloakPool = PeopleWeatherClothing.ModulateParahumanCloaks(ensemble.Cloak, weatherTier);
-            ParahumanOutfitChoice? cloakChoice = PickWeightedOutfit(cloakPool, Unit(recipeSeed, "ens-cloak"));
+            ParahumanOutfitChoice? cloakChoice = PickWeightedOutfit(cloakPool, recipeSeed, "ens-cloak");
             if (cloakChoice is not null && !string.Equals(cloakChoice.Style, "none", StringComparison.Ordinal))
             {
                 outfitCloak = cloakChoice.Style;
@@ -220,9 +221,9 @@ internal static class PersonRecipeBuilder
             string[] accessorySlots = ["boots", "belt", "hat", "neck", "eyewear", "satchel", "pack", "bandolier"];
             foreach (string slot in accessorySlots)
             {
-                string? pieceId = PickWardrobe(ensemble.Wardrobe, slot, Unit(recipeSeed, $"ens-w-{slot}"), weatherTier);
+                string? pieceId = PickWardrobe(ensemble.Wardrobe, slot, recipeSeed, $"ens-w-{slot}", weatherTier);
                 if (pieceId is null && slot == "boots")
-                    pieceId = PickWardrobe(clothingArch.WardrobePools, "boots", Unit(recipeSeed, "arch-boots"));
+                    pieceId = PickWardrobe(clothingArch.WardrobePools, "boots", recipeSeed, "arch-boots");
                 if (pieceId is null) continue;
 
                 wardrobe[slot] = pieceId;
@@ -377,7 +378,7 @@ internal static class PersonRecipeBuilder
         if (arch.EnsembleList.Length == 0) return null;
         if (preferredId is { Length: > 0 } && arch.Ensembles.TryGetValue(preferredId, out ParahumanEnsemble? exact))
             return exact;
-        return PickWeighted(arch.EnsembleList, static e => e.Weight, Unit(seed, "ensemble"));
+        return PickWeighted(arch.EnsembleList, static e => e.Id, static e => e.Weight, seed, "ensemble");
     }
 
     private static ParahumanColorway? SelectColorway(ParahumanArchetype arch, ParahumanEnsemble? ens, ulong seed)
@@ -389,10 +390,10 @@ internal static class PersonRecipeBuilder
                 .Where(id => arch.Colorways.ContainsKey(id))
                 .Select(id => arch.Colorways[id])];
             if (subset.Length > 0)
-                return PickWeighted(subset, static c => c.Weight, Unit(seed, "colorway"));
+                return PickWeighted(subset, static c => c.Id, static c => c.Weight, seed, "colorway");
         }
 
-        return PickWeighted(arch.ColorwayList, static c => c.Weight, Unit(seed, "colorway"));
+        return PickWeighted(arch.ColorwayList, static c => c.Id, static c => c.Weight, seed, "colorway");
     }
 
     private static ParahumanFaceSet SelectFace(ParahumanFaceSet[] faces, double ageParam, ulong seed)
@@ -401,7 +402,7 @@ internal static class PersonRecipeBuilder
         if (ageParam <= YoungFaceMaxAgeParam && uAge < 0.65)
         {
             ParahumanFaceSet[] young = [.. faces.Where(f => f.Id.Contains("youth", StringComparison.OrdinalIgnoreCase))];
-            if (young.Length > 0) return PickWeighted(young, static f => f.Weight, Unit(seed, "face"));
+            if (young.Length > 0) return PickWeighted(young, static f => f.Id, static f => f.Weight, seed, "face");
         }
         else if (ageParam >= ElderFaceMinAgeParam && uAge < 0.70)
         {
@@ -409,53 +410,51 @@ internal static class PersonRecipeBuilder
                 f.Id.Contains("elder", StringComparison.OrdinalIgnoreCase)
                 || f.Id.Contains("grandmother", StringComparison.OrdinalIgnoreCase)
                 || f.Id.Contains("judge", StringComparison.OrdinalIgnoreCase))];
-            if (elder.Length > 0) return PickWeighted(elder, static f => f.Weight, Unit(seed, "face"));
+            if (elder.Length > 0) return PickWeighted(elder, static f => f.Id, static f => f.Weight, seed, "face");
         }
 
-        return PickWeighted(faces, static f => f.Weight, Unit(seed, "face"));
+        return PickWeighted(faces, static f => f.Id, static f => f.Weight, seed, "face");
     }
 
     private static string ResolveColorwaySlot(ParahumanColorway? cw, string slot, string fallback) =>
         cw is not null && cw.Slots.TryGetValue(slot, out string? hex) && hex.StartsWith('#') ? hex : fallback;
 
-    private static ParahumanOutfitChoice? PickWeightedOutfit(ParahumanOutfitChoice[] choices, double unit) =>
-        choices.Length == 0 ? null : PickWeighted(choices, static c => c.Weight, unit);
+    private static ParahumanOutfitChoice? PickWeightedOutfit(ParahumanOutfitChoice[] choices, ulong seed, string part) =>
+        choices.Length == 0
+            ? null
+            : PickWeighted(choices, static c => $"{c.Style}|{c.Texture ?? "-"}|{c.Neckline ?? "-"}", static c => c.Weight, seed, part);
 
     private static string? PickWardrobe(
         IReadOnlyDictionary<string, ParahumanWardrobeChoice[]> pools,
         string slot,
-        double unit,
+        ulong seed,
+        string? part = null,
         ClothingWeatherTier weatherTier = ClothingWeatherTier.Fair)
     {
         if (!pools.TryGetValue(slot, out ParahumanWardrobeChoice[]? choices) || choices.Length == 0)
             return null;
         ParahumanWardrobeChoice[] effective = PeopleWeatherClothing.ModulateParahumanAccessoryPool(choices, slot, weatherTier);
-        return PickWeighted(effective, static c => c.Weight, unit).Id;
+        return PickWeighted(effective, static c => c.Id ?? "(bare)", static c => c.Weight, seed, part ?? slot).Id;
     }
 
-    private static T PickWeighted<T>(T[] items, Func<T, double> weightOf, double unit)
+    private static T PickWeighted<T>(T[] items, Func<T, string> keyOf, Func<T, double> weightOf, ulong seed, string part)
     {
-        double total = 0;
+        if (items.Length == 1) return items[0];
+        (string Key, double Weight)[] weighted = new (string, double)[items.Length];
         for (int i = 0; i < items.Length; i++)
-            total += Math.Max(0.0, weightOf(items[i]));
-        if (total <= 0) return items[0];
-
-        double target = Math.Clamp(unit, 0.0, 0.9999999) * total;
-        double acc = 0;
-        for (int i = 0; i < items.Length; i++)
-        {
-            acc += Math.Max(0.0, weightOf(items[i]));
-            if (target <= acc) return items[i];
-        }
-
-        return items[^1];
+            weighted[i] = (string.Create(CultureInfo.InvariantCulture, $"{i}:{keyOf(items[i])}"), Math.Max(0.0, weightOf(items[i])));
+        string winner = KeyedDraw.PickWeighted(seed, "recipe", part, weighted);
+        for (int i = 0; i < weighted.Length; i++)
+            if (string.Equals(weighted[i].Key, winner, StringComparison.Ordinal))
+                return items[i];
+        return items[0];
     }
 
     private static double Round3(double value) => Math.Round(value, 3, MidpointRounding.AwayFromZero);
 
     private static double Unit(ulong seed, string purpose) =>
-        TownPopulation.Unit(string.Create(CultureInfo.InvariantCulture, $"recipe|{seed:x16}|{purpose}"));
+        KeyedDraw.Unit(seed, "recipe", purpose, "val");
 
-    private static string PickString(string[] choices, double unit) =>
-        choices[Math.Clamp((int)(unit * choices.Length), 0, choices.Length - 1)];
+    private static string PickString(string[] choices, ulong seed, string purpose) =>
+        KeyedDraw.Pick(seed, "recipe", purpose, choices);
 }

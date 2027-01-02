@@ -4,6 +4,7 @@ using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Footwork;
 using RustyWorlds.Presentation;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -19,7 +20,8 @@ internal sealed class FittedResidents(
     PersonHeldProps? heldProps = null,
     Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
     Action<PersonId, Footfall>? onFootfall = null,
-    CivilianRagdollWorld? ragdolls = null) : IDisposable
+    CivilianRagdollWorld? ragdolls = null,
+    PeopleCatalog? peopleCatalog = null) : IDisposable
 {
     private sealed class Wearer(PersonId personId, ulong index)
     {
@@ -27,6 +29,7 @@ internal sealed class FittedResidents(
         internal ulong Index { get; } = index;
         internal ulong HeldPropObjectId { get; } = ProductIds.FittedHeldPropBase + index;
         internal FittedPlacement Model { get; } = new(ProductIds.FittedResidentBase + FittedFigure.Slots * index);
+        internal PersonLod Lod { get; set; } = PersonLod.Near;
         internal bool Seen { get; set; }
         internal float Yaw { get; set; }
     }
@@ -45,11 +48,59 @@ internal sealed class FittedResidents(
     private readonly HashSet<PersonId> onTrail = [];
 
     internal Dictionary<PersonId, FittedLook> Assigned { get; } = [];
+    internal PersonLodTuning LodTuning { get; set; } = WanderingResidents.DefaultLodTuning;
     internal int Count => visible.Count;
+    internal int NearCount => visible.Values.Count(w => w.Lod == PersonLod.Near);
+    internal int FarCount => visible.Values.Count(w => w.Lod == PersonLod.Far);
     internal int PlantedCount => visible.Values.Count(w => w.Model.Figure?.Footwork is { IsPlanted: true });
     internal int LayeredCount => visible.Values.Count(w => w.Model.Motion.ActiveLayer is not null);
     internal int LookAtCount => visible.Values.Count(w => w.Model.Motion.LookAtActive);
     internal int TotalFootfalls => visible.Values.Sum(w => w.Model.Figure?.Footwork?.TotalFootfalls ?? 0);
+
+    internal PersonLod? LodFor(PersonId id) =>
+        visible.TryGetValue(id, out Wearer? wearer) ? wearer.Lod : null;
+
+    internal PersonRenderStats ReadStats()
+    {
+        int active = visible.Count;
+        int near = 0;
+        int far = 0;
+        int parts = 0;
+        HashSet<string> distinctMeshes = new(StringComparer.Ordinal);
+        HashSet<string> distinctAppearances = new(StringComparer.Ordinal);
+
+        foreach (Wearer wearer in visible.Values)
+        {
+            if (wearer.Lod == PersonLod.Near) near++;
+            else far++;
+
+            if (wearer.Model.Figure is FittedFigure fig)
+            {
+                parts += fig.PartCount;
+                foreach (PieceSpec piece in fig.AssemblyPlan.Pieces)
+                {
+                    distinctMeshes.Add(piece.MeshPath);
+                    distinctAppearances.Add(piece.AppearanceKey);
+                }
+            }
+        }
+
+        return new PersonRenderStats(
+            ActiveWearers: active,
+            NearWearers: near,
+            FarWearers: far,
+            DrawnParts: parts,
+            DistinctMeshesLoaded: distinctMeshes.Count,
+            DistinctTexturesLoaded: wardrobe.DistinctPaintsLoaded,
+            DistinctMaterialsCreated: wardrobe.DistinctPaintsLoaded,
+            DistinctAppearancesCreated: distinctAppearances.Count,
+            LoadedAssetBytes: 0L,
+            FirstPublishedMs: 0d,
+            AllPublishedMs: 0d,
+            FirstPublishedStep: 0UL,
+            AllPublishedStep: 0UL,
+            PendingWearers: 0);
+    }
 
     private TownRoster? current;
     private bool disabled;
@@ -137,6 +188,7 @@ internal sealed class FittedResidents(
             if (roster != null && !disabled)
             {
                 FittedFrame[] loaded = frames.Value;
+                EnsurePlannerConfigured(loaded);
                 Dictionary<PersonId, FittedLook> townBase = FittedFrame.ForTown(loaded, roster.People, roster.Kind);
                 foreach (PersonRecord person in roster.People)
                 {
@@ -236,6 +288,7 @@ internal sealed class FittedResidents(
                 continue;
 
             trailFrames ??= frames.Value;
+            EnsurePlannerConfigured(trailFrames);
             if (FittedFrame.ForResident(trailFrames, person) is not FittedLook baseLook)
                 continue;
 
@@ -314,14 +367,41 @@ internal sealed class FittedResidents(
         CivilianMotionTestOverride? motionOverride = null)
     {
         if (!Assigned.TryGetValue(snap.Person.Id, out var look) || snap.State == TownPersonState.IndoorsOffStage) return false;
-        if (!visible.TryGetValue(snap.Person.Id, out var wearer))
+
+        Vector3 localPos = toLocal(snap.WorldPos);
+        bool hasExisting = visible.TryGetValue(snap.Person.Id, out var wearer);
+        PersonLod? chosenLod = PersonLod.Near;
+        if (playerLocalPos is Vector3 playerPos)
+        {
+            float distSq = Vector3.DistanceSquared(localPos, playerPos);
+            chosenLod = WanderingResidents.ChooseLod(hasExisting ? wearer!.Lod : null, distSq, LodTuning);
+            if (chosenLod is null)
+            {
+                // Downed or ragdolled residents remain visible at Far LOD instead of popping away, matching PeoplePresence.
+                if (snap.State is TownPersonState.Down or TownPersonState.Rising
+                    || motionOverride?.State == CivilianMotionState.Ragdoll)
+                {
+                    chosenLod = PersonLod.Far;
+                }
+                else
+                {
+                    // Culled beyond CullMetres: do not mark Seen (so End() retires any active wearer) and return true
+                    // so PeoplePresence does not spawn a fallback parahuman body for a culled fitted resident (#13442).
+                    return true;
+                }
+            }
+        }
+
+        if (!hasExisting)
         {
             if (!slots.TryRent(out ulong index)) return false;
             wearer = new Wearer(snap.Person.Id, index);
             visible.Add(snap.Person.Id, wearer);
         }
 
-        wearer.Seen = true;
+        PersonLod targetLod = chosenLod!.Value;
+        wearer!.Seen = true;
+        wearer.Lod = targetLod;
         wearer.Yaw = snap.YawRadians;
         var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, snap.YawRadians);
         Action<Footfall>? footfallCallback = onFootfall is not null
@@ -330,7 +410,7 @@ internal sealed class FittedResidents(
         wearer.Model.Set(
             wardrobe,
             look,
-            new(toLocal(snap.WorldPos), rotation, new Vector3(look.Body.Scale)),
+            new(localPos, rotation, new Vector3(look.Body.Scale)),
             portrait: false,
             moving: snap.State == TownPersonState.Walking,
             fallPhase: snap.State is TownPersonState.Down or TownPersonState.Rising ? snap.Fallen : null,
@@ -342,7 +422,8 @@ internal sealed class FittedResidents(
             surfaceAt: surfaceAt,
             onFootfall: footfallCallback,
             motionOverride: motionOverride,
-            ragdollWorld: ragdolls);
+            ragdollWorld: ragdolls,
+            lod: targetLod);
         return true;
     }
 
@@ -446,8 +527,17 @@ internal sealed class FittedResidents(
         string.Join('\n', Assigned.Select(p =>
             $"person={p.Key.ShortHex} frame={p.Value.Frame} recipe={p.Value.Key} " +
             (visible.TryGetValue(p.Key, out var w) && w.Model.Look == p.Value
-                ? FormattableString.Invariant($"visible=True yaw={w.Yaw:F2} clip={w.Model.Motion.DescribeClip()}") : "visible=False") +
+                ? FormattableString.Invariant($"visible=True lod={w.Lod} yaw={w.Yaw:F2} clip={w.Model.Motion.DescribeClip()}") : "visible=False") +
             $" eyes={p.Value.EyeColour} body={p.Value.Body.Key} heightCm={p.Value.Body.HeightCm}"));
+
+    private void EnsurePlannerConfigured(FittedFrame[] loaded)
+    {
+        if (peopleCatalog is null || wardrobe.PlanCatalog is not null || loaded.Length == 0)
+            return;
+        wardrobe.ConfigurePlanner(
+            WanderingResidents.BuildCatalog(loaded, peopleCatalog),
+            WanderingResidents.BuildAssetLayout(loaded, peopleCatalog));
+    }
 
     public void Dispose()
     {

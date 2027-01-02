@@ -4,6 +4,7 @@ using System.Text.Json;
 using CraftSurvive.Game.Modules.Towns;
 using CraftSurvive.Game.Modules.WorldGen;
 using Rusty.Engine;
+using RustyWorlds.Residents;
 
 namespace CraftSurvive.Game.Modules.People;
 
@@ -235,6 +236,17 @@ internal sealed class PeopleCatalog
     internal IReadOnlyList<WorldNotableSpec> Notables { get; }
     internal ParahumanArchetypeCatalog? Archetypes { get; }
     internal PeopleAnimationsConfig Animations { get; }
+
+    /// <summary>Builds a <see cref="WardrobeCatalog"/> combining these people rules with staged <see cref="FittedFrame"/>s (#13442).</summary>
+    internal WardrobeCatalog BuildWardrobeCatalog(FittedFrame[] frames) =>
+        WanderingResidents.BuildCatalog(frames, this);
+
+    /// <summary>Validates fitted wardrobe assets, custom hooks, and optional settlement places via <see cref="WardrobeValidator"/> (#13442).</summary>
+    internal ValidationReport ValidateWardrobe(
+        FittedFrame[] frames,
+        Func<string, bool> assetExists,
+        IReadOnlyList<PlacePeopleSpec>? places = null) =>
+        WanderingResidents.ValidateAll(frames, this, places ?? [], assetExists);
 
     /// <summary>Reads and cross-validates all people config files plus staged parahuman archetypes &amp; animations from staged product content.</summary>
     internal static PeopleCatalog Read(ProductContent content, TownCulture? culture = null) =>

@@ -17,7 +17,9 @@ using Rusty.Engine.Testing;
 using RustyWorlds.Days;
 using RustyWorlds.Noticing;
 using RustyWorlds.Questing;
+using RustyWorlds.Residents;
 using RustyWorlds.Trading;
+using WorldsBuilding = RustyWorlds.Towns.Building;
 
 const double Step = 1d / 60;
 const float Tolerance = .001f;
@@ -3011,6 +3013,115 @@ Check.Section("Living-world OpeningHours, DayOverrides, and shop closed vs open 
     {
         try { Directory.Delete(tempDir, recursive: true); } catch { }
     }
+});
+
+Check.Section("TownWorkplaces + WorkplaceMatcher bind residents onto real Wandering settlement Buildings (#13442)", () =>
+{
+    // Build a minimal valid WardrobeCatalog covering Wandering's core town trades to test TownWorkplaces.BuildBuildings + WorkplaceMatcher directly in the Towns lane.
+    Dictionary<string, FrameSpec> frames = new(StringComparer.Ordinal)
+    {
+        ["m"] = new(1.74f, [new("average", "Average")], 161, 189, AllowsBeard: true),
+    };
+    Dictionary<string, FaceSpec> faces = new(StringComparer.Ordinal)
+    {
+        ["m_face"] = new("m", "#d8b094", ["short"], ["brown"]),
+    };
+    Dictionary<string, CutSpec> cuts = new(StringComparer.Ordinal)
+    {
+        ["coat"] = new("m", "Coat", "m_face"),
+    };
+    Dictionary<string, DressSetSpec> sets = new(StringComparer.Ordinal)
+    {
+        ["english"] = new("english", "English", "english", new Dictionary<string, RoleRecipe>(StringComparer.Ordinal)
+        {
+            ["worker"] = new("Worker", ["coat"], ["none"], ["slate"]),
+        }),
+    };
+    Dictionary<string, string[]> singleSlot = new(StringComparer.Ordinal) { ["m"] = ["worker"] };
+    TradeRecipe MakeTrade(string key) => new(
+        Key: key,
+        Label: key,
+        Guard: false,
+        RoleSlotsByFrame: singleSlot,
+        WorkplaceGood: TownWorkplaces.GoodKeyForRole(key),
+        PreferredBuildingKinds: TownWorkplaces.PreferredBuildingKindsForRole(key),
+        NeedsWorkplace: TownWorkplaces.GoodKeyForRole(key) is not null);
+
+    Dictionary<string, TradeRecipe> trades = new(StringComparer.Ordinal)
+    {
+        ["innkeeper"] = MakeTrade("innkeeper"),
+        ["provisioner"] = MakeTrade("provisioner"),
+        ["butcher"] = MakeTrade("butcher"),
+        ["dry-goods-keeper"] = MakeTrade("dry-goods-keeper"),
+        ["millwright"] = MakeTrade("millwright"),
+        ["dockhand"] = MakeTrade("dockhand"),
+        ["trader"] = MakeTrade("trader"),
+        ["reckoner"] = MakeTrade("reckoner"),
+        ["townsfolk"] = MakeTrade("townsfolk"),
+    };
+    NamePoolSpec names = new(["Hollis", "Bram", "Caleb", "Gideon", "Hugh", "Silas"], ["Mara", "Clara", "Ruth"], ["Alder", "Barrow", "Caldwell", "Dunn", "Fletcher", "Garrett"]);
+    WardrobeCatalog catalog = new(
+        Frames: frames,
+        Faces: faces,
+        Cuts: cuts,
+        Hats: new Dictionary<string, HatSpec>(StringComparer.Ordinal),
+        Inks: new Dictionary<string, string>(StringComparer.Ordinal) { ["brown"] = "#5a3d2b" },
+        Colours: new Dictionary<string, string[]>(StringComparer.Ordinal) { ["slate"] = ["#3a4652", "#5a6775", "#1f262e"] },
+        Eyes: ["hazel"],
+        BodyWeights: new Dictionary<string, int>(StringComparer.Ordinal) { ["average"] = 10 },
+        Grooming: new Dictionary<string, int>(StringComparer.Ordinal) { ["none"] = 10 },
+        Sets: sets,
+        Trades: trades,
+        Names: new Dictionary<string, NamePoolSpec>(StringComparer.Ordinal) { ["default"] = names, ["english"] = names });
+
+    // 1. Port Lee: inn, provisioner, butcher, dry-goods, reckoning-house, and quay all bind with zero unplaced workers.
+    TownSite portSite = TownSite.For(Seated("Port Lee", SettlementKind.Port, -183_800, 133_400, 0), towns, Flat)!;
+    IReadOnlyList<WorldsBuilding> portBuildings = TownWorkplaces.BuildBuildings(portSite.Plan, towns);
+    Check.That(portBuildings.Count >= 6, $"Port Lee produces workplace Buildings (got {portBuildings.Count})");
+
+    PlacePeopleSpec portSpec = new("port-lee", 19UL, "english", Named:
+    [
+        new PlaceResidentSpec("p-inn", "innkeeper", HomeKind: "service.inn"),
+        new PlaceResidentSpec("p-prov", "provisioner", HomeKind: "shop.provisioner"),
+        new PlaceResidentSpec("p-butcher", "butcher", HomeKind: "shop.butcher"),
+        new PlaceResidentSpec("p-goods", "dry-goods-keeper", HomeKind: "shop.goods"),
+        new PlaceResidentSpec("p-dock", "dockhand"),
+        new PlaceResidentSpec("p-reck", "reckoner", HomeKind: "office.reckoning-house"),
+        new PlaceResidentSpec("p-folk", "townsfolk"),
+    ]);
+    IReadOnlyList<DrawnPerson> portCrew = PlacePeopleGenerator.Generate(catalog, portSpec);
+    WorkplaceReport portReport = TownWorkplaces.Match(portCrew, catalog, portBuildings);
+    Check.That(portReport.AllPlaced && portReport.Assigned.Count == 6 && portReport.Unplaced.Count == 0,
+        $"Port Lee places all 6 specialists cleanly (assigned={portReport.Assigned.Count}, unplaced={string.Join("; ", portReport.Unplaced.Select(u => u.Reason))})");
+    Check.Equal("service.inn", portReport.Assigned.Single(a => a.PersonId == "p-inn").BuildingKind, "innkeeper bound to service.inn");
+    Check.Equal("block.quay", portReport.Assigned.Single(a => a.PersonId == "p-dock").BuildingKind, "dockhand bound to block.quay");
+    Check.Equal("office.reckoning-house", portReport.Assigned.Single(a => a.PersonId == "p-reck").BuildingKind, "reckoner bound to office.reckoning-house");
+
+    // 2. River town with wheel water binds millwright to mill; inland trading post binds trader and explicitly reports missing millwright as Unplaced.
+    Settlement riverTown = Seated("Alder Reach", SettlementKind.Town, -109_078, 138_607, 1) with { Farmed = true };
+    TownSite riverSite = TownSite.For(riverTown, towns, Flat)!;
+    IReadOnlyList<WorldsBuilding> riverBuildings = TownWorkplaces.BuildBuildings(riverSite.Plan, towns);
+    IReadOnlyList<DrawnPerson> millCrew = PlacePeopleGenerator.Generate(catalog, new PlacePeopleSpec("alder-reach", 19UL, "english",
+        Named: [new PlaceResidentSpec("r-mill", "millwright")]));
+    WorkplaceReport riverReport = TownWorkplaces.Match(millCrew, catalog, riverBuildings);
+    Check.That(riverReport.AllPlaced && riverReport.Assigned.Single().BuildingKind == "mill",
+        "river town with mill places millwright cleanly");
+
+    Settlement tradingPost = new("Cairn Post", SettlementKind.TradingPost, 45_000, -15_000, 0, SettlementReason.Mouth, 1)
+    {
+        Walked = true,
+        Ground = TownGround.Stood(SettlementKind.TradingPost, "trading-post:Cairn Post", 45_000, -15_000, 1, 0, PadHeight) with { Inland = true, WheelWater = 0 },
+    };
+    TownSite postSite = TownSite.For(tradingPost, towns, Flat)!;
+    IReadOnlyList<WorldsBuilding> postBuildings = TownWorkplaces.BuildBuildings(postSite.Plan, towns);
+    IReadOnlyList<DrawnPerson> postCrew = PlacePeopleGenerator.Generate(catalog, new PlacePeopleSpec("cairn-post", 19UL, "english",
+        Named: [new PlaceResidentSpec("t-trader", "trader", HomeKind: "shop.trading-house"), new PlaceResidentSpec("t-mill", "millwright")]));
+    WorkplaceReport postReport = TownWorkplaces.Match(postCrew, catalog, postBuildings);
+    Check.That(!postReport.AllPlaced
+        && postReport.Assigned.Single().PersonId == "t-trader"
+        && postReport.Assigned.Single().BuildingKind == "shop.trading-house"
+        && postReport.Unplaced.Single().PersonId == "t-mill",
+        "inland trading post places trader in shop.trading-house and explicitly reports unplaced millwright");
 });
 
 return Check.Finish("towns");

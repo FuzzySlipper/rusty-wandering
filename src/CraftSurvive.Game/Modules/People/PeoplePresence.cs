@@ -281,7 +281,8 @@ internal sealed class PeoplePresence : IDisposable
         int slotLimit = ProductIds.PeopleAppearanceLimit,
         Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
         Action<PersonId, Footfall>? onFootfall = null,
-        Func<SpatialSession?>? session = null)
+        Func<SpatialSession?>? session = null,
+        PeopleCatalog? peopleCatalog = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
@@ -290,7 +291,7 @@ internal sealed class PeoplePresence : IDisposable
         heldProps = new PersonHeldProps(this.engine);
         Ragdolls = new CivilianRagdollWorld(this.engine, session);
         Wardrobe = new FittedWardrobe(this.engine);
-        Fittings = new FittedResidents(Wardrobe, toLocal, this.engine, heldProps, surfaceAt, onFootfall, Ragdolls);
+        Fittings = new FittedResidents(Wardrobe, toLocal, this.engine, heldProps, surfaceAt, onFootfall, Ragdolls, peopleCatalog);
         this.archetypes = archetypes;
         this.animations = animations ?? PeopleAnimationsConfig.Default;
         this.deferredBodies = deferredBodies;
