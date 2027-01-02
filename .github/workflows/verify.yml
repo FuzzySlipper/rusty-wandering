@@ -52,6 +52,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_FULL: ${{ inputs.full }}
           PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_FORCED: ${{ github.event.forced }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
@@ -101,12 +102,18 @@ jobs:
               diff_spec="${base}..HEAD"
             fi
 
-            if [ -z "$base" ] || [ "$base" = "$ZERO_SHA" ]; then
+            if [ "$EVENT_NAME" = "push" ] && [ "${PUSH_FORCED:-false}" = "true" ]; then
+              mode="full"
+              reason="force push (github.event.forced=true)"
+            elif [ -z "$base" ] || [ "$base" = "$ZERO_SHA" ]; then
               mode="full"
               reason="base commit is missing or all-zeros (${base:-empty})"
             elif ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
               mode="full"
               reason="base commit ${base} is unreachable in local history"
+            elif [ "$EVENT_NAME" = "push" ] && ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
+              mode="full"
+              reason="base commit ${base} is not an ancestor of HEAD (force push / rewritten history)"
             else
               matched=()
               changed_count=0
@@ -116,7 +123,7 @@ jobs:
                 if matches_full_path "$path"; then
                   matched+=("$path")
                 fi
-              done < <(git -c core.quotepath=false diff --name-only "$diff_spec")
+              done < <(git -c core.quotepath=false diff --no-renames --name-only "$diff_spec")
 
               if [ "${#matched[@]}" -gt 0 ]; then
                 mode="full"
