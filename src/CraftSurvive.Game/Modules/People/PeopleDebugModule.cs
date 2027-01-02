@@ -15,7 +15,7 @@ public sealed class PeopleDebugModule(
     Func<string>? days = null,
     Func<string, string, string>? anim = null) : IDebugCommandModule
 {
-    [DebugCommand("craft.people.anim", Description = "Test civilian MotionBank animation states, upper-body layers, RigTwist, PlantedLegs, and Footsteps (#13421): craft.people.anim status | clear [who] | <walking|carrying|working|sheltering|conversing|greeting|idle|clip-or-layer> [who|all].")]
+    [DebugCommand("craft.people.anim", Description = "Test civilian MotionBank, MotionSequence, HeldProp, CombatTiming, and HumanoidRagdoll states (#13421, #13441): craft.people.anim status | clear [who] | <walking|carrying|working|sheltering|conversing|greeting|idle|flinch|stagger|fall|combat|ragdoll|ragdoll-active|clip-or-layer> [who|all].")]
     public string Anim(string action = "status", string target = "all") =>
         anim is not null ? anim(action, target) : "Civilian animation test unavailable.";
 

@@ -328,7 +328,7 @@ internal sealed record FittedFrame(string Id, PersonGender Gender, string[] Bloc
     };
 }
 
-/// <summary>Cached per-frame <see cref="PlantedLegs"/>, <see cref="HipsInClip"/>, twists, shoulder anchors, and safe upper-body masks shared across residents (#13421).</summary>
+/// <summary>Cached per-frame <see cref="PlantedLegs"/>, <see cref="HipsInClip"/>, <see cref="ClipStep"/> chains, <see cref="HumanoidRagdollRig"/>, twists, shoulder anchors, and safe upper-body masks shared across residents (#13421, #13441).</summary>
 internal sealed class FittedFrameMotionProfile
 {
     internal FittedFrameMotionProfile(
@@ -343,7 +343,12 @@ internal sealed class FittedFrameMotionProfile
         AnimationJointWeight[] leftArmWeights,
         AnimationJointWeight[] rightArmWeights,
         Vector3? leftShoulderModel,
-        Vector3? rightShoulderModel)
+        Vector3? rightShoulderModel,
+        ClipStep[] standChain,
+        ClipStep[] flinchChain,
+        ClipStep[] staggerFallChain,
+        ClipStep[] fallHoldChain,
+        HumanoidRagdollRig? baseRagdollRig)
     {
         Joints = joints;
         Legs = legs;
@@ -357,6 +362,11 @@ internal sealed class FittedFrameMotionProfile
         RightArmWeights = rightArmWeights;
         LeftShoulderModel = leftShoulderModel;
         RightShoulderModel = rightShoulderModel;
+        StandChain = standChain;
+        FlinchChain = flinchChain;
+        StaggerFallChain = staggerFallChain;
+        FallHoldChain = fallHoldChain;
+        BaseRagdollRig = baseRagdollRig;
     }
 
     internal AnimationJointInfo[] Joints { get; }
@@ -371,6 +381,11 @@ internal sealed class FittedFrameMotionProfile
     internal AnimationJointWeight[] RightArmWeights { get; }
     internal Vector3? LeftShoulderModel { get; }
     internal Vector3? RightShoulderModel { get; }
+    internal ClipStep[] StandChain { get; }
+    internal ClipStep[] FlinchChain { get; }
+    internal ClipStep[] StaggerFallChain { get; }
+    internal ClipStep[] FallHoldChain { get; }
+    internal HumanoidRagdollRig? BaseRagdollRig { get; }
 
     internal bool MatchesJointLayout(ReadOnlySpan<AnimationJointInfo> other)
     {
@@ -401,6 +416,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
 
     private readonly Dictionary<string, (RenderResource Texture, Material Material)> paints = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FittedFrameMotionProfile> frameProfiles = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string FrameId, int ScaleMilli), HumanoidRagdollRig?> ragdollRigs = [];
     private MotionBank? bank;
     private bool disposed;
 
@@ -448,6 +464,14 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         AnimationJointWeight[] rightArm = BuildSingleArmWeights(level.Joints.Span, "clavicle_r");
         AnimationJointWeight[] armsOnly = BuildArmsOnlyWeights(level.Joints.Span);
         (Vector3? leftShoulder, Vector3? rightShoulder) = SampleRestShoulders(level);
+
+        ClipStep standStep = BuildClipStep(level, "stand", "Standing-Idle", fallbackDuration: 2.0f, rate: 1f, crossfadeSeconds: 0.20f, loop: true, holdEnd: false);
+        ClipStep flinchStep = BuildClipStep(level, "flinch", "flinch", fallbackDuration: TownPeopleSim.FlinchSeconds, rate: 1f, crossfadeSeconds: 0.05f, loop: false, holdEnd: false);
+        ClipStep staggerStep = BuildClipStep(level, "flinch", "flinch", fallbackDuration: TownPeopleSim.FlinchSeconds, rate: 1.15f, crossfadeSeconds: 0.05f, loop: false, holdEnd: false);
+        ClipStep fallStep = BuildClipStep(level, "fall", PeoplePresence.ClipFall, fallbackDuration: TownPeopleSim.FallSeconds, rate: 1f, crossfadeSeconds: 0.08f, loop: false, holdEnd: true);
+
+        HumanoidRagdollRig.TryResolve(level.Parts[0].Joints.Span, out HumanoidRagdollRig? baseRagdollRig, scale: 1f);
+
         FittedFrameMotionProfile profile = new(
             level.Joints.ToArray(),
             legs,
@@ -460,11 +484,50 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
             leftArm,
             rightArm,
             leftShoulder,
-            rightShoulder);
+            rightShoulder,
+            standChain: [standStep],
+            flinchChain: [flinchStep],
+            staggerFallChain: [staggerStep, fallStep],
+            fallHoldChain: [fallStep],
+            baseRagdollRig: baseRagdollRig);
 
         if (!frameProfiles.ContainsKey(loaded.FrameId))
             frameProfiles[loaded.FrameId] = profile;
         return profile;
+    }
+
+    internal HumanoidRagdollRig? GetOrResolveRagdollRig(FittedFigure figure)
+    {
+        float scale = figure.Look.Body.Scale > 0.1f ? figure.Look.Body.Scale : 1f;
+        int scaleMilli = (int)MathF.Round(scale * 1000f);
+        (string FrameId, int ScaleMilli) key = (figure.LoadedBody.FrameId, scaleMilli);
+        if (ragdollRigs.TryGetValue(key, out HumanoidRagdollRig? cached))
+            return cached;
+
+        HumanoidRagdollRig.TryResolve(figure.Level.Parts[0].Joints.Span, out HumanoidRagdollRig? resolved, scale: scale);
+        ragdollRigs[key] = resolved;
+        return resolved;
+    }
+
+    private static ClipStep BuildClipStep(
+        MotionBankBodyLevel level,
+        string activityId,
+        string fallbackClipName,
+        float fallbackDuration,
+        float rate,
+        float crossfadeSeconds,
+        bool loop,
+        bool holdEnd)
+    {
+        if (level.TryGetActivityClip(activityId, out MotionBankLoadedClip clip)
+            || level.TryGetClip(fallbackClipName, out clip))
+        {
+            if (clip.DurationSeconds > 0.05f)
+                return ClipStep.FromClip(in clip, rate: rate, crossfadeSeconds: crossfadeSeconds, loop: loop, holdEnd: holdEnd);
+            return new ClipStep(clip.Name, fallbackDuration, Rate: rate, CrossfadeSeconds: crossfadeSeconds, Loop: loop, HoldEnd: holdEnd);
+        }
+
+        return new ClipStep(fallbackClipName, fallbackDuration, Rate: rate, CrossfadeSeconds: crossfadeSeconds, Loop: loop, HoldEnd: holdEnd);
     }
 
     private Material? Paint(string? path, float roughness)
@@ -483,7 +546,8 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         bool portrait,
         ulong firstId,
         PersonRecord? person = null,
-        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null)
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
+        CivilianRagdollWorld? ragdollWorld = null)
     {
         MotionBank activeBank = EnsureMotionBank();
         string headPath = portrait ? look.Face.Portrait : look.Face.Town;
@@ -532,7 +596,8 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
             Paint(look.FacePaint(portrait), FaceRoughness),
             firstId,
             person,
-            surfaceAt);
+            surfaceAt,
+            ragdollWorld);
     }
 
     public void Dispose()
@@ -540,6 +605,7 @@ internal sealed class FittedWardrobe(IEngineContext engine) : IDisposable
         if (disposed) return;
         disposed = true;
         frameProfiles.Clear();
+        ragdollRigs.Clear();
         bank?.Dispose();
         bank = null;
         foreach (var (texture, material) in paints.Values)
@@ -666,6 +732,13 @@ internal sealed class FittedFigure : IDisposable
     private const float LookAtEyeHeightMetres = 1.58f;
     private const float LookAtSmoothRate = 5.5f;
     private const float LookAtActiveEpsilon = 0.01f;
+    private const float PropStanceBlendSeconds = 0.14f;
+    private const float DroppedPropClearanceMetres = 0.03f;
+    private const float DefaultRagdollHorizontalImpulse = 115f;
+    private const float DefaultRagdollLiftImpulse = 18f;
+    private const float ActiveDriveStiffness = 22f;
+    private const float ActiveDriveDamping = 4.5f;
+    private const float ActiveDriveMaxTorque = 18f;
     private const uint Outer = 1, Shirt = 2, Legs = 3, Skin = 4;
     private const uint Face = 0, Eyes = 1;
 
@@ -674,6 +747,7 @@ internal sealed class FittedFigure : IDisposable
     private readonly MotionBankLoadedBody loadedBody;
     private readonly MotionBankBodyLevel level;
     private readonly FittedFrameMotionProfile? motionProfile;
+    private readonly CivilianRagdollWorld? ragdollWorld;
     private readonly ulong id;
     private readonly bool portrait;
     private readonly Appearance[] pieces;
@@ -686,10 +760,32 @@ internal sealed class FittedFigure : IDisposable
     private readonly JointOverride[] overrideScratch = new JointOverride[PlantedLegs.Turns + 2];
     private readonly AnimationClipLayer[] layerScratch = new AnimationClipLayer[4];
     private readonly Footfall[] footfallScratch = new Footfall[4];
+    private readonly MotionSequence motionSequence = new();
+    private readonly HeldProp? heldPropController;
     private readonly CivilianFootworkState? footwork;
     private readonly JointTwist[] resolvedTwists;
+    private readonly int[][] slavePartToPrimaryJoint;
+    private readonly JointOverride[] ragdollSyncScratch;
+    private readonly DynamicsRagdollLinkDrive[] activeDriveScratch;
 
     private AnimationInstance[]? instances;
+    private HumanoidRagdoll? activeRagdoll;
+    private CivilianRagdollWorld? activeRagdollWorld;
+    private bool ragdollActiveDrive;
+    private float ragdollBlend = 1f;
+    private MotionFrame lastMotionFrame = MotionFrame.None;
+    private HeldPropStance activePropStance = HeldPropStance.Carry;
+    private StrikeSample activeStrikeSample = new(StrikePhase.Ready, 0f, 0f);
+    private float combatElapsed;
+    private uint combatSwingCount;
+    private float prevFlinch;
+    private TownPersonState prevPersonState = TownPersonState.Anchored;
+    private CivilianMotionState? prevOverrideState;
+    private bool pendingHitFlinch;
+    private bool pendingHitDown;
+    private Vector3 lastHitDirection = -Vector3.UnitZ;
+    private float lastModelYaw;
+    private float lastGroundY;
     private string? activeClip;
     private string? activeLayer;
     private float activeSpeed = 1f;
@@ -717,6 +813,13 @@ internal sealed class FittedFigure : IDisposable
     internal FittedFrameMotionProfile? MotionProfile => motionProfile;
     internal CivilianFootworkState? Footwork => footwork;
     internal PersonHeldPropBinding? HeldProp { get; }
+    internal HeldProp? HeldPropController => heldPropController;
+    internal HeldPropStance ActivePropStance => activePropStance;
+    internal MotionSequence Sequence => motionSequence;
+    internal MotionFrame LastMotionFrame => lastMotionFrame;
+    internal HumanoidRagdoll? ActiveRagdoll => activeRagdoll;
+    internal StrikeSample ActiveStrikeSample => activeStrikeSample;
+    internal uint CombatSwingCount => combatSwingCount;
     internal IReadOnlyList<JointTwist> Twists => resolvedTwists;
     internal ulong PrimaryObjectId => id;
     internal Appearance PrimaryAppearance => pieces[0];
@@ -735,10 +838,15 @@ internal sealed class FittedFigure : IDisposable
         ActiveLayer: activeLayer,
         LookAtActive: lookAtApplied,
         MotionBankBacked: true,
-        PlantedFeet: footwork?.IsPlanted ?? false,
+        PlantedFeet: activeRagdoll is null && (footwork?.IsPlanted ?? false),
         TwistCount: resolvedTwists.Length,
         FootfallCount: footwork?.TotalFootfalls ?? 0,
-        LastSurface: footwork?.LastFootfall?.Surface.Name);
+        LastSurface: footwork?.LastFootfall?.Surface.Name,
+        SequenceInterrupted: motionSequence.IsInterrupted,
+        RagdollActive: activeRagdoll is not null,
+        RagdollResting: activeRagdoll?.IsResting ?? false,
+        PropDropped: heldPropController?.IsDropped ?? false,
+        PropStance: heldPropController is { IsHeld: true } ? activePropStance.ToString().ToLowerInvariant() : null);
 
     internal FittedFigure(
         IEngineContext engine,
@@ -752,13 +860,15 @@ internal sealed class FittedFigure : IDisposable
         Material? facePaint,
         ulong firstId,
         PersonRecord? person = null,
-        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null)
+        Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
+        CivilianRagdollWorld? ragdollWorld = null)
     {
         this.engine = engine;
         this.wardrobe = wardrobe;
         this.loadedBody = loadedBody;
         level = loadedBody.Near;
         this.motionProfile = motionProfile;
+        this.ragdollWorld = ragdollWorld;
         Look = look;
         this.portrait = portrait;
         id = firstId;
@@ -832,13 +942,161 @@ internal sealed class FittedFigure : IDisposable
         }
 
         if (!portrait && person is not null)
+        {
             HeldProp = PersonHeldProps.AssignForRig(person, level.Rig);
+            if (HeldProp is PersonHeldPropBinding binding)
+                heldPropController = new HeldProp(binding.CarryGrip);
+        }
+
+        if (motionProfile is { StandChain.Length: > 0 })
+            motionSequence.Start(motionProfile.StandChain, loopChain: true);
+
+        // Precompute part-to-primary joint maps once so multi-part ragdoll sync allocates 0 bytes/frame.
+        slavePartToPrimaryJoint = new int[partCount][];
+        int maxSlaveJoints = 0;
+        MotionBankBodyPartLevel primaryPart = level.Parts[0];
+        slavePartToPrimaryJoint[0] = [];
+        for (int p = 1; p < partCount; p++)
+        {
+            ReadOnlySpan<AnimationJointInfo> partJoints = level.Parts[p].Joints.Span;
+            int[] map = new int[partJoints.Length];
+            for (int j = 0; j < partJoints.Length; j++)
+                map[j] = primaryPart.TryJoint(partJoints[j].Id, out uint primIdx) ? (int)primIdx : -1;
+            slavePartToPrimaryJoint[p] = map;
+            if (partJoints.Length > maxSlaveJoints) maxSlaveJoints = partJoints.Length;
+        }
+        ragdollSyncScratch = maxSlaveJoints > 0 ? new JointOverride[maxSlaveJoints] : [];
+
+        int linkCount = motionProfile?.BaseRagdollRig?.LinkCount ?? 10;
+        activeDriveScratch = new DynamicsRagdollLinkDrive[linkCount];
+        Array.Fill(activeDriveScratch, new DynamicsRagdollLinkDrive(ActiveDriveStiffness, ActiveDriveDamping, ActiveDriveMaxTorque));
     }
 
     internal void MoveOrigin(Vector3 delta)
     {
         footwork?.MoveOrigin(delta);
         groundedPlacement = groundedPlacement with { Translation = groundedPlacement.Translation + delta };
+        lastGroundY += delta.Y;
+    }
+
+    /// <summary>Notifies this fitted figure of a real connecting blow from <c>TownBlows</c> so <see cref="MotionSequence"/> immediately interrupts with <c>Flinch</c> or <c>Stagger -&gt; Fall</c> (#13441).</summary>
+    internal void NotifyHit(Vector3 impactDirection, bool wentDown)
+    {
+        if (disposed) return;
+        Vector3 horiz = impactDirection with { Y = 0f };
+        if (horiz.LengthSquared() > 1e-6f)
+            lastHitDirection = Vector3.Normalize(horiz);
+
+        if (wentDown)
+        {
+            pendingHitDown = true;
+            pendingHitFlinch = false;
+            if (motionProfile is { StaggerFallChain.Length: > 0 })
+                motionSequence.Interrupt(motionProfile.StaggerFallChain, resumeBase: false);
+        }
+        else
+        {
+            pendingHitFlinch = true;
+            if (motionProfile is { FlinchChain.Length: > 0 } && !motionSequence.Current.HoldEnd)
+                motionSequence.Interrupt(motionProfile.FlinchChain, resumeBase: true);
+        }
+    }
+
+    /// <summary>
+    /// Spawns a live 11-bone <c>ue5-core-82</c> <see cref="HumanoidRagdoll"/> on this fitted figure's primary
+    /// <see cref="AnimationInstance"/> (with zero-allocation slave-part sync and grounded held-prop drop) (#13441).
+    /// Requires at least one published snapshot so the Engine holds an evaluated pose.
+    /// </summary>
+    internal bool TrySpawnRagdoll(
+        CivilianRagdollWorld world,
+        Vector3 impulse,
+        RagdollRegion region = RagdollRegion.Chest,
+        bool activeDrive = false,
+        float blend = 1f,
+        HumanoidRagdollTuning? tuning = null)
+    {
+        if (disposed || portrait || instances is null || instances.Length == 0)
+            return false;
+        if (activeRagdoll is not null)
+            return true;
+
+        ReadOnlySpan<JointPose> liveJoints = engine.Animation.ReadJointPose(instances[0]).Joints.Span;
+        if (liveJoints.Length == 0)
+            return false;
+
+        HumanoidRagdollRig? rig = wardrobe.GetOrResolveRagdollRig(this);
+        if (rig is null)
+            return false;
+
+        DropHeldProp(liveJoints, lastGroundY);
+
+        HumanoidRagdoll ragdoll = world.Spawn(instances[0], rig, tuning);
+        Vector3 horizontalDir = impulse with { Y = 0f };
+        Vector3 torque = horizontalDir.LengthSquared() > 1e-6f
+            ? Vector3.Cross(Vector3.UnitY, Vector3.Normalize(horizontalDir)) * 9f + Vector3.UnitY * 6f
+            : new Vector3(0f, 6f, -8f);
+        ragdoll.ApplyHitImpulse(engine.Dynamics, region, impulse, torque);
+
+        if (activeDrive)
+            ragdoll.SetDrive(engine.Dynamics, activeDriveScratch, DynamicsRagdollRoot.Simulated);
+        float clampedBlend = Math.Clamp(blend, 0f, 1f);
+        if (MathF.Abs(clampedBlend - ragdoll.Blend) > 1e-4f)
+            ragdoll.SetBlend(engine.Dynamics, clampedBlend);
+
+        activeRagdoll = ragdoll;
+        activeRagdollWorld = world;
+        ragdollActiveDrive = activeDrive;
+        ragdollBlend = clampedBlend;
+        motionSequence.ClearInterrupt();
+        return true;
+    }
+
+    /// <summary>Releases any active <see cref="HumanoidRagdoll"/> and restores clip-driven animation cleanly (#13441).</summary>
+    internal void ReleaseRagdoll()
+    {
+        if (activeRagdoll is null) return;
+        if (activeRagdollWorld is not null)
+            activeRagdollWorld.Release(activeRagdoll);
+        else
+            activeRagdoll.Dispose();
+        activeRagdoll = null;
+        activeRagdollWorld = null;
+        ragdollActiveDrive = false;
+        ragdollBlend = 1f;
+    }
+
+    /// <summary>Drops any currently held prop cleanly onto <paramref name="groundY"/> from the live hand joint pose (#13441).</summary>
+    internal void DropHeldProp(ReadOnlySpan<JointPose> primaryJoints, float groundY)
+    {
+        if (heldPropController is null || heldPropController.IsDropped || HeldProp is not PersonHeldPropBinding binding)
+            return;
+
+        if (!primaryJoints.IsEmpty && level.Parts[0].TryJoint(binding.JointName, out uint handJoint) && handJoint < (uint)primaryJoints.Length)
+        {
+            heldPropController.DropFromJointPose(
+                primaryJoints[(int)handJoint].World,
+                groundY,
+                rollRadians: MathF.PI * 0.5f,
+                groundClearance: DroppedPropClearanceMetres);
+        }
+        else
+        {
+            heldPropController.Drop(
+                groundedPlacement.Translation,
+                lastModelYaw,
+                groundY,
+                rollRadians: MathF.PI * 0.5f,
+                groundClearance: DroppedPropClearanceMetres);
+        }
+    }
+
+    /// <summary>Re-attaches a dropped prop back onto the bearer's hand joint in Carry stance (#13441).</summary>
+    internal void PickupHeldProp()
+    {
+        if (heldPropController is not { IsDropped: true } || HeldProp is not PersonHeldPropBinding binding)
+            return;
+        activePropStance = HeldPropStance.Carry;
+        heldPropController.Pickup(binding.CarryGrip);
     }
 
     /// <summary>
@@ -853,6 +1111,12 @@ internal sealed class FittedFigure : IDisposable
         float strideSpeed,
         Action<Footfall>? onFootfall = null)
     {
+        lastModelYaw = modelYawRadians;
+        lastGroundY = rawPlacement.Translation.Y;
+
+        if (activeRagdoll is not null)
+            return;
+
         if (portrait || fallen || footwork is null || motionProfile is null)
         {
             if (fallen) wasFallen = true;
@@ -937,6 +1201,58 @@ internal sealed class FittedFigure : IDisposable
             : walking ? CivilianMotionState.Walking
             : testOverride?.State ?? CivilianMotionState.Idle;
 
+        // 0. Live HumanoidRagdoll lifecycle & zero-alloc multi-part sync (explicit test mode or intended-death hook; villagers never die from random blows) (#13441).
+        if (!portrait && state == CivilianMotionState.Ragdoll)
+        {
+            if (activeRagdoll is null && ragdollWorld is not null)
+            {
+                Vector3 fallbackDir = new(-MathF.Sin(lastModelYaw), 0f, -MathF.Cos(lastModelYaw));
+                Vector3 hitDir = lastHitDirection.LengthSquared() > 1e-6f ? lastHitDirection : fallbackDir;
+                Vector3 impulse = testOverride?.RagdollImpulse
+                    ?? (hitDir * DefaultRagdollHorizontalImpulse + Vector3.UnitY * DefaultRagdollLiftImpulse);
+                TrySpawnRagdoll(
+                    ragdollWorld,
+                    impulse,
+                    RagdollRegion.Chest,
+                    activeDrive: testOverride?.ActiveRagdollDrive ?? false,
+                    blend: testOverride?.RagdollBlend ?? 1f);
+            }
+
+            if (activeRagdoll is not null)
+            {
+                bool wantDrive = testOverride?.ActiveRagdollDrive ?? ragdollActiveDrive;
+                float wantBlend = Math.Clamp(testOverride?.RagdollBlend ?? ragdollBlend, 0f, 1f);
+                if (wantDrive != ragdollActiveDrive)
+                {
+                    if (wantDrive) activeRagdoll.SetDrive(engine.Dynamics, activeDriveScratch, DynamicsRagdollRoot.Simulated);
+                    else activeRagdoll.ClearDrive(engine.Dynamics);
+                    ragdollActiveDrive = wantDrive;
+                }
+                if (MathF.Abs(wantBlend - ragdollBlend) > 1e-4f)
+                {
+                    activeRagdoll.SetBlend(engine.Dynamics, wantBlend);
+                    ragdollBlend = wantBlend;
+                }
+
+                SyncSlavePartsToRagdoll();
+                activeClip = "ragdoll";
+                activeLayer = ragdollActiveDrive ? "ragdoll-drive" : "ragdoll";
+                activeSpeed = 1f;
+                activeWalkWeight = 0f;
+                lookAtWeight = 0f;
+                lookAtApplied = false;
+                prevOverrideState = testOverride?.State;
+                return;
+            }
+        }
+        else if (activeRagdoll is not null)
+        {
+            ReleaseRagdoll();
+            PickupHeldProp();
+            motionSequence.ClearInterrupt();
+            wasFallen = true;
+        }
+
         string resolvedActivityId = snapshot is { } activitySnap
             ? CivilianMotionPolicy.ResolveActivityId(state, activitySnap)
             : CivilianMotionPolicy.ResolveActivityId(state);
@@ -954,8 +1270,120 @@ internal sealed class FittedFigure : IDisposable
         bool hasStateOverride = testOverride?.State is not null;
         bool forcedWalkOverride = testOverride?.State == CivilianMotionState.Walking;
         bool suppressWalkOverride = hasStateOverride && !forcedWalkOverride;
+        bool activeFall = state is CivilianMotionState.Fallen or CivilianMotionState.StaggerFall || fallen.HasValue;
 
-        // 1. Multi-part clip layering via MotionBankBodyLevel.SetLayers.
+        // 0b. Update MotionSequence priority hit-reaction interrupts (Flinch, Stagger -> Fall HoldEnd) & HeldProp drops (#13441).
+        CivilianMotionState? overrideState = testOverride?.State;
+        if (overrideState != prevOverrideState)
+        {
+            if (prevOverrideState is CivilianMotionState.Flinching or CivilianMotionState.StaggerFall or CivilianMotionState.Fallen or CivilianMotionState.Ragdoll)
+            {
+                motionSequence.ClearInterrupt();
+                PickupHeldProp();
+            }
+
+            if (motionProfile is not null)
+            {
+                if (overrideState == CivilianMotionState.Flinching)
+                {
+                    motionSequence.Interrupt(motionProfile.FlinchChain, resumeBase: true);
+                }
+                else if (overrideState == CivilianMotionState.StaggerFall)
+                {
+                    motionSequence.Interrupt(motionProfile.StaggerFallChain, resumeBase: false);
+                    DropHeldPropFromCurrentPose();
+                }
+                else if (overrideState == CivilianMotionState.Fallen)
+                {
+                    motionSequence.Interrupt(motionProfile.FallHoldChain, resumeBase: false);
+                    DropHeldPropFromCurrentPose();
+                }
+            }
+
+            if (overrideState == CivilianMotionState.CombatStrike)
+            {
+                combatElapsed = 0f;
+                combatSwingCount = 0;
+            }
+            prevOverrideState = overrideState;
+        }
+
+        if (pendingHitDown)
+        {
+            pendingHitDown = false;
+            pendingHitFlinch = false;
+            if (motionProfile is not null && (!motionSequence.IsInterrupted || !motionSequence.Current.HoldEnd))
+                motionSequence.Interrupt(motionProfile.StaggerFallChain, resumeBase: false);
+            DropHeldPropFromCurrentPose();
+        }
+        else if (pendingHitFlinch)
+        {
+            pendingHitFlinch = false;
+            if (motionProfile is not null && !activeFall && !motionSequence.IsInterrupted)
+                motionSequence.Interrupt(motionProfile.FlinchChain, resumeBase: true);
+        }
+
+        if (snapshot is { } liveSnap)
+        {
+            if (liveSnap.State == TownPersonState.Down && prevPersonState != TownPersonState.Down)
+            {
+                if (motionProfile is not null && liveSnap.Fallen < 0.25f && !motionSequence.IsInterrupted)
+                    motionSequence.Interrupt(motionProfile.StaggerFallChain, resumeBase: false);
+                DropHeldPropFromCurrentPose();
+            }
+            else if (liveSnap.State == TownPersonState.Rising)
+            {
+                if (motionSequence.IsInterrupted)
+                    motionSequence.ClearInterrupt();
+            }
+            else if (prevPersonState is TownPersonState.Down or TownPersonState.Rising
+                && liveSnap.State is not (TownPersonState.Down or TownPersonState.Rising))
+            {
+                if (motionSequence.IsInterrupted)
+                    motionSequence.ClearInterrupt();
+                PickupHeldProp();
+            }
+
+            prevPersonState = liveSnap.State;
+        }
+
+        if (flinch > 0f && (prevFlinch <= 0f || flinch > prevFlinch + 0.05f) && !activeFall && motionProfile is not null)
+            motionSequence.Interrupt(motionProfile.FlinchChain, resumeBase: true);
+        prevFlinch = flinch;
+
+        lastMotionFrame = motionSequence.HasSequence ? motionSequence.Step((float)stepDt) : MotionFrame.None;
+
+        // 0c. Multi-stance HeldProp grip blending (Carry / Work / Ready) with 0 allocations (#13441).
+        if (heldPropController is { IsHeld: true } && HeldProp is PersonHeldPropBinding heldBinding)
+        {
+            HeldPropStance targetStance = PersonHeldProps.StanceForMotionState(state);
+            if (targetStance != activePropStance)
+            {
+                activePropStance = targetStance;
+                heldPropController.SwitchGrip(heldBinding.GripForStance(targetStance), PropStanceBlendSeconds);
+            }
+            heldPropController.Step((float)stepDt);
+        }
+
+        // 0d. CombatTiming 3-equal-thirds strike sampling when in CombatStrike test mode (#13441).
+        CivilianSwingPattern activeStrikePattern = CivilianSwingPattern.ForehandRight;
+        if (state == CivilianMotionState.CombatStrike)
+        {
+            combatElapsed += (float)stepDt;
+            activeStrikeSample = CivilianCombatStrikePolicy.Sample(combatElapsed, combatSwingCount, out activeStrikePattern);
+            if (activeStrikeSample.Phase == StrikePhase.Ready)
+            {
+                combatElapsed %= CivilianCombatStrikePolicy.CycleSeconds;
+                combatSwingCount++;
+                activeStrikeSample = CivilianCombatStrikePolicy.Sample(combatElapsed, combatSwingCount, out activeStrikePattern);
+            }
+        }
+        else
+        {
+            activeStrikeSample = new StrikeSample(StrikePhase.Ready, 0f, 0f);
+        }
+
+        // 1. Multi-part clip layering via MotionBankBodyLevel.SetLayers + MotionSequence MotionFrame.ToClipLayer.
         int layerCount = 0;
         ReadOnlyMemory<AnimationJointWeight> activeWeights = ReadOnlyMemory<AnimationJointWeight>.Empty;
         string? nextActiveLayer = null;
@@ -965,9 +1393,23 @@ internal sealed class FittedFigure : IDisposable
         float submittedWalkPhase = 0f;
         string? activeArmPoseActivity = null;
         float activeArmPoseWeight = 0f;
-        bool activeFall = state == CivilianMotionState.Fallen || fallen.HasValue;
 
-        if (activeFall && TryResolveClip("fall", PeoplePresence.ClipFall, out MotionBankLoadedClip fallClip))
+        bool sequenceDrivesFullFall = motionSequence.IsInterrupted
+            && lastMotionFrame.HasClip
+            && (string.Equals(lastMotionFrame.Clip, PeoplePresence.ClipFall, StringComparison.Ordinal)
+                || (string.Equals(lastMotionFrame.Clip, FlinchClip, StringComparison.Ordinal)
+                    && (state == CivilianMotionState.StaggerFall || snapshot is { State: TownPersonState.Down })));
+
+        if (sequenceDrivesFullFall && TryResolveClip(lastMotionFrame.Clip, lastMotionFrame.Clip, out MotionBankLoadedClip seqReactionClip))
+        {
+            layerScratch[layerCount++] = lastMotionFrame.ToClipLayer(seqReactionClip.ClipIndex, weight: 1f);
+            nextActiveClip = seqReactionClip.Name;
+            nextActiveLayer = string.Equals(seqReactionClip.Name, PeoplePresence.ClipFall, StringComparison.Ordinal)
+                ? (motionSequence.IsCompleted && lastMotionFrame.HoldEnd ? "fall-hold" : "stagger-fall")
+                : "stagger";
+            activeFall = true;
+        }
+        else if (activeFall && TryResolveClip("fall", PeoplePresence.ClipFall, out MotionBankLoadedClip fallClip))
         {
             float clamped = Math.Clamp(fallen ?? 1f, 0f, 1f);
             layerScratch[layerCount++] = new AnimationClipLayer(fallClip.ClipIndex, clamped, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
@@ -975,9 +1417,18 @@ internal sealed class FittedFigure : IDisposable
         }
         else
         {
-            // Base layer: standing idle (or explicit test clip if requested).
+            // Base layer: driven by MotionSequence base chain (Standing-Idle) or explicit test clip if requested.
             MotionBankLoadedClip baseClip = standClip;
-            if (!string.IsNullOrWhiteSpace(testOverride?.ActivityOrClip)
+            MotionBankLoadedClip seqBaseClip = default;
+            bool useSequenceBase = string.IsNullOrWhiteSpace(testOverride?.ActivityOrClip)
+                && !motionSequence.IsInterrupted
+                && lastMotionFrame.HasClip
+                && TryResolveClip(lastMotionFrame.Clip, IdleClip, out seqBaseClip);
+            if (useSequenceBase)
+            {
+                baseClip = seqBaseClip;
+            }
+            else if (!string.IsNullOrWhiteSpace(testOverride?.ActivityOrClip)
                 && TryResolveClip(testOverride.ActivityOrClip, testOverride.ActivityOrClip, out MotionBankLoadedClip forcedBase))
             {
                 baseClip = forcedBase;
@@ -989,7 +1440,9 @@ internal sealed class FittedFigure : IDisposable
 
             if (level.Clips.Count > 0)
             {
-                layerScratch[layerCount++] = new AnimationClipLayer(baseClip.ClipIndex, idlePhase, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
+                layerScratch[layerCount++] = useSequenceBase
+                    ? lastMotionFrame.ToClipLayer(baseClip.ClipIndex, weight: 1f)
+                    : new AnimationClipLayer(baseClip.ClipIndex, idlePhase, Normalized: true, Weight: 1f, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
                 nextActiveClip = baseClip.Name;
             }
 
@@ -1086,12 +1539,23 @@ internal sealed class FittedFigure : IDisposable
                 }
             }
 
-            // Hit reaction flinch overlay.
-            float effectiveFlinch = flinch > 0f ? flinch : state == CivilianMotionState.Flinching ? 0.5f : 0f;
-            if (effectiveFlinch > 0f && TryResolveClip("flinch", FlinchClip, out MotionBankLoadedClip flinchClip))
+            // Priority hit-reaction Flinch interrupt driven by MotionSequence -> MotionFrame.ToClipLayer (#13441).
+            if (motionSequence.IsInterrupted
+                && lastMotionFrame.HasClip
+                && string.Equals(lastMotionFrame.Clip, FlinchClip, StringComparison.Ordinal)
+                && TryResolveClip("flinch", FlinchClip, out MotionBankLoadedClip seqFlinch))
             {
-                float flinchPhase = Math.Clamp(1f - effectiveFlinch, 0f, 1f);
-                float flinchWeight = MathF.Min(1f, effectiveFlinch * 2f);
+                float flinchWeight = ReactionEnvelopeWeight(lastMotionFrame.NormalizedTime);
+                if (flinchWeight > 0.001f)
+                {
+                    layerScratch[layerCount++] = lastMotionFrame.ToClipLayer(seqFlinch.ClipIndex, weight: flinchWeight);
+                    nextActiveLayer = FlinchClip;
+                }
+            }
+            else if (flinch > 0f && TryResolveClip("flinch", FlinchClip, out MotionBankLoadedClip flinchClip))
+            {
+                float flinchPhase = Math.Clamp(1f - flinch, 0f, 1f);
+                float flinchWeight = MathF.Min(1f, flinch * 2f);
                 layerScratch[layerCount++] = new AnimationClipLayer(flinchClip.ClipIndex, flinchPhase, Normalized: true, Weight: flinchWeight, Additive: false, ReferenceTime: 0f, JointWeightsStart: 0U, JointWeightsLen: 0U);
                 nextActiveLayer = FlinchClip;
             }
@@ -1106,7 +1570,7 @@ internal sealed class FittedFigure : IDisposable
         activeWalkWeight = submittedWalkWeight;
         activeWalkPhase = submittedWalkPhase;
 
-        // 2. Grounded PlantedLegs IK + distinct carry/work/shelter/greet arm IK + distance-gated Look-at + all 16 Ue5HumanoidRig twists via MotionBankBodyLevel.SetPose.
+        // 2. Grounded PlantedLegs IK + distinct carry/work/shelter/greet/combat arm IK + distance-gated Look-at + all 16 Ue5HumanoidRig twists via MotionBankBodyLevel.SetPose.
         int ikCount = 0;
         int overrideCount = 0;
         bool bypassStationaryLegIk = forcedWalkOverride && (footwork is null || footwork.Walks < 0.05f);
@@ -1122,7 +1586,17 @@ internal sealed class FittedFigure : IDisposable
                 out ikCount);
         }
 
-        if (!portrait && !activeFall && activeArmPoseActivity is not null && activeArmPoseWeight > 0.001f)
+        if (!portrait && !activeFall && state == CivilianMotionState.CombatStrike && activeStrikeSample.Phase != StrikePhase.Ready)
+        {
+            ikCount += AppendCombatStrikeArmIk(activeStrikeSample, activeStrikePattern, ikScratch.AsSpan(ikCount));
+            activeLayer = activeStrikeSample.Phase switch
+            {
+                StrikePhase.WindUp => "strike:windup",
+                StrikePhase.Active => "strike:active",
+                _ => "strike:recovery",
+            };
+        }
+        else if (!portrait && !activeFall && activeArmPoseActivity is not null && activeArmPoseWeight > 0.001f)
         {
             ikCount += AppendRoutineArmIk(
                 activeArmPoseActivity,
@@ -1460,10 +1934,114 @@ internal sealed class FittedFigure : IDisposable
         return written;
     }
 
+    private void DropHeldPropFromCurrentPose()
+    {
+        if (heldPropController is null || heldPropController.IsDropped)
+            return;
+        ReadOnlySpan<JointPose> joints = instances is { Length: > 0 }
+            ? engine.Animation.ReadJointPose(instances[0]).Joints.Span
+            : ReadOnlySpan<JointPose>.Empty;
+        DropHeldProp(joints, lastGroundY);
+    }
+
+    private void SyncSlavePartsToRagdoll()
+    {
+        if (activeRagdoll is null || instances is null || instances.Length <= 1)
+            return;
+        ReadOnlySpan<JointPose> primaryPoses = engine.Animation.ReadJointPose(instances[0]).Joints.Span;
+        if (primaryPoses.IsEmpty)
+            return;
+
+        float weight = Math.Clamp(activeRagdoll.Blend, 0f, 1f);
+        for (int p = 1; p < instances.Length; p++)
+        {
+            int[] map = slavePartToPrimaryJoint[p];
+            int count = 0;
+            for (int j = 0; j < map.Length; j++)
+            {
+                int primIdx = map[j];
+                if ((uint)primIdx >= (uint)primaryPoses.Length) continue;
+                Transform w = primaryPoses[primIdx].World;
+                if (!IsFinite(w.Translation) || !IsFinite(w.Rotation)) continue;
+                ragdollSyncScratch[count++] = JointOverride.Place(
+                    (uint)j,
+                    PoseSpace.World,
+                    w.Translation,
+                    Quaternion.Normalize(w.Rotation),
+                    weight);
+            }
+
+            engine.Animation.SetPose(new AnimationPoseRequest(
+                instances[p],
+                ReadOnlyMemory<TwoBoneIk>.Empty,
+                count > 0 ? ragdollSyncScratch.AsMemory(0, count) : ReadOnlyMemory<JointOverride>.Empty,
+                ReadOnlyMemory<JointTwist>.Empty));
+        }
+    }
+
+    private int AppendCombatStrikeArmIk(in StrikeSample sample, CivilianSwingPattern pattern, Span<TwoBoneIk> destination)
+    {
+        if (motionProfile is null || destination.Length == 0)
+            return 0;
+
+        float p = Math.Clamp(sample.PhaseProgress, 0f, 1f);
+        float eased = p * p * (3f - 2f * p);
+
+        (float latA, float upA, float fwdA, float latB, float upB, float fwdB) = (pattern, sample.Phase) switch
+        {
+            (CivilianSwingPattern.ForehandRight, StrikePhase.WindUp) => (0.12f, -0.22f, 0.36f, 0.42f, 0.24f, 0.14f),
+            (CivilianSwingPattern.ForehandRight, StrikePhase.Active) => (0.42f, 0.24f, 0.14f, -0.34f, -0.18f, 0.78f),
+            (CivilianSwingPattern.ForehandRight, _) => (-0.34f, -0.18f, 0.78f, 0.12f, -0.22f, 0.36f),
+
+            (CivilianSwingPattern.BackhandRight, StrikePhase.WindUp) => (0.10f, -0.24f, 0.38f, -0.38f, 0.10f, 0.24f),
+            (CivilianSwingPattern.BackhandRight, StrikePhase.Active) => (-0.38f, 0.10f, 0.24f, 0.44f, -0.06f, 0.74f),
+            (CivilianSwingPattern.BackhandRight, _) => (0.44f, -0.06f, 0.74f, 0.10f, -0.24f, 0.38f),
+
+            (_, StrikePhase.WindUp) => (0.08f, -0.24f, 0.34f, 0.18f, -0.10f, 0.08f),
+            (_, StrikePhase.Active) => (0.18f, -0.10f, 0.08f, 0.04f, -0.04f, 0.88f),
+            _ => (0.04f, -0.04f, 0.88f, 0.08f, -0.24f, 0.34f),
+        };
+
+        float lat = latA + (latB - latA) * eased;
+        float up = upA + (upB - upA) * eased;
+        float fwd = fwdA + (fwdB - fwdA) * eased;
+        int written = 0;
+        if (TryBuildArmIk(
+            isLeft: false,
+            lateralReach: lat,
+            upReach: up,
+            forwardReach: fwd,
+            poleLateral: 0.48f,
+            poleUp: -0.32f,
+            poleForward: -0.16f,
+            weight: 1f,
+            out TwoBoneIk strikeChain))
+        {
+            destination[written++] = strikeChain;
+        }
+        return written;
+    }
+
+    private static float ReactionEnvelopeWeight(float normalizedTime)
+    {
+        float t = Math.Clamp(normalizedTime, 0f, 1f);
+        float fadeIn = Math.Clamp((t + 0.06f) / 0.16f, 0f, 1f);
+        float fadeOut = Math.Clamp((1f - t) / 0.24f, 0f, 1f);
+        float m = MathF.Min(fadeIn, fadeOut);
+        return m * m * (3f - 2f * m);
+    }
+
+    private static bool IsFinite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+    private static bool IsFinite(Quaternion q) =>
+        float.IsFinite(q.X) && float.IsFinite(q.Y) && float.IsFinite(q.Z) && float.IsFinite(q.W);
+
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        ReleaseRagdoll();
         if (instances != null)
         {
             foreach (var instance in instances) instance.Dispose();
@@ -1507,12 +2085,13 @@ internal sealed class FittedPlacement(ulong firstId) : IDisposable
         Vector3? playerPos = null,
         Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
         Action<Footfall>? onFootfall = null,
-        CivilianMotionTestOverride? motionOverride = null)
+        CivilianMotionTestOverride? motionOverride = null,
+        CivilianRagdollWorld? ragdollWorld = null)
     {
         if (Look != look)
         {
             Clear();
-            figure = wardrobe.Dress(look, portrait, firstId, snap?.Person, surfaceAt);
+            figure = wardrobe.Dress(look, portrait, firstId, snap?.Person, surfaceAt, ragdollWorld);
             PropHung = false;
         }
         placement = transform;

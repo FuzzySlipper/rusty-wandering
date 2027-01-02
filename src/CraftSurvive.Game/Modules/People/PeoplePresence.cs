@@ -8,7 +8,7 @@ using RustyWorlds.Presentation;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Read-only runtime body, MotionBank, Footwork, and clip playback state for one resident (#11668, #11720, #13421).</summary>
+/// <summary>Read-only runtime body, MotionBank, MotionSequence, HeldProp, HumanoidRagdoll, Footwork, and clip playback state for one resident (#11668, #11720, #13421, #13441).</summary>
 internal readonly record struct PersonPresenceDebugState(
     bool Ready,
     bool Failed,
@@ -21,7 +21,12 @@ internal readonly record struct PersonPresenceDebugState(
     bool PlantedFeet = false,
     int TwistCount = 0,
     int FootfallCount = 0,
-    string? LastSurface = null)
+    string? LastSurface = null,
+    bool SequenceInterrupted = false,
+    bool RagdollActive = false,
+    bool RagdollResting = false,
+    bool PropDropped = false,
+    string? PropStance = null)
 {
     internal string DescribeClip()
     {
@@ -34,6 +39,14 @@ internal readonly record struct PersonPresenceDebugState(
                 : "ready(no-clip)";
         if (!string.IsNullOrEmpty(ActiveLayer))
             baseDesc += $"+{ActiveLayer}";
+        if (SequenceInterrupted)
+            baseDesc += "+seq";
+        if (RagdollActive)
+            baseDesc += RagdollResting ? "+ragdoll(rest)" : "+ragdoll";
+        if (PropDropped)
+            baseDesc += "+prop(dropped)";
+        else if (!string.IsNullOrEmpty(PropStance))
+            baseDesc += $"+prop({PropStance})";
         if (LookAtActive)
             baseDesc += "+look";
         if (MotionBankBacked)
@@ -225,6 +238,7 @@ internal sealed class PeoplePresence : IDisposable
     private readonly IEngineContext engine;
     internal FittedWardrobe Wardrobe { get; }
     internal FittedResidents Fittings { get; }
+    internal CivilianRagdollWorld Ragdolls { get; }
     internal FittedLook? FittedFor(PersonId id) => Fittings.Assigned.GetValueOrDefault(id);
     private readonly Func<Vector3, Vector3> toLocal;
     private readonly Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt;
@@ -266,15 +280,17 @@ internal sealed class PeoplePresence : IDisposable
         bool includeGarments = true,
         int slotLimit = ProductIds.PeopleAppearanceLimit,
         Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
-        Action<PersonId, Footfall>? onFootfall = null)
+        Action<PersonId, Footfall>? onFootfall = null,
+        Func<SpatialSession?>? session = null)
     {
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
         this.toLocal = toLocal ?? throw new ArgumentNullException(nameof(toLocal));
         this.surfaceAt = surfaceAt;
         this.onFootfall = onFootfall;
         heldProps = new PersonHeldProps(this.engine);
+        Ragdolls = new CivilianRagdollWorld(this.engine, session);
         Wardrobe = new FittedWardrobe(this.engine);
-        Fittings = new FittedResidents(Wardrobe, toLocal, this.engine, heldProps, surfaceAt, onFootfall);
+        Fittings = new FittedResidents(Wardrobe, toLocal, this.engine, heldProps, surfaceAt, onFootfall, Ragdolls);
         this.archetypes = archetypes;
         this.animations = animations ?? PeopleAnimationsConfig.Default;
         this.deferredBodies = deferredBodies;
@@ -380,6 +396,13 @@ internal sealed class PeoplePresence : IDisposable
             ? specific
             : globalMotionOverride;
 
+    /// <summary>Notifies fitted resident presentation of a real connecting blow from <c>TownBlows</c> (#13441).</summary>
+    internal void NotifyBlow(PersonId personId, Vector3 impactDirection, bool wentDown)
+    {
+        if (disposed) return;
+        Fittings.NotifyHit(personId, impactDirection, wentDown);
+    }
+
     /// <summary>Shifts foot tracking cleanly across a world-origin rebase without phantom footsteps (#13421).</summary>
     internal void MoveOrigin(Vector3 delta)
     {
@@ -387,6 +410,13 @@ internal sealed class PeoplePresence : IDisposable
         Fittings.MoveOrigin(delta);
         foreach (ResidentBody entry in residents.Values)
             entry.Footwork?.MoveOrigin(delta);
+    }
+
+    /// <summary>Rebases any active humanoid ragdoll <see cref="DynamicsWorld"/> cleanly on world-origin commit (#13441).</summary>
+    internal void OnOriginCommitted(WorldOriginCommitReceipt receipt)
+    {
+        if (disposed) return;
+        Ragdolls.OnOriginCommitted(receipt);
     }
 
     /// <summary>
@@ -528,11 +558,11 @@ internal sealed class PeoplePresence : IDisposable
                 ? entry.GroundedTransform
                 : new Transform(toLocal(entry.LastSnapshot.WorldPos), Quaternion.CreateFromAxisAngle(Vector3.UnitY, entry.LastSnapshot.YawRadians), Vector3.One);
             AppearanceFact bodyFact = new(entry.ObjectId, false, 0, bodyTransform, bodyLook, true, RenderLayer.Scene);
-            AppearanceFact propFact = new(propId, true, entry.ObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene);
+            PropAttachment attachment = HeldProp.Attach(propId, entry.ObjectId, propLook, prop.CarryGrip);
             engine.Graphics.PublishChanges(new(
-                new[] { bodyFact, propFact },
+                new[] { bodyFact, attachment.Fact },
                 ReadOnlyMemory<ulong>.Empty,
-                new[] { new MeshJointAttachment(propId, prop.JointName) }));
+                new[] { attachment.JointAttachment }));
             entry.PropHung = true;
         }
     }
@@ -568,7 +598,7 @@ internal sealed class PeoplePresence : IDisposable
             if (entry.PropHung && entry.HeldProp is PersonHeldPropBinding prop && entry.HeldPropObjectId is ulong propId
                 && heldProps.TryGetAppearance(prop.ContentPath) is Appearance propLook)
             {
-                facts.Add(new AppearanceFact(propId, true, entry.ObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene));
+                facts.Add(HeldProp.Attach(propId, entry.ObjectId, propLook, prop.CarryGrip).Fact);
             }
             entry.InSnapshot = true;
         }
@@ -590,6 +620,7 @@ internal sealed class PeoplePresence : IDisposable
 
         double dt = Math.Clamp(deltaSeconds, 0d, 0.25d);
         pendingDeltaSeconds = drawn ? (float)dt : 0f;
+        if (drawn) Ragdolls.Step((float)dt);
         Fittings.AfterSnapshot(drawn ? dt : 0);
         if (!ResourcesReady) return;
         if (drawn) animClockSeconds += dt;
@@ -751,7 +782,7 @@ internal sealed class PeoplePresence : IDisposable
         $"animating={AnimatingCount} clips={animations.Clips.Length} layered={LayeredCount} lookAt={LookAtCount} " +
         $"failed={FailedBodyCount} overlay={overlayLoaded} fitted={Fittings.Count} " +
         $"motionBank={Wardrobe.MotionBankLoaded} planted={PlantedCount} footfalls={TotalFootfalls} " +
-        $"bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
+        $"{Ragdolls.Readout()} bundle={(ResourcesReady ? "open" : initError ?? "unopened")}");
 
     public void Dispose()
     {
@@ -759,6 +790,7 @@ internal sealed class PeoplePresence : IDisposable
         RetireAll();
         FlushRetired();
         Fittings.Dispose();
+        Ragdolls.Dispose();
         Wardrobe.Dispose();
         heldProps.Dispose();
         idPool.Clear();

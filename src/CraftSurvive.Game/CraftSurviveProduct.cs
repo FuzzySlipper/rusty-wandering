@@ -249,6 +249,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         // Living world-space particles move with the frame when the origin rebases; backdrop particles stay put (#12604).
         frame.Rebased += ShiftParticles;
         frame.Rebased += ShiftPeoplePresenceOrigin;
+        frame.Committed += OnPeoplePresenceOriginCommitted;
         terrain = new TerrainWorld(context.Engine, context.Content, worlds.Current.Map.Configuration, frame, store, ui, worlds.Current.Map,
             TownPlanner.Laid(townContent));
         terrain.Edited += entities.ApplyTerrainEdits;
@@ -1325,6 +1326,8 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
 
     private void ShiftPeoplePresenceOrigin(System.Numerics.Vector3 offset) => peoplePresence?.MoveOrigin(offset);
 
+    private void OnPeoplePresenceOriginCommitted(WorldOriginCommitReceipt receipt) => peoplePresence?.OnOriginCommitted(receipt);
+
     private void OnWorldThingsRebased(System.Numerics.Vector3 _) => worldThings?.OnOriginRebased();
 
     private void OnWorldThingsOriginCommitted(WorldOriginCommitReceipt receipt) => worldThings?.OnOriginCommitted(receipt);
@@ -1939,6 +1942,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         worldBuilt = false;
         frame.Rebased -= ShiftParticles;
         frame.Rebased -= ShiftPeoplePresenceOrigin;
+        frame.Committed -= OnPeoplePresenceOriginCommitted;
         frame.Rebased -= OnWorldThingsRebased;
         frame.Committed -= OnWorldThingsOriginCommitted;
         player.OnInputCleared -= OnPlayerInputClearedForThings;
@@ -2764,6 +2768,7 @@ public sealed partial class CraftSurviveProduct : IEngineProduct, IDebugCommandM
         {
             frame.Rebased -= ShiftParticles;
         frame.Rebased -= ShiftPeoplePresenceOrigin;
+            frame.Committed -= OnPeoplePresenceOriginCommitted;
             frame.Rebased -= OnWorldThingsRebased;
             frame.Committed -= OnWorldThingsOriginCommitted;
             player.OnInputCleared -= OnPlayerInputClearedForThings;

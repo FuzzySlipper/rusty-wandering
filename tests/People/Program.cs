@@ -6925,6 +6925,608 @@ Check.Section("Fitted multipart blending, distinct carry/work/shelter/greet/conv
     }
 });
 
+Check.Section("MotionSequence clip chaining, priority Flinch / Stagger->Fall HoldEnd interrupts, and CombatTiming drive real ue5-core-82 poses (#13441)", () =>
+{
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    FittedFrame maleFrame = frames.Single(f => f.Id == "m_med_nrw");
+    FittedLook maleLook = maleFrame.Resolve(42UL, "abel", "butcher", maleFrame.Outfits.First(o => o.Id == "butcher").Dyes[0].Id, "seed")
+        ?? throw new InvalidOperationException("Failed to resolve male fitted look.");
+
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    PersonRecord resident = roster.People.First(p => p.AgeBand != PersonAgeBand.Child && PersonHeldProps.SelectSpec(p) is { Grip: HeldPropGripKind.RightTool or HeldPropGripKind.RightStaff });
+    TownAnchor anchor = new("seq-anchor", TownAnchorKind.WorkPost, (0d, 0d, 0d), 0f, 0, 0, "workpost", null, false);
+    const double Dt = 1d / 30d;
+    string[] upperJointNames = ["pelvis", "spine_02", "head", "upperarm_r", "hand_r", "upperarm_l", "hand_l"];
+
+    static Dictionary<string, JointPose> SamplePart(IEngineContext eng, FittedFigure f, int partIdx)
+    {
+        AnimationJointPoseResult pose = eng.Animation.ReadJointPose(f.Instances[partIdx]);
+        ReadOnlySpan<AnimationJointInfo> info = f.Level.Parts[partIdx].Joints.Span;
+        ReadOnlySpan<JointPose> joints = pose.Joints.Span;
+        Dictionary<string, JointPose> map = new(info.Length, StringComparer.Ordinal);
+        for (int i = 0; i < info.Length && i < joints.Length; i++)
+            map[info[i].Id] = joints[i];
+        return map;
+    }
+
+    static float MaxDelta(Dictionary<string, JointPose> a, Dictionary<string, JointPose> b, string[] names)
+    {
+        float max = 0f;
+        foreach (string name in names)
+        {
+            if (a.TryGetValue(name, out JointPose pa) && b.TryGetValue(name, out JointPose pb))
+                max = MathF.Max(max, Vector3.Distance(pa.Model.Translation, pb.Model.Translation));
+        }
+        return max;
+    }
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    FittedWardrobe? wardrobe = null;
+    FittedFigure? controlFig = null;
+    FittedFigure? reactFig = null;
+
+    try
+    {
+        host.Call(engine =>
+        {
+            wardrobe = new FittedWardrobe(engine);
+            controlFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 300UL, person: resident);
+            reactFig = wardrobe.Dress(maleLook, portrait: false, ProductIds.FittedResidentBase + 320UL, person: resident);
+            Check.That(controlFig.MotionProfile is not null && controlFig.MotionProfile.StaggerFallChain.Length == 2,
+                "FittedFrameMotionProfile caches 2-step Stagger -> Fall HoldEnd ClipStep chain");
+            Check.That(controlFig.MotionProfile!.StaggerFallChain[1].HoldEnd,
+                "Stagger -> Fall chain final step sets HoldEnd = true");
+            Check.That(controlFig.Sequence.HasSequence && !controlFig.Sequence.IsInterrupted,
+                "FittedFigure initializes reusable MotionSequence on base chain");
+        });
+
+        Transform originTf = new(Vector3.Zero, Quaternion.Identity, new Vector3(maleLook.Body.Scale));
+        ActiveTownPersonSnapshot idleSnap = new(resident, TownPersonState.Anchored, Vector3.Zero, 0f, 0f, "default", "idle", anchor, anchor);
+
+        void StepBoth(ActiveTownPersonSnapshot reactSnap, CivilianMotionTestOverride? reactOverride = null)
+        {
+            host.Call(engine =>
+            {
+                controlFig!.UpdateGroundPlacement(originTf, 0f, (float)Dt, fallen: false, strideSpeed: 0f);
+                reactFig!.UpdateGroundPlacement(originTf, 0f, (float)Dt, fallen: reactSnap.State is TownPersonState.Down or TownPersonState.Rising, strideSpeed: 0f);
+                List<AppearanceFact> facts = [.. controlFig.Facts(originTf), .. reactFig.Facts(originTf)];
+                engine.Graphics.PublishSnapshot(facts.ToArray());
+                controlFig.Animate(Dt, walking: false, talking: false, fallen: null, flinch: 0f, snapshot: idleSnap);
+                reactFig.Animate(Dt, walking: false, talking: false, fallen: reactSnap.State == TownPersonState.Down ? reactSnap.Fallen : null, flinch: reactSnap.Flinch, snapshot: reactSnap, testOverride: reactOverride);
+            });
+        }
+
+        // Warm up both figures in Standing-Idle.
+        for (int i = 0; i < 6; i++)
+            StepBoth(idleSnap);
+
+        // 1. Priority Flinch interrupt (resumeBase: true) drives real evaluated joint recoil across BOTH parts, then resumes Standing-Idle.
+        reactFig!.NotifyHit(new Vector3(1f, 0f, 0f), wentDown: false);
+        Check.That(reactFig.Sequence.IsInterrupted, "NotifyHit(wentDown: false) immediately interrupts MotionSequence");
+
+        float peakFlinchDeltaP0 = 0f;
+        float peakFlinchDeltaP1 = 0f;
+        bool sawFlinchClip = false;
+        bool resumedBase = false;
+        for (int tick = 0; tick < 90; tick++)
+        {
+            StepBoth(idleSnap);
+            if (reactFig.Sequence.IsInterrupted && reactFig.LastMotionFrame.Clip == "flinch")
+                sawFlinchClip = true;
+
+            host.Call(engine =>
+            {
+                Dictionary<string, JointPose> c0 = SamplePart(engine, controlFig!, 0);
+                Dictionary<string, JointPose> c1 = SamplePart(engine, controlFig!, 1);
+                Dictionary<string, JointPose> r0 = SamplePart(engine, reactFig!, 0);
+                Dictionary<string, JointPose> r1 = SamplePart(engine, reactFig!, 1);
+                peakFlinchDeltaP0 = MathF.Max(peakFlinchDeltaP0, MaxDelta(c0, r0, upperJointNames));
+                peakFlinchDeltaP1 = MathF.Max(peakFlinchDeltaP1, MaxDelta(c1, r1, upperJointNames));
+            });
+
+            if (sawFlinchClip && !reactFig.Sequence.IsInterrupted && reactFig.LastMotionFrame.Clip == "Standing-Idle")
+            {
+                resumedBase = true;
+                break;
+            }
+        }
+
+        Check.That(sawFlinchClip, "MotionSequence Flinch interrupt played flinch clip");
+        Check.That(peakFlinchDeltaP0 > 0.03f && peakFlinchDeltaP1 > 0.03f,
+            $"MotionSequence Flinch interrupt visibly moves evaluated skeleton poses across BOTH part[0] ({peakFlinchDeltaP0:F4}m) and part[1] ({peakFlinchDeltaP1:F4}m) vs standing control");
+        Check.That(resumedBase, "MotionSequence Flinch interrupt automatically resumed base Standing-Idle chain on completion");
+
+        // 2. Priority Stagger -> Fall 2-step clip chain with HoldEnd = true (fails if chaining or HoldEnd is bypassed!).
+        reactFig.NotifyHit(new Vector3(0f, 0f, -1f), wentDown: true);
+        ActiveTownPersonSnapshot downSnap = new(resident, TownPersonState.Down, Vector3.Zero, 0f, 0f, "down", "hurt", anchor, anchor) { Fallen = 0f };
+        bool sawStep0Flinch = false;
+        bool sawStep1Fall = false;
+        bool reachedHoldEnd = false;
+
+        for (int tick = 0; tick < 180; tick++)
+        {
+            StepBoth(downSnap);
+            if (reactFig.Sequence.IsInterrupted && reactFig.Sequence.StepIndex == 0 && reactFig.LastMotionFrame.Clip == "flinch")
+                sawStep0Flinch = true;
+            if (reactFig.Sequence.IsInterrupted && reactFig.Sequence.StepIndex == 1 && reactFig.LastMotionFrame.Clip == "fall")
+                sawStep1Fall = true;
+            if (sawStep1Fall && reactFig.Sequence.IsCompleted && reactFig.LastMotionFrame.HoldEnd && reactFig.LastMotionFrame.NormalizedTime >= 0.999f)
+            {
+                reachedHoldEnd = true;
+                break;
+            }
+        }
+
+        Check.That(sawStep0Flinch, "Stagger -> Fall chain starts at step 0 (flinch stagger)");
+        Check.That(sawStep1Fall, "Stagger -> Fall chain transitions automatically to step 1 (fall)");
+        Check.That(reachedHoldEnd, "Stagger -> Fall chain completes and holds final pose (HoldEnd = true, NormalizedTime = 1)");
+
+        // Step 10 additional ticks to prove HoldEnd keeps holding NormalizedTime == 1 and lowered fallen head/pelvis pose across both parts.
+        for (int extra = 0; extra < 10; extra++)
+            StepBoth(downSnap);
+        Check.That(reactFig.Sequence.IsInterrupted && reactFig.Sequence.IsCompleted && reactFig.LastMotionFrame.HoldEnd && reactFig.LastMotionFrame.NormalizedTime >= 0.999f,
+            "HoldEnd continues holding final fall pose across subsequent frames");
+
+        float standHeadY = 0f, fallenHeadYP0 = 0f, fallenHeadYP1 = 0f;
+        host.Call(engine =>
+        {
+            Dictionary<string, JointPose> c0 = SamplePart(engine, controlFig!, 0);
+            Dictionary<string, JointPose> r0 = SamplePart(engine, reactFig!, 0);
+            Dictionary<string, JointPose> r1 = SamplePart(engine, reactFig!, 1);
+            standHeadY = c0["head"].Model.Translation.Y;
+            fallenHeadYP0 = r0["head"].Model.Translation.Y;
+            fallenHeadYP1 = r1["head"].Model.Translation.Y;
+        });
+        Check.That(fallenHeadYP0 < standHeadY - 0.45f && fallenHeadYP1 < standHeadY - 0.45f,
+            $"Stagger -> Fall HoldEnd visibly drops evaluated head height on BOTH part[0] ({fallenHeadYP0:F3}m) and part[1] ({fallenHeadYP1:F3}m) vs standing ({standHeadY:F3}m)");
+
+        // Recover back to standing clears HoldEnd interrupt cleanly.
+        for (int tick = 0; tick < 6; tick++)
+            StepBoth(idleSnap);
+        Check.That(!reactFig.Sequence.IsInterrupted && reactFig.Motion.Clip == "Standing-Idle",
+            "Recovering to Anchored clears Stagger -> Fall HoldEnd interrupt cleanly");
+
+        // 3. CombatTiming 3-phase strike progression & combo alternation via craft.people.anim combat.
+        CivilianMotionTestOverride combatOv = new(State: CivilianMotionState.CombatStrike);
+        bool sawWindUp = false, sawActive = false, sawRecovery = false;
+        Vector3 windUpHand = Vector3.Zero, activeHand = Vector3.Zero;
+        for (int tick = 0; tick < 40; tick++)
+        {
+            StepBoth(idleSnap, combatOv);
+            StrikePhase phase = reactFig.ActiveStrikeSample.Phase;
+            if (phase == StrikePhase.WindUp && !sawWindUp && reactFig.ActiveStrikeSample.PhaseProgress > 0.5f)
+            {
+                sawWindUp = true;
+                host.Call(engine => windUpHand = SamplePart(engine, reactFig!, 0)["hand_r"].Model.Translation);
+            }
+            else if (phase == StrikePhase.Active && !sawActive && reactFig.ActiveStrikeSample.PhaseProgress > 0.5f)
+            {
+                sawActive = true;
+                host.Call(engine => activeHand = SamplePart(engine, reactFig!, 0)["hand_r"].Model.Translation);
+            }
+            else if (phase == StrikePhase.Recovery)
+            {
+                sawRecovery = true;
+            }
+        }
+        Check.That(sawWindUp && sawActive && sawRecovery && reactFig.CombatSwingCount >= 1,
+            $"CombatTiming cycles WindUp -> Active -> Recovery and advances combo count (swings={reactFig.CombatSwingCount})");
+        Check.That(Vector3.Distance(windUpHand, activeHand) > 0.15f,
+            $"CombatTiming strike visibly swings evaluated hand_r between WindUp and Active (delta={Vector3.Distance(windUpHand, activeHand):F3}m)");
+
+        // 4. Zero-allocation steady-state proof for MotionSequence.Step & CivilianCombatStrikePolicy.Sample.
+        MotionSequence allocSeq = new();
+        allocSeq.Start(controlFig!.MotionProfile!.StandChain, loopChain: true);
+        _ = allocSeq.Step(1f / 60f);
+        _ = CivilianCombatStrikePolicy.Sample(0.15f, 1u, out _);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 120; i++)
+        {
+            _ = allocSeq.Step(1f / 60f);
+            _ = CivilianCombatStrikePolicy.Sample((i % 30) * 0.025f, (uint)i, out _);
+        }
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        Check.Equal(0L, allocAfter - allocBefore,
+            $"MotionSequence.Step + CombatTiming steady state allocates 0 bytes (got {allocAfter - allocBefore})");
+    }
+    finally
+    {
+        host.Call(engine =>
+        {
+            engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+            reactFig?.Dispose();
+            controlFig?.Dispose();
+            wardrobe?.Dispose();
+        });
+    }
+});
+
+Check.Section("HeldProp + PropGrip + PropAttachment stance grip blending, joint attachment, and grounded prop drop/pickup (#13441)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    Lazy<FittedFrame[]> lazyFrames = new(() => frames);
+
+    PersonRecord worker = roster.People.First(p => p.AgeBand != PersonAgeBand.Child && PersonHeldProps.SelectSpec(p) is { Grip: HeldPropGripKind.RightTool });
+    TownAnchor anchor = new("prop-anchor", TownAnchorKind.WorkPost, (origin.X, PadHeight, origin.Z), 0f, 0, 0, "workpost", null, false);
+    Vector3 pos = new(origin.X, (float)PadHeight, origin.Z);
+    Vector3 playerWorld = pos + new Vector3(0.5f, 0f, 3.0f);
+    const double Dt = 1d / 30d;
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    PeoplePresence? presence = null;
+
+    try
+    {
+        host.Call(engine =>
+        {
+            presence = new PeoplePresence(engine, w => w - origin, people.Archetypes, people.Animations, deferredBodies: false);
+            presence.Fittings.Cast(roster, lazyFrames, reset: true);
+        });
+
+        AppearanceFact[] StepAndCollectFacts(ActiveTownPersonSnapshot snap)
+        {
+            AppearanceFact[] published = [];
+            host.Call(engine =>
+            {
+                presence!.Sync(site.Key, [snap], playerWorld);
+                presence.BeforeAppearanceSnapshot(drawn: true);
+                published = presence.Facts(visible: true);
+                engine.Graphics.PublishSnapshot(published);
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+            });
+            return published;
+        }
+
+        // 1. Spawn in Carry stance: HeldProp attaches to hand_r via PropAttachment (HasParentObject == true).
+        ActiveTownPersonSnapshot carrySnap = new(worker, TownPersonState.Anchored, pos, 0f, 0f, "default", "carry", anchor, anchor);
+        AppearanceFact[] carryFacts = StepAndCollectFacts(carrySnap);
+        carryFacts = StepAndCollectFacts(carrySnap);
+
+        FittedFigure fig = presence!.Fittings.FigureFor(worker.Id)
+            ?? throw new InvalidOperationException("Expected fitted figure for worker.");
+        HeldProp propCtrl = fig.HeldPropController
+            ?? throw new InvalidOperationException("Expected HeldProp controller on worker with held prop.");
+        PersonHeldPropBinding binding = fig.HeldProp!.Value;
+
+        Check.That(propCtrl.IsHeld && !propCtrl.IsDropped, "HeldProp initializes attached in Carry stance");
+        Check.Equal(PersonHeldProps.Ue5RightHandJoint, propCtrl.CurrentGrip.Joint, "HeldProp binds to canonical ue5-core-82 hand_r");
+        Check.That(MathF.Abs(Quaternion.Dot(binding.CarryGrip.Rotation, binding.WorkGrip.Rotation)) < 0.96f
+            && MathF.Abs(Quaternion.Dot(binding.CarryGrip.Rotation, binding.ReadyGrip.Rotation)) < 0.96f
+            && MathF.Abs(Quaternion.Dot(binding.WorkGrip.Rotation, binding.ReadyGrip.Rotation)) < 0.96f,
+            "Carry, Work, and Ready PropGrips derived via PropGrip.FromHandFrame have distinct orientations");
+
+        AppearanceFact attachedFact = carryFacts.Single(f => f.HasParentObject && f.ParentObjectId == fig.PrimaryObjectId);
+        Check.That(Vector3.Distance(attachedFact.Transform.Translation, binding.CarryGrip.Offset) < 1e-4f,
+            "Published PropAttachment AppearanceFact uses CarryGrip local offset");
+
+        // 2. Switch to Working stance: HeldProp blends smoothly from CarryGrip to WorkGrip with 0 allocations!
+        presence.SetMotionTestOverride(worker.Id, new CivilianMotionTestOverride(State: CivilianMotionState.Working));
+        _ = StepAndCollectFacts(carrySnap); // Starts 0.14s blend (1/30s elapsed -> ~24% blended)
+        Check.Equal(HeldPropStance.Work, fig.ActivePropStance, "Working state selects HeldPropStance.Work");
+        Check.That(propCtrl.IsBlending, "HeldProp enters smooth multi-stance grip blend on stance transition");
+        Quaternion midRot = propCtrl.CurrentGrip.Rotation;
+        float dotFromCarry = MathF.Abs(Quaternion.Dot(midRot, binding.CarryGrip.Rotation));
+        float dotToWork = MathF.Abs(Quaternion.Dot(midRot, binding.WorkGrip.Rotation));
+        Check.That(dotFromCarry < 0.999f && dotToWork < 0.999f,
+            $"Mid-blend HeldProp quaternion is smoothly intermediate between Carry and Work (dotCarry={dotFromCarry:F4}, dotWork={dotToWork:F4})");
+
+        // Advance remaining blend ticks until settled onto WorkGrip.
+        AppearanceFact[] workFacts = [];
+        for (int t = 0; t < 8; t++)
+            workFacts = StepAndCollectFacts(carrySnap);
+        Check.That(!propCtrl.IsBlending, "HeldProp settles cleanly onto WorkGrip after blend duration");
+        Check.That(MathF.Abs(Quaternion.Dot(propCtrl.CurrentGrip.Rotation, binding.WorkGrip.Rotation)) > 0.999f,
+            "Settled HeldProp matches WorkGrip orientation");
+        AppearanceFact workAttachedFact = workFacts.Single(f => f.HasParentObject && f.ParentObjectId == fig.PrimaryObjectId);
+        Check.That(Vector3.Distance(workAttachedFact.Transform.Translation, binding.WorkGrip.Offset) < 1e-4f,
+            "Published PropAttachment AppearanceFact updates to blended WorkGrip transform");
+
+        // Zero-allocation proof for HeldProp stance switching & stepping.
+        HeldProp allocProp = new(binding.CarryGrip);
+        allocProp.SwitchGrip(binding.WorkGrip, 0.14f);
+        allocProp.Step(1f / 60f);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 120; i++)
+        {
+            if (i % 20 == 0)
+                allocProp.SwitchGrip((i / 20) % 2 == 0 ? binding.WorkGrip : binding.CarryGrip, 0.14f);
+            allocProp.Step(1f / 60f);
+            _ = allocProp.CurrentGrip.LocalTransform;
+        }
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        Check.Equal(0L, allocAfter - allocBefore,
+            $"HeldProp multi-stance SwitchGrip + Step allocates 0 bytes (got {allocAfter - allocBefore})");
+
+        // 3. Knockdown (StaggerFall) drops the prop cleanly onto the ground via DropFromJointPose!
+        presence.SetMotionTestOverride(worker.Id, new CivilianMotionTestOverride(State: CivilianMotionState.StaggerFall));
+        AppearanceFact[] droppedFacts = StepAndCollectFacts(carrySnap);
+        droppedFacts = StepAndCollectFacts(carrySnap);
+
+        Check.That(propCtrl.IsDropped && !propCtrl.IsHeld, "Knockdown drops HeldProp onto the ground");
+        float expectedGroundY = (float)PadHeight + 0.03f;
+        Transform droppedTf = propCtrl.DroppedTransform;
+        Check.That(MathF.Abs(droppedTf.Translation.Y - expectedGroundY) < 0.01f,
+            $"Dropped prop rests cleanly at groundY + clearance (got Y={droppedTf.Translation.Y:F3}, expected {expectedGroundY:F3})");
+        Check.That(Vector2.Distance(new(droppedTf.Translation.X, droppedTf.Translation.Z), Vector2.Zero) < 1.5f,
+            $"Dropped prop lands beside the fallen resident (local XZ=({droppedTf.Translation.X:F2}, {droppedTf.Translation.Z:F2}))");
+        Check.That(droppedFacts.All(f => !f.HasParentObject),
+            "Dropped prop emits detached world-space AppearanceFact (HasParentObject == false)");
+        Check.That(droppedFacts.Any(f => !f.HasParentObject && Vector3.Distance(f.Transform.Translation, droppedTf.Translation) < 1e-4f),
+            "Published snapshot contains the grounded dropped prop AppearanceFact");
+
+        // 4. Clearing override picks the prop back up onto hand_r via HeldProp.Pickup + MeshJointAttachment!
+        presence.SetMotionTestOverride(worker.Id, null);
+        AppearanceFact[] pickedUpFacts = StepAndCollectFacts(carrySnap);
+        pickedUpFacts = StepAndCollectFacts(carrySnap);
+        Check.That(propCtrl.IsHeld && !propCtrl.IsDropped, "Clearing knockdown picks HeldProp back up cleanly");
+        Check.That(pickedUpFacts.Any(f => f.HasParentObject && f.ParentObjectId == fig.PrimaryObjectId),
+            "Re-picked-up prop resumes parented PropAttachment in published snapshot");
+
+        // 5. Real TownBlows -> PeoplePresence.NotifyBlow integration triggers Flinch & Stagger->Fall + prop drop without killing.
+        presence.NotifyBlow(worker.Id, new Vector3(1f, 0f, 0f), wentDown: false);
+        _ = StepAndCollectFacts(carrySnap);
+        Check.That(fig.Sequence.IsInterrupted && fig.LastMotionFrame.Clip == "flinch" && propCtrl.IsHeld,
+            "PeoplePresence.NotifyBlow(wentDown: false) triggers Flinch interrupt while keeping prop held");
+        presence.NotifyBlow(worker.Id, new Vector3(1f, 0f, 0f), wentDown: true);
+        _ = StepAndCollectFacts(new(worker, TownPersonState.Down, pos, 0f, 0f, "down", "hurt", anchor, anchor) { Fallen = 0f });
+        Check.That(fig.Sequence.IsInterrupted && propCtrl.IsDropped && fig.ActiveRagdoll is null,
+            "PeoplePresence.NotifyBlow(wentDown: true) triggers Stagger->Fall and drops prop without spawning a lethal ragdoll");
+    }
+    finally
+    {
+        if (presence is not null)
+        {
+            host.Call(engine =>
+            {
+                presence.ReleaseTown();
+                engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+                presence.AfterAppearanceSnapshot(drawn: false);
+                presence.Dispose();
+            });
+        }
+    }
+});
+
+Check.Section("HumanoidRagdoll 11-bone ue5-core-82 dynamics, directional hit impulse, active drive/blend, multi-part sync, and zero-NaN pose readout (#13441)", () =>
+{
+    Settlement village = Seated("Cedar Run", SettlementKind.Village, -90_000, 75_000, farmed: true);
+    TownSite site = TownSite.For(village, towns, Flat)!;
+    TownRoster roster = TownPopulation.Resolve(TestWorldSeed, site, towns, "valley:Cedar Run", culture, people);
+    Vector3 origin = new((float)site.Frame.X, 0f, (float)site.Frame.Z);
+    FittedFrame[] frames = FittedFrame.Read(content.ReadText(FittedWardrobe.Catalog), content.ReadText(FittedWardrobe.Bodies));
+    Lazy<FittedFrame[]> lazyFrames = new(() => frames);
+
+    PersonRecord adultMale = roster.People.First(p => p.Gender == PersonGender.Male && p.AgeBand != PersonAgeBand.Child && PersonHeldProps.SelectSpec(p) is not null);
+    PersonRecord adultFemale = roster.People.First(p => p.Gender == PersonGender.Female && p.AgeBand != PersonAgeBand.Child);
+    PersonRecord childPerson = roster.People.First(p => p.AgeBand == PersonAgeBand.Child);
+    TownAnchor anchor = new("ragdoll-anchor", TownAnchorKind.WorkPost, (origin.X, 0d, origin.Z), 0f, 0, 0, "workpost", null, false);
+    Vector3 pos = new(origin.X, 0f, origin.Z);
+    Vector3 playerWorld = pos + new Vector3(0f, 0f, 4f);
+
+    using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { Content = files });
+    SpatialSession? session = null;
+    PeoplePresence? presence = null;
+
+    static bool IsFiniteVec(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+    static bool IsFiniteQuat(Quaternion q) => float.IsFinite(q.X) && float.IsFinite(q.Y) && float.IsFinite(q.Z) && float.IsFinite(q.W);
+
+    try
+    {
+        // Build solid ground floor slab (y in [-1, 0]) in SpatialSession and open PeoplePresence wired to it.
+        host.Call(engine =>
+        {
+            session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
+            Vector3 min = new(-30f, -1f, -30f), max = new(30f, 0f, 30f);
+            Vector3[] floorVerts =
+            [
+                new(min.X, min.Y, min.Z), new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
+                new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), new(max.X, max.Y, max.Z), new(min.X, max.Y, max.Z),
+            ];
+            Triangle[] floorTris =
+            [
+                new(0, 2, 1), new(0, 3, 2), new(4, 5, 6), new(4, 6, 7),
+                new(0, 1, 5), new(0, 5, 4), new(3, 7, 6), new(3, 6, 2),
+                new(0, 4, 7), new(0, 7, 3), new(1, 2, 6), new(1, 6, 5),
+            ];
+            engine.Spatial.ReplaceCollision(new CollisionReplaceRequest(
+                session,
+                new StaticMeshAsset[] { new(1, 0, (uint)floorVerts.Length, 0, (uint)floorTris.Length) },
+                floorVerts,
+                floorTris,
+                new StaticMeshInstance[] { new(2, 1, new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One)) }));
+
+            presence = new PeoplePresence(
+                engine,
+                w => w - origin,
+                people.Archetypes,
+                people.Animations,
+                deferredBodies: false,
+                session: () => session);
+            presence.Fittings.Cast(roster, lazyFrames, reset: true);
+        });
+
+        // 1. Verify HumanoidRagdollRig resolves all 11 bones and 10 links across adult male, adult female, and child fitted frames.
+        host.Call(_ =>
+        {
+            FittedLook fLook = FittedFrame.ForResident(frames, adultFemale)!;
+            FittedLook cLook = FittedFrame.ForResident(frames, childPerson)!;
+            using FittedFigure fFig = presence!.Wardrobe.Dress(fLook, portrait: false, ProductIds.FittedResidentBase + 400UL, adultFemale);
+            using FittedFigure cFig = presence.Wardrobe.Dress(cLook, portrait: false, ProductIds.FittedResidentBase + 420UL, childPerson);
+            HumanoidRagdollRig? fRig = presence.Wardrobe.GetOrResolveRagdollRig(fFig);
+            HumanoidRagdollRig? cRig = presence.Wardrobe.GetOrResolveRagdollRig(cFig);
+            Check.That(fRig is { BoneCount: 11, LinkCount: 10 }, "adult female ue5-core-82 resolves canonical 11-bone / 10-link HumanoidRagdollRig");
+            Check.That(cRig is { BoneCount: 11, LinkCount: 10 }, "child ue5-core-82 resolves canonical 11-bone / 10-link HumanoidRagdollRig");
+        });
+
+        // 2. Publish standing fitted adult male resident so Engine realizes initial pose (no DynamicsWorld created yet!).
+        ActiveTownPersonSnapshot standSnap = new(adultMale, TownPersonState.Anchored, pos, 0f, 0f, "default", "stand", anchor, anchor);
+        const double Dt = 1d / 60d;
+        for (int i = 0; i < 3; i++)
+        {
+            host.Call(engine =>
+            {
+                presence!.Sync(site.Key, [standSnap], playerWorld);
+                presence.BeforeAppearanceSnapshot(drawn: true);
+                engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+            });
+        }
+
+        Check.That(presence!.Ragdolls.ActiveCount == 0 && !presence.Ragdolls.HasWorld,
+            "CivilianRagdollWorld stays lazy with no DynamicsWorld while no ragdolls are active");
+
+        // 3. Trigger ragdoll mode with directional +X chest hit impulse (craft.people.anim ragdoll).
+        presence.SetMotionTestOverride(adultMale.Id, new CivilianMotionTestOverride(
+            State: CivilianMotionState.Ragdoll,
+            ActiveRagdollDrive: false,
+            RagdollBlend: 1f,
+            RagdollImpulse: new Vector3(135f, 18f, -25f)));
+
+        host.Call(engine =>
+        {
+            presence.Sync(site.Key, [standSnap], playerWorld);
+            presence.BeforeAppearanceSnapshot(drawn: true);
+            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+            presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+        });
+
+        FittedFigure fig = presence.Fittings.FigureFor(adultMale.Id)
+            ?? throw new InvalidOperationException("Expected fitted figure for ragdoll resident.");
+        HumanoidRagdoll ragdoll = fig.ActiveRagdoll
+            ?? throw new InvalidOperationException("Expected active HumanoidRagdoll after Ragdoll override.");
+        Check.Equal(11, ragdoll.Rig.BoneCount, "Spawned HumanoidRagdoll has 11 canonical ue5-core-82 bones");
+        Check.Equal(10, ragdoll.Rig.LinkCount, "Spawned HumanoidRagdoll has 10 constrained links");
+        Check.Equal(1, presence.Ragdolls.ActiveCount, "CivilianRagdollWorld tracks active ragdoll");
+        Check.That(fig.HeldPropController is { IsDropped: true }, "Spawning HumanoidRagdoll drops resident's HeldProp onto the ground");
+
+        Vector3 initialPelvis = ragdoll.RootPosition;
+        Check.That(IsFiniteVec(initialPelvis) && initialPelvis.Y >= 0.65f && initialPelvis.Y <= 1.30f,
+            $"Initial ragdoll pelvis starts at standing height (got {initialPelvis})");
+
+        // 4. Step 60 Hz physics up to 600 steps (10s) until settled, verifying zero NaNs, ground collision, directional knockback, and multi-part outfit sync.
+        bool sawActiveMotion = false;
+        int restedAt = -1;
+        for (int step = 0; step < 600; step++)
+        {
+            host.Call(engine =>
+            {
+                presence.Sync(site.Key, [standSnap], playerWorld);
+                presence.BeforeAppearanceSnapshot(drawn: true);
+                engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+            });
+
+            ReadOnlySpan<Transform> bones = ragdoll.Bones;
+            Check.Equal(11, bones.Length, "Ragdoll pose readout returns all 11 bones");
+            for (int b = 0; b < bones.Length; b++)
+            {
+                Check.That(IsFiniteVec(bones[b].Translation) && IsFiniteQuat(bones[b].Rotation) && bones[b].Translation.Length() < 40f,
+                    $"Step {step} bone[{b}] transform stays finite and bounded (pos={bones[b].Translation})");
+            }
+
+            if (step < 30 && !ragdoll.IsResting) sawActiveMotion = true;
+            if (step >= 30 && ragdoll.IsResting)
+            {
+                restedAt = step;
+                break;
+            }
+        }
+
+        Vector3 finalPelvis = ragdoll.RootPosition;
+        Check.That(sawActiveMotion, "HumanoidRagdoll reports active motion (!IsResting) during fall/knockback");
+        Check.That(ragdoll.IsResting && restedAt >= 0,
+            $"HumanoidRagdoll settles onto ground floor slab within 600 steps (restedAt={restedAt}, finalPelvis={finalPelvis})");
+        Check.That(finalPelvis.Y < initialPelvis.Y - 0.30f && finalPelvis.Y > -0.15f,
+            $"HumanoidRagdoll collapses onto ground without falling through floor (initialY={initialPelvis.Y:F3}, finalY={finalPelvis.Y:F3})");
+        Check.That(finalPelvis.X > initialPelvis.X + 0.20f,
+            $"Directional +X chest hit impulse knocks ragdoll in +X (initialX={initialPelvis.X:F3}, finalX={finalPelvis.X:F3})");
+
+        // Verify multi-part slave sync: part[1] (outfit) pelvis/head moved down in lockstep with part[0] (head) with zero NaNs!
+        host.Call(engine =>
+        {
+            ReadOnlySpan<JointPose> p0 = engine.Animation.ReadJointPose(fig.Instances[0]).Joints.Span;
+            ReadOnlySpan<JointPose> p1 = engine.Animation.ReadJointPose(fig.Instances[1]).Joints.Span;
+            bool hasPelv0 = fig.Level.Parts[0].TryJoint("pelvis", out uint pelv0);
+            bool hasPelv1 = fig.Level.Parts[1].TryJoint("pelvis", out uint pelv1);
+            Check.That(hasPelv0 && hasPelv1,
+                "Both head and outfit parts expose pelvis joint");
+            Vector3 p0Pos = p0[(int)pelv0].World.Translation;
+            Vector3 p1Pos = p1[(int)pelv1].World.Translation;
+            Check.That(IsFiniteVec(p0Pos) && IsFiniteVec(p1Pos) && Vector3.Distance(p0Pos, p1Pos) < 0.05f,
+                $"Multi-part outfit syncs to ragdolled primary skeleton (p0={p0Pos}, p1={p1Pos}, diff={Vector3.Distance(p0Pos, p1Pos):F4}m)");
+        });
+
+        // 5. Verify active drive + partial blend hooks (craft.people.anim ragdoll-active) and zero-alloc ReadPose!
+        presence.SetMotionTestOverride(adultMale.Id, new CivilianMotionTestOverride(
+            State: CivilianMotionState.Ragdoll,
+            ActiveRagdollDrive: true,
+            RagdollBlend: 0.70f));
+        host.Call(engine =>
+        {
+            presence.Sync(site.Key, [standSnap], playerWorld);
+            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+            presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+
+            Check.That(MathF.Abs(ragdoll.Blend - 0.70f) < 1e-3f, $"Active ragdoll blend updated cleanly to 0.70 (got {ragdoll.Blend:F3})");
+            Check.That(presence.TryGetDebugState(adultMale.Id, out PersonPresenceDebugState dbg) && dbg.RagdollActive && dbg.ActiveLayer == "ragdoll-drive",
+                $"Debug state reports active driven ragdoll ({dbg.DescribeClip()})");
+
+            // Zero-alloc steady-state ReadPose verification.
+            for (int w = 0; w < 8; w++) ragdoll.ReadPose(engine.Dynamics);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int r = 0; r < 120; r++)
+            {
+                ragdoll.ReadPose(engine.Dynamics);
+                Vector3 rp = ragdoll.RootPosition;
+                Transform cp = ragdoll.PoseOf(RagdollRegion.Chest);
+                if (!IsFiniteVec(rp) || !IsFiniteVec(cp.Translation))
+                    throw new InvalidOperationException("Non-finite ragdoll pose readout.");
+            }
+            long after = GC.GetAllocatedBytesForCurrentThread();
+            Check.Equal(0L, after - before, $"HumanoidRagdoll.ReadPose allocates 0 bytes steady-state (got {after - before})");
+        });
+
+        // 6. Clearing ragdoll override disposes ragdoll, closes lazy DynamicsWorld, picks prop back up, and restores standing clip!
+        presence.SetMotionTestOverride(adultMale.Id, null);
+        for (int i = 0; i < 4; i++)
+        {
+            host.Call(engine =>
+            {
+                presence.Sync(site.Key, [standSnap], playerWorld);
+                presence.BeforeAppearanceSnapshot(drawn: true);
+                engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+            });
+        }
+        Check.That(fig.ActiveRagdoll is null && presence.Ragdolls.ActiveCount == 0 && !presence.Ragdolls.HasWorld,
+            "Clearing ragdoll override disposes HumanoidRagdoll and closes lazy DynamicsWorld");
+        Check.That(fig.HeldPropController is { IsHeld: true },
+            "Clearing ragdoll override picks dropped HeldProp back up cleanly");
+        Check.That(presence.TryGetDebugState(adultMale.Id, out PersonPresenceDebugState restoredDbg) && !restoredDbg.RagdollActive && restoredDbg.Clip == "Standing-Idle",
+            $"Clearing ragdoll override restores normal Standing-Idle animation ({restoredDbg.DescribeClip()})");
+    }
+    finally
+    {
+        host.Call(engine =>
+        {
+            if (presence is not null)
+            {
+                presence.ReleaseTown();
+                engine.Graphics.PublishSnapshot(ReadOnlySpan<AppearanceFact>.Empty);
+                presence.AfterAppearanceSnapshot(drawn: false);
+                presence.Dispose();
+            }
+            session?.Dispose();
+        });
+    }
+});
+
 return Check.Finish("People");
 
 /// <summary>Minimal <see cref="IProductModule"/> running real <see cref="SurvivalRules.Advance"/> and <see cref="ProductSaveSlot{CarriedItems}"/> autosaves every 300 steps (#11666, #12510).</summary>

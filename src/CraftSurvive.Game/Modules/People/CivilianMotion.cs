@@ -1,12 +1,15 @@
+using System.Globalization;
 using System.Numerics;
 using CraftSurvive.Game.Modules.Content;
 using Rusty.Engine;
+using RustyWorlds.Actors;
 using RustyWorlds.Footwork;
+using RustyWorlds.Presentation;
 using RustyWorlds.Walking;
 
 namespace CraftSurvive.Game.Modules.People;
 
-/// <summary>Semantic civilian motion states mapped onto <c>MotionBank</c> activities, upper-body layers, and <c>Footwork</c> (#13421).</summary>
+/// <summary>Semantic civilian motion states mapped onto <c>MotionBank</c> activities, <see cref="MotionSequence"/> chains, upper-body layers, and <c>Footwork</c> (#13421, #13441).</summary>
 internal enum CivilianMotionState
 {
     Idle,
@@ -18,14 +21,20 @@ internal enum CivilianMotionState
     Greeting,
     Flinching,
     Fallen,
+    StaggerFall,
+    CombatStrike,
+    Ragdoll,
 }
 
-/// <summary>Live or headless test override forcing a civilian into a specific animation state, clip, or upper-body layer (#13421).</summary>
+/// <summary>Live or headless test override forcing a civilian into a specific animation state, sequence, clip, upper-body layer, or physics ragdoll (#13421, #13441).</summary>
 internal sealed record CivilianMotionTestOverride(
     CivilianMotionState? State = null,
     string? ActivityOrClip = null,
     string? LayerId = null,
-    float LayerWeight = 1f);
+    float LayerWeight = 1f,
+    bool ActiveRagdollDrive = false,
+    float RagdollBlend = 1f,
+    Vector3? RagdollImpulse = null);
 
 /// <summary>
 /// Pure policy mapping Wandering Years' civilian simulation snapshots onto <c>MotionBank</c> semantic activities,
@@ -84,7 +93,7 @@ internal static class CivilianMotionPolicy
     internal static string ResolveActivityId(CivilianMotionState state, in ActiveTownPersonSnapshot snap, float hurryStrideThreshold = 1.35f) =>
         state switch
         {
-            CivilianMotionState.Fallen => "fall",
+            CivilianMotionState.Fallen or CivilianMotionState.StaggerFall or CivilianMotionState.Ragdoll => "fall",
             CivilianMotionState.Flinching => "flinch",
             CivilianMotionState.Walking => snap.Stride >= hurryStrideThreshold ? "hurry"
                 : string.Equals(snap.Activity, "stroll", StringComparison.Ordinal) ? "stroll" : "walk",
@@ -93,6 +102,7 @@ internal static class CivilianMotionPolicy
             CivilianMotionState.Sheltering => "shelter",
             CivilianMotionState.Conversing => "converse",
             CivilianMotionState.Greeting => "greet",
+            CivilianMotionState.CombatStrike => "work",
             _ => "stand",
         };
 
@@ -100,7 +110,7 @@ internal static class CivilianMotionPolicy
     internal static string ResolveActivityId(CivilianMotionState state) =>
         state switch
         {
-            CivilianMotionState.Fallen => "fall",
+            CivilianMotionState.Fallen or CivilianMotionState.StaggerFall or CivilianMotionState.Ragdoll => "fall",
             CivilianMotionState.Flinching => "flinch",
             CivilianMotionState.Walking => "walk",
             CivilianMotionState.Carrying => "carry",
@@ -108,6 +118,7 @@ internal static class CivilianMotionPolicy
             CivilianMotionState.Sheltering => "shelter",
             CivilianMotionState.Conversing => "converse",
             CivilianMotionState.Greeting => "greet",
+            CivilianMotionState.CombatStrike => "work",
             _ => "stand",
         };
 
@@ -167,6 +178,15 @@ internal static class CivilianMotionPolicy
                 return true;
             case "fall" or "fallen":
                 state = CivilianMotionState.Fallen;
+                return true;
+            case "stagger" or "stagger-fall" or "knockdown":
+                state = CivilianMotionState.StaggerFall;
+                return true;
+            case "combat" or "strike" or "attack":
+                state = CivilianMotionState.CombatStrike;
+                return true;
+            case "ragdoll" or "ragdoll-active":
+                state = CivilianMotionState.Ragdoll;
                 return true;
             default:
                 state = default;
@@ -354,5 +374,196 @@ internal sealed class CivilianFootworkState
         }
 
         return written;
+    }
+}
+
+/// <summary>Alternating third-person civilian/guard combat swing pattern chosen via <see cref="CombatTiming.SelectCombo{T}"/> (#13441).</summary>
+internal enum CivilianSwingPattern
+{
+    ForehandRight,
+    BackhandRight,
+    ThrustRight,
+}
+
+/// <summary>
+/// Zero-allocation helper mapping simulation strike time onto 3-equal-thirds combat phases
+/// (<see cref="StrikePhase.WindUp"/>, <see cref="StrikePhase.Active"/>, <see cref="StrikePhase.Recovery"/>)
+/// and alternating combo patterns via <see cref="CombatTiming"/> (#13441).
+/// </summary>
+internal static class CivilianCombatStrikePolicy
+{
+    internal static readonly BlowTimes SwingTimes = new(Back: 0.24f, Strike: 0.16f, Recovery: 0.34f) { Holds = 0.06f };
+    internal static readonly float CycleSeconds = SwingTimes.Back + SwingTimes.Holds + SwingTimes.Strike + SwingTimes.Recovery;
+    private static readonly CivilianSwingPattern[] ComboPatterns =
+    [
+        CivilianSwingPattern.ForehandRight,
+        CivilianSwingPattern.BackhandRight,
+        CivilianSwingPattern.ThrustRight,
+    ];
+
+    internal static StrikeSample Sample(float elapsedSeconds, uint swingCount, out CivilianSwingPattern pattern)
+    {
+        pattern = CombatTiming.SelectCombo<CivilianSwingPattern>(ComboPatterns, swingCount);
+        return CombatTiming.Sample(elapsedSeconds, in SwingTimes);
+    }
+}
+
+/// <summary>
+/// Lazy, zero-overhead <see cref="DynamicsWorld"/> owner for <see cref="HumanoidRagdoll"/> instances on fitted
+/// <c>ue5-core-82</c> humanoid actors (#13441). Creates the physics world only while at least one ragdoll is live,
+/// binds terrain/static collision when a <see cref="SpatialSession"/> is supplied, steps only while awake, and
+/// closes the world once the last ragdoll is released.
+/// </summary>
+internal sealed class CivilianRagdollWorld : IDisposable
+{
+    /// <summary>Ragdolls collide with terrain/statics and never with each other or unlinked sibling bones.</summary>
+    internal const uint RagdollCollisionGroup = 2u;
+    internal const uint RagdollCollisionMask = ~RagdollCollisionGroup;
+    private const float GravityMetersPerSecondSq = -9.81f;
+    private const float MaxPhysicsStepSeconds = 1f / 30f;
+
+    internal static readonly HumanoidRagdollTuning DefaultTuning = new(
+        CollisionGroups: RagdollCollisionGroup,
+        CollisionMask: RagdollCollisionMask,
+        Friction: 0.7f,
+        Restitution: 0.05f,
+        LinearDamping: 0.35f,
+        AngularDamping: 0.8f,
+        Blend: 1f);
+
+    private readonly IEngineContext engine;
+    private readonly Func<SpatialSession?>? sessionProvider;
+    private readonly List<HumanoidRagdoll> active = [];
+    private DynamicsWorld? world;
+    private bool disposed;
+
+    internal CivilianRagdollWorld(IEngineContext engine, Func<SpatialSession?>? sessionProvider = null)
+    {
+        this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        this.sessionProvider = sessionProvider;
+    }
+
+    internal int ActiveCount => active.Count;
+    internal bool HasWorld => world is not null;
+
+    internal int RestingCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < active.Count; i++)
+            {
+                if (!active[i].IsDisposed && active[i].IsResting)
+                    count++;
+            }
+            return count;
+        }
+    }
+
+    internal HumanoidRagdoll Spawn(
+        AnimationInstance instance,
+        HumanoidRagdollRig rig,
+        HumanoidRagdollTuning? tuning = null)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        DynamicsWorld dynWorld = EnsureWorld();
+        HumanoidRagdoll ragdoll = HumanoidRagdoll.Spawn(
+            engine.Dynamics,
+            dynWorld,
+            instance,
+            rig,
+            tuning ?? DefaultTuning);
+        active.Add(ragdoll);
+        return ragdoll;
+    }
+
+    internal void Release(HumanoidRagdoll? ragdoll)
+    {
+        if (ragdoll is null) return;
+        active.Remove(ragdoll);
+        ragdoll.Dispose();
+        if (active.Count == 0)
+            CloseWorld();
+    }
+
+    internal void Step(float deltaSeconds)
+    {
+        if (disposed || world is null) return;
+        if (active.Count == 0)
+        {
+            CloseWorld();
+            return;
+        }
+
+        bool anyAwake = false;
+        for (int i = active.Count - 1; i >= 0; i--)
+        {
+            HumanoidRagdoll ragdoll = active[i];
+            if (ragdoll.IsDisposed)
+            {
+                active.RemoveAt(i);
+                continue;
+            }
+            if (!ragdoll.IsResting)
+                anyAwake = true;
+        }
+
+        if (active.Count == 0)
+        {
+            CloseWorld();
+            return;
+        }
+
+        if (!anyAwake || !float.IsFinite(deltaSeconds) || deltaSeconds <= 0f)
+            return;
+
+        if (sessionProvider?.Invoke() is SpatialSession session)
+            engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(world, session));
+
+        float dt = MathF.Min(deltaSeconds, MaxPhysicsStepSeconds);
+        engine.Dynamics.Step(new DynamicsStepRequest(world, dt, 1, ReadOnlyMemory<DynamicsAction>.Empty));
+
+        for (int i = 0; i < active.Count; i++)
+        {
+            HumanoidRagdoll ragdoll = active[i];
+            if (!ragdoll.IsDisposed)
+                ragdoll.ReadPose(engine.Dynamics);
+        }
+    }
+
+    internal void OnOriginCommitted(WorldOriginCommitReceipt receipt)
+    {
+        if (disposed || world is null) return;
+        if (sessionProvider?.Invoke() is SpatialSession session)
+            engine.Dynamics.RebaseWorldOrigin(new(world, session, receipt));
+    }
+
+    internal string Readout() => string.Create(CultureInfo.InvariantCulture,
+        $"ragdolls={active.Count}(resting={RestingCount}) world={world is not null}");
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        for (int i = 0; i < active.Count; i++)
+            active[i].Dispose();
+        active.Clear();
+        CloseWorld();
+    }
+
+    private DynamicsWorld EnsureWorld()
+    {
+        if (world is not null) return world;
+        DynamicsWorld opened = engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0f, GravityMetersPerSecondSq, 0f)));
+        if (sessionProvider?.Invoke() is SpatialSession session)
+            engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(opened, session));
+        world = opened;
+        return opened;
+    }
+
+    private void CloseWorld()
+    {
+        world?.Dispose();
+        world = null;
     }
 }

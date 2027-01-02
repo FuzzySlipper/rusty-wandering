@@ -3,21 +3,23 @@ using CraftSurvive.Game.Modules.Weather;
 using CraftSurvive.Game.Modules.World;
 using Rusty.Engine;
 using RustyWorlds.Footwork;
+using RustyWorlds.Presentation;
 
 namespace CraftSurvive.Game.Modules.People;
 
 /// <summary>Town fittings on live residents. Keep selection through trips indoors, modulate automatically
 /// from continuous <see cref="EnvironmentChannels"/> with hysteresis, preserve manual debug overrides,
-/// drive <see cref="RustyWorlds.Presentation.MotionBank"/> + <see cref="RustyWorlds.Presentation.PlantedLegs"/> +
-/// <see cref="Footsteps"/> + <see cref="RustyWorlds.Presentation.MotionBankHandFrame"/> held props, and release
-/// retired instances after the next snapshot. These IDs are independent of the standard crowd pool.</summary>
+/// drive <see cref="MotionBank"/> + <see cref="MotionSequence"/> + <see cref="PlantedLegs"/> + <see cref="Footsteps"/> +
+/// <see cref="HeldProp"/> + <see cref="HumanoidRagdoll"/>, and release retired instances after the next snapshot.
+/// These IDs are independent of the standard crowd pool.</summary>
 internal sealed class FittedResidents(
     FittedWardrobe wardrobe,
     Func<Vector3, Vector3> toLocal,
     IEngineContext? engine = null,
     PersonHeldProps? heldProps = null,
     Func<Vector3, FootstepKind, SurfaceTag>? surfaceAt = null,
-    Action<PersonId, Footfall>? onFootfall = null) : IDisposable
+    Action<PersonId, Footfall>? onFootfall = null,
+    CivilianRagdollWorld? ragdolls = null) : IDisposable
 {
     private sealed class Wearer(PersonId personId, ulong index)
     {
@@ -289,6 +291,12 @@ internal sealed class FittedResidents(
     internal FittedFigure? FigureFor(PersonId id) =>
         visible.TryGetValue(id, out Wearer? wearer) ? wearer.Model.Figure : null;
 
+    internal void NotifyHit(PersonId id, Vector3 impactDirection, bool wentDown)
+    {
+        if (visible.TryGetValue(id, out Wearer? wearer))
+            wearer.Model.Figure?.NotifyHit(impactDirection, wentDown);
+    }
+
     internal void MoveOrigin(Vector3 delta)
     {
         foreach (Wearer wearer in visible.Values)
@@ -333,7 +341,8 @@ internal sealed class FittedResidents(
             playerPos: playerLocalPos,
             surfaceAt: surfaceAt,
             onFootfall: footfallCallback,
-            motionOverride: motionOverride);
+            motionOverride: motionOverride,
+            ragdollWorld: ragdolls);
         return true;
     }
 
@@ -355,8 +364,8 @@ internal sealed class FittedResidents(
     }
 
     /// <summary>
-    /// Hangs each newly visible fitted resident's held tool/weapon/lantern onto its <c>ue5-core-82</c> hand joint
-    /// (<c>hand_r</c> / <c>hand_l</c>) using <see cref="RustyWorlds.Presentation.MotionBankHandFrame"/> orientation (#13421).
+    /// Hangs each newly visible or joint-changed fitted resident's held tool/weapon/lantern onto its <c>ue5-core-82</c>
+    /// hand joint (<c>hand_r</c> / <c>hand_l</c>) via <see cref="HeldProp.BuildAttachment"/> and <see cref="PropAttachment"/> (#13421, #13441).
     /// </summary>
     internal void BeforeAppearanceSnapshot(bool drawn)
     {
@@ -372,19 +381,28 @@ internal sealed class FittedResidents(
 
         foreach (Wearer wearer in visible.Values)
         {
-            if (wearer.Model.PropHung || wearer.Model.Figure is not FittedFigure fig)
+            if (wearer.Model.Figure is not FittedFigure fig)
                 continue;
-            if (fig.HeldProp is not PersonHeldPropBinding prop)
+            if (fig.HeldProp is not PersonHeldPropBinding prop || fig.HeldPropController is not HeldProp propCtrl)
+                continue;
+            if (propCtrl.IsDropped)
+            {
+                wearer.Model.PropHung = false;
+                continue;
+            }
+
+            bool jointChanged = propCtrl.ConsumeJointChanged();
+            if (wearer.Model.PropHung && !jointChanged)
                 continue;
             if (heldProps.TryGetAppearance(prop.ContentPath) is not Appearance propLook)
                 continue;
 
             AppearanceFact bodyFact = new(fig.PrimaryObjectId, false, 0, fig.GroundedPlacement, fig.PrimaryAppearance, true, RenderLayer.Scene, ShadowCasting.Cast);
-            AppearanceFact propFact = new(wearer.HeldPropObjectId, true, fig.PrimaryObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene);
+            PropAttachment attachment = propCtrl.BuildAttachment(wearer.HeldPropObjectId, fig.PrimaryObjectId, propLook);
             engine.Graphics.PublishChanges(new(
-                new[] { bodyFact, propFact },
+                new[] { bodyFact, attachment.Fact },
                 ReadOnlyMemory<ulong>.Empty,
-                new[] { new MeshJointAttachment(wearer.HeldPropObjectId, prop.JointName) }));
+                new[] { attachment.JointAttachment }));
             wearer.Model.PropHung = true;
         }
     }
@@ -394,12 +412,20 @@ internal sealed class FittedResidents(
         foreach (var wearer in visible.Values)
         {
             facts.AddRange(wearer.Model.Facts());
-            if (wearer.Model.PropHung
-                && heldProps is not null
-                && wearer.Model.Figure is { HeldProp: PersonHeldPropBinding prop } fig
-                && heldProps.TryGetAppearance(prop.ContentPath) is Appearance propLook)
+            if (heldProps is null
+                || wearer.Model.Figure is not { HeldProp: PersonHeldPropBinding prop, HeldPropController: HeldProp propCtrl } fig
+                || heldProps.TryGetAppearance(prop.ContentPath) is not Appearance propLook)
             {
-                facts.Add(new AppearanceFact(wearer.HeldPropObjectId, true, fig.PrimaryObjectId, prop.LocalTransform, propLook, true, RenderLayer.Scene));
+                continue;
+            }
+
+            if (propCtrl.IsDropped)
+            {
+                facts.Add(propCtrl.BuildDroppedFact(wearer.HeldPropObjectId, propLook));
+            }
+            else if (wearer.Model.PropHung)
+            {
+                facts.Add(propCtrl.BuildAttachment(wearer.HeldPropObjectId, fig.PrimaryObjectId, propLook).Fact);
             }
         }
     }

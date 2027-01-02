@@ -122,9 +122,31 @@ public sealed partial class CraftSurviveProduct
             return $"Cleared civilian animation test override on {targetLabel}.";
         }
 
-        CivilianMotionTestOverride motionOverride = CivilianMotionPolicy.TryParseState(verb, out CivilianMotionState parsed)
-            ? new CivilianMotionTestOverride(State: parsed)
-            : new CivilianMotionTestOverride(ActivityOrClip: verb, LayerId: verb);
+        CivilianMotionTestOverride motionOverride;
+        if (verb.Equals("ragdoll-active", StringComparison.OrdinalIgnoreCase))
+        {
+            motionOverride = new CivilianMotionTestOverride(
+                State: CivilianMotionState.Ragdoll,
+                ActiveRagdollDrive: true,
+                RagdollBlend: 0.7f,
+                RagdollImpulse: new Vector3(65f, 10f, -20f));
+        }
+        else if (verb.Equals("ragdoll", StringComparison.OrdinalIgnoreCase))
+        {
+            motionOverride = new CivilianMotionTestOverride(
+                State: CivilianMotionState.Ragdoll,
+                ActiveRagdollDrive: false,
+                RagdollBlend: 1f,
+                RagdollImpulse: new Vector3(115f, 18f, -35f));
+        }
+        else if (CivilianMotionPolicy.TryParseState(verb, out CivilianMotionState parsed))
+        {
+            motionOverride = new CivilianMotionTestOverride(State: parsed);
+        }
+        else
+        {
+            motionOverride = new CivilianMotionTestOverride(ActivityOrClip: verb, LayerId: verb);
+        }
 
         peoplePresence.SetMotionTestOverride(resolvedId, motionOverride);
         return $"Applied civilian animation test '{verb}' to {targetLabel}.";
@@ -328,11 +350,16 @@ public sealed partial class CraftSurviveProduct
             key => townSites.FirstOrDefault(site => site.Key == key)?.Arrival,
             (x, z) => terrain.Water.Sample((long)Math.Floor(x), (long)Math.Floor(z)) is { Wet: true, Ice: false, Depth: >= TownPeopleNavigation.WaterCloseDepthMetres });
         trailFolk = trail;
-        townBlows = new Modules.Combat.TownBlows(actors, frame, cues, (one, landed) =>
-        {
-            people.Struck(one, landed);
-            trail.Struck(one);
-        });
+        townBlows = new Modules.Combat.TownBlows(
+            actors,
+            frame,
+            cues,
+            (one, landed) =>
+            {
+                people.Struck(one, landed);
+                trail.Struck(one);
+            },
+            onImpact: (one, direction, wentDown) => peoplePresence?.NotifyBlow(one.Person.Id, direction, wentDown));
         folk.Came = (one, actor) => townBlows.Attach(one, actor);
         peoplePresence = new PeoplePresence(
             engine,
@@ -340,7 +367,8 @@ public sealed partial class CraftSurviveProduct
             peopleCatalog.Archetypes,
             peopleCatalog.Animations,
             surfaceAt: ClassifyCivilianFootstepSurface,
-            onFootfall: OnCivilianFootfall);
+            onFootfall: OnCivilianFootfall,
+            session: () => terrain.Session);
         peoplePortrait = new PeoplePortraitView(engine);
         worldNotables = null;
         cachedKeeperSite = null;

@@ -12,23 +12,44 @@ internal enum HeldPropGripKind
     LeftUtility,
 }
 
+/// <summary>Multi-stance grip posture blended smoothly via <see cref="HeldProp.SwitchGrip"/> (#13441).</summary>
+internal enum HeldPropStance
+{
+    Carry,
+    Work,
+    Ready,
+}
+
 /// <summary>Rig-agnostic held prop selection before resolving onto a specific skeleton's hand joint and <see cref="MotionBankHandFrame"/>.</summary>
 internal readonly record struct PersonHeldPropSpec(
     string ContentPath,
     HeldPropGripKind Grip);
 
-/// <summary>Resolved hand-attached prop assignment for one town resident.</summary>
+/// <summary>Resolved hand-attached prop assignment with precomputed multi-stance <see cref="PropGrip"/> targets for one town resident (#13421, #13441).</summary>
 internal readonly record struct PersonHeldPropBinding(
     string ContentPath,
-    string JointName,
-    Transform LocalTransform);
+    HeldPropGripKind GripKind,
+    PropGrip CarryGrip,
+    PropGrip WorkGrip,
+    PropGrip ReadyGrip)
+{
+    internal string JointName => CarryGrip.Joint;
+    internal Transform LocalTransform => CarryGrip.LocalTransform;
+
+    internal PropGrip GripForStance(HeldPropStance stance) => stance switch
+    {
+        HeldPropStance.Work => WorkGrip,
+        HeldPropStance.Ready => ReadyGrip,
+        _ => CarryGrip,
+    };
+}
 
 /// <summary>
 /// Shared catalog and lazy GLB loader for attaching Wandering Years' canonical <c>content/game/held/*.glb</c>
 /// tools, blades, and off-hand utilities onto both canonical <c>ue5-core-82</c> fitted civilians (<c>hand_r</c>/<c>hand_l</c>,
 /// oriented via <see cref="MotionBankArm.HandFrame"/>) and legacy <c>mixamo-22</c> Parahuman townsfolk
-/// (<c>mixamorig:RightHand</c>/<c>LeftHand</c>) via <see cref="MotionBankHandFrame"/> and Engine <see cref="MeshJointAttachment"/>,
-/// with zero per-step allocations (#13421).
+/// (<c>mixamorig:RightHand</c>/<c>LeftHand</c>) via <see cref="PropGrip"/>, <see cref="HeldProp"/>, and
+/// <see cref="PropAttachment"/> (<see cref="MeshJointAttachment"/>), with zero per-step allocations (#13421, #13441).
 /// </summary>
 internal sealed class PersonHeldProps : IDisposable
 {
@@ -53,27 +74,49 @@ internal sealed class PersonHeldProps : IDisposable
         IsRight: false);
 
     // Canonical sand3d held GLBs: origin = palm center, +Y = business end, +Z = cutting edge / lens forward, +X = right.
-    // Expressed in anatomical (ThumbSide, Fingers, Palm) coordinates so TransformForGrip works across ue5-core-82,
-    // fp-view-68, mpfb-123, and mixamo-22 rigs without hardcoding bone-local axes.
+    // Expressed in anatomical (ThumbSide, Fingers, Palm) coordinates and resolved via PropGrip.FromHandFrame across
+    // ue5-core-82, fp-view-68, mpfb-123, and mixamo-22 rigs without hand-rolled basis/quaternion math.
     private static readonly Vector3 AnatomicalRightPalmOffset = new(0.016f, 0.088f, 0.018f);
     private static readonly Vector3 AnatomicalLeftPalmOffset = new(0.032f, 0.092f, -0.018f);
 
-    // Right-hand tool/blade carried naturally forward-down: business end (+Y_prop) along +ThumbSide, edge (+Z_prop) along +Fingers.
+    // Carry stance (relaxed walking/standing grip):
     private static readonly Vector3 AnatomicalRightToolUp = Vector3.UnitX;
     private static readonly Vector3 AnatomicalRightToolForward = Vector3.UnitY;
-
-    // Right-hand walking staff / spear angled forward-up and slightly outward so the shaft clears the shoulder and coat sleeve.
     private static readonly Vector3 AnatomicalRightStaffUp = Vector3.Normalize(new Vector3(0.74f, -0.62f, -0.26f));
     private static readonly Vector3 AnatomicalRightStaffForward = Vector3.Normalize(new Vector3(0.62f, 0.74f, 0f));
-
-    // Left-hand utility (bullseye lantern / pitch torch) held forward-up and slightly outward clear of the forearm and coat sleeve.
     private static readonly Vector3 AnatomicalLeftUtilityUp = Vector3.Normalize(new Vector3(0.78f, -0.58f, -0.24f));
     private static readonly Vector3 AnatomicalLeftUtilityForward = Vector3.Normalize(new Vector3(0.58f, 0.78f, 0f));
 
-    // Precomputed legacy Mixamo transforms (zero allocations on repeat lookups).
-    private static readonly Transform MixamoRightToolTransform = TransformForGrip(HeldPropGripKind.RightTool, MixamoRightHandFrame);
-    private static readonly Transform MixamoRightStaffTransform = TransformForGrip(HeldPropGripKind.RightStaff, MixamoRightHandFrame);
-    private static readonly Transform MixamoLeftUtilityTransform = TransformForGrip(HeldPropGripKind.LeftUtility, MixamoLeftHandFrame);
+    // Work stance (active bench/yard tool pitch forward into the work surface, or raised lantern illuminating the task):
+    private static readonly Vector3 AnatomicalRightWorkOffset = new(0.022f, 0.092f, 0.022f);
+    private static readonly Vector3 AnatomicalRightToolWorkUp = Vector3.Normalize(new Vector3(0.78f, 0.62f, 0.08f));
+    private static readonly Vector3 AnatomicalRightToolWorkForward = Vector3.Normalize(new Vector3(-0.62f, 0.78f, 0.06f));
+    private static readonly Vector3 AnatomicalRightStaffWorkUp = Vector3.Normalize(new Vector3(0.92f, -0.34f, -0.18f));
+    private static readonly Vector3 AnatomicalRightStaffWorkForward = Vector3.Normalize(new Vector3(0.34f, 0.92f, 0f));
+    private static readonly Vector3 AnatomicalLeftWorkOffset = new(0.028f, 0.096f, -0.012f);
+    private static readonly Vector3 AnatomicalLeftUtilityWorkUp = Vector3.Normalize(new Vector3(0.92f, -0.35f, -0.16f));
+    private static readonly Vector3 AnatomicalLeftUtilityWorkForward = Vector3.Normalize(new Vector3(0.35f, 0.92f, 0f));
+
+    // Ready stance (alert/guard/combat posture or raised lantern/greeting):
+    private static readonly Vector3 AnatomicalRightReadyOffset = new(0.018f, 0.090f, 0.020f);
+    private static readonly Vector3 AnatomicalRightToolReadyUp = Vector3.Normalize(new Vector3(0.74f, -0.64f, -0.20f));
+    private static readonly Vector3 AnatomicalRightToolReadyForward = Vector3.Normalize(new Vector3(0.64f, 0.74f, 0.14f));
+    private static readonly Vector3 AnatomicalRightStaffReadyUp = Vector3.Normalize(new Vector3(0.56f, -0.80f, -0.22f));
+    private static readonly Vector3 AnatomicalRightStaffReadyForward = Vector3.Normalize(new Vector3(0.80f, 0.56f, 0f));
+    private static readonly Vector3 AnatomicalLeftReadyOffset = new(0.036f, 0.094f, -0.022f);
+    private static readonly Vector3 AnatomicalLeftUtilityReadyUp = Vector3.Normalize(new Vector3(0.62f, -0.76f, -0.18f));
+    private static readonly Vector3 AnatomicalLeftUtilityReadyForward = Vector3.Normalize(new Vector3(0.76f, 0.62f, 0f));
+
+    // Precomputed legacy Mixamo PropGrips (zero allocations on repeat lookups).
+    private static readonly PropGrip MixamoRightToolCarry = GripFor(HeldPropGripKind.RightTool, MixamoRightHandFrame, HeldPropStance.Carry, RightHandJoint);
+    private static readonly PropGrip MixamoRightToolWork = GripFor(HeldPropGripKind.RightTool, MixamoRightHandFrame, HeldPropStance.Work, RightHandJoint);
+    private static readonly PropGrip MixamoRightToolReady = GripFor(HeldPropGripKind.RightTool, MixamoRightHandFrame, HeldPropStance.Ready, RightHandJoint);
+    private static readonly PropGrip MixamoRightStaffCarry = GripFor(HeldPropGripKind.RightStaff, MixamoRightHandFrame, HeldPropStance.Carry, RightHandJoint);
+    private static readonly PropGrip MixamoRightStaffWork = GripFor(HeldPropGripKind.RightStaff, MixamoRightHandFrame, HeldPropStance.Work, RightHandJoint);
+    private static readonly PropGrip MixamoRightStaffReady = GripFor(HeldPropGripKind.RightStaff, MixamoRightHandFrame, HeldPropStance.Ready, RightHandJoint);
+    private static readonly PropGrip MixamoLeftUtilityCarry = GripFor(HeldPropGripKind.LeftUtility, MixamoLeftHandFrame, HeldPropStance.Carry, LeftHandJoint);
+    private static readonly PropGrip MixamoLeftUtilityWork = GripFor(HeldPropGripKind.LeftUtility, MixamoLeftHandFrame, HeldPropStance.Work, LeftHandJoint);
+    private static readonly PropGrip MixamoLeftUtilityReady = GripFor(HeldPropGripKind.LeftUtility, MixamoLeftHandFrame, HeldPropStance.Ready, LeftHandJoint);
 
     private readonly IEngineContext engine;
     private readonly Dictionary<string, (RenderResource Source, Appearance Look)> loaded = new(StringComparer.Ordinal);
@@ -85,26 +128,48 @@ internal sealed class PersonHeldProps : IDisposable
         this.engine = engine ?? throw new ArgumentNullException(nameof(engine));
     }
 
-    /// <summary>
-    /// Computes the hand-bone-local prop <see cref="Transform"/> for <paramref name="grip"/> in any skeleton's
-    /// <see cref="MotionBankHandFrame"/> (canonical <c>ue5-core-82</c>, <c>fp-view-68</c>, <c>mpfb-123</c>, or legacy
-    /// <c>mixamo-22</c>). Pure value-type math, zero heap allocations.
-    /// </summary>
-    internal static Transform TransformForGrip(HeldPropGripKind grip, in MotionBankHandFrame handFrame)
+    /// <summary>Maps a semantic <see cref="CivilianMotionState"/> to its held-prop grip stance for <see cref="HeldProp.SwitchGrip"/> (#13441).</summary>
+    internal static HeldPropStance StanceForMotionState(CivilianMotionState state) => state switch
     {
-        (Vector3 anatOffset, Vector3 anatUp, Vector3 anatForward) = grip switch
+        CivilianMotionState.Working => HeldPropStance.Work,
+        CivilianMotionState.CombatStrike or CivilianMotionState.Sheltering or CivilianMotionState.Greeting => HeldPropStance.Ready,
+        _ => HeldPropStance.Carry,
+    };
+
+    /// <summary>
+    /// Computes the rig-agnostic <see cref="PropGrip"/> for <paramref name="grip"/> and <paramref name="stance"/> in any
+    /// skeleton's <see cref="MotionBankHandFrame"/> via <see cref="PropGrip.FromHandFrame"/> with zero heap allocations (#13441).
+    /// </summary>
+    internal static PropGrip GripFor(
+        HeldPropGripKind grip,
+        in MotionBankHandFrame handFrame,
+        HeldPropStance stance = HeldPropStance.Carry,
+        string? joint = null)
+    {
+        (Vector3 anatOffset, Vector3 anatUp, Vector3 anatForward) = (grip, stance) switch
         {
-            HeldPropGripKind.RightTool => (AnatomicalRightPalmOffset, AnatomicalRightToolUp, AnatomicalRightToolForward),
-            HeldPropGripKind.RightStaff => (AnatomicalRightPalmOffset, AnatomicalRightStaffUp, AnatomicalRightStaffForward),
+            (HeldPropGripKind.RightTool, HeldPropStance.Work) => (AnatomicalRightWorkOffset, AnatomicalRightToolWorkUp, AnatomicalRightToolWorkForward),
+            (HeldPropGripKind.RightTool, HeldPropStance.Ready) => (AnatomicalRightReadyOffset, AnatomicalRightToolReadyUp, AnatomicalRightToolReadyForward),
+            (HeldPropGripKind.RightTool, _) => (AnatomicalRightPalmOffset, AnatomicalRightToolUp, AnatomicalRightToolForward),
+
+            (HeldPropGripKind.RightStaff, HeldPropStance.Work) => (AnatomicalRightWorkOffset, AnatomicalRightStaffWorkUp, AnatomicalRightStaffWorkForward),
+            (HeldPropGripKind.RightStaff, HeldPropStance.Ready) => (AnatomicalRightReadyOffset, AnatomicalRightStaffReadyUp, AnatomicalRightStaffReadyForward),
+            (HeldPropGripKind.RightStaff, _) => (AnatomicalRightPalmOffset, AnatomicalRightStaffUp, AnatomicalRightStaffForward),
+
+            (_, HeldPropStance.Work) => (AnatomicalLeftWorkOffset, AnatomicalLeftUtilityWorkUp, AnatomicalLeftUtilityWorkForward),
+            (_, HeldPropStance.Ready) => (AnatomicalLeftReadyOffset, AnatomicalLeftUtilityReadyUp, AnatomicalLeftUtilityReadyForward),
             _ => (AnatomicalLeftPalmOffset, AnatomicalLeftUtilityUp, AnatomicalLeftUtilityForward),
         };
 
-        Vector3 offset = handFrame.ToBoneLocal(anatOffset);
-        Vector3 up = handFrame.ToBoneLocal(anatUp);
-        Vector3 forwardHint = handFrame.ToBoneLocal(anatForward);
-        Quaternion rot = BuildFromUpAndForward(up, forwardHint);
-        return new Transform(offset, rot, Vector3.One);
+        return PropGrip.FromHandFrame(handFrame, anatOffset, anatUp, anatForward, scale: 1f, joint: joint);
     }
+
+    /// <summary>
+    /// Computes the hand-bone-local Carry prop <see cref="Transform"/> for <paramref name="grip"/> in any skeleton's
+    /// <see cref="MotionBankHandFrame"/> via <see cref="PropGrip.FromHandFrame"/>. Pure value-type math, zero heap allocations.
+    /// </summary>
+    internal static Transform TransformForGrip(HeldPropGripKind grip, in MotionBankHandFrame handFrame) =>
+        GripFor(grip, handFrame, HeldPropStance.Carry).LocalTransform;
 
     /// <summary>Deterministically selects the role-appropriate held prop asset and grip posture for an adult resident.</summary>
     internal static PersonHeldPropSpec? SelectSpec(PersonRecord person)
@@ -232,16 +297,16 @@ internal sealed class PersonHeldProps : IDisposable
 
         return spec.Grip switch
         {
-            HeldPropGripKind.RightTool => new(spec.ContentPath, RightHandJoint, MixamoRightToolTransform),
-            HeldPropGripKind.RightStaff => new(spec.ContentPath, RightHandJoint, MixamoRightStaffTransform),
-            _ => new(spec.ContentPath, LeftHandJoint, MixamoLeftUtilityTransform),
+            HeldPropGripKind.RightTool => new(spec.ContentPath, spec.Grip, MixamoRightToolCarry, MixamoRightToolWork, MixamoRightToolReady),
+            HeldPropGripKind.RightStaff => new(spec.ContentPath, spec.Grip, MixamoRightStaffCarry, MixamoRightStaffWork, MixamoRightStaffReady),
+            _ => new(spec.ContentPath, spec.Grip, MixamoLeftUtilityCarry, MixamoLeftUtilityWork, MixamoLeftUtilityReady),
         };
     }
 
     /// <summary>
     /// Resolves a rig-agnostic held prop binding for <paramref name="person"/> using the skeleton's
     /// <see cref="MotionBankRigMap"/> (<see cref="MotionBankArm.HandFrame"/> on canonical <c>ue5-core-82</c> rigs),
-    /// falling back cleanly to the legacy <c>mixamo-22</c> anatomical frame when finger landmarks are absent (#13421).
+    /// falling back cleanly to the legacy <c>mixamo-22</c> anatomical frame when finger landmarks are absent (#13421, #13441).
     /// </summary>
     internal static PersonHeldPropBinding? AssignForRig(PersonRecord person, MotionBankRigMap? rig)
     {
@@ -251,7 +316,7 @@ internal sealed class PersonHeldProps : IDisposable
         return ResolveBinding(spec, rig);
     }
 
-    /// <summary>Resolves one <see cref="PersonHeldPropSpec"/> onto a rig's <see cref="MotionBankHandFrame"/> with zero allocations.</summary>
+    /// <summary>Resolves one <see cref="PersonHeldPropSpec"/> onto a rig's <see cref="MotionBankHandFrame"/> via <see cref="PropGrip.FromHandFrame"/> with zero allocations.</summary>
     internal static PersonHeldPropBinding ResolveBinding(in PersonHeldPropSpec spec, MotionBankRigMap? rig)
     {
         bool isRight = spec.Grip is HeldPropGripKind.RightTool or HeldPropGripKind.RightStaff;
@@ -261,15 +326,20 @@ internal sealed class PersonHeldProps : IDisposable
             if (arm is { HandFrame: { } frame })
             {
                 string jointName = isRight ? Ue5RightHandJoint : Ue5LeftHandJoint;
-                return new PersonHeldPropBinding(spec.ContentPath, jointName, TransformForGrip(spec.Grip, frame));
+                return new PersonHeldPropBinding(
+                    spec.ContentPath,
+                    spec.Grip,
+                    GripFor(spec.Grip, frame, HeldPropStance.Carry, jointName),
+                    GripFor(spec.Grip, frame, HeldPropStance.Work, jointName),
+                    GripFor(spec.Grip, frame, HeldPropStance.Ready, jointName));
             }
         }
 
         return spec.Grip switch
         {
-            HeldPropGripKind.RightTool => new(spec.ContentPath, RightHandJoint, MixamoRightToolTransform),
-            HeldPropGripKind.RightStaff => new(spec.ContentPath, RightHandJoint, MixamoRightStaffTransform),
-            _ => new(spec.ContentPath, LeftHandJoint, MixamoLeftUtilityTransform),
+            HeldPropGripKind.RightTool => new(spec.ContentPath, spec.Grip, MixamoRightToolCarry, MixamoRightToolWork, MixamoRightToolReady),
+            HeldPropGripKind.RightStaff => new(spec.ContentPath, spec.Grip, MixamoRightStaffCarry, MixamoRightStaffWork, MixamoRightStaffReady),
+            _ => new(spec.ContentPath, spec.Grip, MixamoLeftUtilityCarry, MixamoLeftUtilityWork, MixamoLeftUtilityReady),
         };
     }
 
@@ -307,26 +377,5 @@ internal sealed class PersonHeldProps : IDisposable
         }
         loaded.Clear();
         unavailable.Clear();
-    }
-
-    /// <summary>Builds a right-handed orthonormal rotation mapping prop +Y to <paramref name="up"/> and prop +Z toward <paramref name="forwardHint"/>.</summary>
-    private static Quaternion BuildFromUpAndForward(Vector3 up, Vector3 forwardHint)
-    {
-        Vector3 yCol = Vector3.Normalize(up);
-        Vector3 xCol = Vector3.Normalize(Vector3.Cross(yCol, forwardHint));
-        Vector3 zCol = Vector3.Normalize(Vector3.Cross(xCol, yCol));
-        return BasisRotation(xCol, yCol, zCol);
-    }
-
-    /// <summary>Converts a right-handed orthonormal column basis (local X, Y, Z expressed in joint space) to a unit quaternion.</summary>
-    private static Quaternion BasisRotation(Vector3 xCol, Vector3 yCol, Vector3 zCol)
-    {
-        // System.Numerics Matrix4x4 is row-vector (v' = v * M), so rows hold the destination basis images of +X, +Y, +Z.
-        Matrix4x4 m = new(
-            xCol.X, xCol.Y, xCol.Z, 0f,
-            yCol.X, yCol.Y, yCol.Z, 0f,
-            zCol.X, zCol.Y, zCol.Z, 0f,
-            0f, 0f, 0f, 1f);
-        return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(m));
     }
 }
