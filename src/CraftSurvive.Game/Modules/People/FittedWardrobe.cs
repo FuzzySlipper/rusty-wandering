@@ -805,6 +805,7 @@ internal sealed class FittedFigure : IDisposable
     private OfFeet<Vector3> currentHips;
     private Transform groundedPlacement;
     private float lastLowerMetres;
+    private Vector3 droppedPropOriginDelta;
     private bool disposed;
 
     internal FittedLook Look { get; }
@@ -977,6 +978,8 @@ internal sealed class FittedFigure : IDisposable
         footwork?.MoveOrigin(delta);
         groundedPlacement = groundedPlacement with { Translation = groundedPlacement.Translation + delta };
         lastGroundY += delta.Y;
+        if (heldPropController is { IsDropped: true })
+            droppedPropOriginDelta += delta;
     }
 
     /// <summary>Notifies this fitted figure of a real connecting blow from <c>TownBlows</c> so <see cref="MotionSequence"/> immediately interrupts with <c>Flinch</c> or <c>Stagger -&gt; Fall</c> (#13441).</summary>
@@ -1071,6 +1074,7 @@ internal sealed class FittedFigure : IDisposable
         if (heldPropController is null || heldPropController.IsDropped || HeldProp is not PersonHeldPropBinding binding)
             return;
 
+        droppedPropOriginDelta = Vector3.Zero;
         if (!primaryJoints.IsEmpty && level.Parts[0].TryJoint(binding.JointName, out uint handJoint) && handJoint < (uint)primaryJoints.Length)
         {
             heldPropController.DropFromJointPose(
@@ -1090,12 +1094,22 @@ internal sealed class FittedFigure : IDisposable
         }
     }
 
+    /// <summary>Builds the detached dropped-prop <see cref="AppearanceFact"/> shifted by any post-drop <see cref="MoveOrigin"/> deltas (#13441 R13441-1).</summary>
+    internal AppearanceFact BuildDroppedPropFact(ulong objectId, Appearance appearance)
+    {
+        Transform dropped = heldPropController!.DroppedTransform;
+        if (droppedPropOriginDelta != Vector3.Zero)
+            dropped = dropped with { Translation = dropped.Translation + droppedPropOriginDelta };
+        return RustyWorlds.Presentation.HeldProp.Detached(objectId, appearance, in dropped);
+    }
+
     /// <summary>Re-attaches a dropped prop back onto the bearer's hand joint in Carry stance (#13441).</summary>
     internal void PickupHeldProp()
     {
         if (heldPropController is not { IsDropped: true } || HeldProp is not PersonHeldPropBinding binding)
             return;
         activePropStance = HeldPropStance.Carry;
+        droppedPropOriginDelta = Vector3.Zero;
         heldPropController.Pickup(binding.CarryGrip);
     }
 
@@ -1952,7 +1966,23 @@ internal sealed class FittedFigure : IDisposable
         if (primaryPoses.IsEmpty)
             return;
 
-        float weight = Math.Clamp(activeRagdoll.Blend, 0f, 1f);
+        float blend = Math.Clamp(activeRagdoll.Blend, 0f, 1f);
+        if (blend <= 0f)
+        {
+            for (int p = 1; p < instances.Length; p++)
+            {
+                engine.Animation.SetPose(new AnimationPoseRequest(
+                    instances[p],
+                    ReadOnlyMemory<TwoBoneIk>.Empty,
+                    ReadOnlyMemory<JointOverride>.Empty,
+                    ReadOnlyMemory<JointTwist>.Empty));
+            }
+            return;
+        }
+
+        // primaryPoses already reflects activeRagdoll.Blend over the clip on instances[0];
+        // copying those evaluated world poses at full weight (1f) prevents double-blending slave parts
+        // back toward their own clip when Blend < 1 (e.g. craft.people.anim ragdoll-active at 0.70, #13441 R13441-2).
         for (int p = 1; p < instances.Length; p++)
         {
             int[] map = slavePartToPrimaryJoint[p];
@@ -1968,7 +1998,7 @@ internal sealed class FittedFigure : IDisposable
                     PoseSpace.World,
                     w.Translation,
                     Quaternion.Normalize(w.Rotation),
-                    weight);
+                    1f);
             }
 
             engine.Animation.SetPose(new AnimationPoseRequest(

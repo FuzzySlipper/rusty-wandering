@@ -421,7 +421,7 @@ internal sealed class FittedResidents(
 
             if (propCtrl.IsDropped)
             {
-                facts.Add(propCtrl.BuildDroppedFact(wearer.HeldPropObjectId, propLook));
+                facts.Add(fig.BuildDroppedPropFact(wearer.HeldPropObjectId, propLook));
             }
             else if (wearer.Model.PropHung)
             {

@@ -7260,6 +7260,22 @@ Check.Section("HeldProp + PropGrip + PropAttachment stance grip blending, joint 
         Check.That(droppedFacts.Any(f => !f.HasParentObject && Vector3.Distance(f.Transform.Translation, droppedTf.Translation) < 1e-4f),
             "Published snapshot contains the grounded dropped prop AppearanceFact");
 
+        // 3b. R13441-1: Crossing a 1024 m world-origin rebase threshold while the prop is dropped shifts the detached
+        //     prop AppearanceFact by the exact same MoveOrigin delta so it stays right beside the downed resident until pickup!
+        Vector3 rebaseDelta = new(-1024f, 0f, -1024f);
+        origin -= rebaseDelta;
+        presence.MoveOrigin(rebaseDelta);
+        AppearanceFact[] rebasedDroppedFacts = StepAndCollectFacts(carrySnap);
+        Vector3 expectedShiftedDrop = droppedTf.Translation + rebaseDelta;
+        Vector3 expectedShiftedFigure = pos - origin;
+        Check.That(rebasedDroppedFacts.Any(f => !f.HasParentObject && Vector3.Distance(f.Transform.Translation, expectedShiftedDrop) < 1e-3f),
+            $"MoveOrigin({rebaseDelta}) shifts dropped prop AppearanceFact to {expectedShiftedDrop} alongside the downed resident (#13441 R13441-1)");
+        Check.That(Vector2.Distance(new(expectedShiftedDrop.X, expectedShiftedDrop.Z), new(expectedShiftedFigure.X, expectedShiftedFigure.Z)) < 1.5f,
+            "Rebased dropped prop remains within 1.5 m of the rebased downed resident (never stranded ~1 km away, #13441 R13441-1)");
+        // Restore origin cleanly before pickup check.
+        origin += rebaseDelta;
+        presence.MoveOrigin(-rebaseDelta);
+
         // 4. Clearing override picks the prop back up onto hand_r via HeldProp.Pickup + MeshJointAttachment!
         presence.SetMotionTestOverride(worker.Id, null);
         AppearanceFact[] pickedUpFacts = StepAndCollectFacts(carrySnap);
@@ -7469,13 +7485,35 @@ Check.Section("HumanoidRagdoll 11-bone ue5-core-82 dynamics, directional hit imp
             RagdollBlend: 0.70f));
         host.Call(engine =>
         {
-            presence.Sync(site.Key, [standSnap], playerWorld);
-            engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
-            presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+            for (int step = 0; step < 3; step++)
+            {
+                presence.Sync(site.Key, [standSnap], playerWorld);
+                presence.BeforeAppearanceSnapshot(drawn: true);
+                engine.Graphics.PublishSnapshot(presence.Facts(visible: true));
+                presence.AfterAppearanceSnapshot(drawn: true, deltaSeconds: Dt);
+            }
 
             Check.That(MathF.Abs(ragdoll.Blend - 0.70f) < 1e-3f, $"Active ragdoll blend updated cleanly to 0.70 (got {ragdoll.Blend:F3})");
             Check.That(presence.TryGetDebugState(adultMale.Id, out PersonPresenceDebugState dbg) && dbg.RagdollActive && dbg.ActiveLayer == "ragdoll-drive",
                 $"Debug state reports active driven ragdoll ({dbg.DescribeClip()})");
+
+            // R13441-2: At 0.70 active ragdoll blend after displacement, SyncSlavePartsToRagdoll must copy the primary's
+            // already-blended world pose at full weight (1.0) so pelvis & upper-body outfit joints match the primary
+            // skeleton instead of double-blending back toward the standing clip!
+            ReadOnlySpan<JointPose> p0 = engine.Animation.ReadJointPose(fig.Instances[0]).Joints.Span;
+            ReadOnlySpan<JointPose> p1 = engine.Animation.ReadJointPose(fig.Instances[1]).Joints.Span;
+            string[] checkJoints = ["pelvis", "spine_03", "head", "upperarm_r"];
+            foreach (string jName in checkJoints)
+            {
+                bool has0 = fig.Level.Parts[0].TryJoint(jName, out uint j0);
+                bool has1 = fig.Level.Parts[1].TryJoint(jName, out uint j1);
+                if (!has0 || !has1) continue;
+                Vector3 pos0 = p0[(int)j0].World.Translation;
+                Vector3 pos1 = p1[(int)j1].World.Translation;
+                float diff = Vector3.Distance(pos0, pos1);
+                Check.That(IsFiniteVec(pos0) && IsFiniteVec(pos1) && diff < 0.02f,
+                    $"0.70 active ragdoll copies already-blended primary joint '{jName}' onto outfit at full weight without double-blending (p0={pos0}, p1={pos1}, diff={diff:F4}m, #13441 R13441-2)");
+            }
 
             // Zero-alloc steady-state ReadPose verification.
             for (int w = 0; w < 8; w++) ragdoll.ReadPose(engine.Dynamics);
