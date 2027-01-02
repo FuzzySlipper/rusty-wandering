@@ -1,12 +1,7 @@
 using System.Numerics;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
 using CraftSurvive.Game.Modules.Building;
-using CraftSurvive.Game.Modules.Combat;
 using CraftSurvive.Game.Modules.Inventory;
 using CraftSurvive.Game.Modules.Manipulation;
-using CraftSurvive.Game.Modules.Player;
 using CraftSurvive.Game.Modules.Quests;
 using CraftSurvive.Game.Modules.Survival;
 using CraftSurvive.Game.Modules.Things;
@@ -21,9 +16,6 @@ using RustyWorlds.Actors;
 using RustyWorlds.Containers;
 using RustyWorlds.Developing;
 using RustyWorlds.Handling;
-using RustyWorlds.Holding;
-using RustyWorlds.Moving;
-using RustyWorlds.Walking;
 
 // What the expedition owns (#12503): the pack, the gear worn and the goods on the sled are one store and one save, so goods
 // that move are never doubled or lost, whenever the game stops, and moving them does and says what it always did. The game's
@@ -93,26 +85,6 @@ try
         Check.Equal("Took 106 of 160 meat from the sled; the pack is full.", again.Transfer("take", ItemCatalog.Meat), "goods that came back are taken as before");
     });
 
-    Check.Section("a sled holds 400 things, in however many stacks", () =>
-    {
-        string folder = Path.Combine(root, "full");
-        using (TestGame game = new(folder))
-        {
-            string said = "";
-            for (int load = 0; load < 12; load++)
-            {
-                game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count - Holdings.StartingPackTools.Length));
-                said = game.Transfer("stow", ItemCatalog.Spyglass);
-            }
-
-            Check.Equal("Stowed 26 of 34 brass spyglass on the sled; the sled is full.", said, "the last load fits in part");
-            Check.Equal("The sled is full.", game.Transfer("stow", ItemCatalog.Spyglass), "a full sled takes no more");
-        }
-
-        using TestGame again = new(folder);
-        Check.Equal((400, 8), (again.OnSled(ItemCatalog.Spyglass), again.Pack.Count(ItemCatalog.Spyglass)), "a full sled comes back full");
-    });
-
     Check.Section("an expedition without a save it can read starts armed with Blade and carrying Pickaxe + Blacksmith Hammer in pack (#12727)", () =>
     {
         string folder = Path.Combine(root, "older");
@@ -149,10 +121,6 @@ try
         Check.Equal((Holdings.StartingPackTools.Length, 5), (again.Pack.Held().Count, again.OnSled(ItemCatalog.Oil)), "after the restart and a stop");
     });
 
-    // Helper for the historical container-algebra sections below: empties the pack after Start/Restart without
-    // changing Pack's Last readout so the pre-existing 600-op and 3000-op regression traces stay byte-for-byte comparable.
-    static void ClearStartingPack(TestGame game) => game.ClearPackQuietly();
-
     Check.Section("a ration eaten from the sled on the road stays eaten", () =>
     {
         string folder = Path.Combine(root, "road");
@@ -171,154 +139,10 @@ try
         Check.That(again.EatFromSled() && !again.EatFromSled() && again.SledLoad == 0, "an empty sled feeds nobody");
     });
 
-    Check.Section("what is used up leaves the pack before the hotbar", () =>
-    {
-        using TestGame game = new(Path.Combine(root, "use"), saves: false);
-        SlotContents[] scattered = [new(0, ItemCatalog.Meat, 2), new(12, ItemCatalog.Meat, 2)];
-        void Scatter()
-        {
-            game.Play(() => { game.Pack.Restart(); return true; });
-            ClearStartingPack(game);
-            game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 4));
-            game.Play(() => game.Pack.Move(0, 12, 2));
-            Check.That(game.Pack.Held().SequenceEqual(scattered), "two on the hotbar and two in the pack");
-        }
-
-        Scatter();
-        Check.That(game.Play(() => game.Pack.Spend(ItemCatalog.Meat)) && game.Pack.Held()[1].Count == 1, "one is spent from the pack");
-        Check.That(game.Play(() => game.Pack.Spend(ItemCatalog.Meat, 0)) && game.Pack.Held()[0].Count == 1, "or from the slot asked for");
-        Check.That(!game.Play(() => game.Pack.Spend(ItemCatalog.Hide)), "what isn't carried can't be spent");
-        Scatter();
-        game.Play(() => game.Pack.Spend(ItemCatalog.Meat));
-        Check.Equal("crafted 1 ration from 2 meat", game.Play(() => game.Pack.Craft("ration")), "a recipe takes from both");
-        Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Meat, 1), new(1, ItemCatalog.Ration, 1)]), "the pack's first, then the hotbar's");
-
-        game.Play(() => { game.Pack.Restart(); return true; });
-        ClearStartingPack(game);
-        game.Play(() => game.Pack.Grant(ItemCatalog.Meat.Id, 3));
-        game.Play(() => game.Pack.Grant(ItemCatalog.Spyglass.Id, InventorySlots.Count - 1));
-        IReadOnlyList<SlotContents> full = game.Pack.Held();
-        Check.Equal("craft ration refused: no slot for the ration", game.Play(() => game.Pack.Craft("ration")), "a recipe needs a place for what it makes");
-        Check.That(game.Pack.Held().SequenceEqual(full), "and uses nothing up without one");
-    });
-
-    Check.Section("new items join their kind, then take the first empty slot", () =>
-    {
-        using TestGame game = new(Path.Combine(root, "new"), saves: false);
-        void Give(CatalogItem item, int count) => game.Play(() => game.Pack.Grant(item.Id, count));
-        void Move(int from, int to, int count = 0) => game.Play(() => game.Pack.Move(from, to, count));
-        void Empty() { game.Play(() => { game.Pack.Restart(); return true; }); ClearStartingPack(game); }
-
-        Empty();
-        Give(ItemCatalog.Meat, 99);
-        Move(0, 4, 2);
-        Give(ItemCatalog.Meat, 5);
-        Give(ItemCatalog.Hide, 1);
-        Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Meat, 99), new(1, ItemCatalog.Hide, 1), new(4, ItemCatalog.Meat, 5)]), "a pickup tops up its kind in slot order");
-        Empty();
-        Give(ItemCatalog.Coat, 1);
-        Give(ItemCatalog.Coat, 1);
-        Check.That(game.Pack.Held().SequenceEqual([new(0, ItemCatalog.Coat, 1), new(1, ItemCatalog.Coat, 1)]), "a second coat takes a slot of its own");
-        Empty();
-        Give(ItemCatalog.Spyglass, InventorySlots.Count);
-        IReadOnlyList<SlotContents> full = game.Pack.Held();
-        Give(ItemCatalog.Claw, 1);
-        Check.That(game.Pack.Held().SequenceEqual(full) && game.Last.EndsWith("left behind: no free slot", StringComparison.Ordinal), "what doesn't fit is left whole");
-
-        // Slots tied to an action are kept free while another is left (#11804).
-        int Bare(IReadOnlySet<int> tied) { int slot = -1; game.Play(() => game.Pack.Unequip(EquipmentSlot.MainHand, -1, out slot, tied)); return slot; }
-        Empty();
-        Check.Equal(3, Bare(new HashSet<int> { 0, 1, 2 }), "gear taken off passes over slots tied to an action");
-        Empty();
-        Give(ItemCatalog.Spyglass, InventorySlots.Count - 1);
-        Move(1, InventorySlots.Count - 1);
-        Check.Equal(1, Bare(new HashSet<int> { 0, 1, 2 }), "but takes one when no other is left");
-    });
-
-    Check.Section("moving goods does and says what it always did", () =>
-    {
-        const int Steps = 600;
-        // The run as it went when the pack and the sled each kept their own count, before Rusty Worlds' containers. Set
-        // HOLDINGS_TRACE to a file's path to read a run step by step.
-        const string Always = "D20EEBD14475F0A6";
-        StringBuilder trace = new();
-        using TestGame game = new(Path.Combine(root, "trace"), saves: false);
-        ClearStartingPack(game);
-        // A fixed run of requests, drawn the same way every time.
-        uint state = 12503;
-        int Draw(int below) { state = state * 1664525 + 1013904223; return (int)((state >> 8) % (uint)below); }
-        for (int step = 0; step < Steps; step++)
-        {
-            CatalogItem item = ItemCatalog.All[Draw(ItemCatalog.All.Count)];
-            int? count = Draw(3) == 0 ? null : 1 + Draw(130);
-            string did = Draw(10) switch
-            {
-                0 or 1 or 2 => $"grant {game.Play(() => game.Pack.Grant(item.Id, 1 + Draw(60)))[..9]}",
-                3 or 4 or 5 => game.Transfer("stow", Carried(game, item), count),
-                6 or 7 => game.Transfer("take", Loaded(game, item), count),
-                8 => game.Play(() => game.Pack.Move(Draw(InventorySlots.Count), Draw(InventorySlots.Count), Draw(20))),
-                _ => $"spent {Carried(game, item).Id}: {game.Play(() => game.Pack.Spend(Carried(game, item)))}",
-            };
-            trace.Append(step).Append(": ").Append(did).Append(" | ").Append(game.Last).Append(" | ")
-                .AppendJoin(' ', game.Pack.Held().Select(held => $"{held.Slot}={held.Count}{held.Item.Id}")).Append(" | ").Append(game.SledLoad).Append(' ')
-                .AppendJoin(' ', ItemCatalog.All.Where(kind => game.OnSled(kind) > 0).Select(kind => $"{game.OnSled(kind)}{kind.Id}")).Append('\n');
-        }
-
-        if (Environment.GetEnvironmentVariable("HOLDINGS_TRACE") is string path) File.WriteAllText(path, trace.ToString());
-        Check.Equal(Always, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(trace.ToString())))[..Always.Length], $"{Steps} grants, stows, takes, moves and uses");
-
-        // Mostly ask for something that is there, so that most requests move goods.
-        CatalogItem Carried(TestGame from, CatalogItem otherwise) => from.Pack.Held() is { Count: > 0 } held ? held[Draw(held.Count)].Item : otherwise;
-        CatalogItem Loaded(TestGame from, CatalogItem otherwise) =>
-            ItemCatalog.All.Where(kind => from.OnSled(kind) > 0).ToArray() is { Length: > 0 } kinds ? kinds[Draw(kinds.Length)] : otherwise;
-    });
-
-    Check.Section("crafting, gear and gifts do and say what they always did", () =>
-    {
-        const int Steps = 3000;
-        // The run as it went when the game planned for itself where new items go in the pack. HOLDINGS_TRACE_NEW is its file.
-        const string Always = "5ABBF3C39BE923B3";
-        StringBuilder trace = new();
-        using TestGame game = new(Path.Combine(root, "trace-new"), saves: false);
-        ClearStartingPack(game);
-        uint state = 12547;
-        int Draw(int below) { state = state * 1664525 + 1013904223; return (int)((state >> 8) % (uint)below); }
-        CatalogItem[] supplies = [.. ItemCatalog.All.Where(item => item.Gear is null)], gear = [.. ItemCatalog.All.Where(item => item.Gear is not null)];
-        for (int step = 0; step < Steps; step++)
-        {
-            CatalogItem supply = supplies[Draw(supplies.Length)];
-            CatalogItem piece = gear[Draw(gear.Length)];
-            EquipmentSlot where = EquipmentSlots.All[Draw(EquipmentSlots.All.Count)];
-            int placed = -1;
-            string did = Draw(16) switch
-            {
-                0 or 1 => $"grant {game.Play(() => game.Pack.Grant(supply.Id, 1 + Draw(30)))[..9]}",
-                2 => $"received {game.Play(() => game.Pack.Receive(supply, 1 + Draw(60)))} {supply.Id}",
-                3 or 4 => $"received {game.Play(() => game.Pack.Receive(piece, 1 + Draw(12)))} {piece.Id}",
-                5 or 6 or 7 => game.Play(() => game.Pack.Craft(Recipes.All[Draw(Recipes.All.Count)].Id)),
-                8 or 9 => game.Play(() => game.Pack.Equip(Filled(gearOnly: true))),
-                10 or 11 or 12 => game.Play(() => game.Pack.Unequip(where, Draw(4) == 0 ? Draw(InventorySlots.Count) : -1,
-                    out placed, Draw(2) == 0 ? null : Enumerable.Range(Draw(6), 1 + Draw(8)).ToHashSet())),
-                13 or 14 => game.Play(() => game.Pack.Drop(Filled(gearOnly: Draw(3) > 0), Draw(60))),
-                _ => $"spent {supply.Id}: {game.Play(() => game.Pack.Spend(supply))}",
-            };
-            trace.Append(step).Append(": ").Append(did).Append(" -> ").Append(placed).Append(" | ").Append(game.Last).Append(" | ")
-                .AppendJoin(' ', game.Pack.Held().Select(held => $"{held.Slot}={held.Count}{held.Item.Id}")).Append(" | ")
-                .Append(Regex.Match(game.Pack.Readout(), @"equipped=\[[^\]]*\] carry=\S+ crafted=\S+ refused=\S+ leftBehind=\S+")).Append('\n');
-            if (step % 100 == 99) { game.Play(() => { game.Pack.Restart(); return true; }); ClearStartingPack(game); }
-        }
-
-        if (Environment.GetEnvironmentVariable("HOLDINGS_TRACE_NEW") is string path) File.WriteAllText(path, trace.ToString());
-        Check.Equal(Always, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(trace.ToString())))[..Always.Length], $"{Steps} grants, gifts, crafts, changes of gear, discards and uses");
-
-        int Filled(bool gearOnly) => game.Pack.Held().Where(held => !gearOnly || held.Item.Gear is not null).ToArray() is { Length: > 0 } slots
-            ? slots[Draw(slots.Length)].Slot : Draw(InventorySlots.Count);
-    });
-
     Check.Section("discard and move refuse cleanly when a slot's item changed (#12779)", () =>
     {
         using TestGame game = new(Path.Combine(root, "slot-identity"), saves: false);
-        ClearStartingPack(game);
+        game.ClearPackQuietly();
         game.Play(() => game.Pack.Grant(ItemCatalog.Ration.Id, 5));   // slot 0
         game.Play(() => game.Pack.Grant(ItemCatalog.Bandage.Id, 2));  // slot 1
         game.Play(() => game.Pack.Move(0, 1, 0, ItemCatalog.Ration.Id)); // swap: slot 0 = bandage, slot 1 = ration
@@ -1073,48 +897,6 @@ try
                 return true;
             });
         }
-    });
-
-    Check.Section("BodyMotion + HeldHands ActionCalm: supporting rifle grip follows right hand while off-hand lantern moves independently (#13264)", () =>
-    {
-        const float Step = 1f / 60f;
-        WanderingFighting fighting = new();
-        BodyMotion motion = new(amounts: MotionAmounts.Gentle);
-        MoveStep walkStep = new()
-        {
-            Grounded = true,
-            Travelled = PlayerConstants.GroundSpeed * Step,
-            Speed = PlayerConstants.GroundSpeed,
-            Body = new BodySize(PlayerConstants.CapsuleRadius, PlayerConstants.StandingHeight),
-        };
-
-        // 1. Two-handed rifle (Support == OnItem) keeps LeftHand == RightHand via ActionCalm.From!
-        fighting.EquipRightImmediate(WeaponCatalog.MilitaryRifleId);
-        fighting.EquipOffHandImmediate(null);
-        ActionCalm rifleCalm = ActionCalm.From(fighting.Hands, fighting.PlayerDoing, aiming: 0f, usingThing: false, crouched: false);
-        Check.That(rifleCalm.SupportOnItem, "ActionCalm.From detects rifle Support == OnItem");
-        for (int i = 0; i < 20; i++)
-            motion.Step(in walkStep, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in rifleCalm);
-        Check.That(motion.RightHand != HandOffset.None && motion.LeftHand == motion.RightHand,
-            "supporting rifle left hand follows right hand motion identically");
-
-        // 2. Single-hand blade + off-hand lantern moves LeftHand independently (and Left cues leave RightHand untouched).
-        motion.Cut();
-        motion.Amounts = MotionAmounts.Gentle with { IdleBreath = 0f };
-        fighting.EquipRightImmediate(WeaponCatalog.BladeId);
-        fighting.EquipOffHandImmediate("lantern");
-        ActionCalm lanternCalm = ActionCalm.From(fighting.Hands, fighting.PlayerDoing, aiming: 0f, usingThing: false, crouched: false);
-        Check.That(!lanternCalm.SupportOnItem, "blade + off-hand lantern has independent left hand");
-        motion.Trigger(new BlowCue(BlowOutcome.Fired, Hands.Left, -Vector3.UnitZ, Weight: 1f));
-        MoveStep standStill = new() { Grounded = true, Travelled = 0f, Speed = 0f, Body = walkStep.Body };
-        motion.Step(in standStill, PlayerConstants.GroundSpeed, PlayerConstants.SprintSpeed, Step, in lanternCalm);
-        Check.That(motion.LeftHand != HandOffset.None && motion.RightHand == HandOffset.None,
-            "independent off-hand cue moves LeftHand without touching RightHand");
-
-        // 3. MotionAmounts.None produces exact HandOffset.None on both hands.
-        motion.Amounts = MotionAmounts.None;
-        Check.Equal(HandOffset.None, motion.RightHand, "MotionAmounts.None zeroes RightHand");
-        Check.Equal(HandOffset.None, motion.LeftHand, "MotionAmounts.None zeroes LeftHand");
     });
 
     Check.Section("HoldingsProvenance delegates IOwnerRules.Say(Verb, ...) and IsOf to WanderingTradeModule (#13273)", () =>

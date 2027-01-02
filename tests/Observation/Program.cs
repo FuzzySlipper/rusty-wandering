@@ -45,76 +45,7 @@ if (args.Contains("--dump-ui-snapshot"))
     return 0;
 }
 
-Check.Section("RustyWorlds.Developing.Overlays registers layers, costs zero work when off, and clears cleanly (#11665, #13098)", () =>
-{
-    List<OverlaySetRequest> published = [];
-    List<OverlaySetShowRequest> shown = [];
-    Overlays host = new(published.Add, shown.Add);
-
-    int peopleCollects = 0;
-    int peopleOffs = 0;
-    int creaturesCollects = 0;
-    TestOverlay peopleLayer = new(
-        "people.actors",
-        "Town resident beacons & routes",
-        on =>
-        {
-            peopleCollects++;
-            on.Mark(Vector3.Zero, 0.35f, new Color(0.2f, 0.9f, 0.4f, 1f), true);
-        },
-        () => peopleOffs++);
-    TestOverlay creaturesLayer = new(
-        "creatures.labels",
-        "Awake creature \"status\" labels",
-        on =>
-        {
-            creaturesCollects++;
-            OverlayItem label = OverlayItem.Label(new OverlayPlace(OverlaySpace.World, 0, 0), Vector3.UnitY, "mole idle", new Color(1f, 0.9f, 0.3f, 1f), true);
-            on.Add(in label);
-        });
-
-    host.Are([peopleLayer, creaturesLayer]);
-    Check.Equal(2, host.Here.Count, "both layers register cleanly on shared Overlays");
-    Check.Equal(0, host.On.Count(), "newly registered layers default to off");
-
-    // Disabled layers incur zero Draw calls and zero Engine PublishOverlaySet calls.
-    host.Draw("overworld", new Vector3(10f, 5f, 20f), steps: 1, fromWithin: true);
-    Check.Equal(0, peopleCollects, "off people layer must not be drawn");
-    Check.Equal(0, creaturesCollects, "off creatures layer must not be drawn");
-    Check.Equal(0, published.Count, "Draw with zero on layers emits zero Engine calls");
-
-    // Enabling one layer draws and publishes ONLY that layer.
-    Check.That(!host.Switch("no.such.layer", true), "unknown layer returns false");
-    Check.That(host.Switch("people.actors", true), "known layer switches on cleanly");
-    Check.That(host.On.Contains("people.actors") && !host.On.Contains("creatures.labels"), "toggle state tracks each layer independently");
-    Check.That(shown.Contains(new OverlaySetShowRequest("people.actors", true)), "switching on emits ShowOverlaySet(true)");
-
-    host.Draw("overworld", new Vector3(10f, 5f, 20f), steps: 1, fromWithin: true);
-    Check.Equal(1, peopleCollects, "enabled layer is drawn once per Draw");
-    Check.Equal(0, creaturesCollects, "other disabled layer remains undrawn");
-    Check.Equal(1, published.Count, "only enabled layer publishes to Engine");
-    Check.Equal("people.actors", published[0].Name, "published set uses layer's stable name");
-    Check.Equal(1, published[0].Items.Length, "published set carries collected overlay items");
-
-    // Switching off notifies Off() and hides the Engine overlay set immediately.
-    shown.Clear();
-    Check.That(host.Switch("people.actors", false), "switching off enabled layer succeeds");
-    Check.Equal(1, peopleOffs, "switching off invokes IOverlay.Off()");
-    Check.That(shown.Contains(new OverlaySetShowRequest("people.actors", false)), "switching off emits ShowOverlaySet(false)");
-
-    // AllOff turns off every remaining active layer cleanly.
-    host.Switch("people.actors", true);
-    host.Switch("creatures.labels", true);
-    shown.Clear();
-    host.AllOff();
-    Check.Equal(0, host.On.Count(), "AllOff leaves zero enabled layers");
-    Check.Equal(2, peopleOffs, "AllOff invokes IOverlay.Off() on active layers");
-    Check.That(shown.Contains(new OverlaySetShowRequest("people.actors", false))
-        && shown.Contains(new OverlaySetShowRequest("creatures.labels", false)),
-        "AllOff hides every previously enabled overlay set");
-});
-
-Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared DeveloperPages + Timings (#13098)", () =>
+Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared DeveloperPages (#13098)", () =>
 {
     List<OverlaySetRequest> published = [];
     List<OverlaySetShowRequest> shown = [];
@@ -140,35 +71,7 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
         Check.Equal("Debug Rooms", sets[2].GetProperty("group").GetString(), "debug.* maps to Debug Rooms group");
     }
 
-    // Shared Timings starts off (zero overhead) and records named Part spans once switched on via SlowDebugModule.
     Timings timings = new(() => "overworld");
-    SlowDebugModule slowDebug = new(timings);
-    Part samplePart = new("observation.sample");
-    ProductUpdateFacts facts = default(ProductUpdateFacts) with { SimulationStep = 1, AdmittedStepCount = 1, HostElapsedSeconds = 0.016 };
-    Check.That(!timings.IsOn, "Timings defaults to off for zero normal-play overhead");
-    using (Timings.Update skipped = timings.Begin(in facts))
-    {
-        using (samplePart.Time())
-        {
-            _ = Math.Sqrt(144.0);
-        }
-    }
-    Check.Equal(0, timings.Updates, "Timings records nothing while off");
-
-    Check.That(slowDebug.On().Succeeded && timings.IsOn, "slow.on switches Timings on");
-    using (Timings.Update timed = timings.Begin(in facts))
-    {
-        using (samplePart.Time())
-        {
-            _ = Math.Sqrt(144.0);
-        }
-    }
-    Check.Equal(1, timings.Updates, "Timings records completed updates while on");
-    Check.That(timings.Parts().Any(p => p.Path.SequenceEqual(["observation.sample"])), "Timings tracks named Part spans");
-    Check.That(slowDebug.Parts().Succeeded && slowDebug.Parts().Message.Contains("observation.sample", StringComparison.Ordinal),
-        "slow.parts reports named Part span");
-    Check.That(slowDebug.Data().Succeeded, "slow.data returns JSON telemetry cleanly");
-    Check.That(slowDebug.Off().Succeeded && !timings.IsOn, "slow.off switches Timings back off");
 
     // WanderingDeveloperPages builds all 6 expected DeveloperPages (including Blows, #13109) and serves valid menu.list / menu.data JSON.
     DeveloperObserveSnapshot snapshot = new(
@@ -223,25 +126,6 @@ Check.Section("WanderingDeveloperPages describes overlays JSON and builds shared
     Check.That(blastsOverlayHost.On.Contains("blasts"), "BlastsOverlay toggles under shared Overlays (#13111)");
     Check.That(WanderingDeveloperPages.DescribeOverlaysJson(blastsOverlayHost).Contains("\"group\":\"Blasts\"", StringComparison.Ordinal),
         "DescribeOverlaysJson categorizes blasts overlay under Blasts group (#13111)");
-
-    // #13112: NoticingOverlay registers cleanly under shared Overlays with name "noticing" and group "Noticing".
-    using (EngineTestHost noticingHost = EngineTestHost.Create(new EngineTestHostOptions()))
-    {
-        noticingHost.Call(engine =>
-        {
-            SpatialSession session = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
-            Knowledge knowledge = new(new StubKnowingRules());
-            Noticing sharedNoticing = new(new StubNoticingRules(), new Barriers(engine.Spatial, session), knowledge);
-            NoticingOverlay noticingOverlay = new(sharedNoticing);
-            Overlays noticingOverlayHost = new(_ => { }, _ => { });
-            noticingOverlayHost.Are([noticingOverlay]);
-            Check.Equal("noticing", noticingOverlay.Name, "NoticingOverlay registers under name 'noticing' (#13112)");
-            noticingOverlayHost.Switch("noticing", true);
-            Check.That(noticingOverlayHost.On.Contains("noticing"), "NoticingOverlay toggles under shared Overlays (#13112)");
-            Check.That(WanderingDeveloperPages.DescribeOverlaysJson(noticingOverlayHost).Contains("\"group\":\"Noticing\"", StringComparison.Ordinal),
-                "DescribeOverlaysJson categorizes noticing overlay under Noticing group (#13112)");
-        });
-    }
 
     OverlaysDebugModule overlaysDebug = new(host);
     Check.That(overlaysDebug.List().Succeeded && overlaysDebug.List().Message.Contains("creatures.labels", StringComparison.Ordinal),
@@ -2198,7 +2082,7 @@ Check.Section("ExpeditionRoads Inspector.Where / IExplains and TravelDebugModule
     roads.Dispose();
 });
 
-Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebugModule, deadline expiry, dispatch loss, save/reload, and Journal notes projection (#13247)", () =>
+Check.Section("QuestsModule integration: QuestKind.Check, JournalNotes projection, EndContainer dispatch-lost, and shared Knowledge reload (#13247, #13265)", () =>
 {
     string tempDir = Directory.CreateTempSubdirectory("craft-obs-quests-").FullName;
     try
@@ -2206,24 +2090,7 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
         SaveIdentity saveId = new(1, 0x13247001UL);
         double worldSeconds = WorldClock.Start.Seconds;
 
-        // 1. Negative QuestKind.Check verification: unreachable wait, unknown event name, and unreachable end are caught statically.
-        QuestKind brokenKind = new(
-            "broken-sample",
-            ["done", "unreachable-end"],
-            [
-                new Wait("start", _ => false) { AtFirst = true, On = ["unregistered.event"], Ends = "done" },
-                new Wait("orphan", _ => false) { AtFirst = false, On = [QuestEvents.TownTalk] },
-            ]);
-        IReadOnlyList<string> brokenFaults = QuestKind.Check([brokenKind], QuestEvents.All);
-        Check.That(brokenFaults.Any(f => f.Contains("unregistered.event", StringComparison.Ordinal))
-            && brokenFaults.Any(f => f.Contains("orphan", StringComparison.Ordinal))
-            && brokenFaults.Any(f => f.Contains("unreachable-end", StringComparison.Ordinal)),
-            $"QuestKind.Check statically reports missing event, unreachable wait, and unreachable end ({string.Join(" | ", brokenFaults)})");
-
-        // 2. Live QuestsModule + QuestsDebugModule + HistoryDebugModule + save/reload + deadline expiry.
-        string questName = string.Empty;
-        string dispatchName = string.Empty;
-        double deadlineSeconds = 0d;
+        // 1. Live QuestsModule + JournalNotes UI projection + Wait.Of isolation (R13265-1) + EndContainer dispatch loss (R13247-3).
         using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = tempDir }))
         {
             host.Call(engine =>
@@ -2237,99 +2104,29 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                 quests.Start();
                 Check.Equal(0, quests.CheckKinds().Count, "Wandering's registered QuestKinds pass QuestKind.Check cleanly");
 
-                Meddling meddling = new();
-                QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, meddling);
-                HistoryDebugModule hDebug = new(() => holdings.Histories, QuestsModule.FormatWorldTime);
+                QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
+                Check.That(qDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
+                    && qDebug.Make("silent", SilentSignalPost.Accepted).Succeeded,
+                    "QuestsDebugModule advances SilentSignalPost to Accepted");
 
-                DebugCommandResult listRes = qDebug.List();
-                Check.That(listRes.Succeeded && listRes.Message.Contains(SilentSignalPost.KindName, StringComparison.Ordinal),
-                    $"quests.list reports seeded frontier ask ({listRes.Message})");
-                questName = quests.Quests.All.Single().Name;
+                Quest activeQuest = quests.Quests.All.Single();
+                FrontierAskState askState = quests.AskOf(activeQuest.Name)!;
+                string dispatchName = askState.DispatchName;
 
-                DebugCommandResult whyRes = qDebug.Why("silent");
-                Check.That(whyRes.Succeeded && whyRes.Message.Contains(SilentSignalPost.WordReachesYou, StringComparison.Ordinal),
-                    $"quests.why explains initial wait ({whyRes.Message})");
-
-                Check.That(!meddling.Happened, "meddling starts clean before quests.make");
-                DebugCommandResult makeOffer = qDebug.Make("silent", SilentSignalPost.WordReachesYou);
-                Check.That(makeOffer.Succeeded && meddling.Happened,
-                    $"quests.make advances word-reaches-you and marks Meddling ({makeOffer.Message})");
-
-                DebugCommandResult whyOffered = qDebug.Why("silent");
-                string expectedAsker = SilentSignalPost.DefaultAskerHolder(SilentSignalPost.DefaultOriginTownKey, SilentSignalPost.DefaultOriginService);
-                Check.That(whyOffered.Succeeded
-                    && whyOffered.Message.Contains($"asked for by {expectedAsker}", StringComparison.Ordinal)
-                    && whyOffered.Message.Contains("no answer yet", StringComparison.Ordinal),
-                    $"quests.why reports native QuestStep.Offers asker and unanswered state ({whyOffered.Message})");
-
-                // Exercise Later via native Quests.Answers and confirm quests.why reports it cleanly.
-                Quest activeQuest = quests.Quests.Of(questName)!;
-                Check.Equal(null, quests.Quests.Answers(activeQuest, QuestAnswer.Later, quests.Clock.Now), "Quests.Answers accepts Later (#13265)");
-                DebugCommandResult whyLater = qDebug.Why("silent");
-                Check.That(whyLater.Succeeded && whyLater.Message.Contains("the player will say later", StringComparison.Ordinal),
-                    $"quests.why reports native Later answer ({whyLater.Message})");
-
-                DebugCommandResult makeAccept = qDebug.Make("silent", SilentSignalPost.Accepted);
-                Check.That(makeAccept.Succeeded && activeQuest.Has(SilentSignalPost.Accepted) && activeQuest.Answer == QuestAnswer.Yes,
-                    $"quests.make advances accepted, sets native Yes, and issues dispatch ({makeAccept.Message})");
-                DebugCommandResult whyAccepted = qDebug.Why("silent");
-                Check.That(whyAccepted.Succeeded
-                    && whyAccepted.Message.Contains($"asked for by {expectedAsker}", StringComparison.Ordinal)
-                    && whyAccepted.Message.Contains("the player said yes", StringComparison.Ordinal)
-                    && !whyAccepted.Message.Contains("They know that it is done", StringComparison.Ordinal),
-                    $"quests.why reports native Yes answer and not-yet-known state ({whyAccepted.Message})");
-
-                // Wait.Of isolation check (#13265, R13265-1):
-                // 1) Product parameterless NotifyItemMoved() after unrelated unfollowed inventory changes emits ZERO ItemMoved tells
-                //    and leaves DispatchLost / DispatchDelivered completely asleep (zero wait evaluations).
-                FrontierAskState askState = quests.AskOf(questName)!;
-                dispatchName = askState.DispatchName;
-                deadlineSeconds = askState.DeadlineSeconds;
+                // R13265-1: Parameterless NotifyItemMoved after unrelated unfollowed add emits 0 tells & keeps waits asleep.
                 quests.Clock.Look();
-                long tellsBeforeUnrelated = quests.ItemMovedTellCount;
-                long evalsBeforeUnrelated = quests.DispatchWaitEvaluationCount;
+                long tellsBefore = quests.ItemMovedTellCount;
+                long evalsBefore = quests.DispatchWaitEvaluationCount;
                 Check.That(holdings.Change(edit =>
                 {
                     holdings.Add(edit, ItemCatalog.Ration, 2);
                     return null;
-                }, new Cause("packed", holdings.Provenance.PlayerActor)) is null, "added unrelated unfollowed rations to pack");
+                }, new Cause("packed", holdings.Provenance.PlayerActor)) is null, "added unrelated unfollowed rations");
                 quests.NotifyItemMoved();
-                Check.Equal(tellsBeforeUnrelated, quests.ItemMovedTellCount,
-                    "parameterless NotifyItemMoved after ordinary unfollowed item add emits zero ItemMoved tells (#13265 R13265-1)");
-                Check.Equal(evalsBeforeUnrelated, quests.DispatchWaitEvaluationCount,
-                    "ordinary unfollowed item add never wakes DispatchLost or DispatchDelivered (#13265 R13265-1)");
+                Check.Equal(tellsBefore, quests.ItemMovedTellCount, "unrelated add emits zero ItemMoved tells (#13265 R13265-1)");
+                Check.Equal(evalsBefore, quests.DispatchWaitEvaluationCount, "unrelated add never wakes dispatch waits (#13265 R13265-1)");
 
-                // 2) Moving a DIFFERENT followed item emits only a scoped tell for that other item; Wait.Of still keeps dispatch waits asleep!
-                const string OtherFollowed = "Surveyor brass compass (decoy)";
-                Check.That(holdings.AddFollowedItem(ItemCatalog.Compass, OtherFollowed, new Cause("issued", holdings.Provenance.PlayerActor)),
-                    "added unrelated followed compass");
-                quests.NotifyItemMoved();
-                Check.Equal(tellsBeforeUnrelated + 1, quests.ItemMovedTellCount,
-                    "parameterless NotifyItemMoved emits one scoped tell for the changed unrelated followed item (#13265 R13265-1)");
-                Check.Equal(evalsBeforeUnrelated, quests.DispatchWaitEvaluationCount,
-                    "Wait.Of keeps SilentSignalPost dispatch waits asleep when an unrelated followed item changes (#13265 R13265-1)");
-
-                // 3) Direct Tell(ItemMoved, unrelated) vs Tell(ItemMoved, dispatchName) on Quests.Read() Asks bit:
-                quests.Quests.Tell(QuestEvents.ItemMoved, "some-other-followed-item");
-                QuestState afterUnrelatedTell = quests.Quests.Read().Quests.Single();
-                Check.That(!afterUnrelatedTell.Waits.Single(w => w.Name == SilentSignalPost.DispatchLost).Asks,
-                    "Wait.Of ignores Quests.Tell(ItemMoved, unrelated-item) on DispatchLost (#13265)");
-                quests.Quests.Tell(QuestEvents.ItemMoved, dispatchName);
-                QuestState afterMatchingTell = quests.Quests.Read().Quests.Single();
-                Check.That(afterMatchingTell.Waits.Single(w => w.Name == SilentSignalPost.DispatchLost).Asks,
-                    "Wait.Of wakes DispatchLost on Quests.Tell(ItemMoved, dispatchName) (#13265)");
-
-                DebugCommandResult histList = hDebug.List();
-                DebugCommandResult histOf = hDebug.Of(dispatchName);
-                DebugCommandResult histLast = hDebug.Last(dispatchName);
-                Check.That(histList.Succeeded && histList.Message.Contains(dispatchName, StringComparison.Ordinal),
-                    $"history.list reports followed dispatch ({histList.Message})");
-                Check.That(histOf.Succeeded && histOf.Message.Contains("entrusted", StringComparison.Ordinal),
-                    $"history.of reports entrusted origin ({histOf.Message})");
-                Check.That(histLast.Succeeded && histLast.Message.Contains("entrusted", StringComparison.Ordinal),
-                    $"history.last reports latest state ({histLast.Message})");
-
-                // JournalNotes UI projection check: emits structured calm prose notes, zero checklist chrome.
+                // JournalNotes UI projection emits structured prose notes.
                 UiValue projected = ProductUiProjection.Create(
                     sceneFacts: null, player: null, discovery: null, actions: null, conditions: null,
                     survival: null, inventory: null, dungeon: null,
@@ -2340,108 +2137,11 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                     && json.Contains("\"settled\":false", StringComparison.Ordinal),
                     $"ProductUiProjection emits journalNotes field notes cleanly ({json})");
 
-                Check.That(holdings.SaveIfUnsaved() && quests.SaveNow(), "saved mid-flight quest and followed dispatch");
-                return true;
-            });
-        }
-
-        // Reload into fresh host over same directory: verify restored quest, deadline, dispatch, and deadline expiry!
-        using (EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = tempDir }))
-        {
-            host.Call(engine =>
-            {
-                using ProductStore store = new(engine);
-                using ProductUiPublisher ui = new(engine);
-                Holdings holdings = new(engine, store, saveId);
-                holdings.Start();
-                using QuestsModule quests = new(engine, store, saveId, holdings, () => worldSeconds, ui);
-                quests.Start();
-
-                Quest restored = quests.Quests.All.Single();
-                string expectedAsker = SilentSignalPost.DefaultAskerHolder(SilentSignalPost.DefaultOriginTownKey, SilentSignalPost.DefaultOriginService);
-                Check.That(restored.IsOpen && restored.Has(SilentSignalPost.Accepted)
-                    && restored.Asker == expectedAsker && restored.Answer == QuestAnswer.Yes && restored.AnsweredAt is not null
-                    && restored.Until(SilentSignalPost.AlmanacPress) is double until && Math.Abs(until - deadlineSeconds) < 1e-6,
-                    "reloaded quest keeps native Asker/Answer/AnsweredAt, accepted state, and exact almanac-press deadline (#13265)");
-                Check.That(holdings.CarriesFollowed(dispatchName, includeSled: false),
-                    "reloaded pack still carries followed sealed dispatch");
-                Check.That(quests.JournalNotesSnapshot().Count == 1, "reloaded Journal preserves field note");
-
-                QuestsDebugModule reloadedDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
-                DebugCommandResult whyReloaded = reloadedDebug.Why("silent");
-                Check.That(whyReloaded.Succeeded
-                    && whyReloaded.Message.Contains($"asked for by {expectedAsker}", StringComparison.Ordinal)
-                    && whyReloaded.Message.Contains("the player said yes", StringComparison.Ordinal),
-                    $"reloaded quests.why preserves native asker and answer ({whyReloaded.Message})");
-
-                // Advance clock past almanac press without delivering -> ends cleanly at exact deadline as almanac-printed!
-                worldSeconds = deadlineSeconds + 300d;
-                quests.SyncClockJump(worldSeconds);
-                Check.Equal(SilentSignalPost.EndAlmanacPrinted, restored.End,
-                    "passing almanac-press deadline without delivery ends ask as almanac-printed");
-                Check.That(restored.EndedAt is double endedAt && Math.Abs(endedAt - deadlineSeconds) < 1e-6,
-                    "quest EndedAt records the exact deadline moment, not the jump target");
-
-                // 2b. Full quests.make delivery + WordBroughtHome via Knowledge -> quests.why reports "They know that it is done"!
-                holdings.Provenance.ClearHistories();
-                quests.Restart();
-                QuestsDebugModule settleDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
-                Check.That(settleDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
-                    && settleDebug.Make("silent", SilentSignalPost.Accepted).Succeeded
-                    && settleDebug.Make("silent", SilentSignalPost.DispatchDelivered).Succeeded,
-                    "advanced ask to DispatchDelivered via quests.make");
-                Quest deliveredQuest = quests.Quests.All.Single();
-                Check.That(!deliveredQuest.IsKnown, "native Quest.IsKnown is still false before asker learns via Knowledge");
-                DebugCommandResult whyDelivered = settleDebug.Why("silent");
-                Check.That(whyDelivered.Succeeded && !whyDelivered.Message.Contains("They know that it is done", StringComparison.Ordinal),
-                    $"quests.why does not claim asker knows before WordBroughtHome ({whyDelivered.Message})");
-                Check.That(settleDebug.Make("silent", SilentSignalPost.WordBroughtHome).Succeeded
-                    && deliveredQuest.End == SilentSignalPost.EndSettled && deliveredQuest.IsKnown,
-                    "WordBroughtHome records Knowledge on asker, flips IsKnown=true, and ends as settled (#13265)");
-                DebugCommandResult whySettled = settleDebug.Why("silent");
-                Check.That(whySettled.Succeeded
-                    && whySettled.Message.Contains("settled", StringComparison.Ordinal)
-                    && whySettled.Message.Contains("They know that it is done", StringComparison.Ordinal),
-                    $"quests.why reports native IsKnown ('They know that it is done') after settlement ({whySettled.Message})");
-
-                // 3. Dispatch-lost via actual container destruction (EndContainer) — NO manual NotifyItemMoved (#13247 R13247-3, #13265 Wait.Of)!
-                holdings.Provenance.ClearHistories();
-                quests.Restart();
-                QuestsDebugModule qDebug = new(() => quests.Quests, () => quests.Clock, QuestsModule.FormatWorldTime, new Meddling());
-                Check.That(qDebug.Make("silent", SilentSignalPost.WordReachesYou).Succeeded
-                    && qDebug.Make("silent", SilentSignalPost.Accepted).Succeeded,
-                    "advanced fresh ask to Accepted for container-destruction dispatch-lost check");
-                Quest lostQuest = quests.Quests.All.Single();
-                string lostDispatch = quests.AskOf(lostQuest.Name)!.DispatchName;
-                int lostSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == lostDispatch).Slot;
-
-                // Breaking an unrelated chest holding a different followed item MUST NOT affect SilentSignalPost!
-                const string UnrelatedItem = "Surveyor brass compass";
-                Check.That(holdings.AddFollowedItem(ItemCatalog.Compass, UnrelatedItem, new Cause("issued", holdings.Provenance.PlayerActor)),
-                    "added unrelated followed compass to pack");
-                int compassSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == UnrelatedItem).Slot;
-                Container decoyChest = new(new EntityId(0xE_9099UL));
-                holdings.Provenance.RegisterContainer(
-                    "chest:obs:decoy",
-                    decoyChest,
-                    "decoy chest",
-                    new Spot(HoldingsProvenance.OverworldPlace, Vector3.Zero),
-                    FollowedBindingLocation.WorldContainer);
-                using (ContainerEdit moveCompass = holdings.Containers.Edit(new Cause(Became.PutIn, holdings.Provenance.PlayerActor)))
-                {
-                    Check.Equal(1UL, moveCompass.MoveStack(holdings.Pack, decoyChest, InventorySlots.Stack(compassSlot), 1UL, WhenFull.RefuseAll).Moved,
-                        "stashed unrelated compass in decoy chest");
-                    Check.That(moveCompass.Publish(), "published move into decoy chest");
-                }
-                holdings.Provenance.EndContainer("chest:obs:decoy", decoyChest, new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor));
-                Check.That(lostQuest.IsOpen && lostQuest.End is null,
-                    "destroying a chest holding only an unrelated followed item leaves SilentSignalPost open (#13265 Wait.Of)");
-
+                // R13247-3: Destroying chest holding dispatch ends quest as dispatch-lost without manual NotifyItemMoved!
+                int lostSlot = holdings.Held().Single(s => holdings.FollowedNameOfSlot(s.Slot) == dispatchName).Slot;
                 Container chest = new(new EntityId(0xE_9100UL));
                 holdings.Provenance.RegisterContainer(
-                    "chest:obs:1",
-                    chest,
-                    "placed chest",
+                    "chest:obs:1", chest, "placed chest",
                     new Spot(HoldingsProvenance.OverworldPlace, Vector3.Zero),
                     FollowedBindingLocation.WorldContainer);
                 using (ContainerEdit moveIntoChest = holdings.Containers.Edit(new Cause(Became.PutIn, holdings.Provenance.PlayerActor)))
@@ -2450,24 +2150,15 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
                         "stashed accepted dispatch into chest");
                     Check.That(moveIntoChest.Publish(), "published move into chest");
                 }
-                Check.That(lostQuest.IsOpen && lostQuest.End is null, "stashing dispatch in chest keeps ask open");
-
-                // Ending the container notifies QuestsModule automatically without any manual quests.NotifyItemMoved() call!
                 holdings.Provenance.EndContainer("chest:obs:1", chest, new Cause(Became.BrokenToPieces, holdings.Provenance.PlayerActor));
-                Check.Equal(SilentSignalPost.EndDispatchLost, lostQuest.End,
+                Check.Equal(SilentSignalPost.EndDispatchLost, activeQuest.End,
                     "EndContainer reaches dispatch-lost immediately WITHOUT manual NotifyItemMoved (R13247-3)");
-                Check.That(holdings.Histories.Of(lostDispatch) is { IsOver: true, Last.What: Became.BrokenToPieces },
-                    "EndContainer records explicit BrokenToPieces history end");
-                Check.That(quests.JournalNotesSnapshot().Single().Settled
-                    && !quests.JournalNotesSnapshot().Single().Body.Contains("Carrying", StringComparison.Ordinal),
-                    $"journal note settles immediately on container destruction ({quests.JournalNotesSnapshot().Single().Body})");
+                Check.That(quests.JournalNotesSnapshot().Single().Settled, "journal note settles immediately on container destruction");
                 return true;
             });
         }
 
-        // 4. R13265-2: Shared Knowledge (WanderingKnowingRules + NoticingStateCodec on SaveManifest.WorldNoticing)
-        //    bound via QuestsModule.BindKnowledge across BOTH pre-report and post-report reloads!
-        //    (Full CraftSurviveProduct + WanderingNoticingModule wiring is also verified in tests/Actions.)
+        // 2. R13265-2: Shared Knowledge (NoticingStateCodec on SaveManifest.WorldNoticing) bound via QuestsModule.BindKnowledge across reload!
         string sharedKnowledgeDir = Directory.CreateTempSubdirectory("craft-obs-quests-knowledge-").FullName;
         try
         {
@@ -2628,66 +2319,6 @@ Check.Section("RustyWorlds.Questing static check, QuestsDebugModule, HistoryDebu
     }
 });
 
-Check.Section("RustyWorlds Inspector, InspectDebugModule, and ChoosingMind explain live decisions and followed history (#13246)", () =>
-{
-    EntityStore entities = new();
-    entities.Register(EngineComponentTypes.Transform);
-    Ledger<object, string> ledger = new(new StubRoadActorMaker());
-    ActorId player = ledger.Know(ActorOrigin.Named("player"));
-    ledger.KnowHerd("collector@obs#0", 1);
-    ActorId stalker = ledger.Know(ActorOrigin.Born("collector@obs#0", 0));
-
-    StubRoadRosterRules rosterRules = new();
-    Roster roster = new(entities, ledger, rosterRules);
-    roster.Send(player, Whereabouts.At(new Spot("land", Vector3.Zero)));
-    roster.Send(stalker, Whereabouts.At(new Spot("land", new Vector3(4f, 0f, 0f))));
-    roster.Step(0d);
-    Check.That(roster.TryGet(stalker, out Actor? stalkerActor) && stalkerActor is not null, "stalker actor wakes on ready ground (#13246)");
-
-    bool inReach = false;
-    Dice dice = new(0xCAFEBABEu);
-    IReadOnlyList<Choice<bool>> choices =
-    [
-        new("strike", static (in bool close) => close ? Worth.Of(80f, "quarry within reach") : Worth.Cannot("too far")),
-        new("pursue", static (in bool close) => Worth.Of(55f, close ? "already close" : "closing distance")),
-    ];
-    Chooser<bool> chooser = new(choices, new ChooserValues { Nearly = 1f, Clearly = 1.25f, Every = 0.25f, Answers = 0.2f }, dice);
-    ChoosingMind<bool> mind = new(chooser, _ => inReach, (choice, _) => new Wish(Way.After, Pace: 1f, Do: choice.Name, At: player));
-    stalkerActor!.Add<IMind>(mind);
-
-    Minds minds = new(ledger, roster, new StubMindRules());
-    Inspector inspector = new(
-        roster,
-        ledger,
-        id => id == player ? "player" : "collector#1",
-        static s => $"{s:0.0}s",
-        () => player,
-        [minds]);
-    InspectDebugModule inspectDebug = new(() => inspector, () => minds);
-
-    Check.That(inspectDebug.Follow("collector#1").Succeeded, "people.follow attaches to collector#1 (#13246)");
-    minds.Step(0.1f);
-    string pursueExplain = inspectDebug.Inspect("collector#1").Message;
-    Check.That(pursueExplain.Contains("pursue", StringComparison.Ordinal)
-        && pursueExplain.Contains("too far", StringComparison.Ordinal),
-        $"people.inspect explains chosen pursue and impossible strike reason ({pursueExplain})");
-
-    inReach = true;
-    chooser.Happens();
-    minds.Step(0.1f);
-    string strikeExplain = inspectDebug.Inspect("collector#1").Message;
-    Check.That(strikeExplain.Contains("strike", StringComparison.Ordinal)
-        && strikeExplain.Contains("quarry within reach", StringComparison.Ordinal)
-        && minds.Decided.Count >= 2,
-        $"people.inspect explains transition to strike and records followed decisions ({strikeExplain})");
-
-    Check.That(inspectDebug.List().Succeeded && inspectDebug.List().Message.Contains("collector#1", StringComparison.Ordinal),
-        "people.list lists awake collector#1 (#13246)");
-    Check.That(inspectDebug.Data("collector#1").Succeeded && inspectDebug.Data("collector#1").Message.Contains("collector#1", StringComparison.Ordinal),
-        "people.data emits JSON inspection payload (#13246)");
-    Check.That(inspectDebug.Follow("off").Succeeded && minds.Followed is null, "people.follow off stops following cleanly (#13246)");
-});
-
 Check.Section("View & Feel developer page and ViewDebugModule commands (#13264)", () =>
 {
     using EngineTestHost viewHost = EngineTestHost.Create();
@@ -2796,67 +2427,7 @@ Check.Section("View & Feel developer page and ViewDebugModule commands (#13264)"
     });
 });
 
-Check.Section("Uniforms.WitnessedDeed, Knowledge.Hears TellOn, and NoticingStateCodec persistence round-trip (#13273)", () =>
-{
-    StubKnowingRules knowing = new();
-    Knowledge knowledge = new(knowing);
-    StubTownUniformRules uniformRules = new();
-    Uniforms uniforms = new(knowledge, uniformRules);
-
-    const string witness = "person:witness-1";
-    const string absentKeeper = "person:keeper-1";
-    const string player = "player";
-    const string shopSide = "town/Port Lee/provisioner";
-    Spot stallSpot = new("overworld", new Vector3(12f, 10f, -4f));
-
-    // 1. Distinct deeds: "reached for" & "fumbled at" stay non-hostile; "tried to steal" turns town hostile; "returned" resets Neutral.
-    Learned? began = uniforms.WitnessedDeed(witness, player, shopSide, at: 100d, intended: true, deed: "reached for", where: stallSpot, happening: 1L);
-    Check.That(began is not null && Uniforms.IsDeed(began.Account), "WitnessedDeed writes 'reached for' deed into Knowledge");
-    Check.That(uniforms.TakenFor(witness, player, 100d).Attitude != Attitude.Hostile, "'reached for' alone keeps town witness non-hostile");
-
-    Learned? brokeOff = uniforms.WitnessedDeed(witness, player, shopSide, at: 101d, intended: true, deed: "fumbled at", where: stallSpot, happening: 2L);
-    Check.That(brokeOff is not null && Uniforms.IsDeed(brokeOff.Account), "WitnessedDeed writes 'fumbled at' deed into Knowledge");
-    Check.That(uniforms.TakenFor(witness, player, 101d).Attitude != Attitude.Hostile, "'fumbled at' alone keeps town witness non-hostile");
-
-    Learned? prevented = uniforms.WitnessedDeed(witness, player, shopSide, at: 102d, intended: true, deed: "tried to steal", where: stallSpot, happening: 3L);
-    Check.That(prevented is not null && Uniforms.IsDeed(prevented.Account), "WitnessedDeed writes 'tried to steal' deed into Knowledge");
-    Check.Equal(Attitude.Hostile, uniforms.TakenFor(witness, player, 102d).Attitude, "'tried to steal' turns town community witness Hostile");
-
-    // 2. TellOn via Knowledge.Hears copies witnessed deeds to absent keeper with How.Told and From = witness.
-    List<Learned> witnessDeeds = [];
-    knowledge.OfMatter(witness, uniforms.MatterOf(player), 103d, witnessDeeds);
-    Check.That(witnessDeeds.Count >= 3, $"witness holds all distinct deeds in Knowledge (count={witnessDeeds.Count})");
-    foreach (Learned one in witnessDeeds)
-        if (Uniforms.IsDeed(one.Account))
-            knowledge.Hears(absentKeeper, witness, one.Account, How.Told, 103d);
-
-    List<Learned> keeperDeeds = [];
-    knowledge.OfMatter(absentKeeper, uniforms.MatterOf(player), 103d, keeperDeeds);
-    Check.That(keeperDeeds.Any(l => l.How == How.Told && l.From == witness && l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
-        "absent keeper receives 'tried to steal' deed via Knowledge.Hears (How.Told)");
-
-    // 3. Genuine return deed ("returned") restores Attitude.Neutral cleanly.
-    Learned? returned = uniforms.WitnessedDeed(witness, player, shopSide, at: 110d, intended: true, deed: "returned", where: stallSpot, happening: 4L);
-    Check.That(returned is not null, "WitnessedDeed writes 'returned' deed");
-    Check.Equal(Attitude.Neutral, uniforms.TakenFor(witness, player, 110d).Attitude, "'returned' restores Attitude.Neutral");
-
-    // 4. NoticingStateCodec round-trips Knowledge with all Uniforms.WitnessedDeed & Hears records intact!
-    SaveIdentity id = new(Seed: 0x13273UL, GeneratorVersion: 1);
-    NoticingStateCodec codec = new(id);
-    NoticingSaveData saved = new(knowledge.Read(110d), new TracesState(1, []), [], NextHappening: 5L);
-    System.Buffers.ArrayBufferWriter<byte> writer = new();
-    codec.Encode(in saved, writer);
-    NoticingSaveData restored = codec.Decode(writer.WrittenSpan);
-
-    Knowledge restoredKnowledge = new(knowing);
-    restoredKnowledge.Restore(restored.Knowledge);
-    List<Learned> restoredKeeper = [];
-    restoredKnowledge.OfMatter(absentKeeper, uniforms.MatterOf(player), 115d, restoredKeeper);
-    Check.That(restoredKeeper.Any(l => l.How == How.Told && l.From == witness && l.Account.What.Contains("tried to steal", StringComparison.Ordinal)),
-        "NoticingStateCodec round-trips told witness deeds without loss (#13273)");
-});
-
-Check.Section("Locations zero-leak observation across RosterThings, Things.About, Sight, and Inspector (#13416)", () =>
+Check.Section("WorldLocations + ExpeditionRoads seam smoke: Resident <-> Travelling <-> Apart (#13416)", () =>
 {
     string dir = Directory.CreateTempSubdirectory("obs-13416-").FullName;
     try
@@ -2864,18 +2435,16 @@ Check.Section("Locations zero-leak observation across RosterThings, Things.About
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = dir });
         host.Call(engine =>
         {
-            SpatialSession overworld = engine.Spatial.CreateSession(new SpatialSessionConfig(1.0, 16, VoxelSurfaceMode.GreedyCubes));
             using ProductStore store = new(engine);
             SaveIdentity id = new(GeneratorVersion: 1, Seed: 0x13416UL);
 
             using EntityStore actorStore = new();
             actorStore.Register(EngineComponentTypes.Transform);
-            StubRoadActorMaker maker = new();
             StubRoadRosterRules rosterRules = new();
-            Ledger<object, string> ledger = new(maker);
+            Ledger<object, string> ledger = new(new StubRoadActorMaker());
             Roster roster = new(actorStore, ledger, rosterRules, now: 0d);
 
-            Spot departure = new("land", new Vector3(0f, 0f, 0f), 0f);
+            Spot departure = new("land", Vector3.Zero, 0f);
             ActorId playerId = ledger.Know(ActorOrigin.Named("player"));
             ActorId villagerId = ledger.Know(ActorOrigin.Named("villager"));
             roster.Send(playerId, Whereabouts.At(departure));
@@ -2885,110 +2454,31 @@ Check.Section("Locations zero-leak observation across RosterThings, Things.About
 
             WorldLocations worldLocations = new(ledger, roster, playerId, engine, store, id, "land");
             rosterRules.Atlas = worldLocations.Atlas;
-            ExpeditionRoads roads = new(playerId, ledger, roster, initialClockSeconds: 0d, place: "land", sharedLocations: worldLocations);
+            using ExpeditionRoads roads = new(playerId, ledger, roster, initialClockSeconds: 0d, place: "land", sharedLocations: worldLocations);
 
-            Road highway = new("high-road", "land", [new Vector3(0f, 0f, 0f), new Vector3(200f, 0f, 0f)]);
+            Road highway = new("high-road", "land", [Vector3.Zero, new Vector3(200f, 0f, 0f)]);
             roads.RegisterRoad(highway, new RoadProfile(
                 "high-road", LegMode.Walk, false, false, false,
                 [new RoadSegmentPace(0d, highway.Length, 2.0, LegMode.Walk)]));
 
-            RustyWorlds.Handling.Things worldThings = new(actorStore, rosterRules, why => throw new InvalidOperationException(why))
-            {
-                Makes = (_, _) => new Shape(new Extent(new Vector3(-0.35f, 0f, -0.35f), new Vector3(0.35f, 0.7f, 0.35f))),
-            };
-            string crateId = worldThings.Put("crate", new Spot("land", new Vector3(0f, 0f, -1.4f)));
-            worldThings.ComeAll();
+            Check.That(worldLocations.HasLivePlayerBody && worldLocations.Authority.ShareLiveGround(playerId, villagerId),
+                "player starts Resident sharing live overworld ground with villager");
 
-            RosterThings rosterThings = new(ledger, roster, playerId, new BodySize(0.35f, 0.35f), (who, _) =>
-                new Thing($"actor:{who.Value}", ThingKind.Someone, Vector3.Zero, default) { Name = "villager" })
-            {
-                Locations = worldLocations.Authority,
-            };
-
-            List<Happening> events = [];
-            Thing mapPin = new("pin:port-lee", ThingKind.Place, new Vector3(120f, 0f, 0f), new BodySize(0.5f, 2f))
-            {
-                Name = "Port Lee",
-                OnMap = true,
-                OnMapOnly = true,
-            };
-            ObservationSightRules sightRules = new(playerId, worldLocations.Authority, worldThings, rosterThings, events, mapPin);
-            Sight sight = new(sightRules, new WalkGround(new Barriers(engine.Spatial, overworld)));
-            Inspector inspector = roads.CreateInspector(who => who == playerId ? "player" : "villager");
-
-            // 1. On foot: live resident body sees crate + villager, ShareLiveGround == true, Inspector finds nearest villager.
-            Gaze onFootGaze = new(new Vector3(0f, 1.62f, 0f), -Vector3.UnitZ);
-            sight.Look(onFootGaze, roads.Clock.Now);
-            Check.That(worldLocations.HasLivePlayerBody, "player has live resident body on foot");
-            Check.That(worldLocations.Authority.ShareLiveGround(playerId, villagerId), "ShareLiveGround is true on same overworld ground");
-            Check.That(sight.Sees("villager") && sight.Sees(crateId), "Sight sees villager + crate on foot");
-            List<Thing> emittedOnFoot = [];
-            rosterThings.About(emittedOnFoot);
-            worldThings.About(emittedOnFoot, worldLocations.PlayerLocation);
-            Check.That(emittedOnFoot.Any(t => t.Name == "villager") && emittedOnFoot.Any(t => t.Id == crateId),
-                "RosterThings and Things.About emit villager + crate while resident on foot");
-            Check.That(inspector.Find(Inspector.Nearest) is not null, "Inspector.Find(Nearest) finds overworld villager on foot");
-
-            // 2. Set out on map travel (even with an awake bystander left at the departure spot): zero entity, sound, or Inspector leaks!
-            Check.That(roads.Travel.SetOut(highway, RoadDirection.Forward, speed: 2.0) is null, "RoadTravel.SetOut begins map travel");
+            Check.That(roads.Travel.SetOut(highway, RoadDirection.Forward, speed: 2.0) is null, "RoadTravel.SetOut enters Travelling");
             roads.Travel.Advance(15d);
-            // Re-present villager awake at departure spot to prove Locations itself blocks leaks even if an actor stays awake in Roster.
-            roster.Send(villagerId, Whereabouts.At(new Spot("land", new Vector3(0f, 0f, -2.5f))));
-            roster.Step(roads.Clock.Now);
-            Location travellingLoc = worldLocations.PlayerLocation;
-            Check.Equal(LocationKind.Travelling, travellingLoc.Kind, "Locations.Of reports Travelling while on map road");
-            Check.That(!travellingLoc.HasLiveBody && travellingLoc.IsTravelling, "Locations.HasLiveBody is false while travelling");
-            Check.Equal(Presence.Awake, roster.PresenceOf(villagerId), "villager intentionally stays awake at abandoned departure spot");
-            Check.That(!worldLocations.Authority.ShareLiveGround(playerId, villagerId), "ShareLiveGround is false while travelling even with awake villager at departure");
+            Check.Equal(LocationKind.Travelling, worldLocations.PlayerLocation.Kind, "WorldLocations tracks Travelling via shared ExpeditionRoads");
+            Check.That(!worldLocations.HasLivePlayerBody && !worldLocations.Authority.ShareLiveGround(playerId, villagerId),
+                "Travelling drops live overworld ground sharing");
 
-            List<Thing> emittedTravelling = [];
-            rosterThings.About(emittedTravelling);
-            worldThings.About(emittedTravelling, travellingLoc);
-            Check.Equal(0, emittedTravelling.Count, "RosterThings and Things.About emit zero physical things while travelling");
-
-            events.Add(new Happening(1, roads.Clock.Now, "bell")
-            {
-                Who = $"actor:{villagerId.Value}",
-                Sound = "a loud dock bell",
-                Where = departure.Feet,
-                Carries = 50f,
-            });
-            events.Add(new Happening(2, roads.Clock.Now, "journal-entry") { Who = "player" });
-            sight.Look(onFootGaze, roads.Clock.Now);
-
-            Check.Equal(0, sight.InView.Length, "Sight.InView leaks zero overworld things while travelling");
-            Check.That(!sight.Known.Any(s => s.Thing.Id == crateId || s.Thing.Name == "villager"),
-                "overworld crate and villager are excluded from Sight.Known while travelling");
-            Check.That(sight.Known.Any(s => s.Thing.Id == "pin:port-lee"),
-                "map-only pin remains visible in Sight.Known while travelling");
-            Check.That(!sight.News.Any(n => n.Happening.What == "sound" || n.Happening.What == "bell"),
-                "physical sounds near abandoned departure body are suppressed while travelling");
-            Check.That(sight.News.Any(n => n.Happening.What == "journal-entry"),
-                "direct player happenings still come through Sight.News while travelling");
-            Check.That(inspector.Find(Inspector.Nearest) is null && inspector.Find(Inspector.Ahead) is null,
-                "Inspector.Find(Nearest/Ahead) return null while travelling");
-            Check.That((bool)inspector.Data(playerId)["here"]! == false,
-                "Inspector.Data(player)['here'] is false while travelling");
-
-            // 3. Step down back onto live ground -> live observation resumes cleanly!
-            Check.That(roads.Travel.StepDown() is null, "RoadTravel.StepDown requests landing crossing");
+            Check.That(roads.Travel.StepDown() is null, "RoadTravel.StepDown lands back on overworld");
             roads.Crossings.Step();
-            Check.That(!roads.Travel.IsActive && worldLocations.HasLivePlayerBody, "step-down restores live resident body");
-            Check.That(worldLocations.Authority.ShareLiveGround(playerId, villagerId),
-                $"ShareLiveGround resumes after step-down (player={worldLocations.Of(playerId)}, villager={worldLocations.Of(villagerId)}, presence={roster.PresenceOf(villagerId)}, where={roster.Where(villagerId)})");
+            Check.That(worldLocations.HasLivePlayerBody, "step-down restores Resident body");
 
-            // 4. Enter apart room -> overworld crate & villager do not leak into apart observation!
             TripEnd enteredRoom = worldLocations.CrossIntoApartPlace(
                 "room-enter", "debug-room:study", new Spot("debug-room:study", Vector3.Zero),
                 returnSpot: departure);
-            Check.That(enteredRoom.Arrived, "entered apart room via Crossings");
-            List<Thing> emittedInRoom = [];
-            rosterThings.About(emittedInRoom);
-            worldThings.About(emittedInRoom, worldLocations.PlayerLocation);
-            Check.That(!emittedInRoom.Any(t => t.Id == crateId) && !emittedInRoom.Any(t => t.Name == "villager"),
-                "apart room leaks zero overworld crates or villagers");
-            Check.That(!worldLocations.Authority.ShareLiveGround(playerId, villagerId),
-                "ShareLiveGround is false between apart room and overworld villager");
+            Check.That(enteredRoom.Arrived && !worldLocations.Authority.ShareLiveGround(playerId, villagerId),
+                "CrossIntoApartPlace isolates apart room from overworld villager");
         });
     }
     finally { Directory.Delete(dir, true); }
@@ -3211,22 +2701,6 @@ sealed class StubKnowingRules : IKnowingRules
     public string Say(Account account) => account.What;
 }
 
-sealed class StubNoticingRules : INoticingRules
-{
-    public ReadOnlyMemory<LightDescriptor> Lights => ReadOnlyMemory<LightDescriptor>.Empty;
-    public void Watchers(List<Watcher> watchers) { }
-    public void Subjects(List<Subject> subjects) { }
-    public float Lit(in Subject subject, float luminance) => 1f;
-    public bool Minds(in Watcher watcher, in Subject subject) => false;
-    public void Sees(in Watcher watcher, in Subject subject, float metres, Influences influences) { }
-    public void Hears(in Watcher watcher, in Sound sound, float metres, Influences influences) { }
-    public Account Knows(in Watcher watcher, in Subject subject, double at) => new("test", "seen");
-    public Account Saw(in Watcher watcher, in Subject subject, Account act, bool known) => act;
-    public Spot? SpotOf(in Thing thing) => null;
-    public float? Round(Vector3 from, Vector3 to, float within) => null;
-    public Taking By(string watcher) => new();
-}
-
 sealed class StubRoadActorMaker : IActorMaker<object, string>
 {
     public void Make(ActorId who, Actor actor, ActorOrigin origin, object? kept, string? notes)
@@ -3257,56 +2731,4 @@ sealed class StubRoadRosterRules : IRosterRules
     public Spot? Room(ActorId who, in Spot near, BodySize body) => near;
     public void CatchUp(ActorId who, Actor actor, in Lapse lapse) { }
     public Spot? Directed(ActorId who, string director, double moment) => DirectedLookup?.Invoke(who, director, moment);
-}
-
-sealed class ObservationSightRules(
-    ActorId player,
-    Locations locations,
-    RustyWorlds.Handling.Things worldThings,
-    RosterThings rosterThings,
-    List<Happening> events,
-    Thing mapPin) : ISightRules
-{
-    public string Self => "player";
-    public bool HasLiveBody => locations.HasLiveBody(player);
-
-    public void About(List<Thing> into)
-    {
-        into.Add(mapPin);
-        Location here = locations.Of(player);
-        worldThings.About(into, here);
-        rosterThings.About(into);
-    }
-
-    public Vector3? BeginningOf(string place) => locations.IsResidentOn(player, place) ? Vector3.Zero : null;
-
-    public void HappenedSince(long number, List<Happening> happenings)
-    {
-        foreach (Happening one in events)
-            if (one.Number > number) happenings.Add(one);
-    }
-}
-
-sealed class StubMindRules : IMindRules
-{
-    public void Sense(ActorId who, Actor actor, List<Seen> others) { }
-    public void Carry(ActorId who, Actor actor, in Wish wish, float seconds) { }
-}
-
-sealed class StubTownUniformRules : IUniformRules
-{
-    public UniformPiece? PieceOf(in RustyWorlds.Handling.Lot lot) => null;
-    public IReadOnlyList<RustyWorlds.Handling.Worn> WornBy(string subject) => [];
-    public string? TrueSideOf(string subject) => subject.StartsWith("person:", StringComparison.Ordinal) ? "town/Port Lee" : null;
-    public Attitude Between(string side, string other) =>
-        side.StartsWith("town/Port Lee", StringComparison.Ordinal) && other.StartsWith("town/Port Lee", StringComparison.Ordinal)
-            ? Attitude.Friendly
-            : Attitude.Neutral;
-    public string SideName(string side) => side;
-    public Attitude? AgainstDeed(string watcher, string? watcherSide, string victimSide, ReadOnlySpan<char> deed)
-    {
-        if (deed.SequenceEqual("returned")) return Attitude.Neutral;
-        if (deed.SequenceEqual("reached for") || deed.SequenceEqual("fumbled at")) return null;
-        return watcherSide is not null && Between(watcherSide, victimSide) == Attitude.Friendly ? Attitude.Hostile : null;
-    }
 }

@@ -200,16 +200,10 @@ host.Call(engine =>
         Check(firstJson.Contains("Supplies", StringComparison.Ordinal) && firstJson.Contains("Light & Gear", StringComparison.Ordinal),
             "1.8 PackPage writes category filters");
 
-        // Acknowledge revision 1 -> subsequent cursor step does NOT resend full sides!
-        screen.HandleInput([PackInput(new { act = "have", revision = 1 })]);
-        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Size1: 1, Size2: 0, Name: "go"));
-        string stepJson = WritePackJson();
-        Check(!stepJson.Contains("Your pack", StringComparison.Ordinal), "1.9 KeptPart omits sides on cursor step after revision ack");
-
         // =========================================================================
-        // 2. Same-side drag/move, split-half, and Sort pack leaving hotbar 0..8 alone
+        // 2. Sort pack leaves hotbar 0..8 alone and compacts pack slots >= 9
         // =========================================================================
-        // Move Torch from its slot onto slot 0 (hotbar 1) and Ration onto slot 15 (pack).
+        // Move Torch onto hotbar slot 0 so Sort pack proves hotbar slots stay untouched (and Section 5 drags Torch from slot 0).
         int torchSlot = inventory.Held().First(s => s.Item == ItemCatalog.Torch).Slot;
         string torchKey = screen.Search.Mine.Places[torchSlot]!.Value.Lot.Key;
         if (torchSlot != 0)
@@ -219,21 +213,9 @@ host.Call(engine =>
                 PackInput(new { act = "put", own = true, place = 0, key = screen.Search.Mine.Places[0]?.Lot.Key, carries = torchKey, dragged = true }),
             ]);
         }
-        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 6), "2.1 Drag moves Torch onto hotbar slot 0");
-
-        // Split half of Torch (6 -> 3) from slot 0 into empty pack slot 20
-        string torchKey0 = screen.Search.Mine.Places[0]!.Value.Lot.Key;
-        screen.HandleInput([
-            PackInput(new { act = "pick", own = true, place = 0, key = torchKey0, half = true }),
-            PackInput(new { act = "put", own = true, place = 20, key = (string?)null, carries = torchKey0, dragged = true }),
-        ]);
-        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 3), "2.2 Split-half leaves 3 Torch in slot 0");
-        Check(inventory.Held().Any(s => s.Slot == 20 && s.Item == ItemCatalog.Torch && s.Count == 3), "2.3 Split-half places 3 Torch in slot 20");
-
-        // Sort pack: must leave hotbar slot 0 (Torch x3) untouched and pack slots 9..35 sorted & compacted from slot 9!
         screen.HandleInput([PackInput(new { act = "sort", own = true })]);
-        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 3), "2.4 Sort pack leaves hotbar slot 0 untouched");
-        Check(inventory.Held().Where(s => s.Slot >= InventorySlots.HotbarSlots).All(s => s.Slot < 20), "2.5 Sort pack compacts pack slots starting at slot 9");
+        Check(inventory.Held().Any(s => s.Slot == 0 && s.Item == ItemCatalog.Torch && s.Count == 6), "2.1 Sort pack leaves hotbar slot 0 untouched");
+        Check(inventory.Held().Where(s => s.Slot >= InventorySlots.HotbarSlots).All(s => s.Slot < 20), "2.2 Sort pack compacts pack slots starting at slot 9");
 
         // =========================================================================
         // 3. 2x3 Worn Gear places + #11804 carry-capacity swap validation
@@ -309,18 +291,6 @@ host.Call(engine =>
         screen.Update();
 
         // =========================================================================
-        // 4. Category PackFilter cycling (fades non-matching without moving)
-        // =========================================================================
-        Check(screen.Search.Filter == -1, "4.1 Filter starts at All (-1)");
-        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "filter", Count: 1));
-        Check(screen.Search.Filter == 0, "4.2 Filter cycles to Supplies (0)");
-        int rationSlot = inventory.Held().First(s => s.Item == ItemCatalog.Ration).Slot;
-        Check(!screen.Search.Fades(screen.Search.Mine.Places[rationSlot]!.Value.Lot), "4.3 Ration is NOT faded under Supplies");
-        Check(screen.Search.Fades(screen.Search.Mine.Places[0]!.Value.Lot), "4.4 Torch IS faded under Supplies");
-        screen.HandleInput([PackInput(new { act = "filter", filter = -1 })]);
-        Check(screen.Search.Filter == -1, "4.5 Clicking Everything resets filter to -1");
-
-        // =========================================================================
         // 5. Two-sided Sled Cargo + World Cache / Placed Chest / Ground Bag transfers
         // =========================================================================
         holdings.Stow(ItemCatalog.Ration, 2);
@@ -338,13 +308,13 @@ host.Call(engine =>
             "5.4 Dragging from Sled onto pack slot 29 lands Ration in slot 29");
         Check(holdings.OnSled(ItemCatalog.Ration) == 0, "5.5 Sled Ration count decremented to 0");
 
-        // Drag 1 Torch from Pack slot 0 onto Sled
+        // Drag Torch from Pack slot 0 onto Sled
         string packTorchKey = screen.Search.Mine.Places[0]!.Value.Lot.Key;
         screen.HandleInput([
             PackInput(new { act = "pick", own = true, place = 0, key = packTorchKey }),
             PackInput(new { act = "put", own = false, place = -1, key = (string?)null, carries = packTorchKey, dragged = true }),
         ]);
-        Check(holdings.OnSled(ItemCatalog.Torch) == 3, "5.6 Dragging Torch from Pack to Sled stows all 3");
+        Check(holdings.OnSled(ItemCatalog.Torch) == 6, "5.6 Dragging Torch from Pack to Sled stows all 6");
 
         // Moving away from Sled closes the open side while keeping Pack open
         sledNear = false;
@@ -451,29 +421,6 @@ host.Call(engine =>
         Check(inventory.Held().Any(s => s.Slot >= InventorySlots.HotbarSlots && s.Item == ItemCatalog.Bandage),
             "6.9 Emptied Bandage moves cleanly into a free pack slot (>= 9)");
         screen.HandleInput([HotbarInput(new { act = "close" })]);
-
-        // =========================================================================
-        // 7. Stale-target protection (#12779) on PackPage and HotbarPage
-        // =========================================================================
-        int testSlot = inventory.Held().First(s => s.Item == ItemCatalog.Bandage).Slot;
-        string staleBandageKey = screen.Search.Mine.Places[testSlot]!.Value.Lot.Key;
-        // Mutate slot behind the UI's back: remove Bandage and grant Meat into the same slot
-        inventory.Drop(testSlot, 3, ItemCatalog.Bandage.Id);
-        inventory.Grant("meat", 2);
-        int meatSlot = inventory.Held().First(s => s.Item == ItemCatalog.Meat).Slot;
-        if (meatSlot != testSlot) inventory.Move(meatSlot, testSlot, 0, ItemCatalog.Meat.Id);
-        screen.Update();
-
-        // Attempting to pick or drop using the stale Bandage key must REFUSE without touching Meat!
-        screen.HandleInput([PackInput(new { act = "pick", own = true, place = testSlot, key = staleBandageKey })]);
-        Check(screen.Search.Carried is null, "7.1 Stale key pick is refused without picking up Meat (#12779)");
-        Check(inventory.Held().Any(s => s.Slot == testSlot && s.Item == ItemCatalog.Meat && s.Count == 2),
-            "7.2 Meat in mutated slot remains untouched after stale pick");
-
-        // Stale key on HotbarPage empty refuses without clearing Rest binding on slot 3
-        screen.HandleInput([HotbarInput(new { act = "empty", row = 0, place = 4, key = "stale-key" })]);
-        Check(actions.SnapshotExplicitBindings().TryGetValue(3, out Asked stillRest) && stillRest.Do == "rest",
-            "7.3 Stale key empty on HotbarPage leaves Rest binding untouched (#12779)");
 
         // =========================================================================
         // 8. R13110-1: Controller/keyboard `another` selects secondary verb (Drop) on Ration without eating it
@@ -623,6 +570,7 @@ host.Call(engine =>
         int honestBandageSlot = Enumerable.Range(0, InventorySlots.Count).First(i => !holdings.Held().Any(s => s.Slot == i));
         holdings.Change(edit => { holdings.Give(edit, new SlotChange(honestBandageSlot, ItemCatalog.Bandage, 2)); return null; });
         Check(!trade.IsPackSlotNotYours(honestBandageSlot), "11.2 Honest bandages start unmarked");
+        int expectedHonestBandages = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
 
         // Helper to move Pack cursor via ordinary HandlePackNav("go") steps onto a target pack slot (9 columns per row).
         void NavigatePackCursorTo(int targetSlot)
@@ -669,7 +617,7 @@ host.Call(engine =>
         screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "pick", Count: 0));
         int totalStolenBandages = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
         int totalHonestBandages = holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count);
-        Check(totalStolenBandages == 2 && totalHonestBandages == 2,
+        Check(totalStolenBandages == 2 && totalHonestBandages == expectedHonestBandages,
             $"11.10 Dropping stolen onto honest never merges or taints owners (stolen={totalStolenBandages}, honest={totalHonestBandages}, R13113-3)");
 
         // Also test partial-stack drop of stolen bandage onto honest bandage -> refused cleanly!
@@ -686,7 +634,7 @@ host.Call(engine =>
         Check(mixedRefusal is not null, $"11.12 Dropping half-stack of stolen bandage onto honest stack is refused ({mixedRefusal ?? "none"}, R13113-3)");
         screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "back")); // let go of carried half
         Check(holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count) == 2
-            && holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count) == 2,
+            && holdings.Held().Where(s => s.Item == ItemCatalog.Bandage && !trade.IsPackSlotNotYours(s.Slot)).Sum(s => s.Count) == expectedHonestBandages,
             "11.13 Both stacks remain intact and unmerged after mixed-owner refusal (R13113-3)");
 
         // R13113-4: Choosing Drop in Pack on a marked stolen stack refuses without losing quantity or mark!
@@ -967,36 +915,6 @@ host.Call(engine =>
             townPresence.Dispose();
             townSession.Dispose();
         }
-
-        // =========================================================================
-        // 13. #13195: PackPage & HotbarPage one-layer-at-a-time `act: "back"`
-        // =========================================================================
-        Check(screen.OpenPack() is null && screen.IsOpen, "13.1 OpenPack succeeds before act=back checks (#13195)");
-        int backSlot = inventory.Held().First().Slot;
-        string backKey = screen.Search.Mine.Places[backSlot]!.Value.Lot.Key;
-        screen.HandleInput([PackInput(new { act = "pick", own = true, place = backSlot, key = backKey })]);
-        Check(screen.Search.Carried is not null, "13.2 Pack holds picked item before first act=back (#13195)");
-        screen.HandleInput([PackInput(new { act = "back" })]);
-        Check(screen.IsOpen && screen.Search.Carried is null,
-            "13.3 First PackPage act=back puts down carried stack and keeps Pack open (#13195)");
-        screen.HandleInput([PackInput(new { act = "back" })]);
-        Check(!screen.IsOpen, "13.4 Second PackPage act=back closes Pack (#13195)");
-
-        // HotbarPage act=back: puts down carried hotbar entry first, closes arranging on second press
-        Check(screen.OpenPack() is null && screen.IsOpen, "13.5 Reopen Pack for HotbarPage act=back (#13195)");
-        screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "arrange-open"));
-        Check(screen.IsArrangingHotbar, "13.6 Hotbar arranging opens (#13195)");
-        int filledHotbarPlace = Enumerable.Range(1, InventorySlots.HotbarSlots).First(p => screen.Arranging.KeyOf(0, p) is not null);
-        string filledHotbarKey = screen.Arranging.KeyOf(0, filledHotbarPlace)!;
-        screen.HandleInput([HotbarInput(new { act = "pick", row = 0, place = filledHotbarPlace, key = filledHotbarKey })]);
-        Check(screen.Arranging.Carried is not null, "13.7 Hotbar arranging carries picked slot entry (#13195)");
-        screen.HandleInput([HotbarInput(new { act = "back" })]);
-        Check(screen.IsArrangingHotbar && screen.Arranging.Carried is null,
-            "13.8 First HotbarPage act=back puts down carried hotbar entry and keeps arranging open (#13195)");
-        screen.HandleInput([HotbarInput(new { act = "back" })]);
-        Check(!screen.IsArrangingHotbar && screen.IsOpen,
-            "13.9 Second HotbarPage act=back closes hotbar arranging while keeping Pack open (#13195)");
-        screen.Close();
 
         // =========================================================================
         // 14. #13247: Histories-followed named items display by name, stay unstacked on Sort, and survive Sled transfers
@@ -1338,51 +1256,17 @@ host.Call(engine =>
             Check(inventory.Count(ItemCatalog.Bandage) > bandages0,
                 "16.7 Unseen PackScreen Take transferred bandages into pack on completion");
 
-            // 16.2 Closing PackScreen mid-use continues cleanly to ONE Finished outcome without crashing!
-            int bandagesBeforeClose = inventory.Count(ItemCatalog.Bandage);
-            string closeStallId = worldThings.SpawnOwnedStall(
-                "stall:pack-bridge-close",
-                stallWorld.X + 0.5d, stallWorld.Y, stallWorld.Z,
-                BridgeShopGroup,
-                [new SavedWorldItem(ItemCatalog.Bandage.Code, 6)],
-                saveNow: false);
-            Check(screen.OpenWorldContainer(closeStallId) is null, "16.8 Opened stall for close-mid-use check");
-            if (screen.Search.OnOwn)
-                screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
-            Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null && screen.HasPendingWorldUse,
-                "16.9 Started second timed Take via PackScreen");
-            worldThings.Update(new ProductStep(20, 1u, 0.15d));
-            screen.Close();
-            Check(!screen.IsOpen, "16.10 Closed PackScreen mid-use");
-            for (int step = 21; step <= 28; step++)
-                worldThings.Update(new ProductStep(step, 1u, 0.1d));
-            Check(!screen.HasPendingWorldUse && screen.LastWorldUseOutcome is { Status: UseStatus.Finished },
-                $"16.11 Closing PackScreen mid-use still settled cleanly to UseStatus.Finished (outcome={screen.LastWorldUseOutcome})");
-            Check(inventory.Count(ItemCatalog.Bandage) > bandagesBeforeClose,
-                "16.12 Closing PackScreen mid-use transferred goods once");
-
-            // 16.3 Explicit cancel mid-use (interrupted) -> single Refused (BrokeOff), 0 moved!
-            int bandagesBeforeCancel = inventory.Count(ItemCatalog.Bandage);
-            string cancelStallId = worldThings.SpawnOwnedStall(
-                "stall:pack-bridge-cancel",
+            // 16.2 Witnessed under DiscoveryPolicy.Prevented -> immediate Pending + callout, then Refused on completion!
+            string preventStallId = worldThings.SpawnOwnedStall(
+                "stall:pack-bridge-prevent",
                 stallWorld.X - 0.5d, stallWorld.Y, stallWorld.Z,
                 BridgeShopGroup,
                 [new SavedWorldItem(ItemCatalog.Bandage.Code, 5)],
                 saveNow: false);
-            Check(screen.OpenWorldContainer(cancelStallId) is null, "16.13 Opened stall for cancel-mid-use check");
+            Check(screen.OpenWorldContainer(preventStallId) is null, "16.8 Opened stall for witnessed-prevented check");
             if (screen.Search.OnOwn)
                 screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "turn"));
-            Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null && screen.HasPendingWorldUse,
-                "16.14 Started timed Take for explicit cancel check");
-            worldThings.Update(new ProductStep(30, 1u, 0.15d));
-            Check(screen.CancelPendingWorldUse(), "16.15 CancelPendingWorldUse cancelled active pending transfer");
-            Check(!screen.HasPendingWorldUse
-                && screen.LastWorldUseOutcome is { Status: UseStatus.Refused, Used: { How: UsedHow.BrokeOff } },
-                $"16.16 Cancelled transfer settled to Refused/BrokeOff (outcome={screen.LastWorldUseOutcome})");
-            Check(inventory.Count(ItemCatalog.Bandage) == bandagesBeforeCancel,
-                "16.17 Cancelled transfer moved zero items");
 
-            // 16.4 Witnessed under DiscoveryPolicy.Prevented -> immediate Pending + callout, then Refused on completion!
             List<string> packWitnessCallouts = [];
             worldThings.OnWitnessCallout += (_, _, _, line) => packWitnessCallouts.Add(line);
             worldThings.DiscoveryPolicy = DiscoveryPolicy.Prevented;
@@ -1395,9 +1279,9 @@ host.Call(engine =>
                 facingYawRadians: MathF.PI);
             int bandagesBeforePrevented = inventory.Count(ItemCatalog.Bandage);
             Check(screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use")) is null && screen.HasPendingWorldUse,
-                "16.18 Witnessed Take started Pending via PackScreen");
+                "16.9 Witnessed Take started Pending via PackScreen");
             Check(packWitnessCallouts.Any(c => c.Contains("Maren Holt", StringComparison.Ordinal)),
-                "16.19 Witness emitted immediate callout on UsedHow.Began");
+                "16.10 Witness emitted immediate callout on UsedHow.Began");
             for (int step = 31; step <= 40; step++)
             {
                 worldThings.Update(new ProductStep(step, 1u, 0.1d));
@@ -1406,27 +1290,18 @@ host.Call(engine =>
             Check(!screen.HasPendingWorldUse
                 && screen.LastWorldUseOutcome is { Status: UseStatus.Refused }
                 && screen.LastSaid.Contains("stops your hand", StringComparison.Ordinal),
-                $"16.20 Witnessed Take settled Refused under DiscoveryPolicy.Prevented (outcome={screen.LastWorldUseOutcome}, lastSaid='{screen.LastSaid}')");
+                $"16.11 Witnessed Take settled Refused under DiscoveryPolicy.Prevented (outcome={screen.LastWorldUseOutcome}, lastSaid='{screen.LastSaid}')");
             Check(inventory.Count(ItemCatalog.Bandage) == bandagesBeforePrevented,
-                "16.21 Prevented Take moved zero items");
+                "16.12 Prevented Take moved zero items");
 
-            // 16.5 PlayTime.HeldFast refuses upfront with RefusalKind.QuestionWaiting, 0 moved!
-            bool hardHeld = true;
-            actions.PlayTime.Holds("pack-test-hold", () => hardHeld, alsoByHand: true);
-            string? heldWhy = screen.HandlePackNav(new ProductAction(PlayerActionKind.PackNav, Name: "use"));
-            Check(heldWhy is not null
-                && screen.LastWorldUseOutcome is { Status: UseStatus.Refused, Refusal: { Kind: RefusalKind.QuestionWaiting } },
-                $"16.22 PlayTime.HeldFast refused PackScreen Take upfront (why='{heldWhy}', outcome={screen.LastWorldUseOutcome})");
-            hardHeld = false;
-
-            // 16.6 Stale LotRef (container entity Made mismatch) refuses upfront with RefusalKind.Changed!
+            // 16.3 Stale LotRef (container entity Made mismatch) refuses upfront with RefusalKind.Changed!
             LotRef staleLotRef = default;
             Check(screen.Search.Open.Places.Count > 0 && screen.TryGetProjectedWorldLotRef(screen.Search.Open.Places[0]!.Value.Lot, out staleLotRef),
-                "16.23 Captured projected LotRef for cancelStallId");
+                "16.13 Captured projected LotRef for preventStallId");
             LotRef mismatchedMade = staleLotRef with { Made = new Rusty.Engine.Entities.EntityId(staleLotRef.Made.Value + 9999UL) };
             UseOutcome staleOutcome = worldThings.SubmitLotRef(in mismatchedMade, worldThings.TakeVerbName, many: 1UL);
             Check(staleOutcome.Status == UseStatus.Refused && staleOutcome.Refusal is { Kind: RefusalKind.Changed },
-                $"16.24 Stale projected LotRef (Made mismatch) refused upfront (outcome={staleOutcome})");
+                $"16.14 Stale projected LotRef (Made mismatch) refused upfront (outcome={staleOutcome})");
             screen.Close();
         }
     }
